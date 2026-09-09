@@ -1,0 +1,108 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package pricing
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestEmbeddedTableIsValidAndSelfConsistent(t *testing.T) {
+	table, err := EmbeddedTable()
+	if err != nil {
+		t.Fatalf("EmbeddedTable() unexpected error: %v", err)
+	}
+	if table.Currency() != "USD" || len(table.Revision()) != 64 {
+		t.Fatalf("table currency %q revision %q", table.Currency(), table.Revision())
+	}
+	if table.Stale(testNow) {
+		t.Fatalf("embedded table dated %s is already stale at %v", table.DateString(), testNow)
+	}
+	for _, source := range table.Sources() {
+		if !strings.HasPrefix(source.URL, "https://cloud.google.com/") {
+			t.Fatalf("source %q cites a non-official page %q", source.ID, source.URL)
+		}
+	}
+	for _, machine := range table.Machines() {
+		if _, ok := table.Disk(machine.Region, RunDiskType, DiskScopeZonal); !ok {
+			t.Fatalf("machine %s in %s has no %s disk price, so it could never produce evidence", machine.Name, machine.Region, RunDiskType)
+		}
+	}
+	if len(table.Disks()) == 0 {
+		t.Fatal("embedded table prices no disks")
+	}
+}
+
+func TestTableStalePredicate(t *testing.T) {
+	table := fictionalTable(t)
+	boundary := table.Date().Add(StaleAfter)
+	if table.Stale(boundary) {
+		t.Fatal("table is stale exactly at the 90-day boundary")
+	}
+	if !table.Stale(boundary.Add(time.Second)) {
+		t.Fatal("table is not stale one second past the 90-day boundary")
+	}
+	if !(Table{}).Stale(testNow) {
+		t.Fatal("zero table is not stale")
+	}
+	if table.Age(testNow) != testNow.Sub(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("Age() = %v", table.Age(testNow))
+	}
+}
+
+func TestParseTableRejectsMalformedDocuments(t *testing.T) {
+	replace := func(old, new string) string { return strings.Replace(fictionalTableJSON, old, new, 1) }
+	tests := map[string]string{
+		"empty":                     "",
+		"trailing data":             fictionalTableJSON + "{}",
+		"unknown field":             replace(`"currency"`, `"note": "x", "currency"`),
+		"duplicate field":           replace(`"currency": "USD",`, `"currency": "USD", "currency": "USD",`),
+		"wrong schema":              replace("price-table/v1", "price-table/v2"),
+		"non-USD currency":          replace(`"currency": "USD"`, `"currency": "EUR"`),
+		"malformed table date":      replace(`"tableDate": "2026-09-01"`, `"tableDate": "2026-9-1"`),
+		"source after table date":   replace(`"retrievedAt": "2026-09-01"`, `"retrievedAt": "2026-09-02"`),
+		"non-https source":          replace("https://pricing.example.invalid", "http://pricing.example.invalid"),
+		"no sources":                replace(`"sources": [`, `"sources": [], "unused": [`),
+		"machine cites unknown src": replace(`"hourNanos": 33503000, "sourceId": "fixture"`, `"hourNanos": 33503000, "sourceId": "other"`),
+		"zero machine price":        replace(`"hourNanos": 33503000`, `"hourNanos": 0`),
+		"zero disk price":           replace(`"gibHourNanos": 136986`, `"gibHourNanos": 0`),
+		"regional disk scope":       replace(`"scope": "zonal", "gibHourNanos": 136986`, `"scope": "regional", "gibHourNanos": 136986`),
+		"invalid region":            replace(`"region": "us-central1", "name": "e2-medium"`, `"region": "US_CENTRAL", "name": "e2-medium"`),
+		"duplicate machine":         replace(`"name": "e2-standard-4", "guestCpus": 4, "memoryMiB": 16384`, `"name": "e2-medium", "guestCpus": 4, "memoryMiB": 16384`),
+		"duplicate disk":            replace(`"type": "pd-standard"`, `"type": "pd-balanced"`),
+		"negative cpu":              replace(`"guestCpus": 2`, `"guestCpus": -2`),
+		"null document":             "null",
+		"array document":            "[]",
+	}
+	for name, document := range tests {
+		t.Run(name, func(t *testing.T) {
+			if document == fictionalTableJSON {
+				t.Fatal("test case did not modify the fixture")
+			}
+			_, err := ParseTable([]byte(document))
+			if !errors.Is(err, ErrInvalidPriceTable) {
+				t.Fatalf("error = %v, want ErrInvalidPriceTable", err)
+			}
+		})
+	}
+}
+
+func TestParseTableExposesDetachedCopies(t *testing.T) {
+	table := fictionalTable(t)
+	table.Machines()[0].HourNanos = 1
+	table.Disks()[0].GiBHourNanos = 1
+	table.Sources()[0].URL = "https://tampered.example.invalid/"
+	price, ok := table.Machine(testRegion, testMachine)
+	if !ok || price.HourNanos != 33_503_000 || table.Sources()[0].URL != "https://pricing.example.invalid/compute" {
+		t.Fatal("accessor results are not detached from the table")
+	}
+	if _, ok := table.Machine("europe-west1", testMachine); ok {
+		t.Fatal("unknown region resolved to a price")
+	}
+	if _, ok := table.Disk(testRegion, "pd-balanced", "regional"); ok {
+		t.Fatal("unpriced scope resolved to a price")
+	}
+}

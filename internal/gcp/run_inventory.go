@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,24 +18,26 @@ import (
 )
 
 const (
-	schemaWipeInstances       = "gcloud-560/wipe-compute-instances-v1"
-	schemaWipeDisks           = "gcloud-560/wipe-compute-disks-v1"
-	schemaWipeFirewalls       = "gcloud-560/wipe-compute-firewalls-v1"
-	schemaWipeSnapshots       = "gcloud-560/wipe-compute-snapshots-v1"
-	schemaWipeAddresses       = "gcloud-560/wipe-compute-addresses-v1"
-	schemaWipeResourcePolicy  = "gcloud-560/wipe-compute-resource-policies-v1"
-	wipeInstancesFormat       = "json(name,zone,creationTimestamp,labels,disks.source)"
-	wipeDisksFormat           = "json(name,zone,region,creationTimestamp,labels,users)"
-	wipeFirewallsFormat       = "json(name,creationTimestamp,description)"
-	wipeGlobalNameFormat      = "json(name)"
-	wipeRegionalNameFormat    = "json(name,region)"
-	computeSnapshotKind       = isolation.ResourceKind("snapshots")
-	computeAddressKind        = isolation.ResourceKind("addresses")
-	computeResourcePolicyKind = isolation.ResourceKind("resourcePolicies")
+	schemaWipeInstances         = "gcloud-560/wipe-compute-instances-v1"
+	schemaWipeDisks             = "gcloud-560/wipe-compute-disks-v1"
+	schemaWipeFirewalls         = "gcloud-560/wipe-compute-firewalls-v1"
+	schemaWipeSnapshots         = "gcloud-560/wipe-compute-snapshots-v1"
+	schemaWipeAddresses         = "gcloud-560/wipe-compute-addresses-v1"
+	schemaWipeResourcePolicy    = "gcloud-560/wipe-compute-resource-policies-v1"
+	wipeInstancesFormat         = "json(name,id,zone,creationTimestamp,labels,disks.source)"
+	wipeDisksFormat             = "json(name,id,zone,region,creationTimestamp,labels,users)"
+	wipeFirewallsFormat         = "json(name,id,creationTimestamp,description)"
+	wipeGlobalNameFormat        = "json(name)"
+	wipeRegionalNameFormat      = "json(name,region)"
+	computeSnapshotKind         = isolation.ResourceKind("snapshots")
+	computeAddressKind          = isolation.ResourceKind("addresses")
+	computeResourcePolicyKind   = isolation.ResourceKind("resourcePolicies")
+	wipeInventoryRevisionDomain = "ctrldb.ctrlboard.dev/gcp/wipe-inventory/v1"
 )
 
 type wipeInstanceWire struct {
 	Name              string            `json:"name"`
+	ID                string            `json:"id"`
 	Zone              string            `json:"zone"`
 	CreationTimestamp string            `json:"creationTimestamp"`
 	Labels            map[string]string `json:"labels"`
@@ -45,6 +48,7 @@ type wipeInstanceWire struct {
 
 type wipeDiskWire struct {
 	Name              string            `json:"name"`
+	ID                string            `json:"id"`
 	Zone              string            `json:"zone"`
 	Region            string            `json:"region"`
 	CreationTimestamp string            `json:"creationTimestamp"`
@@ -54,6 +58,7 @@ type wipeDiskWire struct {
 
 type wipeFirewallWire struct {
 	Name              string `json:"name"`
+	ID                string `json:"id"`
 	CreationTimestamp string `json:"creationTimestamp"`
 	Description       string `json:"description"`
 }
@@ -75,8 +80,11 @@ func (client *RunClient) ObserveWipeInventory(ctx context.Context) (cleanup.Inve
 	if client == nil || ctx == nil {
 		return cleanup.Inventory{}, runError(RunFailureInvalid, "inventory context")
 	}
-	observedAt := client.clock().UTC()
+	observedAt := client.clock()
 	if observedAt.IsZero() {
+		return cleanup.Inventory{}, runError(RunFailureInvalid, "inventory clock")
+	}
+	if _, offset := observedAt.Zone(); offset != 0 {
 		return cleanup.Inventory{}, runError(RunFailureInvalid, "inventory clock")
 	}
 	payload := wipeInventoryPayload{Project: client.project}
@@ -106,21 +114,18 @@ func (client *RunClient) list(ctx context.Context, source, format string, comman
 	if err != nil {
 		return runError(RunFailureInventoryRead, source)
 	}
-	if err := decodeProviderJSON(data, target, false); err != nil {
+	if err := decodeNetworkProviderJSON(data, target); err != nil {
 		return runError(RunFailureSchema, source)
 	}
 	return nil
 }
 
 func (client *RunClient) buildInventory(payload wipeInventoryPayload, observedAt time.Time) (cleanup.Inventory, error) {
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return cleanup.Inventory{}, runError(RunFailureSchema, "inventory revision")
-	}
-	digest := sha256.Sum256(encoded)
 	inventory := cleanup.Inventory{
-		ProjectID: client.project, Revision: hex.EncodeToString(digest[:]),
+		ProjectID:  client.project,
 		ObservedAt: observedAt, ValidUntil: observedAt.Add(cleanup.MaxInventoryLifetime), Exhaustive: true,
+		Instances: []cleanup.InstanceObservation{}, Disks: []cleanup.DiskObservation{}, Firewalls: []cleanup.FirewallObservation{},
+		Unsupported: []cleanup.UnsupportedObservation{},
 	}
 	for _, item := range payload.Instances {
 		zone, ok := normalizeComputeLocation(item.Zone, client.project, "zones")
@@ -137,9 +142,18 @@ func (client *RunClient) buildInventory(payload wipeInventoryPayload, observedAt
 		}
 		disks := make([]string, 0, len(item.Disks))
 		for _, disk := range item.Disks {
-			disks = append(disks, lastPathSegment(disk.Source))
+			name, scope, location, ok := parseComputeResourceLink(disk.Source, client.project, "disks")
+			if !ok || scope == isolation.ResourceScopeZone && location != zone ||
+				scope == isolation.ResourceScopeRegion && regionForZone(zone) != location {
+				return cleanup.Inventory{}, runError(RunFailureSchema, schemaWipeInstances)
+			}
+			disks = append(disks, name)
 		}
-		inventory.Instances = append(inventory.Instances, cleanup.InstanceObservation{Identity: identity, Labels: cloneStringMap(item.Labels), CreatedAt: createdAt, AttachedDisks: disks})
+		sort.Strings(disks)
+		if !validComputeNumericID(item.ID) {
+			return cleanup.Inventory{}, runError(RunFailureSchema, schemaWipeInstances)
+		}
+		inventory.Instances = append(inventory.Instances, cleanup.InstanceObservation{Identity: identity, ProviderID: item.ID, Labels: cloneStringMap(item.Labels), CreatedAt: createdAt, AttachedDisks: disks})
 	}
 	for _, item := range payload.Disks {
 		if (item.Zone == "") == (item.Region == "") {
@@ -165,9 +179,19 @@ func (client *RunClient) buildInventory(payload wipeInventoryPayload, observedAt
 		}
 		users := make([]string, 0, len(item.Users))
 		for _, user := range item.Users {
-			users = append(users, lastPathSegment(user))
+			name, userScope, userLocation, ok := parseComputeResourceLink(user, client.project, "instances")
+			if !ok || userScope != isolation.ResourceScopeZone ||
+				scope == isolation.ResourceScopeZone && userLocation != location ||
+				scope == isolation.ResourceScopeRegion && regionForZone(userLocation) != location {
+				return cleanup.Inventory{}, runError(RunFailureSchema, schemaWipeDisks)
+			}
+			users = append(users, name)
 		}
-		inventory.Disks = append(inventory.Disks, cleanup.DiskObservation{Identity: identity, Labels: cloneStringMap(item.Labels), CreatedAt: createdAt, AttachedInstances: users})
+		sort.Strings(users)
+		if !validComputeNumericID(item.ID) {
+			return cleanup.Inventory{}, runError(RunFailureSchema, schemaWipeDisks)
+		}
+		inventory.Disks = append(inventory.Disks, cleanup.DiskObservation{Identity: identity, ProviderID: item.ID, Labels: cloneStringMap(item.Labels), CreatedAt: createdAt, AttachedInstances: users})
 	}
 	for _, item := range payload.Firewalls {
 		identity, err := client.identity(isolation.ComputeFirewallKind, isolation.ResourceScopeGlobal, "global", item.Name)
@@ -178,13 +202,22 @@ func (client *RunClient) buildInventory(payload wipeInventoryPayload, observedAt
 		if err != nil {
 			return cleanup.Inventory{}, runError(RunFailureSchema, schemaWipeFirewalls)
 		}
-		inventory.Firewalls = append(inventory.Firewalls, cleanup.FirewallObservation{Identity: identity, Description: item.Description, CreatedAt: createdAt})
+		if !validComputeNumericID(item.ID) {
+			return cleanup.Inventory{}, runError(RunFailureSchema, schemaWipeFirewalls)
+		}
+		inventory.Firewalls = append(inventory.Firewalls, cleanup.FirewallObservation{Identity: identity, ProviderID: item.ID, Description: item.Description, CreatedAt: createdAt})
 	}
 	unsupported, err := client.unsupportedResources(payload)
 	if err != nil {
 		return cleanup.Inventory{}, err
 	}
 	inventory.Unsupported = unsupported
+	canonicalizeWipeInventory(&inventory)
+	revision, err := wipeInventoryRevision(inventory)
+	if err != nil {
+		return cleanup.Inventory{}, err
+	}
+	inventory.Revision = revision
 	return inventory, nil
 }
 
@@ -243,9 +276,82 @@ func parseCreationTimestamp(value string) (time.Time, error) {
 	return parsed.UTC(), nil
 }
 
-func lastPathSegment(value string) string {
-	trimmed := strings.TrimSuffix(value, "/")
-	return trimmed[strings.LastIndex(trimmed, "/")+1:]
+func parseComputeResourceLink(value, project, kind string) (string, isolation.ResourceScope, string, bool) {
+	if value == "" || strings.HasSuffix(value, "/") {
+		return "", "", "", false
+	}
+	parts := strings.Split(value, "/")
+	projectIndex := -1
+	for index, part := range parts {
+		if part != "projects" {
+			continue
+		}
+		if projectIndex != -1 {
+			return "", "", "", false
+		}
+		projectIndex = index
+	}
+	if projectIndex < 0 || projectIndex+6 != len(parts) || parts[projectIndex+1] != project || parts[projectIndex+4] != kind {
+		return "", "", "", false
+	}
+	var scope isolation.ResourceScope
+	switch parts[projectIndex+2] {
+	case "zones":
+		scope = isolation.ResourceScopeZone
+	case "regions":
+		scope = isolation.ResourceScopeRegion
+	default:
+		return "", "", "", false
+	}
+	location, name := parts[projectIndex+3], parts[projectIndex+5]
+	if !runJobNamePattern.MatchString(name) || scope == isolation.ResourceScopeZone && !runZonePattern.MatchString(location) ||
+		scope == isolation.ResourceScopeRegion && !runRegionPattern.MatchString(location) {
+		return "", "", "", false
+	}
+	return name, scope, location, true
+}
+
+func regionForZone(zone string) string {
+	last := strings.LastIndex(zone, "-")
+	if last <= 0 {
+		return ""
+	}
+	return zone[:last]
+}
+
+func canonicalizeWipeInventory(inventory *cleanup.Inventory) {
+	sort.Slice(inventory.Instances, func(i, j int) bool {
+		return inventory.Instances[i].Identity.CanonicalKey < inventory.Instances[j].Identity.CanonicalKey
+	})
+	sort.Slice(inventory.Disks, func(i, j int) bool {
+		return inventory.Disks[i].Identity.CanonicalKey < inventory.Disks[j].Identity.CanonicalKey
+	})
+	sort.Slice(inventory.Firewalls, func(i, j int) bool {
+		return inventory.Firewalls[i].Identity.CanonicalKey < inventory.Firewalls[j].Identity.CanonicalKey
+	})
+	sort.Slice(inventory.Unsupported, func(i, j int) bool {
+		return inventory.Unsupported[i].Identity.CanonicalKey < inventory.Unsupported[j].Identity.CanonicalKey
+	})
+}
+
+func wipeInventoryRevision(inventory cleanup.Inventory) (string, error) {
+	encoded, err := json.Marshal(struct {
+		Domain      string                           `json:"domain"`
+		ProjectID   string                           `json:"projectId"`
+		Exhaustive  bool                             `json:"exhaustive"`
+		Instances   []cleanup.InstanceObservation    `json:"instances"`
+		Disks       []cleanup.DiskObservation        `json:"disks"`
+		Firewalls   []cleanup.FirewallObservation    `json:"firewalls"`
+		Unsupported []cleanup.UnsupportedObservation `json:"unsupported"`
+	}{
+		Domain: wipeInventoryRevisionDomain, ProjectID: inventory.ProjectID, Exhaustive: inventory.Exhaustive,
+		Instances: inventory.Instances, Disks: inventory.Disks, Firewalls: inventory.Firewalls, Unsupported: inventory.Unsupported,
+	})
+	if err != nil {
+		return "", runError(RunFailureSchema, "inventory revision")
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:]), nil
 }
 
 func cloneStringMap(values map[string]string) map[string]string {

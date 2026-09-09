@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation"
@@ -71,12 +72,67 @@ func readDocument(path string) ([]byte, error) {
 }
 
 func decodeStrict(data []byte, target any) error {
+	duplicateDecoder := json.NewDecoder(bytes.NewReader(data))
+	duplicateDecoder.UseNumber()
+	if err := inspectFoldedJSON(duplicateDecoder); err != nil {
+		return errInvalidDocument
+	}
+	if token, err := duplicateDecoder.Token(); !errors.Is(err, io.EOF) || token != nil {
+		return errInvalidDocument
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
 		return errInvalidDocument
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errInvalidDocument
+	}
+	return nil
+}
+
+func inspectFoldedJSON(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, composite := token.(json.Delim)
+	if !composite {
+		return nil
+	}
+	switch delimiter {
+	case '{':
+		seen := make([]string, 0)
+		for decoder.More() {
+			keyToken, keyErr := decoder.Token()
+			if keyErr != nil {
+				return keyErr
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return errInvalidDocument
+			}
+			for _, prior := range seen {
+				if strings.EqualFold(prior, key) {
+					return errInvalidDocument
+				}
+			}
+			seen = append(seen, key)
+			if err := inspectFoldedJSON(decoder); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for decoder.More() {
+			if err := inspectFoldedJSON(decoder); err != nil {
+				return err
+			}
+		}
+	default:
+		return errInvalidDocument
+	}
+	closing, err := decoder.Token()
+	if err != nil || closing != map[json.Delim]json.Delim{'{': '}', '[': ']'}[delimiter] {
 		return errInvalidDocument
 	}
 	return nil
@@ -105,6 +161,9 @@ func loadLifetimeRecords(path string) ([]cleanup.LifetimeRecord, error) {
 	}
 	records := make([]cleanup.LifetimeRecord, 0, len(wire.Records))
 	for _, item := range wire.Records {
+		if !documentUTC(item.CreatedAt) || !documentUTC(item.ExpiresAt) || !documentUTC(item.ObservedAt) || !documentUTC(item.ValidUntil) {
+			return nil, fmt.Errorf("%w: lifetime record %s has a non-UTC timestamp", errInvalidDocument, item.RecordID)
+		}
 		contract := isolation.RunLifetimeContract{
 			ProjectID: item.ProjectID, RunID: item.RunID, Plan: isolation.PlanIdentity{ID: item.PlanID, Hash: item.PlanHash},
 			OperationID: item.OperationID, RecordID: item.RecordID, RecordGeneration: item.RecordGeneration,
@@ -120,6 +179,14 @@ func loadLifetimeRecords(path string) ([]cleanup.LifetimeRecord, error) {
 		}})
 	}
 	return records, nil
+}
+
+func documentUTC(value time.Time) bool {
+	if value.IsZero() {
+		return false
+	}
+	_, offset := value.Zone()
+	return offset == 0
 }
 
 func loadHistory(path string) (cleanup.History, error) {

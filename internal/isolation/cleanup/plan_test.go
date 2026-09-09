@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/cleanup"
 )
@@ -146,7 +147,7 @@ func TestExecuteRecordsBeforeIssuingAndConvergesAfterPartialFailure(t *testing.T
 	if result.Deleted != 1 || result.Failed != 1 || len(result.Deletions) != 2 || len(deleter.calls) != 2 {
 		t.Fatalf("result = %+v calls = %d", result, len(deleter.calls))
 	}
-	if result.Deletions[1].Status != cleanup.DeletionFailed || result.Deletions[1].Failure.String() == "" {
+	if result.Deletions[1].Status != cleanup.DeletionFailed || result.Deletions[1].MutationObservation != domain.MutationUnknown || result.Deletions[1].Failure.String() == "" {
 		t.Fatalf("failed outcome = %+v", result.Deletions[1])
 	}
 	statuses := make([]string, 0, len(journal.deletions))
@@ -162,6 +163,11 @@ func TestExecuteRecordsBeforeIssuingAndConvergesAfterPartialFailure(t *testing.T
 	}
 	if !slices.Equal(statuses, want) {
 		t.Fatalf("deletion records = %v, want %v", statuses, want)
+	}
+	if journal.deletions[0].MutationObservation != domain.MutationNotOccurred || journal.deletions[1].MutationObservation != domain.MutationOccurred ||
+		journal.deletions[2].MutationObservation != domain.MutationNotOccurred || journal.deletions[3].MutationObservation != domain.MutationUnknown {
+		t.Fatalf("mutation observations = %v, %v, %v, %v", journal.deletions[0].MutationObservation, journal.deletions[1].MutationObservation,
+			journal.deletions[2].MutationObservation, journal.deletions[3].MutationObservation)
 	}
 
 	// The next run observes the instance gone and retries the failed disk as
@@ -335,12 +341,18 @@ func TestParseWipeRecordRejectsSemanticallyInvalidSelfHashedRecords(t *testing.T
 		t.Fatalf("Record() error = %v", err)
 	}
 	tests := map[string]func(*cleanup.WipeRecordV1){
-		"empty project":       func(value *cleanup.WipeRecordV1) { value.ProjectID = "" },
-		"unknown disposition": func(value *cleanup.WipeRecordV1) { value.Disposition = "delete-maybe" },
-		"zero planned time":   func(value *cleanup.WipeRecordV1) { value.PlannedAt = time.Time{} },
-		"duplicate sequence":  func(value *cleanup.WipeRecordV1) { value.Deletions[1].Sequence = value.Deletions[0].Sequence },
-		"zero attempt":        func(value *cleanup.WipeRecordV1) { value.Deletions[0].Attempt = 0 },
-		"unknown capability":  func(value *cleanup.WipeRecordV1) { value.Deletions[0].Capability = "compute.snapshots" },
+		"empty project":          func(value *cleanup.WipeRecordV1) { value.ProjectID = "" },
+		"unknown disposition":    func(value *cleanup.WipeRecordV1) { value.Disposition = "delete-maybe" },
+		"zero planned time":      func(value *cleanup.WipeRecordV1) { value.PlannedAt = time.Time{} },
+		"duplicate sequence":     func(value *cleanup.WipeRecordV1) { value.Deletions[1].Sequence = value.Deletions[0].Sequence },
+		"zero attempt":           func(value *cleanup.WipeRecordV1) { value.Deletions[0].Attempt = 0 },
+		"unknown capability":     func(value *cleanup.WipeRecordV1) { value.Deletions[0].Capability = "compute.snapshots" },
+		"invalid scope":          func(value *cleanup.WipeRecordV1) { value.Deletions[0].Scope = isolation.ResourceScopeRegion },
+		"zero provider identity": func(value *cleanup.WipeRecordV1) { value.Deletions[0].ProviderID = "0" },
+		"overflow provider identity": func(value *cleanup.WipeRecordV1) {
+			value.Deletions[0].ProviderID = "99999999999999999999"
+		},
+		"blank observation revision": func(value *cleanup.WipeRecordV1) { value.Deletions[0].ObservationRevision = "" },
 		"duplicate target": func(value *cleanup.WipeRecordV1) {
 			value.Deletions[1] = value.Deletions[0]
 			value.Deletions[1].Sequence = 2
@@ -361,6 +373,40 @@ func TestParseWipeRecordRejectsSemanticallyInvalidSelfHashedRecords(t *testing.T
 				t.Fatalf("ParseWipeRecordV1() error = %v", err)
 			}
 		})
+	}
+}
+
+func TestParseWipeRecordPreservesRegionalDiskScope(t *testing.T) {
+	t.Parallel()
+	plan, err := cleanup.Plan(planInput(t, openState(t), cleanup.History{PriorRuns: 1}))
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	record, err := plan.Record()
+	if err != nil {
+		t.Fatalf("Record() error = %v", err)
+	}
+	record.Deletions = append([]cleanup.PlannedDeletionV1(nil), record.Deletions...)
+	regional := 0
+	for index := range record.Deletions {
+		if record.Deletions[index].Capability != isolation.CleanupComputeDisks {
+			continue
+		}
+		record.Deletions[index].Scope = isolation.ResourceScopeRegion
+		record.Deletions[index].Location = "us-central1"
+		regional++
+	}
+	parsed, err := cleanup.ParseWipeRecordV1(resealWipeRecord(t, record))
+	if err != nil {
+		t.Fatalf("ParseWipeRecordV1() error = %v", err)
+	}
+	for _, deletion := range parsed.Deletions {
+		if deletion.Capability == isolation.CleanupComputeDisks && (deletion.Scope != isolation.ResourceScopeRegion || deletion.Location != "us-central1") {
+			t.Fatalf("regional deletion did not round trip: %+v", deletion)
+		}
+	}
+	if regional == 0 {
+		t.Fatal("fixture had no disk deletion")
 	}
 }
 

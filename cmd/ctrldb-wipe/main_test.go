@@ -88,6 +88,12 @@ func TestLoadersRejectMalformedDocuments(t *testing.T) {
 	if _, err := loadHistory(write("history2.json", `{"schemaVersion":"ctrldb.ctrlboard.dev/test-wipe-history/v1","priorRuns":1,"outstanding":[],"extra":1}`)); !errors.Is(err, errInvalidDocument) {
 		t.Fatalf("unknown history field error = %v", err)
 	}
+	if _, err := loadHistory(write("history-folded-duplicate.json", `{"schemaVersion":"ctrldb.ctrlboard.dev/test-wipe-history/v1","SchemaVersion":"other","priorRuns":1,"outstanding":[]}`)); !errors.Is(err, errInvalidDocument) {
+		t.Fatalf("case-folded duplicate history field error = %v", err)
+	}
+	if _, err := loadHistory(write("history-folded-duplicate.json", `{"schemaVersion":"ctrldb.ctrlboard.dev/test-wipe-history/v1","priorRuns":1,"PriorRuns":2,"outstanding":[]}`)); !errors.Is(err, errInvalidDocument) {
+		t.Fatalf("case-folded duplicate history field error = %v", err)
+	}
 	history, err := loadHistory(write("history3.json", `{"schemaVersion":"ctrldb.ctrlboard.dev/test-wipe-history/v1","priorRuns":3,"outstanding":[{"CanonicalKey":"k","Attempts":2}]}`))
 	if err != nil || history.PriorRuns != 3 || len(history.Outstanding) != 1 {
 		t.Fatalf("history = %+v, %v", history, err)
@@ -113,6 +119,10 @@ func TestLoadersRejectMalformedDocuments(t *testing.T) {
 	}
 	if _, err := loadLifetimeRecords(write("records2.json", record(strings.Repeat("0", 64)))); !errors.Is(err, errInvalidDocument) {
 		t.Fatalf("revision mismatch error = %v", err)
+	}
+	nonUTC := strings.Replace(record(fingerprint), `"createdAt":"2026-09-09T10:00:00Z"`, `"createdAt":"2026-09-09T11:00:00+01:00"`, 1)
+	if _, err := loadLifetimeRecords(write("records-non-utc.json", nonUTC)); !errors.Is(err, errInvalidDocument) {
+		t.Fatalf("non-UTC timestamp error = %v", err)
 	}
 }
 

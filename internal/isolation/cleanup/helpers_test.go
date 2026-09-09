@@ -5,6 +5,7 @@ package cleanup_test
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +134,15 @@ func fullInventory(t *testing.T) (cleanup.Inventory, []cleanup.LifetimeRecord) {
 			{Identity: firewallIdentity(t, runFirewallName(t, otherRunID, isolation.FirewallPurposeIAPSSH)), Description: firewallDescription(t, freshRecord), CreatedAt: freshAt()},
 			{Identity: firewallIdentity(t, "default-allow-internal"), Description: "", CreatedAt: expiredAt()},
 		},
+	}
+	for index := range inventory.Instances {
+		inventory.Instances[index].ProviderID = strconv.Itoa(1000 + index)
+	}
+	for index := range inventory.Disks {
+		inventory.Disks[index].ProviderID = strconv.Itoa(2000 + index)
+	}
+	for index := range inventory.Firewalls {
+		inventory.Firewalls[index].ProviderID = strconv.Itoa(3000 + index)
 	}
 	return inventory, []cleanup.LifetimeRecord{expiredRecord, freshRecord}
 }

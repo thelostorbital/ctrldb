@@ -13,10 +13,19 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 )
+
+func validProviderID(value string) bool {
+	if !providerIDPattern.MatchString(value) {
+		return false
+	}
+	_, err := strconv.ParseUint(value, 10, 64)
+	return err == nil
+}
 
 const (
 	// ModeTestWipe is the only cleanup mode implemented by M1-08.
@@ -39,8 +48,9 @@ var (
 )
 
 var (
-	projectIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
-	sha256Pattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	projectIDPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+	sha256Pattern     = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	providerIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 )
 
 // WipePolicy is the trusted boundary supplied from fixed job configuration.
@@ -53,6 +63,7 @@ type WipePolicy struct {
 // InstanceObservation is one complete Compute instance observation.
 type InstanceObservation struct {
 	Identity      isolation.ResourceIdentity
+	ProviderID    string
 	Labels        map[string]string
 	CreatedAt     time.Time
 	AttachedDisks []string
@@ -62,6 +73,7 @@ type InstanceObservation struct {
 // lists the exact instance names currently using the disk.
 type DiskObservation struct {
 	Identity          isolation.ResourceIdentity
+	ProviderID        string
 	Labels            map[string]string
 	CreatedAt         time.Time
 	AttachedInstances []string
@@ -72,6 +84,7 @@ type DiskObservation struct {
 // description and the durable lifetime record.
 type FirewallObservation struct {
 	Identity    isolation.ResourceIdentity
+	ProviderID  string
 	Description string
 	CreatedAt   time.Time
 }

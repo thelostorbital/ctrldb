@@ -5,26 +5,33 @@ package gcp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
 
 const (
 	schemaSchedulerDescribe = "gcloud-560/scheduler-jobs-describe-v1"
 	schemaSchedulerCreate   = "gcloud-560/scheduler-jobs-create-http-v1"
+	schemaSchedulerList     = "gcloud-560/scheduler-jobs-list-identity-v1"
 	// WipeScheduleUTC is the only schedule the nightly wipe may use (T7).
-	WipeScheduleUTC        = "0 20 * * *"
-	schedulerTimeZone      = "UTC"
-	schedulerHTTPMethod    = "POST"
-	schedulerFormat        = "json(name,schedule,timeZone,attemptDeadline,state,httpTarget.uri,httpTarget.httpMethod,httpTarget.oauthToken.serviceAccountEmail,httpTarget.oauthToken.scope,retryConfig.retryCount)"
-	minSchedulerDeadline   = time.Minute
-	maxSchedulerDeadline   = 30 * time.Minute
-	schedulerStateEnabled  = "ENABLED"
-	schedulerStatePaused   = "PAUSED"
-	schedulerStateDisabled = "DISABLED"
+	WipeScheduleUTC         = "0 20 * * *"
+	schedulerTimeZone       = "UTC"
+	schedulerHTTPMethod     = "POST"
+	schedulerFormat         = "json(name,schedule,timeZone,attemptDeadline,state,httpTarget.uri,httpTarget.httpMethod,httpTarget.oauthToken.serviceAccountEmail,httpTarget.oauthToken.scope,retryConfig.retryCount)"
+	schedulerIdentityFormat = "json(name)"
+	schedulerRevisionDomain = "ctrldb.ctrlboard.dev/gcp/scheduler-job-observation/v1"
+	minSchedulerDeadline    = time.Minute
+	maxSchedulerDeadline    = 30 * time.Minute
+	schedulerStateEnabled   = "ENABLED"
+	schedulerStatePaused    = "PAUSED"
+	schedulerStateDisabled  = "DISABLED"
 )
 
 // SchedulerJobSpec is the complete desired Scheduler job: an OAuth-authenticated
@@ -40,9 +47,11 @@ type SchedulerJobSpec struct {
 
 // SchedulerJobObservation is the typed result of describe or create.
 type SchedulerJobObservation struct {
+	Present         bool
 	Name            string
 	Region          string
 	Project         string
+	ProviderID      string
 	Schedule        string
 	TimeZone        string
 	URI             string
@@ -53,6 +62,14 @@ type SchedulerJobObservation struct {
 	RetryCount      int64
 	State           string
 	Matches         bool
+	Revision        string
+	seal            string
+}
+
+// Sealed reports whether this observation was produced unchanged by the
+// adapter from strict provider JSON.
+func (observed SchedulerJobObservation) Sealed() bool {
+	return observed.seal != "" && observed.seal == observed.Revision && observed.Revision == schedulerObservationRevision(observed)
 }
 
 // TargetURI renders the exact v2 execution endpoint for the desired job.
@@ -77,6 +94,9 @@ func (client *RunClient) validateSchedulerSpec(spec SchedulerJobSpec) error {
 }
 
 func (client *RunClient) prepareScheduler(authorization RunMutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, spec SchedulerJobSpec) error {
+	if client == nil || client.boundary == nil {
+		return runError(RunFailureInvalid, "client")
+	}
 	if err := client.authorize(authorization, intent, resources, bootstrap.ResourceRunJob, bootstrap.ResourceSchedulerJob); err != nil {
 		return err
 	}
@@ -84,8 +104,11 @@ func (client *RunClient) prepareScheduler(authorization RunMutationAuthorization
 		return err
 	}
 	job, scheduler := resources[0], resources[1]
-	if job.Name != spec.TargetJob || job.Location != spec.Region || scheduler.Name != spec.Name || scheduler.Location != spec.Region ||
-		scheduler.ParentProviderID != job.ProviderID {
+	expectedJobProviderID := "projects/" + client.project + "/regions/" + spec.Region + "/" + string(bootstrap.ResourceRunJob) + "/" + spec.TargetJob
+	expectedSchedulerProviderID := "projects/" + client.project + "/locations/" + spec.Region + "/jobs/" + spec.Name
+	if job.ID != "test-wipe-job" || job.Name != spec.TargetJob || job.Location != spec.Region || job.ProviderID != expectedJobProviderID || job.ParentProviderID != "" ||
+		scheduler.ID != "test-wipe-scheduler" || scheduler.Name != spec.Name || scheduler.Location != spec.Region ||
+		scheduler.ProviderID != expectedSchedulerProviderID || scheduler.ParentProviderID != expectedJobProviderID {
 		return runError(RunFailureUnauthorized, "scheduler identity does not match the desired resources")
 	}
 	return nil
@@ -97,35 +120,79 @@ func (client *RunClient) DescribeSchedulerJob(ctx context.Context, authorization
 	if err := client.prepareScheduler(authorization, intent, resources, spec); err != nil {
 		return SchedulerJobObservation{}, err
 	}
-	data, err := client.run(ctx, schemaSchedulerDescribe, client.arguments(schedulerFormat, "scheduler", "jobs", "describe", spec.Name, "--location="+spec.Region))
-	if err != nil {
-		return SchedulerJobObservation{}, err
-	}
-	return client.parseScheduler(data, spec, schemaSchedulerDescribe)
+	return client.observeScheduler(ctx, spec)
 }
 
 // CreateSchedulerJob creates the nightly trigger with OAuth to the exact Run
 // Jobs v2 endpoint and verifies the observed job. Update is intentionally not
 // exposed: a drifted scheduler is reported for explicit compensation.
-func (client *RunClient) CreateSchedulerJob(ctx context.Context, authorization RunMutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, spec SchedulerJobSpec) (SchedulerJobObservation, error) {
+func (client *RunClient) CreateSchedulerJob(ctx context.Context, authorization RunMutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, before SchedulerJobObservation, spec SchedulerJobSpec) (SchedulerJobObservation, error) {
+	if ctx == nil {
+		return SchedulerJobObservation{}, runError(RunFailureInvalid, schemaSchedulerCreate)
+	}
 	if err := client.prepareScheduler(authorization, intent, resources, spec); err != nil {
 		return SchedulerJobObservation{}, err
 	}
-	data, err := client.run(ctx, schemaSchedulerCreate, client.arguments(schedulerFormat, schedulerCreateArguments(client.project, spec)...))
+	stepContext, cancel := context.WithTimeout(ctx, time.Duration(intent.TimeoutSeconds)*time.Second)
+	defer cancel()
+	if !before.Sealed() || before.Present || before.Name != spec.Name || before.Project != client.project || before.Region != spec.Region {
+		return SchedulerJobObservation{}, runError(RunFailureUnsealed, "scheduler observation")
+	}
+	current, err := client.observeScheduler(stepContext, spec)
 	if err != nil {
-		if runErr, ok := err.(*RunError); ok && runErr.kind == RunFailureAbsent {
-			return SchedulerJobObservation{}, runError(RunFailureProcess, schemaSchedulerCreate)
+		return SchedulerJobObservation{}, err
+	}
+	if current.Revision != before.Revision {
+		return current, runError(RunFailureDrift, "scheduler observation")
+	}
+	if err := client.revalidateAuthorization(authorization); err != nil {
+		return SchedulerJobObservation{}, err
+	}
+	_, mutationErr := client.run(stepContext, schemaSchedulerCreate, client.arguments(schedulerFormat, schedulerCreateArguments(client.project, spec)...))
+	observed, err := client.observeScheduler(stepContext, spec)
+	if err != nil {
+		if mutationErr != nil {
+			return SchedulerJobObservation{}, runMutationError(mutationErr, RunFailureProcess, schemaSchedulerCreate, domain.MutationUnknown)
 		}
-		return SchedulerJobObservation{}, err
+		return SchedulerJobObservation{}, runMutationError(err, RunFailureVerification, schemaSchedulerCreate, domain.MutationOccurred)
 	}
-	observed, err := client.parseScheduler(data, spec, schemaSchedulerCreate)
-	if err != nil {
-		return SchedulerJobObservation{}, err
+	if mutationErr != nil {
+		return observed, runMutationError(mutationErr, RunFailureProcess, schemaSchedulerCreate, domain.MutationUnknown)
 	}
-	if !observed.Matches || observed.State != schedulerStateEnabled {
-		return observed, runError(RunFailureVerification, schemaSchedulerCreate)
+	if !observed.Present || !observed.Matches || observed.State != schedulerStateEnabled {
+		return observed, runMutationError(runError(RunFailureVerification, schemaSchedulerCreate), RunFailureVerification, schemaSchedulerCreate, domain.MutationOccurred)
 	}
 	return observed, nil
+}
+
+func (client *RunClient) observeScheduler(ctx context.Context, spec SchedulerJobSpec) (SchedulerJobObservation, error) {
+	fullName := schedulerProviderID(client.project, spec)
+	data, err := client.run(ctx, schemaSchedulerList, client.arguments(schedulerIdentityFormat,
+		"scheduler", "jobs", "list", "--location="+spec.Region, "--filter=name="+fullName))
+	if err != nil {
+		return SchedulerJobObservation{}, err
+	}
+	var identities []struct {
+		Name string `json:"name"`
+	}
+	if decodeNetworkProviderJSON(data, &identities) != nil || len(identities) > 1 {
+		return SchedulerJobObservation{}, runError(RunFailureSchema, schemaSchedulerList)
+	}
+	if len(identities) == 0 {
+		return sealSchedulerObservation(SchedulerJobObservation{Name: spec.Name, Region: spec.Region, Project: client.project}), nil
+	}
+	if identities[0].Name != fullName {
+		return SchedulerJobObservation{}, runError(RunFailureSchema, schemaSchedulerList)
+	}
+	return client.readScheduler(ctx, spec, schemaSchedulerDescribe)
+}
+
+func (client *RunClient) readScheduler(ctx context.Context, spec SchedulerJobSpec, source string) (SchedulerJobObservation, error) {
+	data, err := client.run(ctx, source, client.arguments(schedulerFormat, "scheduler", "jobs", "describe", spec.Name, "--location="+spec.Region))
+	if err != nil {
+		return SchedulerJobObservation{}, err
+	}
+	return client.parseScheduler(data, spec, source)
 }
 
 func schedulerCreateArguments(project string, spec SchedulerJobSpec) []string {
@@ -141,6 +208,10 @@ func schedulerCreateArguments(project string, spec SchedulerJobSpec) []string {
 		"--oauth-service-account-email=" + spec.ServiceAccount,
 		"--oauth-token-scope=" + CloudPlatformOAuthScope,
 	}
+}
+
+func schedulerProviderID(project string, spec SchedulerJobSpec) string {
+	return "projects/" + project + "/locations/" + spec.Region + "/jobs/" + spec.Name
 }
 
 type schedulerJobDescribeWire struct {
@@ -164,10 +235,10 @@ type schedulerJobDescribeWire struct {
 
 func (client *RunClient) parseScheduler(data []byte, spec SchedulerJobSpec, source string) (SchedulerJobObservation, error) {
 	var wire schedulerJobDescribeWire
-	if err := decodeProviderJSON(data, &wire, false); err != nil {
+	if err := decodeNetworkProviderJSON(data, &wire); err != nil {
 		return SchedulerJobObservation{}, runError(RunFailureSchema, source)
 	}
-	fullName := "projects/" + client.project + "/locations/" + spec.Region + "/jobs/" + spec.Name
+	fullName := schedulerProviderID(client.project, spec)
 	if wire.Name != fullName {
 		return SchedulerJobObservation{}, runError(RunFailureSchema, source)
 	}
@@ -177,7 +248,7 @@ func (client *RunClient) parseScheduler(data []byte, spec SchedulerJobSpec, sour
 		return SchedulerJobObservation{}, runError(RunFailureSchema, source)
 	}
 	observed := SchedulerJobObservation{
-		Name: spec.Name, Region: spec.Region, Project: client.project, Schedule: wire.Schedule, TimeZone: wire.TimeZone,
+		Present: true, Name: spec.Name, Region: spec.Region, Project: client.project, ProviderID: fullName, Schedule: wire.Schedule, TimeZone: wire.TimeZone,
 		URI: wire.HTTPTarget.URI, HTTPMethod: wire.HTTPTarget.HTTPMethod, OAuthAccount: wire.HTTPTarget.OAuthToken.ServiceAccountEmail,
 		OAuthScope: wire.HTTPTarget.OAuthToken.Scope, AttemptDeadline: wire.AttemptDeadline, RetryCount: wire.RetryConfig.RetryCount, State: wire.State,
 	}
@@ -186,5 +257,25 @@ func (client *RunClient) parseScheduler(data []byte, spec SchedulerJobSpec, sour
 		observed.URI == spec.TargetURI(client.project) && observed.HTTPMethod == schedulerHTTPMethod &&
 		observed.OAuthAccount == spec.ServiceAccount && observed.OAuthScope == CloudPlatformOAuthScope &&
 		observed.AttemptDeadline == wantDeadline && observed.RetryCount == 0
-	return observed, nil
+	return sealSchedulerObservation(observed), nil
+}
+
+func sealSchedulerObservation(observed SchedulerJobObservation) SchedulerJobObservation {
+	observed.Revision = schedulerObservationRevision(observed)
+	observed.seal = observed.Revision
+	return observed
+}
+
+func schedulerObservationRevision(observed SchedulerJobObservation) string {
+	observed.Revision = ""
+	observed.seal = ""
+	encoded, err := json.Marshal(struct {
+		Domain      string                  `json:"domain"`
+		Observation SchedulerJobObservation `json:"observation"`
+	}{Domain: schedulerRevisionDomain, Observation: observed})
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
 }

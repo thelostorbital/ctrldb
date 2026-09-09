@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/redact"
 )
@@ -33,12 +34,13 @@ type Deleter interface {
 
 // DeletionOutcome is the typed, redacted result of one attempted deletion.
 type DeletionOutcome struct {
-	Sequence   int
-	Capability isolation.CleanupCapability
-	Identity   isolation.ResourceIdentity
-	Attempt    uint32
-	Status     DeletionStatus
-	Failure    redact.Text
+	Sequence            int
+	Capability          isolation.CleanupCapability
+	Identity            isolation.ResourceIdentity
+	Attempt             uint32
+	Status              DeletionStatus
+	MutationObservation domain.MutationObservation
+	Failure             redact.Text
 }
 
 // WipeResult is the typed, redacted outcome of one execution. Counts and
@@ -147,7 +149,8 @@ func executeDeletion(ctx context.Context, planIntegrity string, deletion Deletio
 		return outcome, fmt.Errorf("%w: inventory window expired before deletion intent", ErrWipeExecution)
 	}
 	issued, err := sealDeletionRecord(DeletionRecordV1{
-		PlanIntegrity: planIntegrity, Deletion: plannedDeletion(deletion), Status: DeletionIssued, IssuedAt: issuedAt, Failure: redact.Sanitize(""),
+		PlanIntegrity: planIntegrity, Deletion: plannedDeletion(deletion), Status: DeletionIssued,
+		MutationObservation: domain.MutationNotOccurred, IssuedAt: issuedAt, Failure: redact.Sanitize(""),
 	})
 	if err != nil {
 		return outcome, err
@@ -170,12 +173,15 @@ func executeDeletion(ctx context.Context, planIntegrity string, deletion Deletio
 	final.CompletedAt = &completedAt
 	if deleteErr != nil {
 		final.Status = DeletionFailed
+		final.MutationObservation = deletionMutationObservation(deleteErr)
 		final.Failure = redact.Sanitize(deleteErr.Error())
 		outcome.Failure = final.Failure
 	} else {
 		final.Status = DeletionDeleted
+		final.MutationObservation = domain.MutationOccurred
 		outcome.Status = DeletionDeleted
 	}
+	outcome.MutationObservation = final.MutationObservation
 	final, err = sealDeletionRecord(final)
 	if err != nil {
 		return outcome, err
@@ -189,4 +195,14 @@ func executeDeletion(ctx context.Context, planIntegrity string, deletion Deletio
 		return outcome, fmt.Errorf("%w: deletion %d failed", ErrWipeExecution, deletion.Sequence)
 	}
 	return outcome, nil
+}
+
+func deletionMutationObservation(err error) domain.MutationObservation {
+	var reporter interface {
+		Mutation() domain.MutationObservation
+	}
+	if errors.As(err, &reporter) && reporter.Mutation().Valid() {
+		return reporter.Mutation()
+	}
+	return domain.MutationUnknown
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/redact"
 )
@@ -36,22 +37,26 @@ const (
 
 // PlannedDeletionV1 is the durable, seal-free projection of one deletion.
 type PlannedDeletionV1 struct {
-	Sequence   int                         `json:"sequence"`
-	Capability isolation.CleanupCapability `json:"capability"`
-	Project    string                      `json:"project"`
-	Location   string                      `json:"location"`
-	Name       string                      `json:"name"`
-	RunID      string                      `json:"runId"`
-	CreatedAt  time.Time                   `json:"createdAt"`
-	ExpiredAt  time.Time                   `json:"expiredAt"`
-	KeepDisks  bool                        `json:"keepDisks"`
-	Attempt    uint32                      `json:"attempt"`
+	Sequence            int                         `json:"sequence"`
+	Capability          isolation.CleanupCapability `json:"capability"`
+	Project             string                      `json:"project"`
+	Scope               isolation.ResourceScope     `json:"scope"`
+	Location            string                      `json:"location"`
+	Name                string                      `json:"name"`
+	ProviderID          string                      `json:"providerId"`
+	ObservationRevision string                      `json:"observationRevision"`
+	RunID               string                      `json:"runId"`
+	CreatedAt           time.Time                   `json:"createdAt"`
+	ExpiredAt           time.Time                   `json:"expiredAt"`
+	KeepDisks           bool                        `json:"keepDisks"`
+	Attempt             uint32                      `json:"attempt"`
 }
 
 // RecordedResourceV1 is one non-deleted resource the wipe accounted for.
 type RecordedResourceV1 struct {
 	Capability isolation.CleanupCapability `json:"capability,omitempty"`
 	Project    string                      `json:"project"`
+	Scope      isolation.ResourceScope     `json:"scope"`
 	Location   string                      `json:"location"`
 	Name       string                      `json:"name"`
 	Reason     string                      `json:"reason,omitempty"`
@@ -87,14 +92,15 @@ type WipeRecordV1 struct {
 // again with its outcome. The pre-issue record makes a crash between record
 // and provider call visible to the next run.
 type DeletionRecordV1 struct {
-	SchemaVersion   string            `json:"schemaVersion"`
-	PlanIntegrity   string            `json:"planIntegritySha256"`
-	Deletion        PlannedDeletionV1 `json:"deletion"`
-	Status          DeletionStatus    `json:"status"`
-	IssuedAt        time.Time         `json:"issuedAt"`
-	CompletedAt     *time.Time        `json:"completedAt,omitempty"`
-	Failure         redact.Text       `json:"failure"`
-	IntegritySHA256 string            `json:"integritySha256"`
+	SchemaVersion       string                     `json:"schemaVersion"`
+	PlanIntegrity       string                     `json:"planIntegritySha256"`
+	Deletion            PlannedDeletionV1          `json:"deletion"`
+	Status              DeletionStatus             `json:"status"`
+	MutationObservation domain.MutationObservation `json:"mutationObservation"`
+	IssuedAt            time.Time                  `json:"issuedAt"`
+	CompletedAt         *time.Time                 `json:"completedAt,omitempty"`
+	Failure             redact.Text                `json:"failure"`
+	IntegritySHA256     string                     `json:"integritySha256"`
 }
 
 // Record returns the canonical durable record for a sealed plan.
@@ -198,7 +204,7 @@ func validateWipeRecord(record WipeRecordV1) error {
 			!retained.ExpiresAt.After(record.PlannedAt) || len(retained.BlockedBy) != 0 {
 			return ErrInvalidWipeRecord
 		}
-		key, err := recordedResourceKey(record.ProjectID, retained.Capability, retained.Project, retained.Location, retained.Name)
+		key, err := recordedResourceKey(record.ProjectID, retained.Capability, retained.Project, retained.Scope, retained.Location, retained.Name)
 		rank := cleanupCapabilityRank(retained.Capability)
 		if err != nil || rank < previousRank || rank == previousRank && key <= previousKey || addRecordKey(seen, key) != nil {
 			return ErrInvalidWipeRecord
@@ -211,7 +217,7 @@ func validateWipeRecord(record WipeRecordV1) error {
 			deferred.ExpiresAt != nil || len(deferred.BlockedBy) == 0 || !sort.StringsAreSorted(deferred.BlockedBy) || hasDuplicateStrings(deferred.BlockedBy) {
 			return ErrInvalidWipeRecord
 		}
-		key, err := recordedResourceKey(record.ProjectID, deferred.Capability, deferred.Project, deferred.Location, deferred.Name)
+		key, err := recordedResourceKey(record.ProjectID, deferred.Capability, deferred.Project, deferred.Scope, deferred.Location, deferred.Name)
 		if err != nil || key <= previousKey || addRecordKey(seen, key) != nil {
 			return ErrInvalidWipeRecord
 		}
@@ -224,7 +230,7 @@ func validateWipeRecord(record WipeRecordV1) error {
 			(protected.Name != isolation.TestIAPSSHFirewallName && protected.Name != isolation.TestInternalFirewallName) {
 			return ErrInvalidWipeRecord
 		}
-		key, err := recordedResourceKey(record.ProjectID, isolation.CleanupComputeFirewalls, protected.Project, protected.Location, protected.Name)
+		key, err := recordedResourceKey(record.ProjectID, isolation.CleanupComputeFirewalls, protected.Project, protected.Scope, protected.Location, protected.Name)
 		if err != nil || key <= previousKey || addRecordKey(seen, key) != nil {
 			return ErrInvalidWipeRecord
 		}
@@ -259,21 +265,33 @@ func validatePlannedDeletion(record WipeRecordV1, deletion PlannedDeletionV1, se
 	if deletion.KeepDisks != (deletion.Capability == isolation.CleanupComputeInstances) {
 		return "", ErrInvalidWipeRecord
 	}
-	return recordedResourceKey(record.ProjectID, deletion.Capability, deletion.Project, deletion.Location, deletion.Name)
+	if !validProviderID(deletion.ProviderID) || !sha256Pattern.MatchString(deletion.ObservationRevision) {
+		return "", ErrInvalidWipeRecord
+	}
+	return recordedResourceKey(record.ProjectID, deletion.Capability, deletion.Project, deletion.Scope, deletion.Location, deletion.Name)
 }
 
-func recordedResourceKey(wantProject string, capability isolation.CleanupCapability, project, location, name string) (string, error) {
+func recordedResourceKey(wantProject string, capability isolation.CleanupCapability, project string, scope isolation.ResourceScope, location, name string) (string, error) {
 	if project != wantProject || strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) {
 		return "", ErrInvalidWipeRecord
 	}
 	identity := isolation.ResourceIdentity{Project: project, Service: isolation.ComputeServiceName, Location: location, Name: name}
 	switch capability {
 	case isolation.CleanupComputeInstances:
-		identity.Kind, identity.Scope = isolation.ComputeInstanceKind, isolation.ResourceScopeZone
+		identity.Kind, identity.Scope = isolation.ComputeInstanceKind, scope
+		if scope != isolation.ResourceScopeZone {
+			return "", ErrInvalidWipeRecord
+		}
 	case isolation.CleanupComputeDisks:
-		identity.Kind, identity.Scope = isolation.ComputeDiskKind, isolation.ResourceScopeZone
+		identity.Kind, identity.Scope = isolation.ComputeDiskKind, scope
+		if scope != isolation.ResourceScopeZone && scope != isolation.ResourceScopeRegion {
+			return "", ErrInvalidWipeRecord
+		}
 	case isolation.CleanupComputeFirewalls:
-		identity.Kind, identity.Scope = isolation.ComputeFirewallKind, isolation.ResourceScopeGlobal
+		identity.Kind, identity.Scope = isolation.ComputeFirewallKind, scope
+		if scope != isolation.ResourceScopeGlobal {
+			return "", ErrInvalidWipeRecord
+		}
 	default:
 		return "", ErrInvalidWipeRecord
 	}
@@ -320,19 +338,19 @@ func planRecord(plan WipePlan) WipeRecordV1 {
 	for _, retained := range selection.Retained {
 		expires := retained.ExpiresAt
 		record.Retained = append(record.Retained, RecordedResourceV1{
-			Capability: retained.Capability, Project: retained.Identity.Project, Location: retained.Identity.Location,
+			Capability: retained.Capability, Project: retained.Identity.Project, Scope: retained.Identity.Scope, Location: retained.Identity.Location,
 			Name: retained.Identity.Name, Reason: "not expired", ExpiresAt: &expires,
 		})
 	}
 	for _, deferred := range selection.Deferred {
 		record.Deferred = append(record.Deferred, RecordedResourceV1{
-			Capability: isolation.CleanupComputeDisks, Project: deferred.Identity.Project, Location: deferred.Identity.Location,
+			Capability: isolation.CleanupComputeDisks, Project: deferred.Identity.Project, Scope: deferred.Identity.Scope, Location: deferred.Identity.Location,
 			Name: deferred.Identity.Name, Reason: deferred.Reason, BlockedBy: append([]string(nil), deferred.BlockedBy...),
 		})
 	}
 	for _, protected := range selection.Protected {
 		record.Protected = append(record.Protected, RecordedResourceV1{
-			Project: protected.Identity.Project, Location: protected.Identity.Location,
+			Project: protected.Identity.Project, Scope: protected.Identity.Scope, Location: protected.Identity.Location,
 			Name: protected.Identity.Name, Reason: "permanent harness singleton",
 		})
 	}
@@ -342,7 +360,8 @@ func planRecord(plan WipePlan) WipeRecordV1 {
 func plannedDeletion(deletion Deletion) PlannedDeletionV1 {
 	return PlannedDeletionV1{
 		Sequence: deletion.Sequence, Capability: deletion.Capability, Project: deletion.Identity.Project,
-		Location: deletion.Identity.Location, Name: deletion.Identity.Name, RunID: deletion.RunID,
+		Scope: deletion.Identity.Scope, Location: deletion.Identity.Location, Name: deletion.Identity.Name,
+		ProviderID: deletion.ProviderID, ObservationRevision: deletion.ObservationRevision, RunID: deletion.RunID,
 		CreatedAt: deletion.CreatedAt, ExpiredAt: deletion.ExpiredAt, KeepDisks: deletion.KeepDisks, Attempt: deletion.Attempt,
 	}
 }

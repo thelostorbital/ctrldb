@@ -71,7 +71,7 @@ func TestSelectHonorsExactMaxLifetimeBoundary(t *testing.T) {
 			t.Parallel()
 			inventory := cleanup.Inventory{
 				ProjectID: testProject, Revision: testRevision, ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(time.Minute), Exhaustive: true,
-				Instances: []cleanup.InstanceObservation{{Identity: instanceIdentity(t, "ctrldb-test-run-0a1b-node"), Labels: runLabels(testRunID), CreatedAt: testNow.Add(-test.age)}},
+				Instances: []cleanup.InstanceObservation{{Identity: instanceIdentity(t, "ctrldb-test-run-0a1b-node"), ProviderID: "1001", Labels: runLabels(testRunID), CreatedAt: testNow.Add(-test.age)}},
 			}
 			selection, err := cleanup.Select(testPolicy(), isolation.InitialCleanupCapabilities(), inventory, nil, testNow)
 			if err != nil {
@@ -88,9 +88,9 @@ func TestSelectDefersExpiredDiskAttachedToUnselectedInstance(t *testing.T) {
 	t.Parallel()
 	inventory := cleanup.Inventory{
 		ProjectID: testProject, Revision: testRevision, ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(time.Minute), Exhaustive: true,
-		Instances: []cleanup.InstanceObservation{{Identity: instanceIdentity(t, "ctrldb-test-run-9z8y-node"), Labels: runLabels(otherRunID), CreatedAt: freshAt(), AttachedDisks: []string{"ctrldb-test-run-0a1b-data"}}},
+		Instances: []cleanup.InstanceObservation{{Identity: instanceIdentity(t, "ctrldb-test-run-9z8y-node"), ProviderID: "1002", Labels: runLabels(otherRunID), CreatedAt: freshAt(), AttachedDisks: []string{"ctrldb-test-run-0a1b-data"}}},
 		Disks: []cleanup.DiskObservation{{
-			Identity: diskIdentity(t, "ctrldb-test-run-0a1b-data"), Labels: runLabels(testRunID), CreatedAt: expiredAt(),
+			Identity: diskIdentity(t, "ctrldb-test-run-0a1b-data"), ProviderID: "2001", Labels: runLabels(testRunID), CreatedAt: expiredAt(),
 			AttachedInstances: []string{"ctrldb-test-run-9z8y-node"},
 		}},
 	}
@@ -161,6 +161,9 @@ func TestSelectRefusesEveryAmbiguousOrUnsafeInventory(t *testing.T) {
 		}, wantErr: cleanup.ErrInventoryRefused},
 		{name: "duplicate identity", mutate: func(_ *testing.T, inventory *cleanup.Inventory, _ *[]cleanup.LifetimeRecord, _ *cleanup.WipePolicy) {
 			inventory.Instances = append(inventory.Instances, inventory.Instances[0])
+		}, wantErr: cleanup.ErrInventoryRefused},
+		{name: "overflowing provider identity", mutate: func(_ *testing.T, inventory *cleanup.Inventory, _ *[]cleanup.LifetimeRecord, _ *cleanup.WipePolicy) {
+			inventory.Instances[0].ProviderID = "99999999999999999999"
 		}, wantErr: cleanup.ErrInventoryRefused},
 		{name: "disk listed as instance", mutate: func(t *testing.T, inventory *cleanup.Inventory, _ *[]cleanup.LifetimeRecord, _ *cleanup.WipePolicy) {
 			inventory.Instances[0].Identity = diskIdentity(t, "ctrldb-test-run-0a1b-node-x")
@@ -239,13 +242,13 @@ func TestSelectNeverTargetsPermanentOrForeignResources(t *testing.T) {
 	inventory := cleanup.Inventory{
 		ProjectID: testProject, Revision: testRevision, ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(time.Minute), Exhaustive: true,
 		Instances: []cleanup.InstanceObservation{
-			{Identity: instanceIdentity(t, "ctrldb-prod-db-1"), Labels: map[string]string{config.LabelManagedBy: config.LabelManagedByValue, config.LabelEnvironment: "production"}, CreatedAt: expiredAt()},
-			{Identity: instanceIdentity(t, "ctrldb-rst-rehearsal"), Labels: map[string]string{config.LabelManagedBy: config.LabelManagedByValue, config.LabelEnvironment: "production"}, CreatedAt: expiredAt()},
+			{Identity: instanceIdentity(t, "ctrldb-prod-db-1"), ProviderID: "1003", Labels: map[string]string{config.LabelManagedBy: config.LabelManagedByValue, config.LabelEnvironment: "production"}, CreatedAt: expiredAt()},
+			{Identity: instanceIdentity(t, "ctrldb-rst-rehearsal"), ProviderID: "1004", Labels: map[string]string{config.LabelManagedBy: config.LabelManagedByValue, config.LabelEnvironment: "production"}, CreatedAt: expiredAt()},
 		},
 		Firewalls: []cleanup.FirewallObservation{
-			{Identity: firewallIdentity(t, isolation.TestIAPSSHFirewallName), CreatedAt: expiredAt()},
-			{Identity: firewallIdentity(t, isolation.TestInternalFirewallName), CreatedAt: expiredAt()},
-			{Identity: firewallIdentity(t, "ctrldb-prod-lease-abc"), CreatedAt: expiredAt()},
+			{Identity: firewallIdentity(t, isolation.TestIAPSSHFirewallName), ProviderID: "3001", CreatedAt: expiredAt()},
+			{Identity: firewallIdentity(t, isolation.TestInternalFirewallName), ProviderID: "3002", CreatedAt: expiredAt()},
+			{Identity: firewallIdentity(t, "ctrldb-prod-lease-abc"), ProviderID: "3003", CreatedAt: expiredAt()},
 		},
 	}
 	selection, err := cleanup.Select(testPolicy(), isolation.InitialCleanupCapabilities(), inventory, nil, testNow)

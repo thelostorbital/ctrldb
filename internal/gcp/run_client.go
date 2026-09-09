@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,12 +32,14 @@ const (
 var (
 	ErrRunRejected = errors.New("gcp run request rejected")
 
-	runProjectPattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
-	runRegionPattern      = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+[0-9]+$`)
-	runZonePattern        = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+[0-9]+-[a-z]$`)
-	runSHA256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	runOperationIDPattern = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
-	runStepIDPattern      = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	runProjectPattern       = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+	runRegionPattern        = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+[0-9]+$`)
+	runZonePattern          = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+[0-9]+-[a-z]$`)
+	runSHA256Pattern        = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	computeNumericIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+	runOperationIDPattern   = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
+	runStepIDPattern        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	runProviderUIDPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	// runJobNamePattern is the documented Cloud Run job name constraint: a
 	// lowercase RFC 1035 label of at most 63 characters.
 	runJobNamePattern = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -68,8 +71,9 @@ const (
 // RunError is the only error type the Run/Scheduler adapter returns. Source
 // names the closed operation, never provider output.
 type RunError struct {
-	kind   RunFailureKind
-	source string
+	kind     RunFailureKind
+	source   string
+	mutation domain.MutationObservation
 }
 
 func (failure *RunError) Error() string {
@@ -87,8 +91,26 @@ func (failure *RunError) Kind() RunFailureKind {
 	return failure.kind
 }
 
+// Mutation reports the conservative provider-mutation classification. Read
+// and admission failures are not-occurred; an interrupted write is unknown;
+// a successful write whose post-verification fails is occurred.
+func (failure *RunError) Mutation() domain.MutationObservation {
+	if failure == nil || failure.mutation == "" {
+		return domain.MutationNotOccurred
+	}
+	return failure.mutation
+}
+
 func runError(kind RunFailureKind, source string) error {
-	return &RunError{kind: kind, source: source}
+	return &RunError{kind: kind, source: source, mutation: domain.MutationNotOccurred}
+}
+
+func runMutationError(err error, fallbackKind RunFailureKind, fallbackSource string, mutation domain.MutationObservation) error {
+	var failure *RunError
+	if errors.As(err, &failure) {
+		return &RunError{kind: failure.kind, source: failure.source, mutation: mutation}
+	}
+	return &RunError{kind: fallbackKind, source: fallbackSource, mutation: mutation}
 }
 
 // RunClientOptions mirrors ReadClientOptions. The adapter is pinned to one
@@ -174,13 +196,16 @@ type RunMutationAuthorization struct {
 }
 
 func (client *RunClient) authorize(authorization RunMutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, kinds ...bootstrap.ResourceKind) error {
+	if err := validateRunIntent(intent); err != nil {
+		return err
+	}
 	for _, value := range []string{authorization.PlanDocumentSHA256, authorization.PlanV1Hash, authorization.EnvelopeBindingSHA256, authorization.ObservationRevision} {
 		if !runSHA256Pattern.MatchString(value) {
 			return runError(RunFailureUnauthorized, "authorization hashes")
 		}
 	}
 	if !runOperationIDPattern.MatchString(authorization.OperationID) || !runStepIDPattern.MatchString(authorization.StepID) ||
-		authorization.Attempt == 0 || authorization.ClaimGeneration == 0 || !authorization.ExecutingIdentity.Valid() {
+		authorization.Attempt == 0 || authorization.Attempt > intent.Retry.MaxAttempts || authorization.ClaimGeneration == 0 || !authorization.ExecutingIdentity.Valid() {
 		return runError(RunFailureUnauthorized, "authorization claim")
 	}
 	for _, value := range []time.Time{authorization.ObservedAt, authorization.ValidUntil, authorization.Now} {
@@ -196,7 +221,10 @@ func (client *RunClient) authorize(authorization RunMutationAuthorization, inten
 		authorization.Now.Before(authorization.ObservedAt) || !authorization.Now.Before(authorization.ValidUntil) {
 		return runError(RunFailureUnauthorized, "authorization freshness")
 	}
-	if intent.Kind != bootstrap.IntentNightlyWipe || intent.StepID != authorization.StepID ||
+	if err := client.revalidateAuthorization(authorization); err != nil {
+		return err
+	}
+	if intent.StepID != authorization.StepID ||
 		intent.EnvelopeBindingSHA256 != authorization.EnvelopeBindingSHA256 || intent.ExecutingIdentity != authorization.ExecutingIdentity {
 		return runError(RunFailureUnauthorized, "intent binding")
 	}
@@ -212,6 +240,33 @@ func (client *RunClient) authorize(authorization RunMutationAuthorization, inten
 	return nil
 }
 
+func validateRunIntent(intent bootstrap.StepIntent) error {
+	if intent.Kind != bootstrap.IntentNightlyWipe || intent.StepID != "t7-nightly-wipe" ||
+		intent.ExecutingIdentity != domain.IdentityHuman ||
+		!equalStrings(intent.ResourceIDs, []string{"test-wipe-job", "test-wipe-scheduler"}) ||
+		!equalStrings(intent.Dependencies, []string{"t6-control-prefix"}) ||
+		intent.Retry.MaxAttempts != 3 || intent.Retry.InitialBackoffSeconds != 5 || intent.Retry.MaxBackoffSeconds != 30 ||
+		intent.TimeoutSeconds != 180 || !intent.CancelSafe || intent.PointOfNoReturn != bootstrap.PONRReversible || intent.Transition != nil {
+		return runError(RunFailureUnauthorized, "intent contract")
+	}
+	if !runSHA256Pattern.MatchString(intent.EnvelopeBindingSHA256) {
+		return runError(RunFailureUnauthorized, "intent binding")
+	}
+	return nil
+}
+
+func (client *RunClient) revalidateAuthorization(authorization RunMutationAuthorization) error {
+	now := client.clock()
+	if now.IsZero() {
+		return runError(RunFailureUnauthorized, "authorization clock")
+	}
+	if _, offset := now.Zone(); offset != 0 || now.Before(authorization.Now) ||
+		now.Before(authorization.ObservedAt) || !now.Before(authorization.ValidUntil) {
+		return runError(RunFailureUnauthorized, "authorization freshness")
+	}
+	return nil
+}
+
 func (client *RunClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {
 	if client == nil || ctx == nil {
 		return nil, runError(RunFailureInvalid, source)
@@ -222,10 +277,6 @@ func (client *RunClient) run(ctx context.Context, source string, arguments []str
 		Timeout:     client.commandTimeout, StdoutLimitBytes: runStdoutLimit, StderrLimitBytes: runStderrLimit,
 	})
 	if err != nil {
-		var failure *processFailure
-		if errors.As(err, &failure) && failure.kind == processFailureExit {
-			return nil, runError(RunFailureAbsent, source)
-		}
 		return nil, runError(RunFailureProcess, source)
 	}
 	if result.Stderr.String() != "" {
@@ -260,4 +311,12 @@ func validArgvValue(value string) bool {
 		}
 	}
 	return true
+}
+
+func validComputeNumericID(value string) bool {
+	if !computeNumericIDPattern.MatchString(value) {
+		return false
+	}
+	_, err := strconv.ParseUint(value, 10, 64)
+	return err == nil
 }

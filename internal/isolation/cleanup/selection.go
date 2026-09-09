@@ -26,9 +26,18 @@ type Deletion struct {
 	Sequence   int
 	Capability isolation.CleanupCapability
 	Identity   isolation.ResourceIdentity
-	RunID      string
-	CreatedAt  time.Time
-	ExpiredAt  time.Time
+	ProviderID string
+	// ObservationRevision binds the provider incarnation and ownership-bearing
+	// fields which must still match immediately before deletion.
+	ObservationRevision string
+	RunID               string
+	CreatedAt           time.Time
+	ExpiredAt           time.Time
+	// SelectedAt and ValidUntil bind the exact fresh-inventory window that
+	// authorized this deletion. Provider adapters independently re-check it
+	// immediately before observing and mutating.
+	SelectedAt time.Time
+	ValidUntil time.Time
 	KeepDisks  bool
 	Attempt    uint32
 	seal       string
@@ -111,6 +120,8 @@ func Select(policy WipePolicy, capabilities []isolation.CleanupCapability, inven
 	canonicalizeSelection(&selection)
 	for index := range selection.Deletions {
 		selection.Deletions[index].Sequence = index + 1
+		selection.Deletions[index].SelectedAt = now
+		selection.Deletions[index].ValidUntil = inventory.ValidUntil
 		selection.Deletions[index].seal = sealDeletion(selection.Deletions[index])
 	}
 	return selection, nil
@@ -210,16 +221,25 @@ func rejectDuplicateIdentities(inventory Inventory) error {
 		return nil
 	}
 	for index, item := range inventory.Instances {
+		if !validProviderID(item.ProviderID) {
+			return refusal(indexedField("inventory.instances", index)+".providerId", "is not a complete immutable provider identity")
+		}
 		if err := check(indexedField("inventory.instances", index), item.Identity); err != nil {
 			return err
 		}
 	}
 	for index, item := range inventory.Disks {
+		if !validProviderID(item.ProviderID) {
+			return refusal(indexedField("inventory.disks", index)+".providerId", "is not a complete immutable provider identity")
+		}
 		if err := check(indexedField("inventory.disks", index), item.Identity); err != nil {
 			return err
 		}
 	}
 	for index, item := range inventory.Firewalls {
+		if !validProviderID(item.ProviderID) {
+			return refusal(indexedField("inventory.firewalls", index)+".providerId", "is not a complete immutable provider identity")
+		}
 		if err := check(indexedField("inventory.firewalls", index), item.Identity); err != nil {
 			return err
 		}
@@ -266,8 +286,10 @@ func classifyLabelCapable(path, name string, labels map[string]string) (ownershi
 }
 
 type expirable struct {
-	target isolation.ExpirableTarget
-	runID  string
+	target              isolation.ExpirableTarget
+	runID               string
+	providerID          string
+	observationRevision string
 }
 
 func selectInstances(policy WipePolicy, inventory Inventory, now time.Time, selection *Selection) (map[string]struct{}, error) {
@@ -290,7 +312,7 @@ func selectInstances(policy WipePolicy, inventory Inventory, now time.Time, sele
 		}
 		candidates = append(candidates, expirable{target: isolation.ExpirableTarget{
 			Target: isolation.MutationTarget{Identity: item.Identity, Labels: cloneLabels(item.Labels)}, CreatedAt: item.CreatedAt,
-		}, runID: runID})
+		}, runID: runID, providerID: item.ProviderID, observationRevision: instanceObservationRevision(item)})
 	}
 	expired, err := expiredTargets(policy, candidates, now, isolation.CleanupComputeInstances, selection)
 	if err != nil {
@@ -301,6 +323,7 @@ func selectInstances(policy WipePolicy, inventory Inventory, now time.Time, sele
 		selected[item.target.Target.Identity.Name] = struct{}{}
 		selection.Deletions = append(selection.Deletions, Deletion{
 			Capability: isolation.CleanupComputeInstances, Identity: item.target.Target.Identity, RunID: item.runID,
+			ProviderID: item.providerID, ObservationRevision: item.observationRevision,
 			CreatedAt: item.target.CreatedAt, ExpiredAt: item.target.CreatedAt.Add(policy.MaxLifetime), KeepDisks: true,
 		})
 	}
@@ -329,7 +352,7 @@ func selectDisks(policy WipePolicy, inventory Inventory, now time.Time, selected
 		attachments[item.Identity.CanonicalKey] = sortedNames(item.AttachedInstances)
 		candidates = append(candidates, expirable{target: isolation.ExpirableTarget{
 			Target: isolation.MutationTarget{Identity: item.Identity, Labels: cloneLabels(item.Labels)}, CreatedAt: item.CreatedAt,
-		}, runID: runID})
+		}, runID: runID, providerID: item.ProviderID, observationRevision: diskObservationRevision(item)})
 	}
 	expired, err := expiredTargets(policy, candidates, now, isolation.CleanupComputeDisks, selection)
 	if err != nil {
@@ -349,6 +372,7 @@ func selectDisks(policy WipePolicy, inventory Inventory, now time.Time, selected
 		}
 		selection.Deletions = append(selection.Deletions, Deletion{
 			Capability: isolation.CleanupComputeDisks, Identity: identity, RunID: item.runID,
+			ProviderID: item.providerID, ObservationRevision: item.observationRevision,
 			CreatedAt: item.target.CreatedAt, ExpiredAt: item.target.CreatedAt.Add(policy.MaxLifetime),
 		})
 	}
@@ -430,6 +454,7 @@ func selectFirewalls(policy WipePolicy, inventory Inventory, records []LifetimeR
 		}
 		deletions = append(deletions, Deletion{
 			Capability: isolation.CleanupComputeFirewalls, Identity: item.Identity, RunID: record.Contract.RunID,
+			ProviderID: item.ProviderID, ObservationRevision: firewallObservationRevision(item),
 			CreatedAt: item.CreatedAt, ExpiredAt: record.Contract.ExpiresAt,
 		})
 	}
@@ -460,27 +485,108 @@ func firewallRecordsByName(records []LifetimeRecord) (map[string]LifetimeRecord,
 }
 
 type deletionSealPayload struct {
-	Domain     string                      `json:"domain"`
-	Sequence   int                         `json:"sequence"`
-	Capability isolation.CleanupCapability `json:"capability"`
-	Identity   isolation.ResourceIdentity  `json:"identity"`
-	RunID      string                      `json:"runId"`
-	CreatedAt  time.Time                   `json:"createdAt"`
-	ExpiredAt  time.Time                   `json:"expiredAt"`
-	KeepDisks  bool                        `json:"keepDisks"`
-	Attempt    uint32                      `json:"attempt"`
+	Domain              string                      `json:"domain"`
+	Sequence            int                         `json:"sequence"`
+	Capability          isolation.CleanupCapability `json:"capability"`
+	Identity            isolation.ResourceIdentity  `json:"identity"`
+	ProviderID          string                      `json:"providerId"`
+	ObservationRevision string                      `json:"observationRevision"`
+	RunID               string                      `json:"runId"`
+	CreatedAt           time.Time                   `json:"createdAt"`
+	ExpiredAt           time.Time                   `json:"expiredAt"`
+	SelectedAt          time.Time                   `json:"selectedAt"`
+	ValidUntil          time.Time                   `json:"validUntil"`
+	KeepDisks           bool                        `json:"keepDisks"`
+	Attempt             uint32                      `json:"attempt"`
 }
 
 func sealDeletion(deletion Deletion) string {
 	encoded, err := json.Marshal(deletionSealPayload{
 		Domain: deletionSealDomain, Sequence: deletion.Sequence, Capability: deletion.Capability, Identity: deletion.Identity,
-		RunID: deletion.RunID, CreatedAt: deletion.CreatedAt, ExpiredAt: deletion.ExpiredAt, KeepDisks: deletion.KeepDisks, Attempt: deletion.Attempt,
+		ProviderID: deletion.ProviderID, ObservationRevision: deletion.ObservationRevision,
+		RunID: deletion.RunID, CreatedAt: deletion.CreatedAt, ExpiredAt: deletion.ExpiredAt,
+		SelectedAt: deletion.SelectedAt, ValidUntil: deletion.ValidUntil,
+		KeepDisks: deletion.KeepDisks, Attempt: deletion.Attempt,
 	})
 	if err != nil {
 		return ""
 	}
 	digest := sha256.Sum256(encoded)
 	return hex.EncodeToString(digest[:])
+}
+
+type ownershipObservation struct {
+	Capability    isolation.CleanupCapability `json:"capability"`
+	Identity      isolation.ResourceIdentity  `json:"identity"`
+	ProviderID    string                      `json:"providerId"`
+	Labels        map[string]string           `json:"labels"`
+	Description   string                      `json:"description"`
+	CreatedAt     time.Time                   `json:"createdAt"`
+	AttachedDisks []string                    `json:"attachedDisks"`
+}
+
+func observationRevision(value ownershipObservation) string {
+	if value.Labels == nil {
+		value.Labels = map[string]string{}
+	}
+	if value.AttachedDisks == nil {
+		value.AttachedDisks = []string{}
+	}
+	value.AttachedDisks = sortedNames(value.AttachedDisks)
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
+}
+
+func instanceObservationRevision(value InstanceObservation) string {
+	return observationRevision(ownershipObservation{Capability: isolation.CleanupComputeInstances, Identity: value.Identity,
+		ProviderID: value.ProviderID, Labels: cloneLabels(value.Labels), CreatedAt: value.CreatedAt, AttachedDisks: value.AttachedDisks})
+}
+
+func diskObservationRevision(value DiskObservation) string {
+	return observationRevision(ownershipObservation{Capability: isolation.CleanupComputeDisks, Identity: value.Identity,
+		ProviderID: value.ProviderID, Labels: cloneLabels(value.Labels), CreatedAt: value.CreatedAt})
+}
+
+func firewallObservationRevision(value FirewallObservation) string {
+	return observationRevision(ownershipObservation{Capability: isolation.CleanupComputeFirewalls, Identity: value.Identity,
+		ProviderID: value.ProviderID, Description: value.Description, CreatedAt: value.CreatedAt})
+}
+
+// VerifyFreshDeletion accepts only the exact provider incarnation and
+// ownership state selected earlier. A disk must additionally be detached at
+// the immediate pre-delete observation.
+func VerifyFreshDeletion(deletion Deletion, fresh any) error {
+	if !deletion.Sealed() || deletion.ProviderID == "" || !sha256Pattern.MatchString(deletion.ObservationRevision) {
+		return inputError("deletion", "is not a complete sealed provider observation")
+	}
+	var revision string
+	switch value := fresh.(type) {
+	case InstanceObservation:
+		if deletion.Capability != isolation.CleanupComputeInstances {
+			return refusal("deletion.observation", "has the wrong provider kind")
+		}
+		revision = instanceObservationRevision(value)
+	case DiskObservation:
+		if deletion.Capability != isolation.CleanupComputeDisks || len(value.AttachedInstances) != 0 {
+			return refusal("deletion.observation", "disk is attached or has the wrong provider kind")
+		}
+		revision = diskObservationRevision(value)
+	case FirewallObservation:
+		if deletion.Capability != isolation.CleanupComputeFirewalls {
+			return refusal("deletion.observation", "has the wrong provider kind")
+		}
+		revision = firewallObservationRevision(value)
+	default:
+		return refusal("deletion.observation", "has an unsupported provider kind")
+	}
+	if revision == "" || revision != deletion.ObservationRevision {
+		return refusal("deletion.observation", "does not match the selected provider incarnation and ownership state")
+	}
+	return nil
 }
 
 func cloneLabels(labels map[string]string) map[string]string {

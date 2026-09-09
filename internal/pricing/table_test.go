@@ -60,11 +60,16 @@ func TestParseTableRejectsMalformedDocuments(t *testing.T) {
 		"trailing data":             fictionalTableJSON + "{}",
 		"unknown field":             replace(`"currency"`, `"note": "x", "currency"`),
 		"duplicate field":           replace(`"currency": "USD",`, `"currency": "USD", "currency": "USD",`),
+		"case-folded root field":    replace(`"schema"`, `"Schema"`),
+		"case-folded nested field":  replace(`"hourNanos"`, `"HourNanos"`),
+		"case-folded duplicate":     replace(`"currency": "USD",`, `"currency": "USD", "Currency": "USD",`),
 		"wrong schema":              replace("price-table/v1", "price-table/v2"),
 		"non-USD currency":          replace(`"currency": "USD"`, `"currency": "EUR"`),
 		"malformed table date":      replace(`"tableDate": "2026-09-01"`, `"tableDate": "2026-9-1"`),
 		"source after table date":   replace(`"retrievedAt": "2026-09-01"`, `"retrievedAt": "2026-09-02"`),
-		"non-https source":          replace("https://pricing.example.invalid", "http://pricing.example.invalid"),
+		"source before table date":  replace(`"retrievedAt": "2026-09-01"`, `"retrievedAt": "2026-08-31"`),
+		"non-https source":          replace("https://cloud.google.com", "http://cloud.google.com"),
+		"non-official source":       replace("https://cloud.google.com", "https://pricing.example.invalid"),
 		"no sources":                replace(`"sources": [`, `"sources": [], "unused": [`),
 		"machine cites unknown src": replace(`"hourNanos": 33503000, "sourceId": "fixture"`, `"hourNanos": 33503000, "sourceId": "other"`),
 		"zero machine price":        replace(`"hourNanos": 33503000`, `"hourNanos": 0`),
@@ -135,7 +140,7 @@ func TestParseTableExposesDetachedCopies(t *testing.T) {
 	table.Disks()[0].GiBHourNanos = 1
 	table.Sources()[0].URL = "https://tampered.example.invalid/"
 	price, ok := table.Machine(testRegion, testMachine)
-	if !ok || price.HourNanos != 33_503_000 || table.Sources()[0].URL != "https://pricing.example.invalid/compute" {
+	if !ok || price.HourNanos != 33_503_000 || table.Sources()[0].URL != "https://cloud.google.com/fixture-pricing" {
 		t.Fatal("accessor results are not detached from the table")
 	}
 	if _, ok := table.Machine("europe-west1", testMachine); ok {

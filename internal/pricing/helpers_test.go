@@ -31,7 +31,7 @@ const fictionalTableJSON = `{
 	"tableDate": "2026-09-01",
 	"currency": "USD",
 	"sources": [
-		{"id": "fixture", "url": "https://pricing.example.invalid/compute", "retrievedAt": "2026-09-01", "selection": "fixture table"}
+		{"id": "fixture", "url": "https://cloud.google.com/fixture-pricing", "retrievedAt": "2026-09-01", "selection": "fictional fixture table"}
 	],
 	"machines": [
 		{"region": "us-central1", "name": "e2-medium", "guestCpus": 2, "memoryMiB": 4096, "hourNanos": 33503000, "sourceId": "fixture"},

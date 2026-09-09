@@ -44,7 +44,13 @@ var (
 	machinePattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	diskTypePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	sourceIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	httpsPattern    = regexp.MustCompile(`^https://[a-z0-9.-]+/[^\s"]*$`)
+	httpsPattern    = regexp.MustCompile(`^https://cloud\.google\.com/[^\s"]*$`)
+	allowedTableKey = map[string]struct{}{
+		"schema": {}, "tableDate": {}, "currency": {}, "sources": {}, "machines": {}, "disks": {},
+		"id": {}, "url": {}, "retrievedAt": {}, "selection": {},
+		"region": {}, "name": {}, "guestCpus": {}, "memoryMiB": {}, "hourNanos": {}, "sourceId": {},
+		"type": {}, "scope": {}, "gibHourNanos": {},
+	}
 )
 
 //go:embed price-table.json
@@ -162,7 +168,7 @@ func indexSources(sources []Source, tableDate time.Time) (map[string]struct{}, e
 	for _, source := range sources {
 		retrieved, ok := parseDate(source.RetrievedAt)
 		if !sourceIDPattern.MatchString(source.ID) || !httpsPattern.MatchString(source.URL) ||
-			strings.TrimSpace(source.Selection) == "" || !ok || retrieved.After(tableDate) {
+			strings.TrimSpace(source.Selection) == "" || !ok || !retrieved.Equal(tableDate) {
 			return nil, invalidTable("source citation")
 		}
 		if _, duplicate := seen[source.ID]; duplicate {
@@ -321,6 +327,9 @@ func consumeUniqueObject(decoder *json.Decoder) error {
 		key, ok := keyToken.(string)
 		if err != nil || !ok {
 			return invalidTable("object key")
+		}
+		if _, allowed := allowedTableKey[key]; !allowed {
+			return invalidTable("unknown or case-folded field")
 		}
 		if _, exists := seen[key]; exists {
 			return invalidTable("duplicate field")

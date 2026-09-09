@@ -5,9 +5,11 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +102,125 @@ func TestApprovalMismatchOrExpiryBlocksEveryMutation(t *testing.T) {
 			}
 			if len(fixture.provider.applies) != 0 || len(fixture.provider.present) != 0 {
 				t.Fatalf("%s mismatch reached an adapter: %v", name, fixture.provider.appliedSteps())
+			}
+			if len(fixture.store.journal) != 0 || len(fixture.store.claims) != 0 || fixture.store.harness != nil || fixture.store.lockGeneration != 0 {
+				t.Fatalf("%s mismatch changed durable state: calls=%v journal=%d claims=%d harness=%v lockGeneration=%d",
+					name, fixture.store.calls, len(fixture.store.journal), len(fixture.store.claims), fixture.store.harness != nil, fixture.store.lockGeneration)
+			}
+		})
+	}
+}
+
+func TestApprovalExpiryDuringReadOnlyPreflightBlocksEveryDurableWrite(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.store.readEnvelopeHook = func() {
+		fixture.clock.Advance(2 * time.Hour)
+	}
+	_, err := fixture.run()
+	if !errors.Is(err, ErrApprovalInvalid) {
+		t.Fatalf("Execute() = %v", err)
+	}
+	if len(fixture.provider.applies) != 0 || len(fixture.store.journal) != 0 || len(fixture.store.claims) != 0 ||
+		fixture.store.harness != nil || fixture.store.lockGeneration != 0 {
+		t.Fatalf("expired preflight changed durable/provider state: applies=%v journal=%d claims=%d harness=%v lockGeneration=%d",
+			fixture.provider.appliedSteps(), len(fixture.store.journal), len(fixture.store.claims), fixture.store.harness != nil, fixture.store.lockGeneration)
+	}
+}
+
+func TestCorruptReturnedStepClaimCannotAuthorizeMutation(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.store.claimResponseMutate = func(record *StepClaimRecord) {
+		record.Claim.AbsentResourceIDs = append(record.Claim.AbsentResourceIDs, "foreign-resource")
+	}
+	_, err := fixture.run()
+	if !errors.Is(err, ErrOperationPaused) {
+		t.Fatalf("Execute() = %v", err)
+	}
+	if len(fixture.provider.applies) != 0 {
+		t.Fatalf("corrupt claim reached provider: %v", fixture.provider.appliedSteps())
+	}
+}
+
+func TestCorruptLoadedStepClaimIsRejectedBeforeExecution(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.store.claims = []StepClaimRecord{{
+		Generation: 1,
+		Claim: StepClaim{
+			OperationID: testOperationID, StepID: "k1-audit-bootstrap", Attempt: 1,
+			ObservationRevision: strings.Repeat("c", 64), ObservedAt: testNow.Add(time.Minute),
+			ClaimedAt: testNow.Add(time.Minute), AbsentResourceIDs: []string{"foreign-resource"},
+		},
+	}}
+	_, err := fixture.run()
+	if !errors.Is(err, ErrJournalInvalid) {
+		t.Fatalf("Execute() with corrupt loaded claim = %v", err)
+	}
+	if len(fixture.provider.applies) != 0 || fixture.store.calls["AppendJournalEntry"] != 0 {
+		t.Fatalf("corrupt claim reached execution: applies=%v appends=%d", fixture.provider.appliedSteps(), fixture.store.calls["AppendJournalEntry"])
+	}
+}
+
+func TestCorruptLoadedStepClaimFailsClosed(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.store.claims = []StepClaimRecord{{
+		Generation: 1,
+		Claim: StepClaim{
+			OperationID: testOperationID, StepID: "t1-network", Attempt: 1,
+			ObservationRevision: strings.Repeat("a", 64), ObservedAt: testNow, ClaimedAt: testNow,
+			AbsentResourceIDs: []string{"foreign-resource"},
+		},
+	}}
+	_, err := fixture.run()
+	if !errors.Is(err, ErrJournalInvalid) {
+		t.Fatalf("Execute() = %v", err)
+	}
+	if len(fixture.provider.applies) != 0 || len(fixture.store.journal) != 0 {
+		t.Fatalf("corrupt loaded claim changed state: applies=%v journal=%d", fixture.provider.appliedSteps(), len(fixture.store.journal))
+	}
+}
+
+func TestObservationClassificationRejectsDuplicateAndUnexpectedResources(t *testing.T) {
+	t.Parallel()
+	for name, resources := range map[string][]ResourceObservation{
+		"duplicate": {
+			{ResourceID: "audit-bucket", State: ResourceAbsent},
+			{ResourceID: "audit-bucket", State: ResourceDesired},
+		},
+		"unexpected": {
+			{ResourceID: "audit-bucket", State: ResourceDesired},
+			{ResourceID: "foreign-bucket", State: ResourceDesired},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			summary := classifyObservation(StepObservation{Resources: resources}, []string{"audit-bucket"})
+			if !summary.unknown || summary.allDesired {
+				t.Fatalf("classification = %+v", summary)
+			}
+		})
+	}
+}
+
+func TestDuplicateOrUnexpectedObservationNeverReachesProviderMutation(t *testing.T) {
+	t.Parallel()
+	for name, mutate := range map[string]func(*fakeProvider){
+		"duplicate":  func(provider *fakeProvider) { provider.duplicateObserve = true },
+		"unexpected": func(provider *fakeProvider) { provider.unexpectedObserve = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newHarness(t)
+			mutate(fixture.provider)
+			report, err := fixture.run()
+			if !errors.Is(err, ErrDrift) || report.State != domain.OperationPaused {
+				t.Fatalf("Execute() = %+v, %v", report, err)
+			}
+			if len(fixture.provider.applies) != 0 {
+				t.Fatalf("invalid observation reached provider mutation: %v", fixture.provider.appliedSteps())
 			}
 		})
 	}
@@ -245,22 +366,192 @@ func TestCompensationTouchesOnlyRecordedResources(t *testing.T) {
 		t.Fatalf("Execute() = %+v, %v", report, err)
 	}
 	compensated := fixture.provider.compensated
-	for _, forbidden := range []string{"test-network", "audit-bucket", "test-router", "test-nat"} {
+	for _, forbidden := range []string{"test-network", "audit-bucket", "control-bucket", "test-router", "test-nat"} {
 		if slices.Contains(compensated, forbidden) {
 			t.Fatalf("compensation touched %s: %v", forbidden, compensated)
 		}
 	}
-	for _, expected := range []string{"test-subnet", "control-bucket"} {
+	for _, expected := range []string{"test-subnet"} {
 		if !slices.Contains(compensated, expected) {
 			t.Fatalf("compensation skipped recorded %s: %v", expected, compensated)
 		}
 	}
-	if !report.PointOfNoReturnCrossed || fixture.provider.present["audit-bucket"] != true {
-		t.Fatalf("irreversible audit bucket was not preserved: %+v present %v", report, fixture.provider.present)
+	if !report.PointOfNoReturnCrossed || !fixture.provider.present["audit-bucket"] || !fixture.provider.present["control-bucket"] {
+		t.Fatalf("permanent buckets were not preserved after PONR: %+v present %v", report, fixture.provider.present)
 	}
 	for _, authorization := range fixture.provider.compensates {
 		if authorization.OperationID != testOperationID || authorization.PlanV1Hash != fixture.plan.Plan().PlanHash {
 			t.Fatalf("compensation authorization = %+v", authorization)
+		}
+	}
+}
+
+func TestControlBucketIsPreservedOnceDurableSeedsExistWithoutNewPONRMutation(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.present["audit-bucket"] = true
+	fixture.provider.applied["k1-audit-bootstrap"] = true
+	fixture.provider.applied["k1-retention-lock"] = true
+	failure := &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "quota"}
+	fixture.provider.failures["t1-network"] = []error{failure, failure, failure}
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationCancelled) || report.State != domain.OperationVerifiedRollback {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	if report.PointOfNoReturnCrossed || !fixture.provider.present["control-bucket"] || slices.Contains(fixture.provider.compensated, "control-bucket") {
+		t.Fatalf("durable control bucket was not preserved: report=%+v compensated=%v", report, fixture.provider.compensated)
+	}
+}
+
+func TestCompensationRequiresFreshPermissionProof(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	trigger := &rollbackSafetyTrigger{fixture: fixture, denyProof: true}
+	retry := &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "quota"}
+	fixture.provider.failures["t3-nat"] = []error{retry, retry, trigger}
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationFailed) || report.State != domain.OperationFailedCleanup {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	if len(fixture.provider.compensates) != 0 {
+		t.Fatalf("compensation ran without fresh permission proof: %v", fixture.provider.compensated)
+	}
+}
+
+func TestConflictingCompensationObservationStopsCleanup(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	trigger := &rollbackSafetyTrigger{fixture: fixture, conflictID: "test-subnet"}
+	retry := &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "quota"}
+	fixture.provider.failures["t3-nat"] = []error{retry, retry, trigger}
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationFailed) || report.State != domain.OperationFailedCleanup {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	if len(fixture.provider.compensates) != 0 {
+		t.Fatalf("conflicting observation reached compensation: %v", fixture.provider.compensated)
+	}
+}
+
+func TestRollbackClaimRecoveryClassifiesVerifiedProviderState(t *testing.T) {
+	t.Parallel()
+	newRollback := func(t *testing.T) *harness {
+		fixture := newHarness(t)
+		failure := &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "quota"}
+		fixture.provider.failures["t3-nat"] = []error{failure, failure, failure}
+		return fixture
+	}
+	baseline := newRollback(t)
+	if _, err := baseline.run(); !errors.Is(err, ErrOperationCancelled) {
+		t.Fatalf("baseline rollback error = %v", err)
+	}
+	var crashSequence uint64
+	for _, entry := range baseline.store.journal {
+		if entry.Kind == domain.JournalEntryStep && entry.Step.ID == rollbackStepPrefix+"t2-subnet" {
+			crashSequence = entry.Sequence
+			break
+		}
+	}
+	if crashSequence == 0 {
+		t.Fatal("baseline did not record subnet rollback")
+	}
+	fixture := newRollback(t)
+	fixture.store.crashAtSeq = crashSequence
+	if _, err := fixture.run(); !errors.Is(err, ErrJournalInvalid) {
+		t.Fatalf("crash rollback error = %v", err)
+	}
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationCancelled) || report.State != domain.OperationVerifiedRollback {
+		t.Fatalf("resumed rollback = %+v, %v", report, err)
+	}
+	if countString(fixture.provider.compensated, "test-subnet") != 1 {
+		t.Fatalf("subnet compensation count is not exactly one: %v", fixture.provider.compensated)
+	}
+}
+
+func TestRollbackIsNotVerifiedWhenCompensationStateReappears(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.reappearAfterCompensate["test-subnet"] = true
+	failure := &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "quota"}
+	fixture.provider.failures["t3-nat"] = []error{failure, failure, failure}
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationFailed) || report.State != domain.OperationFailedCleanup {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	assertStepOutcome(t, fixture.store.journal, rollbackStepPrefix+"t2-subnet", domain.StepUnknown, true)
+}
+
+func TestRollbackObservationOverridesUnderreportedMutation(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.underreportCompensation = "t2-subnet"
+	failure := &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "quota"}
+	fixture.provider.failures["t3-nat"] = []error{failure, failure, failure}
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationCancelled) || report.State != domain.OperationVerifiedRollback {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	assertStepOutcome(t, fixture.store.journal, rollbackStepPrefix+"t2-subnet", domain.StepDone, true)
+}
+
+type rollbackSafetyTrigger struct {
+	fixture    *harness
+	denyProof  bool
+	conflictID string
+}
+
+func (trigger *rollbackSafetyTrigger) Error() string { return "rollback safety trigger" }
+func (trigger *rollbackSafetyTrigger) Unwrap() error {
+	trigger.fixture.provider.proveDenied = trigger.denyProof
+	if trigger.conflictID != "" {
+		trigger.fixture.provider.conflicting[trigger.conflictID] = true
+	}
+	return &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "quota"}
+}
+
+func countString(values []string, target string) int {
+	count := 0
+	for _, value := range values {
+		if value == target {
+			count++
+		}
+	}
+	return count
+}
+
+func TestPartialToDesiredCrashRecoveryRecordsPointOfNoReturnMutation(t *testing.T) {
+	t.Parallel()
+	baseline := newHarness(t)
+	if _, err := baseline.run(); err != nil {
+		t.Fatalf("baseline Execute() unexpected error: %v", err)
+	}
+	var crashSequence uint64
+	for _, entry := range baseline.store.journal {
+		if entry.Kind == domain.JournalEntryStep && entry.Step.ID == "k1-retention-lock" {
+			crashSequence = entry.Sequence
+			break
+		}
+	}
+	if crashSequence == 0 {
+		t.Fatal("baseline did not journal the retention-lock step")
+	}
+
+	fixture := newHarness(t)
+	fixture.store.crashAtSeq = crashSequence
+	if _, err := fixture.run(); !errors.Is(err, ErrJournalInvalid) {
+		t.Fatalf("crash run error = %v", err)
+	}
+	report, err := fixture.run()
+	if err != nil {
+		t.Fatalf("resume Execute() unexpected error: %v (report %+v)", err, report)
+	}
+	if !report.PointOfNoReturnCrossed {
+		t.Fatalf("partial-to-desired recovery lost PONR: %+v", report)
+	}
+	for _, step := range report.Steps {
+		if step.StepID == "k1-retention-lock" && !step.MutationOccurred {
+			t.Fatalf("retention-lock recovery recorded no mutation: %+v", step)
 		}
 	}
 }
@@ -360,6 +651,34 @@ func TestT8TransitionIsCompareAndSwap(t *testing.T) {
 	}
 }
 
+func TestT8TransitionValidatesExactPendingHarnessBinding(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.gateHook = func() {
+		seed, err := HarnessSeed(fixture.plan, testOperationID, fixture.store.envelope, fixtureApproval(fixture.plan))
+		if err != nil {
+			t.Errorf("HarnessSeed() = %v", err)
+			return
+		}
+		seed.OperationID = "op-00000000000000bb"
+		foreign, err := isolation.NewPendingHarnessStateV1(seed)
+		if err != nil {
+			t.Errorf("NewPendingHarnessStateV1() = %v", err)
+			return
+		}
+		fixture.store.mu.Lock()
+		defer fixture.store.mu.Unlock()
+		fixture.store.harness.State = foreign
+	}
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationFailed) || report.State != domain.OperationCompleteWithFailedVerification {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	if fixture.store.calls["ReplaceHarnessState"] != 0 {
+		t.Fatalf("misbound pending state reached open CAS")
+	}
+}
+
 func TestGateRefusalsNeverReachAdapters(t *testing.T) {
 	t.Parallel()
 	t.Run("permission", func(t *testing.T) {
@@ -389,6 +708,207 @@ func TestGateRefusalsNeverReachAdapters(t *testing.T) {
 			t.Fatalf("Execute() error = %v, applies %v", err, fixture.provider.appliedSteps())
 		}
 	})
+}
+
+func TestPermissionProofIsFollowedByFreshGatewayAuthorization(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.proveDelays["k1-audit-bootstrap"] = 3 * time.Minute
+	if _, err := fixture.run(); err != nil {
+		t.Fatalf("Execute() unexpected error: %v", err)
+	}
+	var proof, applied *MutationAuthorization
+	for index := range fixture.provider.proveCalls {
+		if fixture.provider.proveCalls[index].StepID == "k1-audit-bootstrap" {
+			proof = &fixture.provider.proveCalls[index]
+			break
+		}
+	}
+	for index := range fixture.provider.applies {
+		if fixture.provider.applies[index].StepID == "k1-audit-bootstrap" {
+			applied = &fixture.provider.applies[index]
+			break
+		}
+	}
+	if proof == nil || applied == nil || !applied.Now.After(proof.Now) {
+		t.Fatalf("proof authorization %+v, provider authorization %+v", proof, applied)
+	}
+}
+
+func TestPermissionProofHonoursExecutionContextDeadline(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.proveWaitForCancel = "k1-audit-bootstrap"
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	_, err := fixture.engine.Execute(ctx, RunRequest{
+		Plan: fixture.plan, Approval: fixtureApproval(fixture.plan), OperationID: testOperationID,
+	})
+	if !errors.Is(err, ErrPermissionRevalidation) {
+		t.Fatalf("Execute() = %v", err)
+	}
+	if len(fixture.provider.applies) != 0 {
+		t.Fatalf("timed-out proof reached provider mutation: %v", fixture.provider.appliedSteps())
+	}
+}
+
+func TestProviderDriftDuringPermissionProofStopsBeforeMutation(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.proveHook = func(stepID string) {
+		if stepID == "k1-audit-bootstrap" {
+			fixture.provider.present["audit-bucket"] = true
+		}
+	}
+	report, err := fixture.run()
+	if !errors.Is(err, ErrDrift) || report.State != domain.OperationPaused {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	if len(fixture.provider.applies) != 0 {
+		t.Fatalf("provider drift reached mutation: %v", fixture.provider.appliedSteps())
+	}
+}
+
+func TestSuccessfulApplyRequiresFreshExactPostChangeObservation(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.applyWithoutState = "k1-audit-bootstrap"
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationPaused) || report.State != domain.OperationPaused {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	if !slices.Equal(fixture.provider.appliedSteps(), []string{"k1-audit-bootstrap"}) {
+		t.Fatalf("engine continued after unverified success: %v", fixture.provider.appliedSteps())
+	}
+	assertStepOutcome(t, fixture.store.journal, "k1-audit-bootstrap", domain.StepUnknown, false)
+}
+
+func TestPostChangeObservationOverridesUnderreportedMutation(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.underreportMutation = "k1-audit-bootstrap"
+	report, err := fixture.run()
+	if err != nil || report.State != domain.OperationComplete {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	assertStepOutcome(t, fixture.store.journal, "k1-audit-bootstrap", domain.StepDone, true)
+}
+
+func TestInvalidCreatedResourceMetadataFailsClosedAsUnknown(t *testing.T) {
+	t.Parallel()
+	for name, created := range map[string][]string{
+		"unclaimed": {"foreign-resource"},
+		"duplicate": {"audit-bucket", "audit-bucket"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newHarness(t)
+			fixture.provider.createdOverride["k1-audit-bootstrap"] = created
+			report, err := fixture.run()
+			if !errors.Is(err, ErrOperationPaused) || report.State != domain.OperationPaused {
+				t.Fatalf("Execute() = %+v, %v", report, err)
+			}
+			if !slices.Equal(fixture.provider.appliedSteps(), []string{"k1-audit-bootstrap"}) {
+				t.Fatalf("engine continued after invalid adapter metadata: %v", fixture.provider.appliedSteps())
+			}
+			assertStepOutcome(t, fixture.store.journal, "k1-audit-bootstrap", domain.StepUnknown, false)
+		})
+	}
+}
+
+func assertStepOutcome(t *testing.T, journal []domain.JournalEntry, stepID string, want domain.StepOutcome, mutation bool) {
+	t.Helper()
+	for _, entry := range journal {
+		if entry.Kind == domain.JournalEntryStep && entry.Step != nil && entry.Step.ID == stepID {
+			if entry.Step.Outcome != want || entry.Step.MutationOccurred != mutation {
+				t.Fatalf("step %s = %+v, want outcome %s mutation %t", stepID, entry.Step, want, mutation)
+			}
+			return
+		}
+	}
+	t.Fatalf("step %s was not journaled", stepID)
+}
+
+func TestClockRegressionAfterClaimFailsClosedBeforeProviderMutation(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.proveDelays["k1-audit-bootstrap"] = -time.Minute
+	report, err := fixture.run()
+	if !errors.Is(err, ErrClockRegression) {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	if len(fixture.provider.applies) != 0 || len(fixture.provider.present) != 0 {
+		t.Fatalf("clock regression reached provider mutation: %v", fixture.provider.appliedSteps())
+	}
+}
+
+func TestProviderErrorsAreSanitizedBeforeReturning(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	const marker = "SECRET_MARKER_provider_error"
+	fixture.provider.proveErr = errors.New("permission probe access_token=" + marker)
+	_, err := fixture.run()
+	if err == nil || strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("returned error was not sanitized: %v", err)
+	}
+	if len(fixture.provider.applies) != 0 {
+		t.Fatalf("failed proof reached provider mutation: %v", fixture.provider.appliedSteps())
+	}
+}
+
+func TestPausedReportResumabilityUsesCurrentDeadlines(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.proveDenied = true
+	run, err := fixture.engine.openSession(t.Context(), RunRequest{
+		Plan: fixture.plan, Approval: fixtureApproval(fixture.plan), OperationID: testOperationID,
+	})
+	if err != nil {
+		t.Fatalf("openSession() = %v", err)
+	}
+	if err := run.drive(); !errors.Is(err, ErrOperationPaused) {
+		t.Fatalf("drive() = %v", err)
+	}
+	if report := run.report(); !report.Resumable {
+		t.Fatalf("fresh pause not resumable: %+v", report)
+	}
+	fixture.clock.Advance(2 * time.Hour)
+	if report := run.report(); report.Resumable {
+		t.Fatalf("expired pause still reported resumable: %+v", report)
+	}
+}
+
+func TestPausedReportRecomputesResumabilityFromCurrentDeadline(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.staleObserve = true
+	run, err := fixture.engine.openSession(t.Context(), RunRequest{Plan: fixture.plan, Approval: fixtureApproval(fixture.plan), OperationID: testOperationID})
+	if err != nil {
+		t.Fatalf("openSession() = %v", err)
+	}
+	if err := run.drive(); !errors.Is(err, ErrOperationPaused) {
+		t.Fatalf("drive() = %v", err)
+	}
+	if !run.report().Resumable {
+		t.Fatal("fresh pause was not resumable")
+	}
+	fixture.clock.Advance(2 * time.Hour)
+	if run.report().Resumable {
+		t.Fatal("expired pause remained resumable")
+	}
+}
+
+func TestExpiredLockAfterLongT8CannotOpenHarness(t *testing.T) {
+	t.Parallel()
+	fixture := newHarness(t)
+	fixture.provider.gateDelay = LockLease + time.Second
+	report, err := fixture.run()
+	if !errors.Is(err, ErrOperationFailed) || report.State != domain.OperationCompleteWithFailedVerification {
+		t.Fatalf("Execute() = %+v, %v", report, err)
+	}
+	if fixture.store.harness.State.BootstrapPhase() != isolation.BootstrapPhasePending || fixture.store.calls["ReplaceHarnessState"] != 0 {
+		t.Fatalf("expired lock opened harness: state=%s replaces=%d", fixture.store.harness.State.BootstrapPhase(), fixture.store.calls["ReplaceHarnessState"])
+	}
 }
 
 func TestTamperedSavedPlanIsRejected(t *testing.T) {

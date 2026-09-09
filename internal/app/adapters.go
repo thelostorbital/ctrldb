@@ -115,6 +115,13 @@ type PermissionProver interface {
 	Prove(ctx context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource) (bootstrap.PermissionEvidence, error)
 }
 
+// CompensationPermissionProver proves the separate exact read/delete/update
+// permission set required by a recorded rollback. Forward plan permissions
+// are deliberately insufficient evidence for a destructive compensator.
+type CompensationPermissionProver interface {
+	ProveCompensation(ctx context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, required []string) (bootstrap.PermissionEvidence, error)
+}
+
 // IsolationGateVerifier runs the complete T8 TEST-ISO proof set and returns
 // one bounded T8 evidence window. The live verifier is wired in M1-09b.
 type IsolationGateVerifier interface {
@@ -130,10 +137,11 @@ type CredentialVerifier interface {
 // Adapters is the closed set of provider surfaces the engine dispatches to.
 // Every entry is required; a missing adapter fails closed before any step.
 type Adapters struct {
-	Storage  StorageAdapter
-	Network  NetworkAdapter
-	Identity IdentityAdapter
-	Wipe     WipeAdapter
-	Prover   PermissionProver
-	Gate     IsolationGateVerifier
+	Storage        StorageAdapter
+	Network        NetworkAdapter
+	Identity       IdentityAdapter
+	Wipe           WipeAdapter
+	Prover         PermissionProver
+	RollbackProver CompensationPermissionProver
+	Gate           IsolationGateVerifier
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/redact"
 )
 
 var (
@@ -77,11 +78,11 @@ type CredentialEvidence struct {
 }
 
 func denied(gate string) error {
-	return &gateError{kind: ErrAuthorizationDenied, gate: gate}
+	return &gateError{kind: ErrAuthorizationDenied, gate: redact.Sanitize(gate).String()}
 }
 
 func deniedAs(kind error, gate string) error {
-	return &gateError{kind: kind, gate: gate}
+	return &gateError{kind: kind, gate: redact.Sanitize(gate).String()}
 }
 
 type gateError struct {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -110,7 +111,10 @@ func (run *session) resumeFromPause() error {
 			pause = entry.Pause
 		}
 	}
-	now := run.now()
+	now, err := run.currentTime()
+	if err != nil {
+		return err
+	}
 	if pause == nil || pause.ReapprovalRequired || !now.Before(pause.ResumeBy) || !now.Before(run.reviewed.ExpiresAt) {
 		return fmt.Errorf("%w: paused operation requires a new plan and approval", ErrPlanExpired)
 	}
@@ -121,9 +125,13 @@ func (run *session) resumeFromPause() error {
 }
 
 func (run *session) acquireLock() error {
+	now, clockErr := run.currentTime()
+	if clockErr != nil {
+		return clockErr
+	}
 	record, err := run.engine.deps.Store.AcquireLock(run.ctx, LockRequest{
 		OperationID: run.request.OperationID, PlanID: run.reviewed.PlanID, WorkflowID: bootstrap.WorkflowID,
-		Now: run.now(), Lease: LockLease,
+		Now: now, Lease: LockLease,
 	})
 	if err != nil {
 		if errors.Is(err, ErrStoreConflict) {
@@ -131,7 +139,7 @@ func (run *session) acquireLock() error {
 		}
 		return fmt.Errorf("%w: lock: %v", ErrLockHeld, err)
 	}
-	if err := validateLock(record, run.request.OperationID, run.reviewed.PlanID, run.now()); err != nil {
+	if err := validateLock(record, run.request.OperationID, run.reviewed.PlanID, now); err != nil {
 		return fmt.Errorf("%w: %v", ErrLockHeld, err)
 	}
 	run.lock = record
@@ -159,8 +167,12 @@ func (run *session) ensurePendingState() error {
 // boundary is the safe point between steps: the lock heartbeat must succeed
 // and a requested cancellation is honoured through the workflow rules.
 func (run *session) boundary() error {
-	refreshed, err := run.engine.deps.Store.RefreshLock(run.ctx, run.lock, run.now())
-	if err != nil || validateLock(refreshed, run.request.OperationID, run.reviewed.PlanID, run.now()) != nil {
+	now, clockErr := run.currentTime()
+	if clockErr != nil {
+		return clockErr
+	}
+	refreshed, err := run.engine.deps.Store.RefreshLock(run.ctx, run.lock, now)
+	if err != nil || validateLock(refreshed, run.request.OperationID, run.reviewed.PlanID, now) != nil {
 		run.lock = LockRecord{}
 		if pauseErr := run.pause(pauseReasonLockLost); pauseErr != nil {
 			return pauseErr
@@ -244,7 +256,7 @@ const classifiedSummary = "classified from rediscovery after an unobserved attem
 // rediscovery because their evidence was not observed.
 func (run *session) recordInFlight(intent bootstrap.StepIntent, claim StepClaim, states observationSummary) error {
 	created := false
-	for _, id := range claim.AbsentResourceIDs {
+	for _, id := range append(slices.Clone(claim.AbsentResourceIDs), claim.PartialResourceIDs...) {
 		if states.desired[id] {
 			created = true
 		}
@@ -292,8 +304,22 @@ type observationSummary struct {
 
 func classifyObservation(observation StepObservation, resourceIDs []string) observationSummary {
 	summary := observationSummary{desired: make(map[string]bool), allDesired: true}
+	expected := make(map[string]bool, len(resourceIDs))
+	for _, id := range resourceIDs {
+		expected[id] = true
+	}
 	seen := make(map[string]ResourceState)
 	for _, item := range observation.Resources {
+		if !expected[item.ResourceID] {
+			summary.unknown = true
+			summary.allDesired = false
+			continue
+		}
+		if _, duplicate := seen[item.ResourceID]; duplicate {
+			summary.unknown = true
+			summary.allDesired = false
+			continue
+		}
 		seen[item.ResourceID] = item.State
 	}
 	for _, id := range resourceIDs {
@@ -322,7 +348,7 @@ func (run *session) observe(intent bootstrap.StepIntent) (StepObservation, error
 	if err != nil {
 		return StepObservation{}, run.driftStop("describe-before-act failed for " + intent.StepID)
 	}
-	if !freshAt(observation.ObservedAt, observation.ValidUntil, run.now()) || observation.Revision == "" {
+	if !freshAt(observation.ObservedAt, observation.ValidUntil, run.now()) || !sha256Pattern.MatchString(observation.Revision) {
 		return StepObservation{}, run.driftStop("observation for " + intent.StepID + " is not fresh")
 	}
 	return observation, nil
@@ -379,7 +405,6 @@ func attemptBound(intent bootstrap.StepIntent) uint32 {
 
 type attemptOutcome struct {
 	done     bool
-	gate     bool
 	class    domain.RetryFailureClass
 	mutation domain.MutationObservation
 	summary  string
@@ -404,13 +429,17 @@ func (run *session) attempt(intent bootstrap.StepIntent, attempt uint32) (attemp
 		}
 		return attemptOutcome{done: true}, nil
 	}
-	now := run.now()
-	claim, err := run.engine.deps.Store.ClaimStep(run.ctx, StepClaim{
+	now, clockErr := run.currentTime()
+	if clockErr != nil {
+		return attemptOutcome{}, clockErr
+	}
+	claimRequest := StepClaim{
 		OperationID: run.request.OperationID, StepID: intent.StepID, Attempt: attempt,
 		ObservationRevision: observation.Revision, ObservedAt: observation.ObservedAt, ClaimedAt: now,
 		AbsentResourceIDs: slices.Clone(states.absent), PartialResourceIDs: slices.Clone(states.partial),
-	})
-	if err != nil {
+	}
+	claim, err := run.engine.deps.Store.ClaimStep(run.ctx, claimRequest)
+	if err != nil || !exactClaimRecord(claim, claimRequest) {
 		return attemptOutcome{}, run.pauseWith("durable step claim refused for " + intent.StepID)
 	}
 	run.claims = append(run.claims, claim)
@@ -426,9 +455,24 @@ func (run *session) attempt(intent bootstrap.StepIntent, attempt uint32) (attemp
 		return attemptOutcome{}, run.gateRefusal(intent, attempt, err)
 	}
 	if intent.Kind != bootstrap.IntentIsolationGate {
-		evidence, err := run.engine.deps.Adapters.Prover.Prove(run.ctx, authorization, intent, run.resources(intent))
+		proofContext, cancelProof := context.WithTimeout(run.ctx, time.Duration(intent.TimeoutSeconds)*time.Second)
+		evidence, err := run.engine.deps.Adapters.Prover.Prove(proofContext, authorization, intent, run.resources(intent))
+		cancelProof()
 		if err != nil {
 			return attemptOutcome{}, run.gateRefusal(intent, attempt, deniedAs(ErrPermissionRevalidation, err.Error()))
+		}
+		freshObservation, err := run.observe(intent)
+		if err != nil {
+			return attemptOutcome{}, err
+		}
+		freshStates := classifyObservation(freshObservation, intent.ResourceIDs)
+		if freshObservation.Revision != observation.Revision || freshStates.conflicting || freshStates.unknown ||
+			!sameObservationSummary(states, freshStates) {
+			return attemptOutcome{}, run.driftStop("provider state changed during permission proof for " + intent.StepID)
+		}
+		authorization, err = run.refreshAuthorization(GatewayApply, intent, claim, observation)
+		if err != nil {
+			return attemptOutcome{}, run.gateRefusal(intent, attempt, err)
 		}
 		if err := RevalidatePermissions(run.request.Plan, authorization, &evidence); err != nil {
 			return attemptOutcome{}, run.gateRefusal(intent, attempt, err)
@@ -437,13 +481,54 @@ func (run *session) attempt(intent bootstrap.StepIntent, attempt uint32) (attemp
 	return run.dispatch(intent, attempt, authorization, states)
 }
 
+func sameObservationSummary(first, second observationSummary) bool {
+	return first.allDesired == second.allDesired && slices.Equal(first.absent, second.absent) &&
+		slices.Equal(first.partial, second.partial) && maps.Equal(first.desired, second.desired)
+}
+
+// refreshAuthorization closes the potentially long permission-proof window.
+// The same durable claim and observation must still be fresh, while the lock,
+// human credential, harness state, approval, and gateway time are re-read.
+func (run *session) refreshAuthorization(mode GatewayMode, intent bootstrap.StepIntent, claim StepClaimRecord, observation StepObservation) (MutationAuthorization, error) {
+	now, clockErr := run.currentTime()
+	if clockErr != nil {
+		return MutationAuthorization{}, clockErr
+	}
+	refreshed, err := run.engine.deps.Store.RefreshLock(run.ctx, run.lock, now)
+	if err != nil || validateLock(refreshed, run.request.OperationID, run.reviewed.PlanID, now) != nil {
+		run.lock = LockRecord{}
+		return MutationAuthorization{}, deniedAs(ErrLockLost, "lock refresh after permission proof")
+	}
+	run.lock = refreshed
+	credential, err := run.engine.deps.Credentials.VerifyHumanCredential(run.ctx, run.reviewed.Principal)
+	if err != nil {
+		return MutationAuthorization{}, deniedAs(ErrIdentityMismatch, "credential refresh after permission proof")
+	}
+	harness, err := run.engine.deps.Store.ReadHarnessState(run.ctx)
+	if err != nil {
+		return MutationAuthorization{}, denied("harness refresh after permission proof")
+	}
+	now, clockErr = run.currentTime()
+	if clockErr != nil {
+		return MutationAuthorization{}, clockErr
+	}
+	return Authorize(AuthorizationRequest{
+		Mode: mode, Plan: run.request.Plan, Approval: run.request.Approval, Intent: intent, Claim: claim,
+		Observation: observation, Lock: run.lock, Credential: credential, Harness: harness.State, Expected: run.expected, Now: now,
+	})
+}
+
 // gateRefusal records a mutation-free failed attempt and pauses. Nothing was
 // issued to a provider, so the pause is always safe and resumable.
 func (run *session) gateRefusal(intent bootstrap.StepIntent, attempt uint32, cause error) error {
 	if err := run.recordStep(intent, attempt, domain.StepFailed, false, run.now(), cause.Error()); err != nil {
 		return err
 	}
-	if err := run.pause("authorization refused for " + intent.StepID); err != nil {
+	reason := "authorization refused for " + intent.StepID
+	if errors.Is(cause, ErrLockLost) {
+		reason = pauseReasonLockLost
+	}
+	if err := run.pause(reason); err != nil {
 		return err
 	}
 	return fmt.Errorf("%w: %w", ErrOperationPaused, cause)
@@ -480,10 +565,30 @@ func (run *session) dispatch(intent bootstrap.StepIntent, attempt uint32, author
 	if err != nil {
 		return run.recordFailure(intent, attempt, started, err, ctx.Err() != nil)
 	}
-	for _, id := range result.CreatedResourceIDs {
-		if !slices.Contains(states.absent, id) {
-			return attemptOutcome{}, run.driftStop("adapter reported creating unclaimed resource " + id)
+	if intent.Kind != bootstrap.IntentIsolationGate {
+		created := make(map[string]struct{}, len(result.CreatedResourceIDs))
+		for _, id := range result.CreatedResourceIDs {
+			if !slices.Contains(states.absent, id) {
+				return run.recordFailure(intent, attempt, started, errors.New("adapter reported an unclaimed created resource"), false)
+			}
+			if _, duplicate := created[id]; duplicate {
+				return run.recordFailure(intent, attempt, started, errors.New("adapter repeated a created resource"), false)
+			}
+			created[id] = struct{}{}
 		}
+		verified, verifyErr := run.engine.deps.Observer.Describe(ctx, intent, resources)
+		if verifyErr != nil || !freshAt(verified.ObservedAt, verified.ValidUntil, run.now()) ||
+			!sha256Pattern.MatchString(verified.Revision) {
+			return run.recordFailure(intent, attempt, started, errors.New("post-change observation was unavailable or stale"), false)
+		}
+		verifiedStates := classifyObservation(verified, intent.ResourceIDs)
+		if verifiedStates.conflicting || verifiedStates.unknown || !verifiedStates.allDesired {
+			return run.recordFailure(intent, attempt, started, errors.New("post-change observation did not prove the exact desired state"), false)
+		}
+		// Dispatch is reached only when the pre-observation was not already
+		// desired. A fresh exact desired post-observation therefore proves that
+		// the attempt may have mutated even if an adapter under-reports it.
+		result.MutationOccurred = true
 	}
 	if err := run.recordStep(intent, attempt, domain.StepDone, result.MutationOccurred, started, result.Summary); err != nil {
 		return attemptOutcome{}, err
@@ -537,6 +642,7 @@ func (run *session) recordFailure(intent bootstrap.StepIntent, attempt uint32, s
 			outcome.mutation = domain.MutationNotOccurred
 		}
 	}
+	outcome.summary = redact.Sanitize(outcome.summary).String()
 	journalOutcome := domain.StepFailed
 	if outcome.mutation == domain.MutationUnknown {
 		journalOutcome = domain.StepUnknown
@@ -634,17 +740,37 @@ func (run *session) finish() error {
 // one compare-and-swap on the exact generation read. A resumed run whose
 // earlier attempt already persisted this exact evidence continues.
 func (run *session) persistOpenTransition() error {
+	now, clockErr := run.currentTime()
+	if clockErr != nil {
+		return clockErr
+	}
+	refreshed, err := run.engine.deps.Store.RefreshLock(run.ctx, run.lock, now)
+	if err != nil || validateLock(refreshed, run.request.OperationID, run.reviewed.PlanID, now) != nil {
+		run.lock = LockRecord{}
+		return run.failVerification("lock changed or expired before the T8 transition")
+	}
+	run.lock = refreshed
 	record, err := run.engine.deps.Store.ReadHarnessState(run.ctx)
 	if err != nil {
 		return run.failVerification("harness state unreadable at T8 transition")
 	}
 	if record.State.BootstrapPhase() == isolation.BootstrapPhaseOpen {
-		if record.State.TestUsability() == isolation.TestUsabilityUsable && record.State.T8ObservationRevision() == run.t8.Revision {
+		validUntil, hasValidUntil := record.State.T8ValidUntil()
+		if run.matchesStableHarnessBinding(record.State) && record.State.TestUsability() == isolation.TestUsabilityUsable &&
+			record.State.T8ObservationRevision() == run.t8.Revision && hasValidUntil && validUntil.Equal(run.t8.ValidUntil) {
 			return nil
 		}
 		return run.failVerification("harness state was opened by a different T8 observation")
 	}
-	opened, err := record.State.OpenAfterT8(*run.t8, run.now())
+	if err := isolation.AdmitHarnessAction(record.State, isolation.HarnessAdmissionRequest{
+		Action: isolation.HarnessActionBootstrapStep, WorkflowID: bootstrap.WorkflowID,
+		Plan: run.expected.ApprovedPlan, OperationID: run.request.OperationID,
+		BootstrapEnvelopeHash: run.expected.BootstrapEnvelopeHash,
+		StepID:                isolationGateStepID(run.intents), Expected: run.expected, Now: now,
+	}); err != nil {
+		return run.failVerification("harness state no longer matches the approved pending envelope")
+	}
+	opened, err := record.State.OpenAfterT8(*run.t8, now)
 	if err != nil {
 		return run.failVerification("T8 evidence rejected by the harness state contract: " + err.Error())
 	}
@@ -652,6 +778,16 @@ func (run *session) persistOpenTransition() error {
 		return run.failVerification("harness state changed underneath the T8 transition")
 	}
 	return nil
+}
+
+func (run *session) matchesStableHarnessBinding(state isolation.HarnessStateV1) bool {
+	expected := run.expected
+	return state.ProjectID() == expected.ProjectID && state.Environment() == expected.Environment &&
+		state.EnvironmentClass() == expected.EnvironmentClass && state.ManifestHash() == expected.ManifestHash &&
+		state.ApprovedPlan() == expected.ApprovedPlan && state.OperationID() == expected.OperationID &&
+		state.BootstrapEnvelopeHash() == expected.BootstrapEnvelopeHash &&
+		state.ControlRecordGeneration() == expected.ControlRecordGeneration && state.Resources() == expected.Resources &&
+		slices.Equal(state.CleanupCapabilities(), expected.CleanupCapabilities)
 }
 
 // t8Summary is the journaled durable form of T8 evidence so a crash between

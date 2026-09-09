@@ -106,6 +106,19 @@ func TestAuthorizeFailsClosedOnEveryGate(t *testing.T) {
 		"lock released":  {func(request *AuthorizationRequest) { request.Lock.State = LockReleased }, ErrLockLost},
 		"lock foreign":   {func(request *AuthorizationRequest) { request.Lock.OperationID = "op-00000000000000bb" }, ErrAuthorizationDenied},
 		"lock expired":   {func(request *AuthorizationRequest) { request.Lock.LeaseUntil = request.Now }, ErrLockLost},
+		"lock acquired local": {func(request *AuthorizationRequest) {
+			request.Lock.AcquiredAt = request.Lock.AcquiredAt.In(time.FixedZone("x", 3600))
+		}, ErrLockLost},
+		"lock heartbeat before acquire": {func(request *AuthorizationRequest) {
+			request.Lock.HeartbeatAt = request.Lock.AcquiredAt.Add(-time.Second)
+		}, ErrLockLost},
+		"lock heartbeat in future": {func(request *AuthorizationRequest) {
+			request.Lock.HeartbeatAt = request.Now.Add(time.Second)
+			request.Lock.LeaseUntil = request.Lock.HeartbeatAt.Add(LockLease)
+		}, ErrLockLost},
+		"lock lease too long": {func(request *AuthorizationRequest) {
+			request.Lock.LeaseUntil = request.Lock.HeartbeatAt.Add(LockLease + time.Second)
+		}, ErrLockLost},
 		"credential account": {func(request *AuthorizationRequest) {
 			request.Credential.Account = "intruder@example.invalid"
 		}, ErrIdentityMismatch},
@@ -153,6 +166,32 @@ func TestCompensateModeAdmitsOnlyRecordedRollbackClaims(t *testing.T) {
 	}
 }
 
+func TestCompensateModeRetainsExactApprovalAfterExecutionWindow(t *testing.T) {
+	t.Parallel()
+	fixture := validGatewayRequest(t)
+	later := fixture.request.Approval.ValidUntil.Add(time.Minute)
+	fixture.request.Mode = GatewayCompensate
+	fixture.request.Claim.Claim.StepID = rollbackStepPrefix + fixture.request.Intent.StepID
+	fixture.request.Claim.Claim.ClaimedAt = later
+	fixture.request.Claim.Claim.ObservedAt = later
+	fixture.request.Observation.ObservedAt = later
+	fixture.request.Observation.ValidUntil = later.Add(time.Minute)
+	fixture.request.Lock.AcquiredAt = later
+	fixture.request.Lock.HeartbeatAt = later
+	fixture.request.Lock.LeaseUntil = later.Add(LockLease)
+	fixture.request.Credential.VerifiedAt = later
+	fixture.request.Credential.ValidUntil = later.Add(time.Minute)
+	fixture.request.Now = later
+	if _, err := Authorize(fixture.request); err != nil {
+		t.Fatalf("Authorize(expired-window compensation) = %v", err)
+	}
+	fixture.request.Mode = GatewayApply
+	fixture.request.Claim.Claim.StepID = fixture.request.Intent.StepID
+	if _, err := Authorize(fixture.request); !errors.Is(err, ErrApprovalInvalid) {
+		t.Fatalf("Authorize(expired-window apply) = %v", err)
+	}
+}
+
 func TestRevalidatePermissionsRequiresExactFreshEvidence(t *testing.T) {
 	t.Parallel()
 	fixture := validGatewayRequest(t)
@@ -170,6 +209,7 @@ func TestRevalidatePermissionsRequiresExactFreshEvidence(t *testing.T) {
 		"foreign step":    func(evidence *bootstrap.PermissionEvidence) { evidence.Grants[0].StepID = "t1-network" },
 		"foreign project": func(evidence *bootstrap.PermissionEvidence) { evidence.Project = "another-project" },
 		"stale":           func(evidence *bootstrap.PermissionEvidence) { evidence.ValidUntil = authorization.Now },
+		"forged revision": func(evidence *bootstrap.PermissionEvidence) { evidence.Revision = strings.Repeat("0", 64) },
 		"extra grant": func(evidence *bootstrap.PermissionEvidence) {
 			evidence.Grants = append(evidence.Grants, bootstrap.PermissionGrant{StepID: authorization.StepID, Identity: domain.IdentityHuman, Permission: "storage.buckets.delete", Granted: true})
 		},
@@ -182,5 +222,37 @@ func TestRevalidatePermissionsRequiresExactFreshEvidence(t *testing.T) {
 	}
 	if err := RevalidatePermissions(fixture.plan, authorization, nil); !errors.Is(err, ErrPermissionRevalidation) {
 		t.Fatalf("nil evidence accepted: %v", err)
+	}
+}
+
+func TestCompensationPermissionsAreSeparateAndExact(t *testing.T) {
+	t.Parallel()
+	fixture := validGatewayRequest(t)
+	required, err := compensationPermissions(fixture.request.Intent)
+	if err != nil {
+		t.Fatalf("compensationPermissions() = %v", err)
+	}
+	evidence := permissionEvidenceForRequired(fixture.request.Intent.StepID, fixture.request.Now, required)
+	if err := validateCompensationPermissions(&evidence, fixture.plan.Plan(), fixture.request.Intent, fixture.request.Now, required); err != nil {
+		t.Fatalf("validateCompensationPermissions() = %v", err)
+	}
+	for name, mutate := range map[string]func(*bootstrap.PermissionEvidence){
+		"missing": func(value *bootstrap.PermissionEvidence) { value.Grants = value.Grants[1:] },
+		"forward instead": func(value *bootstrap.PermissionEvidence) {
+			*value = permissionEvidenceFor(fixture.request.Intent.StepID, fixture.request.Now)
+		},
+		"extra": func(value *bootstrap.PermissionEvidence) {
+			value.Grants = append(value.Grants, bootstrap.PermissionGrant{StepID: fixture.request.Intent.StepID, Identity: domain.IdentityHuman, Permission: "storage.buckets.update", Granted: true})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			value := evidence
+			value.Grants = slices.Clone(evidence.Grants)
+			mutate(&value)
+			value.Revision, _ = hashJSON(func() bootstrap.PermissionEvidence { value.Revision = ""; return value }())
+			if err := validateCompensationPermissions(&value, fixture.plan.Plan(), fixture.request.Intent, fixture.request.Now, required); !errors.Is(err, ErrPermissionRevalidation) {
+				t.Fatalf("validateCompensationPermissions() = %v", err)
+			}
+		})
 	}
 }

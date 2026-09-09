@@ -39,22 +39,30 @@ func (clock *fakeClock) Peek() time.Time {
 	return clock.now
 }
 
+func (clock *fakeClock) Advance(delay time.Duration) {
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	clock.now = clock.now.Add(delay)
+}
+
 // fakeStore is an in-memory generation-preconditioned control store. It can
 // simulate a crash at an exact journal sequence and lock loss.
 type fakeStore struct {
-	mu             sync.Mutex
-	envelope       EnvelopeRecord
-	journal        []domain.JournalEntry
-	lock           LockRecord
-	lockGeneration uint64
-	harness        *HarnessStateRecord
-	claims         []StepClaimRecord
-	generation     uint64
-	crashAtSeq     uint64
-	refreshFails   bool
-	foreignHolder  bool
-	replaceBumps   bool
-	calls          map[string]int
+	mu                  sync.Mutex
+	envelope            EnvelopeRecord
+	journal             []domain.JournalEntry
+	lock                LockRecord
+	lockGeneration      uint64
+	harness             *HarnessStateRecord
+	claims              []StepClaimRecord
+	generation          uint64
+	crashAtSeq          uint64
+	refreshFails        bool
+	foreignHolder       bool
+	replaceBumps        bool
+	claimResponseMutate func(*StepClaimRecord)
+	readEnvelopeHook    func()
+	calls               map[string]int
 }
 
 func newFakeStore() *fakeStore {
@@ -74,6 +82,9 @@ func (store *fakeStore) ReadEnvelope(context.Context) (EnvelopeRecord, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	store.count("ReadEnvelope")
+	if store.readEnvelopeHook != nil {
+		store.readEnvelopeHook()
+	}
 	return store.envelope, nil
 }
 
@@ -136,7 +147,7 @@ func (store *fakeStore) RefreshLock(_ context.Context, held LockRecord, now time
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	store.count("RefreshLock")
-	if store.refreshFails || held.Generation != store.lockGeneration || store.lock.State != LockHeld {
+	if store.refreshFails || held.Generation != store.lockGeneration || store.lock.State != LockHeld || !now.Before(store.lock.LeaseUntil) {
 		return LockRecord{}, ErrStoreConflict
 	}
 	store.lockGeneration = store.next()
@@ -204,6 +215,9 @@ func (store *fakeStore) ClaimStep(_ context.Context, claim StepClaim) (StepClaim
 	}
 	record := StepClaimRecord{Claim: claim, Generation: store.next()}
 	store.claims = append(store.claims, record)
+	if store.claimResponseMutate != nil {
+		store.claimResponseMutate(&record)
+	}
 	return record, nil
 }
 
@@ -232,28 +246,44 @@ func (store *fakeStore) states() []domain.OperationState {
 // fakeProvider is the shared observed-world model behind the observer and
 // every adapter: which desired resources currently exist.
 type fakeProvider struct {
-	mu           sync.Mutex
-	clock        *fakeClock
-	present      map[string]bool
-	createdBy    map[string]string
-	applied      map[string]bool
-	conflicting  map[string]bool
-	staleObserve bool
-	observeCalls int
-	applies      []MutationAuthorization
-	compensates  []MutationAuthorization
-	compensated  []string
-	failures     map[string][]error
-	proveDenied  bool
-	gateFails    bool
-	credFails    bool
-	sleeps       []time.Duration
-	cancel       bool
+	mu                      sync.Mutex
+	clock                   *fakeClock
+	present                 map[string]bool
+	createdBy               map[string]string
+	applied                 map[string]bool
+	conflicting             map[string]bool
+	duplicateObserve        bool
+	unexpectedObserve       bool
+	staleObserve            bool
+	observeCalls            int
+	applies                 []MutationAuthorization
+	compensates             []MutationAuthorization
+	compensated             []string
+	reappearAfterCompensate map[string]bool
+	applyWithoutState       string
+	underreportMutation     string
+	underreportCompensation string
+	createdOverride         map[string][]string
+	failures                map[string][]error
+	proveDenied             bool
+	proveErr                error
+	proveWaitForCancel      string
+	proveDelays             map[string]time.Duration
+	proveCalls              []MutationAuthorization
+	rollbackProveCalls      []MutationAuthorization
+	proveHook               func(string)
+	gateDelay               time.Duration
+	gateHook                func()
+	gateFails               bool
+	credFails               bool
+	sleeps                  []time.Duration
+	cancel                  bool
 }
 
 func newFakeProvider(clock *fakeClock) *fakeProvider {
 	return &fakeProvider{clock: clock, present: map[string]bool{}, createdBy: map[string]string{}, applied: map[string]bool{},
-		conflicting: map[string]bool{}, failures: map[string][]error{}}
+		conflicting: map[string]bool{}, failures: map[string][]error{}, proveDelays: map[string]time.Duration{},
+		reappearAfterCompensate: map[string]bool{}, createdOverride: map[string][]string{}}
 }
 
 func (provider *fakeProvider) Describe(_ context.Context, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource) (StepObservation, error) {
@@ -279,6 +309,12 @@ func (provider *fakeProvider) Describe(_ context.Context, intent bootstrap.StepI
 		}
 		observation.Resources = append(observation.Resources, ResourceObservation{ResourceID: resource.ID, State: state})
 		parts = append(parts, resource.ID+"="+string(state))
+	}
+	if provider.duplicateObserve && len(observation.Resources) != 0 {
+		observation.Resources = append(observation.Resources, observation.Resources[0])
+	}
+	if provider.unexpectedObserve {
+		observation.Resources = append(observation.Resources, ResourceObservation{ResourceID: "foreign-resource", State: ResourceDesired})
 	}
 	sort.Strings(parts)
 	revision, _ := hashJSON(parts)
@@ -308,15 +344,24 @@ func (provider *fakeProvider) Apply(_ context.Context, authorization MutationAut
 		return StepResult{}, failure
 	}
 	created := make([]string, 0)
-	for _, resource := range resources {
-		if !provider.present[resource.ID] {
-			provider.present[resource.ID] = true
-			provider.createdBy[resource.ID] = intent.StepID
-			created = append(created, resource.ID)
+	if provider.applyWithoutState != intent.StepID {
+		for _, resource := range resources {
+			if !provider.present[resource.ID] {
+				provider.present[resource.ID] = true
+				provider.createdBy[resource.ID] = intent.StepID
+				created = append(created, resource.ID)
+			}
 		}
 	}
 	provider.applied[intent.StepID] = true
-	return StepResult{MutationOccurred: true, CreatedResourceIDs: created, Summary: "applied " + intent.StepID}, nil
+	if override, ok := provider.createdOverride[intent.StepID]; ok {
+		created = slices.Clone(override)
+	}
+	return StepResult{
+		MutationOccurred:   provider.underreportMutation != intent.StepID,
+		CreatedResourceIDs: created,
+		Summary:            "applied " + intent.StepID,
+	}, nil
 }
 
 func (provider *fakeProvider) Compensate(_ context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource) (StepResult, error) {
@@ -334,7 +379,15 @@ func (provider *fakeProvider) Compensate(_ context.Context, authorization Mutati
 		}
 	}
 	delete(provider.applied, intent.StepID)
-	return StepResult{MutationOccurred: len(resources) != 0, Summary: "compensated " + intent.StepID}, nil
+	for _, resource := range resources {
+		if provider.reappearAfterCompensate[resource.ID] {
+			provider.present[resource.ID] = true
+		}
+	}
+	return StepResult{
+		MutationOccurred: len(resources) != 0 && provider.underreportCompensation != intent.StepID,
+		Summary:          "compensated " + intent.StepID,
+	}, nil
 }
 
 func checkAuthorization(authorization MutationAuthorization, intent bootstrap.StepIntent) error {
@@ -347,17 +400,45 @@ func checkAuthorization(authorization MutationAuthorization, intent bootstrap.St
 	return nil
 }
 
-func (provider *fakeProvider) Prove(_ context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, _ []bootstrap.DesiredResource) (bootstrap.PermissionEvidence, error) {
+func (provider *fakeProvider) Prove(ctx context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, _ []bootstrap.DesiredResource) (bootstrap.PermissionEvidence, error) {
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
+	provider.proveCalls = append(provider.proveCalls, authorization)
 	if err := checkAuthorization(authorization, intent); err != nil {
 		return bootstrap.PermissionEvidence{}, err
 	}
 	if provider.proveDenied {
 		return bootstrap.PermissionEvidence{}, errors.New("permission denied")
 	}
+	if provider.proveErr != nil {
+		return bootstrap.PermissionEvidence{}, provider.proveErr
+	}
+	if provider.proveWaitForCancel == intent.StepID {
+		<-ctx.Done()
+		return bootstrap.PermissionEvidence{}, ctx.Err()
+	}
+	if delay := provider.proveDelays[intent.StepID]; delay != 0 {
+		delete(provider.proveDelays, intent.StepID)
+		provider.clock.Advance(delay)
+	}
+	if provider.proveHook != nil {
+		provider.proveHook(intent.StepID)
+	}
 	step := intent.StepID
 	return permissionEvidenceFor(step, authorization.Now), nil
+}
+
+func (provider *fakeProvider) ProveCompensation(_ context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, _ []bootstrap.DesiredResource, required []string) (bootstrap.PermissionEvidence, error) {
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	provider.rollbackProveCalls = append(provider.rollbackProveCalls, authorization)
+	if err := checkAuthorization(authorization, intent); err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	if provider.proveDenied {
+		return bootstrap.PermissionEvidence{}, errors.New("permission denied")
+	}
+	return permissionEvidenceForRequired(intent.StepID, authorization.Now, required), nil
 }
 
 func (provider *fakeProvider) Verify(_ context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, _ []bootstrap.DesiredResource) (isolation.T8Evidence, error) {
@@ -369,6 +450,10 @@ func (provider *fakeProvider) Verify(_ context.Context, authorization MutationAu
 	if provider.gateFails {
 		return isolation.T8Evidence{}, &StepFailure{Class: domain.RetryFailureValidation, Mutation: domain.MutationNotOccurred, Summary: "TEST-ISO-03 failed"}
 	}
+	if provider.gateHook != nil {
+		provider.gateHook()
+	}
+	provider.clock.Advance(provider.gateDelay)
 	return isolation.T8Evidence{Revision: strings.Repeat("b", 64), ObservedAt: authorization.Now, ValidUntil: authorization.Now.Add(30 * time.Minute)}, nil
 }
 
@@ -421,7 +506,7 @@ func newHarness(t *testing.T) *harness {
 	provider := newFakeProvider(clock)
 	engine, err := NewEngine(Dependencies{
 		Store: store, Observer: provider, Credentials: provider, Clock: clock.Now, Sleep: provider.Sleep, CancelRequested: provider.CancelRequested,
-		Adapters: Adapters{Storage: provider, Network: provider, Identity: provider, Wipe: provider, Prover: provider, Gate: provider},
+		Adapters: Adapters{Storage: provider, Network: provider, Identity: provider, Wipe: provider, Prover: provider, RollbackProver: provider, Gate: provider},
 	})
 	if err != nil {
 		t.Fatalf("NewEngine() unexpected error: %v", err)
@@ -436,17 +521,21 @@ func (fixture *harness) run() (RunReport, error) {
 }
 
 func permissionEvidenceFor(step string, now time.Time) bootstrap.PermissionEvidence {
+	for _, candidate := range stepPermissions {
+		if candidate.step == step {
+			return permissionEvidenceForRequired(step, now, candidate.permissions)
+		}
+	}
+	return permissionEvidenceForRequired(step, now, nil)
+}
+
+func permissionEvidenceForRequired(step string, now time.Time, required []string) bootstrap.PermissionEvidence {
 	evidence := bootstrap.PermissionEvidence{
 		Account: testAccount, Project: testProject, Schema: bootstrap.PermissionEvidenceSchemaV1,
 		ObservedAt: now, ValidUntil: now.Add(4 * time.Minute), Grants: []bootstrap.PermissionGrant{},
 	}
-	for _, candidate := range stepPermissions {
-		if candidate.step != step {
-			continue
-		}
-		for _, permission := range candidate.permissions {
-			evidence.Grants = append(evidence.Grants, bootstrap.PermissionGrant{StepID: step, Identity: domain.IdentityHuman, Permission: permission, Granted: true})
-		}
+	for _, permission := range required {
+		evidence.Grants = append(evidence.Grants, bootstrap.PermissionGrant{StepID: step, Identity: domain.IdentityHuman, Permission: permission, Granted: true})
 	}
 	revision, _ := hashJSON(evidence)
 	evidence.Revision = revision

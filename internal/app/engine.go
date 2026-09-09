@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
@@ -43,8 +45,13 @@ var (
 	ErrOperationTerminal = errors.New("operation already terminal")
 	// ErrJournalInvalid is returned when the durable journal is unusable.
 	ErrJournalInvalid = errors.New("durable journal invalid")
+	// ErrClockRegression is returned when the wall clock moves behind a
+	// timestamp already observed by this execution. The engine cannot safely
+	// establish freshness or lease validity in that condition.
+	ErrClockRegression = errors.New("wall clock regressed")
 
 	operationIDPattern = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
+	sha256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // Dependencies are the complete I/O surfaces the engine drives. Every field
@@ -68,7 +75,8 @@ type Engine struct {
 func NewEngine(deps Dependencies) (*Engine, error) {
 	if deps.Store == nil || deps.Observer == nil || deps.Credentials == nil || deps.Clock == nil || deps.Sleep == nil ||
 		deps.CancelRequested == nil || deps.Adapters.Storage == nil || deps.Adapters.Network == nil ||
-		deps.Adapters.Identity == nil || deps.Adapters.Wipe == nil || deps.Adapters.Prover == nil || deps.Adapters.Gate == nil {
+		deps.Adapters.Identity == nil || deps.Adapters.Wipe == nil || deps.Adapters.Prover == nil ||
+		deps.Adapters.RollbackProver == nil || deps.Adapters.Gate == nil {
 		return nil, fmt.Errorf("%w: every dependency is required", ErrInvalidRun)
 	}
 	return &Engine{deps: deps}, nil
@@ -129,21 +137,23 @@ func (engine *Engine) Preview(plan bootstrap.CompiledPlan) (PlanPreview, error) 
 // session is the in-memory view of one Execute call. Every durable change is
 // appended to the journal before the in-memory state advances.
 type session struct {
-	engine   *Engine
-	ctx      context.Context
-	request  RunRequest
-	reviewed domain.Plan
-	contract domain.ExecutionContract
-	intents  []bootstrap.StepIntent
-	byID     map[string]bootstrap.DesiredResource
-	seed     isolation.HarnessStateSeed
-	expected isolation.HarnessStateExpectation
-	machine  *workflow.Machine
-	entries  []domain.JournalEntry
-	claims   []StepClaimRecord
-	lock     LockRecord
-	lastTime time.Time
-	t8       *isolation.T8Evidence
+	engine         *Engine
+	ctx            context.Context
+	request        RunRequest
+	reviewed       domain.Plan
+	contract       domain.ExecutionContract
+	intents        []bootstrap.StepIntent
+	byID           map[string]bootstrap.DesiredResource
+	seed           isolation.HarnessStateSeed
+	expected       isolation.HarnessStateExpectation
+	machine        *workflow.Machine
+	entries        []domain.JournalEntry
+	claims         []StepClaimRecord
+	lock           LockRecord
+	lastTime       time.Time
+	lastClock      time.Time
+	clockRegressed bool
+	t8             *isolation.T8Evidence
 }
 
 // Execute starts or resumes the operation. It returns the journal-derived
@@ -164,6 +174,8 @@ func (engine *Engine) openSession(ctx context.Context, request RunRequest) (*ses
 	if ctx == nil || !operationIDPattern.MatchString(request.OperationID) || request.Plan.DocumentHash() == "" {
 		return nil, fmt.Errorf("%w: operation ID and sealed plan are required", ErrInvalidRun)
 	}
+	reviewed := request.Plan.Plan()
+	preflightNow := utcNow(engine.deps.Clock)
 	envelope, err := engine.deps.Store.ReadEnvelope(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: bootstrap envelope: %v", ErrInvalidRun, err)
@@ -173,9 +185,9 @@ func (engine *Engine) openSession(ctx context.Context, request RunRequest) (*ses
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRun, err)
 	}
 	run := &session{
-		engine: engine, ctx: ctx, request: request, reviewed: request.Plan.Plan(),
+		engine: engine, ctx: ctx, request: request, reviewed: reviewed,
 		contract: request.Plan.ExecutionContract(), intents: request.Plan.Intents(),
-		byID: make(map[string]bootstrap.DesiredResource), seed: seed, expected: harnessExpectation(seed),
+		byID: make(map[string]bootstrap.DesiredResource), seed: seed, expected: harnessExpectation(seed), lastClock: preflightNow,
 	}
 	for _, resource := range request.Plan.DesiredResources() {
 		run.byID[resource.ID] = resource
@@ -183,15 +195,42 @@ func (engine *Engine) openSession(ctx context.Context, request RunRequest) (*ses
 	if err := run.loadJournal(); err != nil {
 		return nil, err
 	}
+	validationNow := utcNow(engine.deps.Clock)
+	if validationNow.Before(preflightNow) || validationNow.Before(run.lastTime) {
+		return nil, fmt.Errorf("%w: current time precedes the execution preflight or durable journal", ErrClockRegression)
+	}
+	run.lastClock = validationNow
+	if run.machine.State() == domain.OperationRollback {
+		err = validateApprovalForCompensation(request.Approval, request.Plan, reviewed, validationNow)
+	} else {
+		err = validateApproval(request.Approval, request.Plan, reviewed, validationNow)
+	}
+	if err != nil {
+		return nil, err
+	}
 	return run, nil
 }
 
 func (run *session) now() time.Time {
 	value := utcNow(run.engine.deps.Clock)
-	if value.Before(run.lastTime) {
-		value = run.lastTime
+	floor := run.lastClock
+	if run.lastTime.After(floor) {
+		floor = run.lastTime
 	}
+	if value.Before(floor) {
+		run.clockRegressed = true
+		return floor
+	}
+	run.lastClock = value
 	return value
+}
+
+func (run *session) currentTime() (time.Time, error) {
+	value := run.now()
+	if run.clockRegressed {
+		return time.Time{}, ErrClockRegression
+	}
+	return value, nil
 }
 
 func (run *session) loadJournal() error {
@@ -204,6 +243,9 @@ func (run *session) loadJournal() error {
 		return fmt.Errorf("%w: claims: %v", ErrJournalInvalid, err)
 	}
 	run.claims = claims
+	if err := run.validateLoadedClaims(); err != nil {
+		return err
+	}
 	if len(entries) == 0 {
 		machine, err := workflow.NewMachine(run.request.OperationID, run.reviewed.PlanID)
 		if err != nil {
@@ -229,6 +271,69 @@ func (run *session) loadJournal() error {
 	return nil
 }
 
+func (run *session) validateLoadedClaims() error {
+	seen := make(map[string]struct{}, len(run.claims))
+	for _, record := range run.claims {
+		intent, rollback, ok := run.claimIntent(record.Claim.StepID)
+		if !ok || record.Generation == 0 || record.Claim.OperationID != run.request.OperationID ||
+			record.Claim.Attempt == 0 || record.Claim.Attempt > attemptBound(intent) ||
+			!sha256Pattern.MatchString(record.Claim.ObservationRevision) || !validUTC(record.Claim.ObservedAt) ||
+			!validUTC(record.Claim.ClaimedAt) || record.Claim.ClaimedAt.Before(record.Claim.ObservedAt) ||
+			record.Claim.ObservedAt.Before(run.reviewed.CreatedAt) || record.Claim.ClaimedAt.After(run.lastClock) {
+			return fmt.Errorf("%w: malformed durable step claim", ErrJournalInvalid)
+		}
+		key := record.Claim.StepID + ":" + fmt.Sprint(record.Claim.Attempt)
+		if _, duplicate := seen[key]; duplicate {
+			return fmt.Errorf("%w: duplicate durable step claim", ErrJournalInvalid)
+		}
+		seen[key] = struct{}{}
+		if rollback && (len(record.Claim.AbsentResourceIDs) != 0 || len(record.Claim.PartialResourceIDs) != 0) {
+			return fmt.Errorf("%w: rollback claim contains forward observation classes", ErrJournalInvalid)
+		}
+		if rollback {
+			if _, err := compensationPermissions(intent); err != nil {
+				return fmt.Errorf("%w: rollback claim names a non-compensating step", ErrJournalInvalid)
+			}
+		}
+		allowed := make(map[string]struct{}, len(intent.ResourceIDs))
+		for _, id := range intent.ResourceIDs {
+			allowed[id] = struct{}{}
+		}
+		classified := make(map[string]struct{}, len(record.Claim.AbsentResourceIDs)+len(record.Claim.PartialResourceIDs))
+		for _, ids := range [][]string{record.Claim.AbsentResourceIDs, record.Claim.PartialResourceIDs} {
+			for _, id := range ids {
+				if _, expected := allowed[id]; !expected {
+					return fmt.Errorf("%w: durable step claim names an unexpected resource", ErrJournalInvalid)
+				}
+				if _, duplicate := classified[id]; duplicate {
+					return fmt.Errorf("%w: durable step claim repeats a resource", ErrJournalInvalid)
+				}
+				classified[id] = struct{}{}
+			}
+		}
+	}
+	return nil
+}
+
+func (run *session) claimIntent(stepID string) (bootstrap.StepIntent, bool, bool) {
+	rollback := strings.HasPrefix(stepID, rollbackStepPrefix)
+	baseID := strings.TrimPrefix(stepID, rollbackStepPrefix)
+	for _, intent := range run.intents {
+		if intent.StepID == baseID {
+			return intent, rollback, true
+		}
+	}
+	return bootstrap.StepIntent{}, rollback, false
+}
+
+func exactClaimRecord(record StepClaimRecord, expected StepClaim) bool {
+	return record.Generation != 0 && record.Claim.OperationID == expected.OperationID &&
+		record.Claim.StepID == expected.StepID && record.Claim.Attempt == expected.Attempt &&
+		record.Claim.ObservationRevision == expected.ObservationRevision && record.Claim.ObservedAt.Equal(expected.ObservedAt) &&
+		record.Claim.ClaimedAt.Equal(expected.ClaimedAt) && slices.Equal(record.Claim.AbsentResourceIDs, expected.AbsentResourceIDs) &&
+		slices.Equal(record.Claim.PartialResourceIDs, expected.PartialResourceIDs)
+}
+
 func (run *session) baseEntry(kind domain.JournalEntryKind, state domain.OperationState) domain.JournalEntry {
 	return domain.JournalEntry{
 		Schema: domain.JournalSchemaV1, OperationID: run.request.OperationID, PlanID: run.reviewed.PlanID,
@@ -238,6 +343,9 @@ func (run *session) baseEntry(kind domain.JournalEntryKind, state domain.Operati
 }
 
 func (run *session) append(entry domain.JournalEntry) error {
+	if run.clockRegressed {
+		return ErrClockRegression
+	}
 	stream := append(append([]domain.JournalEntry(nil), run.entries...), entry)
 	if err := workflow.ValidateJournal(stream); err != nil {
 		return fmt.Errorf("%w: %v", ErrJournalInvalid, err)
@@ -265,7 +373,10 @@ func (run *session) transition(next domain.OperationState, pause *domain.Journal
 }
 
 func (run *session) pause(reason string) error {
-	now := run.now()
+	now, err := run.currentTime()
+	if err != nil {
+		return err
+	}
 	resumeBy := run.reviewed.ExpiresAt
 	if limit := now.Add(MaxPause); limit.Before(resumeBy) {
 		resumeBy = limit
@@ -313,7 +424,11 @@ func (run *session) releaseLock() {
 	if run.lock.Generation == 0 {
 		return
 	}
-	if _, err := run.engine.deps.Store.ReleaseLock(run.ctx, run.lock, run.now()); err == nil {
+	now, err := run.currentTime()
+	if err != nil {
+		return
+	}
+	if _, err := run.engine.deps.Store.ReleaseLock(run.ctx, run.lock, now); err == nil {
 		run.lock = LockRecord{}
 	}
 }
@@ -330,10 +445,11 @@ func (run *session) report() RunReport {
 	}
 	steps := make(map[string]*StepReport)
 	order := make([]string, 0)
+	var latestPause *domain.JournalPause
 	for _, entry := range run.entries {
 		if entry.Pause != nil {
 			report.PauseReason = entry.Pause.PauseReason.String()
-			report.Resumable = !entry.Pause.ReapprovalRequired
+			latestPause = entry.Pause
 		}
 		if entry.Kind != domain.JournalEntryStep {
 			continue
@@ -351,7 +467,12 @@ func (run *session) report() RunReport {
 	for _, id := range order {
 		report.Steps = append(report.Steps, *steps[id])
 	}
-	if report.State != domain.OperationPaused {
+	if report.State == domain.OperationPaused && latestPause != nil {
+		now := utcNow(run.engine.deps.Clock)
+		report.Resumable = !latestPause.ReapprovalRequired && !now.Before(latestPause.PausedAt) &&
+			now.Before(latestPause.ResumeBy) && !now.Before(run.request.Approval.ApprovedAt) &&
+			now.Before(run.request.Approval.ValidUntil) && now.Before(run.reviewed.ExpiresAt)
+	} else {
 		report.Resumable = false
 		report.PauseReason = ""
 	}

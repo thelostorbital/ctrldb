@@ -52,8 +52,12 @@ func Authorize(request AuthorizationRequest) (MutationAuthorization, error) {
 	if request.Plan.DocumentHash() == "" || reviewed.PlanHash == "" || reviewed.PlanID == "" {
 		return MutationAuthorization{}, denied("plan is not a sealed compiled plan")
 	}
-	if err := validateApproval(request.Approval, request.Plan, reviewed, request.Now); err != nil {
-		return MutationAuthorization{}, err
+	approvalErr := validateApproval(request.Approval, request.Plan, reviewed, request.Now)
+	if request.Mode == GatewayCompensate {
+		approvalErr = validateApprovalForCompensation(request.Approval, request.Plan, reviewed, request.Now)
+	}
+	if approvalErr != nil {
+		return MutationAuthorization{}, approvalErr
 	}
 	intent, err := matchIntent(request.Plan, request.Intent)
 	if err != nil {
@@ -98,6 +102,23 @@ func Authorize(request AuthorizationRequest) (MutationAuthorization, error) {
 }
 
 func validateApproval(approval ApprovalProof, plan bootstrap.CompiledPlan, reviewed domain.Plan, now time.Time) error {
+	if err := validateApprovalForCompensation(approval, plan, reviewed, now); err != nil {
+		return err
+	}
+	switch {
+	case !now.Before(approval.ValidUntil):
+		return deniedAs(ErrApprovalInvalid, "approval expired")
+	case !now.Before(reviewed.ExpiresAt):
+		return deniedAs(ErrPlanExpired, "plan validity window")
+	}
+	return nil
+}
+
+// validateApprovalForCompensation preserves the immutable AP-3 binding while
+// allowing already-journaled rollback to finish after its forward execution
+// window, as the pending-harness admission contract requires. A rollback can
+// never start before the approval became effective.
+func validateApprovalForCompensation(approval ApprovalProof, plan bootstrap.CompiledPlan, reviewed domain.Plan, now time.Time) error {
 	switch {
 	case approval.PlanID != reviewed.PlanID || approval.ApprovalToken != reviewed.PlanID:
 		return deniedAs(ErrApprovalInvalid, "approval token does not name the plan")
@@ -115,9 +136,7 @@ func validateApproval(approval ApprovalProof, plan bootstrap.CompiledPlan, revie
 		return deniedAs(ErrApprovalInvalid, "approval window exceeds plan validity")
 	case now.Before(approval.ApprovedAt):
 		return deniedAs(ErrApprovalInvalid, "approval is not yet effective")
-	case !now.Before(approval.ValidUntil):
-		return deniedAs(ErrApprovalInvalid, "approval expired")
-	case !now.Before(reviewed.ExpiresAt) || now.Before(reviewed.CreatedAt):
+	case now.Before(reviewed.CreatedAt):
 		return deniedAs(ErrPlanExpired, "plan validity window")
 	}
 	return nil
@@ -157,7 +176,7 @@ func validateClaim(mode GatewayMode, claim StepClaimRecord, lock LockRecord, int
 	if claim.Claim.StepID != claimedStep || claim.Claim.Attempt == 0 || claim.Claim.Attempt > attemptBound(intent) {
 		return denied("durable step claim does not match the intent attempt bound")
 	}
-	if !freshAt(observation.ObservedAt, observation.ValidUntil, now) || observation.Revision == "" {
+	if !freshAt(observation.ObservedAt, observation.ValidUntil, now) || !sha256Pattern.MatchString(observation.Revision) {
 		return deniedAs(ErrObservationStale, "step observation")
 	}
 	if claim.Claim.ObservationRevision != observation.Revision || !claim.Claim.ObservedAt.Equal(observation.ObservedAt) {
@@ -174,7 +193,9 @@ func validateLock(lock LockRecord, operationID, planID string, now time.Time) er
 		lock.WorkflowID != bootstrap.WorkflowID {
 		return deniedAs(ErrLockLost, "lock is not held by this operation")
 	}
-	if !validUTC(lock.LeaseUntil) || !now.Before(lock.LeaseUntil) {
+	if !validUTC(lock.AcquiredAt) || !validUTC(lock.HeartbeatAt) || !validUTC(lock.LeaseUntil) ||
+		lock.HeartbeatAt.Before(lock.AcquiredAt) || !lock.HeartbeatAt.Before(lock.LeaseUntil) ||
+		lock.LeaseUntil.Sub(lock.HeartbeatAt) > LockLease || now.Before(lock.HeartbeatAt) || !now.Before(lock.LeaseUntil) {
 		return deniedAs(ErrLockLost, "lock lease expired")
 	}
 	return nil
@@ -222,12 +243,31 @@ func validateStepPermissions(evidence *bootstrap.PermissionEvidence, reviewed do
 	if len(required) == 0 {
 		return deniedAs(ErrPermissionRevalidation, "plan declares no permission for the step")
 	}
+	return validatePermissionEvidence(evidence, reviewed, intent, now, required)
+}
+
+func validateCompensationPermissions(evidence *bootstrap.PermissionEvidence, reviewed domain.Plan, intent bootstrap.StepIntent, now time.Time, required []string) error {
+	want, err := compensationPermissions(intent)
+	if err != nil || !slices.Equal(required, want) {
+		return deniedAs(ErrPermissionRevalidation, "compensation permission catalogue mismatch")
+	}
+	return validatePermissionEvidence(evidence, reviewed, intent, now, required)
+}
+
+func validatePermissionEvidence(evidence *bootstrap.PermissionEvidence, reviewed domain.Plan, intent bootstrap.StepIntent, now time.Time, required []string) error {
 	if evidence == nil {
 		return deniedAs(ErrPermissionRevalidation, "fresh permission evidence missing")
 	}
 	if evidence.Schema != bootstrap.PermissionEvidenceSchemaV1 || evidence.Account != reviewed.Principal ||
 		evidence.Project != reviewed.ProjectID || evidence.Revision == "" || !freshAt(evidence.ObservedAt, evidence.ValidUntil, now) {
 		return deniedAs(ErrPermissionRevalidation, "permission evidence is not fresh and exact")
+	}
+	canonical := *evidence
+	canonical.Grants = slices.Clone(evidence.Grants)
+	canonical.Revision = ""
+	revision, err := hashJSON(canonical)
+	if err != nil || revision != evidence.Revision {
+		return deniedAs(ErrPermissionRevalidation, "permission evidence revision mismatch")
 	}
 	observed := make([]string, 0, len(evidence.Grants))
 	for _, grant := range evidence.Grants {

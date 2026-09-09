@@ -1,0 +1,263 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/isolation"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+	"github.com/thelostorbital/ctrldb/internal/runner"
+)
+
+const (
+	runCommandTimeout = 5 * time.Minute
+	runStdoutLimit    = 4 << 20
+	runStderrLimit    = 64 << 10
+	// RunJobsV2Endpoint is the only Cloud Run Jobs execution API host the
+	// Scheduler target may name (V-084).
+	RunJobsV2Endpoint = "https://run.googleapis.com/v2/"
+	// CloudPlatformOAuthScope is the explicit OAuth scope minted for the wipe
+	// service account when Scheduler invokes the job (V-084).
+	CloudPlatformOAuthScope = "https://www.googleapis.com/auth/cloud-platform"
+)
+
+var (
+	ErrRunRejected = errors.New("gcp run request rejected")
+
+	runProjectPattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+	runRegionPattern      = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+[0-9]+$`)
+	runZonePattern        = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+[0-9]+-[a-z]$`)
+	runSHA256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	runOperationIDPattern = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
+	runStepIDPattern      = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+	// runJobNamePattern is the documented Cloud Run job name constraint: a
+	// lowercase RFC 1035 label of at most 63 characters.
+	runJobNamePattern = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	// schedulerJobNamePattern is the documented Scheduler job ID constraint:
+	// letters, digits, hyphens, and underscores, at most 500 characters.
+	schedulerJobNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,500}$`)
+	serviceAccountPattern   = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$`)
+	// imageDigestPattern accepts only an immutable Artifact Registry reference
+	// pinned by SHA-256 digest. A floating tag cannot match.
+	imageDigestPattern = regexp.MustCompile(`^[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?/[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?@sha256:[0-9a-f]{64}$`)
+)
+
+type RunFailureKind string
+
+const (
+	RunFailureInvalid       RunFailureKind = "invalid"
+	RunFailureUnauthorized  RunFailureKind = "unauthorized"
+	RunFailureProcess       RunFailureKind = "process"
+	RunFailureSchema        RunFailureKind = "schema"
+	RunFailureAbsent        RunFailureKind = "absent"
+	RunFailureDrift         RunFailureKind = "drift"
+	RunFailureUnsealed      RunFailureKind = "unsealed"
+	RunFailureUnsupported   RunFailureKind = "unsupported"
+	RunFailureVerification  RunFailureKind = "verification"
+	RunFailureCrossProject  RunFailureKind = "cross-project"
+	RunFailureInventoryRead RunFailureKind = "inventory"
+)
+
+// RunError is the only error type the Run/Scheduler adapter returns. Source
+// names the closed operation, never provider output.
+type RunError struct {
+	kind   RunFailureKind
+	source string
+}
+
+func (failure *RunError) Error() string {
+	if failure == nil || failure.source == "" {
+		return "gcp run operation failed"
+	}
+	return "gcp run operation failed: " + failure.source + " (" + string(failure.kind) + ")"
+}
+
+func (failure *RunError) Unwrap() error { return ErrRunRejected }
+func (failure *RunError) Kind() RunFailureKind {
+	if failure == nil {
+		return ""
+	}
+	return failure.kind
+}
+
+func runError(kind RunFailureKind, source string) error {
+	return &RunError{kind: kind, source: source}
+}
+
+// RunClientOptions mirrors ReadClientOptions. The adapter is pinned to one
+// account and one project at construction; no operation may name another.
+type RunClientOptions struct {
+	GcloudPath     string
+	SearchPath     string
+	Home           string
+	CloudSDKConfig string
+	Locale         string
+	Account        string
+	Project        string
+	CommandTimeout time.Duration
+	Clock          func() time.Time
+}
+
+// RunClient exposes only the typed T7 operations and the wipe's delete verbs.
+// It has no generic command method.
+type RunClient struct {
+	boundary       *processBoundary
+	executable     string
+	environment    []runner.EnvironmentVariable
+	account        string
+	project        string
+	commandTimeout time.Duration
+	clock          func() time.Time
+}
+
+// NewRunClient seals gcloud exactly like NewReadClient and additionally binds
+// the explicit account and project every argv must carry.
+func NewRunClient(options RunClientOptions) (*RunClient, error) {
+	if options.CommandTimeout <= 0 || options.CommandTimeout > runCommandTimeout || options.Clock == nil {
+		return nil, runError(RunFailureInvalid, "client options")
+	}
+	if options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
+		return nil, runError(RunFailureInvalid, "client options")
+	}
+	if !accountPattern.MatchString(options.Account) || !runProjectPattern.MatchString(options.Project) {
+		return nil, runError(RunFailureInvalid, "client identity")
+	}
+	environment := []runner.EnvironmentVariable{
+		{Name: "PATH", Value: options.SearchPath},
+		{Name: "HOME", Value: options.Home},
+		{Name: "CLOUDSDK_CONFIG", Value: options.CloudSDKConfig},
+		{Name: "CLOUDSDK_CORE_DISABLE_PROMPTS", Value: "1"},
+		{Name: "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING", Value: "1"},
+		{Name: "NO_COLOR", Value: "1"},
+		{Name: "LC_ALL", Value: options.Locale},
+	}
+	boundary, err := newProcessBoundary(options.GcloudPath, environment)
+	if err != nil {
+		return nil, runError(RunFailureInvalid, "process boundary")
+	}
+	return &RunClient{
+		boundary: boundary, executable: options.GcloudPath,
+		environment: append([]runner.EnvironmentVariable(nil), environment...),
+		account:     options.Account, project: options.Project,
+		commandTimeout: options.CommandTimeout, clock: options.Clock,
+	}, nil
+}
+
+// Account returns the explicit account every argv carries.
+func (client *RunClient) Account() string { return client.account }
+
+// Project returns the explicit project every argv carries.
+func (client *RunClient) Project() string { return client.project }
+
+// RunMutationAuthorization carries the uniform board fields. The adapter
+// validates only its own value; the central gateway (M1-09) produces it.
+type RunMutationAuthorization struct {
+	PlanDocumentSHA256    string
+	PlanV1Hash            string
+	EnvelopeBindingSHA256 string
+	OperationID           string
+	StepID                string
+	Attempt               uint32
+	ClaimGeneration       uint64
+	ExecutingIdentity     domain.ExecutionIdentity
+	ObservationRevision   string
+	ObservedAt            time.Time
+	ValidUntil            time.Time
+	Now                   time.Time
+}
+
+func (client *RunClient) authorize(authorization RunMutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, kinds ...bootstrap.ResourceKind) error {
+	for _, value := range []string{authorization.PlanDocumentSHA256, authorization.PlanV1Hash, authorization.EnvelopeBindingSHA256, authorization.ObservationRevision} {
+		if !runSHA256Pattern.MatchString(value) {
+			return runError(RunFailureUnauthorized, "authorization hashes")
+		}
+	}
+	if !runOperationIDPattern.MatchString(authorization.OperationID) || !runStepIDPattern.MatchString(authorization.StepID) ||
+		authorization.Attempt == 0 || authorization.ClaimGeneration == 0 || !authorization.ExecutingIdentity.Valid() {
+		return runError(RunFailureUnauthorized, "authorization claim")
+	}
+	for _, value := range []time.Time{authorization.ObservedAt, authorization.ValidUntil, authorization.Now} {
+		if value.IsZero() {
+			return runError(RunFailureUnauthorized, "authorization window")
+		}
+		if _, offset := value.Zone(); offset != 0 {
+			return runError(RunFailureUnauthorized, "authorization window")
+		}
+	}
+	if !authorization.ValidUntil.After(authorization.ObservedAt) ||
+		authorization.ValidUntil.Sub(authorization.ObservedAt) > isolation.MaxPreMutationProofLifetime ||
+		authorization.Now.Before(authorization.ObservedAt) || !authorization.Now.Before(authorization.ValidUntil) {
+		return runError(RunFailureUnauthorized, "authorization freshness")
+	}
+	if intent.Kind != bootstrap.IntentNightlyWipe || intent.StepID != authorization.StepID ||
+		intent.EnvelopeBindingSHA256 != authorization.EnvelopeBindingSHA256 || intent.ExecutingIdentity != authorization.ExecutingIdentity {
+		return runError(RunFailureUnauthorized, "intent binding")
+	}
+	if len(resources) != len(kinds) {
+		return runError(RunFailureUnauthorized, "desired resources")
+	}
+	for index, resource := range resources {
+		if resource.Kind != kinds[index] || resource.Project != client.project || resource.Permanence != bootstrap.PermanentSingleton ||
+			!runSHA256Pattern.MatchString(resource.DesiredStateFingerprint) || !containsString(intent.ResourceIDs, resource.ID) {
+			return runError(RunFailureUnauthorized, "desired resource "+string(kinds[index]))
+		}
+	}
+	return nil
+}
+
+func (client *RunClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {
+	if client == nil || ctx == nil {
+		return nil, runError(RunFailureInvalid, source)
+	}
+	result, err := client.boundary.Run(ctx, runner.Request{
+		Executable: client.executable, Arguments: append([]string(nil), arguments...),
+		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
+		Timeout:     client.commandTimeout, StdoutLimitBytes: runStdoutLimit, StderrLimitBytes: runStderrLimit,
+	})
+	if err != nil {
+		var failure *processFailure
+		if errors.As(err, &failure) && failure.kind == processFailureExit {
+			return nil, runError(RunFailureAbsent, source)
+		}
+		return nil, runError(RunFailureProcess, source)
+	}
+	if result.Stderr.String() != "" {
+		return nil, runError(RunFailureProcess, source)
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
+// arguments appends the fixed identity flags every argv carries and the exact
+// strict JSON projection the caller parses.
+func (client *RunClient) arguments(format string, group ...string) []string {
+	args := append([]string(nil), group...)
+	return append(args, "--account="+client.account, "--project="+client.project, "--quiet", "--verbosity=error", "--format="+format)
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func validArgvValue(value string) bool {
+	if value == "" || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, character := range value {
+		if character < 0x20 || character == 0x7f {
+			return false
+		}
+	}
+	return true
+}

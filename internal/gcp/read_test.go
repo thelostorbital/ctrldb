@@ -324,6 +324,10 @@ func runReadHelper() {
 		_, _ = fmt.Fprintln(log, strings.Join(args, " "))
 		_ = log.Close()
 	}
+	if output, exitCode, ok := scriptedHelperResponse(args); ok {
+		_, _ = io.WriteString(os.Stdout, output)
+		os.Exit(exitCode)
+	}
 	key := commandKey(args)
 	if scenario == "timeout" && key == "version" {
 		time.Sleep(time.Second)

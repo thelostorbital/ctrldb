@@ -1,0 +1,345 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+	"github.com/thelostorbital/ctrldb/internal/redact"
+)
+
+// PacketSchemaV1 names the owner-facing apply packet (ownership doc §6).
+const PacketSchemaV1 = "WFTestApplyPacketV1"
+
+// Packet is the owner-facing review packet rendered from a saved plan. It is
+// derived only from the sealed plan; it contains no credential, token, or
+// provider output.
+type Packet struct {
+	Schema        string           `json:"schema"`
+	GeneratedAt   time.Time        `json:"generatedAt"`
+	ApprovalReady bool             `json:"approvalReady"`
+	Blockers      []string         `json:"blockers"`
+	Plan          PacketPlan       `json:"plan"`
+	Resources     []PacketResource `json:"resources"`
+	Steps         []PacketStep     `json:"steps"`
+	Buckets       PacketBuckets    `json:"controlPlane"`
+	Cost          PacketCost       `json:"cost"`
+	Production    PacketProduction `json:"productionImpact"`
+	Recovery      PacketRecovery   `json:"interruptionAndRecovery"`
+	Hashes        PacketHashes     `json:"hashes"`
+}
+
+type PacketPlan struct {
+	PlanID        string    `json:"planId"`
+	WorkflowID    string    `json:"workflowId"`
+	Project       string    `json:"project"`
+	Region        string    `json:"region"`
+	Zone          string    `json:"zone"`
+	Environment   string    `json:"environment"`
+	Account       string    `json:"account"`
+	ApprovalClass string    `json:"approvalClass"`
+	CreatedAt     time.Time `json:"createdAt"`
+	ExpiresAt     time.Time `json:"expiresAt"`
+	Expired       bool      `json:"expired"`
+}
+
+type PacketResource struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Project     string `json:"project"`
+	Location    string `json:"location"`
+	ProviderID  string `json:"providerId"`
+	Permanence  string `json:"permanence"`
+	Fingerprint string `json:"desiredStateFingerprint"`
+}
+
+type PacketStep struct {
+	ID              string   `json:"id"`
+	Kind            string   `json:"kind"`
+	Identity        string   `json:"executingIdentity"`
+	Resources       []string `json:"resources"`
+	Permissions     []string `json:"permissions"`
+	MaxAttempts     uint32   `json:"maxAttempts"`
+	TimeoutSeconds  int64    `json:"timeoutSeconds"`
+	CancelSafe      bool     `json:"cancelSafe"`
+	Verification    []string `json:"verification"`
+	Compensation    string   `json:"compensation"`
+	PointOfNoReturn string   `json:"pointOfNoReturn"`
+}
+
+type PacketBuckets struct {
+	AuditBucket                string `json:"auditBucket"`
+	ControlBucket              string `json:"controlBucket"`
+	RetentionLockIrreversible  bool   `json:"retentionLockIrreversible"`
+	PointOfNoReturn            string `json:"pointOfNoReturn"`
+	PointOfNoReturnStep        string `json:"pointOfNoReturnStep"`
+	PointOfNoReturnTrigger     string `json:"pointOfNoReturnTrigger"`
+	BootstrapPhaseTransition   string `json:"bootstrapPhaseTransition"`
+	PreT8AdmissionBlockade     string `json:"preT8AdmissionBlockade"`
+	PermanentControlPlaneState bool   `json:"permanentControlPlaneState"`
+}
+
+type PacketCost struct {
+	EstimatedRunUSD    string   `json:"estimatedRunUSD"`
+	CeilingUSD         string   `json:"ceilingUSD"`
+	PriceTableDate     string   `json:"priceTableDate"`
+	MaximumMachineType string   `json:"maximumMachineType"`
+	MaximumInstances   int64    `json:"maximumInstances"`
+	MaximumDiskGiB     int64    `json:"maximumDiskGiB"`
+	MaximumLifetimeSec int64    `json:"maximumLifetimeSeconds"`
+	PermanentResiduals []string `json:"permanentResiduals"`
+}
+
+type PacketProduction struct {
+	ExpectedDowntimeSeconds int64    `json:"expectedDowntimeSeconds"`
+	Exposure                string   `json:"exposure"`
+	Protection              []string `json:"protection"`
+	Statement               string   `json:"statement"`
+}
+
+type PacketRecovery struct {
+	Risks        []string `json:"risks"`
+	Rollback     []string `json:"rollback"`
+	Compensation []string `json:"compensation"`
+	Teardown     string   `json:"teardown"`
+	Resume       string   `json:"resume"`
+}
+
+type PacketHashes struct {
+	PlanV1Hash          string `json:"planV1Hash"`
+	DocumentSHA256      string `json:"documentSha256"`
+	EnvelopeBinding     string `json:"envelopeBindingSha256"`
+	ManifestHash        string `json:"manifestHash"`
+	ObservationRevision string `json:"observationRevision"`
+	PermissionRevision  string `json:"permissionRevision"`
+	ImageDigest         string `json:"imageDigest"`
+	EnvelopeHash        string `json:"bootstrapEnvelopeHash"`
+}
+
+func (run *invocation) showPlan(args []string) int {
+	set := newFlagSet("test-harness show-plan", run.stderr)
+	asJSON := set.Bool("json", false, "emit the WFTestApplyPacketV1 JSON packet")
+	if err := set.Parse(args); err != nil || set.NArg() != 1 {
+		run.usage()
+		return ExitUsage
+	}
+	encoded, err := os.ReadFile(set.Arg(0))
+	if err != nil {
+		run.errorf("read plan: %v", err)
+		return ExitError
+	}
+	plan, err := bootstrap.ParseCompiledPlan(encoded)
+	if err != nil {
+		run.errorf("saved plan rejected: %v", err)
+		return ExitStalePlan
+	}
+	now, err := run.sampleTime(time.Time{})
+	if err != nil {
+		run.errorf("cannot evaluate plan lifetime: %v", err)
+		return ExitPreconditionFailed
+	}
+	packet := BuildPacket(plan, now)
+	if *asJSON {
+		return run.emitJSON(packet)
+	}
+	for _, line := range RenderPacket(packet) {
+		fmt.Fprintln(run.stdout, line)
+	}
+	return ExitOK
+}
+
+func (run *invocation) emitJSON(packet Packet) int {
+	raw, err := json.MarshalIndent(packet, "", "  ")
+	if err != nil {
+		run.errorf("encode packet: %v", err)
+		return ExitError
+	}
+	fmt.Fprintln(run.stdout, redact.SanitizeJSON(raw).String())
+	return ExitOK
+}
+
+// BuildPacket derives the section 6 packet from a sealed plan. The envelope
+// hash is produced by the M1-05 writer at apply time and is reported absent.
+func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
+	reviewed := plan.Plan()
+	desired := plan.DesiredState()
+	limits := plan.Limits()
+	risks := plan.Risks()
+	contract := plan.ExecutionContract()
+	packet := Packet{
+		Schema: PacketSchemaV1, GeneratedAt: now, ApprovalReady: false,
+		Blockers: []string{
+			"component estimates for Cloud NAT, Scheduler, Run, Storage, logging, and transient tests are not sealed in PlanV1",
+			"exact IAM binding members, roles, conditions, and resource scopes are not serialized as reviewable PlanV1 fields",
+			"BootstrapEnvelopeV1 has not been sealed, so its immutable hash is absent",
+			"live pricing, permission, storage, mutation, and T8 verification adapters are not wired",
+		},
+		Plan: PacketPlan{
+			PlanID: reviewed.PlanID, WorkflowID: reviewed.WorkflowID, Project: reviewed.ProjectID, Region: desired.Region, Zone: desired.Zone,
+			Environment: reviewed.Environment, Account: reviewed.Principal, ApprovalClass: "AP-3 " + reviewed.ApprovalClass.String(),
+			CreatedAt: reviewed.CreatedAt, ExpiresAt: reviewed.ExpiresAt, Expired: !now.Before(reviewed.ExpiresAt),
+		},
+		Buckets: PacketBuckets{
+			AuditBucket: desired.AuditBucket, ControlBucket: desired.ControlBucket, RetentionLockIrreversible: true,
+			PointOfNoReturn: risks.PointOfNoReturn, PointOfNoReturnStep: contract.PointOfNoReturn(),
+			PointOfNoReturnTrigger:     string(contract.PointOfNoReturnTrigger()),
+			BootstrapPhaseTransition:   "T8 success persists pending/unusable -> open/usable as one compare-and-swap; failure keeps pending/unusable",
+			PreT8AdmissionBlockade:     "until T8 passes only this approved envelope's steps and their recorded compensation are admitted; TEST-I, TEST-D, and unrelated mutations are refused",
+			PermanentControlPlaneState: true,
+		},
+		Cost: PacketCost{
+			EstimatedRunUSD: microsToUSD(limits.EstimatedCostMicros), CeilingUSD: microsToUSD(limits.MaximumCostMicros),
+			PriceTableDate: plan.Pricing().PriceTableDate, MaximumMachineType: limits.MaximumMachineType,
+			MaximumInstances: limits.MaximumInstances, MaximumDiskGiB: limits.MaximumDiskGiB, MaximumLifetimeSec: limits.MaximumLifetimeSec,
+			PermanentResiduals: risks.PermanentResiduals,
+		},
+		Production: PacketProduction{
+			ExpectedDowntimeSeconds: reviewed.Downtime.ExpectedSeconds, Exposure: string(reviewed.Exposure),
+			Protection: textStrings(reviewed.Protection),
+			Statement:  "no production database downtime; no production firewall rule or route is created, changed, or deleted; every mutation targets the reserved disposable namespace or the permanent control-plane buckets",
+		},
+		Recovery: PacketRecovery{
+			Risks: risks.Risks, Rollback: risks.Rollback, Compensation: risks.Compensation,
+			Teardown: "WF-TEST-01 --teardown (AP-4) may delete only the recorded harness resources; the control and audit buckets are permanent",
+			Resume:   "interruption pauses at the current durable boundary; resume rediscovers live state before continuing; unknown outcomes are never guessed",
+		},
+		Hashes: PacketHashes{
+			PlanV1Hash: reviewed.PlanHash, DocumentSHA256: plan.DocumentHash(), EnvelopeBinding: plan.Binding().BindingSHA256,
+			ManifestHash: plan.Binding().ManifestHash, ObservationRevision: plan.Binding().ObservationRevision,
+			PermissionRevision: plan.Binding().PermissionRevision, ImageDigest: desired.ImageDigest,
+			EnvelopeHash: "",
+		},
+	}
+	for _, resource := range plan.DesiredResources() {
+		packet.Resources = append(packet.Resources, PacketResource{
+			ID: resource.ID, Kind: string(resource.Kind), Name: resource.Name, Project: resource.Project, Location: resource.Location,
+			ProviderID: resource.ProviderID, Permanence: string(resource.Permanence), Fingerprint: resource.DesiredStateFingerprint,
+		})
+	}
+	permissions := stepPermissions(reviewed)
+	for _, intent := range plan.Intents() {
+		packet.Steps = append(packet.Steps, PacketStep{
+			ID: intent.StepID, Kind: string(intent.Kind), Identity: string(intent.ExecutingIdentity),
+			Resources: intent.ResourceIDs, Permissions: permissions[intent.StepID], MaxAttempts: intent.Retry.MaxAttempts,
+			TimeoutSeconds: intent.TimeoutSeconds, CancelSafe: intent.CancelSafe, Verification: intent.Verification,
+			Compensation: intent.Compensation, PointOfNoReturn: string(intent.PointOfNoReturn),
+		})
+	}
+	return packet
+}
+
+func stepPermissions(plan domain.Plan) map[string][]string {
+	result := make(map[string][]string)
+	for _, permission := range plan.Permissions {
+		decision := "allow"
+		if !permission.Granted {
+			decision = "deny"
+		}
+		result[permission.StepID] = append(result[permission.StepID], string(permission.Identity)+" "+permission.Permission+" "+decision)
+	}
+	return result
+}
+
+func textStrings(values []redact.Text) []string {
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		result = append(result, value.String())
+	}
+	return result
+}
+
+func microsToUSD(micros int64) string {
+	return fmt.Sprintf("USD %d.%06d", micros/1_000_000, micros%1_000_000)
+}
+
+// RenderPacket produces the human review text in the fixed section 6 order.
+// Every line passes through the redaction boundary.
+func RenderPacket(packet Packet) []string {
+	lines := make([]string, 0, 128)
+	add := func(format string, values ...any) {
+		lines = append(lines, redact.Sanitize(fmt.Sprintf(format, values...)).String())
+	}
+	status := "valid"
+	if packet.Plan.Expired {
+		status = "EXPIRED (a new plan is required before apply)"
+	}
+	add("WF-TEST-01 apply packet · NOT APPROVAL-READY · plan %s · %s · %s", packet.Plan.PlanID, packet.Plan.ApprovalClass, status)
+	for _, blocker := range packet.Blockers {
+		add("blocker: %s", blocker)
+	}
+	add("project %s · region %s · zone %s · environment %s (disposable) · account %s", packet.Plan.Project, packet.Plan.Region, packet.Plan.Zone, packet.Plan.Environment, packet.Plan.Account)
+	add("created %s · expires %s · generated %s", packet.Plan.CreatedAt.Format(time.RFC3339), packet.Plan.ExpiresAt.Format(time.RFC3339), packet.GeneratedAt.Format(time.RFC3339))
+	add("")
+	add("1. Resources (every permanent and disposable resource, location, desired fingerprint)")
+	for _, resource := range packet.Resources {
+		fingerprint := resource.Fingerprint
+		if len(fingerprint) > 16 {
+			fingerprint = fingerprint[:16]
+		}
+		add("   %-24s %-22s %-14s %-11s %s  fp %s", resource.ID, resource.Kind, resource.Location, resource.Permanence, resource.Name, fingerprint)
+	}
+	add("   IAM bindings: k3 bucket IAM, t5 conditional project bindings, t6 control-prefix bindings (see step verification below)")
+	add("")
+	add("2. Identities and exact permission decisions")
+	for _, step := range packet.Steps {
+		add("   %-18s as %-6s %s", step.ID, step.Identity, strings.Join(step.Permissions, "; "))
+	}
+	add("")
+	add("3. Control and audit buckets and the irreversible retention lock")
+	add("   audit bucket %s · control bucket %s · permanent control-plane state", packet.Buckets.AuditBucket, packet.Buckets.ControlBucket)
+	add("   point of no return: step %s (%s) — %s", packet.Buckets.PointOfNoReturnStep, packet.Buckets.PointOfNoReturnTrigger, packet.Buckets.PointOfNoReturn)
+	add("   %s", packet.Buckets.PreT8AdmissionBlockade)
+	add("   %s", packet.Buckets.BootstrapPhaseTransition)
+	add("")
+	add("4. Cost")
+	add("   estimated disposable run %s · approved ceiling %s · price table %s", packet.Cost.EstimatedRunUSD, packet.Cost.CeilingUSD, packet.Cost.PriceTableDate)
+	add("   caps: %s · %d instances · %d GiB disk · %d s lifetime", packet.Cost.MaximumMachineType, packet.Cost.MaximumInstances, packet.Cost.MaximumDiskGiB, packet.Cost.MaximumLifetimeSec)
+	add("   permanent residuals (Cloud NAT, retained audit data, control bucket): %s", strings.Join(packet.Cost.PermanentResiduals, "; "))
+	add("")
+	add("5. Production impact")
+	add("   downtime %d s · exposure %s", packet.Production.ExpectedDowntimeSeconds, packet.Production.Exposure)
+	add("   %s", packet.Production.Statement)
+	for _, item := range packet.Production.Protection {
+		add("   protection: %s", item)
+	}
+	add("")
+	add("6. Interruption, resume, compensation, teardown, residuals")
+	add("   %s", packet.Recovery.Resume)
+	for _, item := range packet.Recovery.Rollback {
+		add("   rollback: %s", item)
+	}
+	for _, item := range packet.Recovery.Compensation {
+		add("   compensation: %s", item)
+	}
+	for _, step := range packet.Steps {
+		add("   %-18s retry ≤%d · timeout %ds · cancel-safe %t · %s · %s", step.ID, step.MaxAttempts, step.TimeoutSeconds, step.CancelSafe, step.PointOfNoReturn, step.Compensation)
+	}
+	for _, item := range packet.Recovery.Risks {
+		add("   risk: %s", item)
+	}
+	add("   %s", packet.Recovery.Teardown)
+	add("")
+	add("7. Immutable hashes")
+	add("   PlanV1 %s", packet.Hashes.PlanV1Hash)
+	add("   document %s", packet.Hashes.DocumentSHA256)
+	add("   envelope binding %s", packet.Hashes.EnvelopeBinding)
+	add("   manifest %s", packet.Hashes.ManifestHash)
+	add("   observation %s · permissions %s", packet.Hashes.ObservationRevision, packet.Hashes.PermissionRevision)
+	add("   image %s", packet.Hashes.ImageDigest)
+	if packet.Hashes.EnvelopeHash == "" {
+		add("   bootstrap envelope: absent (approval blocked)")
+	} else {
+		add("   bootstrap envelope: %s", packet.Hashes.EnvelopeHash)
+	}
+	add("")
+	add("apply: %s", LiveApplyRefusal)
+	return lines
+}

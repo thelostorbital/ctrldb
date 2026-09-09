@@ -153,30 +153,7 @@ func fixtureConfiguration(t *testing.T) config.HarnessConfiguration {
 	if err := json.Unmarshal(document.JSON(), &manifest); err != nil {
 		t.Fatalf("json.Unmarshal(manifest) unexpected error: %v", err)
 	}
-	metadata := manifest["metadata"].(map[string]any)
-	metadata["name"] = "disposable-test"
-	metadata["class"] = "disposable"
-	spec := manifest["spec"].(map[string]any)
-	spec["testIsolation"] = map[string]any{
-		"namePrefix":                config.TestResourcePrefix,
-		"labels":                    map[string]any{"managed-by": "ctrldb", "environment": "disposable", "purpose": "test"},
-		"operatorServiceAccount":    "ctrldb-test-operator@example-project.iam.gserviceaccount.com",
-		"destructiveServiceAccount": "ctrldb-test-destructive@example-project.iam.gserviceaccount.com",
-		"network": map[string]any{
-			"vpc": "ctrldb-test-vpc", "subnet": "ctrldb-test-subnet", "cidr": "10.40.0.0/24", "nat": "ctrldb-test-nat",
-		},
-		"ciPrincipal": "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/example-pool/attribute.repository/example-org/ctrldb",
-		"caps": map[string]any{
-			"maxMachineType": "e2-medium", "maxDiskGiB": 100, "maxInstances": 3,
-			"maxLifetime": "8h", "maxEstimatedUSDPerRun": 25,
-		},
-		"monitoringTests": "manual-only",
-	}
-	spec["host"].(map[string]any)["serviceAccount"] = "ctrldb-test-vm@example-project.iam.gserviceaccount.com"
-	reconciler := spec["reconciler"].(map[string]any)
-	reconciler["schedulerJob"] = "ctrldb-test-wipe-schedule"
-	reconciler["runJob"] = "ctrldb-test-wipe"
-	reconciler["serviceAccount"] = "ctrldb-test-wipe@example-project.iam.gserviceaccount.com"
+	applyDisposableOverrides(manifest)
 	rewritten, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatalf("json.Marshal(manifest) unexpected error: %v", err)
@@ -229,4 +206,33 @@ func fixtureApproval(plan bootstrap.CompiledPlan) ApprovalProof {
 		PlanV1Hash: reviewed.PlanHash, Principal: reviewed.Principal, ApprovalClass: domain.ApprovalSecuritySensitive,
 		ApprovedAt: testNow.Add(time.Minute), ValidUntil: testNow.Add(time.Hour),
 	}
+}
+
+// applyDisposableOverrides turns the shared manifest fixture into a disposable
+// test-isolation manifest with fictional values only.
+func applyDisposableOverrides(manifest map[string]any) {
+	metadata := manifest["metadata"].(map[string]any)
+	metadata["name"] = "disposable-test"
+	metadata["class"] = "disposable"
+	spec := manifest["spec"].(map[string]any)
+	spec["testIsolation"] = map[string]any{
+		"namePrefix":                config.TestResourcePrefix,
+		"labels":                    map[string]any{"managed-by": "ctrldb", "environment": "disposable", "purpose": "test"},
+		"operatorServiceAccount":    "ctrldb-test-operator@example-project.iam.gserviceaccount.com",
+		"destructiveServiceAccount": "ctrldb-test-destructive@example-project.iam.gserviceaccount.com",
+		"network": map[string]any{
+			"vpc": "ctrldb-test-vpc", "subnet": "ctrldb-test-subnet", "cidr": "10.40.0.0/24", "nat": "ctrldb-test-nat",
+		},
+		"ciPrincipal": "principalSet://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/example-pool/attribute.repository/example-org/ctrldb",
+		"caps": map[string]any{
+			"maxMachineType": "e2-medium", "maxDiskGiB": 100, "maxInstances": 3,
+			"maxLifetime": "8h", "maxEstimatedUSDPerRun": 25,
+		},
+		"monitoringTests": "manual-only",
+	}
+	spec["host"].(map[string]any)["serviceAccount"] = "ctrldb-test-vm@example-project.iam.gserviceaccount.com"
+	reconciler := spec["reconciler"].(map[string]any)
+	reconciler["schedulerJob"] = "ctrldb-test-wipe-schedule"
+	reconciler["runJob"] = "ctrldb-test-wipe"
+	reconciler["serviceAccount"] = "ctrldb-test-wipe@example-project.iam.gserviceaccount.com"
 }

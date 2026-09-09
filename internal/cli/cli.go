@@ -1,0 +1,218 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+// Package cli implements the stdlib-flag command surface. Every command in
+// this build is non-mutating: plan and show-plan construct at most the sealed
+// read-only GCP client, and apply refuses until M1-09b wires live adapters.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/app"
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/gcp"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/redact"
+)
+
+// Version is the build version string reported by `ctrldb version`.
+const Version = "0.1.0-dev"
+
+// Exit codes are UX.md §10 command-mode parity.
+const (
+	ExitOK                 = 0
+	ExitError              = 1
+	ExitUsage              = 2
+	ExitPreconditionFailed = 3
+	ExitApprovalRequired   = 4
+	ExitLockHeld           = 5
+	ExitStalePlan          = 6
+	ExitVerificationFailed = 7
+	ExitPartial            = 8
+	ExitDocumentationError = 9
+)
+
+// Environment is the process environment the CLI may consult. Nothing in it
+// selects a project, account, or resource; those are explicit flags.
+type Environment struct {
+	Getenv  func(string) string
+	HomeDir func() (string, error)
+	Now     func() time.Time
+}
+
+// PricingProvider supplies fresh pricing evidence. Not wired in this build.
+type PricingProvider interface {
+	Price(ctx context.Context, request PricingRequest) (bootstrap.PricingEvidence, error)
+}
+
+// PricingRequest names the exact selection pricing must cover.
+type PricingRequest struct {
+	Configuration config.HarnessConfiguration
+	Preflight     observation.HarnessPreflight
+	Now           time.Time
+}
+
+// PermissionProvider supplies fresh permission evidence. Not wired here.
+type PermissionProvider interface {
+	Prove(ctx context.Context, request PermissionRequest) (bootstrap.PermissionEvidence, error)
+}
+
+// PermissionRequest names the account and project evidence must cover.
+type PermissionRequest struct {
+	Account       string
+	Project       string
+	Configuration config.HarnessConfiguration
+	Preflight     observation.HarnessPreflight
+	Now           time.Time
+}
+
+// HarnessObserver is the sealed read-only observation surface. The default
+// is gcp.NewReadClient; tests inject fakes.
+type HarnessObserver interface {
+	ObserveHarness(ctx context.Context, request gcp.HarnessReadRequest) (observation.HarnessPreflight, error)
+}
+
+// Providers are the optional evidence and observation dependencies. A nil
+// provider makes `test-harness plan` fail closed before any process runs.
+type Providers struct {
+	Pricing     PricingProvider
+	Permissions PermissionProvider
+	Observer    HarnessObserver
+}
+
+type invocation struct {
+	stdout, stderr io.Writer
+	environment    Environment
+	providers      Providers
+}
+
+// Run dispatches one command line and returns the process exit code.
+func Run(args []string, stdout, stderr io.Writer, environment Environment, providers Providers) int {
+	if environment.Getenv == nil || environment.HomeDir == nil || environment.Now == nil {
+		fmt.Fprintln(stderr, "ctrldb: incomplete environment")
+		return ExitError
+	}
+	run := &invocation{stdout: stdout, stderr: stderr, environment: environment, providers: providers}
+	if len(args) == 0 {
+		run.usage()
+		return ExitUsage
+	}
+	switch args[0] {
+	case "version":
+		return run.version(args[1:])
+	case "test-harness":
+		return run.testHarness(args[1:])
+	case "help", "-h", "--help":
+		run.usage()
+		return ExitOK
+	default:
+		run.errorf("unknown command %q", args[0])
+		run.usage()
+		return ExitUsage
+	}
+}
+
+func (run *invocation) usage() {
+	fmt.Fprint(run.stderr, `usage:
+  ctrldb version [--json]
+  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>
+  ctrldb test-harness show-plan <path> [--json]
+  ctrldb test-harness apply <plan-id> --approve <plan-id>
+exit codes: 0 ok, 1 error, 2 usage, 3 precondition or plan blocked, 4 approval required,
+5 lock held, 6 stale plan, 7 verification failed, 8 partial (resumable), 9 documentation error
+`)
+}
+
+func (run *invocation) testHarness(args []string) int {
+	if len(args) == 0 {
+		run.usage()
+		return ExitUsage
+	}
+	switch args[0] {
+	case "plan":
+		return run.plan(args[1:])
+	case "show-plan":
+		return run.showPlan(args[1:])
+	case "apply":
+		return run.apply(args[1:])
+	default:
+		run.errorf("unknown test-harness command %q", args[0])
+		run.usage()
+		return ExitUsage
+	}
+}
+
+// errorf writes one redacted line to stderr. Every operator-facing string
+// passes through the redaction boundary.
+func (run *invocation) errorf(format string, values ...any) {
+	fmt.Fprintln(run.stderr, redact.Sanitize("ctrldb: "+fmt.Sprintf(format, values...)).String())
+}
+
+func (run *invocation) outputf(format string, values ...any) {
+	fmt.Fprintln(run.stdout, redact.Sanitize(fmt.Sprintf(format, values...)).String())
+}
+
+func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
+	set := flag.NewFlagSet(name, flag.ContinueOnError)
+	set.SetOutput(redactingWriter{destination: stderr})
+	return set
+}
+
+// redactingWriter closes flag.FlagSet's otherwise-unredacted diagnostic path.
+// The flag package may echo a hostile argument in an unknown-flag error.
+type redactingWriter struct{ destination io.Writer }
+
+func (writer redactingWriter) Write(raw []byte) (int, error) {
+	if writer.destination == nil {
+		return 0, io.ErrClosedPipe
+	}
+	if _, err := io.WriteString(writer.destination, redact.Sanitize(string(raw)).String()); err != nil {
+		return 0, err
+	}
+	return len(raw), nil
+}
+
+// ExitCodeFor maps engine outcomes to UX §10 exit codes. It is exported so
+// the M1-09b apply wiring uses one mapping.
+func ExitCodeFor(err error) int {
+	switch {
+	case err == nil:
+		return ExitOK
+	case errors.Is(err, app.ErrLockHeld):
+		return ExitLockHeld
+	case errors.Is(err, app.ErrPlanExpired), errors.Is(err, app.ErrDrift), errors.Is(err, app.ErrObservationStale):
+		return ExitStalePlan
+	case errors.Is(err, app.ErrApprovalInvalid):
+		return ExitApprovalRequired
+	case errors.Is(err, app.ErrOperationPaused), errors.Is(err, app.ErrOperationCancelled):
+		return ExitPartial
+	case errors.Is(err, app.ErrOperationFailed):
+		return ExitVerificationFailed
+	case errors.Is(err, app.ErrAuthorizationDenied), errors.Is(err, app.ErrLockLost),
+		errors.Is(err, app.ErrIdentityMismatch), errors.Is(err, app.ErrPermissionRevalidation):
+		return ExitPreconditionFailed
+	default:
+		return ExitError
+	}
+}
+
+func (run *invocation) version(args []string) int {
+	set := newFlagSet("version", run.stderr)
+	asJSON := set.Bool("json", false, "emit VersionV1 JSON")
+	if err := set.Parse(args); err != nil || set.NArg() != 0 {
+		return ExitUsage
+	}
+	if *asJSON {
+		fmt.Fprintf(run.stdout, "{\"schema\":\"VersionV1\",\"version\":%q,\"liveApply\":false}\n", Version)
+		return ExitOK
+	}
+	fmt.Fprintf(run.stdout, "ctrldb %s (live apply not authorized in this build)\n", Version)
+	return ExitOK
+}

@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation"
@@ -70,6 +72,7 @@ type WipeRecordV1 struct {
 	TestUsability          string               `json:"testUsability"`
 	Disposition            Disposition          `json:"disposition"`
 	InventoryRevision      string               `json:"inventoryRevision"`
+	InventoryValidUntil    time.Time            `json:"inventoryValidUntil"`
 	PlannedAt              time.Time            `json:"plannedAt"`
 	MaxLifetimeSeconds     int64                `json:"maxLifetimeSeconds"`
 	IgnoredForeign         int                  `json:"ignoredForeign"`
@@ -110,7 +113,7 @@ func (plan WipePlan) Record() (WipeRecordV1, error) {
 
 // CanonicalJSON returns the deterministic encoding of a complete record.
 func (record WipeRecordV1) CanonicalJSON() ([]byte, error) {
-	if record.SchemaVersion != WipeRecordSchemaV1 || !sha256Pattern.MatchString(record.IntegritySHA256) {
+	if record.SchemaVersion != WipeRecordSchemaV1 || !sha256Pattern.MatchString(record.IntegritySHA256) || validateWipeRecord(record) != nil {
 		return nil, ErrInvalidWipeRecord
 	}
 	check := record
@@ -141,13 +144,170 @@ func ParseWipeRecordV1(input []byte) (WipeRecordV1, error) {
 	return record, nil
 }
 
+func validateWipeRecord(record WipeRecordV1) error {
+	if record.MaxLifetimeSeconds < int64(MinWipeLifetime/time.Second) || record.MaxLifetimeSeconds > int64(MaxWipeLifetime/time.Second) {
+		return ErrInvalidWipeRecord
+	}
+	if record.Mode != ModeTestWipe || !projectIDPattern.MatchString(record.ProjectID) || record.RunNumber == 0 ||
+		!sha256Pattern.MatchString(record.HarnessIntegritySHA256) || !sha256Pattern.MatchString(record.InventoryRevision) ||
+		validateUTCTimestamp(record.PlannedAt) != nil || validateUTCTimestamp(record.InventoryValidUntil) != nil ||
+		!record.PlannedAt.Before(record.InventoryValidUntil) || record.InventoryValidUntil.Sub(record.PlannedAt) > MaxInventoryLifetime ||
+		record.IgnoredForeign < 0 || record.Deletions == nil || record.Retained == nil || record.Deferred == nil || record.Protected == nil {
+		return ErrInvalidWipeRecord
+	}
+	phase := isolation.BootstrapPhase(record.BootstrapPhase)
+	usability := isolation.TestUsability(record.TestUsability)
+	if (phase != isolation.BootstrapPhasePending && phase != isolation.BootstrapPhaseOpen) ||
+		(usability != isolation.TestUsabilityUnusable && usability != isolation.TestUsabilityUsable) ||
+		phase == isolation.BootstrapPhasePending && usability != isolation.TestUsabilityUnusable {
+		return ErrInvalidWipeRecord
+	}
+	switch record.Disposition {
+	case DispositionFirstRunObserveOnly:
+		if record.RunNumber != 1 {
+			return ErrInvalidWipeRecord
+		}
+	case DispositionHarnessNotUsable:
+		if record.RunNumber == 1 || phase == isolation.BootstrapPhaseOpen && usability == isolation.TestUsabilityUsable {
+			return ErrInvalidWipeRecord
+		}
+	case DispositionNothingExpired:
+		if record.RunNumber == 1 || phase != isolation.BootstrapPhaseOpen || usability != isolation.TestUsabilityUsable || len(record.Deletions) != 0 {
+			return ErrInvalidWipeRecord
+		}
+	case DispositionDelete:
+		if record.RunNumber == 1 || phase != isolation.BootstrapPhaseOpen || usability != isolation.TestUsabilityUsable || len(record.Deletions) == 0 {
+			return ErrInvalidWipeRecord
+		}
+	default:
+		return ErrInvalidWipeRecord
+	}
+	seen := make(map[string]struct{}, len(record.Deletions)+len(record.Retained)+len(record.Deferred)+len(record.Protected))
+	previousRank, previousKey := 0, ""
+	for index, deletion := range record.Deletions {
+		key, err := validatePlannedDeletion(record, deletion, index+1)
+		rank := cleanupCapabilityRank(deletion.Capability)
+		if err != nil || rank < previousRank || rank == previousRank && key <= previousKey || addRecordKey(seen, key) != nil {
+			return ErrInvalidWipeRecord
+		}
+		previousRank, previousKey = rank, key
+	}
+	previousRank, previousKey = 0, ""
+	for _, retained := range record.Retained {
+		if retained.Reason != "not expired" || retained.ExpiresAt == nil || validateUTCTimestamp(*retained.ExpiresAt) != nil ||
+			!retained.ExpiresAt.After(record.PlannedAt) || len(retained.BlockedBy) != 0 {
+			return ErrInvalidWipeRecord
+		}
+		key, err := recordedResourceKey(record.ProjectID, retained.Capability, retained.Project, retained.Location, retained.Name)
+		rank := cleanupCapabilityRank(retained.Capability)
+		if err != nil || rank < previousRank || rank == previousRank && key <= previousKey || addRecordKey(seen, key) != nil {
+			return ErrInvalidWipeRecord
+		}
+		previousRank, previousKey = rank, key
+	}
+	previousKey = ""
+	for _, deferred := range record.Deferred {
+		if deferred.Capability != isolation.CleanupComputeDisks || deferred.Reason != "attached to an instance outside this selection" ||
+			deferred.ExpiresAt != nil || len(deferred.BlockedBy) == 0 || !sort.StringsAreSorted(deferred.BlockedBy) || hasDuplicateStrings(deferred.BlockedBy) {
+			return ErrInvalidWipeRecord
+		}
+		key, err := recordedResourceKey(record.ProjectID, deferred.Capability, deferred.Project, deferred.Location, deferred.Name)
+		if err != nil || key <= previousKey || addRecordKey(seen, key) != nil {
+			return ErrInvalidWipeRecord
+		}
+		previousKey = key
+	}
+	previousKey = ""
+	for _, protected := range record.Protected {
+		if protected.Capability != "" || protected.Reason != "permanent harness singleton" || protected.ExpiresAt != nil || len(protected.BlockedBy) != 0 ||
+			protected.Project != record.ProjectID || protected.Location != "global" ||
+			(protected.Name != isolation.TestIAPSSHFirewallName && protected.Name != isolation.TestInternalFirewallName) {
+			return ErrInvalidWipeRecord
+		}
+		key, err := recordedResourceKey(record.ProjectID, isolation.CleanupComputeFirewalls, protected.Project, protected.Location, protected.Name)
+		if err != nil || key <= previousKey || addRecordKey(seen, key) != nil {
+			return ErrInvalidWipeRecord
+		}
+		previousKey = key
+	}
+	return nil
+}
+
+func cleanupCapabilityRank(capability isolation.CleanupCapability) int {
+	switch capability {
+	case isolation.CleanupComputeInstances:
+		return 1
+	case isolation.CleanupComputeDisks:
+		return 2
+	case isolation.CleanupComputeFirewalls:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func validatePlannedDeletion(record WipeRecordV1, deletion PlannedDeletionV1, sequence int) (string, error) {
+	if deletion.Sequence != sequence || deletion.Attempt == 0 || validateUTCTimestamp(deletion.CreatedAt) != nil ||
+		validateUTCTimestamp(deletion.ExpiredAt) != nil || !deletion.ExpiredAt.After(deletion.CreatedAt) ||
+		deletion.ExpiredAt.After(record.PlannedAt) || deletion.ExpiredAt.Sub(deletion.CreatedAt) > time.Duration(record.MaxLifetimeSeconds)*time.Second {
+		return "", ErrInvalidWipeRecord
+	}
+	prefix, err := isolation.RunResourcePrefix(deletion.RunID)
+	if err != nil || !strings.HasPrefix(deletion.Name, prefix) || len(deletion.Name) == len(prefix) {
+		return "", ErrInvalidWipeRecord
+	}
+	if deletion.KeepDisks != (deletion.Capability == isolation.CleanupComputeInstances) {
+		return "", ErrInvalidWipeRecord
+	}
+	return recordedResourceKey(record.ProjectID, deletion.Capability, deletion.Project, deletion.Location, deletion.Name)
+}
+
+func recordedResourceKey(wantProject string, capability isolation.CleanupCapability, project, location, name string) (string, error) {
+	if project != wantProject || strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) {
+		return "", ErrInvalidWipeRecord
+	}
+	identity := isolation.ResourceIdentity{Project: project, Service: isolation.ComputeServiceName, Location: location, Name: name}
+	switch capability {
+	case isolation.CleanupComputeInstances:
+		identity.Kind, identity.Scope = isolation.ComputeInstanceKind, isolation.ResourceScopeZone
+	case isolation.CleanupComputeDisks:
+		identity.Kind, identity.Scope = isolation.ComputeDiskKind, isolation.ResourceScopeZone
+	case isolation.CleanupComputeFirewalls:
+		identity.Kind, identity.Scope = isolation.ComputeFirewallKind, isolation.ResourceScopeGlobal
+	default:
+		return "", ErrInvalidWipeRecord
+	}
+	key, err := isolation.CanonicalTargetKey(identity)
+	if err != nil {
+		return "", ErrInvalidWipeRecord
+	}
+	return key, nil
+}
+
+func addRecordKey(seen map[string]struct{}, key string) error {
+	if _, duplicate := seen[key]; duplicate {
+		return ErrInvalidWipeRecord
+	}
+	seen[key] = struct{}{}
+	return nil
+}
+
+func hasDuplicateStrings(values []string) bool {
+	for index := 1; index < len(values); index++ {
+		if values[index] == values[index-1] {
+			return true
+		}
+	}
+	return false
+}
+
 func planRecord(plan WipePlan) WipeRecordV1 {
 	selection := plan.Selection
 	record := WipeRecordV1{
 		SchemaVersion: WipeRecordSchemaV1, Mode: plan.Mode, ProjectID: plan.ProjectID, RunNumber: plan.RunNumber,
 		HarnessIntegritySHA256: plan.HarnessIntegritySHA256, BootstrapPhase: string(plan.BootstrapPhase),
 		TestUsability: string(plan.TestUsability), Disposition: plan.Disposition,
-		InventoryRevision: selection.InventoryRevision, PlannedAt: selection.Now,
+		InventoryRevision: selection.InventoryRevision, InventoryValidUntil: selection.InventoryValidUntil, PlannedAt: selection.Now,
 		MaxLifetimeSeconds: int64(selection.MaxLifetime / time.Second), IgnoredForeign: selection.Ignored,
 		Deletions: make([]PlannedDeletionV1, 0, len(selection.Deletions)),
 		Retained:  make([]RecordedResourceV1, 0, len(selection.Retained)),

@@ -26,6 +26,8 @@ type Journal interface {
 // Deleter executes one sealed deletion. The provider adapter must refuse an
 // unsealed deletion and must not expose any other delete surface.
 type Deleter interface {
+	// Delete returns nil only after the exact observed resource is absent. An
+	// accepted asynchronous provider operation is not a successful deletion.
 	Delete(ctx context.Context, deletion Deletion) error
 }
 
@@ -70,8 +72,9 @@ func Execute(ctx context.Context, plan WipePlan, journal Journal, deleter Delete
 	if err != nil {
 		return WipeResult{}, err
 	}
-	startedAt := clock().UTC()
-	if err := validateNow(startedAt); err != nil {
+	gate := executionGate{clock: clock, previous: plan.Selection.Now, validUntil: plan.Selection.InventoryValidUntil}
+	startedAt, err := gate.authorize()
+	if err != nil {
 		return WipeResult{}, err
 	}
 	result := WipeResult{
@@ -89,7 +92,7 @@ func Execute(ctx context.Context, plan WipePlan, journal Journal, deleter Delete
 		return result, nil
 	}
 	for _, deletion := range plan.Selection.Deletions {
-		outcome, err := executeDeletion(ctx, record.IntegritySHA256, deletion, journal, deleter, clock)
+		outcome, err := executeDeletion(ctx, record.IntegritySHA256, deletion, journal, deleter, &gate)
 		result.Deletions = append(result.Deletions, outcome)
 		if err != nil {
 			result.Failed++
@@ -102,7 +105,30 @@ func Execute(ctx context.Context, plan WipePlan, journal Journal, deleter Delete
 	return result, nil
 }
 
-func executeDeletion(ctx context.Context, planIntegrity string, deletion Deletion, journal Journal, deleter Deleter, clock func() time.Time) (DeletionOutcome, error) {
+type executionGate struct {
+	clock      func() time.Time
+	previous   time.Time
+	validUntil time.Time
+}
+
+func (gate *executionGate) authorize() (time.Time, error) {
+	now, err := gate.observe()
+	if err != nil || !gate.validUntil.After(gate.previous) || !now.Before(gate.validUntil) {
+		return time.Time{}, inputError("execution.inventoryWindow", "must remain fresh and monotonic at every mutation boundary")
+	}
+	return now, nil
+}
+
+func (gate *executionGate) observe() (time.Time, error) {
+	now := gate.clock()
+	if err := validateNow(now); err != nil || now.Before(gate.previous) {
+		return time.Time{}, inputError("execution.clock", "must remain UTC and monotonic")
+	}
+	gate.previous = now
+	return now, nil
+}
+
+func executeDeletion(ctx context.Context, planIntegrity string, deletion Deletion, journal Journal, deleter Deleter, gate *executionGate) (DeletionOutcome, error) {
 	outcome := DeletionOutcome{
 		Sequence: deletion.Sequence, Capability: deletion.Capability, Identity: deletion.Identity,
 		Attempt: deletion.Attempt, Status: DeletionFailed, Failure: redact.Sanitize(""),
@@ -115,7 +141,11 @@ func executeDeletion(ctx context.Context, planIntegrity string, deletion Deletio
 		outcome.Failure = redact.Sanitize("execution canceled before issue")
 		return outcome, fmt.Errorf("%w: canceled", ErrWipeExecution)
 	}
-	issuedAt := clock().UTC()
+	issuedAt, err := gate.authorize()
+	if err != nil {
+		outcome.Failure = redact.Sanitize("inventory window is no longer fresh")
+		return outcome, fmt.Errorf("%w: inventory window expired before deletion intent", ErrWipeExecution)
+	}
 	issued, err := sealDeletionRecord(DeletionRecordV1{
 		PlanIntegrity: planIntegrity, Deletion: plannedDeletion(deletion), Status: DeletionIssued, IssuedAt: issuedAt, Failure: redact.Sanitize(""),
 	})
@@ -126,8 +156,16 @@ func executeDeletion(ctx context.Context, planIntegrity string, deletion Deletio
 		outcome.Failure = redact.Sanitize("deletion intent was not persisted")
 		return outcome, fmt.Errorf("%w: deletion intent was not persisted", ErrWipeExecution)
 	}
+	if _, err := gate.authorize(); err != nil {
+		outcome.Failure = redact.Sanitize("inventory window is no longer fresh")
+		return outcome, fmt.Errorf("%w: inventory window expired before provider deletion", ErrWipeExecution)
+	}
 	deleteErr := deleter.Delete(ctx, deletion)
-	completedAt := clock().UTC()
+	completedAt, clockErr := gate.observe()
+	if clockErr != nil {
+		outcome.Failure = redact.Sanitize("execution clock regressed after provider deletion")
+		return outcome, fmt.Errorf("%w: deletion outcome time is invalid", ErrWipeExecution)
+	}
 	final := issued
 	final.CompletedAt = &completedAt
 	if deleteErr != nil {

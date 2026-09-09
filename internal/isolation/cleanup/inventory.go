@@ -107,7 +107,7 @@ func validatePolicy(policy WipePolicy) error {
 	if !projectIDPattern.MatchString(policy.ProjectID) {
 		return inputError("policy.projectID", "must be an explicit canonical project ID")
 	}
-	if policy.MaxLifetime < MinWipeLifetime || policy.MaxLifetime > MaxWipeLifetime {
+	if policy.MaxLifetime < MinWipeLifetime || policy.MaxLifetime > MaxWipeLifetime || policy.MaxLifetime%time.Second != 0 {
 		return inputError("policy.maxLifetime", "must be between 15 minutes and 24 hours")
 	}
 	return nil

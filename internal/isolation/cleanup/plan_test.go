@@ -6,10 +6,14 @@ package cleanup_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/cleanup"
@@ -206,6 +210,83 @@ func TestExecuteStopsWhenContextIsCanceled(t *testing.T) {
 	}
 }
 
+func TestExecuteRefusesStaleOrRegressingInventoryAtEveryMutationBoundary(t *testing.T) {
+	t.Parallel()
+	newPlan := func(t *testing.T) cleanup.WipePlan {
+		t.Helper()
+		plan, err := cleanup.Plan(planInput(t, openState(t), cleanup.History{PriorRuns: 1}))
+		if err != nil {
+			t.Fatalf("Plan() error = %v", err)
+		}
+		return plan
+	}
+	t.Run("expired before plan record", func(t *testing.T) {
+		plan := newPlan(t)
+		journal := &memoryJournal{}
+		deleter := &scriptedDeleter{t: t}
+		clock := func() time.Time { return plan.Selection.InventoryValidUntil }
+		if _, err := cleanup.Execute(context.Background(), plan, journal, deleter, clock); !errors.Is(err, cleanup.ErrInvalidWipeInput) {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if len(journal.plans) != 0 || len(deleter.calls) != 0 {
+			t.Fatalf("stale execution wrote %d plans and issued %d deletes", len(journal.plans), len(deleter.calls))
+		}
+	})
+	t.Run("expires after deletion intent", func(t *testing.T) {
+		plan := newPlan(t)
+		journal := &memoryJournal{}
+		deleter := &scriptedDeleter{t: t}
+		clock := sequenceClock(t, []time.Time{testNow.Add(time.Second), testNow.Add(2 * time.Second), plan.Selection.InventoryValidUntil})
+		result, err := cleanup.Execute(context.Background(), plan, journal, deleter, clock)
+		if !errors.Is(err, cleanup.ErrWipeExecution) || result.Deleted != 0 || result.Failed != 1 {
+			t.Fatalf("Execute() = %+v, %v", result, err)
+		}
+		if len(journal.plans) != 1 || len(journal.deletions) != 1 || journal.deletions[0].Status != cleanup.DeletionIssued || len(deleter.calls) != 0 {
+			t.Fatalf("journal=%+v deletes=%d", journal.deletions, len(deleter.calls))
+		}
+	})
+	t.Run("backward clock after deletion intent", func(t *testing.T) {
+		plan := newPlan(t)
+		journal := &memoryJournal{}
+		deleter := &scriptedDeleter{t: t}
+		clock := sequenceClock(t, []time.Time{testNow.Add(3 * time.Second), testNow.Add(4 * time.Second), testNow.Add(2 * time.Second)})
+		result, err := cleanup.Execute(context.Background(), plan, journal, deleter, clock)
+		if !errors.Is(err, cleanup.ErrWipeExecution) || result.Deleted != 0 || len(deleter.calls) != 0 {
+			t.Fatalf("Execute() = %+v, %v, deletes=%d", result, err, len(deleter.calls))
+		}
+	})
+	t.Run("expires between deletions", func(t *testing.T) {
+		plan := newPlan(t)
+		journal := &memoryJournal{}
+		deleter := &scriptedDeleter{t: t}
+		clock := sequenceClock(t, []time.Time{
+			testNow.Add(time.Second), testNow.Add(2 * time.Second), testNow.Add(3 * time.Second), testNow.Add(4 * time.Second),
+			plan.Selection.InventoryValidUntil,
+		})
+		result, err := cleanup.Execute(context.Background(), plan, journal, deleter, clock)
+		if !errors.Is(err, cleanup.ErrWipeExecution) || result.Deleted != 1 || result.Failed != 1 || len(deleter.calls) != 1 {
+			t.Fatalf("Execute() = %+v, %v, deletes=%d", result, err, len(deleter.calls))
+		}
+		if len(journal.deletions) != 2 || journal.deletions[0].Status != cleanup.DeletionIssued || journal.deletions[1].Status != cleanup.DeletionDeleted {
+			t.Fatalf("deletion records = %+v", journal.deletions)
+		}
+	})
+}
+
+func sequenceClock(t *testing.T, values []time.Time) func() time.Time {
+	t.Helper()
+	index := 0
+	return func() time.Time {
+		t.Helper()
+		if index >= len(values) {
+			return values[len(values)-1]
+		}
+		value := values[index]
+		index++
+		return value
+	}
+}
+
 func TestWipeRecordRoundTripsCanonicallyAndRejectsTampering(t *testing.T) {
 	t.Parallel()
 	plan, err := cleanup.Plan(planInput(t, openState(t), cleanup.History{PriorRuns: 1}))
@@ -241,4 +322,89 @@ func TestWipeRecordRoundTripsCanonicallyAndRejectsTampering(t *testing.T) {
 			t.Fatalf("%s: error = %v", name, err)
 		}
 	}
+}
+
+func TestParseWipeRecordRejectsSemanticallyInvalidSelfHashedRecords(t *testing.T) {
+	t.Parallel()
+	plan, err := cleanup.Plan(planInput(t, openState(t), cleanup.History{PriorRuns: 1}))
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	record, err := plan.Record()
+	if err != nil {
+		t.Fatalf("Record() error = %v", err)
+	}
+	tests := map[string]func(*cleanup.WipeRecordV1){
+		"empty project":       func(value *cleanup.WipeRecordV1) { value.ProjectID = "" },
+		"unknown disposition": func(value *cleanup.WipeRecordV1) { value.Disposition = "delete-maybe" },
+		"zero planned time":   func(value *cleanup.WipeRecordV1) { value.PlannedAt = time.Time{} },
+		"duplicate sequence":  func(value *cleanup.WipeRecordV1) { value.Deletions[1].Sequence = value.Deletions[0].Sequence },
+		"zero attempt":        func(value *cleanup.WipeRecordV1) { value.Deletions[0].Attempt = 0 },
+		"unknown capability":  func(value *cleanup.WipeRecordV1) { value.Deletions[0].Capability = "compute.snapshots" },
+		"duplicate target": func(value *cleanup.WipeRecordV1) {
+			value.Deletions[1] = value.Deletions[0]
+			value.Deletions[1].Sequence = 2
+		},
+		"noncanonical order": func(value *cleanup.WipeRecordV1) {
+			value.Deletions[0], value.Deletions[1] = value.Deletions[1], value.Deletions[0]
+			value.Deletions[0].Sequence, value.Deletions[1].Sequence = 1, 2
+		},
+		"null retained set": func(value *cleanup.WipeRecordV1) { value.Retained = nil },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			value := record
+			value.Deletions = append([]cleanup.PlannedDeletionV1(nil), record.Deletions...)
+			mutate(&value)
+			encoded := resealWipeRecord(t, value)
+			if _, err := cleanup.ParseWipeRecordV1(encoded); !errors.Is(err, cleanup.ErrInvalidWipeRecord) {
+				t.Fatalf("ParseWipeRecordV1() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestWipeRecordIsIndependentOfInventoryOrdering(t *testing.T) {
+	t.Parallel()
+	firstInput := planInput(t, openState(t), cleanup.History{PriorRuns: 1})
+	secondInput := firstInput
+	secondInput.Inventory.Instances = append([]cleanup.InstanceObservation(nil), firstInput.Inventory.Instances...)
+	secondInput.Inventory.Disks = append([]cleanup.DiskObservation(nil), firstInput.Inventory.Disks...)
+	secondInput.Inventory.Firewalls = append([]cleanup.FirewallObservation(nil), firstInput.Inventory.Firewalls...)
+	secondInput.LifetimeRecords = append([]cleanup.LifetimeRecord(nil), firstInput.LifetimeRecords...)
+	slices.Reverse(secondInput.Inventory.Instances)
+	slices.Reverse(secondInput.Inventory.Disks)
+	slices.Reverse(secondInput.Inventory.Firewalls)
+	slices.Reverse(secondInput.LifetimeRecords)
+	first, err := cleanup.Plan(firstInput)
+	if err != nil {
+		t.Fatalf("first Plan() error = %v", err)
+	}
+	second, err := cleanup.Plan(secondInput)
+	if err != nil {
+		t.Fatalf("second Plan() error = %v", err)
+	}
+	firstRecord, _ := first.Record()
+	secondRecord, _ := second.Record()
+	firstJSON, _ := firstRecord.CanonicalJSON()
+	secondJSON, _ := secondRecord.CanonicalJSON()
+	if !bytes.Equal(firstJSON, secondJSON) {
+		t.Fatalf("canonical records differ by inventory ordering\nfirst: %s\nsecond: %s", firstJSON, secondJSON)
+	}
+}
+
+func resealWipeRecord(t *testing.T, record cleanup.WipeRecordV1) []byte {
+	t.Helper()
+	record.IntegritySHA256 = ""
+	canonical, err := json.Marshal(record)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	digest := sha256.Sum256(canonical)
+	record.IntegritySHA256 = hex.EncodeToString(digest[:])
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	return encoded
 }

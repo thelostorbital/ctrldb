@@ -63,15 +63,16 @@ type ProtectedResource struct {
 // Selection is the complete, ordered, sealed result of one exhaustive
 // inventory: instances first, then disks, then run firewall rules.
 type Selection struct {
-	ProjectID         string
-	InventoryRevision string
-	Now               time.Time
-	MaxLifetime       time.Duration
-	Ignored           int
-	Deletions         []Deletion
-	Retained          []RetainedResource
-	Deferred          []DeferredResource
-	Protected         []ProtectedResource
+	ProjectID           string
+	InventoryRevision   string
+	InventoryValidUntil time.Time
+	Now                 time.Time
+	MaxLifetime         time.Duration
+	Ignored             int
+	Deletions           []Deletion
+	Retained            []RetainedResource
+	Deferred            []DeferredResource
+	Protected           []ProtectedResource
 }
 
 // Select evaluates the whole inventory. Any ambiguous, cross-project,
@@ -93,7 +94,10 @@ func Select(policy WipePolicy, capabilities []isolation.CleanupCapability, inven
 	if err := rejectDuplicateIdentities(inventory); err != nil {
 		return Selection{}, err
 	}
-	selection := Selection{ProjectID: policy.ProjectID, InventoryRevision: inventory.Revision, Now: now, MaxLifetime: policy.MaxLifetime}
+	if err := validateAttachmentGraph(inventory); err != nil {
+		return Selection{}, err
+	}
+	selection := Selection{ProjectID: policy.ProjectID, InventoryRevision: inventory.Revision, InventoryValidUntil: inventory.ValidUntil, Now: now, MaxLifetime: policy.MaxLifetime}
 	instances, err := selectInstances(policy, inventory, now, &selection)
 	if err != nil {
 		return Selection{}, err
@@ -104,11 +108,93 @@ func Select(policy WipePolicy, capabilities []isolation.CleanupCapability, inven
 	if err := selectFirewalls(policy, inventory, records, now, &selection); err != nil {
 		return Selection{}, err
 	}
+	canonicalizeSelection(&selection)
 	for index := range selection.Deletions {
 		selection.Deletions[index].Sequence = index + 1
 		selection.Deletions[index].seal = sealDeletion(selection.Deletions[index])
 	}
 	return selection, nil
+}
+
+func validateAttachmentGraph(inventory Inventory) error {
+	instances := make(map[string]map[string]struct{}, len(inventory.Instances))
+	disks := make(map[string]map[string]struct{}, len(inventory.Disks))
+	for index, instance := range inventory.Instances {
+		path := indexedField("inventory.instances", index) + ".attachedDisks"
+		if _, duplicate := instances[instance.Identity.Name]; duplicate {
+			return refusal(path, "is ambiguous because the instance name is repeated")
+		}
+		attached, err := attachmentSet(path, instance.AttachedDisks)
+		if err != nil {
+			return err
+		}
+		instances[instance.Identity.Name] = attached
+	}
+	for index, disk := range inventory.Disks {
+		path := indexedField("inventory.disks", index) + ".attachedInstances"
+		if _, duplicate := disks[disk.Identity.Name]; duplicate {
+			return refusal(path, "is ambiguous because the disk name is repeated")
+		}
+		attached, err := attachmentSet(path, disk.AttachedInstances)
+		if err != nil {
+			return err
+		}
+		disks[disk.Identity.Name] = attached
+	}
+	for instance, attachedDisks := range instances {
+		for disk := range attachedDisks {
+			attachedInstances, present := disks[disk]
+			if !present {
+				return refusal("inventory.attachments", "an instance names a disk absent from the exhaustive inventory")
+			}
+			if _, reciprocal := attachedInstances[instance]; !reciprocal {
+				return refusal("inventory.attachments", "instance and disk attachment observations contradict")
+			}
+		}
+	}
+	for disk, attachedInstances := range disks {
+		for instance := range attachedInstances {
+			attachedDisks, present := instances[instance]
+			if !present {
+				return refusal("inventory.attachments", "a disk names an instance absent from the exhaustive inventory")
+			}
+			if _, reciprocal := attachedDisks[disk]; !reciprocal {
+				return refusal("inventory.attachments", "disk and instance attachment observations contradict")
+			}
+		}
+	}
+	return nil
+}
+
+func attachmentSet(path string, names []string) (map[string]struct{}, error) {
+	result := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) {
+			return nil, refusal(path, "contains an empty or non-canonical name")
+		}
+		if _, duplicate := result[name]; duplicate {
+			return nil, refusal(path, "contains a duplicate name")
+		}
+		result[name] = struct{}{}
+	}
+	return result, nil
+}
+
+func canonicalizeSelection(selection *Selection) {
+	sort.SliceStable(selection.Deletions, func(i, j int) bool {
+		left, right := cleanupCapabilityRank(selection.Deletions[i].Capability), cleanupCapabilityRank(selection.Deletions[j].Capability)
+		return left < right || left == right && selection.Deletions[i].Identity.CanonicalKey < selection.Deletions[j].Identity.CanonicalKey
+	})
+	sort.SliceStable(selection.Retained, func(i, j int) bool {
+		left, right := cleanupCapabilityRank(selection.Retained[i].Capability), cleanupCapabilityRank(selection.Retained[j].Capability)
+		return left < right || left == right && selection.Retained[i].Identity.CanonicalKey < selection.Retained[j].Identity.CanonicalKey
+	})
+	sort.SliceStable(selection.Deferred, func(i, j int) bool {
+		return selection.Deferred[i].Identity.CanonicalKey < selection.Deferred[j].Identity.CanonicalKey
+	})
+	sort.SliceStable(selection.Protected, func(i, j int) bool {
+		return selection.Protected[i].Identity.CanonicalKey < selection.Protected[j].Identity.CanonicalKey
+	})
 }
 
 func rejectDuplicateIdentities(inventory Inventory) error {

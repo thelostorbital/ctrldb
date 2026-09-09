@@ -88,7 +88,7 @@ func TestSelectDefersExpiredDiskAttachedToUnselectedInstance(t *testing.T) {
 	t.Parallel()
 	inventory := cleanup.Inventory{
 		ProjectID: testProject, Revision: testRevision, ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(time.Minute), Exhaustive: true,
-		Instances: []cleanup.InstanceObservation{{Identity: instanceIdentity(t, "ctrldb-test-run-9z8y-node"), Labels: runLabels(otherRunID), CreatedAt: freshAt()}},
+		Instances: []cleanup.InstanceObservation{{Identity: instanceIdentity(t, "ctrldb-test-run-9z8y-node"), Labels: runLabels(otherRunID), CreatedAt: freshAt(), AttachedDisks: []string{"ctrldb-test-run-0a1b-data"}}},
 		Disks: []cleanup.DiskObservation{{
 			Identity: diskIdentity(t, "ctrldb-test-run-0a1b-data"), Labels: runLabels(testRunID), CreatedAt: expiredAt(),
 			AttachedInstances: []string{"ctrldb-test-run-9z8y-node"},
@@ -198,6 +198,18 @@ func TestSelectRefusesEveryAmbiguousOrUnsafeInventory(t *testing.T) {
 		{name: "max lifetime too large", mutate: func(_ *testing.T, _ *cleanup.Inventory, _ *[]cleanup.LifetimeRecord, policy *cleanup.WipePolicy) {
 			policy.MaxLifetime = cleanup.MaxWipeLifetime + time.Second
 		}, wantErr: cleanup.ErrInvalidWipeInput},
+		{name: "fractional max lifetime", mutate: func(_ *testing.T, _ *cleanup.Inventory, _ *[]cleanup.LifetimeRecord, policy *cleanup.WipePolicy) {
+			policy.MaxLifetime += time.Nanosecond
+		}, wantErr: cleanup.ErrInvalidWipeInput},
+		{name: "instance attachment missing disk reverse edge", mutate: func(_ *testing.T, inventory *cleanup.Inventory, _ *[]cleanup.LifetimeRecord, _ *cleanup.WipePolicy) {
+			inventory.Disks[0].AttachedInstances = nil
+		}, wantErr: cleanup.ErrInventoryRefused},
+		{name: "disk attachment missing instance reverse edge", mutate: func(_ *testing.T, inventory *cleanup.Inventory, _ *[]cleanup.LifetimeRecord, _ *cleanup.WipePolicy) {
+			inventory.Instances[0].AttachedDisks = inventory.Instances[0].AttachedDisks[1:]
+		}, wantErr: cleanup.ErrInventoryRefused},
+		{name: "duplicate attachment", mutate: func(_ *testing.T, inventory *cleanup.Inventory, _ *[]cleanup.LifetimeRecord, _ *cleanup.WipePolicy) {
+			inventory.Disks[0].AttachedInstances = append(inventory.Disks[0].AttachedInstances, inventory.Disks[0].AttachedInstances[0])
+		}, wantErr: cleanup.ErrInventoryRefused},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

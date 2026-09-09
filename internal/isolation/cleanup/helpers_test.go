@@ -117,7 +117,7 @@ func fullInventory(t *testing.T) (cleanup.Inventory, []cleanup.LifetimeRecord) {
 		ProjectID: testProject, Revision: testRevision, ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(time.Minute), Exhaustive: true,
 		Instances: []cleanup.InstanceObservation{
 			{Identity: instanceIdentity(t, "ctrldb-test-run-0a1b-node"), Labels: runLabels(testRunID), CreatedAt: expiredAt(), AttachedDisks: []string{"ctrldb-test-run-0a1b-node", "ctrldb-test-run-0a1b-data"}},
-			{Identity: instanceIdentity(t, "ctrldb-test-run-9z8y-node"), Labels: runLabels(otherRunID), CreatedAt: freshAt()},
+			{Identity: instanceIdentity(t, "ctrldb-test-run-9z8y-node"), Labels: runLabels(otherRunID), CreatedAt: freshAt(), AttachedDisks: []string{"ctrldb-test-run-9z8y-node"}},
 			{Identity: instanceIdentity(t, "billing-web-1"), Labels: map[string]string{"team": "web"}, CreatedAt: expiredAt()},
 		},
 		Disks: []cleanup.DiskObservation{

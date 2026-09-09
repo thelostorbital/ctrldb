@@ -37,7 +37,10 @@ const (
 var (
 	ErrInvalidPriceTable = errors.New("invalid price table")
 
-	regionPattern   = regexp.MustCompile(`^[a-z]+-[a-z0-9]+[0-9]$`)
+	// GCP region identifiers consist of two or more lowercase alphabetic
+	// segments separated by hyphens and end in a numeric ordinal.  The ordinal
+	// may contain more than one digit (for example, europe-west12).
+	regionPattern   = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+[0-9]+$`)
 	machinePattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	diskTypePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	sourceIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)

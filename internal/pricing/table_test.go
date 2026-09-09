@@ -90,6 +90,45 @@ func TestParseTableRejectsMalformedDocuments(t *testing.T) {
 	}
 }
 
+func TestParseTableValidatesCanonicalGCPRegions(t *testing.T) {
+	tests := []struct {
+		name   string
+		region string
+		valid  bool
+	}{
+		{name: "single digit ordinal", region: "us-central1", valid: true},
+		{name: "multiple digit ordinal", region: "europe-west12", valid: true},
+		{name: "multiple geographic segments", region: "northamerica-northeast2", valid: true},
+		{name: "missing ordinal", region: "europe-west", valid: false},
+		{name: "non-numeric ordinal", region: "europe-west12a", valid: false},
+		{name: "numeric geographic segment", region: "europe-1west2", valid: false},
+		{name: "empty geographic segment", region: "europe--west12", valid: false},
+		{name: "underscore", region: "europe_west12", valid: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			document := strings.ReplaceAll(fictionalTableJSON, testRegion, test.region)
+			table, err := ParseTable([]byte(document))
+			if test.valid {
+				if err != nil {
+					t.Fatalf("ParseTable() unexpected error: %v", err)
+				}
+				if _, ok := table.Machine(test.region, testMachine); !ok {
+					t.Fatalf("Machine(%q, %q) did not return the parsed price", test.region, testMachine)
+				}
+				if _, ok := table.Disk(test.region, RunDiskType, DiskScopeZonal); !ok {
+					t.Fatalf("Disk(%q, %q, %q) did not return the parsed price", test.region, RunDiskType, DiskScopeZonal)
+				}
+				return
+			}
+			if !errors.Is(err, ErrInvalidPriceTable) {
+				t.Fatalf("ParseTable() error = %v, want ErrInvalidPriceTable", err)
+			}
+		})
+	}
+}
+
 func TestParseTableExposesDetachedCopies(t *testing.T) {
 	table := fictionalTable(t)
 	table.Machines()[0].HourNanos = 1

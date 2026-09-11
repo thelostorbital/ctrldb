@@ -17,8 +17,8 @@ import (
 var ErrWipeExecution = errors.New("test wipe execution failed")
 
 // Journal is the minimal durable-record surface the wipe needs. Every method
-// is create-only; the M1-05 control store adapter implements it without
-// exposing deletion. Until that adapter lands, tests use an in-memory value.
+// is create-only; the T7 runtime store implements it without exposing
+// overwrite or deletion. Tests use an in-memory value.
 type Journal interface {
 	RecordPlan(ctx context.Context, record WipeRecordV1) error
 	RecordDeletion(ctx context.Context, record DeletionRecordV1) error

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
@@ -130,7 +131,7 @@ type RunClientOptions struct {
 // RunClient exposes only the typed T7 operations and the wipe's delete verbs.
 // It has no generic command method.
 type RunClient struct {
-	boundary       *processBoundary
+	boundary       runner.Runner
 	executable     string
 	environment    []runner.EnvironmentVariable
 	account        string
@@ -177,6 +178,31 @@ func (client *RunClient) Account() string { return client.account }
 
 // Project returns the explicit project every argv carries.
 func (client *RunClient) Project() string { return client.project }
+
+// authorizeVerifiedClaim derives every mutable adapter input from the sealed
+// envelope and provider-verified durable claim. Lifecycle composition code
+// cannot restate a resource, hash, attempt, or permission window.
+func (client *RunClient) authorizeVerifiedClaim(claim control.VerifiedPhaseClaim, envelope control.BootstrapEnvelopeV2) (RunMutationAuthorization, bootstrap.StepIntent, []bootstrap.DesiredResource, error) {
+	if client == nil {
+		return RunMutationAuthorization{}, bootstrap.StepIntent{}, nil, runError(RunFailureInvalid, "verified claim")
+	}
+	execution, err := bindVerifiedClaim(claim, envelope, client.account)
+	if err != nil || execution.intent.Kind != bootstrap.IntentNightlyWipe {
+		return RunMutationAuthorization{}, bootstrap.StepIntent{}, nil, runError(RunFailureUnauthorized, "verified claim")
+	}
+	authorization := RunMutationAuthorization{
+		PlanDocumentSHA256: claim.Record.PlanDocumentSHA256, PlanV1Hash: claim.Record.PlanV1Hash,
+		EnvelopeBindingSHA256: claim.Record.EnvelopeBindingSHA256, OperationID: claim.Record.OperationID,
+		StepID: claim.Record.StepID, Attempt: claim.Record.Attempt, ClaimGeneration: uint64(claim.Ref.Descriptor.Generation),
+		ExecutingIdentity: claim.Record.ExecutingIdentity, ObservationRevision: claim.Record.ObservationRevision,
+		ObservedAt: claim.Record.ObservedAt, ValidUntil: execution.validUntil, Now: client.clock().UTC(),
+	}
+	if err := client.authorize(authorization, execution.intent, execution.resources,
+		bootstrap.ResourceRunJob, bootstrap.ResourceSchedulerJob); err != nil {
+		return RunMutationAuthorization{}, bootstrap.StepIntent{}, nil, err
+	}
+	return authorization, execution.intent, execution.resources, nil
+}
 
 // RunMutationAuthorization carries the uniform board fields. The adapter
 // validates only its own value; the central gateway (M1-09) produces it.

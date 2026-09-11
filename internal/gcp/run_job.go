@@ -134,6 +134,18 @@ func (client *RunClient) DescribeJob(ctx context.Context, authorization RunMutat
 	return client.observeJob(ctx, spec)
 }
 
+// ObserveJobForBootstrap is the read-only pre-claim observation surface. It
+// validates the complete sealed specification but issues no mutation.
+func (client *RunClient) ObserveJobForBootstrap(ctx context.Context, spec RunJobSpec) (RunJobObservation, error) {
+	if client == nil || client.boundary == nil || ctx == nil {
+		return RunJobObservation{}, runError(RunFailureInvalid, "job observation")
+	}
+	if err := client.validateJobSpec(spec); err != nil {
+		return RunJobObservation{}, err
+	}
+	return client.observeJob(ctx, spec)
+}
+
 // CreateJob creates the job in the foreground without executing it, then
 // verifies the observed job equals the desired specification.
 func (client *RunClient) CreateJob(ctx context.Context, authorization RunMutationAuthorization, intent bootstrap.StepIntent, resource bootstrap.DesiredResource, before RunJobObservation, spec RunJobSpec) (RunJobObservation, error) {

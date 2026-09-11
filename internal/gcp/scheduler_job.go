@@ -137,6 +137,17 @@ func (client *RunClient) DescribeSchedulerJob(ctx context.Context, authorization
 	return client.observeScheduler(ctx, spec)
 }
 
+// ObserveSchedulerForBootstrap is the read-only pre-claim observation surface.
+func (client *RunClient) ObserveSchedulerForBootstrap(ctx context.Context, spec SchedulerJobSpec) (SchedulerJobObservation, error) {
+	if client == nil || client.boundary == nil || ctx == nil {
+		return SchedulerJobObservation{}, runError(RunFailureInvalid, "scheduler observation")
+	}
+	if err := client.validateSchedulerSpec(spec); err != nil {
+		return SchedulerJobObservation{}, err
+	}
+	return client.observeScheduler(ctx, spec)
+}
+
 // CreateSchedulerJob creates the nightly trigger with OAuth to the exact Run
 // Jobs v2 endpoint and verifies the observed job. Update is intentionally not
 // exposed: a drifted scheduler is reported for explicit compensation.

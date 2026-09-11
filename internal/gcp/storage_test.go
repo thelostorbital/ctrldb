@@ -21,7 +21,9 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+	"github.com/thelostorbital/ctrldb/internal/isolation/cleanup"
 	"github.com/thelostorbital/ctrldb/internal/redact"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
@@ -627,6 +629,141 @@ func TestStorageTypedAuditPrefixListUsesAutomaticUnboundedPagination(t *testing.
 		strings.Contains(line, "--limit") || strings.Contains(line, "page-token") ||
 		strings.Contains(line, "--delimiter") {
 		t.Fatalf("typed list argv = %q", line)
+	}
+}
+
+func TestWipeRuntimeStoreLoadsPinnedInputsAndCreatesOnlyCanonicalRecords(t *testing.T) {
+	t.Parallel()
+	client, fake := testStorageClient(t)
+	state, err := isolation.NewPendingHarnessStateV1(isolation.HarnessStateSeed{
+		ProjectID: storageTestProject, Environment: "disposable-test", EnvironmentClass: "disposable",
+		ManifestHash: strings.Repeat("a", 64), ApprovedPlan: isolation.PlanIdentity{ID: "plan-0123456789abcdef", Hash: strings.Repeat("b", 64)},
+		OperationID: "op-0123456789abcdef", BootstrapEnvelopeHash: strings.Repeat("c", 64), ControlRecordGeneration: 1,
+		Resources: isolation.HarnessResourceFingerprints{
+			Network: strings.Repeat("1", 64), RoleBindings: strings.Repeat("2", 64), ServiceAccounts: strings.Repeat("3", 64),
+			WipeJob: strings.Repeat("4", 64), Scheduler: strings.Repeat("5", 64), Image: strings.Repeat("6", 64),
+		},
+		CleanupCapabilities: isolation.InitialCleanupCapabilities(), BootstrapSteps: []string{"t7-nightly-wipe"},
+		RollbackSteps: []string{"t7-nightly-wipe"}, ApprovedAt: storageTestNow.Add(-time.Hour), ApprovalValidUntil: storageTestNow.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateBytes, _ := state.CanonicalJSON()
+	lifetime := cleanup.LifetimeRecordDocumentV1{
+		SchemaVersion: cleanup.LifetimeRecordSchemaV1, ProjectID: storageTestProject, RunID: "run-0a1b",
+		PlanID: "plan-0123456789abcdef", PlanHash: strings.Repeat("b", 64), OperationID: "op-0123456789abcdef",
+		RecordID: "lifetime-0123456789abcdef", CreatedAt: storageTestNow.Add(-6 * time.Hour), ExpiresAt: storageTestNow,
+		RevocationWorkflowID: isolation.TestHarnessRevocationWorkflowID,
+	}
+	lifetimeBytes, err := lifetime.CanonicalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.buckets[storageTestControl] = &fakeBucket{project: storageTestProject, state: map[string]any{"name": storageTestControl}, objects: map[string]fakeStoredObject{
+		wipeHarnessStateName:                          {generation: 7, content: stateBytes},
+		"test/lifetime/disposable-test/run-0a1b.json": {generation: 9, content: lifetimeBytes},
+	}}
+	store, err := NewWipeRuntimeStore(client, WipeRuntimeStoreTarget{
+		Account: storageTestAccount, Project: storageTestProject, ControlBucket: storageTestControl, Environment: "disposable-test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.LoadHarnessState(context.Background())
+	if err != nil || loaded.IntegritySHA256() != state.IntegritySHA256() {
+		t.Fatalf("LoadHarnessState() = %s, %v", loaded.IntegritySHA256(), err)
+	}
+	records, err := store.LoadLifetimeRecords(context.Background(), storageTestNow.Add(time.Minute))
+	if err != nil || len(records) != 1 || records[0].Contract.RecordGeneration != 9 || records[0].Expected.RecordGeneration != 9 {
+		t.Fatalf("LoadLifetimeRecords() = %#v, %v", records, err)
+	}
+	history, err := store.LoadHistory(context.Background())
+	if err != nil || history.PriorRuns != 0 || len(history.Outstanding) != 0 {
+		t.Fatalf("LoadHistory() = %#v, %v", history, err)
+	}
+	plan, err := cleanup.Plan(cleanup.PlanInput{
+		Policy: cleanup.WipePolicy{ProjectID: storageTestProject, MaxLifetime: 6 * time.Hour}, State: loaded,
+		Inventory: cleanup.Inventory{ProjectID: storageTestProject, Revision: strings.Repeat("d", 64), ObservedAt: storageTestNow.Add(-time.Second),
+			ValidUntil: storageTestNow.Add(time.Minute), Exhaustive: true, Instances: []cleanup.InstanceObservation{}, Disks: []cleanup.DiskObservation{},
+			Firewalls: []cleanup.FirewallObservation{}, Unsupported: []cleanup.UnsupportedObservation{}},
+		LifetimeRecords: records, History: history, Now: storageTestNow,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planRecord, err := plan.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordPlan(context.Background(), planRecord); err != nil {
+		t.Fatal(err)
+	}
+	history, err = store.LoadHistory(context.Background())
+	if err != nil || history.PriorRuns != 1 {
+		t.Fatalf("LoadHistory(after create) = %#v, %v", history, err)
+	}
+	if err := store.RecordPlan(context.Background(), planRecord); !errors.Is(err, control.ErrPreconditionFailed) {
+		t.Fatalf("duplicate RecordPlan() error = %v", err)
+	}
+	for _, line := range fake.argv() {
+		if strings.Contains(strings.ToLower(line), " delete") || strings.Contains(line, "--limit") || strings.Contains(line, "page-token") {
+			t.Fatalf("unsafe wipe store argv = %q", line)
+		}
+	}
+}
+
+func TestWipeDeletionHistoryTracksOnlyUnresolvedContiguousAttempts(t *testing.T) {
+	t.Parallel()
+	deletion := cleanup.PlannedDeletionV1{
+		Sequence: 1, Capability: isolation.CleanupComputeInstances, Project: storageTestProject,
+		Scope: isolation.ResourceScopeZone, Location: "us-central1-a", Name: "ctrldb-test-run-0a1b-node",
+		ProviderID: "123456789", ObservationRevision: strings.Repeat("a", 64), RunID: "run-0a1b",
+		CreatedAt: storageTestNow.Add(-7 * time.Hour), ExpiredAt: storageTestNow.Add(-time.Hour), Attempt: 1,
+	}
+	planHash := strings.Repeat("b", 64)
+	plans := map[string]cleanup.WipeRecordV1{planHash: {IntegritySHA256: planHash, Deletions: []cleanup.PlannedDeletionV1{deletion}}}
+	record := func(status cleanup.DeletionStatus) cleanup.DeletionRecordV1 {
+		value := cleanup.DeletionRecordV1{
+			SchemaVersion: cleanup.DeletionRecordSchemaV1, PlanIntegrity: planHash, Deletion: deletion,
+			Status: status, IssuedAt: storageTestNow, MutationObservation: domain.MutationNotOccurred,
+		}
+		if status != cleanup.DeletionIssued {
+			completed := storageTestNow.Add(time.Second)
+			value.CompletedAt = &completed
+			if status == cleanup.DeletionDeleted {
+				value.MutationObservation = domain.MutationOccurred
+			} else {
+				value.Failure = redact.Sanitize("provider failure")
+			}
+		}
+		return value
+	}
+
+	issued := record(cleanup.DeletionIssued)
+	deleted := record(cleanup.DeletionDeleted)
+	failed := record(cleanup.DeletionFailed)
+	if outstanding, err := validateWipeDeletionHistory(plans, []cleanup.DeletionRecordV1{issued, deleted}); err != nil || len(outstanding) != 0 {
+		t.Fatalf("completed history = %#v, %v", outstanding, err)
+	}
+	for name, records := range map[string][]cleanup.DeletionRecordV1{
+		"issued without outcome": {issued},
+		"failed outcome":         {issued, failed},
+	} {
+		outstanding, err := validateWipeDeletionHistory(plans, records)
+		if err != nil || len(outstanding) != 1 || outstanding[0].Attempts != 1 {
+			t.Fatalf("%s history = %#v, %v", name, outstanding, err)
+		}
+	}
+
+	gapped := deletion
+	gapped.Attempt = 2
+	gappedPlanHash := strings.Repeat("c", 64)
+	gappedPlans := map[string]cleanup.WipeRecordV1{gappedPlanHash: {IntegritySHA256: gappedPlanHash, Deletions: []cleanup.PlannedDeletionV1{gapped}}}
+	gappedIssued := issued
+	gappedIssued.PlanIntegrity, gappedIssued.Deletion = gappedPlanHash, gapped
+	if _, err := validateWipeDeletionHistory(gappedPlans, []cleanup.DeletionRecordV1{gappedIssued}); err == nil {
+		t.Fatal("an issued attempt gap must fail closed")
 	}
 }
 

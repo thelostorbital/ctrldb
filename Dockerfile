@@ -18,7 +18,8 @@ RUN go build -trimpath -ldflags='-s -w -buildid=' -o /out/ctrldb-wipe ./cmd/ctrl
 # gcr.io/google.com/cloudsdktool/google-cloud-cli:560.0.0-slim
 FROM gcr.io/google.com/cloudsdktool/google-cloud-cli@sha256:b4f55b0bd9cdab099c63277e3e76eabd2afa7c1267f579355fed91c009bdfed5
 RUN mkdir -p /var/ctrldb-wipe/gcloud \
-  && chown -R 65532:65532 /var/ctrldb-wipe
+	&& chown -R 65532:65532 /var/ctrldb-wipe \
+	&& chmod 0700 /var/ctrldb-wipe /var/ctrldb-wipe/gcloud
 COPY --from=build --chown=0:0 --chmod=0555 /out/ctrldb-wipe /ctrldb-wipe
 USER 65532:65532
 ENV HOME=/var/ctrldb-wipe \

@@ -150,6 +150,68 @@ func ParseWipeRecordV1(input []byte) (WipeRecordV1, error) {
 	return record, nil
 }
 
+// CanonicalJSON returns the deterministic encoding of a complete deletion
+// record and verifies that its integrity seal still binds every field.
+func (record DeletionRecordV1) CanonicalJSON() ([]byte, error) {
+	if record.SchemaVersion != DeletionRecordSchemaV1 || !sha256Pattern.MatchString(record.IntegritySHA256) ||
+		validateDeletionRecord(record) != nil {
+		return nil, ErrInvalidWipeRecord
+	}
+	check := record
+	check.IntegritySHA256 = ""
+	sealed, err := sealDeletionRecord(check)
+	if err != nil || sealed.IntegritySHA256 != record.IntegritySHA256 {
+		return nil, ErrInvalidWipeRecord
+	}
+	return json.Marshal(record)
+}
+
+func validateDeletionRecord(record DeletionRecordV1) error {
+	if !sha256Pattern.MatchString(record.PlanIntegrity) || record.Deletion.Sequence <= 0 || record.Deletion.Attempt == 0 ||
+		validateUTCTimestamp(record.IssuedAt) != nil {
+		return ErrInvalidWipeRecord
+	}
+	switch record.Status {
+	case DeletionIssued:
+		if record.CompletedAt != nil || record.MutationObservation != domain.MutationNotOccurred || record.Failure.String() != "" {
+			return ErrInvalidWipeRecord
+		}
+	case DeletionDeleted:
+		if record.CompletedAt == nil || validateUTCTimestamp(*record.CompletedAt) != nil || record.CompletedAt.Before(record.IssuedAt) ||
+			record.MutationObservation != domain.MutationOccurred || record.Failure.String() != "" {
+			return ErrInvalidWipeRecord
+		}
+	case DeletionFailed:
+		if record.CompletedAt == nil || validateUTCTimestamp(*record.CompletedAt) != nil || record.CompletedAt.Before(record.IssuedAt) ||
+			!record.MutationObservation.Valid() || record.Failure.String() == "" {
+			return ErrInvalidWipeRecord
+		}
+	default:
+		return ErrInvalidWipeRecord
+	}
+	return nil
+}
+
+// ParseDeletionRecordV1 accepts only strict canonical bytes with a valid
+// integrity seal. Cross-record history validation is performed by the durable
+// wipe store after every object under the typed prefix has been read.
+func ParseDeletionRecordV1(input []byte) (DeletionRecordV1, error) {
+	var record DeletionRecordV1
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&record); err != nil {
+		return DeletionRecordV1{}, ErrInvalidWipeRecord
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return DeletionRecordV1{}, ErrInvalidWipeRecord
+	}
+	canonical, err := record.CanonicalJSON()
+	if err != nil || !bytes.Equal(canonical, input) {
+		return DeletionRecordV1{}, ErrInvalidWipeRecord
+	}
+	return record, nil
+}
+
 func validateWipeRecord(record WipeRecordV1) error {
 	if record.MaxLifetimeSeconds < int64(MinWipeLifetime/time.Second) || record.MaxLifetimeSeconds > int64(MaxWipeLifetime/time.Second) {
 		return ErrInvalidWipeRecord

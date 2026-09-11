@@ -374,6 +374,27 @@ func TestRunJobDescribeReportsAbsenceWithoutGuessing(t *testing.T) {
 	}
 }
 
+func TestRunExecutionParserRequiresOneTerminalSuccessfulTask(t *testing.T) {
+	t.Parallel()
+	valid := `{"metadata":{"name":"ctrldb-test-wipe-abcde","uid":"01234567-89ab-cdef-0123-456789abcdef","generation":1},"spec":{"taskCount":1,"parallelism":1},"status":{"observedGeneration":1,"runningCount":0,"succeededCount":1,"failedCount":0,"cancelledCount":0,"retriedCount":0,"startTime":"2026-09-09T20:00:00Z","completionTime":"2026-09-09T20:00:30Z","conditions":[{"type":"ResourcesAvailable","status":"True"},{"type":"Completed","status":"True"}]}}`
+	observed, err := parseRunExecution([]byte(valid))
+	if err != nil || !observed.Sealed() || observed.SucceededCount != 1 || observed.ProviderID != runTestJobUID {
+		t.Fatalf("parseRunExecution() = %#v, %v", observed, err)
+	}
+	for name, input := range map[string]string{
+		"failed":        strings.Replace(valid, `"failedCount":0`, `"failedCount":1`, 1),
+		"retried":       strings.Replace(valid, `"retriedCount":0`, `"retriedCount":1`, 1),
+		"not complete":  strings.Replace(valid, `"type":"Completed","status":"True"`, `"type":"Completed","status":"False"`, 1),
+		"duplicate":     strings.Replace(valid, `{"type":"Completed","status":"True"}`, `{"type":"Completed","status":"True"},{"type":"Completed","status":"True"}`, 1),
+		"unknown field": strings.Replace(valid, `"generation":1`, `"generation":1,"message":"provider text"`, 1),
+		"bad time":      strings.Replace(valid, `"completionTime":"2026-09-09T20:00:30Z"`, `"completionTime":"2026-09-09T19:59:59Z"`, 1),
+	} {
+		if _, err := parseRunExecution([]byte(input)); !errors.Is(err, ErrRunRejected) {
+			t.Errorf("%s error = %v", name, err)
+		}
+	}
+}
+
 func TestRunJobMutationRequiresSealedFreshIncarnation(t *testing.T) {
 	spec := validJobSpec()
 	baseJSON := jobJSON(runTestImage, spec.Args, 1, 1)

@@ -59,6 +59,7 @@ const (
 	StorageFailureIdentity     StorageFailureKind = "identity"
 	StorageFailurePrecondition StorageFailureKind = "precondition"
 	StorageFailureConflict     StorageFailureKind = "bucket-name-conflict"
+	StorageFailureVerification StorageFailureKind = "verification"
 )
 
 // StorageError carries a closed failure kind, the operation source, and the

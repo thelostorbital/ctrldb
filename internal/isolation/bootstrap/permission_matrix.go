@@ -207,6 +207,8 @@ func permissionTargetIDs(stepID, permission string, compensation bool) ([]string
 			return []string{"test-wipe-job"}, true
 		case permission == "iam.serviceAccounts.actAs":
 			return []string{"test-wipe-sa"}, true
+		case strings.HasPrefix(permission, "storage.objects."):
+			return []string{"control-bucket"}, true
 		}
 	case "t8-isolation-gate":
 		switch {

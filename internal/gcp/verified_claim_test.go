@@ -202,3 +202,118 @@ func TestIAMApplyVerifiedClaimDerivesEverythingFromSealedEvidence(t *testing.T) 
 		t.Fatal("tampered envelope reached the provider")
 	}
 }
+
+func prepareIAMT8(t *testing.T) (bootstrap.CompiledPlan, control.BootstrapEnvelopeV2, observation.HarnessPreflight, control.VerifiedPhaseClaim, IAMTarget, *IAMClient, *iamSimulator) {
+	t.Helper()
+	plan := storageFixturePlan(t)
+	envelope := verifiedClaimEnvelope(t, plan)
+	now := plan.Plan().CreatedAt.Add(2 * time.Minute)
+	preflight := verifiedClaimPreflight(t, now)
+	target := IAMTarget{Account: storageTestAccount, Configuration: validHarnessConfiguration(t)}
+	simulator := newIAMSimulator(t)
+	client := testIAMClient(t, simulator)
+	client.clock = func() time.Time { return now }
+	t5Claim := verifiedClaimForStep(t, plan, envelope, "t5-identities", preflight)
+	if _, err := client.ApplyVerifiedClaim(context.Background(), t5Claim, envelope, target); err != nil {
+		t.Fatalf("seed T5 state: %v", err)
+	}
+	desired, err := IAMDesiredIdentities(target.Configuration, target.Account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probes, err := IAMExpectedProbes(desired.Principals, target.Configuration, preflight, "t8-isolation-gate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedOracle(simulator, probes)
+	simulator.calls = nil
+	simulator.mutations = 0
+	claim := verifiedClaimForStep(t, plan, envelope, "t8-isolation-gate", preflight)
+	return plan, envelope, preflight, claim, target, client, simulator
+}
+
+func TestIAMT8ReobservesExactIdentityStateAndPermissionMatrixWithoutMutation(t *testing.T) {
+	_, envelope, preflight, claim, target, client, simulator := prepareIAMT8(t)
+	// The project is shared: unrelated human access is not harness IAM drift.
+	projectPolicy := simulator.policy("project")
+	projectPolicy.bindings = append(projectPolicy.bindings, iamPolicyBindingDocument{
+		Role: "roles/owner", Members: []string{"user:" + target.Account},
+	})
+	simulator.bumpPolicy("project", projectPolicy.bindings)
+	evidence, err := client.verifyIdentitiesForT8(context.Background(), claim, envelope, target, preflight)
+	if err != nil {
+		t.Fatalf("verifyIdentitiesForT8() = %v", err)
+	}
+	if !iamSHA256Pattern.MatchString(evidence.stateRevision) || len(evidence.accounts) != 4 || len(evidence.roles) != 5 ||
+		evidence.permissions.Revision == "" || evidence.observedAt != client.clock() ||
+		!evidence.validUntil.Equal(preflight.ValidUntil()) || simulator.mutations != 0 {
+		t.Fatalf("T8 IAM evidence/mutations = %#v/%d", evidence, simulator.mutations)
+	}
+	for _, call := range simulator.calls {
+		for _, forbidden := range []string{" create ", " update ", " set-iam-policy ", " delete "} {
+			if strings.Contains(" "+call+" ", forbidden) {
+				t.Fatalf("T8 issued mutation-shaped call %q", call)
+			}
+		}
+	}
+}
+
+func TestIAMT8RejectsExtraOrDriftedGovernedStateWithoutMutation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*testing.T, IAMTarget, *iamSimulator)
+	}{
+		{name: "extra project role on test identity", mutate: func(t *testing.T, target IAMTarget, simulator *iamSimulator) {
+			desired, _ := IAMDesiredIdentities(target.Configuration, target.Account)
+			policy := simulator.policy("project")
+			policy.bindings = append(policy.bindings, iamPolicyBindingDocument{Role: "roles/viewer", Members: []string{desired.Principals.TestOperator.Member}})
+			simulator.bumpPolicy("project", policy.bindings)
+		}},
+		{name: "foreign member on custom test role", mutate: func(t *testing.T, target IAMTarget, simulator *iamSimulator) {
+			policy := simulator.policy("project")
+			for index := range policy.bindings {
+				if policy.bindings[index].Role == IAMCustomRoleName(testProject, IAMTestOperatorRoleID) {
+					policy.bindings[index].Members = append(policy.bindings[index].Members, "user:intruder@example.invalid")
+					break
+				}
+			}
+			simulator.bumpPolicy("project", policy.bindings)
+		}},
+		{name: "extra service account policy binding", mutate: func(t *testing.T, target IAMTarget, simulator *iamSimulator) {
+			desired, _ := IAMDesiredIdentities(target.Configuration, target.Account)
+			account := desired.Principals.TestOperator.Email
+			policy := simulator.policy(account)
+			policy.bindings = append(policy.bindings, iamPolicyBindingDocument{Role: "roles/viewer", Members: []string{"user:intruder@example.invalid"}})
+			simulator.bumpPolicy(account, policy.bindings)
+		}},
+		{name: "user managed key", mutate: func(t *testing.T, target IAMTarget, simulator *iamSimulator) {
+			desired, _ := IAMDesiredIdentities(target.Configuration, target.Account)
+			simulator.keys[desired.Principals.TestOperator.Email] = 1
+		}},
+		{name: "role definition drift", mutate: func(t *testing.T, _ IAMTarget, simulator *iamSimulator) {
+			role := simulator.roles[IAMTestOperatorRoleID]
+			role.document.Title = "drifted"
+			simulator.roles[IAMTestOperatorRoleID] = role
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, envelope, preflight, claim, target, client, simulator := prepareIAMT8(t)
+			test.mutate(t, target, simulator)
+			simulator.calls = nil
+			if _, err := client.verifyIdentitiesForT8(context.Background(), claim, envelope, target, preflight); err == nil || simulator.mutations != 0 {
+				t.Fatalf("drift error/mutations = %v/%d", err, simulator.mutations)
+			}
+		})
+	}
+}
+
+func TestIAMT8RejectsUnverifiedClaimBeforeProviderReads(t *testing.T) {
+	_, envelope, preflight, claim, target, client, simulator := prepareIAMT8(t)
+	claim.Bytes = append([]byte(nil), claim.Bytes...)
+	claim.Bytes[0] = '['
+	simulator.calls = nil
+	if _, err := client.verifyIdentitiesForT8(context.Background(), claim, envelope, target, preflight); err == nil || len(simulator.calls) != 0 || simulator.mutations != 0 {
+		t.Fatalf("unverified claim error/calls/mutations = %v/%d/%d", err, len(simulator.calls), simulator.mutations)
+	}
+}

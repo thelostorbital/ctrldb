@@ -219,6 +219,8 @@ func (client *IAMClient) ProvePermissions(ctx context.Context, authorization IAM
 	if !iamValidUTC(now) || now.Before(authorization.Now) || !now.Before(deadline) ||
 		request.Preflight.Account() != request.Account || request.Preflight.Project() != request.Project ||
 		request.Preflight.Region() != request.Configuration.Region() || request.Preflight.Zone() != request.Configuration.Zone() ||
+		authorization.ObservationRevision != request.Preflight.Revision() ||
+		!authorization.ObservedAt.Equal(request.Preflight.ObservedAt()) || !authorization.ValidUntil.Equal(request.Preflight.ValidUntil()) ||
 		!request.Preflight.FreshAt(now) {
 		return IAMPermissionMatrix{}, iamError(IAMFailureAuthorization, "proof context freshness")
 	}
@@ -233,6 +235,7 @@ func (client *IAMClient) ProvePermissions(ctx context.Context, authorization IAM
 	}
 	matrix := IAMPermissionMatrix{Account: request.Account, Project: request.Project, Schema: IAMPermissionMatrixSchemaV1,
 		ObservedAt: observedAt, ValidUntil: observedAt.Add(observation.MaxEvidenceLifetime), Rows: rows}
+	matrix.ValidUntil = earliestVerifiedClaimDeadline(matrix.ValidUntil, deadline, request.Preflight.ValidUntil())
 	revision, err := iamMatrixRevision(matrix)
 	if err != nil {
 		return IAMPermissionMatrix{}, iamError(IAMFailureInvalid, "matrix revision")

@@ -66,9 +66,13 @@ func testGateIntent() bootstrap.StepIntent {
 	return bootstrap.StepIntent{StepID: "t8-isolation-gate", Kind: bootstrap.IntentIsolationGate, EnvelopeBindingSHA256: testBindingSHA, ExecutingIdentity: domain.IdentityHuman}
 }
 
-func testGateAuthorization() IAMMutationAuthorization {
+func testGateAuthorization(request IAMProofRequest) IAMMutationAuthorization {
+	preflight := request.Preflight
 	authorization := testAuthorization()
 	authorization.StepID = "t8-isolation-gate"
+	authorization.ObservationRevision = preflight.Revision()
+	authorization.ObservedAt = preflight.ObservedAt()
+	authorization.ValidUntil = preflight.ValidUntil()
 	return authorization
 }
 
@@ -217,12 +221,15 @@ func TestProvePermissionsProducesValidatingMatrixWithExactArgv(t *testing.T) {
 	seedOracle(simulator, probes)
 	client := testIAMClient(t, simulator)
 	request := testProofRequest(t)
-	matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), request)
+	matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(request), testGateIntent(), request)
 	if err != nil {
 		t.Fatalf("ProvePermissions() error = %v", err)
 	}
 	if len(simulator.calls) != len(probes) || len(matrix.Rows) != len(probes) {
 		t.Fatalf("calls = %d rows = %d probes = %d", len(simulator.calls), len(matrix.Rows), len(probes))
+	}
+	if !matrix.ValidUntil.Equal(request.Preflight.ValidUntil()) {
+		t.Fatalf("matrix validUntil = %s; want claim/preflight deadline %s", matrix.ValidUntil, request.Preflight.ValidUntil())
 	}
 	first := matrix.Rows[0].IAMProbe
 	want := "policy-troubleshoot iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
@@ -231,19 +238,21 @@ func TestProvePermissionsProducesValidatingMatrixWithExactArgv(t *testing.T) {
 	if simulator.calls[0] != want {
 		t.Fatalf("call[0] = %q\nwant      %q", simulator.calls[0], want)
 	}
-	if err := ValidateIAMPermissionMatrix(probes, matrix, testHumanAccount, testProject, fixedClock().Add(time.Minute)); err != nil {
+	if err := ValidateIAMPermissionMatrix(probes, matrix, testHumanAccount, testProject, fixedClock().Add(time.Second)); err != nil {
 		t.Fatalf("ValidateIAMPermissionMatrix() error = %v", err)
 	}
 	reordered := append([]IAMProbe(nil), probes...)
 	reordered[0], reordered[1] = reordered[1], reordered[0]
-	if err := ValidateIAMPermissionMatrix(reordered, matrix, testHumanAccount, testProject, fixedClock().Add(time.Minute)); err != nil {
+	if err := ValidateIAMPermissionMatrix(reordered, matrix, testHumanAccount, testProject, fixedClock().Add(time.Second)); err != nil {
 		t.Fatalf("caller order must not matter: %v", err)
 	}
-	second, err := client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), request)
+	second, err := client.ProvePermissions(context.Background(), testGateAuthorization(request), testGateIntent(), request)
 	if err != nil || second.Revision != matrix.Revision {
 		t.Fatalf("second proof = %v revision %s != %s", err, second.Revision, matrix.Revision)
 	}
-	if _, err := client.ProvePermissions(context.Background(), testAuthorization(), testIdentityIntent(), request); err != nil {
+	t5Authorization := testGateAuthorization(request)
+	t5Authorization.StepID = "t5-identities"
+	if _, err := client.ProvePermissions(context.Background(), t5Authorization, testIdentityIntent(), request); err != nil {
 		t.Fatalf("T5 authorization must be accepted: %v", err)
 	}
 }
@@ -357,12 +366,12 @@ func TestValidateIAMPermissionMatrixRefusesEveryDefect(t *testing.T) {
 	simulator := newIAMSimulator(t)
 	seedOracle(simulator, probes)
 	client := testIAMClient(t, simulator)
-	matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(),
-		testProofRequest(t))
+	request := testProofRequest(t)
+	matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(request), testGateIntent(), request)
 	if err != nil {
 		t.Fatalf("ProvePermissions() error = %v", err)
 	}
-	now := fixedClock().Add(time.Minute)
+	now := fixedClock().Add(time.Second)
 	reseal := func(value *IAMPermissionMatrix) {
 		revision, err := iamMatrixRevision(*value)
 		if err != nil {
@@ -442,6 +451,12 @@ func TestProvePermissionsFailsClosedWithoutRunningCommands(t *testing.T) {
 		{"missing preflight", func(r *IAMProofRequest, _ *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
 			r.Preflight = observation.HarnessPreflight{}
 		}, IAMFailureAuthorization},
+		{"observation revision mismatch", func(_ *IAMProofRequest, a *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
+			a.ObservationRevision = strings.Repeat("f", 64)
+		}, IAMFailureAuthorization},
+		{"observation window mismatch", func(_ *IAMProofRequest, a *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
+			a.ValidUntil = a.ValidUntil.Add(time.Second)
+		}, IAMFailureAuthorization},
 		{"foreign principal set", func(r *IAMProofRequest, _ *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
 			r.Principals.Project = "foreign-project"
 		}, IAMFailureInvalid},
@@ -454,7 +469,7 @@ func TestProvePermissionsFailsClosedWithoutRunningCommands(t *testing.T) {
 			simulator := newIAMSimulator(t)
 			seedOracle(simulator, probes)
 			client := testIAMClient(t, simulator)
-			request, authorization, intent := valid, testGateAuthorization(), testGateIntent()
+			request, authorization, intent := valid, testGateAuthorization(valid), testGateIntent()
 			testCase.mutate(&request, &authorization, &intent)
 			_, err := client.ProvePermissions(context.Background(), authorization, intent, request)
 			assertIAMFailure(t, testCase.name, err, testCase.kind)
@@ -467,7 +482,7 @@ func TestProvePermissionsFailsClosedWithoutRunningCommands(t *testing.T) {
 		simulator := newIAMSimulator(t)
 		seedOracle(simulator, probes)
 		client := testIAMClient(t, simulator)
-		authorization := testGateAuthorization()
+		authorization := testGateAuthorization(valid)
 		client.clock = func() time.Time {
 			if len(simulator.calls) > 0 {
 				return authorization.ValidUntil
@@ -485,20 +500,20 @@ func TestProvePermissionsFailsClosedWithoutRunningCommands(t *testing.T) {
 		seedOracle(simulator, probes)
 		client := testIAMClient(t, simulator)
 		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "UNKNOWN_INFO_DENIED"
-		matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), valid)
+		matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
 		assertIAMFailure(t, "unknown observed decision", err, IAMFailureVerification)
 		if matrix.Rows[0].Decision != IAMDecisionUnknownInfoDenied {
 			t.Fatalf("unknown state: %v %#v", err, matrix.Rows[0])
 		}
 		assertIAMFailure(t, "unknown row", ValidateIAMPermissionMatrix(probes, matrix, testHumanAccount, testProject, fixedClock().Add(time.Minute)), IAMFailureVerification)
 		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "ERRORS"
-		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), valid)
+		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
 		assertIAMFailure(t, "evaluation errors", err, IAMFailureSchema)
 		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "GARBAGE"
-		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), valid)
+		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
 		assertIAMFailure(t, "unknown enum", err, IAMFailureSchema)
 		simulator.failCommand = "policy-troubleshoot iam"
-		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), valid)
+		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
 		assertIAMFailure(t, "process failure", err, IAMFailureProcess)
 	})
 }

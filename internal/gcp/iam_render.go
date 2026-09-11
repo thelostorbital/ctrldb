@@ -27,6 +27,8 @@ const (
 	iamSchemaRoleDelete              = "gcloud-560/iam-role-delete-v1"
 	iamSchemaProjectPolicyGet        = "gcloud-560/project-get-iam-policy-v1"
 	iamSchemaProjectPolicySet        = "gcloud-560/project-set-iam-policy-v1"
+	iamSchemaSubnetworkPolicyGet     = "gcloud-560/subnetwork-get-iam-policy-v1"
+	iamSchemaSubnetworkPolicySet     = "gcloud-560/subnetwork-set-iam-policy-v1"
 
 	iamServiceAccountFields = "--format=json(email,name,projectId,uniqueId,disabled,etag)"
 	iamKeyFields            = "--format=json(name,keyType)"
@@ -90,6 +92,16 @@ func iamProjectPolicyGetArguments(ctx commandContext) iamCommand {
 
 func iamProjectPolicySetArguments(ctx commandContext, policyPath string) iamCommand {
 	return iamCommand{iamSchemaProjectPolicySet, globalArguments(ctx, "projects", "set-iam-policy", ctx.project, policyPath, iamPolicyFields)}
+}
+
+func iamSubnetworkPolicyGetArguments(ctx commandContext, subnet, region string) iamCommand {
+	return iamCommand{iamSchemaSubnetworkPolicyGet, globalArguments(ctx, "compute", "networks", "subnets", "get-iam-policy", subnet,
+		"--region="+region, iamPolicyFields)}
+}
+
+func iamSubnetworkPolicySetArguments(ctx commandContext, subnet, region, policyPath string) iamCommand {
+	return iamCommand{iamSchemaSubnetworkPolicySet, globalArguments(ctx, "compute", "networks", "subnets", "set-iam-policy", subnet, policyPath,
+		"--region="+region, iamPolicyFields)}
 }
 
 // iamRoleDocument is the exact --file payload for roles create/update. The

@@ -155,7 +155,8 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 	values := []string{desired.ControlBucket, desired.AuditBucket, desired.VPC, desired.Subnet, desired.Router, desired.NAT,
 		desired.IAPFirewall, desired.InternalFirewall, desired.NodeTag, desired.OperatorPrincipal,
 		desired.DestructivePrincipal, desired.VMPrincipal, desired.WipePrincipal, desired.CIPrincipal,
-		desired.OperatorRole, desired.DestructiveRole, desired.WipeRunJob, desired.WipeSchedulerJob, desired.ImageDigest}
+		desired.OperatorRole, desired.DestructiveRole, desired.OperatorSupportRole, desired.DestructiveSupportRole,
+		desired.SubnetUserRole, desired.WipeRunJob, desired.WipeSchedulerJob, desired.ImageDigest}
 	for _, value := range values {
 		if value == "" || strings.TrimSpace(value) != value {
 			return invalidCompiled("desired value")
@@ -166,7 +167,9 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 	}
 	if desired.IAPFirewall != iapFirewallName || desired.InternalFirewall != internalFirewallName ||
 		desired.NodeTag != testNodeTag || desired.OperatorRole != operatorRoleName ||
-		desired.DestructiveRole != destructiveRoleName || desired.WipeScheduleUTC != wipeScheduleUTC ||
+		desired.DestructiveRole != destructiveRoleName || desired.OperatorSupportRole != operatorSupportRoleName ||
+		desired.DestructiveSupportRole != destructiveSupportRoleName || desired.SubnetUserRole != subnetUserRoleName ||
+		desired.WipeScheduleUTC != wipeScheduleUTC ||
 		!strings.HasPrefix(desired.ImageDigest, "sha256:") || !sha256Pattern.MatchString(strings.TrimPrefix(desired.ImageDigest, "sha256:")) {
 		return invalidCompiled("protocol-owned desired state")
 	}

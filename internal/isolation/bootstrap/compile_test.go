@@ -65,9 +65,20 @@ func TestCompileProducesCompleteWFTestPlan(t *testing.T) {
 	if desired.NamePrefix != "ctrldb-test-" || desired.Project != testProject || desired.Region != testRegion || desired.Zone != testZone {
 		t.Fatalf("DesiredState() lost explicit provider or ownership choices: %#v", desired)
 	}
+	if desired.OperatorSupportRole != operatorSupportRoleName || desired.DestructiveSupportRole != destructiveSupportRoleName ||
+		desired.SubnetUserRole != subnetUserRoleName {
+		t.Fatalf("DesiredState() lost split least-privilege roles: %#v", desired)
+	}
+	resourceIDs := make(map[string]struct{})
 	for _, resource := range compiled.DesiredResources() {
 		if resource.Permanence != PermanentSingleton {
 			t.Errorf("resource %q permanence = %q; want permanent singleton", resource.ID, resource.Permanence)
+		}
+		resourceIDs[resource.ID] = struct{}{}
+	}
+	for _, roleID := range []string{"test-operator-support-role", "test-destructive-support-role", "test-subnet-user-role"} {
+		if _, present := resourceIDs[roleID]; !present {
+			t.Errorf("DesiredResources() lacks %q", roleID)
 		}
 	}
 	if got := compiled.CleanupCapabilities(); !slices.Equal(got, isolation.InitialCleanupCapabilities()) {
@@ -405,7 +416,7 @@ func TestStepPermissionsCoverWipeExecutionAndEveryT8Read(t *testing.T) {
 	}
 	wantT8 := []string{
 		"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get",
-		"compute.subnetworks.get", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy",
+		"compute.subnetworks.get", "compute.subnetworks.getIamPolicy", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy",
 		"resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy",
 	}
 	if !slices.Equal(byStep["t8-isolation-gate"], wantT8) {

@@ -255,6 +255,7 @@ type IAMIdentitiesDesired struct {
 	Principals             IAMPrincipalSet     `json:"principals"`
 	Roles                  []IAMRoleDefinition `json:"roles"`
 	ProjectBindings        []IAMBindingSpec    `json:"projectBindings"`
+	SubnetBindings         []IAMBindingSpec    `json:"subnetBindings"`
 	ServiceAccountBindings []IAMBindingSpec    `json:"serviceAccountBindings"`
 	configuration          config.HarnessConfiguration
 }
@@ -282,9 +283,15 @@ func iamDesiredIdentities(configuration config.HarnessConfiguration, humanAccoun
 	if err != nil {
 		return IAMIdentitiesDesired{}, err
 	}
+	subnetBindings, err := IAMSubnetworkBindings(principals, configuration)
+	if err != nil {
+		return IAMIdentitiesDesired{}, err
+	}
 	return IAMIdentitiesDesired{
-		Principals: principals, Roles: []IAMRoleDefinition{IAMTestOperatorRole(), IAMTestDestructiveRole()},
-		ProjectBindings: projectBindings, ServiceAccountBindings: serviceAccountBindings,
+		Principals: principals,
+		Roles: []IAMRoleDefinition{IAMTestOperatorRole(), IAMTestDestructiveRole(), IAMTestOperatorSupportRole(),
+			IAMTestDestructiveSupportRole(), IAMTestSubnetUserRole()},
+		ProjectBindings: projectBindings, SubnetBindings: subnetBindings, ServiceAccountBindings: serviceAccountBindings,
 	}, nil
 }
 
@@ -312,17 +319,17 @@ func (desired IAMIdentitiesDesired) validate() error {
 		}
 		seen[account.Email] = struct{}{}
 	}
-	if len(desired.Roles) != 2 {
+	if len(desired.Roles) != 5 {
 		return iamError(IAMFailureInvalid, "roles")
 	}
-	roles := make(map[string]struct{}, 2)
+	roles := make(map[string]struct{}, 5)
 	for _, definition := range desired.Roles {
-		if err := ValidateIAMRoleDefinition(definition); err != nil || (definition.ID != IAMTestOperatorRoleID && definition.ID != IAMTestDestructiveRoleID) {
+		if err := ValidateIAMRoleDefinition(definition); err != nil || !iamTestRoleID(definition.ID) {
 			return iamError(IAMFailureInvalid, "roles")
 		}
 		roles[IAMCustomRoleName(principals.Project, definition.ID)] = struct{}{}
 	}
-	if len(roles) != 2 {
+	if len(roles) != 5 {
 		return iamError(IAMFailureInvalid, "roles")
 	}
 	return desired.validateBindings(roles, seen)
@@ -341,8 +348,11 @@ func iamEqualDesiredIdentities(first, second IAMIdentitiesDesired) bool {
 	secondProject, secondProjectErr := IAMBindingFingerprint(second.ProjectBindings)
 	firstAccounts, firstAccountsErr := IAMBindingFingerprint(first.ServiceAccountBindings)
 	secondAccounts, secondAccountsErr := IAMBindingFingerprint(second.ServiceAccountBindings)
+	firstSubnet, firstSubnetErr := IAMBindingFingerprint(first.SubnetBindings)
+	secondSubnet, secondSubnetErr := IAMBindingFingerprint(second.SubnetBindings)
 	return firstProjectErr == nil && secondProjectErr == nil && firstAccountsErr == nil && secondAccountsErr == nil &&
-		firstProject == secondProject && firstAccounts == secondAccounts
+		firstSubnetErr == nil && secondSubnetErr == nil && firstProject == secondProject &&
+		firstAccounts == secondAccounts && firstSubnet == secondSubnet
 }
 
 func (desired IAMIdentitiesDesired) validateBindings(roles map[string]struct{}, accounts map[string]struct{}) error {
@@ -357,9 +367,26 @@ func (desired IAMIdentitiesDesired) validateBindings(roles map[string]struct{}, 
 	for _, spec := range desired.ProjectBindings {
 		_, catalogRole := roles[spec.Role]
 		_, knownMember := members[spec.Member]
+		conditionedMutation := spec.Condition != nil && (spec.Role == IAMCustomRoleName(principals.Project, IAMTestOperatorRoleID) ||
+			spec.Role == IAMCustomRoleName(principals.Project, IAMTestDestructiveRoleID))
+		unconditionedSupport := spec.Condition == nil && ((spec.Member == principals.TestOperator.Member &&
+			spec.Role == IAMCustomRoleName(principals.Project, IAMTestOperatorSupportRoleID)) ||
+			((spec.Member == principals.TestDestructive.Member || spec.Member == principals.TestWipe.Member) &&
+				spec.Role == IAMCustomRoleName(principals.Project, IAMTestDestructiveSupportRoleID)))
 		if spec.Target != IAMBindingTargetProject || spec.Project != principals.Project || !catalogRole || !knownMember ||
-			spec.Condition == nil || spec.Member == principals.Human.Member || spec.Member == principals.CI.Member {
+			(!conditionedMutation && !unconditionedSupport) || spec.Member == principals.Human.Member || spec.Member == principals.CI.Member {
 			return iamError(IAMFailureInvalid, "project bindings")
+		}
+	}
+	if err := iamValidateBindingSpecs(desired.SubnetBindings); err != nil {
+		return iamError(IAMFailureInvalid, "subnetwork bindings")
+	}
+	for _, spec := range desired.SubnetBindings {
+		if spec.Target != IAMBindingTargetSubnetwork || spec.Project != principals.Project ||
+			spec.Resource != desired.configuration.Subnet() || spec.Location != desired.configuration.Region() ||
+			spec.Role != IAMCustomRoleName(principals.Project, IAMTestSubnetUserRoleID) ||
+			spec.Member != principals.TestOperator.Member || spec.Condition != nil {
+			return iamError(IAMFailureInvalid, "subnetwork bindings")
 		}
 	}
 	if err := iamValidateBindingSpecs(desired.ServiceAccountBindings); err != nil {
@@ -374,6 +401,16 @@ func (desired IAMIdentitiesDesired) validateBindings(roles map[string]struct{}, 
 		}
 	}
 	return nil
+}
+
+func iamTestRoleID(roleID string) bool {
+	switch roleID {
+	case IAMTestOperatorRoleID, IAMTestDestructiveRoleID, IAMTestOperatorSupportRoleID,
+		IAMTestDestructiveSupportRoleID, IAMTestSubnetUserRoleID:
+		return true
+	default:
+		return false
+	}
 }
 
 func iamServiceAccountBelongsToProject(email, project string) bool {
@@ -414,8 +451,8 @@ type IAMIdentitiesRecord struct {
 }
 
 // ApplyIdentities performs T5: describe-before-create of the four service
-// accounts, exact create/update of the two catalog roles, and etag-safe
-// read-modify-write of the project and service-account policies. It fails
+// accounts, exact create/update of the five catalog roles, and etag-safe
+// read-modify-write of the project, subnetwork, and service-account policies. It fails
 // closed before any process runs when the authorization, intent, or desired
 // state is not exactly admissible.
 func (client *IAMClient) ApplyIdentities(ctx context.Context, authorization IAMMutationAuthorization, intent bootstrap.StepIntent, desired IAMIdentitiesDesired) (IAMIdentitiesRecord, error) {
@@ -457,6 +494,15 @@ func (client *IAMClient) ApplyIdentities(ctx context.Context, authorization IAMM
 		return client.finishRecord(desired, record, err)
 	}
 	record.AddedBindings = append(record.AddedBindings, added...)
+	added, err = client.applyPolicy(ctx, command,
+		iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region()),
+		func(path string) iamCommand {
+			return iamSubnetworkPolicySetArguments(command, desired.configuration.Subnet(), desired.configuration.Region(), path)
+		}, documentPrefix+"-subnetwork", desired.SubnetBindings, authorize)
+	if err != nil {
+		return client.finishRecord(desired, record, err)
+	}
+	record.AddedBindings = append(record.AddedBindings, added...)
 	for _, account := range desired.Principals.ServiceAccounts() {
 		specs := iamBindingsForResource(desired.ServiceAccountBindings, account.Email)
 		if len(specs) == 0 {
@@ -479,7 +525,7 @@ func (client *IAMClient) finishRecord(desired IAMIdentitiesDesired, record IAMId
 	if err != nil {
 		return IAMIdentitiesRecord{}, iamError(IAMFailureInvalid, "roles")
 	}
-	bindingFingerprint, err := IAMBindingFingerprint(append(append([]IAMBindingSpec(nil), desired.ProjectBindings...), desired.ServiceAccountBindings...))
+	bindingFingerprint, err := IAMBindingFingerprint(iamAllDesiredBindings(desired))
 	if err != nil {
 		return IAMIdentitiesRecord{}, iamError(IAMFailureInvalid, "bindings")
 	}
@@ -990,7 +1036,7 @@ func iamValidateRollbackRecord(desired IAMIdentitiesDesired, authorization IAMMu
 	if err != nil || record.RoleFingerprint != wantRoles {
 		return iamError(IAMFailureAuthorization, "record role fingerprint")
 	}
-	wantBindings, err := IAMBindingFingerprint(append(append([]IAMBindingSpec(nil), desired.ProjectBindings...), desired.ServiceAccountBindings...))
+	wantBindings, err := IAMBindingFingerprint(iamAllDesiredBindings(desired))
 	if err != nil || record.BindingFingerprint != wantBindings {
 		return iamError(IAMFailureAuthorization, "record binding fingerprint")
 	}
@@ -1010,7 +1056,7 @@ func iamValidateRollbackRecord(desired IAMIdentitiesDesired, authorization IAMMu
 	}
 	createdRoles := make(map[string]struct{}, len(record.CreatedRoles))
 	for _, roleID := range record.CreatedRoles {
-		if roleID != IAMTestOperatorRoleID && roleID != IAMTestDestructiveRoleID {
+		if !iamTestRoleID(roleID) {
 			return iamError(IAMFailureAuthorization, "record names a role outside the catalog")
 		}
 		if _, duplicate := createdRoles[roleID]; duplicate {
@@ -1033,7 +1079,7 @@ func iamValidateRollbackRecord(desired IAMIdentitiesDesired, authorization IAMMu
 		}
 		updatedRoles[revision.ID] = struct{}{}
 	}
-	all := append(append([]IAMBindingSpec(nil), desired.ProjectBindings...), desired.ServiceAccountBindings...)
+	all := iamAllDesiredBindings(desired)
 	seenBindings := make(map[string]struct{}, len(record.AddedBindings))
 	for _, added := range record.AddedBindings {
 		key := iamBindingKey(added) + "\x00" + iamConditionKey(added.Condition)
@@ -1184,6 +1230,18 @@ func (client *IAMClient) rollbackBindings(ctx context.Context, command commandCo
 		}
 		result.RemovedBindings = append(result.RemovedBindings, removed...)
 	}
+	subnetSpecs := iamBindingsForTarget(record.AddedBindings, IAMBindingTargetSubnetwork)
+	if len(subnetSpecs) > 0 {
+		removed, err := client.removePolicyBindings(ctx,
+			iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region()),
+			func(path string) iamCommand {
+				return iamSubnetworkPolicySetArguments(command, desired.configuration.Subnet(), desired.configuration.Region(), path)
+			}, documentPrefix+"-subnetwork", subnetSpecs, authorize)
+		if err != nil {
+			return err
+		}
+		result.RemovedBindings = append(result.RemovedBindings, removed...)
+	}
 	projectSpecs := iamBindingsForTarget(record.AddedBindings, IAMBindingTargetProject)
 	if len(projectSpecs) == 0 {
 		return nil
@@ -1196,6 +1254,12 @@ func (client *IAMClient) rollbackBindings(ctx context.Context, command commandCo
 	}
 	result.RemovedBindings = append(result.RemovedBindings, removed...)
 	return nil
+}
+
+func iamAllDesiredBindings(desired IAMIdentitiesDesired) []IAMBindingSpec {
+	all := append([]IAMBindingSpec(nil), desired.ProjectBindings...)
+	all = append(all, desired.SubnetBindings...)
+	return append(all, desired.ServiceAccountBindings...)
 }
 
 func (client *IAMClient) removePolicyBindings(ctx context.Context, get iamCommand, set func(string) iamCommand, documentName string, specs []IAMBindingSpec, authorize func() error) ([]IAMBindingSpec, error) {

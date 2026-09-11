@@ -114,6 +114,9 @@ func (simulator *iamSimulator) Run(_ context.Context, request runner.Request) (r
 }
 
 func iamSimulatorVerbLength(arguments []string) int {
+	if len(arguments) >= 4 && arguments[0] == "compute" && arguments[1] == "networks" && arguments[2] == "subnets" {
+		return 4
+	}
 	if arguments[0] == "iam" {
 		return 3
 	}
@@ -183,6 +186,10 @@ func (simulator *iamSimulator) dispatch(key string, arguments []string) (string,
 		return simulator.policyJSON("project"), nil
 	case "projects set-iam-policy":
 		return simulator.setPolicy("project", arguments[3])
+	case "compute networks subnets get-iam-policy":
+		return simulator.policyJSON(iamSimulatedSubnetworkPolicyKey(arguments)), nil
+	case "compute networks subnets set-iam-policy":
+		return simulator.setPolicy(iamSimulatedSubnetworkPolicyKey(arguments), arguments[5])
 	case "iam roles list":
 		items := make([]string, 0, len(simulator.roles))
 		for id, role := range simulator.roles {
@@ -205,6 +212,16 @@ func (simulator *iamSimulator) dispatch(key string, arguments []string) (string,
 		return "{}", nil
 	}
 	return "", fmt.Errorf("unsupported command %q", key)
+}
+
+func iamSimulatedSubnetworkPolicyKey(arguments []string) string {
+	region := ""
+	for _, argument := range arguments {
+		if strings.HasPrefix(argument, "--region=") {
+			region = strings.TrimPrefix(argument, "--region=")
+		}
+	}
+	return "subnetwork:" + region + "/" + arguments[4]
 }
 
 func (simulator *iamSimulator) serviceAccountJSON(email string) string {
@@ -358,8 +375,8 @@ func TestApplyIdentitiesConvergesFromEmptyProjectWithExactArgv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ApplyIdentities() error = %v", err)
 	}
-	if len(record.CreatedServiceAccounts) != 4 || len(record.CreatedRoles) != 2 || len(record.UpdatedRoles) != 0 || record.UserManagedKeys != 0 ||
-		len(record.AddedBindings) != len(desired.ProjectBindings)+len(desired.ServiceAccountBindings) || record.RoleFingerprint == "" || record.BindingFingerprint == "" {
+	if len(record.CreatedServiceAccounts) != 4 || len(record.CreatedRoles) != 5 || len(record.UpdatedRoles) != 0 || record.UserManagedKeys != 0 ||
+		len(record.AddedBindings) != len(desired.ProjectBindings)+len(desired.SubnetBindings)+len(desired.ServiceAccountBindings) || record.RoleFingerprint == "" || record.BindingFingerprint == "" {
 		t.Fatalf("record = %#v", record)
 	}
 	for _, spec := range desired.ProjectBindings {
@@ -372,7 +389,12 @@ func TestApplyIdentitiesConvergesFromEmptyProjectWithExactArgv(t *testing.T) {
 			t.Fatalf("service-account policy lacks %#v", spec)
 		}
 	}
-	if len(simulator.roles) != 2 || !iamRoleMatches(mustRole(t, simulator, IAMTestOperatorRoleID), IAMTestOperatorRole()) {
+	for _, spec := range desired.SubnetBindings {
+		if !iamPolicyContains(simulatedPolicy(t, simulator, "subnetwork:"+spec.Location+"/"+spec.Resource), spec) {
+			t.Fatalf("subnetwork policy lacks %#v", spec)
+		}
+	}
+	if len(simulator.roles) != 5 || !iamRoleMatches(mustRole(t, simulator, IAMTestOperatorRoleID), IAMTestOperatorRole()) {
 		t.Fatalf("roles = %#v", simulator.roles)
 	}
 	tail := " --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
@@ -396,12 +418,19 @@ func TestApplyIdentitiesConvergesFromEmptyProjectWithExactArgv(t *testing.T) {
 	if !strings.HasPrefix(simulator.calls[14], createPrefix) || !strings.HasSuffix(simulator.calls[14], ".json --format=json(name,title,description,includedPermissions,stage,etag,deleted)"+tail) {
 		t.Fatalf("call[14] = %q", simulator.calls[14])
 	}
-	if simulator.calls[18] != "projects get-iam-policy example-project --format=json(bindings,etag,version)"+tail {
-		t.Fatalf("call[18] = %q", simulator.calls[18])
+	if simulator.calls[24] != "projects get-iam-policy example-project --format=json(bindings,etag,version)"+tail {
+		t.Fatalf("call[24] = %q", simulator.calls[24])
 	}
 	setPrefix := "projects set-iam-policy example-project " + scratch + "/iam-" + testOperationID + "-t5-identities-a1-project-a1-"
-	if !strings.HasPrefix(simulator.calls[19], setPrefix) {
-		t.Fatalf("call[19] = %q", simulator.calls[19])
+	if !strings.HasPrefix(simulator.calls[25], setPrefix) {
+		t.Fatalf("call[25] = %q", simulator.calls[25])
+	}
+	if simulator.calls[27] != "compute networks subnets get-iam-policy ctrldb-test-subnet --region=us-central1 --format=json(bindings,etag,version)"+tail {
+		t.Fatalf("call[27] = %q", simulator.calls[27])
+	}
+	subnetSetPrefix := "compute networks subnets set-iam-policy ctrldb-test-subnet " + scratch + "/iam-" + testOperationID + "-t5-identities-a1-subnetwork-a1-"
+	if !strings.HasPrefix(simulator.calls[28], subnetSetPrefix) || !strings.Contains(simulator.calls[28], ".json --region=us-central1 --format=json(bindings,etag,version)"+tail) {
+		t.Fatalf("call[28] = %q", simulator.calls[28])
 	}
 	entries, _ := os.ReadDir(scratch)
 	if len(entries) != 0 {
@@ -416,7 +445,7 @@ func TestApplyIdentitiesConvergesFromEmptyProjectWithExactArgv(t *testing.T) {
 		second.RoleFingerprint != record.RoleFingerprint || second.BindingFingerprint != record.BindingFingerprint {
 		t.Fatalf("second record = %#v", second)
 	}
-	if mutations := simulator.mutations; mutations != 4+2+1+3 {
+	if mutations := simulator.mutations; mutations != 4+5+1+1+3 {
 		t.Fatalf("mutation count after idempotent reapply = %d", mutations)
 	}
 }
@@ -465,7 +494,7 @@ func TestApplyIdentitiesRetriesEtagConflictAndPreservesForeignBindings(t *testin
 	if err != nil {
 		t.Fatalf("RollbackIdentities() error = %v", err)
 	}
-	if len(rollback.RemovedBindings) != len(record.AddedBindings) || len(rollback.DeletedRoles) != 2 || len(rollback.DeletedServiceAccounts) != 4 {
+	if len(rollback.RemovedBindings) != len(record.AddedBindings) || len(rollback.DeletedRoles) != 5 || len(rollback.DeletedServiceAccounts) != 4 {
 		t.Fatalf("rollback = %#v", rollback)
 	}
 	after := simulatedPolicy(t, simulator, "project")
@@ -495,7 +524,7 @@ func TestApplyIdentitiesUpdatesDriftedRoleWithEtagAndRollbackRestoresIt(t *testi
 		t.Fatalf("ApplyIdentities() error = %v", err)
 	}
 	if len(record.UpdatedRoles) != 1 || record.UpdatedRoles[0].ID != IAMTestOperatorRoleID || record.UpdatedRoles[0].Prior.Etag != "role-etag-4" ||
-		len(record.CreatedRoles) != 1 || len(record.CreatedServiceAccounts) != 3 {
+		len(record.CreatedRoles) != 4 || len(record.CreatedServiceAccounts) != 3 {
 		t.Fatalf("record = %#v", record)
 	}
 	if !iamRoleMatches(mustRole(t, simulator, IAMTestOperatorRoleID), IAMTestOperatorRole()) {
@@ -505,7 +534,7 @@ func TestApplyIdentitiesUpdatesDriftedRoleWithEtagAndRollbackRestoresIt(t *testi
 	if err != nil {
 		t.Fatalf("RollbackIdentities() error = %v", err)
 	}
-	if len(rollback.RestoredRoles) != 1 || len(rollback.DeletedRoles) != 1 || len(rollback.DeletedServiceAccounts) != 3 {
+	if len(rollback.RestoredRoles) != 1 || len(rollback.DeletedRoles) != 4 || len(rollback.DeletedServiceAccounts) != 3 {
 		t.Fatalf("rollback = %#v", rollback)
 	}
 	restored := mustRole(t, simulator, IAMTestOperatorRoleID)
@@ -560,6 +589,7 @@ func TestApplyIdentitiesFailsClosedWithoutMutation(t *testing.T) {
 			d.ProjectBindings[2].Project = "foreign-project"
 			d.ProjectBindings[2].Resource = "foreign-project"
 		}, kind: IAMFailureInvalid},
+		{name: "foreign subnetwork", desired: func(d *IAMIdentitiesDesired) { d.SubnetBindings[0].Resource = "other-subnet" }, kind: IAMFailureInvalid},
 		{name: "owner on service account", desired: func(d *IAMIdentitiesDesired) { d.ServiceAccountBindings[0].Role = "roles/owner" }, kind: IAMFailureInvalid},
 		{name: "foreign member", desired: func(d *IAMIdentitiesDesired) { d.ServiceAccountBindings[0].Member = "user:intruder@example.invalid" }, kind: IAMFailureInvalid},
 		{name: "duplicate binding", desired: func(d *IAMIdentitiesDesired) { d.ProjectBindings = append(d.ProjectBindings, d.ProjectBindings[0]) }, kind: IAMFailureInvalid},

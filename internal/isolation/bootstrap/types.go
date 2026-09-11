@@ -136,35 +136,38 @@ type DesiredResource struct {
 // HarnessDesiredState preserves all explicit manifest selections needed by
 // later typed adapters. Protocol-owned constants are named separately.
 type HarnessDesiredState struct {
-	Account              string            `json:"account"`
-	Project              string            `json:"project"`
-	Environment          string            `json:"environment"`
-	Region               string            `json:"region"`
-	Zone                 string            `json:"zone"`
-	CIDR                 string            `json:"cidr"`
-	NamePrefix           string            `json:"namePrefix"`
-	Labels               map[string]string `json:"labels"`
-	ControlBucket        string            `json:"controlBucket"`
-	AuditBucket          string            `json:"auditBucket"`
-	VPC                  string            `json:"vpc"`
-	Subnet               string            `json:"subnet"`
-	Router               string            `json:"router"`
-	NAT                  string            `json:"nat"`
-	IAPFirewall          string            `json:"iapFirewall"`
-	InternalFirewall     string            `json:"internalFirewall"`
-	NodeTag              string            `json:"nodeTag"`
-	OperatorPrincipal    string            `json:"operatorPrincipal"`
-	DestructivePrincipal string            `json:"destructivePrincipal"`
-	VMPrincipal          string            `json:"vmPrincipal"`
-	WipePrincipal        string            `json:"wipePrincipal"`
-	CIPrincipal          string            `json:"ciPrincipal"`
-	OperatorRole         string            `json:"operatorRole"`
-	DestructiveRole      string            `json:"destructiveRole"`
-	WipeRunJob           string            `json:"wipeRunJob"`
-	WipeSchedulerJob     string            `json:"wipeSchedulerJob"`
-	WipeScheduleUTC      string            `json:"wipeScheduleUtc"`
-	ImageDigest          string            `json:"imageDigest"`
-	PlanValiditySeconds  int64             `json:"planValiditySeconds"`
+	Account                string            `json:"account"`
+	Project                string            `json:"project"`
+	Environment            string            `json:"environment"`
+	Region                 string            `json:"region"`
+	Zone                   string            `json:"zone"`
+	CIDR                   string            `json:"cidr"`
+	NamePrefix             string            `json:"namePrefix"`
+	Labels                 map[string]string `json:"labels"`
+	ControlBucket          string            `json:"controlBucket"`
+	AuditBucket            string            `json:"auditBucket"`
+	VPC                    string            `json:"vpc"`
+	Subnet                 string            `json:"subnet"`
+	Router                 string            `json:"router"`
+	NAT                    string            `json:"nat"`
+	IAPFirewall            string            `json:"iapFirewall"`
+	InternalFirewall       string            `json:"internalFirewall"`
+	NodeTag                string            `json:"nodeTag"`
+	OperatorPrincipal      string            `json:"operatorPrincipal"`
+	DestructivePrincipal   string            `json:"destructivePrincipal"`
+	VMPrincipal            string            `json:"vmPrincipal"`
+	WipePrincipal          string            `json:"wipePrincipal"`
+	CIPrincipal            string            `json:"ciPrincipal"`
+	OperatorRole           string            `json:"operatorRole"`
+	DestructiveRole        string            `json:"destructiveRole"`
+	OperatorSupportRole    string            `json:"operatorSupportRole"`
+	DestructiveSupportRole string            `json:"destructiveSupportRole"`
+	SubnetUserRole         string            `json:"subnetUserRole"`
+	WipeRunJob             string            `json:"wipeRunJob"`
+	WipeSchedulerJob       string            `json:"wipeSchedulerJob"`
+	WipeScheduleUTC        string            `json:"wipeScheduleUtc"`
+	ImageDigest            string            `json:"imageDigest"`
+	PlanValiditySeconds    int64             `json:"planValiditySeconds"`
 }
 
 // RunLimits is the exact future disposable-run ceiling recorded by the plan.

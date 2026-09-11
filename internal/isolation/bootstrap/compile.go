@@ -22,16 +22,19 @@ import (
 )
 
 const (
-	PricingSchemaV2      = "ctrldb.ctrlboard.dev/pricing-evidence/v2"
-	minimumPlanValidity  = 30 * time.Minute
-	maximumPricingAge    = 31 * 24 * time.Hour
-	maximumExactMicros   = int64(1 << 53)
-	iapFirewallName      = "ctrldb-test-iap-ssh"
-	internalFirewallName = "ctrldb-test-internal"
-	testNodeTag          = "ctrldb-test-node"
-	operatorRoleName     = "ctrldbTestOperator"
-	destructiveRoleName  = "ctrldbTestDestructive"
-	wipeScheduleUTC      = "0 20 * * *"
+	PricingSchemaV2            = "ctrldb.ctrlboard.dev/pricing-evidence/v2"
+	minimumPlanValidity        = 30 * time.Minute
+	maximumPricingAge          = 31 * 24 * time.Hour
+	maximumExactMicros         = int64(1 << 53)
+	iapFirewallName            = "ctrldb-test-iap-ssh"
+	internalFirewallName       = "ctrldb-test-internal"
+	testNodeTag                = "ctrldb-test-node"
+	operatorRoleName           = "ctrldbTestOperator"
+	destructiveRoleName        = "ctrldbTestDestructive"
+	operatorSupportRoleName    = "ctrldbTestOperatorSupport"
+	destructiveSupportRoleName = "ctrldbTestDestructiveSupport"
+	subnetUserRoleName         = "ctrldbTestSubnetUser"
+	wipeScheduleUTC            = "0 20 * * *"
 )
 
 var (
@@ -319,7 +322,9 @@ func desiredState(request CompileRequest) HarnessDesiredState {
 		OperatorPrincipal: configuration.OperatorPrincipal(), DestructivePrincipal: configuration.DestructivePrincipal(),
 		VMPrincipal: configuration.VMPrincipal(), WipePrincipal: configuration.WipeServiceAccount(),
 		CIPrincipal: configuration.CIPrincipal(), OperatorRole: operatorRoleName,
-		DestructiveRole: destructiveRoleName, WipeRunJob: configuration.WipeRunJob(),
+		DestructiveRole: destructiveRoleName, OperatorSupportRole: operatorSupportRoleName,
+		DestructiveSupportRole: destructiveSupportRoleName, SubnetUserRole: subnetUserRoleName,
+		WipeRunJob:       configuration.WipeRunJob(),
 		WipeSchedulerJob: configuration.WipeSchedulerJob(), WipeScheduleUTC: wipeScheduleUTC,
 		ImageDigest:         configuration.ImageDigest(),
 		PlanValiditySeconds: int64(configuration.PlanValidity() / time.Second),
@@ -368,6 +373,12 @@ func buildDesiredResources(desired HarnessDesiredState) ([]DesiredResource, erro
 			provider(project, "roles", desired.OperatorRole), ""),
 		resource("test-destructive-role", ResourceCustomRole, desired.DestructiveRole, project, "global",
 			provider(project, "roles", desired.DestructiveRole), ""),
+		resource("test-operator-support-role", ResourceCustomRole, desired.OperatorSupportRole, project, "global",
+			provider(project, "roles", desired.OperatorSupportRole), ""),
+		resource("test-destructive-support-role", ResourceCustomRole, desired.DestructiveSupportRole, project, "global",
+			provider(project, "roles", desired.DestructiveSupportRole), ""),
+		resource("test-subnet-user-role", ResourceCustomRole, desired.SubnetUserRole, project, "global",
+			provider(project, "roles", desired.SubnetUserRole), ""),
 		resource("test-wipe-job", ResourceRunJob, desired.WipeRunJob, project, region,
 			provider(project, "regions", region, string(ResourceRunJob), desired.WipeRunJob), ""),
 		resource("test-wipe-scheduler", ResourceSchedulerJob, desired.WipeSchedulerJob, project, region,
@@ -445,6 +456,12 @@ func desiredResourceDescriptor(resource DesiredResource, desired HarnessDesiredS
 		state.Mode = "closed-test-operator-capability"
 	case "test-destructive-role":
 		state.Mode = "closed-test-destructive-capability"
+	case "test-operator-support-role":
+		state.Mode = "closed-project-scoped-operator-support"
+	case "test-destructive-support-role":
+		state.Mode = "closed-project-scoped-destructive-support"
+	case "test-subnet-user-role":
+		state.Mode = "exact-subnetwork-use-capability"
 	case "test-wipe-job":
 		state.Mode, state.ImageDigest, state.Principal = "test-wipe", desired.ImageDigest, desired.WipePrincipal
 	case "test-wipe-scheduler":
@@ -675,10 +692,10 @@ func stepRegistry(resources []DesiredResource) []stepDefinition {
 		{id: "t2-subnet", kind: IntentSubnet, identity: domain.IdentityHuman, resourceIDs: []string{"test-subnet"}, dependencies: []string{"t1-network"}, preconditions: allPreconditions, verification: []string{"subnet range, region, network, and private Google access match"}, retry: retry3520, timeoutSeconds: 60, cancelSafe: true, compensation: "explicit teardown may remove only the subnet recorded as created by this operation", ponr: PONRReversible, permissions: []string{"compute.subnetworks.create", "compute.subnetworks.get"}, summary: "create the explicit non-overlapping test subnet", success: "the exact regional test subnet exists", failure: domain.FailureRollback},
 		{id: "t3-nat", kind: IntentNAT, identity: domain.IdentityHuman, resourceIDs: []string{"test-router", "test-nat"}, dependencies: []string{"t2-subnet"}, preconditions: allPreconditions, verification: []string{"router and NAT identities and operational state match"}, retry: retry3520, timeoutSeconds: 60, cancelSafe: true, compensation: "explicit teardown removes only the recorded NAT and router in dependency order", ponr: PONRReversible, permissions: []string{"compute.routers.create", "compute.routers.get", "compute.routers.update"}, summary: "create the test router and auto-allocated Cloud NAT", success: "the exact regional router and operational NAT exist", failure: domain.FailureRollback},
 		{id: "t4-firewall", kind: IntentFirewall, identity: domain.IdentityHuman, resourceIDs: []string{"test-iap-firewall", "test-internal-firewall"}, dependencies: []string{"t3-nat"}, preconditions: allPreconditions, verification: []string{"IAP SSH and node-internal MongoDB rules match exactly", "no public or non-test source and target is present"}, retry: retry3520, timeoutSeconds: 60, cancelSafe: true, compensation: "delete only firewall rules recorded as created by this operation", ponr: PONRReversible, permissions: []string{"compute.firewalls.create", "compute.firewalls.get"}, summary: "create the two closed test firewall rules", success: "only the exact IAP SSH and test-node MongoDB rules exist", failure: domain.FailureRollback},
-		{id: "t5-identities", kind: IntentIdentities, identity: domain.IdentityHuman, resourceIDs: []string{"test-operator-sa", "test-destructive-sa", "test-vm-sa", "test-wipe-sa", "test-operator-role", "test-destructive-role"}, dependencies: []string{"t4-firewall"}, preconditions: allPreconditions, verification: []string{"service accounts have no keys", "role and conditional binding fingerprints match", "expected allows and denies are proven exactly"}, retry: retry5220, timeoutSeconds: 180, cancelSafe: true, compensation: "remove only roles, bindings, and service accounts created by this operation", ponr: PONRReversible, permissions: []string{"iam.roles.create", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.create", "iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy", "resourcemanager.projects.getIamPolicy", "resourcemanager.projects.setIamPolicy"}, summary: "create test identities, closed roles, and conditional bindings", success: "identity desired state and exact permission matrix are proven", failure: domain.FailureRollback},
+		{id: "t5-identities", kind: IntentIdentities, identity: domain.IdentityHuman, resourceIDs: []string{"test-operator-sa", "test-destructive-sa", "test-vm-sa", "test-wipe-sa", "test-operator-role", "test-destructive-role", "test-operator-support-role", "test-destructive-support-role", "test-subnet-user-role"}, dependencies: []string{"t4-firewall"}, preconditions: allPreconditions, verification: []string{"service accounts have no keys", "role and conditional binding fingerprints match", "expected allows and denies are proven exactly"}, retry: retry5220, timeoutSeconds: 180, cancelSafe: true, compensation: "remove only roles, bindings, and service accounts created by this operation", ponr: PONRReversible, permissions: []string{"compute.subnetworks.getIamPolicy", "compute.subnetworks.setIamPolicy", "iam.roles.create", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.create", "iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy", "resourcemanager.projects.getIamPolicy", "resourcemanager.projects.setIamPolicy"}, summary: "create test identities, closed roles, and conditional bindings", success: "identity desired state and exact permission matrix are proven", failure: domain.FailureRollback},
 		{id: "t6-control-prefix", kind: IntentControlPrefix, identity: domain.IdentityHuman, resourceIDs: []string{"control-bucket"}, dependencies: []string{"t5-identities"}, preconditions: allPreconditions, verification: []string{"only the test control prefix bindings are present"}, retry: retry5220, timeoutSeconds: 60, cancelSafe: true, compensation: "remove only prefix bindings added by this operation", ponr: PONRReversible, permissions: []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}, summary: "bind test identities to the control-store test prefix", success: "the exact test-prefix IAM bindings are present", failure: domain.FailureRollback},
 		{id: "t7-nightly-wipe", kind: IntentNightlyWipe, identity: domain.IdentityHuman, resourceIDs: []string{"test-wipe-job", "test-wipe-scheduler"}, dependencies: []string{"t6-control-prefix"}, preconditions: allPreconditions, verification: []string{"wipe job image and identity match", "scheduler uses the exact Run Jobs v2 OAuth target", "first run reports zero deletions"}, retry: retry3530, timeoutSeconds: 180, cancelSafe: true, compensation: "delete only the job and scheduler recorded as created by this operation", ponr: PONRReversible, permissions: []string{"cloudscheduler.jobs.create", "cloudscheduler.jobs.get", "iam.serviceAccounts.actAs", "run.jobs.create", "run.jobs.get", "run.jobs.run"}, summary: "create and dry-run the immutable nightly wipe job", success: "the pinned wipe job and UTC scheduler exist and the first run deletes nothing", failure: domain.FailureRollback},
-		{id: "t8-isolation-gate", kind: IntentIsolationGate, identity: domain.IdentityHuman, resourceIDs: desiredResourceIDs(resources), dependencies: []string{"t7-nightly-wipe"}, preconditions: allPreconditions, verification: []string{"every TEST-ISO proof passes", "harness fingerprints and cleanup capabilities match", "pending and unusable may transition to open and usable"}, retry: once, timeoutSeconds: 900, cancelSafe: true, compensation: "on failure retain pending and unusable state and keep TEST-I, TEST-D, and unrelated mutation blocked", ponr: PONRVerificationOnly, transition: &HarnessTransition{FromBootstrapPhase: "pending", FromTestUsability: "unusable", ToBootstrapPhase: "open", ToTestUsability: "usable"}, permissions: []string{"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get", "compute.subnetworks.get", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy", "resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy"}, summary: "run the complete TEST-ISO gate without opening admission early", success: "every T8 proof passes and the proposed state transition is eligible to persist", failure: domain.FailurePause},
+		{id: "t8-isolation-gate", kind: IntentIsolationGate, identity: domain.IdentityHuman, resourceIDs: desiredResourceIDs(resources), dependencies: []string{"t7-nightly-wipe"}, preconditions: allPreconditions, verification: []string{"every TEST-ISO proof passes", "harness fingerprints and cleanup capabilities match", "pending and unusable may transition to open and usable"}, retry: once, timeoutSeconds: 900, cancelSafe: true, compensation: "on failure retain pending and unusable state and keep TEST-I, TEST-D, and unrelated mutation blocked", ponr: PONRVerificationOnly, transition: &HarnessTransition{FromBootstrapPhase: "pending", FromTestUsability: "unusable", ToBootstrapPhase: "open", ToTestUsability: "usable"}, permissions: []string{"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get", "compute.subnetworks.get", "compute.subnetworks.getIamPolicy", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy", "resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy"}, summary: "run the complete TEST-ISO gate without opening admission early", success: "every T8 proof passes and the proposed state transition is eligible to persist", failure: domain.FailurePause},
 		{id: "terminal-lock-release", kind: IntentLockRelease, identity: domain.IdentityHuman, resourceIDs: []string{"environment-lock"}, dependencies: []string{"t8-isolation-gate"}, preconditions: allPreconditions, verification: []string{"provider quiescence is proven", "the released V2 lock is read back", "release evidence is durable before COMPLETE"}, retry: once, timeoutSeconds: 30, cancelSafe: false, compensation: "an ambiguous release remains RELEASE_PENDING and nonterminal", ponr: PONRVerificationOnly, permissions: []string{"storage.objects.get", "storage.objects.update"}, summary: "release the continuously held acquisition after durable documentation", success: "one exclusive release is verified and recorded before completion", failure: domain.FailurePause},
 	}
 }

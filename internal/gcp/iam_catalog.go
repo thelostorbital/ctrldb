@@ -22,13 +22,16 @@ import (
 // performs I/O. Adding a permission, kind, or binding requires the single
 // D-159 capability-extension change, never an edit made during execution.
 const (
-	IAMCatalogVersion        = "ctrldb.ctrlboard.dev/iam-catalog/d159-v1"
-	IAMTestOperatorRoleID    = "ctrldbTestOperator"
-	IAMTestDestructiveRoleID = "ctrldbTestDestructive"
-	IAMEscrowWriterRoleBase  = "ctrldbEscrowWriter"
-	IAMRoleStageGA           = "GA"
-	IAMTestResourcePrefix    = config.TestResourcePrefix
-	IAMControlTestPrefix     = "objects/test/"
+	IAMCatalogVersion               = "ctrldb.ctrlboard.dev/iam-catalog/d159-v2"
+	IAMTestOperatorRoleID           = "ctrldbTestOperator"
+	IAMTestDestructiveRoleID        = "ctrldbTestDestructive"
+	IAMTestOperatorSupportRoleID    = "ctrldbTestOperatorSupport"
+	IAMTestDestructiveSupportRoleID = "ctrldbTestDestructiveSupport"
+	IAMTestSubnetUserRoleID         = "ctrldbTestSubnetUser"
+	IAMEscrowWriterRoleBase         = "ctrldbEscrowWriter"
+	IAMRoleStageGA                  = "GA"
+	IAMTestResourcePrefix           = config.TestResourcePrefix
+	IAMControlTestPrefix            = "objects/test/"
 
 	IAMTokenCreatorRole       = "roles/iam.serviceAccountTokenCreator"
 	IAMServiceAccountUserRole = "roles/iam.serviceAccountUser"
@@ -61,25 +64,29 @@ var (
 var iamTestOperatorPermissions = [...]string{
 	"compute.disks.create",
 	"compute.disks.get",
-	"compute.disks.list",
 	"compute.disks.use",
 	"compute.firewalls.create",
 	"compute.firewalls.get",
-	"compute.firewalls.list",
-	"compute.globalOperations.get",
 	"compute.instances.create",
 	"compute.instances.get",
-	"compute.instances.list",
 	"compute.instances.reset",
 	"compute.instances.setMetadata",
 	"compute.instances.setServiceAccount",
+}
+
+var iamTestOperatorSupportPermissions = [...]string{
+	"compute.disks.list",
+	"compute.firewalls.list",
+	"compute.globalOperations.get",
+	"compute.instances.list",
 	"compute.networks.get",
 	"compute.networks.updatePolicy",
 	"compute.regionOperations.get",
 	"compute.subnetworks.get",
-	"compute.subnetworks.use",
 	"compute.zoneOperations.get",
 }
+
+var iamTestSubnetUserPermissions = [...]string{"compute.subnetworks.use"}
 
 // PERM-TEST-DX: delete of the same three kinds plus the reads their
 // pre-delete proofs require. compute.networks.updatePolicy is required by
@@ -87,13 +94,16 @@ var iamTestOperatorPermissions = [...]string{
 var iamTestDestructivePermissions = [...]string{
 	"compute.disks.delete",
 	"compute.disks.get",
-	"compute.disks.list",
 	"compute.firewalls.delete",
 	"compute.firewalls.get",
-	"compute.firewalls.list",
-	"compute.globalOperations.get",
 	"compute.instances.delete",
 	"compute.instances.get",
+}
+
+var iamTestDestructiveSupportPermissions = [...]string{
+	"compute.disks.list",
+	"compute.firewalls.list",
+	"compute.globalOperations.get",
 	"compute.instances.list",
 	"compute.networks.updatePolicy",
 	"compute.regionOperations.get",
@@ -161,6 +171,36 @@ func IAMTestDestructiveRole() IAMRoleDefinition {
 	}
 }
 
+// IAMTestOperatorSupportRole contains only the unavoidable project-scoped
+// reads and the network permission required by classic firewall operations.
+func IAMTestOperatorSupportRole() IAMRoleDefinition {
+	return IAMRoleDefinition{
+		ID: IAMTestOperatorSupportRoleID, Title: "CtrlDB test operator support",
+		Description: "CtrlDB WF-TEST-01 minimum project-scoped operator support (" + IAMCatalogVersion + ")",
+		Stage:       IAMRoleStageGA, Permissions: append([]string(nil), iamTestOperatorSupportPermissions[:]...),
+	}
+}
+
+// IAMTestDestructiveSupportRole contains only the unavoidable project-scoped
+// reads and classic-firewall support permission used by cleanup.
+func IAMTestDestructiveSupportRole() IAMRoleDefinition {
+	return IAMRoleDefinition{
+		ID: IAMTestDestructiveSupportRoleID, Title: "CtrlDB test destructive support",
+		Description: "CtrlDB WF-TEST-01 minimum project-scoped destructive support (" + IAMCatalogVersion + ")",
+		Stage:       IAMRoleStageGA, Permissions: append([]string(nil), iamTestDestructiveSupportPermissions[:]...),
+	}
+}
+
+// IAMTestSubnetUserRole is bound on the exact selected subnetwork, never at
+// project scope.
+func IAMTestSubnetUserRole() IAMRoleDefinition {
+	return IAMRoleDefinition{
+		ID: IAMTestSubnetUserRoleID, Title: "CtrlDB test subnet user",
+		Description: "CtrlDB WF-TEST-01 exact-subnetwork use (" + IAMCatalogVersion + ")",
+		Stage:       IAMRoleStageGA, Permissions: append([]string(nil), iamTestSubnetUserPermissions[:]...),
+	}
+}
+
 // IAMEscrowWriterRole returns the V-089 add-only escrow role for one
 // environment. Role IDs cannot contain hyphens, so environment hyphens become
 // underscores in the ID only.
@@ -201,7 +241,8 @@ func IAMTestPermissionAdmitted(permission string) bool {
 	if IAMPermissionExcluded(permission) {
 		return false
 	}
-	for _, set := range [][]string{iamTestOperatorPermissions[:], iamTestDestructivePermissions[:]} {
+	for _, set := range [][]string{iamTestOperatorPermissions[:], iamTestDestructivePermissions[:],
+		iamTestOperatorSupportPermissions[:], iamTestDestructiveSupportPermissions[:], iamTestSubnetUserPermissions[:]} {
 		for _, candidate := range set {
 			if candidate == permission {
 				return true
@@ -230,6 +271,12 @@ func ValidateIAMRoleDefinition(definition IAMRoleDefinition) error {
 		expected = IAMTestOperatorRole()
 	case definition.ID == IAMTestDestructiveRoleID:
 		expected = IAMTestDestructiveRole()
+	case definition.ID == IAMTestOperatorSupportRoleID:
+		expected = IAMTestOperatorSupportRole()
+	case definition.ID == IAMTestDestructiveSupportRoleID:
+		expected = IAMTestDestructiveSupportRole()
+	case definition.ID == IAMTestSubnetUserRoleID:
+		expected = IAMTestSubnetUserRole()
 	case strings.HasPrefix(definition.ID, IAMEscrowWriterRoleBase+"_"):
 		environment := strings.ReplaceAll(strings.TrimPrefix(definition.ID, IAMEscrowWriterRoleBase+"_"), "_", "-")
 		escrow, err := IAMEscrowWriterRole(environment)
@@ -321,6 +368,7 @@ const (
 	IAMBindingTargetServiceAccount IAMBindingTarget = "service-account"
 	IAMBindingTargetBucket         IAMBindingTarget = "bucket"
 	IAMBindingTargetRunJob         IAMBindingTarget = "run-job"
+	IAMBindingTargetSubnetwork     IAMBindingTarget = "subnetwork"
 )
 
 // IAMCondition is one exact IAM condition. Title identifies the binding.
@@ -369,21 +417,13 @@ func iamRunScopedClauses(configuration config.HarnessConfiguration) []iamConditi
 		{title: "firewalls", expression: `resource.type == "compute.googleapis.com/Firewall" && resource.name.startsWith("` +
 			firewall(IAMTestResourcePrefix) + `") && resource.name != "` + firewall(iamPermanentIAPFirewall) +
 			`" && resource.name != "` + firewall(iamPermanentInternalFirewall) + `"`},
-		// Google IAM exposes resource.name for Instance, Disk, and Firewall,
-		// but not for their project/collection create and list checks, classic
-		// Network/Subnetwork checks, or Compute operations. The type guard is
-		// Google's documented pattern: keep mutations of existing supported
-		// resources name-scoped while allowing only this closed role's support
-		// permissions to be evaluated on all other resource types.
-		{title: "support", expression: `resource.type != "compute.googleapis.com/Instance" && ` +
-			`resource.type != "compute.googleapis.com/Disk" && ` +
-			`resource.type != "compute.googleapis.com/Firewall"`},
 	}
 }
 
-// IAMProjectBindings renders the T5 project-level conditioned bindings: the
-// test operator, test destructive, and wipe principals each receive their
-// catalog role only on run-scoped resource names.
+// IAMProjectBindings renders the T5 project policy. Name-addressable
+// mutations remain conditioned per run-scoped resource kind; unavoidable
+// project-level reads and classic-firewall support live in separate closed
+// roles whose unconditioned bindings cannot grant those mutations.
 func IAMProjectBindings(principals IAMPrincipalSet, configuration config.HarnessConfiguration) ([]IAMBindingSpec, error) {
 	if err := iamValidatePrincipalSet(principals, configuration); err != nil {
 		return nil, err
@@ -410,6 +450,33 @@ func IAMProjectBindings(principals IAMPrincipalSet, configuration config.Harness
 			})
 		}
 	}
+	for _, grant := range []struct {
+		principal IAMPrincipal
+		role      string
+	}{
+		{principals.TestOperator, IAMTestOperatorSupportRoleID},
+		{principals.TestDestructive, IAMTestDestructiveSupportRoleID},
+		{principals.TestWipe, IAMTestDestructiveSupportRoleID},
+	} {
+		result = append(result, IAMBindingSpec{
+			Target: IAMBindingTargetProject, Project: principals.Project, Resource: principals.Project,
+			Role: IAMCustomRoleName(principals.Project, grant.role), Member: grant.principal.Member,
+		})
+	}
+	return result, iamValidateBindingSpecs(result)
+}
+
+// IAMSubnetworkBindings grants only compute.subnetworks.use to the test
+// operator on the exact selected subnetwork's own IAM policy.
+func IAMSubnetworkBindings(principals IAMPrincipalSet, configuration config.HarnessConfiguration) ([]IAMBindingSpec, error) {
+	if err := iamValidatePrincipalSet(principals, configuration); err != nil {
+		return nil, err
+	}
+	result := []IAMBindingSpec{{
+		Target: IAMBindingTargetSubnetwork, Project: principals.Project, Resource: configuration.Subnet(),
+		Location: configuration.Region(), Role: IAMCustomRoleName(principals.Project, IAMTestSubnetUserRoleID),
+		Member: principals.TestOperator.Member,
+	}}
 	return result, iamValidateBindingSpecs(result)
 }
 
@@ -572,6 +639,10 @@ func iamValidateBindingSpec(spec IAMBindingSpec) error {
 	case IAMBindingTargetRunJob:
 		if spec.Resource == "" || spec.Location == "" {
 			return errors.New("run-job binding must name a job and region")
+		}
+	case IAMBindingTargetSubnetwork:
+		if spec.Resource == "" || spec.Location == "" {
+			return errors.New("subnetwork binding must name a subnetwork and region")
 		}
 	default:
 		return errors.New("has an unknown target")

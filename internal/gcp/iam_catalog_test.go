@@ -32,7 +32,8 @@ func TestIAMCatalogRolesAreClosedSortedAndExcludeForbiddenFamilies(t *testing.T)
 	if escrow.ID != "ctrldbEscrowWriter_disposable_test" || len(escrow.Permissions) != 1 || escrow.Permissions[0] != "secretmanager.versions.add" {
 		t.Fatalf("escrow role = %#v", escrow)
 	}
-	for _, definition := range []IAMRoleDefinition{IAMTestOperatorRole(), IAMTestDestructiveRole()} {
+	for _, definition := range []IAMRoleDefinition{IAMTestOperatorRole(), IAMTestDestructiveRole(), IAMTestOperatorSupportRole(),
+		IAMTestDestructiveSupportRole(), IAMTestSubnetUserRole()} {
 		if err := ValidateIAMRoleDefinition(definition); err != nil {
 			t.Fatalf("ValidateIAMRoleDefinition(%s) error = %v", definition.ID, err)
 		}
@@ -120,10 +121,16 @@ func TestIAMProjectBindingsAreConditionedPerKindWithinOperatorLimit(t *testing.T
 	}
 	project := configuration.Project()
 	operatorRole, destructiveRole := IAMCustomRoleName(project, IAMTestOperatorRoleID), IAMCustomRoleName(project, IAMTestDestructiveRoleID)
+	operatorSupportRole := IAMCustomRoleName(project, IAMTestOperatorSupportRoleID)
+	destructiveSupportRole := IAMCustomRoleName(project, IAMTestDestructiveSupportRoleID)
 	counts := map[string]int{}
 	for _, binding := range bindings {
-		if binding.Target != IAMBindingTargetProject || binding.Resource != project || binding.Condition == nil {
+		if binding.Target != IAMBindingTargetProject || binding.Resource != project {
 			t.Fatalf("binding = %#v", binding)
+		}
+		if binding.Condition == nil {
+			counts[binding.Member+" "+binding.Role]++
+			continue
 		}
 		if iamConditionOperatorCount(binding.Condition.Expression) > iamMaxConditionOperators {
 			t.Fatalf("condition exceeds operator limit: %s", binding.Condition.Expression)
@@ -138,27 +145,23 @@ func TestIAMProjectBindingsAreConditionedPerKindWithinOperatorLimit(t *testing.T
 		}
 		counts[binding.Member+" "+binding.Role]++
 	}
-	if counts[principals.TestOperator.Member+" "+operatorRole] != 4 || counts[principals.TestDestructive.Member+" "+destructiveRole] != 4 ||
-		counts[principals.TestWipe.Member+" "+destructiveRole] != 4 || len(counts) != 3 {
+	if counts[principals.TestOperator.Member+" "+operatorRole] != 3 || counts[principals.TestDestructive.Member+" "+destructiveRole] != 3 ||
+		counts[principals.TestWipe.Member+" "+destructiveRole] != 3 ||
+		counts[principals.TestOperator.Member+" "+operatorSupportRole] != 1 ||
+		counts[principals.TestDestructive.Member+" "+destructiveSupportRole] != 1 ||
+		counts[principals.TestWipe.Member+" "+destructiveSupportRole] != 1 || len(counts) != 6 {
 		t.Fatalf("binding distribution = %v", counts)
 	}
-	firewallClause, supportClause := "", ""
+	firewallClause := ""
 	for _, binding := range bindings {
-		if binding.Condition.Title == "test-destructive/firewalls" {
+		if binding.Condition != nil && binding.Condition.Title == "test-destructive/firewalls" {
 			firewallClause = binding.Condition.Expression
-		}
-		if binding.Condition.Title == "test-operator/support" {
-			supportClause = binding.Condition.Expression
 		}
 	}
 	for _, permanent := range []string{"ctrldb-test-iap-ssh", "ctrldb-test-internal"} {
 		if !strings.Contains(firewallClause, `resource.name != "projects/`+project+`/global/firewalls/`+permanent+`"`) {
 			t.Fatalf("firewall clause does not exclude %s: %s", permanent, firewallClause)
 		}
-	}
-	wantSupport := `resource.type != "compute.googleapis.com/Instance" && resource.type != "compute.googleapis.com/Disk" && resource.type != "compute.googleapis.com/Firewall"`
-	if supportClause != wantSupport {
-		t.Fatalf("support clause = %q, want %q", supportClause, wantSupport)
 	}
 	if _, err := IAMBindingFingerprint(bindings); err != nil {
 		t.Fatalf("IAMBindingFingerprint() error = %v", err)
@@ -178,6 +181,23 @@ func TestIAMProjectBindingsAreConditionedPerKindWithinOperatorLimit(t *testing.T
 	foreign[1].Project = "foreign-project"
 	if err := ValidateIAMBindingSpecs(foreign); !errors.Is(err, ErrIAMCatalog) {
 		t.Fatalf("cross-project error = %v", err)
+	}
+}
+
+func TestIAMSubnetworkBindingTargetsOnlyTheSelectedSubnetwork(t *testing.T) {
+	configuration, principals := testPrincipals(t)
+	bindings, err := IAMSubnetworkBindings(principals, configuration)
+	if err != nil {
+		t.Fatalf("IAMSubnetworkBindings() error = %v", err)
+	}
+	if len(bindings) != 1 {
+		t.Fatalf("bindings = %#v", bindings)
+	}
+	want := IAMBindingSpec{Target: IAMBindingTargetSubnetwork, Project: configuration.Project(),
+		Resource: configuration.Subnet(), Location: configuration.Region(),
+		Role: IAMCustomRoleName(configuration.Project(), IAMTestSubnetUserRoleID), Member: principals.TestOperator.Member}
+	if iamBindingKey(bindings[0]) != iamBindingKey(want) || bindings[0].Condition != nil {
+		t.Fatalf("binding = %#v, want %#v", bindings[0], want)
 	}
 }
 
@@ -240,7 +260,7 @@ func TestIAMRenderRoleAndPolicyDocumentsAreCanonical(t *testing.T) {
 		t.Fatalf("iamRenderRoleDocument() error = %v", err)
 	}
 	want := `{"title":"CtrlDB test destructive","description":"CtrlDB WF-TEST-01 run-scoped Compute instance, disk, and classic firewall deletion (` + IAMCatalogVersion +
-		`)","includedPermissions":["compute.disks.delete","compute.disks.get","compute.disks.list","compute.firewalls.delete","compute.firewalls.get","compute.firewalls.list","compute.globalOperations.get","compute.instances.delete","compute.instances.get","compute.instances.list","compute.networks.updatePolicy","compute.regionOperations.get","compute.zoneOperations.get"],"stage":"GA","etag":"etag-1"}`
+		`)","includedPermissions":["compute.disks.delete","compute.disks.get","compute.firewalls.delete","compute.firewalls.get","compute.instances.delete","compute.instances.get"],"stage":"GA","etag":"etag-1"}`
 	if string(document) != want {
 		t.Fatalf("role document = %s", document)
 	}

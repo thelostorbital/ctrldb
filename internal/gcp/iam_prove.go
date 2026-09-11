@@ -325,9 +325,11 @@ func IAMExpectedProbes(principals IAMPrincipalSet, configuration config.HarnessC
 		return nil, iamError(IAMFailureInvalid, "preflight binding")
 	}
 	builder := iamProbeBuilder{project: principals.Project, zone: configuration.Zone(), region: configuration.Region(), stepID: stepID}
-	builder.addRoleProbes(principals.TestOperator, IAMTestOperatorRole(), IAMTestDestructiveRole(), configuration, preflight)
-	builder.addRoleProbes(principals.TestDestructive, IAMTestDestructiveRole(), IAMTestOperatorRole(), configuration, preflight)
-	builder.addRoleProbes(principals.TestWipe, IAMTestDestructiveRole(), IAMTestOperatorRole(), configuration, preflight)
+	operator := iamCombinedProbeRole(IAMTestOperatorRole(), IAMTestOperatorSupportRole(), IAMTestSubnetUserRole())
+	destructive := iamCombinedProbeRole(IAMTestDestructiveRole(), IAMTestDestructiveSupportRole())
+	builder.addRoleProbes(principals.TestOperator, operator, destructive, configuration, preflight)
+	builder.addRoleProbes(principals.TestDestructive, destructive, operator, configuration, preflight)
+	builder.addRoleProbes(principals.TestWipe, destructive, operator, configuration, preflight)
 	builder.addServiceAccountProbes(principals)
 	builder.addUnsupportedMutationDenials(principals)
 	if err := iamValidateProbes(builder.probes, principals.Project); err != nil {
@@ -335,6 +337,22 @@ func IAMExpectedProbes(principals IAMPrincipalSet, configuration config.HarnessC
 	}
 	iamSortProbes(builder.probes)
 	return builder.probes, nil
+}
+
+func iamCombinedProbeRole(definitions ...IAMRoleDefinition) IAMRoleDefinition {
+	seen := make(map[string]struct{})
+	permissions := make([]string, 0)
+	for _, definition := range definitions {
+		for _, permission := range definition.Permissions {
+			if _, exists := seen[permission]; exists {
+				continue
+			}
+			seen[permission] = struct{}{}
+			permissions = append(permissions, permission)
+		}
+	}
+	sort.Strings(permissions)
+	return IAMRoleDefinition{Permissions: permissions}
 }
 
 func (builder *iamProbeBuilder) addUnsupportedMutationDenials(principals IAMPrincipalSet) {

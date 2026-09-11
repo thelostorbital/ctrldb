@@ -189,7 +189,7 @@ func TestIAMApplyVerifiedClaimDerivesEverythingFromSealedEvidence(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ApplyVerifiedClaim() = %v", err)
 	}
-	if record.StepID != "t5-identities" || len(record.ServiceAccounts) != 4 || len(record.Roles) != 2 {
+	if record.StepID != "t5-identities" || len(record.ServiceAccounts) != 4 || len(record.Roles) != 5 {
 		t.Fatalf("record = %#v", record)
 	}
 	before := len(simulator.calls)

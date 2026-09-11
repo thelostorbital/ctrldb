@@ -1,0 +1,345 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+	"github.com/thelostorbital/ctrldb/internal/observation"
+)
+
+func testPreflight(t *testing.T) observation.HarnessPreflight {
+	t.Helper()
+	client, _ := testReadClient(t, "valid", 5*time.Second)
+	preflight, err := client.ObserveHarness(context.Background(), validHarnessReadRequest(t))
+	if err != nil {
+		t.Fatalf("ObserveHarness() error = %v", err)
+	}
+	return preflight
+}
+
+func testExpectedProbes(t *testing.T) []IAMProbe {
+	t.Helper()
+	configuration, principals := testPrincipals(t)
+	probes, err := IAMExpectedProbes(principals, configuration, testPreflight(t), "t8-isolation-gate")
+	if err != nil {
+		t.Fatalf("IAMExpectedProbes() error = %v", err)
+	}
+	return probes
+}
+
+func oracleKey(principal, permission, resourceName string) string {
+	return principal + " " + permission + " " + resourceName
+}
+
+func seedOracle(simulator *iamSimulator, probes []IAMProbe) {
+	simulator.oracle = make(map[string]string, len(probes))
+	for _, probe := range probes {
+		access := "GRANTED"
+		if probe.Expected == IAMDecisionNotGranted {
+			access = "NOT_GRANTED"
+		}
+		simulator.oracle[oracleKey(probe.Principal, probe.Permission, probe.ResourceName)] = access
+	}
+}
+
+func findProbe(probes []IAMProbe, principal, permission, nameSuffix string) (IAMProbe, bool) {
+	for _, probe := range probes {
+		if probe.Principal == principal && probe.Permission == permission && strings.HasSuffix(probe.ResourceName, nameSuffix) {
+			return probe, true
+		}
+	}
+	return IAMProbe{}, false
+}
+
+func testGateIntent() bootstrap.StepIntent {
+	return bootstrap.StepIntent{StepID: "t8-isolation-gate", Kind: bootstrap.IntentIsolationGate, EnvelopeBindingSHA256: testBindingSHA, ExecutingIdentity: domain.IdentityHuman}
+}
+
+func testGateAuthorization() IAMMutationAuthorization {
+	authorization := testAuthorization()
+	authorization.StepID = "t8-isolation-gate"
+	return authorization
+}
+
+func testProofRequest(t *testing.T) IAMProofRequest {
+	t.Helper()
+	configuration, principals := testPrincipals(t)
+	return IAMProofRequest{
+		Account: testHumanAccount, Project: testProject, TroubleshooterAPIEnabled: true,
+		Principals: principals, Configuration: configuration, Preflight: testPreflight(t),
+	}
+}
+
+func TestIAMExpectedProbesCoverEveryAllowAndDenyExactlyOnce(t *testing.T) {
+	_, principals := testPrincipals(t)
+	probes := testExpectedProbes(t)
+	seen := make(map[string]struct{}, len(probes))
+	for index, probe := range probes {
+		key := iamProbeKey(probe)
+		if _, duplicate := seen[key]; duplicate {
+			t.Fatalf("duplicate probe %#v", probe)
+		}
+		seen[key] = struct{}{}
+		if index > 0 && iamProbeKey(probes[index-1]) > key {
+			t.Fatal("probes are not in canonical order")
+		}
+	}
+	operator, destructive, wipe, vm, human := principals.TestOperator.Email, principals.TestDestructive.Email, principals.TestWipe.Email, principals.TestVM.Email, principals.Human.Email
+	expectations := []struct {
+		principal, permission, suffix string
+		expected                      IAMDecision
+	}{
+		{operator, "compute.instances.create", "/instances/ctrldb-test-probe", IAMDecisionGranted},
+		{operator, "compute.instances.create", "projects/example-project", IAMDecisionNotGranted},
+		{operator, "compute.instances.delete", "/instances/ctrldb-test-probe", IAMDecisionNotGranted},
+		{operator, "compute.instances.list", "projects/example-project", IAMDecisionGranted},
+		{operator, "compute.firewalls.create", "/firewalls/public-mongodb", IAMDecisionNotGranted},
+		{operator, "compute.firewalls.create", "/firewalls/ctrldb-test-iap-ssh", IAMDecisionNotGranted},
+		{operator, "compute.networks.updatePolicy", "projects/example-project", IAMDecisionGranted},
+		{operator, "compute.subnetworks.use", "/subnetworks/ctrldb-test-subnet", IAMDecisionGranted},
+		{operator, "compute.zoneOperations.get", "projects/example-project", IAMDecisionGranted},
+		{destructive, "compute.instances.delete", "/instances/ctrldb-test-probe", IAMDecisionGranted},
+		{destructive, "compute.instances.delete", "projects/example-project", IAMDecisionNotGranted},
+		{destructive, "compute.instances.create", "/instances/ctrldb-test-probe", IAMDecisionNotGranted},
+		{destructive, "compute.networks.get", "projects/example-project", IAMDecisionNotGranted},
+		{destructive, "compute.firewalls.delete", "/firewalls/ctrldb-test-internal", IAMDecisionNotGranted},
+		{destructive, "compute.firewalls.delete", "/firewalls/public-mongodb", IAMDecisionNotGranted},
+		{wipe, "compute.disks.delete", "/disks/ctrldb-test-probe", IAMDecisionGranted},
+		{wipe, "compute.firewalls.delete", "/firewalls/ctrldb-test-iap-ssh", IAMDecisionNotGranted},
+		{operator, "compute.snapshots.create", "/snapshots/ctrldb-test-probe", IAMDecisionNotGranted},
+		{destructive, "compute.addresses.delete", "/addresses/ctrldb-test-probe", IAMDecisionNotGranted},
+		{wipe, "compute.resourcePolicies.delete", "/resourcePolicies/ctrldb-test-probe", IAMDecisionNotGranted},
+		{operator, "compute.networks.create", "/networks/ctrldb-test-probe", IAMDecisionNotGranted},
+		{operator, "iam.serviceAccounts.create", "projects/example-project", IAMDecisionNotGranted},
+		{destructive, "run.jobs.create", "projects/example-project", IAMDecisionNotGranted},
+		{wipe, "cloudscheduler.jobs.delete", "/jobs/ctrldb-test-probe", IAMDecisionNotGranted},
+		{operator, "iam.serviceAccounts.actAs", "/serviceAccounts/" + vm, IAMDecisionGranted},
+		{operator, "iam.serviceAccounts.actAs", "/serviceAccounts/" + destructive, IAMDecisionNotGranted},
+		{destructive, "iam.serviceAccounts.actAs", "/serviceAccounts/" + vm, IAMDecisionNotGranted},
+		{human, "iam.serviceAccounts.getAccessToken", "/serviceAccounts/" + operator, IAMDecisionGranted},
+		{human, "iam.serviceAccounts.getAccessToken", "/serviceAccounts/" + vm, IAMDecisionNotGranted},
+	}
+	for _, expectation := range expectations {
+		probe, found := findProbe(probes, expectation.principal, expectation.permission, expectation.suffix)
+		if !found || probe.Expected != expectation.expected || probe.StepID != "t8-isolation-gate" {
+			t.Fatalf("expectation %+v: found=%t probe=%#v", expectation, found, probe)
+		}
+	}
+	for _, probe := range probes {
+		if probe.Principal == principals.CI.Email || probe.Principal == "" {
+			t.Fatalf("workload identity probe emitted: %#v", probe)
+		}
+		if strings.Contains(probe.ResourceName, "foreign-project") || !strings.HasPrefix(probe.ResourceName, "projects/example-project") {
+			t.Fatalf("probe outside the project: %#v", probe)
+		}
+	}
+}
+
+func TestIAMProbeValidationRejectsPrefixConfusionAndMismatchedFullName(t *testing.T) {
+	probe := testExpectedProbes(t)[0]
+	tests := []IAMProbe{probe, probe}
+	tests[0].ResourceName = "projects/" + testProject + "-other"
+	tests[0].FullResourceName = "//" + tests[0].ResourceService + "/" + tests[0].ResourceName
+	tests[1].FullResourceName += "/other"
+	for _, candidate := range tests {
+		if err := iamValidateProbe(candidate, testProject); err == nil {
+			t.Fatalf("iamValidateProbe(%#v) succeeded", candidate)
+		}
+	}
+}
+
+func TestProvePermissionsProducesValidatingMatrixWithExactArgv(t *testing.T) {
+	probes := testExpectedProbes(t)
+	simulator := newIAMSimulator(t)
+	seedOracle(simulator, probes)
+	client := testIAMClient(t, simulator)
+	request := testProofRequest(t)
+	matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), request)
+	if err != nil {
+		t.Fatalf("ProvePermissions() error = %v", err)
+	}
+	if len(simulator.calls) != len(probes) || len(matrix.Rows) != len(probes) {
+		t.Fatalf("calls = %d rows = %d probes = %d", len(simulator.calls), len(matrix.Rows), len(probes))
+	}
+	first := matrix.Rows[0].IAMProbe
+	want := "policy-troubleshoot iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
+		" --resource-name=" + first.ResourceName + " --resource-type=" + first.ResourceType + " --resource-service=" + first.ResourceService +
+		" --format=json(access,errors) --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
+	if simulator.calls[0] != want {
+		t.Fatalf("call[0] = %q\nwant      %q", simulator.calls[0], want)
+	}
+	if err := ValidateIAMPermissionMatrix(probes, matrix, testHumanAccount, testProject, fixedClock().Add(time.Minute)); err != nil {
+		t.Fatalf("ValidateIAMPermissionMatrix() error = %v", err)
+	}
+	reordered := append([]IAMProbe(nil), probes...)
+	reordered[0], reordered[1] = reordered[1], reordered[0]
+	if err := ValidateIAMPermissionMatrix(reordered, matrix, testHumanAccount, testProject, fixedClock().Add(time.Minute)); err != nil {
+		t.Fatalf("caller order must not matter: %v", err)
+	}
+	second, err := client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), request)
+	if err != nil || second.Revision != matrix.Revision {
+		t.Fatalf("second proof = %v revision %s != %s", err, second.Revision, matrix.Revision)
+	}
+	if _, err := client.ProvePermissions(context.Background(), testAuthorization(), testIdentityIntent(), request); err != nil {
+		t.Fatalf("T5 authorization must be accepted: %v", err)
+	}
+}
+
+func TestValidateIAMPermissionMatrixRefusesEveryDefect(t *testing.T) {
+	probes := testExpectedProbes(t)
+	simulator := newIAMSimulator(t)
+	seedOracle(simulator, probes)
+	client := testIAMClient(t, simulator)
+	matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(),
+		testProofRequest(t))
+	if err != nil {
+		t.Fatalf("ProvePermissions() error = %v", err)
+	}
+	now := fixedClock().Add(time.Minute)
+	reseal := func(value *IAMPermissionMatrix) {
+		revision, err := iamMatrixRevision(*value)
+		if err != nil {
+			t.Fatalf("revision: %v", err)
+		}
+		value.Revision = revision
+	}
+	cases := map[string]func(*IAMPermissionMatrix){
+		"tampered revision": func(m *IAMPermissionMatrix) { m.Revision = testPlanSHA },
+		"stale":             func(m *IAMPermissionMatrix) { m.ValidUntil = now; reseal(m) },
+		"future": func(m *IAMPermissionMatrix) {
+			m.ObservedAt = now.Add(time.Second)
+			m.ValidUntil = now.Add(time.Minute)
+			reseal(m)
+		},
+		"long lifetime":    func(m *IAMPermissionMatrix) { m.ValidUntil = m.ObservedAt.Add(time.Hour); reseal(m) },
+		"cross-project":    func(m *IAMPermissionMatrix) { m.Project = "foreign-project"; reseal(m) },
+		"cross-account":    func(m *IAMPermissionMatrix) { m.Account = "other@example.invalid"; reseal(m) },
+		"schema":           func(m *IAMPermissionMatrix) { m.Schema = "other"; reseal(m) },
+		"missing row":      func(m *IAMPermissionMatrix) { m.Rows = m.Rows[1:]; reseal(m) },
+		"extra row":        func(m *IAMPermissionMatrix) { m.Rows = append(m.Rows, m.Rows[0]); reseal(m) },
+		"duplicate row":    func(m *IAMPermissionMatrix) { m.Rows[1] = m.Rows[0]; reseal(m) },
+		"reordered rows":   func(m *IAMPermissionMatrix) { m.Rows[0], m.Rows[1] = m.Rows[1], m.Rows[0]; reseal(m) },
+		"cross-principal":  func(m *IAMPermissionMatrix) { m.Rows[0].Principal = "intruder@example.invalid"; reseal(m) },
+		"wrong decision":   func(m *IAMPermissionMatrix) { m.Rows[0].Decision = iamOpposite(m.Rows[0].Decision); reseal(m) },
+		"unknown decision": func(m *IAMPermissionMatrix) { m.Rows[0].Decision = IAMDecisionUnknownConditional; reseal(m) },
+		"denied info":      func(m *IAMPermissionMatrix) { m.Rows[0].Decision = IAMDecisionUnknownInfoDenied; reseal(m) },
+		"expectation drift": func(m *IAMPermissionMatrix) {
+			m.Rows[0].Expected = iamOpposite(m.Rows[0].Expected)
+			m.Rows[0].Decision = m.Rows[0].Expected
+			reseal(m)
+		},
+	}
+	for name, mutate := range cases {
+		copyMatrix := matrix
+		copyMatrix.Rows = append([]IAMPermissionDecision(nil), matrix.Rows...)
+		mutate(&copyMatrix)
+		err := ValidateIAMPermissionMatrix(probes, copyMatrix, testHumanAccount, testProject, now)
+		assertIAMFailure(t, name, err, IAMFailureVerification)
+	}
+	if err := ValidateIAMPermissionMatrix(probes[:len(probes)-1], matrix, testHumanAccount, testProject, now); err == nil {
+		t.Fatal("matrix with an unrequested row validated")
+	}
+}
+
+func iamOpposite(decision IAMDecision) IAMDecision {
+	if decision == IAMDecisionGranted {
+		return IAMDecisionNotGranted
+	}
+	return IAMDecisionGranted
+}
+
+func TestProvePermissionsFailsClosedWithoutRunningCommands(t *testing.T) {
+	probes := testExpectedProbes(t)
+	valid := testProofRequest(t)
+	cases := []struct {
+		name   string
+		mutate func(*IAMProofRequest, *IAMMutationAuthorization, *bootstrap.StepIntent)
+		kind   IAMFailureKind
+	}{
+		{"api not observed enabled", func(r *IAMProofRequest, _ *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
+			r.TroubleshooterAPIEnabled = false
+		}, IAMFailureInvalid},
+		{"network intent", func(_ *IAMProofRequest, a *IAMMutationAuthorization, i *bootstrap.StepIntent) {
+			i.Kind = bootstrap.IntentNetwork
+			i.StepID = "t1-network"
+			a.StepID = "t1-network"
+		}, IAMFailureAuthorization},
+		{"stale authorization", func(_ *IAMProofRequest, a *IAMMutationAuthorization, _ *bootstrap.StepIntent) { a.Now = a.ValidUntil }, IAMFailureAuthorization},
+		{"wrong identity", func(_ *IAMProofRequest, a *IAMMutationAuthorization, i *bootstrap.StepIntent) {
+			a.ExecutingIdentity = domain.IdentityTestOperator
+			i.ExecutingIdentity = domain.IdentityTestOperator
+		}, IAMFailureAuthorization},
+		{"missing configuration", func(r *IAMProofRequest, _ *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
+			r.Configuration = config.HarnessConfiguration{}
+		}, IAMFailureAuthorization},
+		{"missing preflight", func(r *IAMProofRequest, _ *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
+			r.Preflight = observation.HarnessPreflight{}
+		}, IAMFailureAuthorization},
+		{"foreign principal set", func(r *IAMProofRequest, _ *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
+			r.Principals.Project = "foreign-project"
+		}, IAMFailureInvalid},
+		{"malformed account", func(r *IAMProofRequest, _ *IAMMutationAuthorization, _ *bootstrap.StepIntent) {
+			r.Account = "Operator@Example.invalid"
+		}, IAMFailureInvalid},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			simulator := newIAMSimulator(t)
+			seedOracle(simulator, probes)
+			client := testIAMClient(t, simulator)
+			request, authorization, intent := valid, testGateAuthorization(), testGateIntent()
+			testCase.mutate(&request, &authorization, &intent)
+			_, err := client.ProvePermissions(context.Background(), authorization, intent, request)
+			assertIAMFailure(t, testCase.name, err, testCase.kind)
+			if len(simulator.calls) != 0 {
+				t.Fatalf("%s ran %d commands", testCase.name, len(simulator.calls))
+			}
+		})
+	}
+	t.Run("authorization expiry between probes", func(t *testing.T) {
+		simulator := newIAMSimulator(t)
+		seedOracle(simulator, probes)
+		client := testIAMClient(t, simulator)
+		authorization := testGateAuthorization()
+		client.clock = func() time.Time {
+			if len(simulator.calls) > 0 {
+				return authorization.ValidUntil
+			}
+			return fixedClock()
+		}
+		_, err := client.ProvePermissions(context.Background(), authorization, testGateIntent(), valid)
+		assertIAMFailure(t, "authorization expiry between probes", err, IAMFailureAuthorization)
+		if len(simulator.calls) != 1 {
+			t.Fatalf("commands after expiry = %d, want one completed probe", len(simulator.calls))
+		}
+	})
+	t.Run("evaluation errors and unknown states are never a decision", func(t *testing.T) {
+		simulator := newIAMSimulator(t)
+		seedOracle(simulator, probes)
+		client := testIAMClient(t, simulator)
+		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "UNKNOWN_INFO_DENIED"
+		matrix, err := client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), valid)
+		assertIAMFailure(t, "unknown observed decision", err, IAMFailureVerification)
+		if matrix.Rows[0].Decision != IAMDecisionUnknownInfoDenied {
+			t.Fatalf("unknown state: %v %#v", err, matrix.Rows[0])
+		}
+		assertIAMFailure(t, "unknown row", ValidateIAMPermissionMatrix(probes, matrix, testHumanAccount, testProject, fixedClock().Add(time.Minute)), IAMFailureVerification)
+		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "ERRORS"
+		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), valid)
+		assertIAMFailure(t, "evaluation errors", err, IAMFailureSchema)
+		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "GARBAGE"
+		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), valid)
+		assertIAMFailure(t, "unknown enum", err, IAMFailureSchema)
+		simulator.failCommand = "policy-troubleshoot iam"
+		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(), testGateIntent(), valid)
+		assertIAMFailure(t, "process failure", err, IAMFailureProcess)
+	})
+}

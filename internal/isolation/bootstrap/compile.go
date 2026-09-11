@@ -49,6 +49,7 @@ var requiredAPIs = [...]string{
 	"compute.googleapis.com",
 	"iam.googleapis.com",
 	"iamcredentials.googleapis.com",
+	"policytroubleshooter.googleapis.com",
 	"run.googleapis.com",
 	"secretmanager.googleapis.com",
 	"serviceusage.googleapis.com",

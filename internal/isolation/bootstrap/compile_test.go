@@ -96,7 +96,7 @@ func TestRequiredAPIsAreClosedCanonicalAndDetached(t *testing.T) {
 
 	want := []string{
 		"artifactregistry.googleapis.com", "cloudresourcemanager.googleapis.com", "cloudscheduler.googleapis.com",
-		"compute.googleapis.com", "iam.googleapis.com", "iamcredentials.googleapis.com", "run.googleapis.com",
+		"compute.googleapis.com", "iam.googleapis.com", "iamcredentials.googleapis.com", "policytroubleshooter.googleapis.com", "run.googleapis.com",
 		"secretmanager.googleapis.com", "serviceusage.googleapis.com", "storage.googleapis.com",
 	}
 	if got := RequiredAPIs(); !slices.Equal(got, want) {

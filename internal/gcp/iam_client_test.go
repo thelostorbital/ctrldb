@@ -44,6 +44,7 @@ type iamSimulator struct {
 	keys              map[string]int
 	roles             map[string]iamSimulatedRole
 	policies          map[string]iamSimulatedPolicy
+	oracle            map[string]string
 	calls             []string
 	mutations         int
 	conflictOnce      bool
@@ -65,7 +66,7 @@ type iamSimulatedPolicy struct {
 
 func newIAMSimulator(t *testing.T) *iamSimulator {
 	t.Helper()
-	return &iamSimulator{t: t, accounts: map[string]string{}, keys: map[string]int{}, roles: map[string]iamSimulatedRole{}, policies: map[string]iamSimulatedPolicy{}}
+	return &iamSimulator{t: t, accounts: map[string]string{}, keys: map[string]int{}, roles: map[string]iamSimulatedRole{}, policies: map[string]iamSimulatedPolicy{}, oracle: map[string]string{}}
 }
 
 func (simulator *iamSimulator) policy(resource string) iamSimulatedPolicy {
@@ -121,6 +122,29 @@ func iamSimulatorVerbLength(arguments []string) int {
 
 func (simulator *iamSimulator) dispatch(key string, arguments []string) (string, error) {
 	switch key {
+	case "policy-troubleshoot iam":
+		principal, permission, resourceName := "", "", ""
+		for _, argument := range arguments {
+			switch {
+			case strings.HasPrefix(argument, "--principal-email="):
+				principal = strings.TrimPrefix(argument, "--principal-email=")
+			case strings.HasPrefix(argument, "--permission="):
+				permission = strings.TrimPrefix(argument, "--permission=")
+			case strings.HasPrefix(argument, "--resource-name="):
+				resourceName = strings.TrimPrefix(argument, "--resource-name=")
+			}
+		}
+		access, ok := simulator.oracle[oracleKey(principal, permission, resourceName)]
+		if !ok {
+			return "", errors.New("missing troubleshooter fixture")
+		}
+		if access == "ERRORS" {
+			return `{"access":"GRANTED","errors":[{}]}`, nil
+		}
+		if access == "GARBAGE" {
+			return `{"access":"UNRECOGNIZED","errors":[]}`, nil
+		}
+		return fmt.Sprintf(`{"access":%q,"errors":[]}`, access), nil
 	case "iam service-accounts list":
 		items := make([]string, 0, len(simulator.accounts))
 		for email, uniqueID := range simulator.accounts {

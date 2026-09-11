@@ -338,6 +338,7 @@ spec:
     schedulerJob: ctrldb-reconcile
     runJob: ctrldb-reconcile
     serviceAccount: ctrldb-reconciler@example-project.iam.gserviceaccount.com
+    imageRepository: us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe
     imageDigest: sha256:2222222222222222222222222222222222222222222222222222222222222222
   migration:
     method: full-copy

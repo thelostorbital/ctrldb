@@ -938,7 +938,8 @@ func TestHarnessFingerprintsAreDerivedFromTheSealedPlan(t *testing.T) {
 		t.Fatalf("HarnessFingerprints() unexpected error: %v", err)
 	}
 	second, _ := HarnessFingerprints(plan)
-	if first != second || first.Image != plan.DesiredState().ImageDigest[len("sha256:"):] {
+	image := plan.DesiredState().NightlyWipe.RunJob.ImageReference
+	if first != second || first.Image != image[strings.LastIndex(image, "@sha256:")+len("@sha256:"):] {
 		t.Fatalf("fingerprints unstable: %+v vs %+v", first, second)
 	}
 }

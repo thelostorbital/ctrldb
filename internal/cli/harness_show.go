@@ -14,25 +14,26 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/redact"
 )
 
-// PacketSchemaV2 names the owner-facing apply packet (ownership doc §6).
-const PacketSchemaV2 = "WFTestApplyPacketV2"
+// PacketSchemaV3 names the owner-facing apply packet (ownership doc §6).
+const PacketSchemaV3 = "WFTestApplyPacketV3"
 
 // Packet is the owner-facing review packet rendered from a saved plan. It is
 // derived only from the sealed plan; it contains no credential, token, or
 // provider output.
 type Packet struct {
-	Schema        string           `json:"schema"`
-	GeneratedAt   time.Time        `json:"generatedAt"`
-	ApprovalReady bool             `json:"approvalReady"`
-	Blockers      []string         `json:"blockers"`
-	Plan          PacketPlan       `json:"plan"`
-	Resources     []PacketResource `json:"resources"`
-	Steps         []PacketStep     `json:"steps"`
-	Buckets       PacketBuckets    `json:"controlPlane"`
-	Cost          PacketCost       `json:"cost"`
-	Production    PacketProduction `json:"productionImpact"`
-	Recovery      PacketRecovery   `json:"interruptionAndRecovery"`
-	Hashes        PacketHashes     `json:"hashes"`
+	Schema        string                            `json:"schema"`
+	GeneratedAt   time.Time                         `json:"generatedAt"`
+	ApprovalReady bool                              `json:"approvalReady"`
+	Blockers      []string                          `json:"blockers"`
+	Plan          PacketPlan                        `json:"plan"`
+	Resources     []PacketResource                  `json:"resources"`
+	Steps         []PacketStep                      `json:"steps"`
+	Buckets       PacketBuckets                     `json:"controlPlane"`
+	Cost          PacketCost                        `json:"cost"`
+	Production    PacketProduction                  `json:"productionImpact"`
+	Recovery      PacketRecovery                    `json:"interruptionAndRecovery"`
+	NightlyWipe   bootstrap.NightlyWipeDesiredState `json:"nightlyWipe"`
+	Hashes        PacketHashes                      `json:"hashes"`
 }
 
 type PacketPlan struct {
@@ -132,13 +133,13 @@ type PacketHashes struct {
 	ManifestHash        string `json:"manifestHash"`
 	ObservationRevision string `json:"observationRevision"`
 	PermissionRevision  string `json:"permissionRevision"`
-	ImageDigest         string `json:"imageDigest"`
+	ImageReference      string `json:"imageReference"`
 	EnvelopeHash        string `json:"bootstrapEnvelopeHash"`
 }
 
 func (run *invocation) showPlan(args []string) int {
 	set := newFlagSet("test-harness show-plan", run.stderr)
-	asJSON := set.Bool("json", false, "emit the WFTestApplyPacketV1 JSON packet")
+	asJSON := set.Bool("json", false, "emit the WFTestApplyPacketV3 JSON packet")
 	if err := set.Parse(args); err != nil || set.NArg() != 1 {
 		run.usage()
 		return ExitUsage
@@ -191,11 +192,11 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 	risks := plan.Risks()
 	contract := plan.ExecutionContract()
 	packet := Packet{
-		Schema: PacketSchemaV2, GeneratedAt: now, ApprovalReady: false,
+		Schema: PacketSchemaV3, GeneratedAt: now, ApprovalReady: false,
 		Blockers: []string{
 			"component estimates for Cloud NAT, Scheduler, Run, Storage, logging, and transient tests are not sealed in PlanV1",
 			"exact T5 IAM binding members, roles, and conditions are not serialized as reviewable PlanV1 fields",
-			"BootstrapEnvelopeV1 has not been sealed, so its immutable hash is absent",
+			"BootstrapEnvelopeV2 has not been sealed, so its immutable hash is absent",
 			"live pricing, permission, storage, mutation, and T8 verification adapters are not wired",
 		},
 		Plan: PacketPlan{
@@ -227,10 +228,11 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 			Teardown: "WF-TEST-01 --teardown (AP-4) may delete only the recorded harness resources; the control and audit buckets are permanent",
 			Resume:   "interruption pauses at the current durable boundary; resume rediscovers live state before continuing; unknown outcomes are never guessed",
 		},
+		NightlyWipe: desired.NightlyWipe,
 		Hashes: PacketHashes{
 			PlanV1Hash: reviewed.PlanHash, DocumentSHA256: plan.DocumentHash(), EnvelopeBinding: plan.Binding().BindingSHA256,
 			ManifestHash: plan.Binding().ManifestHash, ObservationRevision: plan.Binding().ObservationRevision,
-			PermissionRevision: plan.Binding().PermissionRevision, ImageDigest: desired.ImageDigest,
+			PermissionRevision: plan.Binding().PermissionRevision, ImageReference: desired.NightlyWipe.RunJob.ImageReference,
 			EnvelopeHash: "",
 		},
 	}
@@ -341,14 +343,22 @@ func RenderPacket(packet Packet) []string {
 	add("   caps: %s · %d instances · %d GiB disk · %d s lifetime", packet.Cost.MaximumMachineType, packet.Cost.MaximumInstances, packet.Cost.MaximumDiskGiB, packet.Cost.MaximumLifetimeSec)
 	add("   permanent residuals (Cloud NAT, retained audit data, control bucket): %s", strings.Join(packet.Cost.PermanentResiduals, "; "))
 	add("")
-	add("5. Production impact")
+	add("5. Immutable nightly wipe")
+	add("   image %s", packet.NightlyWipe.RunJob.ImageReference)
+	add("   command %s %s", packet.NightlyWipe.RunJob.Command, strings.Join(packet.NightlyWipe.RunJob.Args, " "))
+	add("   task count %d · parallelism %d · retries %d · timeout %ds · CPU %s · memory %s", packet.NightlyWipe.RunJob.TaskCount, packet.NightlyWipe.RunJob.Parallelism, packet.NightlyWipe.RunJob.MaxRetries, packet.NightlyWipe.RunJob.TaskTimeoutSeconds, packet.NightlyWipe.RunJob.CPU, packet.NightlyWipe.RunJob.Memory)
+	add("   scheduler %s %s · %s · OAuth %s · deadline %ds · retries %d", packet.NightlyWipe.Scheduler.ScheduleUTC, packet.NightlyWipe.Scheduler.TimeZone, packet.NightlyWipe.Scheduler.URI, packet.NightlyWipe.Scheduler.OAuthScope, packet.NightlyWipe.Scheduler.AttemptDeadlineSeconds, packet.NightlyWipe.Scheduler.RetryCount)
+	add("   first run: %s · run %d · %s · deletions %d · create-only result under %s", packet.NightlyWipe.FirstRun.ExecutionOrder, packet.NightlyWipe.FirstRun.ExpectedRunNumber, packet.NightlyWipe.FirstRun.ExpectedDisposition, packet.NightlyWipe.FirstRun.ExpectedDeletionCount, packet.NightlyWipe.FirstRun.ResultPrefix)
+	add("   compensation: adoption %s · update %s · automatic delete %t · order %s · ambiguous outcome %s", packet.NightlyWipe.Compensation.AdoptionPolicy, packet.NightlyWipe.Compensation.UpdatePolicy, packet.NightlyWipe.Compensation.AutomaticDeleteEnabled, strings.Join(packet.NightlyWipe.Compensation.DeleteOrder, " then "), packet.NightlyWipe.Compensation.AmbiguousOutcomePolicy)
+	add("")
+	add("6. Production impact")
 	add("   downtime %d s · exposure %s", packet.Production.ExpectedDowntimeSeconds, packet.Production.Exposure)
 	add("   %s", packet.Production.Statement)
 	for _, item := range packet.Production.Protection {
 		add("   protection: %s", item)
 	}
 	add("")
-	add("6. Interruption, resume, compensation, teardown, residuals")
+	add("7. Interruption, resume, compensation, teardown, residuals")
 	add("   %s", packet.Recovery.Resume)
 	for _, item := range packet.Recovery.Rollback {
 		add("   rollback: %s", item)
@@ -364,13 +374,13 @@ func RenderPacket(packet Packet) []string {
 	}
 	add("   %s", packet.Recovery.Teardown)
 	add("")
-	add("7. Immutable hashes")
+	add("8. Immutable hashes")
 	add("   PlanV1 %s", packet.Hashes.PlanV1Hash)
 	add("   document %s", packet.Hashes.DocumentSHA256)
 	add("   envelope binding %s", packet.Hashes.EnvelopeBinding)
 	add("   manifest %s", packet.Hashes.ManifestHash)
 	add("   observation %s · permissions %s", packet.Hashes.ObservationRevision, packet.Hashes.PermissionRevision)
-	add("   image %s", packet.Hashes.ImageDigest)
+	add("   image %s", packet.Hashes.ImageReference)
 	if packet.Hashes.EnvelopeHash == "" {
 		add("   bootstrap envelope: absent (approval blocked)")
 	} else {

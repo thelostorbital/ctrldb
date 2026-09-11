@@ -489,6 +489,7 @@
     "reconciler": {
       "enabled": true,
       "imageDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "imageRepository": "us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe",
       "runJob": "ctrldb-test-wipe",
       "schedulerJob": "ctrldb-test-wipe-schedule",
       "serviceAccount": "ctrldb-test-wipe@example-project.iam.gserviceaccount.com"

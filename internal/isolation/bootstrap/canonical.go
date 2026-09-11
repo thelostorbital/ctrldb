@@ -24,6 +24,7 @@ import (
 var (
 	desiredProjectPattern  = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 	desiredLocationPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
+	desiredImagePattern    = regexp.MustCompile(`^[a-z0-9-]+-docker\.pkg\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?/[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?@sha256:[0-9a-f]{64}$`)
 )
 
 // CanonicalJSON returns the compact, hash-bound representation suitable for
@@ -37,7 +38,7 @@ func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	if err != nil || digest != value.documentHash {
 		return nil, invalidCompiled("document hash")
 	}
-	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV3, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
+	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV4, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
 }
 
 // ParseCompiledPlan accepts only canonical JSON with a complete valid
@@ -59,7 +60,7 @@ func ParseCompiledPlan(encoded []byte) (CompiledPlan, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return CompiledPlan{}, invalidCompiled("trailing data")
 	}
-	if wire.SchemaVersion != CompiledPlanSchemaV3 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
+	if wire.SchemaVersion != CompiledPlanSchemaV4 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
 		return CompiledPlan{}, invalidCompiled("schema or document hash")
 	}
 	contract, err := validateCompiledPayload(wire.Payload)
@@ -144,6 +145,9 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 		!plan.ExpiresAt.Equal(plan.CreatedAt.Add(time.Duration(desired.PlanValiditySeconds)*time.Second)) {
 		return invalidCompiled("plan validity")
 	}
+	if desired.WipeMaxLifetimeSeconds <= 0 {
+		return invalidCompiled("wipe lifetime")
+	}
 	prefix, err := netip.ParsePrefix(desired.CIDR)
 	if err != nil || prefix != prefix.Masked() || !prefix.Addr().IsPrivate() {
 		return invalidCompiled("desired CIDR")
@@ -159,7 +163,7 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 		desired.IAPFirewall, desired.InternalFirewall, desired.NodeTag, desired.OperatorPrincipal,
 		desired.DestructivePrincipal, desired.VMPrincipal, desired.WipePrincipal, desired.CIPrincipal,
 		desired.OperatorRole, desired.DestructiveRole, desired.OperatorSupportRole, desired.DestructiveSupportRole,
-		desired.SubnetUserRole, desired.WipeRunJob, desired.WipeSchedulerJob, desired.ImageDigest}
+		desired.SubnetUserRole, desired.WipeRunJob, desired.WipeSchedulerJob}
 	for _, value := range values {
 		if value == "" || strings.TrimSpace(value) != value {
 			return invalidCompiled("desired value")
@@ -172,8 +176,7 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 		desired.NodeTag != testNodeTag || desired.OperatorRole != operatorRoleName ||
 		desired.DestructiveRole != destructiveRoleName || desired.OperatorSupportRole != operatorSupportRoleName ||
 		desired.DestructiveSupportRole != destructiveSupportRoleName || desired.SubnetUserRole != subnetUserRoleName ||
-		desired.WipeScheduleUTC != wipeScheduleUTC ||
-		!strings.HasPrefix(desired.ImageDigest, "sha256:") || !sha256Pattern.MatchString(strings.TrimPrefix(desired.ImageDigest, "sha256:")) {
+		!NightlyWipeContractMatches(desired) {
 		return invalidCompiled("protocol-owned desired state")
 	}
 	if err := config.ValidateHarnessPrincipalSet(
@@ -185,12 +188,22 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 	return nil
 }
 
+// NightlyWipeContractMatches reports whether desired carries the complete
+// compiler-owned T7 contract, including an immutable same-project image.
+// Provider adapters call this before translating plan fields to API inputs.
+func NightlyWipeContractMatches(desired HarnessDesiredState) bool {
+	imageParts := strings.Split(desired.NightlyWipe.RunJob.ImageReference, "/")
+	return len(imageParts) == 4 && imageParts[1] == desired.Project &&
+		desiredImagePattern.MatchString(desired.NightlyWipe.RunJob.ImageReference) &&
+		equalCanonicalValue(desired.NightlyWipe, nightlyWipeDesiredState(desired))
+}
+
 func validateLimitsAndPricing(limits RunLimits, price PricingEvidence, plan domain.Plan, desired HarnessDesiredState) error {
 	if limits.MaximumMachineType == "" || limits.MaximumMachineType != price.MachineType ||
 		price.Region != desired.Region || price.Zone != desired.Zone || !strings.HasPrefix(price.Zone, price.Region+"-") ||
 		limits.MaximumGuestCPUs != price.GuestCPUs || limits.MaximumMemoryMiB != price.MemoryMiB ||
 		limits.MaximumDiskGiB != price.DiskGiB || limits.MaximumInstances != price.Instances ||
-		limits.MaximumLifetimeSec != price.LifetimeSeconds || price.Currency != "USD" ||
+		limits.MaximumLifetimeSec != price.LifetimeSeconds || limits.MaximumLifetimeSec != desired.WipeMaxLifetimeSeconds || price.Currency != "USD" ||
 		limits.MaximumDiskGiB <= 0 || limits.MaximumInstances <= 0 || limits.MaximumLifetimeSec <= 0 ||
 		limits.MaximumCostMicros < 0 || limits.MaximumCostMicros > maximumExactMicros ||
 		limits.EstimatedCostMicros != price.EstimatedRunMicros || limits.EstimatedCostMicros < 0 ||
@@ -306,6 +319,8 @@ func clonePlan(plan domain.Plan) domain.Plan {
 
 func cloneDesired(value HarnessDesiredState) HarnessDesiredState {
 	value.Labels = cloneMap(value.Labels)
+	value.NightlyWipe.RunJob.Args = cloneStrings(value.NightlyWipe.RunJob.Args)
+	value.NightlyWipe.Compensation.DeleteOrder = cloneStrings(value.NightlyWipe.Compensation.DeleteOrder)
 	return value
 }
 

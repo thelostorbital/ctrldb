@@ -168,6 +168,61 @@ func validSchedulerSpec() SchedulerJobSpec {
 	return SchedulerJobSpec{Name: runTestSched, Region: runTestRegion, TargetJob: runTestJob, ServiceAccount: runTestSA, AttemptDeadline: 5 * time.Minute}
 }
 
+func validT7Desired() bootstrap.HarnessDesiredState {
+	desired := bootstrap.HarnessDesiredState{
+		Project: runTestProject, Environment: "disposable-test", Region: runTestRegion,
+		ControlBucket: "example-project-ctrldb-state", WipePrincipal: runTestSA,
+		WipeRunJob: runTestJob, WipeSchedulerJob: runTestSched, WipeMaxLifetimeSeconds: 6 * 60 * 60,
+	}
+	desired.NightlyWipe = bootstrap.NightlyWipeDesiredState{
+		RunJob: bootstrap.WipeRunJobDesiredState{
+			ImageReference: runTestImage, Command: bootstrap.WipeJobCommand,
+			Args:      []string{"--mode=test-wipe", "--project=example-project", "--account=" + runTestSA, "--environment=disposable-test", "--control-bucket=example-project-ctrldb-state", "--max-lifetime-seconds=21600"},
+			TaskCount: 1, Parallelism: 1, MaxRetries: 0, TaskTimeoutSeconds: 180, CPU: "1", Memory: "512Mi",
+		},
+		Scheduler: bootstrap.WipeSchedulerDesiredState{
+			ScheduleUTC: bootstrap.WipeScheduleUTC, TimeZone: bootstrap.WipeSchedulerTimeZone,
+			URI:        bootstrap.WipeRunJobsV2Endpoint + "projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe:run",
+			HTTPMethod: bootstrap.WipeSchedulerHTTPMethod, OAuthServiceAccount: runTestSA, OAuthScope: bootstrap.WipeOAuthScope,
+			AttemptDeadlineSeconds: 300, RetryCount: 0,
+		},
+		FirstRun: bootstrap.WipeFirstRunProtocol{
+			ExecutionOrder: "after-job-before-scheduler", ResultPrefix: bootstrap.WipeRecordPrefix,
+			ResultSchema: bootstrap.WipeRecordSchemaV1, ExpectedRunNumber: 1,
+			ExpectedDisposition: bootstrap.WipeFirstRunDisposition, ExpectedDeletionCount: 0,
+			RequireTerminalSuccess: true, RequireCreateOnlyResult: true,
+		},
+		Compensation: bootstrap.WipeCompensationPolicy{
+			CreationPolicy: bootstrap.WipeCreatePolicy, AdoptionPolicy: bootstrap.WipeNoAdoptionPolicy,
+			UpdatePolicy: bootstrap.WipeNoUpdatePolicy, CreatedResourceBinding: bootstrap.WipeCreatedResourceBinding,
+			DeleteOrder: []string{"test-wipe-scheduler", "test-wipe-job"}, AutomaticDeleteEnabled: false,
+			DeletePreconditionPolicy: bootstrap.WipeDeletePreconditionPolicy,
+			AmbiguousOutcomePolicy:   bootstrap.WipeAmbiguousOutcomePolicy,
+		},
+	}
+	return desired
+}
+
+func TestT7DesiredStateTranslatesExactlyToProviderSpecs(t *testing.T) {
+	t.Parallel()
+	desired := validT7Desired()
+	job, err := RunJobSpecFromDesired(desired)
+	if err != nil || job.Name != runTestJob || job.Region != runTestRegion || job.ImageDigest != runTestImage ||
+		job.ServiceAccount != runTestSA || job.TaskTimeout != 3*time.Minute || job.CPU != "1" || job.Memory != "512Mi" ||
+		!slices.Equal(job.Args, desired.NightlyWipe.RunJob.Args) {
+		t.Fatalf("RunJobSpecFromDesired() = %#v, %v", job, err)
+	}
+	scheduler, err := SchedulerJobSpecFromDesired(desired)
+	if err != nil || scheduler.Name != runTestSched || scheduler.Region != runTestRegion || scheduler.TargetJob != runTestJob ||
+		scheduler.ServiceAccount != runTestSA || scheduler.AttemptDeadline != 5*time.Minute {
+		t.Fatalf("SchedulerJobSpecFromDesired() = %#v, %v", scheduler, err)
+	}
+	desired.NightlyWipe.RunJob.Args[0] = "--mode=foreign"
+	if _, err := RunJobSpecFromDesired(desired); !errors.Is(err, ErrRunRejected) {
+		t.Fatalf("RunJobSpecFromDesired(tampered) error = %v; want ErrRunRejected", err)
+	}
+}
+
 func jobJSON(image string, args []string, generation, observed int64) string {
 	quoted := make([]string, len(args))
 	for index, arg := range args {

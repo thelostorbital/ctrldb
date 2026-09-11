@@ -21,9 +21,9 @@ const (
 	schemaSchedulerCreate   = "gcloud-560/scheduler-jobs-create-http-v1"
 	schemaSchedulerList     = "gcloud-560/scheduler-jobs-list-identity-v1"
 	// WipeScheduleUTC is the only schedule the nightly wipe may use (T7).
-	WipeScheduleUTC         = "0 20 * * *"
-	schedulerTimeZone       = "UTC"
-	schedulerHTTPMethod     = "POST"
+	WipeScheduleUTC         = bootstrap.WipeScheduleUTC
+	schedulerTimeZone       = bootstrap.WipeSchedulerTimeZone
+	schedulerHTTPMethod     = bootstrap.WipeSchedulerHTTPMethod
 	schedulerFormat         = "json(name,schedule,timeZone,attemptDeadline,state,httpTarget.uri,httpTarget.httpMethod,httpTarget.oauthToken.serviceAccountEmail,httpTarget.oauthToken.scope,retryConfig.retryCount)"
 	schedulerIdentityFormat = "json(name)"
 	schedulerRevisionDomain = "ctrldb.ctrlboard.dev/gcp/scheduler-job-observation/v1"
@@ -43,6 +43,20 @@ type SchedulerJobSpec struct {
 	TargetJob       string
 	ServiceAccount  string
 	AttemptDeadline time.Duration
+}
+
+// SchedulerJobSpecFromDesired translates the exact sealed T7 Scheduler
+// contract. The fixed renderer below remains the sole source of provider argv.
+func SchedulerJobSpecFromDesired(desired bootstrap.HarnessDesiredState) (SchedulerJobSpec, error) {
+	if !bootstrap.NightlyWipeContractMatches(desired) {
+		return SchedulerJobSpec{}, runError(RunFailureInvalid, "T7 desired state")
+	}
+	scheduler := desired.NightlyWipe.Scheduler
+	return SchedulerJobSpec{
+		Name: desired.WipeSchedulerJob, Region: desired.Region, TargetJob: desired.WipeRunJob,
+		ServiceAccount:  desired.WipePrincipal,
+		AttemptDeadline: time.Duration(scheduler.AttemptDeadlineSeconds) * time.Second,
+	}, nil
 }
 
 // SchedulerJobObservation is the typed result of describe or create.

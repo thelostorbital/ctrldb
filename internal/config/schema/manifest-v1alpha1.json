@@ -1145,12 +1145,16 @@
     "reconciler": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "schedulerJob", "runJob", "serviceAccount", "imageDigest"],
+      "required": ["enabled", "schedulerJob", "runJob", "serviceAccount", "imageRepository", "imageDigest"],
       "properties": {
         "enabled": { "type": "boolean" },
         "schedulerJob": { "$ref": "#/$defs/gcpName" },
         "runJob": { "$ref": "#/$defs/gcpName" },
         "serviceAccount": { "$ref": "#/$defs/serviceAccount" },
+        "imageRepository": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+-docker\\.pkg\\.dev/[a-z][a-z0-9-]{4,28}[a-z0-9]/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?/[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?$"
+        },
         "imageDigest": { "$ref": "#/$defs/digest" }
       }
     },

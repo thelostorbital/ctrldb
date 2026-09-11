@@ -23,10 +23,10 @@ const (
 	runStderrLimit    = 64 << 10
 	// RunJobsV2Endpoint is the only Cloud Run Jobs execution API host the
 	// Scheduler target may name (V-084).
-	RunJobsV2Endpoint = "https://run.googleapis.com/v2/"
+	RunJobsV2Endpoint = bootstrap.WipeRunJobsV2Endpoint
 	// CloudPlatformOAuthScope is the explicit OAuth scope minted for the wipe
 	// service account when Scheduler invokes the job (V-084).
-	CloudPlatformOAuthScope = "https://www.googleapis.com/auth/cloud-platform"
+	CloudPlatformOAuthScope = bootstrap.WipeOAuthScope
 )
 
 var (

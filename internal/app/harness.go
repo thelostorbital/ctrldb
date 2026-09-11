@@ -59,7 +59,12 @@ func HarnessFingerprints(plan bootstrap.CompiledPlan) (isolation.HarnessResource
 	if err != nil {
 		return isolation.HarnessResourceFingerprints{}, err
 	}
-	digest := strings.TrimPrefix(plan.DesiredState().ImageDigest, "sha256:")
+	imageReference := plan.DesiredState().NightlyWipe.RunJob.ImageReference
+	separator := strings.LastIndex(imageReference, "@sha256:")
+	if separator < 0 {
+		return isolation.HarnessResourceFingerprints{}, denied("image reference is not pinned by sha256")
+	}
+	digest := imageReference[separator+len("@sha256:"):]
 	if len(digest) != sha256.Size*2 {
 		return isolation.HarnessResourceFingerprints{}, denied("image digest is not a sha256 value")
 	}

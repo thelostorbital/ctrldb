@@ -223,7 +223,7 @@ func TestShowPlanGoldenOutputs(t *testing.T) {
 		t.Fatalf("show-plan --json = %+v", asJSON)
 	}
 	var packet Packet
-	if err := json.Unmarshal([]byte(asJSON.stdout), &packet); err != nil || packet.Schema != PacketSchemaV2 || packet.ApprovalReady ||
+	if err := json.Unmarshal([]byte(asJSON.stdout), &packet); err != nil || packet.Schema != PacketSchemaV3 || packet.ApprovalReady ||
 		len(packet.Blockers) != 4 || packet.Hashes.EnvelopeHash != "" || len(packet.Resources) != 24 || len(packet.Steps) != 18 {
 		t.Fatalf("packet decode = %v (%d resources, %d steps)", err, len(packet.Resources), len(packet.Steps))
 	}
@@ -264,7 +264,7 @@ func TestShowPlanRejectsUnavailableTrustedClock(t *testing.T) {
 
 func TestRenderRedactsSecretShapes(t *testing.T) {
 	t.Parallel()
-	packet := Packet{Schema: PacketSchemaV2, Plan: PacketPlan{PlanID: "plan-0123456789abcdef", Account: "token=ya29.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"}}
+	packet := Packet{Schema: PacketSchemaV3, Plan: PacketPlan{PlanID: "plan-0123456789abcdef", Account: "token=ya29.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"}}
 	packet.Recovery.Risks = []string{"-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----", "password: hunter2"}
 	rendered := strings.Join(RenderPacket(packet), "\n")
 	for _, secret := range []string{"ya29.", "MIIB", "hunter2"} {

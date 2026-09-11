@@ -48,12 +48,16 @@ func TestEnvelopeSealParseRoundTripIsCanonical(t *testing.T) {
 	if err != nil || again.SHA256() != envelope.SHA256() {
 		t.Fatalf("seal is not deterministic (err=%v)", err)
 	}
-	// No credential-shaped field names or provider output are present.
+	// No credential-shaped field names or provider output are present. The one
+	// command is the compiler-owned T7 entrypoint sealed into PlanV1.
 	lower := strings.ToLower(string(encoded))
-	for _, forbidden := range []string{"token", "password", "secret", "authorization", "selflink", "argv", "command\"", "gcloud"} {
+	for _, forbidden := range []string{"token", "password", "secret", "authorization", "selflink", "argv", "gcloud"} {
 		if strings.Contains(lower, forbidden) {
 			t.Fatalf("envelope contains forbidden material %q", forbidden)
 		}
+	}
+	if strings.Count(lower, `"command":"/ctrldb-wipe"`) != 1 {
+		t.Fatal("envelope does not contain exactly one sealed T7 command")
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,7 +36,6 @@ const (
 	operatorSupportRoleName    = "ctrldbTestOperatorSupport"
 	destructiveSupportRoleName = "ctrldbTestDestructiveSupport"
 	subnetUserRoleName         = "ctrldbTestSubnetUser"
-	wipeScheduleUTC            = "0 20 * * *"
 )
 
 var (
@@ -340,8 +340,16 @@ func desiredState(request CompileRequest) HarnessDesiredState {
 	return desiredStateFor(request.Configuration, request.Preflight.Account())
 }
 
+// HarnessDesiredStateMatches reports whether desired exactly matches the
+// compiler-owned projection for a validated manifest and approving account.
+// Provider composition uses it instead of maintaining a partial duplicate
+// comparison.
+func HarnessDesiredStateMatches(desired HarnessDesiredState, configuration config.HarnessConfiguration, account string) bool {
+	return equalCanonicalValue(desired, desiredStateFor(configuration, account))
+}
+
 func desiredStateFor(configuration config.HarnessConfiguration, account string) HarnessDesiredState {
-	return HarnessDesiredState{
+	desired := HarnessDesiredState{
 		Account: account, Project: configuration.Project(), Environment: configuration.Environment(), Region: configuration.Region(), Zone: configuration.Zone(),
 		CIDR: configuration.CIDR(), NamePrefix: configuration.NamePrefix(), Labels: configuration.Labels(), ControlBucket: configuration.ControlBucket(),
 		AuditBucket: configuration.AuditBucket(), VPC: configuration.VPC(), Subnet: configuration.Subnet(),
@@ -352,10 +360,42 @@ func desiredStateFor(configuration config.HarnessConfiguration, account string) 
 		CIPrincipal: configuration.CIPrincipal(), OperatorRole: operatorRoleName,
 		DestructiveRole: destructiveRoleName, OperatorSupportRole: operatorSupportRoleName,
 		DestructiveSupportRole: destructiveSupportRoleName, SubnetUserRole: subnetUserRoleName,
-		WipeRunJob:       configuration.WipeRunJob(),
-		WipeSchedulerJob: configuration.WipeSchedulerJob(), WipeScheduleUTC: wipeScheduleUTC,
-		ImageDigest:         configuration.ImageDigest(),
-		PlanValiditySeconds: int64(configuration.PlanValidity() / time.Second),
+		WipeRunJob:             configuration.WipeRunJob(),
+		WipeSchedulerJob:       configuration.WipeSchedulerJob(),
+		WipeMaxLifetimeSeconds: int64(configuration.Caps().MaxLifetime() / time.Second),
+		PlanValiditySeconds:    int64(configuration.PlanValidity() / time.Second),
+	}
+	desired.NightlyWipe = nightlyWipeDesiredStateWithImage(desired, configuration.ImageRepository()+"@"+configuration.ImageDigest())
+	return desired
+}
+
+func nightlyWipeDesiredState(desired HarnessDesiredState) NightlyWipeDesiredState {
+	return nightlyWipeDesiredStateWithImage(desired, desired.NightlyWipe.RunJob.ImageReference)
+}
+
+func nightlyWipeDesiredStateWithImage(desired HarnessDesiredState, imageReference string) NightlyWipeDesiredState {
+	args := []string{
+		"--mode=" + WipeModeTest,
+		"--project=" + desired.Project,
+		"--account=" + desired.WipePrincipal,
+		"--environment=" + desired.Environment,
+		"--control-bucket=" + desired.ControlBucket,
+		"--max-lifetime-seconds=" + strconv.FormatInt(desired.WipeMaxLifetimeSeconds, 10),
+	}
+	return NightlyWipeDesiredState{
+		RunJob: WipeRunJobDesiredState{ImageReference: imageReference, Command: WipeJobCommand, Args: args,
+			TaskCount: 1, Parallelism: 1, MaxRetries: 0, TaskTimeoutSeconds: 180, CPU: "1", Memory: "512Mi"},
+		Scheduler: WipeSchedulerDesiredState{ScheduleUTC: WipeScheduleUTC, TimeZone: WipeSchedulerTimeZone,
+			URI:        WipeRunJobsV2Endpoint + "projects/" + desired.Project + "/locations/" + desired.Region + "/jobs/" + desired.WipeRunJob + ":run",
+			HTTPMethod: WipeSchedulerHTTPMethod, OAuthServiceAccount: desired.WipePrincipal, OAuthScope: WipeOAuthScope,
+			AttemptDeadlineSeconds: 300, RetryCount: 0},
+		FirstRun: WipeFirstRunProtocol{ExecutionOrder: "after-job-before-scheduler", ResultPrefix: WipeRecordPrefix,
+			ResultSchema: WipeRecordSchemaV1, ExpectedRunNumber: 1, ExpectedDisposition: WipeFirstRunDisposition,
+			ExpectedDeletionCount: 0, RequireTerminalSuccess: true, RequireCreateOnlyResult: true},
+		Compensation: WipeCompensationPolicy{CreationPolicy: WipeCreatePolicy, AdoptionPolicy: WipeNoAdoptionPolicy,
+			UpdatePolicy: WipeNoUpdatePolicy, CreatedResourceBinding: WipeCreatedResourceBinding,
+			DeleteOrder: []string{"test-wipe-scheduler", "test-wipe-job"}, AutomaticDeleteEnabled: false,
+			DeletePreconditionPolicy: WipeDeletePreconditionPolicy, AmbiguousOutcomePolicy: WipeAmbiguousOutcomePolicy},
 	}
 }
 
@@ -434,17 +474,19 @@ type resourceDescriptor struct {
 }
 
 type resourceStateV1 struct {
-	Mode          string            `json:"mode"`
-	CIDR          string            `json:"cidr"`
-	Labels        map[string]string `json:"labels"`
-	Source        string            `json:"source"`
-	Targets       []string          `json:"targets"`
-	Protocol      string            `json:"protocol"`
-	Port          int               `json:"port"`
-	ScheduleUTC   string            `json:"scheduleUtc"`
-	ImageDigest   string            `json:"imageDigest"`
-	Principal     string            `json:"principal"`
-	ControlPrefix string            `json:"controlPrefix"`
+	Mode          string                     `json:"mode"`
+	CIDR          string                     `json:"cidr"`
+	Labels        map[string]string          `json:"labels"`
+	Source        string                     `json:"source"`
+	Targets       []string                   `json:"targets"`
+	Protocol      string                     `json:"protocol"`
+	Port          int                        `json:"port"`
+	ScheduleUTC   string                     `json:"scheduleUtc"`
+	ImageDigest   string                     `json:"imageDigest"`
+	RunJob        *WipeRunJobDesiredState    `json:"runJob,omitempty"`
+	Scheduler     *WipeSchedulerDesiredState `json:"scheduler,omitempty"`
+	Principal     string                     `json:"principal"`
+	ControlPrefix string                     `json:"controlPrefix"`
 }
 
 func desiredResourceDescriptor(resource DesiredResource, desired HarnessDesiredState) resourceDescriptor {
@@ -491,9 +533,11 @@ func desiredResourceDescriptor(resource DesiredResource, desired HarnessDesiredS
 	case "test-subnet-user-role":
 		state.Mode = "exact-subnetwork-use-capability"
 	case "test-wipe-job":
-		state.Mode, state.ImageDigest, state.Principal = "test-wipe", desired.ImageDigest, desired.WipePrincipal
+		run := desired.NightlyWipe.RunJob
+		state.Mode, state.ImageDigest, state.RunJob, state.Principal = "test-wipe", run.ImageReference, &run, desired.WipePrincipal
 	case "test-wipe-scheduler":
-		state.Mode, state.ScheduleUTC, state.Principal = "run-jobs-v2-oauth", desired.WipeScheduleUTC, desired.WipePrincipal
+		scheduler := desired.NightlyWipe.Scheduler
+		state.Mode, state.ScheduleUTC, state.Scheduler, state.Principal = "run-jobs-v2-oauth", scheduler.ScheduleUTC, &scheduler, desired.WipePrincipal
 	}
 	state.ControlPrefix = "test/"
 	return resourceDescriptor{Resource: copy, State: state}

@@ -1,7 +1,7 @@
 WF-TEST-01 apply packet · NOT APPROVAL-READY · plan plan-0123456789abcdef · AP-3 security-sensitive · valid
 blocker: component estimates for Cloud NAT, Scheduler, Run, Storage, logging, and transient tests are not sealed in PlanV1
 blocker: exact T5 IAM binding members, roles, and conditions are not serialized as reviewable PlanV1 fields
-blocker: BootstrapEnvelopeV1 has not been sealed, so its immutable hash is absent
+blocker: BootstrapEnvelopeV2 has not been sealed, so its immutable hash is absent
 blocker: live pricing, permission, storage, mutation, and T8 verification adapters are not wired
 project example-project · region us-central1 · zone us-central1-a · environment disposable-test (disposable) · account operator@example.invalid
 created 2026-09-07T12:01:00Z · expires 2026-09-07T13:01:00Z · generated 2026-09-07T12:30:00Z
@@ -29,8 +29,8 @@ created 2026-09-07T12:01:00Z · expires 2026-09-07T13:01:00Z · generated 2026-0
    test-operator-support-role iam.custom-role        global         permanent-singleton ctrldbTestOperatorSupport  fp 8917e075468352bc
    test-destructive-support-role iam.custom-role        global         permanent-singleton ctrldbTestDestructiveSupport  fp fca6bf72021021dd
    test-subnet-user-role    iam.custom-role        global         permanent-singleton ctrldbTestSubnetUser  fp b8049ac288c714f7
-   test-wipe-job            run.job                us-central1    permanent-singleton ctrldb-test-wipe  fp ebc491cdf2c6dfea
-   test-wipe-scheduler      scheduler.job          us-central1    permanent-singleton ctrldb-test-wipe-schedule  fp b0a8e2da2f042c5d
+   test-wipe-job            run.job                us-central1    permanent-singleton ctrldb-test-wipe  fp 73df711e6bc6fa5c
+   test-wipe-scheduler      scheduler.job          us-central1    permanent-singleton ctrldb-test-wipe-schedule  fp 33ba00cee55dfe76
    IAM bindings: k3 bucket IAM, t5 conditional project bindings, t6 control-prefix bindings (see step verification below)
 
 2. Identities and exact permission decisions
@@ -74,13 +74,21 @@ created 2026-09-07T12:01:00Z · expires 2026-09-07T13:01:00Z · generated 2026-0
    caps: e2-medium · 3 instances · 100 GiB disk · 28800 s lifetime
    permanent residuals (Cloud NAT, retained audit data, control bucket): audit bucket with locked 365-day retention; versioned control bucket; test harness singletons
 
-5. Production impact
+5. Immutable nightly wipe
+   image us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe@sha256:2222222222222222222222222222222222222222222222222222222222222222
+   command /ctrldb-wipe --mode=test-wipe --project=example-project --account=ctrldb-test-wipe@example-project.iam.gserviceaccount.com --environment=disposable-test --control-bucket=example-project-ctrldb-state --max-lifetime-seconds=28800
+   task count 1 · parallelism 1 · retries 0 · timeout 180s · CPU 1 · memory 512Mi
+   scheduler 0 20 * * * UTC · https://run.googleapis.com/v2/projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe:run · OAuth https://www.googleapis.com/auth/cloud-platform · deadline 300s · retries 0
+   first run: after-job-before-scheduler · run 1 · first-run-observe-only · deletions 0 · create-only result under test/wipe/
+   compensation: adoption forbidden · update forbidden · automatic delete false · order test-wipe-scheduler then test-wipe-job · ambiguous outcome pause-and-preserve
+
+6. Production impact
    downtime 0 s · exposure none
    no production database downtime; no production firewall rule or route is created, changed, or deleted; every mutation targets the reserved disposable namespace or the permanent control-plane buckets
    protection: production resources remain outside the reserved disposable namespace
    protection: permanent control resources are excluded from disposable cleanup
 
-6. Interruption, resume, compensation, teardown, residuals
+7. Interruption, resume, compensation, teardown, residuals
    interruption pauses at the current durable boundary; resume rediscovers live state before continuing; unknown outcomes are never guessed
    rollback: before the audit retention lock, remove only resources created by this operation
    rollback: after the lock, preserve both control buckets and converge or pause
@@ -109,13 +117,13 @@ created 2026-09-07T12:01:00Z · expires 2026-09-07T13:01:00Z · generated 2026-0
    risk: Cloud NAT and retained audit data continue to incur bounded cost
    WF-TEST-01 --teardown (AP-4) may delete only the recorded harness resources; the control and audit buckets are permanent
 
-7. Immutable hashes
-   PlanV1 1e86d374350ca9113549f0dfc0d1fc880c0eb2c67561db878972b9aaff21d755
-   document 8406f7dcaf93a579d079542b201b7c7685d4f067c737e5bb595bc9df13a68138
-   envelope binding a24de228276e0d35d3302e85ed7d1523141bb8a2717deaeb3b3175997ea54f1d
-   manifest 3b5219faf3cae4cdafcca9c5f596882ab1416213723ea565ca5dfc10d11ff861
+8. Immutable hashes
+   PlanV1 7e71f4a5d3e28b5cca53fcc2a52a210757055373de531e381f8a3038933d0e78
+   document a7dc90e6ebedaffe734f85a98a902559d43f1c72672ee520a3b457651f18e935
+   envelope binding 2a61b2f2134c800004f9f7cd05b6a3ba77b91aa5ab8622f848f91430b6d4c37f
+   manifest 0a52f12505defc5b38bb0484e79f6d2e1b28cd3f5ed84539da8d23e814bda46d
    observation fe7a96a96bd62e73228bee1be40986b089836744f69361d9bcfdf5ca3e3f9ff6 · permissions e5dfeded150c08c32de89b7b810819185c88406b223ec692a99ff4bccbc45316
-   image sha256:2222222222222222222222222222222222222222222222222222222222222222
+   image us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe@sha256:2222222222222222222222222222222222222222222222222222222222222222
    bootstrap envelope: absent (approval blocked)
 
 apply: live apply not authorized in this build

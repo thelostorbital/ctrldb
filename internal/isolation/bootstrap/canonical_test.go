@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -181,18 +182,68 @@ func TestCompiledPlanHashBindsManifestObservationAndEnvelope(t *testing.T) {
 	}
 }
 
-func TestCompiledPlanContainsNoCommandOrSecretBearingFields(t *testing.T) {
+func TestCompiledPlanContainsOnlyTheSealedWipeCommandAndNoSecretBearingFields(t *testing.T) {
 	t.Parallel()
 
 	encoded := mustCanonical(t, mustCompile(t, validCompileRequest(t)))
-	for _, forbidden := range []string{`"argv"`, `"command"`, `"token"`, `"credential"`, `"mongoUri"`, `"password"`} {
+	for _, forbidden := range []string{`"argv"`, `"token"`, `"credential"`, `"mongoUri"`, `"password"`} {
 		if bytes.Contains(bytes.ToLower(encoded), bytes.ToLower([]byte(forbidden))) {
 			t.Fatalf("canonical plan contains forbidden provider or secret-bearing field %q", forbidden)
 		}
 	}
+	if !bytes.Contains(encoded, []byte(`"command":"/ctrldb-wipe"`)) ||
+		!bytes.Contains(encoded, []byte(`"args":["--mode=test-wipe"`)) {
+		t.Fatal("canonical plan omitted the sealed T7 command or fixed argument vector")
+	}
 	if !bytes.Contains(encoded, []byte(`"executingIdentity":"human"`)) ||
 		!bytes.Contains(encoded, []byte(`"boundary":"audit-retention-lock"`)) {
 		t.Fatal("canonical plan omitted required identity or irreversible-boundary metadata")
+	}
+}
+
+func TestCompiledPlanRejectsRehashedT7ContractTampering(t *testing.T) {
+	t.Parallel()
+
+	compiled := mustCompile(t, validCompileRequest(t))
+	tests := map[string]func(*NightlyWipeDesiredState){
+		"command":            func(value *NightlyWipeDesiredState) { value.RunJob.Command = "/bin/sh" },
+		"args":               func(value *NightlyWipeDesiredState) { value.RunJob.Args[0] = "--mode=other" },
+		"task count":         func(value *NightlyWipeDesiredState) { value.RunJob.TaskCount = 2 },
+		"parallelism":        func(value *NightlyWipeDesiredState) { value.RunJob.Parallelism = 2 },
+		"run retries":        func(value *NightlyWipeDesiredState) { value.RunJob.MaxRetries = 1 },
+		"task timeout":       func(value *NightlyWipeDesiredState) { value.RunJob.TaskTimeoutSeconds++ },
+		"cpu":                func(value *NightlyWipeDesiredState) { value.RunJob.CPU = "2" },
+		"memory":             func(value *NightlyWipeDesiredState) { value.RunJob.Memory = "1Gi" },
+		"scheduler URI":      func(value *NightlyWipeDesiredState) { value.Scheduler.URI += "/foreign" },
+		"scheduler OAuth":    func(value *NightlyWipeDesiredState) { value.Scheduler.OAuthScope = "openid" },
+		"scheduler deadline": func(value *NightlyWipeDesiredState) { value.Scheduler.AttemptDeadlineSeconds++ },
+		"scheduler retries":  func(value *NightlyWipeDesiredState) { value.Scheduler.RetryCount = 1 },
+		"first-run deletion": func(value *NightlyWipeDesiredState) { value.FirstRun.ExpectedDeletionCount = 1 },
+		"first-run result":   func(value *NightlyWipeDesiredState) { value.FirstRun.RequireCreateOnlyResult = false },
+		"automatic rollback": func(value *NightlyWipeDesiredState) { value.Compensation.AutomaticDeleteEnabled = true },
+		"rollback adoption":  func(value *NightlyWipeDesiredState) { value.Compensation.AdoptionPolicy = "allowed" },
+		"rollback order":     func(value *NightlyWipeDesiredState) { slices.Reverse(value.Compensation.DeleteOrder) },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			encoded := rehashedMutation(t, compiled, func(payload *compiledPayloadV1) { mutate(&payload.Desired.NightlyWipe) })
+			if _, err := ParseCompiledPlan(encoded); !errors.Is(err, ErrInvalidCompiledPlan) {
+				t.Fatalf("ParseCompiledPlan(tampered T7) error = %v; want ErrInvalidCompiledPlan", err)
+			}
+		})
+	}
+}
+
+func TestDesiredStateReturnsDetachedT7Slices(t *testing.T) {
+	t.Parallel()
+
+	compiled := mustCompile(t, validCompileRequest(t))
+	desired := compiled.DesiredState()
+	desired.NightlyWipe.RunJob.Args[0] = "tampered"
+	desired.NightlyWipe.Compensation.DeleteOrder[0] = "tampered"
+	fresh := compiled.DesiredState()
+	if fresh.NightlyWipe.RunJob.Args[0] == "tampered" || fresh.NightlyWipe.Compensation.DeleteOrder[0] == "tampered" {
+		t.Fatal("DesiredState() aliases canonical T7 slices")
 	}
 }
 
@@ -205,7 +256,7 @@ func rehashedMutation(t *testing.T, compiled CompiledPlan, mutate func(*compiled
 	if err != nil {
 		t.Fatalf("hashJSON(payload) unexpected error: %v", err)
 	}
-	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV3, Payload: payload, DocumentSHA256: hash})
+	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV4, Payload: payload, DocumentSHA256: hash})
 	if err != nil {
 		t.Fatalf("json.Marshal(wire) unexpected error: %v", err)
 	}

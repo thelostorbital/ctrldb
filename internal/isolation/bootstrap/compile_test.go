@@ -69,6 +69,26 @@ func TestCompileProducesCompleteWFTestPlan(t *testing.T) {
 		desired.SubnetUserRole != subnetUserRoleName {
 		t.Fatalf("DesiredState() lost split least-privilege roles: %#v", desired)
 	}
+	wipe := desired.NightlyWipe
+	if wipe.RunJob.ImageReference != "us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe@sha256:"+strings.Repeat("2", 64) ||
+		wipe.RunJob.Command != WipeJobCommand || wipe.RunJob.TaskCount != 1 || wipe.RunJob.Parallelism != 1 ||
+		wipe.RunJob.MaxRetries != 0 || wipe.RunJob.TaskTimeoutSeconds != 180 || wipe.RunJob.CPU != "1" || wipe.RunJob.Memory != "512Mi" ||
+		!slices.Equal(wipe.RunJob.Args, []string{"--mode=test-wipe", "--project=example-project", "--account=ctrldb-test-wipe@example-project.iam.gserviceaccount.com", "--environment=disposable-test", "--control-bucket=example-project-ctrldb-state", "--max-lifetime-seconds=28800"}) {
+		t.Fatalf("T7 Run desired state is incomplete: %#v", wipe.RunJob)
+	}
+	if wipe.Scheduler.ScheduleUTC != WipeScheduleUTC || wipe.Scheduler.TimeZone != WipeSchedulerTimeZone ||
+		wipe.Scheduler.URI != WipeRunJobsV2Endpoint+"projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe:run" ||
+		wipe.Scheduler.HTTPMethod != WipeSchedulerHTTPMethod || wipe.Scheduler.OAuthScope != WipeOAuthScope ||
+		wipe.Scheduler.OAuthServiceAccount != desired.WipePrincipal || wipe.Scheduler.AttemptDeadlineSeconds != 300 || wipe.Scheduler.RetryCount != 0 {
+		t.Fatalf("T7 Scheduler desired state is incomplete: %#v", wipe.Scheduler)
+	}
+	if wipe.FirstRun.ExpectedRunNumber != 1 || wipe.FirstRun.ExpectedDisposition != WipeFirstRunDisposition ||
+		wipe.FirstRun.ExpectedDeletionCount != 0 || !wipe.FirstRun.RequireTerminalSuccess || !wipe.FirstRun.RequireCreateOnlyResult ||
+		wipe.Compensation.AutomaticDeleteEnabled || wipe.Compensation.UpdatePolicy != WipeNoUpdatePolicy ||
+		wipe.Compensation.AdoptionPolicy != WipeNoAdoptionPolicy ||
+		!slices.Equal(wipe.Compensation.DeleteOrder, []string{"test-wipe-scheduler", "test-wipe-job"}) {
+		t.Fatalf("T7 first-run or compensation contract is incomplete: %#v", wipe)
+	}
 	resourceIDs := make(map[string]struct{})
 	for _, resource := range compiled.DesiredResources() {
 		if resource.Permanence != PermanentSingleton {

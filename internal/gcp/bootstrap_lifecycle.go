@@ -84,14 +84,7 @@ func NewBootstrapLifecyclePort(options BootstrapLifecyclePortOptions) (*Bootstra
 }
 
 func lifecycleConfigurationMatches(desired bootstrap.HarnessDesiredState, actual config.HarnessConfiguration, account string) bool {
-	return desired.Account == account && desired.Project == actual.Project() &&
-		desired.Environment == actual.Environment() && desired.Region == actual.Region() && desired.Zone == actual.Zone() &&
-		desired.ControlBucket == actual.ControlBucket() && desired.AuditBucket == actual.AuditBucket() &&
-		desired.NamePrefix == actual.NamePrefix() && desired.VPC == actual.VPC() && desired.Subnet == actual.Subnet() &&
-		desired.CIDR == actual.CIDR() && desired.Router == actual.Router() && desired.NAT == actual.NAT() &&
-		desired.OperatorPrincipal == actual.OperatorPrincipal() &&
-		desired.DestructivePrincipal == actual.DestructivePrincipal() && desired.VMPrincipal == actual.VMPrincipal() &&
-		desired.WipePrincipal == actual.WipeServiceAccount() && desired.CIPrincipal == actual.CIPrincipal()
+	return bootstrap.HarnessDesiredStateMatches(desired, actual, account)
 }
 
 func (port *BootstrapLifecyclePort) ObserveIntent(

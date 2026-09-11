@@ -15,9 +15,26 @@ import (
 )
 
 const (
-	CompiledPlanSchemaV3       = "ctrldb.ctrlboard.dev/wf-test-plan/v3"
+	CompiledPlanSchemaV4       = "ctrldb.ctrlboard.dev/wf-test-plan/v4"
 	PermissionEvidenceSchemaV2 = "ctrldb.ctrlboard.dev/permission-evidence/v2"
 	WorkflowID                 = isolation.WFTestWorkflowID
+
+	WipeModeTest                 = "test-wipe"
+	WipeJobCommand               = "/ctrldb-wipe"
+	WipeScheduleUTC              = "0 20 * * *"
+	WipeSchedulerTimeZone        = "UTC"
+	WipeSchedulerHTTPMethod      = "POST"
+	WipeOAuthScope               = "https://www.googleapis.com/auth/cloud-platform"
+	WipeRunJobsV2Endpoint        = "https://run.googleapis.com/v2/"
+	WipeRecordSchemaV1           = "ctrldb.ctrlboard.dev/test-wipe/v1"
+	WipeRecordPrefix             = "test/wipe/"
+	WipeFirstRunDisposition      = "first-run-observe-only"
+	WipeCreatePolicy             = "sealed-absence-create-only"
+	WipeNoAdoptionPolicy         = "forbidden"
+	WipeNoUpdatePolicy           = "forbidden"
+	WipeCreatedResourceBinding   = "durable-step-result-provider-incarnation"
+	WipeAmbiguousOutcomePolicy   = "pause-and-preserve"
+	WipeDeletePreconditionPolicy = "provider-incarnation-precondition-required"
 )
 
 var (
@@ -150,38 +167,93 @@ type DesiredResource struct {
 // HarnessDesiredState preserves all explicit manifest selections needed by
 // later typed adapters. Protocol-owned constants are named separately.
 type HarnessDesiredState struct {
-	Account                string            `json:"account"`
-	Project                string            `json:"project"`
-	Environment            string            `json:"environment"`
-	Region                 string            `json:"region"`
-	Zone                   string            `json:"zone"`
-	CIDR                   string            `json:"cidr"`
-	NamePrefix             string            `json:"namePrefix"`
-	Labels                 map[string]string `json:"labels"`
-	ControlBucket          string            `json:"controlBucket"`
-	AuditBucket            string            `json:"auditBucket"`
-	VPC                    string            `json:"vpc"`
-	Subnet                 string            `json:"subnet"`
-	Router                 string            `json:"router"`
-	NAT                    string            `json:"nat"`
-	IAPFirewall            string            `json:"iapFirewall"`
-	InternalFirewall       string            `json:"internalFirewall"`
-	NodeTag                string            `json:"nodeTag"`
-	OperatorPrincipal      string            `json:"operatorPrincipal"`
-	DestructivePrincipal   string            `json:"destructivePrincipal"`
-	VMPrincipal            string            `json:"vmPrincipal"`
-	WipePrincipal          string            `json:"wipePrincipal"`
-	CIPrincipal            string            `json:"ciPrincipal"`
-	OperatorRole           string            `json:"operatorRole"`
-	DestructiveRole        string            `json:"destructiveRole"`
-	OperatorSupportRole    string            `json:"operatorSupportRole"`
-	DestructiveSupportRole string            `json:"destructiveSupportRole"`
-	SubnetUserRole         string            `json:"subnetUserRole"`
-	WipeRunJob             string            `json:"wipeRunJob"`
-	WipeSchedulerJob       string            `json:"wipeSchedulerJob"`
-	WipeScheduleUTC        string            `json:"wipeScheduleUtc"`
-	ImageDigest            string            `json:"imageDigest"`
-	PlanValiditySeconds    int64             `json:"planValiditySeconds"`
+	Account                string                  `json:"account"`
+	Project                string                  `json:"project"`
+	Environment            string                  `json:"environment"`
+	Region                 string                  `json:"region"`
+	Zone                   string                  `json:"zone"`
+	CIDR                   string                  `json:"cidr"`
+	NamePrefix             string                  `json:"namePrefix"`
+	Labels                 map[string]string       `json:"labels"`
+	ControlBucket          string                  `json:"controlBucket"`
+	AuditBucket            string                  `json:"auditBucket"`
+	VPC                    string                  `json:"vpc"`
+	Subnet                 string                  `json:"subnet"`
+	Router                 string                  `json:"router"`
+	NAT                    string                  `json:"nat"`
+	IAPFirewall            string                  `json:"iapFirewall"`
+	InternalFirewall       string                  `json:"internalFirewall"`
+	NodeTag                string                  `json:"nodeTag"`
+	OperatorPrincipal      string                  `json:"operatorPrincipal"`
+	DestructivePrincipal   string                  `json:"destructivePrincipal"`
+	VMPrincipal            string                  `json:"vmPrincipal"`
+	WipePrincipal          string                  `json:"wipePrincipal"`
+	CIPrincipal            string                  `json:"ciPrincipal"`
+	OperatorRole           string                  `json:"operatorRole"`
+	DestructiveRole        string                  `json:"destructiveRole"`
+	OperatorSupportRole    string                  `json:"operatorSupportRole"`
+	DestructiveSupportRole string                  `json:"destructiveSupportRole"`
+	SubnetUserRole         string                  `json:"subnetUserRole"`
+	WipeRunJob             string                  `json:"wipeRunJob"`
+	WipeSchedulerJob       string                  `json:"wipeSchedulerJob"`
+	WipeMaxLifetimeSeconds int64                   `json:"wipeMaxLifetimeSeconds"`
+	NightlyWipe            NightlyWipeDesiredState `json:"nightlyWipe"`
+	PlanValiditySeconds    int64                   `json:"planValiditySeconds"`
+}
+
+// NightlyWipeDesiredState is the complete immutable T7 contract. It is
+// provider-independent but intentionally exhaustive: adapters may translate
+// these fields to a typed provider request, never supply omitted defaults.
+type NightlyWipeDesiredState struct {
+	RunJob       WipeRunJobDesiredState    `json:"runJob"`
+	Scheduler    WipeSchedulerDesiredState `json:"scheduler"`
+	FirstRun     WipeFirstRunProtocol      `json:"firstRun"`
+	Compensation WipeCompensationPolicy    `json:"compensation"`
+}
+
+type WipeRunJobDesiredState struct {
+	ImageReference     string   `json:"imageReference"`
+	Command            string   `json:"command"`
+	Args               []string `json:"args"`
+	TaskCount          int64    `json:"taskCount"`
+	Parallelism        int64    `json:"parallelism"`
+	MaxRetries         int64    `json:"maxRetries"`
+	TaskTimeoutSeconds int64    `json:"taskTimeoutSeconds"`
+	CPU                string   `json:"cpu"`
+	Memory             string   `json:"memory"`
+}
+
+type WipeSchedulerDesiredState struct {
+	ScheduleUTC            string `json:"scheduleUtc"`
+	TimeZone               string `json:"timeZone"`
+	URI                    string `json:"uri"`
+	HTTPMethod             string `json:"httpMethod"`
+	OAuthServiceAccount    string `json:"oauthServiceAccount"`
+	OAuthScope             string `json:"oauthScope"`
+	AttemptDeadlineSeconds int64  `json:"attemptDeadlineSeconds"`
+	RetryCount             int64  `json:"retryCount"`
+}
+
+type WipeFirstRunProtocol struct {
+	ExecutionOrder          string `json:"executionOrder"`
+	ResultPrefix            string `json:"resultPrefix"`
+	ResultSchema            string `json:"resultSchema"`
+	ExpectedRunNumber       uint64 `json:"expectedRunNumber"`
+	ExpectedDisposition     string `json:"expectedDisposition"`
+	ExpectedDeletionCount   int64  `json:"expectedDeletionCount"`
+	RequireTerminalSuccess  bool   `json:"requireTerminalSuccess"`
+	RequireCreateOnlyResult bool   `json:"requireCreateOnlyResult"`
+}
+
+type WipeCompensationPolicy struct {
+	CreationPolicy           string   `json:"creationPolicy"`
+	AdoptionPolicy           string   `json:"adoptionPolicy"`
+	UpdatePolicy             string   `json:"updatePolicy"`
+	CreatedResourceBinding   string   `json:"createdResourceBinding"`
+	DeleteOrder              []string `json:"deleteOrder"`
+	AutomaticDeleteEnabled   bool     `json:"automaticDeleteEnabled"`
+	DeletePreconditionPolicy string   `json:"deletePreconditionPolicy"`
+	AmbiguousOutcomePolicy   string   `json:"ambiguousOutcomePolicy"`
 }
 
 // RunLimits is the exact future disposable-run ceiling recorded by the plan.

@@ -22,7 +22,7 @@ const (
 	schemaRunJobUpdate   = "gcloud-560/run-jobs-update-v1"
 	schemaRunJobList     = "gcloud-560/run-jobs-list-identity-v1"
 	// WipeJobCommand is the fixed entrypoint inside the immutable wipe image.
-	WipeJobCommand = "/ctrldb-wipe"
+	WipeJobCommand = bootstrap.WipeJobCommand
 	maxRunJobArgs  = 16
 	runJobFormat   = "json(metadata.name,metadata.uid,metadata.generation,spec.template.spec.template.spec.containers.image," +
 		"spec.template.spec.template.spec.containers.command,spec.template.spec.template.spec.containers.args," +
@@ -45,6 +45,20 @@ type RunJobSpec struct {
 	TaskTimeout    time.Duration
 	CPU            string
 	Memory         string
+}
+
+// RunJobSpecFromDesired translates only a complete compiler-owned T7
+// contract. No provider default or caller-selected argv can enter the job.
+func RunJobSpecFromDesired(desired bootstrap.HarnessDesiredState) (RunJobSpec, error) {
+	if !bootstrap.NightlyWipeContractMatches(desired) {
+		return RunJobSpec{}, runError(RunFailureInvalid, "T7 desired state")
+	}
+	run := desired.NightlyWipe.RunJob
+	return RunJobSpec{
+		Name: desired.WipeRunJob, Region: desired.Region, ImageDigest: run.ImageReference,
+		ServiceAccount: desired.WipePrincipal, Args: append([]string(nil), run.Args...),
+		TaskTimeout: time.Duration(run.TaskTimeoutSeconds) * time.Second, CPU: run.CPU, Memory: run.Memory,
+	}, nil
 }
 
 // RunJobObservation is the typed, provider-output-free result of describe,

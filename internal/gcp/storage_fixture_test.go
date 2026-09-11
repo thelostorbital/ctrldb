@@ -67,7 +67,9 @@ func storageFixturePlan(t *testing.T) bootstrap.CompiledPlan {
 		CreatedAt: createdAt, ExpiresAt: createdAt.Add(time.Hour), LocalPolicyHash: hexRepeat("a"), ApprovedPolicyHash: hexRepeat("a"),
 		Pricing: bootstrap.PricingEvidence{MachineType: "e2-medium", Region: storageTestRegion, Zone: "us-central1-a", GuestCPUs: 2, MemoryMiB: 4096,
 			DiskGiB: 100, Instances: 3, LifetimeSeconds: int64((8 * time.Hour) / time.Second), EstimatedRunMicros: 5_000_000, Currency: "USD",
-			PriceTableDate: "2026-09-09", Schema: bootstrap.PricingSchemaV1, ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute)},
+			PriceTableDate: "2026-09-09", PriceTableRevision: hexRepeat("b"), PriceTableRegions: []string{storageTestRegion},
+			Sources: []bootstrap.PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-09", Selection: "fictional test pricing"}},
+			Schema:  bootstrap.PricingSchemaV2, ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute)},
 	}
 	request.Pricing.Revision = revisionOf(t, request.Pricing)
 	grants := make([]bootstrap.PermissionGrant, 0)

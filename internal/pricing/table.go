@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -231,6 +232,24 @@ func (table Table) Currency() string { return table.wire.Currency }
 
 // Sources returns detached copies of every cited pricing page.
 func (table Table) Sources() []Source { return append([]Source(nil), table.wire.Sources...) }
+
+// Regions returns the canonical, duplicate-free set covered by any price in
+// the exact table bytes.
+func (table Table) Regions() []string {
+	seen := make(map[string]struct{}, len(table.machines)+len(table.disks))
+	for key := range table.machines {
+		seen[key.region] = struct{}{}
+	}
+	for key := range table.disks {
+		seen[key.region] = struct{}{}
+	}
+	regions := make([]string, 0, len(seen))
+	for region := range seen {
+		regions = append(regions, region)
+	}
+	sort.Strings(regions)
+	return regions
+}
 
 // Machines returns detached copies of every priced machine shape.
 func (table Table) Machines() []MachinePrice {

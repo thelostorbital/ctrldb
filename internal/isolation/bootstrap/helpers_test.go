@@ -46,9 +46,13 @@ func validCompileRequest(t *testing.T) CompileRequest {
 			EstimatedRunMicros: 5_000_000,
 			Currency:           "USD",
 			PriceTableDate:     "2026-09-07",
-			Schema:             PricingSchemaV1,
-			ObservedAt:         testNow.Add(-time.Minute),
-			ValidUntil:         testNow.Add(4 * time.Minute),
+			PriceTableRevision: repeatedHex("b"),
+			PriceTableRegions:  []string{testRegion},
+			Sources: []PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing",
+				RetrievedAt: "2026-09-07", Selection: "fictional test pricing"}},
+			Schema:     PricingSchemaV2,
+			ObservedAt: testNow.Add(-time.Minute),
+			ValidUntil: testNow.Add(4 * time.Minute),
 		},
 	}
 	refreshPricingRevision(t, &request.Pricing)

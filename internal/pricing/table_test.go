@@ -139,8 +139,11 @@ func TestParseTableExposesDetachedCopies(t *testing.T) {
 	table.Machines()[0].HourNanos = 1
 	table.Disks()[0].GiBHourNanos = 1
 	table.Sources()[0].URL = "https://tampered.example.invalid/"
+	regions := table.Regions()
+	regions[0] = "europe-west1"
 	price, ok := table.Machine(testRegion, testMachine)
-	if !ok || price.HourNanos != 33_503_000 || table.Sources()[0].URL != "https://cloud.google.com/fixture-pricing" {
+	if !ok || price.HourNanos != 33_503_000 || table.Sources()[0].URL != "https://cloud.google.com/fixture-pricing" ||
+		len(table.Regions()) != 1 || table.Regions()[0] != testRegion {
 		t.Fatal("accessor results are not detached from the table")
 	}
 	if _, ok := table.Machine("europe-west1", testMachine); ok {

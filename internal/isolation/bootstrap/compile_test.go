@@ -294,6 +294,15 @@ func TestCompileRejectsUnresolvedOrAmbiguousPricing(t *testing.T) {
 		{name: "negative cost", mutate: func(value *CompileRequest) { value.Pricing.EstimatedRunMicros = -1 }},
 		{name: "future price table", mutate: func(value *CompileRequest) { value.Pricing.PriceTableDate = "2026-09-08" }},
 		{name: "stale price table", mutate: func(value *CompileRequest) { value.Pricing.PriceTableDate = "2026-08-01" }},
+		{name: "missing table revision", mutate: func(value *CompileRequest) { value.Pricing.PriceTableRevision = "" }},
+		{name: "missing region coverage", mutate: func(value *CompileRequest) { value.Pricing.PriceTableRegions = nil }},
+		{name: "selected region absent from coverage", mutate: func(value *CompileRequest) { value.Pricing.PriceTableRegions = []string{"europe-west1"} }},
+		{name: "duplicate region coverage", mutate: func(value *CompileRequest) { value.Pricing.PriceTableRegions = []string{testRegion, testRegion} }},
+		{name: "unsorted region coverage", mutate: func(value *CompileRequest) { value.Pricing.PriceTableRegions = []string{testRegion, "asia-south1"} }},
+		{name: "missing sources", mutate: func(value *CompileRequest) { value.Pricing.Sources = nil }},
+		{name: "non-official source", mutate: func(value *CompileRequest) { value.Pricing.Sources[0].URL = "https://example.invalid/pricing" }},
+		{name: "source date mismatch", mutate: func(value *CompileRequest) { value.Pricing.Sources[0].RetrievedAt = "2026-09-06" }},
+		{name: "blank source selection", mutate: func(value *CompileRequest) { value.Pricing.Sources[0].Selection = " " }},
 		{name: "expired pricing", mutate: func(value *CompileRequest) { value.Pricing.ValidUntil = value.CreatedAt }},
 		{name: "unknown schema", mutate: func(value *CompileRequest) { value.Pricing.Schema = "pricing/v2" }},
 	}
@@ -375,6 +384,9 @@ func TestCompiledPlanGettersAreDetached(t *testing.T) {
 	plan.Steps[0].ID = "tampered"
 	permissions := compiled.PermissionEvidence()
 	permissions.Grants[0].Granted = false
+	pricing := compiled.Pricing()
+	pricing.PriceTableRegions[0] = "tampered"
+	pricing.Sources[0].URL = "https://cloud.google.com/tampered"
 	if !bytes.Equal(original, mustCanonical(t, compiled)) {
 		t.Fatal("detached getter mutation changed compiled plan")
 	}

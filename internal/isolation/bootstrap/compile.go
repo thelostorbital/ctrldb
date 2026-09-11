@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	PricingSchemaV1      = "ctrldb.ctrlboard.dev/pricing-evidence/v1"
+	PricingSchemaV2      = "ctrldb.ctrlboard.dev/pricing-evidence/v2"
 	minimumPlanValidity  = 30 * time.Minute
 	maximumPricingAge    = 31 * 24 * time.Hour
 	maximumExactMicros   = int64(1 << 53)
@@ -35,8 +35,11 @@ const (
 )
 
 var (
-	sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	planIDPattern = regexp.MustCompile(`^plan-[0-9a-f]{16}$`)
+	sha256Pattern           = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	planIDPattern           = regexp.MustCompile(`^plan-[0-9a-f]{16}$`)
+	pricingRegionPattern    = regexp.MustCompile(`^[a-z]+(?:-[a-z]+)+[0-9]+$`)
+	pricingSourceIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	pricingSourceURLPattern = regexp.MustCompile(`^https://cloud\.google\.com/[^\s"]*$`)
 )
 
 var requiredAPIs = [...]string{
@@ -179,7 +182,8 @@ func validateCompileRequest(request CompileRequest) error {
 
 func validatePricing(request CompileRequest) error {
 	price := request.Pricing
-	if price.Schema != PricingSchemaV1 || !sha256Pattern.MatchString(price.Revision) ||
+	if price.Schema != PricingSchemaV2 || !sha256Pattern.MatchString(price.Revision) ||
+		!sha256Pattern.MatchString(price.PriceTableRevision) ||
 		price.MachineType != request.Configuration.Caps().MaxMachineType() ||
 		price.Region != request.Configuration.Region() || price.Zone != request.Configuration.Zone() ||
 		price.GuestCPUs <= 0 || price.MemoryMiB <= 0 || price.EstimatedRunMicros < 0 ||
@@ -199,6 +203,9 @@ func validatePricing(request CompileRequest) error {
 	if price.EstimatedRunMicros > request.Configuration.Caps().MaxEstimatedCostMicros() {
 		return blocked("run cost cap")
 	}
+	if !validPricingProvenance(price) {
+		return invalidCompile("pricing provenance")
+	}
 	if revision, err := pricingEvidenceRevision(price); err != nil || revision != price.Revision {
 		return invalidCompile("pricing revision")
 	}
@@ -216,6 +223,27 @@ func validatePricing(request CompileRequest) error {
 		return blocked("machine capability")
 	}
 	return nil
+}
+
+func validPricingProvenance(price PricingEvidence) bool {
+	if len(price.PriceTableRegions) == 0 || len(price.Sources) == 0 {
+		return false
+	}
+	regionPresent := false
+	for index, region := range price.PriceTableRegions {
+		if !pricingRegionPattern.MatchString(region) || (index > 0 && price.PriceTableRegions[index-1] >= region) {
+			return false
+		}
+		regionPresent = regionPresent || region == price.Region
+	}
+	for index, source := range price.Sources {
+		if !pricingSourceIDPattern.MatchString(source.ID) || !pricingSourceURLPattern.MatchString(source.URL) ||
+			strings.TrimSpace(source.Selection) == "" || source.Selection != strings.TrimSpace(source.Selection) ||
+			source.RetrievedAt != price.PriceTableDate || (index > 0 && price.Sources[index-1].ID >= source.ID) {
+			return false
+		}
+	}
+	return regionPresent
 }
 
 func pricingEvidenceRevision(value PricingEvidence) (string, error) {

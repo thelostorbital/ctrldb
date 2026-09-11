@@ -37,7 +37,7 @@ func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	if err != nil || digest != value.documentHash {
 		return nil, invalidCompiled("document hash")
 	}
-	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV1, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
+	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV2, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
 }
 
 // ParseCompiledPlan accepts only canonical JSON with a complete valid
@@ -59,7 +59,7 @@ func ParseCompiledPlan(encoded []byte) (CompiledPlan, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return CompiledPlan{}, invalidCompiled("trailing data")
 	}
-	if wire.SchemaVersion != CompiledPlanSchemaV1 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
+	if wire.SchemaVersion != CompiledPlanSchemaV2 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
 		return CompiledPlan{}, invalidCompiled("schema or document hash")
 	}
 	contract, err := validateCompiledPayload(wire.Payload)
@@ -188,8 +188,9 @@ func validateLimitsAndPricing(limits RunLimits, price PricingEvidence, plan doma
 		limits.MaximumDiskGiB <= 0 || limits.MaximumInstances <= 0 || limits.MaximumLifetimeSec <= 0 ||
 		limits.MaximumCostMicros < 0 || limits.MaximumCostMicros > maximumExactMicros ||
 		limits.EstimatedCostMicros != price.EstimatedRunMicros || limits.EstimatedCostMicros < 0 ||
-		limits.EstimatedCostMicros > limits.MaximumCostMicros || price.Schema != PricingSchemaV1 ||
-		!sha256Pattern.MatchString(price.Revision) || !validUTC(price.ObservedAt) || !validUTC(price.ValidUntil) ||
+		limits.EstimatedCostMicros > limits.MaximumCostMicros || price.Schema != PricingSchemaV2 ||
+		!sha256Pattern.MatchString(price.Revision) || !sha256Pattern.MatchString(price.PriceTableRevision) ||
+		!validPricingProvenance(price) || !validUTC(price.ObservedAt) || !validUTC(price.ValidUntil) ||
 		!price.ObservedAt.Before(price.ValidUntil) || price.ObservedAt.After(plan.CreatedAt) ||
 		!plan.CreatedAt.Before(price.ValidUntil) {
 		return invalidCompiled("limits or pricing")
@@ -282,6 +283,7 @@ func clonePayload(payload compiledPayloadV1) compiledPayloadV1 {
 	payload.Plan = clonePlan(payload.Plan)
 	payload.Desired = cloneDesired(payload.Desired)
 	payload.DesiredResources = append([]DesiredResource(nil), payload.DesiredResources...)
+	payload.Pricing = clonePricingEvidence(payload.Pricing)
 	payload.Permissions = clonePermissionEvidence(payload.Permissions)
 	payload.CleanupCapabilities = append([]isolation.CleanupCapability(nil), payload.CleanupCapabilities...)
 	payload.Intents = cloneIntents(payload.Intents)
@@ -298,6 +300,12 @@ func clonePlan(plan domain.Plan) domain.Plan {
 
 func cloneDesired(value HarnessDesiredState) HarnessDesiredState {
 	value.Labels = cloneMap(value.Labels)
+	return value
+}
+
+func clonePricingEvidence(value PricingEvidence) PricingEvidence {
+	value.PriceTableRegions = cloneStrings(value.PriceTableRegions)
+	value.Sources = append([]PricingSource(nil), value.Sources...)
 	return value
 }
 

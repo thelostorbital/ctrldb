@@ -29,7 +29,7 @@ func TestParseCompiledPlanRejectsMalformedOrNoncanonicalDocuments(t *testing.T) 
 		{name: "noncanonical whitespace", encoded: append([]byte("\n"), valid...)},
 		{name: "duplicate top level", encoded: []byte(`{"schemaVersion":"a","schemaVersion":"b","payload":{},"documentSha256":"` + repeatedHex("a") + `"}`)},
 		{name: "unknown top level", encoded: addTopLevelField(t, valid, "unknown", true)},
-		{name: "wrong schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "wf-test-plan/v2" })},
+		{name: "wrong schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "wf-test-plan/v3" })},
 		{name: "outer hash mismatch", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.DocumentSHA256 = repeatedHex("f") })},
 	}
 	for _, test := range tests {
@@ -82,6 +82,9 @@ func TestParseCompiledPlanRejectsRehashedSemanticTampering(t *testing.T) {
 		{name: "cost cap bypass", mutate: func(value *compiledPayloadV1) { value.Limits.MaximumCostMicros++ }},
 		{name: "estimated cost mismatch", mutate: func(value *compiledPayloadV1) { value.Limits.EstimatedCostMicros++ }},
 		{name: "pricing cost driver", mutate: func(value *compiledPayloadV1) { value.Pricing.DiskGiB-- }},
+		{name: "pricing table revision", mutate: func(value *compiledPayloadV1) { value.Pricing.PriceTableRevision = repeatedHex("c") }},
+		{name: "pricing region coverage", mutate: func(value *compiledPayloadV1) { value.Pricing.PriceTableRegions[0] = "europe-west1" }},
+		{name: "pricing source", mutate: func(value *compiledPayloadV1) { value.Pricing.Sources[0].Selection = "different table rows" }},
 		{name: "permission proof", mutate: func(value *compiledPayloadV1) { value.Permissions.Grants[0].Granted = false }},
 		{name: "machine shape bypass", mutate: func(value *compiledPayloadV1) { value.Limits.MaximumGuestCPUs++ }},
 		{name: "resource fingerprint", mutate: func(value *compiledPayloadV1) { value.DesiredResources[0].DesiredStateFingerprint = repeatedHex("c") }},
@@ -175,7 +178,7 @@ func rehashedMutation(t *testing.T, compiled CompiledPlan, mutate func(*compiled
 	if err != nil {
 		t.Fatalf("hashJSON(payload) unexpected error: %v", err)
 	}
-	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV1, Payload: payload, DocumentSHA256: hash})
+	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV2, Payload: payload, DocumentSHA256: hash})
 	if err != nil {
 		t.Fatalf("json.Marshal(wire) unexpected error: %v", err)
 	}

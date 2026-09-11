@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	CompiledPlanSchemaV1       = "ctrldb.ctrlboard.dev/wf-test-plan/v1"
+	CompiledPlanSchemaV2       = "ctrldb.ctrlboard.dev/wf-test-plan/v2"
 	PermissionEvidenceSchemaV1 = "ctrldb.ctrlboard.dev/permission-evidence/v1"
 	WorkflowID                 = isolation.WFTestWorkflowID
 )
@@ -43,21 +43,34 @@ type CompileRequest struct {
 // PricingEvidence is a fresh, externally obtained integer-micro-USD estimate.
 // M1-04 validates and binds it but never performs pricing I/O.
 type PricingEvidence struct {
-	MachineType        string    `json:"machineType"`
-	Region             string    `json:"region"`
-	Zone               string    `json:"zone"`
-	GuestCPUs          int64     `json:"guestCpus"`
-	MemoryMiB          int64     `json:"memoryMiB"`
-	DiskGiB            int64     `json:"diskGiB"`
-	Instances          int64     `json:"instances"`
-	LifetimeSeconds    int64     `json:"lifetimeSeconds"`
-	EstimatedRunMicros int64     `json:"estimatedRunMicros"`
-	Currency           string    `json:"currency"`
-	PriceTableDate     string    `json:"priceTableDate"`
-	Schema             string    `json:"schema"`
-	Revision           string    `json:"revision"`
-	ObservedAt         time.Time `json:"observedAt"`
-	ValidUntil         time.Time `json:"validUntil"`
+	MachineType        string          `json:"machineType"`
+	Region             string          `json:"region"`
+	Zone               string          `json:"zone"`
+	GuestCPUs          int64           `json:"guestCpus"`
+	MemoryMiB          int64           `json:"memoryMiB"`
+	DiskGiB            int64           `json:"diskGiB"`
+	Instances          int64           `json:"instances"`
+	LifetimeSeconds    int64           `json:"lifetimeSeconds"`
+	EstimatedRunMicros int64           `json:"estimatedRunMicros"`
+	Currency           string          `json:"currency"`
+	PriceTableDate     string          `json:"priceTableDate"`
+	PriceTableRevision string          `json:"priceTableRevision"`
+	PriceTableRegions  []string        `json:"priceTableRegions"`
+	Sources            []PricingSource `json:"sources"`
+	Schema             string          `json:"schema"`
+	Revision           string          `json:"revision"`
+	ObservedAt         time.Time       `json:"observedAt"`
+	ValidUntil         time.Time       `json:"validUntil"`
+}
+
+// PricingSource is canonical, non-secret provenance for one official source
+// used by the exact price table whose bytes are identified by
+// PriceTableRevision.
+type PricingSource struct {
+	ID          string `json:"id"`
+	URL         string `json:"url"`
+	RetrievedAt string `json:"retrievedAt"`
+	Selection   string `json:"selection"`
 }
 
 // PermissionGrant is one exact positive permission observation. Missing,
@@ -292,8 +305,10 @@ func (value CompiledPlan) DesiredState() HarnessDesiredState {
 func (value CompiledPlan) DesiredResources() []DesiredResource {
 	return append([]DesiredResource(nil), value.payload.DesiredResources...)
 }
-func (value CompiledPlan) Limits() RunLimits        { return value.payload.Limits }
-func (value CompiledPlan) Pricing() PricingEvidence { return value.payload.Pricing }
+func (value CompiledPlan) Limits() RunLimits { return value.payload.Limits }
+func (value CompiledPlan) Pricing() PricingEvidence {
+	return clonePricingEvidence(value.payload.Pricing)
+}
 func (value CompiledPlan) PermissionEvidence() PermissionEvidence {
 	return clonePermissionEvidence(value.payload.Permissions)
 }

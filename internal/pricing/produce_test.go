@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,15 +22,18 @@ import (
 const goldenEstimateMicros = int64(1_132_839)
 
 func TestProduceGoldenEvidence(t *testing.T) {
-	evidence := mustProduce(t, fictionalTable(t), defaultCaps(), defaultPreflight(t))
+	table := fictionalTable(t)
+	evidence := mustProduce(t, table, defaultCaps(), defaultPreflight(t))
 
 	expected := bootstrap.PricingEvidence{
 		MachineType: testMachine, Region: testRegion, Zone: testZone, GuestCPUs: 2, MemoryMiB: 4096,
 		DiskGiB: 100, Instances: 3, LifetimeSeconds: 8 * 3600, EstimatedRunMicros: goldenEstimateMicros,
-		Currency: "USD", PriceTableDate: "2026-09-01", Schema: bootstrap.PricingSchemaV1,
+		Currency: "USD", PriceTableDate: "2026-09-01", PriceTableRevision: table.Revision(),
+		PriceTableRegions: []string{testRegion}, Sources: []bootstrap.PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-01", Selection: "fictional fixture table"}},
+		Schema:     bootstrap.PricingSchemaV2,
 		ObservedAt: testNow, ValidUntil: testNow.Add(4 * time.Minute), Revision: evidence.Revision,
 	}
-	if evidence != expected {
+	if !reflect.DeepEqual(evidence, expected) {
 		t.Fatalf("evidence = %+v, want %+v", evidence, expected)
 	}
 	if len(evidence.Revision) != 64 || strings.Trim(evidence.Revision, "0123456789abcdef") != "" {
@@ -40,7 +44,7 @@ func TestProduceGoldenEvidence(t *testing.T) {
 func TestProduceRevisionIsByteStableAndCompilerCompatible(t *testing.T) {
 	first := mustProduce(t, fictionalTable(t), defaultCaps(), defaultPreflight(t))
 	second := mustProduce(t, fictionalTable(t), defaultCaps(), defaultPreflight(t))
-	if first != second {
+	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("evidence is not deterministic: %+v vs %+v", first, second)
 	}
 

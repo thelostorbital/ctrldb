@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"sort"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
@@ -89,7 +90,8 @@ func ProduceWithTable(
 		GuestCPUs: machine.GuestCPUs, MemoryMiB: machine.MemoryMiB, DiskGiB: caps.MaxDiskGiB(),
 		Instances: int64(caps.MaxInstances()), LifetimeSeconds: int64(caps.MaxLifetime() / time.Second),
 		EstimatedRunMicros: estimate, Currency: TableCurrency, PriceTableDate: table.wire.TableDate,
-		Schema: bootstrap.PricingSchemaV1, ObservedAt: window.observedAt, ValidUntil: window.validUntil,
+		PriceTableRevision: table.Revision(), PriceTableRegions: table.Regions(), Sources: pricingSources(table),
+		Schema: bootstrap.PricingSchemaV2, ObservedAt: window.observedAt, ValidUntil: window.validUntil,
 	}
 	revision, err := Revision(evidence)
 	if err != nil {
@@ -97,6 +99,18 @@ func ProduceWithTable(
 	}
 	evidence.Revision = revision
 	return evidence, nil
+}
+
+func pricingSources(table Table) []bootstrap.PricingSource {
+	sources := table.Sources()
+	sort.Slice(sources, func(left, right int) bool { return sources[left].ID < sources[right].ID })
+	result := make([]bootstrap.PricingSource, len(sources))
+	for index, source := range sources {
+		result[index] = bootstrap.PricingSource{
+			ID: source.ID, URL: source.URL, RetrievedAt: source.RetrievedAt, Selection: source.Selection,
+		}
+	}
+	return result
 }
 
 // Revision recomputes the content revision the compiler verifies: the SHA-256

@@ -256,6 +256,7 @@ var admittedOperations = map[bootstrap.IntentKind]map[storageOperation]struct{}{
 	bootstrap.IntentLockAdoption:   set(opDescribeObject, opReadObject, opUploadCreateOnly, opUploadCAS),
 	bootstrap.IntentLockContinuity: set(opDescribeObject, opReadObject, opUploadCAS),
 	bootstrap.IntentLockRelease:    set(opDescribeObject, opReadObject, opUploadCAS),
+	bootstrap.IntentIsolationGate:  set(opDescribeBucket, opGetIAM),
 }
 
 func set(values ...storageOperation) map[storageOperation]struct{} {

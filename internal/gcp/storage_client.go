@@ -4,7 +4,6 @@
 package gcp
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -186,18 +185,19 @@ func validateWorkDirectory(path string) error {
 // the central gateway (board fields). The adapter validates it; it never
 // issues one.
 type StorageMutationAuthorization struct {
-	PlanDocumentSHA256    string
-	PlanV1Hash            string
-	EnvelopeBindingSHA256 string
-	OperationID           string
-	StepID                string
-	Attempt               uint32
-	ClaimGeneration       uint64
-	ExecutingIdentity     domain.ExecutionIdentity
-	ObservationRevision   string
-	ObservedAt            time.Time
-	ValidUntil            time.Time
-	Now                   time.Time
+	PlanDocumentSHA256      string
+	PlanV1Hash              string
+	EnvelopeBindingSHA256   string
+	OperationID             string
+	StepID                  string
+	Attempt                 uint32
+	ClaimGeneration         uint64
+	ExecutingIdentity       domain.ExecutionIdentity
+	ObservationRevision     string
+	ObservedAt              time.Time
+	ValidUntil              time.Time
+	AuthorizationValidUntil time.Time
+	Now                     time.Time
 }
 
 // StorageTarget binds the explicit account and the immutable validated
@@ -278,6 +278,7 @@ type StorageSession struct {
 	auditBucket   string
 	controlBucket string
 	environment   string
+	preclaimAudit bool
 	// policy is the exact rendered K3 binding set; IAM changes outside it
 	// are refused.
 	policy map[control.BucketBinding]struct{}
@@ -309,6 +310,28 @@ func (client *StorageClient) Authorize(
 	if err := validateStorageAuthorization(authorization, intent); err != nil {
 		return nil, err
 	}
+	session, err := client.newStorageSession(authorization, intent, resources, target)
+	if err != nil {
+		return nil, err
+	}
+	// The trusted clock, not the caller's Now, decides freshness now and
+	// again before every mutation.
+	if err := session.fresh(); err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
+func (client *StorageClient) newStorageSession(
+	authorization StorageMutationAuthorization,
+	intent bootstrap.StepIntent,
+	resources []bootstrap.DesiredResource,
+	target StorageTarget,
+) (*StorageSession, error) {
+	kind, known := storageStepKinds[intent.StepID]
+	if !known || kind != intent.Kind {
+		return nil, storageError(StorageFailureUnauthorized, "intent kind")
+	}
 	configuration := target.Configuration
 	if !accountPattern.MatchString(target.Account) || configuration.Project() == "" || configuration.Region() == "" ||
 		configuration.AuditBucket() == "" || configuration.ControlBucket() == "" || configuration.AuditBucket() == configuration.ControlBucket() {
@@ -332,8 +355,31 @@ func (client *StorageClient) Authorize(
 	if err := session.bindStepTargets(configuration); err != nil {
 		return nil, err
 	}
-	// The trusted clock, not the caller's Now, decides freshness now and
-	// again before every mutation.
+	return session, nil
+}
+
+// authorizePreclaimAuditBootstrap is the unavoidable first-bootstrap
+// exception: the audit bucket must exist before a remote claim can be stored.
+// It remains package-private and returns only to the narrow bucket bootstrap
+// port, which does not expose the broader StorageSession surface.
+func (client *StorageClient) authorizePreclaimAuditBootstrap(
+	authorization StorageMutationAuthorization,
+	intent bootstrap.StepIntent,
+	resources []bootstrap.DesiredResource,
+	target StorageTarget,
+) (*StorageSession, error) {
+	if client == nil || client.boundary == nil || intent.Kind != bootstrap.IntentAuditBootstrap ||
+		intent.StepID != "k1a-audit-handoff" {
+		return nil, storageError(StorageFailureUnauthorized, "preclaim audit bootstrap")
+	}
+	if err := validateStorageAuthorizationBase(authorization, intent, false); err != nil {
+		return nil, err
+	}
+	session, err := client.newStorageSession(authorization, intent, resources, target)
+	if err != nil {
+		return nil, err
+	}
+	session.preclaimAudit = true
 	if err := session.fresh(); err != nil {
 		return nil, err
 	}
@@ -348,83 +394,26 @@ func (client *StorageClient) AuthorizeVerifiedClaim(
 	envelope control.BootstrapEnvelopeV2,
 	target StorageTarget,
 ) (*StorageSession, error) {
-	if client == nil || claim.Ref.Descriptor.Generation == 0 ||
-		!claim.Ref.Descriptor.ObjectDescriptor().MatchesContent(claim.Bytes) ||
-		claim.Ref.RecordSHA256 != claim.Record.RecordSHA256 {
+	if client == nil {
+		return nil, storageError(StorageFailureInvalid, "client")
+	}
+	execution, err := bindVerifiedClaim(claim, envelope, target.Account)
+	if err != nil {
 		return nil, storageError(StorageFailureUnauthorized, "verified claim")
 	}
-	parsed, err := control.ParseBootstrapPhaseClaimV1(claim.Bytes)
-	_, recordBytes, recordErr := control.SealBootstrapPhaseClaimV1(claim.Record)
-	if err != nil || recordErr != nil || !bytes.Equal(recordBytes, claim.Bytes) ||
-		parsed.RecordSHA256 != claim.Record.RecordSHA256 {
-		return nil, storageError(StorageFailureUnauthorized, "verified claim bytes")
+	if _, known := admittedOperations[execution.intent.Kind]; !known {
+		return nil, storageError(StorageFailureUnauthorized, "verified claim kind")
 	}
-	_, _, err = control.SealBootstrapEnvelopeV2(envelope)
-	if err != nil || claim.Record.Project != envelope.Project ||
-		claim.Record.Environment != envelope.Environment || claim.Record.WorkflowID != envelope.WorkflowID ||
-		claim.Record.OperationID != envelope.OperationID || claim.Record.PlanID != envelope.PlanID ||
-		claim.Record.PlanV1Hash != envelope.PlanV1Hash || claim.Record.PlanDocumentSHA256 != envelope.PlanDocumentSHA256 ||
-		claim.Record.ContractHash != envelope.ContractHash || claim.Record.EnvelopeSHA256 != envelope.EnvelopeSHA256 ||
-		claim.Record.EnvelopeBindingSHA256 != envelope.EnvelopeBindingSHA256 ||
-		claim.Record.Approval != envelope.Approval || target.Account != envelope.ApprovingHuman {
-		return nil, storageError(StorageFailureUnauthorized, "claim envelope binding")
-	}
-	plan, err := bootstrap.ParseCompiledPlan(envelope.Plan)
-	if err != nil {
-		return nil, storageError(StorageFailureUnauthorized, "claim plan")
-	}
-	var intent bootstrap.StepIntent
-	found := false
-	for _, candidate := range plan.Intents() {
-		if candidate.StepID == claim.Record.StepID {
-			intent, found = candidate, true
-			break
-		}
-	}
-	if !found || intent.Kind != claim.Record.Phase || intent.ExecutingIdentity != claim.Record.ExecutingIdentity ||
-		len(intent.ResourceIDs) != len(claim.Record.Resources) {
-		return nil, storageError(StorageFailureUnauthorized, "claim intent")
-	}
-	byID := make(map[string]bootstrap.DesiredResource)
-	for _, resource := range plan.DesiredResources() {
-		byID[resource.ID] = resource
-	}
-	resources := make([]bootstrap.DesiredResource, len(intent.ResourceIDs))
-	for index, resourceID := range intent.ResourceIDs {
-		resource, ok := byID[resourceID]
-		if !ok || claim.Record.Resources[index].ResourceID != resourceID ||
-			claim.Record.Resources[index].ProviderID != resource.ProviderID ||
-			claim.Record.Resources[index].DesiredStateFingerprint != resource.DesiredStateFingerprint {
-			return nil, storageError(StorageFailureUnauthorized, "claim resource")
-		}
-		resources[index] = resource
-	}
-	validUntil := earliestStorageDeadline(
-		claim.Record.ObservationValidUntil,
-		claim.Record.Approval.ValidUntil,
-		plan.Plan().ExpiresAt,
-		plan.Binding().ValidUntil,
-		plan.PermissionEvidence().ValidUntil,
-	)
 	authorization := StorageMutationAuthorization{
 		PlanDocumentSHA256: claim.Record.PlanDocumentSHA256, PlanV1Hash: claim.Record.PlanV1Hash,
 		EnvelopeBindingSHA256: claim.Record.EnvelopeBindingSHA256, OperationID: claim.Record.OperationID,
 		StepID: claim.Record.StepID, Attempt: claim.Record.Attempt,
 		ClaimGeneration: claim.Ref.Descriptor.Generation, ExecutingIdentity: claim.Record.ExecutingIdentity,
 		ObservationRevision: claim.Record.ObservationRevision, ObservedAt: claim.Record.ObservedAt,
-		ValidUntil: validUntil, Now: client.clock().UTC(),
+		ValidUntil: claim.Record.ObservationValidUntil, AuthorizationValidUntil: execution.validUntil,
+		Now: client.clock().UTC(),
 	}
-	return client.Authorize(authorization, intent, resources, target)
-}
-
-func earliestStorageDeadline(values ...time.Time) time.Time {
-	result := values[0]
-	for _, value := range values[1:] {
-		if value.Before(result) {
-			result = value
-		}
-	}
-	return result
+	return client.Authorize(authorization, execution.intent, execution.resources, target)
 }
 
 // bindStepTargets closes the K3 policy set and the K4/K5 object-name set from
@@ -469,7 +458,12 @@ func (session *StorageSession) bindStepTargets(configuration config.HarnessConfi
 func (session *StorageSession) fresh() error {
 	now := session.client.clock().UTC()
 	authorization := session.authorization
+	authorizationDeadline := authorization.AuthorizationValidUntil
+	if authorizationDeadline.IsZero() {
+		authorizationDeadline = authorization.ValidUntil
+	}
 	if now.IsZero() || now.Before(authorization.ObservedAt) || !now.Before(authorization.ValidUntil) ||
+		!now.Before(authorizationDeadline) ||
 		authorization.Now.After(now.Add(storageClockSkew)) || now.Sub(authorization.Now) > storageClockSkew {
 		return storageError(StorageFailureUnauthorized, "authorization is stale at the trusted clock")
 	}
@@ -477,6 +471,18 @@ func (session *StorageSession) fresh() error {
 }
 
 func validateStorageAuthorization(authorization StorageMutationAuthorization, intent bootstrap.StepIntent) error {
+	return validateStorageAuthorizationBase(authorization, intent, true)
+}
+
+func validateStorageAuthorizationBase(
+	authorization StorageMutationAuthorization,
+	intent bootstrap.StepIntent,
+	requireClaim bool,
+) error {
+	authorizationDeadline := authorization.AuthorizationValidUntil
+	if authorizationDeadline.IsZero() {
+		authorizationDeadline = authorization.ValidUntil
+	}
 	if !storageSHA256Pattern.MatchString(authorization.PlanDocumentSHA256) || !storageSHA256Pattern.MatchString(authorization.PlanV1Hash) ||
 		!storageSHA256Pattern.MatchString(authorization.EnvelopeBindingSHA256) || !storageSHA256Pattern.MatchString(authorization.ObservationRevision) ||
 		!storageOperationIDPattern.MatchString(authorization.OperationID) {
@@ -485,14 +491,15 @@ func validateStorageAuthorization(authorization StorageMutationAuthorization, in
 	if authorization.EnvelopeBindingSHA256 != intent.EnvelopeBindingSHA256 || authorization.StepID != intent.StepID {
 		return storageError(StorageFailureUnauthorized, "authorization step binding")
 	}
-	if authorization.Attempt == 0 || int64(authorization.Attempt) > int64(intent.Retry.MaxAttempts) || authorization.ClaimGeneration == 0 {
+	if authorization.Attempt == 0 || int64(authorization.Attempt) > int64(intent.Retry.MaxAttempts) ||
+		(requireClaim && authorization.ClaimGeneration == 0) || (!requireClaim && authorization.ClaimGeneration != 0) {
 		return storageError(StorageFailureUnauthorized, "authorization claim")
 	}
 	if !authorization.ExecutingIdentity.Valid() || authorization.ExecutingIdentity != intent.ExecutingIdentity ||
 		authorization.ExecutingIdentity != domain.IdentityHuman {
 		return storageError(StorageFailureIdentity, "executing identity")
 	}
-	for _, value := range []time.Time{authorization.ObservedAt, authorization.ValidUntil, authorization.Now} {
+	for _, value := range []time.Time{authorization.ObservedAt, authorization.ValidUntil, authorizationDeadline, authorization.Now} {
 		if value.IsZero() {
 			return storageError(StorageFailureUnauthorized, "authorization window")
 		}
@@ -501,7 +508,7 @@ func validateStorageAuthorization(authorization StorageMutationAuthorization, in
 		}
 	}
 	if !authorization.ObservedAt.Before(authorization.ValidUntil) || authorization.Now.Before(authorization.ObservedAt) ||
-		!authorization.Now.Before(authorization.ValidUntil) {
+		!authorization.Now.Before(authorization.ValidUntil) || !authorization.Now.Before(authorizationDeadline) {
 		return storageError(StorageFailureUnauthorized, "stale authorization")
 	}
 	return nil
@@ -566,6 +573,9 @@ func (session *StorageSession) admit(operation storageOperation, bucket string) 
 	}
 	if _, ok := admittedOperations[session.kind][operation]; !ok {
 		return storageError(StorageFailureUnauthorized, string(operation))
+	}
+	if session.preclaimAudit && operation != opDescribeBucket && operation != opCreateAudit {
+		return storageError(StorageFailureUnauthorized, "preclaim audit operation")
 	}
 	if _, approved := session.buckets[bucket]; !approved {
 		return storageError(StorageFailureUnauthorized, "bucket is not an approved desired resource")

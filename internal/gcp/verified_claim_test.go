@@ -98,19 +98,27 @@ func verifiedClaimForStep(
 	}
 	providerTime := preflight.ObservedAt().Add(-time.Second)
 	descriptor := control.ProviderObjectDescriptorV1{Generation: 1, Size: 1, CRC32C: 1, TimeCreated: providerTime}
+	authority := control.ClaimAuthorityV1{
+		Kind: control.AuthorityLockV2, OwnerRef: "owners/epoch-1.json", Owner: &descriptor,
+		OwnerSHA256: strings.Repeat("1", 64), OwnerHeartbeatRef: "heartbeats/0000000001.json",
+		OwnerHeartbeat: &descriptor, OwnerHeartbeatSHA256: strings.Repeat("2", 64), OwnerEpoch: 1,
+		HolderSessionID: strings.Repeat("3", 32), LockRef: "locks/disposable-test.json", Lock: &descriptor,
+		LockSHA256: strings.Repeat("4", 64), AcquisitionID: strings.Repeat("5", 32),
+	}
+	switch stepID {
+	case "k1a-audit-handoff":
+		authority = control.ClaimAuthorityV1{Kind: control.AuthorityApproval}
+	case "k2-control-bucket", "k2l-bootstrap-lock":
+		authority.Kind = control.AuthorityBootstrapOwner
+		authority.LockRef, authority.Lock, authority.LockSHA256, authority.AcquisitionID = "", nil, "", ""
+	}
 	claim := control.BootstrapPhaseClaimV1{
 		Schema: control.BootstrapPhaseClaimSchemaV1, Project: envelope.Project, Environment: envelope.Environment,
 		WorkflowID: envelope.WorkflowID, OperationID: envelope.OperationID, PlanID: envelope.PlanID,
 		PlanV1Hash: envelope.PlanV1Hash, PlanDocumentSHA256: envelope.PlanDocumentSHA256,
 		ContractHash: envelope.ContractHash, EnvelopeSHA256: envelope.EnvelopeSHA256,
 		EnvelopeBindingSHA256: envelope.EnvelopeBindingSHA256, Phase: intent.Kind, StepID: intent.StepID, Attempt: 1,
-		Authority: control.ClaimAuthorityV1{
-			Kind: control.AuthorityLockV2, OwnerRef: "owners/epoch-1.json", Owner: &descriptor,
-			OwnerSHA256: strings.Repeat("1", 64), OwnerHeartbeatRef: "heartbeats/0000000001.json",
-			OwnerHeartbeat: &descriptor, OwnerHeartbeatSHA256: strings.Repeat("2", 64), OwnerEpoch: 1,
-			HolderSessionID: strings.Repeat("3", 32), LockRef: "locks/disposable-test.json", Lock: &descriptor,
-			LockSHA256: strings.Repeat("4", 64), AcquisitionID: strings.Repeat("5", 32),
-		},
+		Authority:   authority,
 		ApprovalRef: "operations/disposable-test/op-0123456789abcdef/approval.json", Approval: envelope.Approval,
 		ExecutingIdentity: intent.ExecutingIdentity, ObservationRevision: preflight.Revision(),
 		ObservedAt: preflight.ObservedAt(), ObservationValidUntil: preflight.ValidUntil(), Resources: resources,

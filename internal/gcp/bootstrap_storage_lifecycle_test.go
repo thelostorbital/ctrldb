@@ -1,0 +1,184 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+)
+
+func bootstrapStorageLifecycleFixture(
+	t *testing.T,
+) (bootstrap.CompiledPlan, *BootstrapStorageLifecyclePort, *gcloudStorageFake, *lifecycleDelegate, *time.Time) {
+	t.Helper()
+	plan := storageFixturePlan(t)
+	envelope := verifiedClaimEnvelope(t, plan)
+	now := plan.Plan().CreatedAt.Add(2 * time.Minute)
+	current := &now
+	storage, fake := testStorageClient(t)
+	storage.clock = func() time.Time { return *current }
+	foundation, err := NewBootstrapStorageMutationPort(BootstrapStorageMutationPortOptions{
+		Envelope: envelope, Configuration: validHarnessConfiguration(t), Storage: storage,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight := verifiedClaimPreflight(t, now)
+	k1aClaim := verifiedClaimForStep(t, plan, envelope, "k1a-audit-handoff", preflight)
+	k1aSession, err := storage.AuthorizeVerifiedClaim(k1aClaim, envelope, foundation.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k1aSession.CreateAuditBucket(context.Background(), foundation.auditIdentity()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := foundation.ExecuteK1aAfterBucket(context.Background(), k1aClaim, bootstrapK1aRefs(t, envelope, now)); err != nil {
+		t.Fatal(err)
+	}
+	k2Claim := verifiedClaimForStep(t, plan, envelope, "k2-control-bucket", preflight)
+	if _, err := foundation.ExecuteK2(context.Background(), k2Claim, control.K2Request{}); err != nil {
+		t.Fatal(err)
+	}
+	controlStore := control.NewMemoryControlStoreWithClock(func() time.Time { return *current })
+	lockStore, err := control.NewEnvironmentLockStore(controlStore, envelope.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := control.BootstrapHolderV1{
+		Account: storageTestAccount, WorkstationID: "ws-33333333333333333333333333333333",
+		Hostname: "worker.example.invalid", PID: 4242, SessionID: "11111111111111111111111111111111",
+	}
+	lockRecord, err := control.NewHeldLockRecordV2(
+		envelope, holder, "22222222222222222222222222222222", now, plan.Binding().ValidUntil, "v0.0.0-test",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockStore.CreateHeld(context.Background(), lockRecord); err != nil {
+		t.Fatal(err)
+	}
+	read, _ := testReadClient(t, "bootstrap-buckets", 5*time.Second)
+	read.clock = func() time.Time { return *current }
+	read.evidenceTTL = 2 * time.Minute
+	delegate := &lifecycleDelegate{}
+	port, err := NewBootstrapStorageLifecyclePort(BootstrapStorageLifecyclePortOptions{
+		Envelope: envelope, Configuration: validHarnessConfiguration(t), Read: read, Storage: storage, ControlStore: controlStore,
+		Delegate: delegate, Clock: func() time.Time { return *current },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan, port, fake, delegate, current
+}
+
+func TestBootstrapStorageLifecycleLocksRetentionAndReplays(t *testing.T) {
+	plan, port, fake, delegate, _ := bootstrapStorageLifecycleFixture(t)
+	expected := intentExpectedObservations(t, port.envelope, "k1b-audit-retention-lock")
+	_, _, _, observed, err := port.ObserveIntent(context.Background(), "k1b-audit-retention-lock", expected)
+	if err != nil {
+		t.Fatalf("ObserveIntent() = %v", err)
+	}
+	if len(observed) != 2 || observed[0].ObservationClass != control.ObservationPartial ||
+		observed[1].ObservationClass != control.ObservationPartial {
+		t.Fatalf("observed = %#v", observed)
+	}
+	preflight := port.observations["k1b-audit-retention-lock"].preflight
+	claim := verifiedClaimForStep(t, plan, port.envelope, "k1b-audit-retention-lock", preflight, observed)
+	result, err := port.ExecuteClaimedStep(context.Background(), claim)
+	if err != nil {
+		t.Fatalf("ExecuteClaimedStep() = %v", err)
+	}
+	if len(result.Resources) != 2 || result.Resources[0].Outcome != control.ResultDesired || len(delegate.executedSteps) != 0 {
+		t.Fatalf("result = %#v; delegate = %v", result, delegate.executedSteps)
+	}
+	locked, _ := fake.buckets[storageTestAudit].state["retention_policy_is_locked"].(bool)
+	if !locked {
+		t.Fatal("audit retention was not locked")
+	}
+	locksBefore := countStorageFlag(fake.calls, "--lock-retention-period")
+	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err != nil {
+		t.Fatalf("replayed ExecuteClaimedStep() = %v", err)
+	}
+	if countStorageFlag(fake.calls, "--lock-retention-period") != locksBefore {
+		t.Fatal("retention lock was repeated on replay")
+	}
+}
+
+func TestBootstrapStorageLifecycleConvergesK3BindingsWithoutDuplicates(t *testing.T) {
+	plan, port, fake, delegate, _ := bootstrapStorageLifecycleFixture(t)
+	expected := intentExpectedObservations(t, port.envelope, "k3-bucket-iam")
+	_, _, _, observed, err := port.ObserveIntent(context.Background(), "k3-bucket-iam", expected)
+	if err != nil {
+		t.Fatalf("ObserveIntent() = %v", err)
+	}
+	preflight := port.observations["k3-bucket-iam"].preflight
+	claim := verifiedClaimForStep(t, plan, port.envelope, "k3-bucket-iam", preflight, observed)
+	result, err := port.ExecuteClaimedStep(context.Background(), claim)
+	if err != nil {
+		t.Fatalf("ExecuteClaimedStep() = %v", err)
+	}
+	if len(result.Resources) != 3 || len(fake.buckets[storageTestAudit].bindings) != 5 ||
+		len(fake.buckets[storageTestControl].bindings) != 3 || len(delegate.executedSteps) != 0 {
+		t.Fatalf("result=%#v audit=%d control=%d delegate=%v", result,
+			len(fake.buckets[storageTestAudit].bindings), len(fake.buckets[storageTestControl].bindings), delegate.executedSteps)
+	}
+	addsBefore := countStorageCommand(fake.calls, "storage", "buckets", "add-iam-policy-binding")
+	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err != nil {
+		t.Fatalf("replayed ExecuteClaimedStep() = %v", err)
+	}
+	if countStorageCommand(fake.calls, "storage", "buckets", "add-iam-policy-binding") != addsBefore {
+		t.Fatal("K3 replay added duplicate bindings")
+	}
+}
+
+func TestBootstrapStorageLifecycleRejectsStaleObservationBeforeProvider(t *testing.T) {
+	plan, port, fake, _, now := bootstrapStorageLifecycleFixture(t)
+	expected := intentExpectedObservations(t, port.envelope, "k3-bucket-iam")
+	_, _, _, observed, err := port.ObserveIntent(context.Background(), "k3-bucket-iam", expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight := port.observations["k3-bucket-iam"].preflight
+	claim := verifiedClaimForStep(t, plan, port.envelope, "k3-bucket-iam", preflight, observed)
+	before := len(fake.calls)
+	*now = preflight.ValidUntil()
+	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err == nil {
+		t.Fatal("stale observation was accepted")
+	}
+	if len(fake.calls) != before {
+		t.Fatalf("stale observation reached provider: before=%d after=%d", before, len(fake.calls))
+	}
+}
+
+func TestBootstrapStorageLifecycleDelegatesOtherSteps(t *testing.T) {
+	_, port, fake, delegate, _ := bootstrapStorageLifecycleFixture(t)
+	expected := intentExpectedObservations(t, port.envelope, "t6-control-prefix")
+	before := len(fake.calls)
+	if _, _, _, _, err := port.ObserveIntent(context.Background(), "t6-control-prefix", expected); err != nil {
+		t.Fatal(err)
+	}
+	claim := control.VerifiedPhaseClaim{Record: control.BootstrapPhaseClaimV1{StepID: "t6-control-prefix"}}
+	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err != nil {
+		t.Fatal(err)
+	}
+	if len(delegate.observedSteps) != 1 || len(delegate.executedSteps) != 1 || len(fake.calls) != before {
+		t.Fatalf("observed=%v executed=%v provider before=%d after=%d", delegate.observedSteps, delegate.executedSteps, before, len(fake.calls))
+	}
+}
+
+func countStorageFlag(calls [][]string, wanted string) int {
+	count := 0
+	for _, call := range calls {
+		for _, argument := range call {
+			if argument == wanted {
+				count++
+			}
+		}
+	}
+	return count
+}

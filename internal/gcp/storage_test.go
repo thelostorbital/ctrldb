@@ -425,6 +425,10 @@ func TestStorageAuthorizeFailsClosedBeforeAnyProcess(t *testing.T) {
 		{"zero claim generation", func(a *StorageMutationAuthorization) { a.ClaimGeneration = 0 }, StorageFailureUnauthorized},
 		{"wrong identity", func(a *StorageMutationAuthorization) { a.ExecutingIdentity = domain.IdentityOperator }, StorageFailureIdentity},
 		{"stale", func(a *StorageMutationAuthorization) { a.Now = a.ValidUntil }, StorageFailureUnauthorized},
+		{"expired authorization deadline", func(a *StorageMutationAuthorization) { a.AuthorizationValidUntil = a.Now }, StorageFailureUnauthorized},
+		{"non-UTC authorization deadline", func(a *StorageMutationAuthorization) {
+			a.AuthorizationValidUntil = a.ValidUntil.In(time.FixedZone("X", 3600))
+		}, StorageFailureUnauthorized},
 		{"before observation", func(a *StorageMutationAuthorization) { a.Now = a.ObservedAt.Add(-time.Second) }, StorageFailureUnauthorized},
 		{"non-UTC", func(a *StorageMutationAuthorization) { a.Now = a.Now.In(time.FixedZone("X", 3600)) }, StorageFailureUnauthorized},
 		{"bad operation id", func(a *StorageMutationAuthorization) { a.OperationID = "op-x" }, StorageFailureUnauthorized},

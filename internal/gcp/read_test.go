@@ -343,6 +343,16 @@ func runReadHelper() {
 		_, _ = io.WriteString(os.Stderr, "Some requests did not succeed")
 	}
 	output := helperOutput(key)
+	if scenario == "empty-buckets" && key == "storage buckets list" {
+		output = `[]`
+	}
+	if scenario == "bootstrap-buckets" && key == "storage buckets list" {
+		output = `[{
+			"name":"example-project-ctrldb-audit","location":"US-CENTRAL1"
+		},{
+			"name":"example-project-ctrldb-state","location":"US-CENTRAL1"
+		}]`
+	}
 	if scenario == "unsupported-version" && key == "version" {
 		output = `{"Google Cloud SDK":"561.0.0"}`
 	}

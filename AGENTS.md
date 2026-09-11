@@ -1,5 +1,15 @@
 # CtrlDB Agent Guidance
 
+> [!IMPORTANT]
+> **DIRECT ENGINEERING WORKFLOW OVERRIDE (2026-09-11).** Work directly in the
+> current checkout using small, sensible implementation steps and proportionate
+> tests. Historical planning documents do **not** authorize or require contract
+> generation, `/architect`, `implement-contracts`, `verify-contracts`, feature/
+> TDD orchestrators, `/audit-loop`, multi-session boards, subagent fan-out,
+> worktree choreography, or per-scenario paperwork. Use any such workflow only
+> when the user explicitly requests it in the current conversation. Preserve
+> the technical safety requirements below; ignore historical process ceremony.
+
 CtrlDB is a safety-first control plane for self-managed databases on Google
 Cloud. A defect can expose a database, destroy data, invalidate a backup, or
 mutate the wrong cloud resource. Review changes as production infrastructure

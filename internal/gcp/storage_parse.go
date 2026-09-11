@@ -66,6 +66,26 @@ type objectWireV560 struct {
 	Metageneration json.Number `json:"metageneration"`
 	Size           json.Number `json:"size"`
 	CRC32CHash     string      `json:"crc32c_hash"`
+	TimeCreated    string      `json:"timeCreated"`
+}
+
+type objectNameWireV560 struct {
+	Name string `json:"name"`
+}
+
+func parseAuditObjectNames(data []byte) ([]string, error) {
+	var items []objectNameWireV560
+	if err := decodeVersionJSON(data, &items); err != nil {
+		return nil, storageError(StorageFailureSchema, "audit object name JSON")
+	}
+	result := make([]string, len(items))
+	for index, item := range items {
+		if item.Name == "" {
+			return nil, storageError(StorageFailureSchema, "audit object name")
+		}
+		result[index] = item.Name
+	}
+	return result, nil
 }
 
 type iamPolicyWireV560 struct {
@@ -205,7 +225,11 @@ func parseObjectDescriptor(data []byte, expectedBucket, expectedName string) (co
 	if err != nil || len(crc) != 4 {
 		return control.ObjectDescriptor{}, false, storageError(StorageFailureSchema, "object crc32c")
 	}
-	return control.ObjectDescriptor{Generation: control.Generation(generation), Size: size, CRC32C: binary.BigEndian.Uint32(crc)}, true, nil
+	created, err := time.Parse(time.RFC3339Nano, wire.TimeCreated)
+	if err != nil || created.IsZero() || created.Location() != time.UTC || created.Format(time.RFC3339Nano) != wire.TimeCreated {
+		return control.ObjectDescriptor{}, false, storageError(StorageFailureSchema, "object timeCreated")
+	}
+	return control.ObjectDescriptor{Generation: control.Generation(generation), Size: size, CRC32C: binary.BigEndian.Uint32(crc), TimeCreated: created}, true, nil
 }
 
 func parseBucketBindings(data []byte, bucket string) ([]control.BucketBinding, error) {

@@ -172,7 +172,10 @@ func TestReadClientFailsClosedOnHostileProviderOutput(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.scenario, func(t *testing.T) {
-			client, _ := testReadClient(t, test.scenario, 5*time.Second)
+			// The race detector substantially increases process-helper startup
+			// time on loaded builders. Keep this well below the production bound,
+			// but do not let fixture scheduling mask the intended parser failure.
+			client, _ := testReadClient(t, test.scenario, 30*time.Second)
 			_, err := client.ObserveHarness(context.Background(), validHarnessReadRequest(t))
 			assertReadFailure(t, test.scenario, err, test.kind)
 			if err != nil && strings.Contains(err.Error(), "SYNTHETIC_SECRET_VALUE") {

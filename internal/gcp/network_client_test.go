@@ -305,6 +305,12 @@ func TestNetworkClientFailsClosedBeforeAnyProcess(t *testing.T) {
 		{name: "zero now", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) { value.Now = time.Time{} }},
 		{name: "now before observation", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) { value.Now = value.ObservedAt.Add(-time.Second) }},
 		{name: "now after validity", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) { value.Now = value.ValidUntil }},
+		{name: "expired authorization deadline", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) {
+			value.AuthorizationValidUntil = value.Now
+		}},
+		{name: "non-utc authorization deadline", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) {
+			value.AuthorizationValidUntil = value.ValidUntil.In(time.FixedZone("x", 3600))
+		}},
 		{name: "non-utc now", kind: NetworkFailureAuthorization, authorization: func(value *NetworkMutationAuthorization) { value.Now = value.Now.In(time.FixedZone("x", 3600)) }},
 		{name: "stale preflight", kind: NetworkFailureAuthorization, target: stalePreflight},
 		{name: "foreign intent kind", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.Kind = bootstrap.IntentIdentities }},

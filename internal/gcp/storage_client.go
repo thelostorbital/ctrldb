@@ -4,6 +4,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
@@ -206,12 +208,16 @@ type StorageTarget struct {
 }
 
 var storageStepKinds = map[string]bootstrap.IntentKind{
-	"k1-audit-bootstrap": bootstrap.IntentAuditBootstrap,
-	"k1-retention-lock":  bootstrap.IntentAuditRetention,
-	"k2-control-bucket":  bootstrap.IntentControlBucket,
-	"k3-bucket-iam":      bootstrap.IntentBucketIAM,
-	"k4-seed-control":    bootstrap.IntentSeedControl,
-	"k5-lock-round-trip": bootstrap.IntentLockRoundTrip,
+	"k1a-audit-handoff":        bootstrap.IntentAuditBootstrap,
+	"bootstrap-owner-election": bootstrap.IntentBootstrapOwner,
+	"k2-control-bucket":        bootstrap.IntentControlBucket,
+	"k2l-bootstrap-lock":       bootstrap.IntentBootstrapLock,
+	"k2h-lock-adoption":        bootstrap.IntentLockAdoption,
+	"k1b-audit-retention-lock": bootstrap.IntentAuditRetention,
+	"k3-bucket-iam":            bootstrap.IntentBucketIAM,
+	"k4-seed-control":          bootstrap.IntentSeedControl,
+	"k5-lock-continuity":       bootstrap.IntentLockContinuity,
+	"terminal-lock-release":    bootstrap.IntentLockRelease,
 }
 
 type storageOperation string
@@ -227,6 +233,7 @@ const (
 	opUploadCreateOnly storageOperation = "cp if-generation-match=0"
 	opUploadCAS        storageOperation = "cp if-generation-match"
 	opDescribeObject   storageOperation = "objects list"
+	opListAuditPrefix  storageOperation = "objects list typed prefix"
 	opReadObject       storageOperation = "cat"
 	opGetIAM           storageOperation = "buckets get-iam-policy"
 	opAddBinding       storageOperation = "buckets add-iam-policy-binding"
@@ -236,12 +243,16 @@ const (
 // admittedOperations is the closed per-intent operation set. Nothing renders a
 // delete verb.
 var admittedOperations = map[bootstrap.IntentKind]map[storageOperation]struct{}{
-	bootstrap.IntentAuditBootstrap: set(opDescribeBucket, opCreateAudit, opEnableVersioning, opLifecycle, opUploadCreateOnly, opDescribeObject, opReadObject),
+	bootstrap.IntentAuditBootstrap: set(opDescribeBucket, opCreateAudit, opEnableVersioning, opLifecycle, opUploadCreateOnly, opDescribeObject, opListAuditPrefix, opReadObject),
 	bootstrap.IntentAuditRetention: set(opDescribeBucket, opDescribeObject, opReadObject, opRetention, opLockRetention),
 	bootstrap.IntentControlBucket:  set(opDescribeBucket, opCreateControl, opEnableVersioning),
 	bootstrap.IntentBucketIAM:      set(opDescribeBucket, opGetIAM, opAddBinding, opRemoveBinding),
 	bootstrap.IntentSeedControl:    set(opDescribeBucket, opUploadCreateOnly, opDescribeObject, opReadObject),
-	bootstrap.IntentLockRoundTrip:  set(opDescribeObject, opReadObject, opUploadCAS),
+	bootstrap.IntentBootstrapOwner: set(opDescribeObject, opListAuditPrefix, opReadObject, opUploadCreateOnly),
+	bootstrap.IntentBootstrapLock:  set(opDescribeObject, opReadObject, opUploadCreateOnly),
+	bootstrap.IntentLockAdoption:   set(opDescribeObject, opReadObject, opUploadCreateOnly, opUploadCAS),
+	bootstrap.IntentLockContinuity: set(opDescribeObject, opReadObject, opUploadCAS),
+	bootstrap.IntentLockRelease:    set(opDescribeObject, opReadObject, opUploadCAS),
 }
 
 func set(values ...storageOperation) map[storageOperation]struct{} {
@@ -266,6 +277,7 @@ type StorageSession struct {
 	buckets       map[string]bootstrap.DesiredResource
 	auditBucket   string
 	controlBucket string
+	environment   string
 	// policy is the exact rendered K3 binding set; IAM changes outside it
 	// are refused.
 	policy map[control.BucketBinding]struct{}
@@ -309,8 +321,13 @@ func (client *StorageClient) Authorize(
 	session := &StorageSession{
 		client: client, authorization: authorization, kind: kind, account: target.Account,
 		project: configuration.Project(), location: configuration.Region(), buckets: buckets,
-		auditBucket: configuration.AuditBucket(), controlBucket: configuration.ControlBucket(),
+		auditBucket: configuration.AuditBucket(), controlBucket: configuration.ControlBucket(), environment: configuration.Environment(),
 		policy: map[control.BucketBinding]struct{}{}, objects: map[string]struct{}{},
+	}
+	for _, resource := range resources {
+		if resource.Kind == bootstrap.ResourceControlObject {
+			session.objects[resource.Name] = struct{}{}
+		}
 	}
 	if err := session.bindStepTargets(configuration); err != nil {
 		return nil, err
@@ -321,6 +338,93 @@ func (client *StorageClient) Authorize(
 		return nil, err
 	}
 	return session, nil
+}
+
+// AuthorizeVerifiedClaim is the V2 execution gateway. It accepts only a
+// canonical, provider-verified claim and derives the adapter authorization and
+// desired resources from the sealed envelope; callers cannot restate either.
+func (client *StorageClient) AuthorizeVerifiedClaim(
+	claim control.VerifiedPhaseClaim,
+	envelope control.BootstrapEnvelopeV2,
+	target StorageTarget,
+) (*StorageSession, error) {
+	if client == nil || claim.Ref.Descriptor.Generation == 0 ||
+		!claim.Ref.Descriptor.ObjectDescriptor().MatchesContent(claim.Bytes) ||
+		claim.Ref.RecordSHA256 != claim.Record.RecordSHA256 {
+		return nil, storageError(StorageFailureUnauthorized, "verified claim")
+	}
+	parsed, err := control.ParseBootstrapPhaseClaimV1(claim.Bytes)
+	_, recordBytes, recordErr := control.SealBootstrapPhaseClaimV1(claim.Record)
+	if err != nil || recordErr != nil || !bytes.Equal(recordBytes, claim.Bytes) ||
+		parsed.RecordSHA256 != claim.Record.RecordSHA256 {
+		return nil, storageError(StorageFailureUnauthorized, "verified claim bytes")
+	}
+	_, _, err = control.SealBootstrapEnvelopeV2(envelope)
+	if err != nil || claim.Record.Project != envelope.Project ||
+		claim.Record.Environment != envelope.Environment || claim.Record.WorkflowID != envelope.WorkflowID ||
+		claim.Record.OperationID != envelope.OperationID || claim.Record.PlanID != envelope.PlanID ||
+		claim.Record.PlanV1Hash != envelope.PlanV1Hash || claim.Record.PlanDocumentSHA256 != envelope.PlanDocumentSHA256 ||
+		claim.Record.ContractHash != envelope.ContractHash || claim.Record.EnvelopeSHA256 != envelope.EnvelopeSHA256 ||
+		claim.Record.EnvelopeBindingSHA256 != envelope.EnvelopeBindingSHA256 ||
+		claim.Record.Approval != envelope.Approval || target.Account != envelope.ApprovingHuman {
+		return nil, storageError(StorageFailureUnauthorized, "claim envelope binding")
+	}
+	plan, err := bootstrap.ParseCompiledPlan(envelope.Plan)
+	if err != nil {
+		return nil, storageError(StorageFailureUnauthorized, "claim plan")
+	}
+	var intent bootstrap.StepIntent
+	found := false
+	for _, candidate := range plan.Intents() {
+		if candidate.StepID == claim.Record.StepID {
+			intent, found = candidate, true
+			break
+		}
+	}
+	if !found || intent.Kind != claim.Record.Phase || intent.ExecutingIdentity != claim.Record.ExecutingIdentity ||
+		len(intent.ResourceIDs) != len(claim.Record.Resources) {
+		return nil, storageError(StorageFailureUnauthorized, "claim intent")
+	}
+	byID := make(map[string]bootstrap.DesiredResource)
+	for _, resource := range plan.DesiredResources() {
+		byID[resource.ID] = resource
+	}
+	resources := make([]bootstrap.DesiredResource, len(intent.ResourceIDs))
+	for index, resourceID := range intent.ResourceIDs {
+		resource, ok := byID[resourceID]
+		if !ok || claim.Record.Resources[index].ResourceID != resourceID ||
+			claim.Record.Resources[index].ProviderID != resource.ProviderID ||
+			claim.Record.Resources[index].DesiredStateFingerprint != resource.DesiredStateFingerprint {
+			return nil, storageError(StorageFailureUnauthorized, "claim resource")
+		}
+		resources[index] = resource
+	}
+	validUntil := earliestStorageDeadline(
+		claim.Record.ObservationValidUntil,
+		claim.Record.Approval.ValidUntil,
+		plan.Plan().ExpiresAt,
+		plan.Binding().ValidUntil,
+		plan.PermissionEvidence().ValidUntil,
+	)
+	authorization := StorageMutationAuthorization{
+		PlanDocumentSHA256: claim.Record.PlanDocumentSHA256, PlanV1Hash: claim.Record.PlanV1Hash,
+		EnvelopeBindingSHA256: claim.Record.EnvelopeBindingSHA256, OperationID: claim.Record.OperationID,
+		StepID: claim.Record.StepID, Attempt: claim.Record.Attempt,
+		ClaimGeneration: claim.Ref.Descriptor.Generation, ExecutingIdentity: claim.Record.ExecutingIdentity,
+		ObservationRevision: claim.Record.ObservationRevision, ObservedAt: claim.Record.ObservedAt,
+		ValidUntil: validUntil, Now: client.clock().UTC(),
+	}
+	return client.Authorize(authorization, intent, resources, target)
+}
+
+func earliestStorageDeadline(values ...time.Time) time.Time {
+	result := values[0]
+	for _, value := range values[1:] {
+		if value.Before(result) {
+			result = value
+		}
+	}
+	return result
 }
 
 // bindStepTargets closes the K3 policy set and the K4/K5 object-name set from
@@ -348,7 +452,8 @@ func (session *StorageSession) bindStepTargets(configuration config.HarnessConfi
 		if len(session.objects) == 0 {
 			return storageError(StorageFailureUnauthorized, "seed object names")
 		}
-	case bootstrap.IntentLockRoundTrip:
+	case bootstrap.IntentBootstrapLock, bootstrap.IntentLockAdoption,
+		bootstrap.IntentLockContinuity, bootstrap.IntentLockRelease:
 		lock, err := control.LockObjectName(configuration.Environment())
 		if err != nil {
 			return storageError(StorageFailureUnauthorized, "lock object name")
@@ -406,22 +511,51 @@ func validateStorageResources(intent bootstrap.StepIntent, resources []bootstrap
 	if len(resources) == 0 || len(resources) != len(intent.ResourceIDs) {
 		return nil, storageError(StorageFailureUnauthorized, "resource set")
 	}
-	expectedNames := map[string]string{"audit-bucket": configuration.AuditBucket(), "control-bucket": configuration.ControlBucket()}
+	expectedNames := map[string]string{
+		"audit-bucket": configuration.AuditBucket(), "control-bucket": configuration.ControlBucket(),
+		"environment-lock":        "locks/" + configuration.Environment() + ".json",
+		"pending-harness":         "test/harness-state.json",
+		"control-adoption":        "adoption/" + configuration.Environment() + ".json",
+		"control-approved-policy": "policy/" + configuration.Environment() + "/manifest-approved.json",
+		"control-cost-ceiling":    "policy/" + configuration.Environment() + "/cost-ceiling.json",
+	}
 	result := make(map[string]bootstrap.DesiredResource, len(resources))
+	controlParent := "projects/" + configuration.Project() + "/global/" + string(bootstrap.ResourceBucket) + "/" + configuration.ControlBucket()
 	for index, resource := range resources {
 		expectedName, known := expectedNames[resource.ID]
-		if !known || resource.ID != intent.ResourceIDs[index] || resource.Kind != bootstrap.ResourceBucket ||
-			resource.Name != expectedName || !storageBucketNamePattern.MatchString(resource.Name) ||
+		if !known || resource.ID != intent.ResourceIDs[index] || resource.Name != expectedName ||
 			resource.Project != configuration.Project() || resource.Location != configuration.Region() ||
 			resource.Permanence != bootstrap.PermanentSingleton ||
-			resource.ProviderID != "projects/"+configuration.Project()+"/global/"+string(bootstrap.ResourceBucket)+"/"+resource.Name ||
 			!storageSHA256Pattern.MatchString(resource.DesiredStateFingerprint) {
 			return nil, storageError(StorageFailureUnauthorized, "approved resource")
 		}
-		if _, duplicate := result[resource.Name]; duplicate {
-			return nil, storageError(StorageFailureUnauthorized, "duplicate resource")
+		switch resource.Kind {
+		case bootstrap.ResourceBucket:
+			if (resource.ID != "audit-bucket" && resource.ID != "control-bucket") ||
+				!storageBucketNamePattern.MatchString(resource.Name) || resource.ParentProviderID != "" ||
+				resource.ProviderID != "projects/"+configuration.Project()+"/global/"+string(bootstrap.ResourceBucket)+"/"+resource.Name {
+				return nil, storageError(StorageFailureUnauthorized, "approved bucket resource")
+			}
+			if _, duplicate := result[resource.Name]; duplicate {
+				return nil, storageError(StorageFailureUnauthorized, "duplicate resource")
+			}
+			result[resource.Name] = resource
+		case bootstrap.ResourceControlObject:
+			if resource.ID == "audit-bucket" || resource.ID == "control-bucket" ||
+				resource.ParentProviderID != controlParent || resource.ProviderID != controlParent+"/objects/"+resource.Name ||
+				!storageObjectNamePattern.MatchString(resource.Name) {
+				return nil, storageError(StorageFailureUnauthorized, "approved control object")
+			}
+			if _, exists := result[configuration.ControlBucket()]; !exists {
+				result[configuration.ControlBucket()] = bootstrap.DesiredResource{
+					ID: "control-bucket", Kind: bootstrap.ResourceBucket, Name: configuration.ControlBucket(),
+					Project: configuration.Project(), Location: configuration.Region(), ProviderID: controlParent,
+					Permanence: bootstrap.PermanentSingleton, DesiredStateFingerprint: resource.DesiredStateFingerprint,
+				}
+			}
+		default:
+			return nil, storageError(StorageFailureUnauthorized, "non-storage resource")
 		}
-		result[resource.Name] = resource
 	}
 	return result, nil
 }
@@ -486,6 +620,11 @@ func (session *StorageSession) run(ctx context.Context, source storageOperation,
 		Timeout:     client.commandTimeout, StdoutLimitBytes: storageStdoutLimit, StderrLimitBytes: storageStderrLimit,
 	})
 	if err != nil {
+		diagnostics := result.Stderr.String()
+		if (source == opUploadCreateOnly || source == opUploadCAS || source == opLockRetention) &&
+			(strings.Contains(diagnostics, "HTTPError 412") || strings.Contains(diagnostics, "status 412")) {
+			return result, &StorageError{kind: StorageFailurePrecondition, source: string(source), diagnostics: result.Stderr}
+		}
 		return result, &StorageError{kind: StorageFailureProcess, source: string(source), diagnostics: result.Stderr}
 	}
 	return result, nil

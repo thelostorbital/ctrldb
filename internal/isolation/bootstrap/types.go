@@ -95,6 +95,7 @@ const (
 	ResourceCustomRole     ResourceKind = "iam.custom-role"
 	ResourceRunJob         ResourceKind = "run.job"
 	ResourceSchedulerJob   ResourceKind = "scheduler.job"
+	ResourceControlObject  ResourceKind = "storage.object"
 )
 
 // Permanence separates durable harness singletons from future run resources.
@@ -124,6 +125,7 @@ type DesiredResource struct {
 type HarnessDesiredState struct {
 	Account              string            `json:"account"`
 	Project              string            `json:"project"`
+	Environment          string            `json:"environment"`
 	Region               string            `json:"region"`
 	Zone                 string            `json:"zone"`
 	CIDR                 string            `json:"cidr"`
@@ -184,11 +186,14 @@ type IntentKind string
 
 const (
 	IntentAuditBootstrap IntentKind = "audit-bootstrap"
+	IntentBootstrapOwner IntentKind = "bootstrap-owner-election"
 	IntentAuditRetention IntentKind = "audit-retention-lock"
 	IntentControlBucket  IntentKind = "control-bucket"
+	IntentBootstrapLock  IntentKind = "bootstrap-lock-create"
+	IntentLockAdoption   IntentKind = "bootstrap-lock-adopt"
 	IntentBucketIAM      IntentKind = "bucket-iam"
 	IntentSeedControl    IntentKind = "seed-control"
-	IntentLockRoundTrip  IntentKind = "lock-round-trip"
+	IntentLockContinuity IntentKind = "lock-continuity"
 	IntentNetwork        IntentKind = "network"
 	IntentSubnet         IntentKind = "subnet"
 	IntentNAT            IntentKind = "nat"
@@ -197,6 +202,7 @@ const (
 	IntentControlPrefix  IntentKind = "control-prefix"
 	IntentNightlyWipe    IntentKind = "nightly-wipe"
 	IntentIsolationGate  IntentKind = "isolation-gate"
+	IntentLockRelease    IntentKind = "lock-release"
 )
 
 // PointOfNoReturnClass is the per-step irreversible-boundary classification.

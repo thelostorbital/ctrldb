@@ -5,11 +5,10 @@ package gcp
 
 import (
 	"context"
-	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"github.com/thelostorbital/ctrldb/internal/redact"
 )
 
 // Fixed argument templates. Callers supply only validated identities; no
@@ -17,7 +16,8 @@ import (
 
 const (
 	bucketDescribeProjection = "json(name,location,metageneration,creation_time,default_storage_class,uniform_bucket_level_access,public_access_prevention,versioning_enabled,retention_period,retention_policy_is_locked,lifecycle_config,soft_delete_policy)"
-	objectDescribeProjection = "json(name,bucket,generation,metageneration,size,crc32c_hash)"
+	objectDescribeProjection = "json(name,bucket,generation,metageneration,size,crc32c_hash,timeCreated)"
+	objectNameProjection     = "json(name)"
 	iamPolicyProjection      = "json(bindings,etag)"
 )
 
@@ -84,7 +84,9 @@ func (session *StorageSession) CreateControlBucket(ctx context.Context, identity
 // never rendered. A refused create is reported as the process failure with
 // its sanitized diagnostics; gcloud 560 exposes no machine-readable
 // distinction between a global-name conflict and any other refusal, so the
-// adapter never relabels a refusal as a conflict or as absence.
+// adapter never relabels a refusal as a conflict, even if a follow-up read
+// sees a bucket: appearance after an ambiguous call does not prove who
+// created it.
 func (session *StorageSession) createBucket(ctx context.Context, operation storageOperation, identity control.BucketIdentity, arguments []string, versioning bool) error {
 	if _, exists, err := session.DescribeBucket(ctx, identity.Name); err != nil {
 		return err
@@ -92,9 +94,9 @@ func (session *StorageSession) createBucket(ctx context.Context, operation stora
 		return storageError(StorageFailurePrecondition, string(operation))
 	}
 	if _, err := session.run(ctx, operation, arguments); err != nil {
-		if _, exists, describeErr := session.DescribeBucket(ctx, identity.Name); describeErr == nil && exists {
-			return &StorageError{kind: StorageFailurePrecondition, source: string(operation), diagnostics: redactDiagnostics(err)}
-		}
+		// Re-observe for operator diagnostics, but never use appearance to
+		// claim attribution or to rewrite the ambiguous provider failure.
+		_, _, _ = session.DescribeBucket(ctx, identity.Name)
 		return err
 	}
 	if !versioning {
@@ -179,10 +181,6 @@ func (session *StorageSession) upload(ctx context.Context, operation storageOper
 		arguments := session.globals("storage", "cp", path, objectURL(identity.Name, object),
 			"--if-generation-match="+strconv.FormatUint(uint64(expected), 10), "--content-type="+storageContentType)
 		if _, err := session.run(ctx, operation, arguments); err != nil {
-			observed, exists, describeErr := session.describeObject(ctx, identity, object)
-			if describeErr == nil && exists && observed.Generation != expected {
-				return &StorageError{kind: StorageFailurePrecondition, source: string(operation), diagnostics: redactDiagnostics(err)}
-			}
 			return err
 		}
 		observed, exists, err := session.describeObject(ctx, identity, object)
@@ -201,6 +199,30 @@ func (session *StorageSession) upload(ctx context.Context, operation storageOper
 // DescribeObject returns generation, size, and CRC32C for one audit object.
 func (session *StorageSession) DescribeObject(ctx context.Context, identity control.BucketIdentity, object control.AuditObjectName) (control.ObjectDescriptor, bool, error) {
 	return session.describeObject(ctx, identity, object.String())
+}
+
+// ListAuditPrefix exhausts provider pagination for one lineage-bound typed
+// prefix. It exposes no raw prefix, page token, delimiter, offset, or limit.
+func (session *StorageSession) ListAuditPrefix(ctx context.Context, identity control.BucketIdentity, prefix control.TypedAuditPrefix) ([]string, error) {
+	if err := session.admit(opListAuditPrefix, identity.Name); err != nil {
+		return nil, err
+	}
+	if err := session.identity(identity); err != nil {
+		return nil, err
+	}
+	value := prefix.String()
+	operationBase := "operations/" + session.environment + "/" + session.authorization.OperationID + "/"
+	if identity.Name != session.auditBucket || !strings.HasPrefix(value, operationBase) {
+		return nil, storageError(StorageFailureUnauthorized, "typed audit prefix")
+	}
+	result, err := session.run(ctx, opListAuditPrefix, session.globals(
+		"storage", "objects", "list", bucketURL(identity.Name),
+		"--filter=name~^"+value, "--format="+objectNameProjection,
+	))
+	if err != nil {
+		return nil, err
+	}
+	return parseAuditObjectNames(result.Stdout)
 }
 
 // DescribeControlObject is DescribeObject for a control-bucket object.
@@ -276,10 +298,9 @@ func (session *StorageSession) ConfigureRetention(ctx context.Context, identity 
 	return err
 }
 
-// LockRetention is the irreversible D-158 boundary and a separate call. gcloud
-// offers no server-side precondition for it, so the bucket is re-observed
-// immediately before the lock and the call is refused unless the metageneration
-// still equals expectedMetageneration and the period is exactly 365 days.
+// LockRetention is the irreversible D-158 boundary and a separate call. The
+// provider mutation carries the exact positive metageneration precondition;
+// the preceding observation is validation, not a substitute for atomicity.
 func (session *StorageSession) LockRetention(ctx context.Context, identity control.BucketIdentity, expectedMetageneration int64) error {
 	if err := session.admit(opLockRetention, identity.Name); err != nil {
 		return err
@@ -298,7 +319,11 @@ func (session *StorageSession) LockRetention(ctx context.Context, identity contr
 		state.Metageneration != expectedMetageneration {
 		return storageError(StorageFailurePrecondition, string(opLockRetention))
 	}
-	_, err = session.run(ctx, opLockRetention, session.globals("storage", "buckets", "update", bucketURL(identity.Name), "--lock-retention-period"))
+	_, err = session.run(ctx, opLockRetention, session.globals(
+		"storage", "buckets", "update", bucketURL(identity.Name),
+		"--lock-retention-period",
+		"--if-metageneration-match="+strconv.FormatInt(expectedMetageneration, 10),
+	))
 	return err
 }
 
@@ -348,12 +373,4 @@ func (session *StorageSession) changeBinding(ctx context.Context, operation stor
 		"--condition=expression="+binding.ConditionExpression+",title="+binding.ConditionTitle)
 	_, err := session.run(ctx, operation, arguments)
 	return err
-}
-
-func redactDiagnostics(err error) redact.Text {
-	var failure *StorageError
-	if errors.As(err, &failure) {
-		return failure.diagnostics
-	}
-	return redact.Sanitize("")
 }

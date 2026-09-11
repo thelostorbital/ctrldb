@@ -23,9 +23,10 @@ func TestCompileProducesCompleteWFTestPlan(t *testing.T) {
 
 	compiled := mustCompile(t, validCompileRequest(t))
 	wantSteps := []string{
-		"k1-audit-bootstrap", "k1-retention-lock", "k2-control-bucket", "k3-bucket-iam", "k4-seed-control", "k5-lock-round-trip",
+		"k1a-audit-handoff", "bootstrap-owner-election", "k2-control-bucket", "k2l-bootstrap-lock", "k2h-lock-adoption",
+		"k1b-audit-retention-lock", "k3-bucket-iam", "k4-seed-control", "k5-lock-continuity",
 		"t1-network", "t2-subnet", "t3-nat", "t4-firewall", "t5-identities", "t6-control-prefix",
-		"t7-nightly-wipe", "t8-isolation-gate",
+		"t7-nightly-wipe", "t8-isolation-gate", "terminal-lock-release",
 	}
 	intents := compiled.Intents()
 	if len(intents) != len(wantSteps) {
@@ -41,17 +42,20 @@ func TestCompileProducesCompleteWFTestPlan(t *testing.T) {
 			t.Errorf("Intents()[%d] lacks required execution metadata: %#v", index, intents[index])
 		}
 	}
-	last := intents[len(intents)-1]
-	if last.Kind != IntentIsolationGate || last.Transition == nil ||
-		last.Transition.FromBootstrapPhase != "pending" || last.Transition.FromTestUsability != "unusable" ||
-		last.Transition.ToBootstrapPhase != "open" || last.Transition.ToTestUsability != "usable" {
-		t.Fatalf("T8 transition = %#v; want pending/unusable to open/usable", last.Transition)
+	t8 := intents[len(intents)-2]
+	if t8.Kind != IntentIsolationGate || t8.Transition == nil ||
+		t8.Transition.FromBootstrapPhase != "pending" || t8.Transition.FromTestUsability != "unusable" ||
+		t8.Transition.ToBootstrapPhase != "open" || t8.Transition.ToTestUsability != "usable" {
+		t.Fatalf("T8 transition = %#v; want pending/unusable to open/usable", t8.Transition)
 	}
 	steps := compiled.ExecutionContract().Steps()
-	if steps[len(steps)-1].Effect != domain.StepEffectRead {
-		t.Errorf("T8 effect = %q; want read", steps[len(steps)-1].Effect)
+	if steps[len(steps)-2].Effect != domain.StepEffectRead {
+		t.Errorf("T8 effect = %q; want read", steps[len(steps)-2].Effect)
 	}
-	for index := 0; index < len(steps)-1; index++ {
+	for index := 0; index < len(steps); index++ {
+		if index == len(steps)-2 {
+			continue
+		}
 		if steps[index].Effect != domain.StepEffectMutation {
 			t.Errorf("step %q effect = %q; want mutation", steps[index].ID, steps[index].Effect)
 		}
@@ -69,7 +73,7 @@ func TestCompileProducesCompleteWFTestPlan(t *testing.T) {
 	if got := compiled.CleanupCapabilities(); !slices.Equal(got, isolation.InitialCleanupCapabilities()) {
 		t.Fatalf("CleanupCapabilities() = %v; want %v", got, isolation.InitialCleanupCapabilities())
 	}
-	if compiled.Plan().PointOfNoReturn != "k1-retention-lock" || compiled.Risks().ExpectedDowntimeSeconds != 0 ||
+	if compiled.Plan().PointOfNoReturn != "k1b-audit-retention-lock" || compiled.Risks().ExpectedDowntimeSeconds != 0 ||
 		compiled.Risks().ProductionExposure != "none" {
 		t.Fatal("compiled review surface lost the retention boundary or safety summary")
 	}
@@ -364,7 +368,7 @@ func TestCompiledPlanGettersAreDetached(t *testing.T) {
 	desired.Labels["managed-by"] = "tampered"
 	intents := compiled.Intents()
 	intents[0].Dependencies = append(intents[0].Dependencies, "tampered")
-	intents[len(intents)-1].Transition.ToBootstrapPhase = "tampered"
+	intents[len(intents)-2].Transition.ToBootstrapPhase = "tampered"
 	capabilities := compiled.CleanupCapabilities()
 	capabilities[0] = isolation.CleanupCapability("tampered")
 	plan := compiled.Plan()
@@ -404,9 +408,10 @@ func TestStepRegistryHasNoRepresentableTestRunOrUnrelatedIntent(t *testing.T) {
 
 	compiled := mustCompile(t, validCompileRequest(t))
 	allowed := []IntentKind{
-		IntentAuditBootstrap, IntentAuditRetention, IntentControlBucket, IntentBucketIAM, IntentSeedControl, IntentLockRoundTrip,
+		IntentAuditBootstrap, IntentBootstrapOwner, IntentControlBucket, IntentBootstrapLock, IntentLockAdoption,
+		IntentAuditRetention, IntentBucketIAM, IntentSeedControl, IntentLockContinuity,
 		IntentNetwork, IntentSubnet, IntentNAT, IntentFirewall, IntentIdentities, IntentControlPrefix,
-		IntentNightlyWipe, IntentIsolationGate,
+		IntentNightlyWipe, IntentIsolationGate, IntentLockRelease,
 	}
 	for _, intent := range compiled.Intents() {
 		if !slices.Contains(allowed, intent.Kind) {

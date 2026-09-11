@@ -12,6 +12,7 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,6 +205,11 @@ func (fake *gcloudStorageFake) bucketsUpdate(args []string) (runner.Result, erro
 		if _, has := bucket.state["retention_period"]; !has {
 			return failure("ERROR: no retention period")
 		}
+		expected, present := flag(args, "--if-metageneration-match")
+		current := strconv.Itoa(bucket.state["metageneration"].(int))
+		if !present || expected != current {
+			return failure("ERROR: HTTPError 412: conditionNotMet")
+		}
 		bucket.state["retention_policy_is_locked"] = true
 		bump()
 	}
@@ -240,7 +246,8 @@ func objectJSON(bucket, name string, stored fakeStoredObject) map[string]any {
 	sum := make([]byte, 4)
 	binary.BigEndian.PutUint32(sum, crc32.Checksum(stored.content, crc32.MakeTable(crc32.Castagnoli)))
 	return map[string]any{"bucket": bucket, "name": name, "generation": strconv.FormatInt(stored.generation, 10), "metageneration": 1,
-		"size": len(stored.content), "crc32c_hash": base64.StdEncoding.EncodeToString(sum)}
+		"size": len(stored.content), "crc32c_hash": base64.StdEncoding.EncodeToString(sum),
+		"timeCreated": storageTestNow.Format(time.RFC3339Nano)}
 }
 
 func (fake *gcloudStorageFake) objectsList(args []string) (runner.Result, error) {
@@ -249,6 +256,21 @@ func (fake *gcloudStorageFake) objectsList(args []string) (runner.Result, error)
 	bucket := fake.buckets[bucketName]
 	if bucket == nil {
 		return failure("ERROR: NotFoundException 404 bucket")
+	}
+	if filter, ok := flag(args, "--filter"); ok {
+		prefix := strings.TrimPrefix(filter, "name~^")
+		names := make([]string, 0)
+		for name := range bucket.objects {
+			if strings.HasPrefix(name, prefix) {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		items := make([]any, len(names))
+		for index, name := range names {
+			items[index] = map[string]any{"name": name}
+		}
+		return okJSON(items)
 	}
 	stored, exists := bucket.objects[object]
 	if !exists {
@@ -387,8 +409,8 @@ func TestStorageAuthorizeFailsClosedBeforeAnyProcess(t *testing.T) {
 	t.Parallel()
 	client, fake := testStorageClient(t)
 	target := storageTarget(t)
-	base := validStorageAuthorization("k1-audit-bootstrap")
-	intent := storageIntent("k1-audit-bootstrap", bootstrap.IntentAuditBootstrap, "audit-bucket")
+	base := validStorageAuthorization("k1a-audit-handoff")
+	intent := storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket")
 	resources := []bootstrap.DesiredResource{storageResource("audit-bucket", storageTestAudit)}
 	tests := []struct {
 		name string
@@ -470,11 +492,145 @@ func TestStorageAuthorizeFailsClosedBeforeAnyProcess(t *testing.T) {
 	}
 }
 
+func TestStorageAuthorizeAcceptsExactCompiledV2StorageResources(t *testing.T) {
+	t.Parallel()
+	client, _ := testStorageClient(t)
+	plan := storageFixturePlan(t)
+	now := plan.Binding().ObservedAt.Add(time.Second)
+	client.clock = func() time.Time { return now }
+	byID := make(map[string]bootstrap.DesiredResource)
+	for _, resource := range plan.DesiredResources() {
+		byID[resource.ID] = resource
+	}
+	wanted := map[string]bool{
+		"bootstrap-owner-election": true,
+		"k2-control-bucket":        true,
+		"k2l-bootstrap-lock":       true,
+		"k2h-lock-adoption":        true,
+		"k1b-audit-retention-lock": true,
+		"k3-bucket-iam":            true,
+		"k4-seed-control":          true,
+		"k5-lock-continuity":       true,
+		"terminal-lock-release":    true,
+	}
+	for _, intent := range plan.Intents() {
+		if !wanted[intent.StepID] {
+			continue
+		}
+		resources := make([]bootstrap.DesiredResource, len(intent.ResourceIDs))
+		for index, id := range intent.ResourceIDs {
+			resources[index] = byID[id]
+		}
+		authorization := StorageMutationAuthorization{
+			PlanDocumentSHA256: plan.DocumentHash(), PlanV1Hash: plan.Plan().PlanHash,
+			EnvelopeBindingSHA256: plan.Binding().BindingSHA256, OperationID: "op-0123456789abcdef",
+			StepID: intent.StepID, Attempt: 1, ClaimGeneration: 7,
+			ExecutingIdentity: intent.ExecutingIdentity, ObservationRevision: plan.Binding().ObservationRevision,
+			ObservedAt: plan.Binding().ObservedAt, ValidUntil: plan.Binding().ValidUntil, Now: now,
+		}
+		if _, err := client.Authorize(authorization, intent, resources, storageTarget(t)); err != nil {
+			t.Errorf("Authorize(%s) = %v", intent.StepID, err)
+		}
+	}
+}
+
+func TestStorageAuthorizeVerifiedClaimDerivesSessionFromSealedEvidence(t *testing.T) {
+	t.Parallel()
+	plan := storageFixturePlan(t)
+	approvedAt := plan.Plan().CreatedAt.Add(time.Second)
+	approval, err := control.NewBootstrapApprovalProofV2(
+		plan, "op-0123456789abcdef", storageTestAccount, approvedAt, plan.Plan().CreatedAt.Add(30*time.Minute),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifecycle := domain.BootstrapLifecycleLocalSealed
+	journal := domain.JournalEntry{
+		Schema: domain.JournalSchemaV1, OperationID: "op-0123456789abcdef", PlanID: plan.Plan().PlanID,
+		ContractHash: plan.ExecutionContract().Digest(), Sequence: 1, Kind: domain.JournalEntryTransition,
+		RecordedAt: approvedAt.Add(time.Second), OperationState: domain.OperationDiscover, BootstrapLifecycle: &lifecycle,
+	}
+	envelope, err := control.NewBootstrapEnvelopeV2(plan, "op-0123456789abcdef", approval, journal, approvedAt.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := approvedAt.Add(2 * time.Second)
+	audit := control.NewMemoryAuditStoreWithClock(func() time.Time { return now })
+	protocol, err := control.NewAuditProtocolStore(audit, envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := plan.Intents()[0]
+	approvalName, _ := control.BootstrapApprovalObjectName(envelope.Environment, envelope.OperationID)
+	claim, err := protocol.CreateAndVerifyClaim(context.Background(), control.StoragePhaseAuthorization{
+		Phase: intent.Kind, StepID: intent.StepID, Attempt: 1,
+		Authority: control.ClaimAuthorityV1{Kind: control.AuthorityApproval}, ApprovalRef: approvalName.String(), Approval: approval,
+		ExecutingIdentity: intent.ExecutingIdentity, ObservationRevision: plan.Binding().ObservationRevision,
+		ObservedAt: plan.Binding().ObservedAt, ObservationValidUntil: plan.Binding().ValidUntil,
+		Resources: []control.ExpectedObservationV2{envelope.ExpectedObservations[0]}, ClaimedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, _ := testStorageClient(t)
+	client.clock = func() time.Time { return now }
+	if _, err := client.AuthorizeVerifiedClaim(claim, envelope, storageTarget(t)); err != nil {
+		t.Fatalf("AuthorizeVerifiedClaim() = %v", err)
+	}
+	tampered := claim
+	tampered.Bytes = append([]byte(nil), claim.Bytes...)
+	tampered.Bytes[0] = '['
+	if _, err := client.AuthorizeVerifiedClaim(tampered, envelope, storageTarget(t)); err == nil {
+		t.Fatal("tampered verified claim was accepted")
+	}
+}
+
+func TestStorageTypedAuditPrefixListUsesAutomaticUnboundedPagination(t *testing.T) {
+	t.Parallel()
+	client, fake := testStorageClient(t)
+	fake.buckets[storageTestAudit] = &fakeBucket{
+		project: storageTestProject,
+		state:   map[string]any{"name": storageTestAudit},
+		objects: map[string]fakeStoredObject{},
+	}
+	session, err := client.Authorize(
+		validStorageAuthorization("k1a-audit-handoff"),
+		storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket"),
+		[]bootstrap.DesiredResource{storageResource("audit-bucket", storageTestAudit)},
+		storageTarget(t),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := control.NewPortAuditEvidenceStore(session, auditIdentity())
+	for attempt := uint32(1); attempt <= 3; attempt++ {
+		name, nameErr := control.BootstrapClaimObjectName("disposable-test", "op-0123456789abcdef", "k1a-audit-handoff", attempt)
+		if nameErr != nil {
+			t.Fatal(nameErr)
+		}
+		if _, createErr := store.Create(context.Background(), name, []byte(`{"record":"fixture"}`)); createErr != nil {
+			t.Fatal(createErr)
+		}
+	}
+	prefix, _ := control.BootstrapClaimsPrefix("disposable-test", "op-0123456789abcdef")
+	names, err := store.List(context.Background(), prefix)
+	if err != nil || len(names) != 3 {
+		t.Fatalf("List() = %v, %v", names, err)
+	}
+	argv := fake.argv()
+	line := argv[len(argv)-1]
+	if !strings.Contains(line, "--filter=name~^"+prefix.String()) ||
+		strings.Contains(line, "--limit") || strings.Contains(line, "page-token") ||
+		strings.Contains(line, "--delimiter") {
+		t.Fatalf("typed list argv = %q", line)
+	}
+}
+
 func TestStorageSessionDrivesTheAuditHandoffEndToEnd(t *testing.T) {
 	t.Parallel()
 	client, fake := testStorageClient(t)
 	target := storageTarget(t)
-	k1a, err := client.Authorize(validStorageAuthorization("k1-audit-bootstrap"), storageIntent("k1-audit-bootstrap", bootstrap.IntentAuditBootstrap, "audit-bucket"),
+	k1a, err := client.Authorize(validStorageAuthorization("k1a-audit-handoff"), storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket"),
 		[]bootstrap.DesiredResource{storageResource("audit-bucket", storageTestAudit)}, target)
 	if err != nil {
 		t.Fatal(err)
@@ -522,7 +678,7 @@ func TestStorageSessionDrivesTheAuditHandoffEndToEnd(t *testing.T) {
 	}
 
 	// K1b: verification (objects list + cat + bucket list) precedes the lock.
-	k1b, err := client.Authorize(validStorageAuthorization("k1-retention-lock"), storageIntent("k1-retention-lock", bootstrap.IntentAuditRetention, "audit-bucket"),
+	k1b, err := client.Authorize(validStorageAuthorization("k1b-audit-retention-lock"), storageIntent("k1b-audit-retention-lock", bootstrap.IntentAuditRetention, "audit-bucket"),
 		[]bootstrap.DesiredResource{storageResource("audit-bucket", storageTestAudit)}, target)
 	if err != nil {
 		t.Fatal(err)
@@ -555,7 +711,8 @@ func TestStorageSessionDrivesTheAuditHandoffEndToEnd(t *testing.T) {
 	// call, which is immediately preceded by a fresh bucket observation and
 	// followed by the post-lock verification.
 	if lockAt < 0 || catAt < 0 || retentionAt < 0 || catAt > lockAt || retentionAt > lockAt || locks != 1 ||
-		!strings.HasPrefix(tail[lockAt-1], "storage buckets list") || lockAt == len(tail)-1 {
+		!strings.HasPrefix(tail[lockAt-1], "storage buckets list") || lockAt == len(tail)-1 ||
+		!strings.Contains(tail[lockAt], "--if-metageneration-match=") {
 		t.Fatalf("lock ordering: cat=%d retention=%d lock=%d of %d: %v", catAt, retentionAt, lockAt, len(tail), tail)
 	}
 	state := fake.buckets[storageTestAudit].state
@@ -573,7 +730,7 @@ func TestStorageCreateConflictIsAnExplicitPreconditionFailureNeverAbsence(t *tes
 	t.Parallel()
 	client, fake := testStorageClient(t)
 	fake.globalTaken[storageTestAudit] = true
-	session, err := client.Authorize(validStorageAuthorization("k1-audit-bootstrap"), storageIntent("k1-audit-bootstrap", bootstrap.IntentAuditBootstrap, "audit-bucket"),
+	session, err := client.Authorize(validStorageAuthorization("k1a-audit-handoff"), storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket"),
 		[]bootstrap.DesiredResource{storageResource("audit-bucket", storageTestAudit)}, storageTarget(t))
 	if err != nil {
 		t.Fatal(err)
@@ -736,35 +893,49 @@ func TestStorageControlBucketAndIAMAndCAS(t *testing.T) {
 		t.Fatalf("RemoveBinding() error = %v", err)
 	}
 
-	// K4/K5: create-only seed then generation-preconditioned CAS.
+	// K4: only the three non-lock seeds are admitted.
 	k4, err := client.Authorize(validStorageAuthorization("k4-seed-control"), storageIntent("k4-seed-control", bootstrap.IntentSeedControl, "control-bucket"),
 		[]bootstrap.DesiredResource{storageResource("control-bucket", storageTestControl)}, target)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lockName, _ := control.LockObjectName("disposable-test")
+	adoptionName, _ := control.AdoptionObjectName("disposable-test")
 	seeded, err := k4.UploadCreateOnly(ctx, controlIdentity(), control.AuditObjectName{}, []byte(`{"state":"released"}`))
 	if err == nil {
 		t.Fatalf("empty object name accepted: %#v", seeded)
 	}
 	seedContent := []byte(`{"state":"released"}`)
-	k4Descriptor, err := k4.UploadControlCreateOnly(ctx, controlIdentity(), lockName, seedContent)
+	if _, err := k4.UploadControlCreateOnly(ctx, controlIdentity(), lockName, seedContent); err == nil {
+		t.Fatal("K4 admitted the environment lock")
+	}
+	k4Descriptor, err := k4.UploadControlCreateOnly(ctx, controlIdentity(), adoptionName, seedContent)
 	if err != nil || !k4Descriptor.MatchesContent(seedContent) {
 		t.Fatalf("UploadControlCreateOnly() = %#v, %v", k4Descriptor, err)
 	}
-	if _, err := k4.UploadControlCreateOnly(ctx, controlIdentity(), lockName, []byte(`{"state":"held"}`)); !errors.Is(err, control.ErrPreconditionFailed) {
+	if _, err := k4.UploadControlCreateOnly(ctx, controlIdentity(), adoptionName, []byte(`{"state":"held"}`)); !errors.Is(err, control.ErrPreconditionFailed) {
 		t.Fatalf("second create-only upload error = %v", err)
 	}
-	k5, err := client.Authorize(validStorageAuthorization("k5-lock-round-trip"), storageIntent("k5-lock-round-trip", bootstrap.IntentLockRoundTrip, "control-bucket"),
+	k2l, err := client.Authorize(validStorageAuthorization("k2l-bootstrap-lock"), storageIntent("k2l-bootstrap-lock", bootstrap.IntentBootstrapLock, "control-bucket"),
 		[]bootstrap.DesiredResource{storageResource("control-bucket", storageTestControl)}, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	held, err := k5.UploadIfGenerationMatch(ctx, controlIdentity(), lockName, k4Descriptor.Generation, []byte(`{"state":"held"}`))
-	if err != nil || held.Generation <= k4Descriptor.Generation {
+	lockDescriptor, err := k2l.UploadControlCreateOnly(ctx, controlIdentity(), lockName, []byte(`{"state":"held"}`))
+	if err != nil {
+		t.Fatalf("K2L lock create = %v", err)
+	}
+	// K5: generation-preconditioned operations are confined to the lock.
+	k5, err := client.Authorize(validStorageAuthorization("k5-lock-continuity"), storageIntent("k5-lock-continuity", bootstrap.IntentLockContinuity, "control-bucket"),
+		[]bootstrap.DesiredResource{storageResource("control-bucket", storageTestControl)}, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := k5.UploadIfGenerationMatch(ctx, controlIdentity(), lockName, lockDescriptor.Generation, []byte(`{"state":"renewed"}`))
+	if err != nil || held.Generation <= lockDescriptor.Generation {
 		t.Fatalf("CAS acquire = %#v, %v", held, err)
 	}
-	if _, err := k5.UploadIfGenerationMatch(ctx, controlIdentity(), lockName, k4Descriptor.Generation, []byte(`{"state":"released"}`)); !errors.Is(err, control.ErrPreconditionFailed) {
+	if _, err := k5.UploadIfGenerationMatch(ctx, controlIdentity(), lockName, lockDescriptor.Generation, []byte(`{"state":"released"}`)); !errors.Is(err, control.ErrPreconditionFailed) {
 		t.Fatalf("stale CAS error = %v", err)
 	}
 	if _, err := k5.UploadIfGenerationMatch(ctx, controlIdentity(), lockName, 0, []byte(`x`)); err == nil {
@@ -773,6 +944,10 @@ func TestStorageControlBucketAndIAMAndCAS(t *testing.T) {
 	if _, err := k5.UploadIfGenerationMatch(ctx, controlIdentity(), control.HarnessStateObjectName(), held.Generation, []byte(`x`)); err == nil {
 		t.Fatal("K5 CAS reached an object other than the approved lock")
 	}
+	fake.failNext["storage cp"] = 1
+	if _, err := k5.UploadIfGenerationMatch(ctx, controlIdentity(), lockName, held.Generation, []byte(`{"state":"next"}`)); err == nil || errors.Is(err, control.ErrPreconditionFailed) {
+		t.Fatalf("non-412 conditional failure was misclassified: %v", err)
+	}
 	if _, _, err := k5.DescribeControlObject(ctx, controlIdentity(), control.HarnessStateObjectName()); err == nil {
 		t.Fatal("K5 observed an object other than the approved lock")
 	}
@@ -780,7 +955,7 @@ func TestStorageControlBucketAndIAMAndCAS(t *testing.T) {
 		t.Fatal("K4 wrote an object outside the seed set")
 	}
 	content, descriptor, exists, err := k5.ReadControlObject(ctx, controlIdentity(), lockName)
-	if err != nil || !exists || descriptor != held || string(content) != `{"state":"held"}` {
+	if err != nil || !exists || descriptor != held || string(content) != `{"state":"renewed"}` {
 		t.Fatalf("ReadControlObject() = %s, %#v, %v, %v", content, descriptor, exists, err)
 	}
 	for _, line := range fake.argv() {

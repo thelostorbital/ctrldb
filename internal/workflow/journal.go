@@ -40,7 +40,8 @@ var (
 	journalJSONRoot   = journalJSONObject(map[string]*journalJSONSchema{
 		"schema": journalJSONScalar, "operationId": journalJSONScalar, "planId": journalJSONScalar,
 		"contractHash": journalJSONScalar, "sequence": journalJSONScalar, "kind": journalJSONScalar, "recordedAt": journalJSONScalar,
-		"operationState": journalJSONScalar,
+		"operationState":     journalJSONScalar,
+		"bootstrapLifecycle": journalJSONScalar,
 		"step": journalJSONObject(map[string]*journalJSONSchema{
 			"id": journalJSONScalar, "outcome": journalJSONScalar, "executingIdentity": journalJSONScalar,
 			"attempt": journalJSONScalar, "startedAt": journalJSONScalar, "endedAt": journalJSONScalar,
@@ -256,6 +257,20 @@ func ValidateJournalEntry(entry domain.JournalEntry) error {
 	if !entry.OperationState.Valid() {
 		return journalEntryError("operationState", "unknown value")
 	}
+	if entry.BootstrapLifecycle != nil && !entry.BootstrapLifecycle.Valid() {
+		return journalEntryError("bootstrapLifecycle", "must be a known lifecycle value")
+	}
+	if entry.BootstrapLifecycle != nil {
+		switch entry.Kind {
+		case domain.JournalEntryTransition:
+			if entry.Sequence != 1 || *entry.BootstrapLifecycle != domain.BootstrapLifecycleLocalSealed {
+				return journalEntryError("bootstrapLifecycle", "a transition may carry only the initial S0 value")
+			}
+		case domain.JournalEntryBootstrapLifecycle:
+		default:
+			return journalEntryError("bootstrapLifecycle", "is allowed only on bootstrap lifecycle records")
+		}
+	}
 
 	switch entry.Kind {
 	case domain.JournalEntryTransition:
@@ -298,6 +313,10 @@ func ValidateJournalEntry(entry domain.JournalEntry) error {
 		if err := validateJournalCancellation(*entry.Cancellation, entry.RecordedAt, entry.ContractHash); err != nil {
 			return err
 		}
+	case domain.JournalEntryBootstrapLifecycle:
+		if entry.BootstrapLifecycle == nil || entry.Step != nil || entry.Pause != nil || entry.Cancellation != nil {
+			return journalEntryError("bootstrapLifecycle", "requires only a lifecycle value")
+		}
 	}
 
 	return nil
@@ -324,6 +343,7 @@ func ValidateJournal(entries []domain.JournalEntry) error {
 	var pendingCurrentStepID string
 	var pendingStepStartBoundary time.Time
 	var pendingRequestedAt time.Time
+	var bootstrapLifecycle *domain.BootstrapLifecycleState
 
 	for index, entry := range entries {
 		if err := ValidateJournalEntry(entry); err != nil {
@@ -340,6 +360,17 @@ func ValidateJournal(entries []domain.JournalEntry) error {
 			return journalStreamError(index+1, "recordedAt must not move backwards")
 		}
 		previousTime = entry.RecordedAt
+		if entry.BootstrapLifecycle != nil {
+			if bootstrapLifecycle == nil {
+				if *entry.BootstrapLifecycle != domain.BootstrapLifecycleLocalSealed {
+					return journalStreamError(index+1, "bootstrap lifecycle must begin at S0")
+				}
+			} else if !bootstrapLifecycle.Next(*entry.BootstrapLifecycle) {
+				return journalStreamError(index+1, "bootstrap lifecycle must advance by one adjacent state")
+			}
+			copy := *entry.BootstrapLifecycle
+			bootstrapLifecycle = &copy
+		}
 
 		if machine != nil && machine.State().Terminal() {
 			return journalStreamError(index+1, "entry follows a terminal transition")
@@ -366,6 +397,16 @@ func ValidateJournal(entries []domain.JournalEntry) error {
 			pendingRequestedAt = entry.Cancellation.RequestedAt
 			if !cancellationRouteReachable(machine.State(), pendingCancellation) {
 				return journalStreamError(index+1, "cancellation request has no reachable route")
+			}
+			continue
+		}
+
+		if entry.Kind == domain.JournalEntryBootstrapLifecycle {
+			if machine == nil {
+				return journalStreamError(index+1, "bootstrap lifecycle entry precedes the initial transition")
+			}
+			if entry.OperationState != machine.State() {
+				return journalStreamError(index+1, "bootstrap lifecycle operationState does not match the current state")
 			}
 			continue
 		}
@@ -502,6 +543,8 @@ func JournalObjectName(entry domain.JournalEntry) (string, error) {
 		entryID = entry.Step.ID
 	case domain.JournalEntryCancellationRequest:
 		entryID = "cancellation-request"
+	case domain.JournalEntryBootstrapLifecycle:
+		entryID = "bootstrap-" + strings.ToLower(strings.SplitN(string(*entry.BootstrapLifecycle), " ", 2)[0])
 	}
 
 	return fmt.Sprintf("%020d-%s.json", entry.Sequence, entryID), nil

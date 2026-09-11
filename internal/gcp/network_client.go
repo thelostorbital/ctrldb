@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
@@ -187,18 +188,19 @@ func NewNetworkClient(options NetworkClientOptions) (*NetworkClient, error) {
 // validates the value against the intent, the fresh observation, and the
 // current time.
 type NetworkMutationAuthorization struct {
-	PlanDocumentSHA256    string
-	PlanV1Hash            string
-	EnvelopeBindingSHA256 string
-	OperationID           string
-	StepID                string
-	Attempt               uint32
-	ClaimGeneration       uint64
-	ExecutingIdentity     domain.ExecutionIdentity
-	ObservationRevision   string
-	ObservedAt            time.Time
-	ValidUntil            time.Time
-	Now                   time.Time
+	PlanDocumentSHA256      string
+	PlanV1Hash              string
+	EnvelopeBindingSHA256   string
+	OperationID             string
+	StepID                  string
+	Attempt                 uint32
+	ClaimGeneration         uint64
+	ExecutingIdentity       domain.ExecutionIdentity
+	ObservationRevision     string
+	ObservedAt              time.Time
+	ValidUntil              time.Time
+	AuthorizationValidUntil time.Time
+	Now                     time.Time
 }
 
 // NetworkTarget binds the explicit account, the immutable validated harness
@@ -207,6 +209,40 @@ type NetworkTarget struct {
 	Account       string
 	Configuration config.HarnessConfiguration
 	Preflight     observation.HarnessPreflight
+}
+
+// ApplyVerifiedClaim is the T1-T4 lifecycle gateway. It derives the exact
+// intent, resources, authorization, and deadline from the sealed bootstrap
+// evidence and refuses a forged or caller-restated capability before any
+// provider process can run.
+func (client *NetworkClient) ApplyVerifiedClaim(
+	ctx context.Context,
+	claim control.VerifiedPhaseClaim,
+	envelope control.BootstrapEnvelopeV2,
+	target NetworkTarget,
+) (NetworkStepResult, error) {
+	if client == nil {
+		return NetworkStepResult{}, networkError(NetworkFailureInvalid, "client")
+	}
+	execution, err := bindVerifiedClaim(claim, envelope, target.Account)
+	if err != nil {
+		return NetworkStepResult{}, networkError(NetworkFailureAuthorization, "verified claim")
+	}
+	switch execution.intent.Kind {
+	case bootstrap.IntentNetwork, bootstrap.IntentSubnet, bootstrap.IntentNAT, bootstrap.IntentFirewall:
+	default:
+		return NetworkStepResult{}, networkError(NetworkFailureIntent, "verified claim kind")
+	}
+	authorization := NetworkMutationAuthorization{
+		PlanDocumentSHA256: claim.Record.PlanDocumentSHA256, PlanV1Hash: claim.Record.PlanV1Hash,
+		EnvelopeBindingSHA256: claim.Record.EnvelopeBindingSHA256, OperationID: claim.Record.OperationID,
+		StepID: claim.Record.StepID, Attempt: claim.Record.Attempt,
+		ClaimGeneration: claim.Ref.Descriptor.Generation, ExecutingIdentity: claim.Record.ExecutingIdentity,
+		ObservationRevision: claim.Record.ObservationRevision, ObservedAt: claim.Record.ObservedAt,
+		ValidUntil: claim.Record.ObservationValidUntil, AuthorizationValidUntil: execution.validUntil,
+		Now: client.clock().UTC(),
+	}
+	return client.ApplyStep(ctx, authorization, execution.intent, execution.resources, target)
 }
 
 // NetworkResourceOutcome is the closed per-resource result.
@@ -529,6 +565,10 @@ func (client *NetworkClient) validateNetworkAuthorization(
 	intent bootstrap.StepIntent,
 	preflight observation.HarnessPreflight,
 ) error {
+	authorizationDeadline := authorization.AuthorizationValidUntil
+	if authorizationDeadline.IsZero() {
+		authorizationDeadline = authorization.ValidUntil
+	}
 	for _, digest := range []string{authorization.PlanDocumentSHA256, authorization.PlanV1Hash, authorization.EnvelopeBindingSHA256, authorization.ObservationRevision} {
 		if !networkHexPattern.MatchString(digest) {
 			return networkError(NetworkFailureAuthorization, "authorization digest")
@@ -548,11 +588,12 @@ func (client *NetworkClient) validateNetworkAuthorization(
 		!authorization.ObservedAt.Equal(preflight.ObservedAt()) || !authorization.ValidUntil.Equal(preflight.ValidUntil()) {
 		return networkError(NetworkFailureAuthorization, "authorization observation")
 	}
-	if !utcInstant(authorization.Now) || !preflight.FreshAt(authorization.Now) {
+	if !utcInstant(authorization.Now) || !utcInstant(authorizationDeadline) ||
+		!preflight.FreshAt(authorization.Now) || !authorization.Now.Before(authorizationDeadline) {
 		return networkError(NetworkFailureAuthorization, "authorization freshness")
 	}
 	clock := client.clock().UTC()
-	if clock.Before(authorization.Now) || !preflight.FreshAt(clock) {
+	if clock.Before(authorization.Now) || !preflight.FreshAt(clock) || !clock.Before(authorizationDeadline) {
 		return networkError(NetworkFailureAuthorization, "authorization clock")
 	}
 	return nil

@@ -1,0 +1,418 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package control
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+const (
+	BootstrapHeartbeatInterval = 30 * time.Second
+	EnvironmentLockLease       = 300 * time.Second
+)
+
+type ownershipMode string
+
+const (
+	ownershipPrelock  ownershipMode = "bootstrap-owner"
+	ownershipLockV2   ownershipMode = "lock-v2"
+	ownershipReleased ownershipMode = "released"
+)
+
+type OwnershipTicker interface {
+	Chan() <-chan time.Time
+	Stop()
+}
+
+type realManagerTicker struct{ ticker *time.Ticker }
+
+func (ticker realManagerTicker) Chan() <-chan time.Time { return ticker.ticker.C }
+func (ticker realManagerTicker) Stop()                  { ticker.ticker.Stop() }
+
+type OwnershipManagerOptions struct {
+	Context    context.Context
+	Envelope   BootstrapEnvelopeV2
+	Owner      BootstrapOwnerV1
+	OwnerRef   RecordRefV1
+	OwnerStore BootstrapOwnerStore
+	LockStore  EnvironmentLockStore
+	Clock      func() time.Time
+	Ticker     OwnershipTicker
+	CLIVersion string
+}
+
+type ownershipOperation uint8
+
+const (
+	operationAdopt ownershipOperation = iota + 1
+	operationCompleteAdoption
+	operationRenew
+	operationContinuity
+	operationRelease
+	operationSnapshot
+	operationStop
+)
+
+type ownershipRequest struct {
+	operation ownershipOperation
+	handle    BootstrapLockHandleV2
+	response  chan ownershipResponse
+}
+
+type ownershipResponse struct {
+	handle       BootstrapLockHandleV2
+	heartbeatRef RecordRefV1
+	mode         ownershipMode
+	err          error
+}
+
+type OwnershipManager struct {
+	requests chan ownershipRequest
+	done     chan struct{}
+	once     sync.Once
+}
+
+type ownershipRuntime struct {
+	envelope           BootstrapEnvelopeV2
+	owner              BootstrapOwnerV1
+	ownerRef           RecordRefV1
+	ownerStore         BootstrapOwnerStore
+	lockStore          EnvironmentLockStore
+	clock              func() time.Time
+	ticker             OwnershipTicker
+	cliVersion         string
+	mode               ownershipMode
+	heartbeatSequence  uint64
+	heartbeatRef       RecordRefV1
+	heartbeatEmittedAt time.Time
+	lock               BootstrapLockHandleV2
+	fatal              error
+}
+
+func NewOwnershipManager(options OwnershipManagerOptions) (*OwnershipManager, error) {
+	if options.Context == nil || options.OwnerStore == nil || options.LockStore == nil ||
+		options.Clock == nil || options.CLIVersion == "" || options.Owner.Epoch != 1 ||
+		!validRecordRef(options.OwnerRef) ||
+		options.OwnerRef.RecordSHA256 != options.Owner.RecordSHA256 ||
+		options.Owner.Project != options.Envelope.Project ||
+		options.Owner.Environment != options.Envelope.Environment ||
+		options.Owner.OperationID != options.Envelope.OperationID ||
+		options.Owner.EnvelopeSHA256 != options.Envelope.EnvelopeSHA256 {
+		return nil, invalidBootstrapRecord("ownership manager options")
+	}
+	if options.Ticker == nil {
+		options.Ticker = realManagerTicker{ticker: time.NewTicker(BootstrapHeartbeatInterval)}
+	}
+	manager := &OwnershipManager{
+		requests: make(chan ownershipRequest),
+		done:     make(chan struct{}),
+	}
+	runtime := &ownershipRuntime{
+		envelope:   options.Envelope,
+		owner:      options.Owner,
+		ownerRef:   options.OwnerRef,
+		ownerStore: options.OwnerStore,
+		lockStore:  options.LockStore,
+		clock:      options.Clock,
+		ticker:     options.Ticker,
+		cliVersion: options.CLIVersion,
+		mode:       ownershipPrelock,
+	}
+	if err := runtime.appendBootstrapHeartbeat(options.Context, options.Clock().UTC()); err != nil {
+		options.Ticker.Stop()
+		return nil, err
+	}
+	go manager.run(options.Context, runtime)
+	return manager, nil
+}
+
+func (manager *OwnershipManager) run(ctx context.Context, runtime *ownershipRuntime) {
+	defer close(manager.done)
+	defer runtime.ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			runtime.fatal = fmt.Errorf("%w: ownership context: %v", ErrInvalidStoreRequest, ctx.Err())
+			return
+		case at, ok := <-runtime.ticker.Chan():
+			if !ok {
+				runtime.fatal = fmt.Errorf("%w: ownership ticker closed", ErrInvalidStoreRequest)
+				return
+			}
+			if runtime.fatal == nil {
+				runtime.fatal = runtime.onTick(ctx, at.UTC())
+			}
+		case request := <-manager.requests:
+			response := runtime.handle(ctx, request)
+			request.response <- response
+			close(request.response)
+			if request.operation == operationStop || request.operation == operationRelease && response.err == nil {
+				return
+			}
+		}
+	}
+}
+
+func (runtime *ownershipRuntime) onTick(ctx context.Context, at time.Time) error {
+	if runtime.mode == ownershipReleased {
+		return nil
+	}
+	if runtime.mode == ownershipPrelock {
+		if err := runtime.appendBootstrapHeartbeat(ctx, at); err != nil {
+			return err
+		}
+	}
+	if runtime.lock.Record.State == LockStateHeld {
+		_, err := runtime.renew(ctx, at)
+		return err
+	}
+	return nil
+}
+
+func (runtime *ownershipRuntime) handle(ctx context.Context, request ownershipRequest) ownershipResponse {
+	if runtime.fatal != nil && request.operation != operationSnapshot && request.operation != operationStop {
+		return ownershipResponse{mode: runtime.mode, err: runtime.fatal}
+	}
+	switch request.operation {
+	case operationAdopt:
+		handle, err := runtime.adopt(ctx, request.handle)
+		return ownershipResponse{handle: handle, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: err}
+	case operationCompleteAdoption:
+		if runtime.mode != ownershipPrelock || runtime.lock.Record.State != LockStateHeld {
+			return ownershipResponse{mode: runtime.mode, err: invalidBootstrapRecord("complete adoption state")}
+		}
+		runtime.mode = ownershipLockV2
+		return ownershipResponse{handle: runtime.lock, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode}
+	case operationRenew:
+		handle, err := runtime.renew(ctx, runtime.clock().UTC())
+		return ownershipResponse{handle: handle, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: err}
+	case operationContinuity:
+		handle, err := runtime.continuity(ctx)
+		return ownershipResponse{handle: handle, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: err}
+	case operationRelease:
+		handle, err := runtime.release(ctx)
+		return ownershipResponse{handle: handle, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: err}
+	case operationSnapshot:
+		return ownershipResponse{handle: runtime.lock, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: runtime.fatal}
+	case operationStop:
+		return ownershipResponse{handle: runtime.lock, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode}
+	default:
+		return ownershipResponse{mode: runtime.mode, err: ErrInvalidStoreRequest}
+	}
+}
+
+func (runtime *ownershipRuntime) appendBootstrapHeartbeat(ctx context.Context, emittedAt time.Time) error {
+	if runtime.mode != ownershipPrelock {
+		return invalidBootstrapRecord("pre-lock authority retired")
+	}
+	sequence := runtime.heartbeatSequence + 1
+	if !validUTC(emittedAt) || sequence > 1 && !emittedAt.After(runtime.heartbeatEmittedAt) {
+		return invalidBootstrapRecord("bootstrap heartbeat clock regression")
+	}
+	heartbeat := BootstrapHeartbeatV1{
+		Schema:                BootstrapHeartbeatSchemaV1,
+		Project:               runtime.envelope.Project,
+		Environment:           runtime.envelope.Environment,
+		WorkflowID:            runtime.envelope.WorkflowID,
+		OperationID:           runtime.envelope.OperationID,
+		PlanID:                runtime.envelope.PlanID,
+		EnvelopeSHA256:        runtime.envelope.EnvelopeSHA256,
+		EnvelopeBindingSHA256: runtime.envelope.EnvelopeBindingSHA256,
+		OwnerRef:              runtime.ownerRef,
+		Epoch:                 runtime.owner.Epoch,
+		HolderSessionID:       runtime.owner.Holder.SessionID,
+		Sequence:              sequence,
+		EmittedAt:             emittedAt,
+	}
+	if sequence > 1 {
+		previous := runtime.heartbeatRef
+		heartbeat.PreviousHeartbeatRef = &previous
+	}
+	ref, err := runtime.ownerStore.AppendHeartbeat(ctx, heartbeat)
+	if err != nil {
+		return err
+	}
+	if sequence > 1 && !ref.Descriptor.TimeCreated.After(runtime.heartbeatRef.Descriptor.TimeCreated) {
+		return invalidBootstrapRecord("heartbeat provider time regression")
+	}
+	runtime.heartbeatSequence = sequence
+	runtime.heartbeatRef = ref
+	runtime.heartbeatEmittedAt = emittedAt
+	return nil
+}
+
+func (runtime *ownershipRuntime) adopt(
+	ctx context.Context,
+	handle BootstrapLockHandleV2,
+) (BootstrapLockHandleV2, error) {
+	if runtime.mode != ownershipPrelock || runtime.lock.Record.State == LockStateHeld ||
+		handle.Record.State != LockStateHeld ||
+		handle.Record.EnvelopeSHA256 != runtime.envelope.EnvelopeSHA256 ||
+		handle.Record.Holder == nil ||
+		!equalCanonicalValue(*handle.Record.Holder, runtime.owner.Holder) ||
+		handle.Record.AcquisitionID == "" {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock adoption")
+	}
+	observed, err := runtime.lockStore.ReadExact(ctx)
+	if err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	if observed.Descriptor != handle.Descriptor ||
+		observed.SHA256 != handle.SHA256 ||
+		!bytes.Equal(observed.Bytes, handle.Bytes) {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock adoption readback")
+	}
+	runtime.lock = observed
+	at := runtime.clock().UTC()
+	if runtime.lock.Record.HeartbeatAt != nil && !at.After(*runtime.lock.Record.HeartbeatAt) {
+		at = runtime.lock.Record.HeartbeatAt.Add(time.Nanosecond)
+	}
+	return runtime.renew(ctx, at)
+}
+
+func (runtime *ownershipRuntime) renew(ctx context.Context, at time.Time) (BootstrapLockHandleV2, error) {
+	if runtime.lock.Record.State != LockStateHeld || runtime.mode == ownershipReleased {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock renewal state")
+	}
+	if runtime.lock.Record.AuthorizationValidUntil == nil ||
+		!at.Before(*runtime.lock.Record.AuthorizationValidUntil) {
+		return BootstrapLockHandleV2{}, ErrEnvelopeExpired
+	}
+	next, err := RenewLockRecordV2(runtime.lock.Record, at, runtime.cliVersion)
+	if err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	updated, err := runtime.lockStore.CompareAndSwap(ctx, runtime.lock.Descriptor.Generation, next)
+	if err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	if err := ValidateRenewedLockV2(runtime.lock.Record, updated.Record); err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	runtime.lock = updated
+	return updated, nil
+}
+
+func (runtime *ownershipRuntime) continuity(ctx context.Context) (BootstrapLockHandleV2, error) {
+	if runtime.mode != ownershipLockV2 {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("continuity authority")
+	}
+	before := runtime.lock
+	after, err := runtime.renew(ctx, runtime.clock().UTC())
+	if err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	at := runtime.clock().UTC()
+	if after.Record.HeartbeatAt != nil && !at.After(*after.Record.HeartbeatAt) {
+		at = after.Record.HeartbeatAt.Add(time.Nanosecond)
+	}
+	stale, err := RenewLockRecordV2(after.Record, at, runtime.cliVersion)
+	if err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	if _, err := runtime.lockStore.CompareAndSwap(ctx, before.Descriptor.Generation, stale); !errors.Is(err, ErrPreconditionFailed) {
+		return BootstrapLockHandleV2{}, fmt.Errorf("%w: stale continuity CAS = %v", ErrInvalidBootstrapRecord, err)
+	}
+	observed, err := runtime.lockStore.ReadExact(ctx)
+	if err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	if observed.Descriptor != after.Descriptor ||
+		observed.Record.AcquisitionID != before.Record.AcquisitionID ||
+		observed.Record.State != LockStateHeld {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("continuity final readback")
+	}
+	runtime.lock = observed
+	return observed, nil
+}
+
+func (runtime *ownershipRuntime) release(ctx context.Context) (BootstrapLockHandleV2, error) {
+	if runtime.mode != ownershipLockV2 || runtime.lock.Record.State != LockStateHeld {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("release authority")
+	}
+	released, err := ReleasedLockRecordV2(runtime.lock.Record, runtime.cliVersion)
+	if err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	handle, err := runtime.lockStore.CompareAndSwap(ctx, runtime.lock.Descriptor.Generation, released)
+	if err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	if handle.Record.State != LockStateReleased {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("release readback")
+	}
+	runtime.lock = handle
+	runtime.mode = ownershipReleased
+	return handle, nil
+}
+
+func (manager *OwnershipManager) request(
+	ctx context.Context,
+	operation ownershipOperation,
+	handle BootstrapLockHandleV2,
+) (ownershipResponse, error) {
+	if manager == nil || ctx == nil {
+		return ownershipResponse{}, ErrInvalidStoreRequest
+	}
+	response := make(chan ownershipResponse, 1)
+	request := ownershipRequest{operation: operation, handle: handle, response: response}
+	select {
+	case manager.requests <- request:
+	case <-manager.done:
+		return ownershipResponse{}, fmt.Errorf("%w: ownership manager stopped", ErrInvalidStoreRequest)
+	case <-ctx.Done():
+		return ownershipResponse{}, ctx.Err()
+	}
+	select {
+	case result := <-response:
+		return result, result.err
+	case <-manager.done:
+		return ownershipResponse{}, fmt.Errorf("%w: ownership manager stopped", ErrInvalidStoreRequest)
+	case <-ctx.Done():
+		return ownershipResponse{}, ctx.Err()
+	}
+}
+
+func (manager *OwnershipManager) Adopt(ctx context.Context, handle BootstrapLockHandleV2) (BootstrapLockHandleV2, error) {
+	result, err := manager.request(ctx, operationAdopt, handle)
+	return result.handle, err
+}
+
+func (manager *OwnershipManager) CompleteAdoption(ctx context.Context) error {
+	_, err := manager.request(ctx, operationCompleteAdoption, BootstrapLockHandleV2{})
+	return err
+}
+
+func (manager *OwnershipManager) RenewNow(ctx context.Context) (BootstrapLockHandleV2, error) {
+	result, err := manager.request(ctx, operationRenew, BootstrapLockHandleV2{})
+	return result.handle, err
+}
+
+func (manager *OwnershipManager) ProveContinuity(ctx context.Context) (BootstrapLockHandleV2, error) {
+	result, err := manager.request(ctx, operationContinuity, BootstrapLockHandleV2{})
+	return result.handle, err
+}
+
+func (manager *OwnershipManager) Release(ctx context.Context) (BootstrapLockHandleV2, error) {
+	result, err := manager.request(ctx, operationRelease, BootstrapLockHandleV2{})
+	return result.handle, err
+}
+
+func (manager *OwnershipManager) Snapshot(ctx context.Context) (BootstrapLockHandleV2, RecordRefV1, string, error) {
+	result, err := manager.request(ctx, operationSnapshot, BootstrapLockHandleV2{})
+	return result.handle, result.heartbeatRef, string(result.mode), err
+}
+
+func (manager *OwnershipManager) Stop(ctx context.Context) error {
+	var result error
+	manager.once.Do(func() {
+		_, result = manager.request(ctx, operationStop, BootstrapLockHandleV2{})
+	})
+	return result
+}

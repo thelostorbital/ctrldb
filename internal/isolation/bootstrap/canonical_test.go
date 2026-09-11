@@ -77,7 +77,7 @@ func TestParseCompiledPlanRejectsRehashedSemanticTampering(t *testing.T) {
 		{name: "missing dependency", mutate: func(value *compiledPayloadV1) { value.Intents[1].Dependencies = []string{} }},
 		{name: "zero timeout", mutate: func(value *compiledPayloadV1) { value.Intents[0].TimeoutSeconds = 0 }},
 		{name: "forged open transition", mutate: func(value *compiledPayloadV1) {
-			value.Intents[len(value.Intents)-1].Transition.FromBootstrapPhase = "open"
+			value.Intents[len(value.Intents)-2].Transition.FromBootstrapPhase = "open"
 		}},
 		{name: "cost cap bypass", mutate: func(value *compiledPayloadV1) { value.Limits.MaximumCostMicros++ }},
 		{name: "estimated cost mismatch", mutate: func(value *compiledPayloadV1) { value.Limits.EstimatedCostMicros++ }},

@@ -92,7 +92,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 func run(args []string, stdout, stderr io.Writer, clock func() time.Time) int {
 	value, err := parseOptions(args, stderr)
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe:", err)
 		return exitUsage
 	}
 	utcClock := func() time.Time { return clock().UTC() }
@@ -101,27 +101,27 @@ func run(args []string, stdout, stderr io.Writer, clock func() time.Time) int {
 		Locale: "C.UTF-8", Account: value.account, Project: value.project, CommandTimeout: 2 * time.Minute, Clock: utcClock,
 	})
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe:", err)
 		return exitUsage
 	}
 	state, err := loadHarnessState(value.stateFile)
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe:", err)
 		return exitRefused
 	}
 	records, err := loadLifetimeRecords(value.recordsFile)
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe:", err)
 		return exitRefused
 	}
 	history, err := loadHistory(value.historyFile)
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe:", err)
 		return exitRefused
 	}
 	journal, err := newFileJournal(value.recordDir)
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe:", err)
 		return exitRefused
 	}
 
@@ -129,7 +129,7 @@ func run(args []string, stdout, stderr io.Writer, clock func() time.Time) int {
 	defer cancel()
 	inventory, err := client.ObserveWipeInventory(ctx)
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe: inventory:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe: inventory:", err)
 		return exitRefused
 	}
 	plan, err := cleanup.Plan(cleanup.PlanInput{
@@ -137,15 +137,15 @@ func run(args []string, stdout, stderr io.Writer, clock func() time.Time) int {
 		State:  state, Inventory: inventory, LifetimeRecords: records, History: history, Now: utcClock(),
 	})
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe: plan:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe: plan:", err)
 		return exitRefused
 	}
 	result, err := cleanup.Execute(ctx, plan, journal, client.WipeDeleter(), utcClock)
 	if encodeErr := json.NewEncoder(stdout).Encode(result); encodeErr != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe: result:", encodeErr)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe: result:", encodeErr)
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "ctrldb-wipe: execute:", err)
+		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe: execute:", err)
 		return exitExecution
 	}
 	return exitSuccess

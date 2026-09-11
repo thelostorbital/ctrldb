@@ -599,8 +599,10 @@ func (run *session) dispatch(intent bootstrap.StepIntent, attempt uint32, author
 func (run *session) applyAdapter(ctx context.Context, intent bootstrap.StepIntent, authorization MutationAuthorization, resources []bootstrap.DesiredResource) (StepResult, error) {
 	adapters := run.engine.deps.Adapters
 	switch intent.Kind {
-	case bootstrap.IntentAuditBootstrap, bootstrap.IntentAuditRetention, bootstrap.IntentControlBucket,
-		bootstrap.IntentBucketIAM, bootstrap.IntentSeedControl, bootstrap.IntentLockRoundTrip:
+	case bootstrap.IntentAuditBootstrap, bootstrap.IntentBootstrapOwner, bootstrap.IntentControlBucket,
+		bootstrap.IntentBootstrapLock, bootstrap.IntentLockAdoption, bootstrap.IntentAuditRetention,
+		bootstrap.IntentBucketIAM, bootstrap.IntentSeedControl, bootstrap.IntentLockContinuity,
+		bootstrap.IntentLockRelease:
 		return adapters.Storage.Apply(ctx, authorization, intent, resources)
 	case bootstrap.IntentNetwork, bootstrap.IntentSubnet, bootstrap.IntentNAT, bootstrap.IntentFirewall:
 		return adapters.Network.Apply(ctx, authorization, intent, resources)
@@ -616,8 +618,7 @@ func (run *session) applyAdapter(ctx context.Context, intent bootstrap.StepInten
 func (run *session) compensateAdapter(ctx context.Context, intent bootstrap.StepIntent, authorization MutationAuthorization, resources []bootstrap.DesiredResource) (StepResult, error) {
 	adapters := run.engine.deps.Adapters
 	switch intent.Kind {
-	case bootstrap.IntentAuditBootstrap, bootstrap.IntentControlBucket, bootstrap.IntentBucketIAM,
-		bootstrap.IntentSeedControl, bootstrap.IntentLockRoundTrip:
+	case bootstrap.IntentAuditBootstrap, bootstrap.IntentControlBucket, bootstrap.IntentBucketIAM:
 		return adapters.Storage.Compensate(ctx, authorization, intent, resources)
 	case bootstrap.IntentNetwork, bootstrap.IntentSubnet, bootstrap.IntentNAT, bootstrap.IntentFirewall:
 		return adapters.Network.Compensate(ctx, authorization, intent, resources)

@@ -96,7 +96,7 @@ type invocation struct {
 // Run dispatches one command line and returns the process exit code.
 func Run(args []string, stdout, stderr io.Writer, environment Environment, providers Providers) int {
 	if environment.Getenv == nil || environment.HomeDir == nil || environment.Now == nil {
-		fmt.Fprintln(stderr, "ctrldb: incomplete environment")
+		_, _ = fmt.Fprintln(stderr, "ctrldb: incomplete environment")
 		return ExitError
 	}
 	run := &invocation{stdout: stdout, stderr: stderr, environment: environment, providers: providers}
@@ -120,14 +120,14 @@ func Run(args []string, stdout, stderr io.Writer, environment Environment, provi
 }
 
 func (run *invocation) usage() {
-	fmt.Fprint(run.stderr, `usage:
-  ctrldb version [--json]
-  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>
-  ctrldb test-harness show-plan <path> [--json]
-  ctrldb test-harness apply <plan-id> --approve <plan-id>
-exit codes: 0 ok, 1 error, 2 usage, 3 precondition or plan blocked, 4 approval required,
-5 lock held, 6 stale plan, 7 verification failed, 8 partial (resumable), 9 documentation error
-`)
+	const message = "usage:\n" +
+		"  ctrldb version [--json]\n" +
+		"  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>\n" +
+		"  ctrldb test-harness show-plan <path> [--json]\n" +
+		"  ctrldb test-harness apply <plan-id> --approve <plan-id>\n" +
+		"exit codes: 0 ok, 1 error, 2 usage, 3 precondition or plan blocked, 4 approval required,\n" +
+		"5 lock held, 6 stale plan, 7 verification failed, 8 partial (resumable), 9 documentation error\n"
+	_, _ = fmt.Fprint(run.stderr, message)
 }
 
 func (run *invocation) testHarness(args []string) int {
@@ -152,11 +152,11 @@ func (run *invocation) testHarness(args []string) int {
 // errorf writes one redacted line to stderr. Every operator-facing string
 // passes through the redaction boundary.
 func (run *invocation) errorf(format string, values ...any) {
-	fmt.Fprintln(run.stderr, redact.Sanitize("ctrldb: "+fmt.Sprintf(format, values...)).String())
+	_, _ = fmt.Fprintln(run.stderr, redact.Sanitize("ctrldb: "+fmt.Sprintf(format, values...)).String())
 }
 
 func (run *invocation) outputf(format string, values ...any) {
-	fmt.Fprintln(run.stdout, redact.Sanitize(fmt.Sprintf(format, values...)).String())
+	_, _ = fmt.Fprintln(run.stdout, redact.Sanitize(fmt.Sprintf(format, values...)).String())
 }
 
 func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
@@ -210,9 +210,13 @@ func (run *invocation) version(args []string) int {
 		return ExitUsage
 	}
 	if *asJSON {
-		fmt.Fprintf(run.stdout, "{\"schema\":\"VersionV1\",\"version\":%q,\"liveApply\":false}\n", Version)
+		if _, err := fmt.Fprintf(run.stdout, "{\"schema\":\"VersionV1\",\"version\":%q,\"liveApply\":false}\n", Version); err != nil {
+			return ExitError
+		}
 		return ExitOK
 	}
-	fmt.Fprintf(run.stdout, "ctrldb %s (live apply not authorized in this build)\n", Version)
+	if _, err := fmt.Fprintf(run.stdout, "ctrldb %s (live apply not authorized in this build)\n", Version); err != nil {
+		return ExitError
+	}
 	return ExitOK
 }

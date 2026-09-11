@@ -18,7 +18,6 @@ func TestCompensationPermissionCatalogueIsClosedAndExact(t *testing.T) {
 		bootstrap.IntentControlBucket:  {"storage.buckets.delete", "storage.buckets.get", "storage.objects.list"},
 		bootstrap.IntentBucketIAM:      {"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"},
 		bootstrap.IntentControlPrefix:  {"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"},
-		bootstrap.IntentLockRoundTrip:  {"storage.objects.get", "storage.objects.update"},
 		bootstrap.IntentNetwork:        {"compute.networks.delete", "compute.networks.list"},
 		bootstrap.IntentSubnet:         {"compute.subnetworks.delete", "compute.subnetworks.list"},
 		bootstrap.IntentNAT:            {"compute.routers.delete", "compute.routers.get", "compute.routers.list", "compute.routers.update"},

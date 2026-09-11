@@ -97,7 +97,9 @@ func (run *session) preserveFromCompensation(intent bootstrap.StepIntent, index 
 	if intent.PointOfNoReturn != bootstrap.PONRReversible || (crossed && index <= pointIndex) {
 		return true
 	}
-	if intent.Kind == bootstrap.IntentSeedControl {
+	switch intent.Kind {
+	case bootstrap.IntentBootstrapOwner, bootstrap.IntentBootstrapLock, bootstrap.IntentLockAdoption,
+		bootstrap.IntentSeedControl, bootstrap.IntentLockContinuity, bootstrap.IntentLockRelease:
 		return true
 	}
 	return intent.Kind == bootstrap.IntentControlBucket &&

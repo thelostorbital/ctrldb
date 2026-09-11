@@ -78,7 +78,7 @@ func TestAuthorizeIssuesTheBoundAuthorization(t *testing.T) {
 	want := MutationAuthorization{
 		PlanDocumentSHA256: fixture.plan.DocumentHash(), PlanV1Hash: fixture.plan.Plan().PlanHash,
 		EnvelopeBindingSHA256: fixture.plan.Binding().BindingSHA256, OperationID: testOperationID,
-		StepID: "k1-audit-bootstrap", Attempt: 1, ClaimGeneration: 7, ExecutingIdentity: domain.IdentityHuman,
+		StepID: "k1a-audit-handoff", Attempt: 1, ClaimGeneration: 7, ExecutingIdentity: domain.IdentityHuman,
 		ObservationRevision: fixture.request.Observation.Revision, ObservedAt: fixture.request.Observation.ObservedAt,
 		ValidUntil: fixture.request.Observation.ValidUntil, Now: fixture.request.Now,
 	}

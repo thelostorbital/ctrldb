@@ -9,6 +9,11 @@ created 2026-09-07T12:01:00Z · expires 2026-09-07T13:01:00Z · generated 2026-0
 1. Resources (every permanent and disposable resource, location, desired fingerprint)
    audit-bucket             storage.bucket         us-central1    permanent-singleton example-project-ctrldb-audit  fp 6b602951c5b4d4d9
    control-bucket           storage.bucket         us-central1    permanent-singleton example-project-ctrldb-state  fp 4412c106c78e2152
+   environment-lock         storage.object         us-central1    permanent-singleton locks/disposable-test.json  fp 5c9e14a2fa06ebe9
+   pending-harness          storage.object         us-central1    permanent-singleton test/harness-state.json  fp 9b90a054747fe6a4
+   control-adoption         storage.object         us-central1    permanent-singleton adoption/disposable-test.json  fp c7b30eddcdeb05bb
+   control-approved-policy  storage.object         us-central1    permanent-singleton policy/disposable-test/manifest-approved.json  fp 22e8b5b424fa981b
+   control-cost-ceiling     storage.object         us-central1    permanent-singleton policy/disposable-test/cost-ceiling.json  fp 8a7c446996e7ad7c
    test-network             compute.network        global         permanent-singleton ctrldb-test-vpc  fp 72655d84df09ba0f
    test-subnet              compute.subnetwork     us-central1    permanent-singleton ctrldb-test-subnet  fp 40a97fdd0f4e9f12
    test-router              compute.router         us-central1    permanent-singleton ctrldb-test-router  fp 904ea6c085482e03
@@ -21,29 +26,36 @@ created 2026-09-07T12:01:00Z · expires 2026-09-07T13:01:00Z · generated 2026-0
    test-wipe-sa             iam.service-account    global         permanent-singleton ctrldb-test-wipe@example-project.iam.gserviceaccount.com  fp b8f4b12973057a3a
    test-operator-role       iam.custom-role        global         permanent-singleton ctrldbTestOperator  fp 6fcfcf69a91ea889
    test-destructive-role    iam.custom-role        global         permanent-singleton ctrldbTestDestructive  fp bbaa40a54ef7dfe2
+   test-operator-support-role iam.custom-role        global         permanent-singleton ctrldbTestOperatorSupport  fp 8917e075468352bc
+   test-destructive-support-role iam.custom-role        global         permanent-singleton ctrldbTestDestructiveSupport  fp fca6bf72021021dd
+   test-subnet-user-role    iam.custom-role        global         permanent-singleton ctrldbTestSubnetUser  fp b8049ac288c714f7
    test-wipe-job            run.job                us-central1    permanent-singleton ctrldb-test-wipe  fp ebc491cdf2c6dfea
    test-wipe-scheduler      scheduler.job          us-central1    permanent-singleton ctrldb-test-wipe-schedule  fp b0a8e2da2f042c5d
    IAM bindings: k3 bucket IAM, t5 conditional project bindings, t6 control-prefix bindings (see step verification below)
 
 2. Identities and exact permission decisions
-   k1-audit-bootstrap as human  human storage.buckets.create allow; human storage.buckets.get allow; human storage.objects.create allow; human storage.objects.get allow
-   k1-retention-lock  as human  human storage.buckets.get allow; human storage.buckets.update allow
-   k2-control-bucket  as human  human storage.buckets.create allow; human storage.buckets.get allow; human storage.buckets.update allow
-   k3-bucket-iam      as human  human storage.buckets.getIamPolicy allow; human storage.buckets.setIamPolicy allow
+   k1a-audit-handoff  as human  human storage.buckets.create allow; human storage.buckets.get allow; human storage.buckets.update allow; human storage.objects.create allow; human storage.objects.get allow; human storage.objects.list allow
+   bootstrap-owner-election as human  human storage.objects.create allow; human storage.objects.get allow; human storage.objects.list allow
+   k2-control-bucket  as human  human storage.buckets.create allow; human storage.buckets.get allow; human storage.buckets.update allow; human storage.objects.create allow; human storage.objects.get allow
+   k2l-bootstrap-lock as human  human storage.objects.create allow; human storage.objects.get allow
+   k2h-lock-adoption  as human  human storage.objects.create allow; human storage.objects.get allow; human storage.objects.update allow
+   k1b-audit-retention-lock as human  human storage.buckets.get allow; human storage.buckets.update allow; human storage.objects.get allow; human storage.objects.update allow
+   k3-bucket-iam      as human  human storage.buckets.getIamPolicy allow; human storage.buckets.setIamPolicy allow; human storage.objects.get allow; human storage.objects.update allow
    k4-seed-control    as human  human storage.objects.create allow; human storage.objects.get allow
-   k5-lock-round-trip as human  human storage.objects.create allow; human storage.objects.get allow; human storage.objects.update allow
+   k5-lock-continuity as human  human storage.objects.get allow; human storage.objects.update allow
    t1-network         as human  human compute.networks.create allow; human compute.networks.get allow
    t2-subnet          as human  human compute.subnetworks.create allow; human compute.subnetworks.get allow
    t3-nat             as human  human compute.routers.create allow; human compute.routers.get allow; human compute.routers.update allow
    t4-firewall        as human  human compute.firewalls.create allow; human compute.firewalls.get allow
-   t5-identities      as human  human iam.roles.create allow; human iam.roles.get allow; human iam.roles.update allow; human iam.serviceAccounts.create allow; human iam.serviceAccounts.get allow; human iam.serviceAccounts.setIamPolicy allow; human resourcemanager.projects.getIamPolicy allow; human resourcemanager.projects.setIamPolicy allow
+   t5-identities      as human  human compute.subnetworks.getIamPolicy allow; human compute.subnetworks.setIamPolicy allow; human iam.roles.create allow; human iam.roles.get allow; human iam.roles.update allow; human iam.serviceAccounts.create allow; human iam.serviceAccounts.get allow; human iam.serviceAccounts.setIamPolicy allow; human resourcemanager.projects.getIamPolicy allow; human resourcemanager.projects.setIamPolicy allow
    t6-control-prefix  as human  human storage.buckets.getIamPolicy allow; human storage.buckets.setIamPolicy allow
    t7-nightly-wipe    as human  human cloudscheduler.jobs.create allow; human cloudscheduler.jobs.get allow; human iam.serviceAccounts.actAs allow; human run.jobs.create allow; human run.jobs.get allow; human run.jobs.run allow
-   t8-isolation-gate  as human  human cloudscheduler.jobs.get allow; human compute.firewalls.get allow; human compute.networks.get allow; human compute.routers.get allow; human compute.subnetworks.get allow; human iam.roles.get allow; human iam.serviceAccounts.get allow; human iam.serviceAccounts.getIamPolicy allow; human resourcemanager.projects.getIamPolicy allow; human run.jobs.get allow; human storage.buckets.get allow; human storage.buckets.getIamPolicy allow
+   t8-isolation-gate  as human  human cloudscheduler.jobs.get allow; human compute.firewalls.get allow; human compute.networks.get allow; human compute.routers.get allow; human compute.subnetworks.get allow; human compute.subnetworks.getIamPolicy allow; human iam.roles.get allow; human iam.serviceAccounts.get allow; human iam.serviceAccounts.getIamPolicy allow; human resourcemanager.projects.getIamPolicy allow; human run.jobs.get allow; human storage.buckets.get allow; human storage.buckets.getIamPolicy allow
+   terminal-lock-release as human  human storage.objects.get allow; human storage.objects.update allow
 
 3. Control and audit buckets and the irreversible retention lock
    audit bucket example-project-ctrldb-audit · control bucket example-project-ctrldb-state · permanent control-plane state
-   point of no return: step k1-retention-lock (mutation-observed) — the irreversible boundary begins when K1 observes the audit bucket 365-day retention lock mutation
+   point of no return: step k1b-audit-retention-lock (mutation-observed) — the irreversible boundary begins when K1b observes the audit bucket 365-day retention lock mutation
    until T8 passes only this approved envelope's steps and their recorded compensation are admitted; TEST-I, TEST-D, and unrelated mutations are refused
    T8 success persists pending/unusable -> open/usable as one compare-and-swap; failure keeps pending/unusable
 
@@ -64,12 +76,15 @@ created 2026-09-07T12:01:00Z · expires 2026-09-07T13:01:00Z · generated 2026-0
    rollback: after the lock, preserve both control buckets and converge or pause
    compensation: remove only in-operation reversible bindings and harness objects
    compensation: never age-wipe permanent singletons
-   k1-audit-bootstrap retry ≤3 · timeout 120s · cancel-safe true · reversible · before retention lock remove only an audit bucket created by this operation
-   k1-retention-lock  retry ≤3 · timeout 60s · cancel-safe false · audit-retention-lock · after the retention-lock mutation is observed pause and preserve the permanent audit bucket
-   k2-control-bucket  retry ≤3 · timeout 60s · cancel-safe true · reversible · remove only a preexisting-empty control bucket created by this operation before durable state is written
-   k3-bucket-iam      retry ≤5 · timeout 120s · cancel-safe true · reversible · remove only IAM bindings added by this operation
+   k1a-audit-handoff  retry ≤3 · timeout 120s · cancel-safe true · reversible · before retention lock remove only an audit bucket attributable to this operation
+   bootstrap-owner-election retry ≤1 · timeout 30s · cancel-safe true · reversible · preserve the winning owner evidence and refuse losing sessions
+   k2-control-bucket  retry ≤3 · timeout 60s · cancel-safe true · reversible · preserve ambiguous or foreign state and enter recovery
+   k2l-bootstrap-lock retry ≤1 · timeout 30s · cancel-safe true · reversible · retain an uncertain lock and enter recovery without reacquisition
+   k2h-lock-adoption  retry ≤1 · timeout 60s · cancel-safe true · reversible · retain the held lock and enter recovery while adoption is incomplete
+   k1b-audit-retention-lock retry ≤3 · timeout 60s · cancel-safe false · audit-retention-lock · after the retention-lock mutation is observed preserve both permanent buckets and ownership
+   k3-bucket-iam      retry ≤5 · timeout 120s · cancel-safe true · reversible · retain ownership and remove only IAM bindings attributable to this operation
    k4-seed-control    retry ≤3 · timeout 30s · cancel-safe true · reversible · preserve all create-only seed objects and converge from their exact contents
-   k5-lock-round-trip retry ≤1 · timeout 30s · cancel-safe true · reversible · release only the lock generation acquired by this operation
+   k5-lock-continuity retry ≤1 · timeout 30s · cancel-safe true · reversible · retain the current held acquisition; never release during continuity proof
    t1-network         retry ≤3 · timeout 60s · cancel-safe true · reversible · explicit teardown may remove only the network recorded as created by this operation
    t2-subnet          retry ≤3 · timeout 60s · cancel-safe true · reversible · explicit teardown may remove only the subnet recorded as created by this operation
    t3-nat             retry ≤3 · timeout 60s · cancel-safe true · reversible · explicit teardown removes only the recorded NAT and router in dependency order
@@ -78,17 +93,18 @@ created 2026-09-07T12:01:00Z · expires 2026-09-07T13:01:00Z · generated 2026-0
    t6-control-prefix  retry ≤5 · timeout 60s · cancel-safe true · reversible · remove only prefix bindings added by this operation
    t7-nightly-wipe    retry ≤3 · timeout 180s · cancel-safe true · reversible · delete only the job and scheduler recorded as created by this operation
    t8-isolation-gate  retry ≤1 · timeout 900s · cancel-safe true · verification-only · on failure retain pending and unusable state and keep TEST-I, TEST-D, and unrelated mutation blocked
+   terminal-lock-release retry ≤1 · timeout 30s · cancel-safe false · verification-only · an ambiguous release remains RELEASE_PENDING and nonterminal
    risk: audit retention lock is irreversible
    risk: partial bootstrap must resume only from the same envelope hash
    risk: Cloud NAT and retained audit data continue to incur bounded cost
    WF-TEST-01 --teardown (AP-4) may delete only the recorded harness resources; the control and audit buckets are permanent
 
 7. Immutable hashes
-   PlanV1 8a3dd67ca8593c2048ea0fa6d369aae93f02f85c6e64d84e1bfa387f53ca4be5
-   document d4f3855c841f41a5410be102d48834d413ab5ed61a922ff1df24ddd5881a2fe8
-   envelope binding d31f90cdb0354b17c102e948ef5b8ec579f97ff876ce03334714b146a719af7d
+   PlanV1 e165e4fcb2c926cb8f40f16a739d192e917395d6362ab33c6457e9f242f645b5
+   document 700392063de4c50d3550502d715104073ec79d395d5be2b9d2dfe18769d5fd4a
+   envelope binding a0bea1878eacce8cfff8e7e42816874c9b9af6838dd34b75e23d5cbc68688527
    manifest 3b5219faf3cae4cdafcca9c5f596882ab1416213723ea565ca5dfc10d11ff861
-   observation dcbc7b1feb948f44590162a908567eec9190eb9bc65ed9d79b9fc69322e652ef · permissions 93d7a333d9de5e0822b5b0b9dff0a9f76dcb5d5c317ef16b8334079236c1a973
+   observation fe7a96a96bd62e73228bee1be40986b089836744f69361d9bcfdf5ca3e3f9ff6 · permissions 884a5f38acce8daebd1f3d97000d1322c01007ff6c3b51c8fdb4ae80efcc77b6
    image sha256:2222222222222222222222222222222222222222222222222222222222222222
    bootstrap envelope: absent (approval blocked)
 

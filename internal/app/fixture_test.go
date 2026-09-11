@@ -37,20 +37,24 @@ var stepPermissions = []struct {
 	step        string
 	permissions []string
 }{
-	{"k1-audit-bootstrap", []string{"storage.buckets.create", "storage.buckets.get", "storage.objects.create", "storage.objects.get"}},
-	{"k1-retention-lock", []string{"storage.buckets.get", "storage.buckets.update"}},
-	{"k2-control-bucket", []string{"storage.buckets.create", "storage.buckets.get", "storage.buckets.update"}},
-	{"k3-bucket-iam", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}},
+	{"k1a-audit-handoff", []string{"storage.buckets.create", "storage.buckets.get", "storage.buckets.update", "storage.objects.create", "storage.objects.get", "storage.objects.list"}},
+	{"bootstrap-owner-election", []string{"storage.objects.create", "storage.objects.get", "storage.objects.list"}},
+	{"k2-control-bucket", []string{"storage.buckets.create", "storage.buckets.get", "storage.buckets.update", "storage.objects.create", "storage.objects.get"}},
+	{"k2l-bootstrap-lock", []string{"storage.objects.create", "storage.objects.get"}},
+	{"k2h-lock-adoption", []string{"storage.objects.create", "storage.objects.get", "storage.objects.update"}},
+	{"k1b-audit-retention-lock", []string{"storage.buckets.get", "storage.buckets.update", "storage.objects.get", "storage.objects.update"}},
+	{"k3-bucket-iam", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy", "storage.objects.get", "storage.objects.update"}},
 	{"k4-seed-control", []string{"storage.objects.create", "storage.objects.get"}},
-	{"k5-lock-round-trip", []string{"storage.objects.create", "storage.objects.get", "storage.objects.update"}},
+	{"k5-lock-continuity", []string{"storage.objects.get", "storage.objects.update"}},
 	{"t1-network", []string{"compute.networks.create", "compute.networks.get"}},
 	{"t2-subnet", []string{"compute.subnetworks.create", "compute.subnetworks.get"}},
 	{"t3-nat", []string{"compute.routers.create", "compute.routers.get", "compute.routers.update"}},
 	{"t4-firewall", []string{"compute.firewalls.create", "compute.firewalls.get"}},
-	{"t5-identities", []string{"iam.roles.create", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.create", "iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy", "resourcemanager.projects.getIamPolicy", "resourcemanager.projects.setIamPolicy"}},
+	{"t5-identities", []string{"compute.subnetworks.getIamPolicy", "compute.subnetworks.setIamPolicy", "iam.roles.create", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.create", "iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy", "resourcemanager.projects.getIamPolicy", "resourcemanager.projects.setIamPolicy"}},
 	{"t6-control-prefix", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}},
 	{"t7-nightly-wipe", []string{"cloudscheduler.jobs.create", "cloudscheduler.jobs.get", "iam.serviceAccounts.actAs", "run.jobs.create", "run.jobs.get", "run.jobs.run"}},
-	{"t8-isolation-gate", []string{"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get", "compute.subnetworks.get", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy", "resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy"}},
+	{"t8-isolation-gate", []string{"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get", "compute.subnetworks.get", "compute.subnetworks.getIamPolicy", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy", "resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy"}},
+	{"terminal-lock-release", []string{"storage.objects.get", "storage.objects.update"}},
 }
 
 var (
@@ -90,7 +94,10 @@ func fixtureCompileRequest(t *testing.T) bootstrap.CompileRequest {
 		Pricing: bootstrap.PricingEvidence{
 			MachineType: "e2-medium", Region: testRegion, Zone: testZone, GuestCPUs: 2, MemoryMiB: 4096, DiskGiB: 100,
 			Instances: 3, LifetimeSeconds: int64((8 * time.Hour) / time.Second), EstimatedRunMicros: 5_000_000,
-			Currency: "USD", PriceTableDate: "2026-09-07", Schema: bootstrap.PricingSchemaV1,
+			Currency: "USD", PriceTableDate: "2026-09-07", PriceTableRevision: strings.Repeat("b", 64),
+			PriceTableRegions: []string{testRegion}, Sources: []bootstrap.PricingSource{{
+				ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-07", Selection: "fictional test pricing",
+			}}, Schema: bootstrap.PricingSchemaV2,
 			ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(4 * time.Minute),
 		},
 	}

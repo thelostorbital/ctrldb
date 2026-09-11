@@ -25,8 +25,6 @@ func compensationPermissions(intent bootstrap.StepIntent) ([]string, error) {
 		required = []string{"storage.buckets.delete", "storage.buckets.get", "storage.objects.list"}
 	case bootstrap.IntentBucketIAM, bootstrap.IntentControlPrefix:
 		required = []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}
-	case bootstrap.IntentLockRoundTrip:
-		required = []string{"storage.objects.get", "storage.objects.update"}
 	case bootstrap.IntentNetwork:
 		required = []string{"compute.networks.delete", "compute.networks.list"}
 	case bootstrap.IntentSubnet:
@@ -43,7 +41,9 @@ func compensationPermissions(intent bootstrap.StepIntent) ([]string, error) {
 		}
 	case bootstrap.IntentNightlyWipe:
 		required = []string{"cloudscheduler.jobs.delete", "cloudscheduler.jobs.get", "run.jobs.delete", "run.jobs.get"}
-	case bootstrap.IntentSeedControl, bootstrap.IntentAuditRetention, bootstrap.IntentIsolationGate:
+	case bootstrap.IntentBootstrapOwner, bootstrap.IntentBootstrapLock, bootstrap.IntentLockAdoption,
+		bootstrap.IntentSeedControl, bootstrap.IntentLockContinuity, bootstrap.IntentAuditRetention,
+		bootstrap.IntentIsolationGate, bootstrap.IntentLockRelease:
 		return nil, fmt.Errorf("%w: intent has no destructive compensation permission set", ErrPermissionRevalidation)
 	default:
 		return nil, fmt.Errorf("%w: unknown compensation intent kind", ErrPermissionRevalidation)

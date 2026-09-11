@@ -32,7 +32,7 @@ func TestPreviewIsNonMutating(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Preview() unexpected error: %v", err)
 	}
-	if len(preview.Steps) != 14 || preview.PointOfNoReturnStep != "k1-retention-lock" || preview.DocumentHash != fixture.plan.DocumentHash() {
+	if len(preview.Steps) != 18 || preview.PointOfNoReturnStep != "k1b-audit-retention-lock" || preview.DocumentHash != fixture.plan.DocumentHash() {
 		t.Fatalf("Preview() = %+v", preview)
 	}
 	if len(fixture.store.calls) != 0 || fixture.provider.observeCalls != 0 || len(fixture.provider.applies) != 0 {
@@ -149,7 +149,7 @@ func TestCorruptLoadedStepClaimIsRejectedBeforeExecution(t *testing.T) {
 	fixture.store.claims = []StepClaimRecord{{
 		Generation: 1,
 		Claim: StepClaim{
-			OperationID: testOperationID, StepID: "k1-audit-bootstrap", Attempt: 1,
+			OperationID: testOperationID, StepID: "k1a-audit-handoff", Attempt: 1,
 			ObservationRevision: strings.Repeat("c", 64), ObservedAt: testNow.Add(time.Minute),
 			ClaimedAt: testNow.Add(time.Minute), AbsentResourceIDs: []string{"foreign-resource"},
 		},
@@ -390,8 +390,8 @@ func TestControlBucketIsPreservedOnceDurableSeedsExistWithoutNewPONRMutation(t *
 	t.Parallel()
 	fixture := newHarness(t)
 	fixture.provider.present["audit-bucket"] = true
-	fixture.provider.applied["k1-audit-bootstrap"] = true
-	fixture.provider.applied["k1-retention-lock"] = true
+	fixture.provider.applied["k1a-audit-handoff"] = true
+	fixture.provider.applied["k1b-audit-retention-lock"] = true
 	failure := &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "quota"}
 	fixture.provider.failures["t1-network"] = []error{failure, failure, failure}
 	report, err := fixture.run()
@@ -528,7 +528,7 @@ func TestPartialToDesiredCrashRecoveryRecordsPointOfNoReturnMutation(t *testing.
 	}
 	var crashSequence uint64
 	for _, entry := range baseline.store.journal {
-		if entry.Kind == domain.JournalEntryStep && entry.Step.ID == "k1-retention-lock" {
+		if entry.Kind == domain.JournalEntryStep && entry.Step.ID == "k1b-audit-retention-lock" {
 			crashSequence = entry.Sequence
 			break
 		}
@@ -550,7 +550,7 @@ func TestPartialToDesiredCrashRecoveryRecordsPointOfNoReturnMutation(t *testing.
 		t.Fatalf("partial-to-desired recovery lost PONR: %+v", report)
 	}
 	for _, step := range report.Steps {
-		if step.StepID == "k1-retention-lock" && !step.MutationOccurred {
+		if step.StepID == "k1b-audit-retention-lock" && !step.MutationOccurred {
 			t.Fatalf("retention-lock recovery recorded no mutation: %+v", step)
 		}
 	}
@@ -560,7 +560,7 @@ func TestPointOfNoReturnCrossesOnlyWhenLockMutationObserved(t *testing.T) {
 	t.Parallel()
 	fixture := newHarness(t)
 	failure := &StepFailure{Class: domain.RetryFailureTransient, Mutation: domain.MutationNotOccurred, Summary: "412"}
-	fixture.provider.failures["k1-retention-lock"] = []error{failure, failure, failure}
+	fixture.provider.failures["k1b-audit-retention-lock"] = []error{failure, failure, failure}
 	report, err := fixture.run()
 	if !errors.Is(err, ErrOperationPaused) || report.PointOfNoReturnCrossed {
 		t.Fatalf("Execute() = %+v, %v", report, err)
@@ -570,7 +570,7 @@ func TestPointOfNoReturnCrossesOnlyWhenLockMutationObserved(t *testing.T) {
 	if !errors.Is(err, ErrOperationCancelled) || report.State != domain.OperationVerifiedRollback {
 		t.Fatalf("cancel after pause = %+v, %v", report, err)
 	}
-	if !slices.Equal(fixture.provider.compensated, []string{"audit-bucket"}) {
+	if !slices.Equal(fixture.provider.compensated, []string{"control-bucket", "audit-bucket"}) {
 		t.Fatalf("compensated = %v", fixture.provider.compensated)
 	}
 }
@@ -588,7 +588,7 @@ func TestCancellationBeforeAnyMutationCancelsCleanly(t *testing.T) {
 func TestCancellationAfterPointOfNoReturnIsRefused(t *testing.T) {
 	t.Parallel()
 	fixture := newHarness(t)
-	fixture.provider.failures["k2-control-bucket"] = []error{&cancelTrigger{fixture: fixture}}
+	fixture.provider.failures["k3-bucket-iam"] = []error{&cancelTrigger{fixture: fixture}}
 	report, err := fixture.run()
 	if !errors.Is(err, ErrOperationPaused) || report.State != domain.OperationPaused {
 		t.Fatalf("Execute() = %+v, %v", report, err)
@@ -671,7 +671,7 @@ func TestT8TransitionValidatesExactPendingHarnessBinding(t *testing.T) {
 		fixture.store.harness.State = foreign
 	}
 	report, err := fixture.run()
-	if !errors.Is(err, ErrOperationFailed) || report.State != domain.OperationCompleteWithFailedVerification {
+	if !errors.Is(err, ErrOperationPaused) || report.State != domain.OperationPaused {
 		t.Fatalf("Execute() = %+v, %v", report, err)
 	}
 	if fixture.store.calls["ReplaceHarnessState"] != 0 {
@@ -713,19 +713,19 @@ func TestGateRefusalsNeverReachAdapters(t *testing.T) {
 func TestPermissionProofIsFollowedByFreshGatewayAuthorization(t *testing.T) {
 	t.Parallel()
 	fixture := newHarness(t)
-	fixture.provider.proveDelays["k1-audit-bootstrap"] = 3 * time.Minute
+	fixture.provider.proveDelays["k1a-audit-handoff"] = 3 * time.Minute
 	if _, err := fixture.run(); err != nil {
 		t.Fatalf("Execute() unexpected error: %v", err)
 	}
 	var proof, applied *MutationAuthorization
 	for index := range fixture.provider.proveCalls {
-		if fixture.provider.proveCalls[index].StepID == "k1-audit-bootstrap" {
+		if fixture.provider.proveCalls[index].StepID == "k1a-audit-handoff" {
 			proof = &fixture.provider.proveCalls[index]
 			break
 		}
 	}
 	for index := range fixture.provider.applies {
-		if fixture.provider.applies[index].StepID == "k1-audit-bootstrap" {
+		if fixture.provider.applies[index].StepID == "k1a-audit-handoff" {
 			applied = &fixture.provider.applies[index]
 			break
 		}
@@ -738,7 +738,7 @@ func TestPermissionProofIsFollowedByFreshGatewayAuthorization(t *testing.T) {
 func TestPermissionProofHonoursExecutionContextDeadline(t *testing.T) {
 	t.Parallel()
 	fixture := newHarness(t)
-	fixture.provider.proveWaitForCancel = "k1-audit-bootstrap"
+	fixture.provider.proveWaitForCancel = "k1a-audit-handoff"
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	_, err := fixture.engine.Execute(ctx, RunRequest{
@@ -756,7 +756,7 @@ func TestProviderDriftDuringPermissionProofStopsBeforeMutation(t *testing.T) {
 	t.Parallel()
 	fixture := newHarness(t)
 	fixture.provider.proveHook = func(stepID string) {
-		if stepID == "k1-audit-bootstrap" {
+		if stepID == "k1a-audit-handoff" {
 			fixture.provider.present["audit-bucket"] = true
 		}
 	}
@@ -772,26 +772,26 @@ func TestProviderDriftDuringPermissionProofStopsBeforeMutation(t *testing.T) {
 func TestSuccessfulApplyRequiresFreshExactPostChangeObservation(t *testing.T) {
 	t.Parallel()
 	fixture := newHarness(t)
-	fixture.provider.applyWithoutState = "k1-audit-bootstrap"
+	fixture.provider.applyWithoutState = "k1a-audit-handoff"
 	report, err := fixture.run()
 	if !errors.Is(err, ErrOperationPaused) || report.State != domain.OperationPaused {
 		t.Fatalf("Execute() = %+v, %v", report, err)
 	}
-	if !slices.Equal(fixture.provider.appliedSteps(), []string{"k1-audit-bootstrap"}) {
+	if !slices.Equal(fixture.provider.appliedSteps(), []string{"k1a-audit-handoff"}) {
 		t.Fatalf("engine continued after unverified success: %v", fixture.provider.appliedSteps())
 	}
-	assertStepOutcome(t, fixture.store.journal, "k1-audit-bootstrap", domain.StepUnknown, false)
+	assertStepOutcome(t, fixture.store.journal, "k1a-audit-handoff", domain.StepUnknown, false)
 }
 
 func TestPostChangeObservationOverridesUnderreportedMutation(t *testing.T) {
 	t.Parallel()
 	fixture := newHarness(t)
-	fixture.provider.underreportMutation = "k1-audit-bootstrap"
+	fixture.provider.underreportMutation = "k1a-audit-handoff"
 	report, err := fixture.run()
 	if err != nil || report.State != domain.OperationComplete {
 		t.Fatalf("Execute() = %+v, %v", report, err)
 	}
-	assertStepOutcome(t, fixture.store.journal, "k1-audit-bootstrap", domain.StepDone, true)
+	assertStepOutcome(t, fixture.store.journal, "k1a-audit-handoff", domain.StepDone, true)
 }
 
 func TestInvalidCreatedResourceMetadataFailsClosedAsUnknown(t *testing.T) {
@@ -803,15 +803,15 @@ func TestInvalidCreatedResourceMetadataFailsClosedAsUnknown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fixture := newHarness(t)
-			fixture.provider.createdOverride["k1-audit-bootstrap"] = created
+			fixture.provider.createdOverride["k1a-audit-handoff"] = created
 			report, err := fixture.run()
 			if !errors.Is(err, ErrOperationPaused) || report.State != domain.OperationPaused {
 				t.Fatalf("Execute() = %+v, %v", report, err)
 			}
-			if !slices.Equal(fixture.provider.appliedSteps(), []string{"k1-audit-bootstrap"}) {
+			if !slices.Equal(fixture.provider.appliedSteps(), []string{"k1a-audit-handoff"}) {
 				t.Fatalf("engine continued after invalid adapter metadata: %v", fixture.provider.appliedSteps())
 			}
-			assertStepOutcome(t, fixture.store.journal, "k1-audit-bootstrap", domain.StepUnknown, false)
+			assertStepOutcome(t, fixture.store.journal, "k1a-audit-handoff", domain.StepUnknown, false)
 		})
 	}
 }
@@ -832,7 +832,7 @@ func assertStepOutcome(t *testing.T, journal []domain.JournalEntry, stepID strin
 func TestClockRegressionAfterClaimFailsClosedBeforeProviderMutation(t *testing.T) {
 	t.Parallel()
 	fixture := newHarness(t)
-	fixture.provider.proveDelays["k1-audit-bootstrap"] = -time.Minute
+	fixture.provider.proveDelays["k1a-audit-handoff"] = -time.Minute
 	report, err := fixture.run()
 	if !errors.Is(err, ErrClockRegression) {
 		t.Fatalf("Execute() = %+v, %v", report, err)
@@ -903,7 +903,7 @@ func TestExpiredLockAfterLongT8CannotOpenHarness(t *testing.T) {
 	fixture := newHarness(t)
 	fixture.provider.gateDelay = LockLease + time.Second
 	report, err := fixture.run()
-	if !errors.Is(err, ErrOperationFailed) || report.State != domain.OperationCompleteWithFailedVerification {
+	if !errors.Is(err, ErrOperationPaused) || !errors.Is(err, ErrLockLost) || report.State != domain.OperationPaused {
 		t.Fatalf("Execute() = %+v, %v", report, err)
 	}
 	if fixture.store.harness.State.BootstrapPhase() != isolation.BootstrapPhasePending || fixture.store.calls["ReplaceHarnessState"] != 0 {

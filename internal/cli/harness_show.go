@@ -151,7 +151,9 @@ func (run *invocation) showPlan(args []string) int {
 		return run.emitJSON(packet)
 	}
 	for _, line := range RenderPacket(packet) {
-		fmt.Fprintln(run.stdout, line)
+		if _, err := fmt.Fprintln(run.stdout, line); err != nil {
+			return ExitError
+		}
 	}
 	return ExitOK
 }
@@ -162,7 +164,9 @@ func (run *invocation) emitJSON(packet Packet) int {
 		run.errorf("encode packet: %v", err)
 		return ExitError
 	}
-	fmt.Fprintln(run.stdout, redact.SanitizeJSON(raw).String())
+	if _, err := fmt.Fprintln(run.stdout, redact.SanitizeJSON(raw).String()); err != nil {
+		return ExitError
+	}
 	return ExitOK
 }
 

@@ -224,7 +224,7 @@ func TestShowPlanGoldenOutputs(t *testing.T) {
 	}
 	var packet Packet
 	if err := json.Unmarshal([]byte(asJSON.stdout), &packet); err != nil || packet.Schema != PacketSchemaV1 || packet.ApprovalReady ||
-		len(packet.Blockers) != 4 || packet.Hashes.EnvelopeHash != "" || len(packet.Resources) != 16 || len(packet.Steps) != 14 {
+		len(packet.Blockers) != 4 || packet.Hashes.EnvelopeHash != "" || len(packet.Resources) != 24 || len(packet.Steps) != 18 {
 		t.Fatalf("packet decode = %v (%d resources, %d steps)", err, len(packet.Resources), len(packet.Steps))
 	}
 	compareGolden(t, "testdata/show-plan.golden.json", asJSON.stdout)

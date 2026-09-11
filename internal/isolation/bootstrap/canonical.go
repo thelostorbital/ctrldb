@@ -28,7 +28,7 @@ var (
 )
 
 // CanonicalJSON returns the compact, hash-bound representation suitable for
-// review, approval, and M1-05's BootstrapEnvelopeV1 handoff.
+// review, approval, and BootstrapEnvelopeV2 handoff.
 func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	contract, err := validateCompiledPayload(value.payload)
 	if err != nil || contract.Digest() != value.contract.Digest() {
@@ -38,7 +38,7 @@ func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	if err != nil || digest != value.documentHash {
 		return nil, invalidCompiled("document hash")
 	}
-	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV5, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
+	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV6, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
 }
 
 // ParseCompiledPlan accepts only canonical JSON with a complete valid
@@ -60,7 +60,7 @@ func ParseCompiledPlan(encoded []byte) (CompiledPlan, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return CompiledPlan{}, invalidCompiled("trailing data")
 	}
-	if wire.SchemaVersion != CompiledPlanSchemaV5 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
+	if wire.SchemaVersion != CompiledPlanSchemaV6 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
 		return CompiledPlan{}, invalidCompiled("schema or document hash")
 	}
 	contract, err := validateCompiledPayload(wire.Payload)
@@ -176,7 +176,7 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 		desired.NodeTag != testNodeTag || desired.OperatorRole != operatorRoleName ||
 		desired.DestructiveRole != destructiveRoleName || desired.OperatorSupportRole != operatorSupportRoleName ||
 		desired.DestructiveSupportRole != destructiveSupportRoleName || desired.SubnetUserRole != subnetUserRoleName ||
-		!NightlyWipeContractMatches(desired) {
+		!NightlyWipeContractMatches(desired) || !equalCanonicalValue(desired.IAMIdentities, iamIdentitiesDesiredState(desired)) {
 		return invalidCompiled("protocol-owned desired state")
 	}
 	if err := config.ValidateHarnessPrincipalSet(
@@ -320,9 +320,27 @@ func clonePlan(plan domain.Plan) domain.Plan {
 
 func cloneDesired(value HarnessDesiredState) HarnessDesiredState {
 	value.Labels = cloneMap(value.Labels)
+	value.IAMIdentities.Roles = append([]IAMRoleDesiredState(nil), value.IAMIdentities.Roles...)
+	for index := range value.IAMIdentities.Roles {
+		value.IAMIdentities.Roles[index].Permissions = cloneStrings(value.IAMIdentities.Roles[index].Permissions)
+	}
+	value.IAMIdentities.ProjectBindings = cloneIAMBindings(value.IAMIdentities.ProjectBindings)
+	value.IAMIdentities.SubnetBindings = cloneIAMBindings(value.IAMIdentities.SubnetBindings)
+	value.IAMIdentities.ServiceAccountBindings = cloneIAMBindings(value.IAMIdentities.ServiceAccountBindings)
 	value.NightlyWipe.RunJob.Args = cloneStrings(value.NightlyWipe.RunJob.Args)
 	value.NightlyWipe.Compensation.DeleteOrder = cloneStrings(value.NightlyWipe.Compensation.DeleteOrder)
 	return value
+}
+
+func cloneIAMBindings(values []IAMBindingDesiredState) []IAMBindingDesiredState {
+	result := append([]IAMBindingDesiredState(nil), values...)
+	for index := range result {
+		if result[index].Condition != nil {
+			condition := *result[index].Condition
+			result[index].Condition = &condition
+		}
+	}
+	return result
 }
 
 func clonePricingEvidence(value PricingEvidence) PricingEvidence {

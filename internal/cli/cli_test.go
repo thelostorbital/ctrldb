@@ -290,8 +290,10 @@ func TestShowPlanGoldenOutputs(t *testing.T) {
 		t.Fatalf("show-plan --json = %+v", asJSON)
 	}
 	var packet Packet
-	if err := json.Unmarshal([]byte(asJSON.stdout), &packet); err != nil || packet.Schema != PacketSchemaV4 || packet.ApprovalReady ||
-		len(packet.Blockers) != 3 || packet.Hashes.EnvelopeHash != "" || len(packet.Resources) != 24 || len(packet.Steps) != 18 ||
+	if err := json.Unmarshal([]byte(asJSON.stdout), &packet); err != nil || packet.Schema != PacketSchemaV5 || packet.ApprovalReady ||
+		len(packet.Blockers) != 2 || packet.Hashes.EnvelopeHash != "" || len(packet.Resources) != 24 || len(packet.Steps) != 18 ||
+		len(packet.IAMIdentities.Roles) != 5 || len(packet.IAMIdentities.ProjectBindings) != 12 ||
+		len(packet.IAMIdentities.SubnetBindings) != 1 || len(packet.IAMIdentities.ServiceAccountBindings) != 5 ||
 		packet.Cost.PriceTableRevision != strings.Repeat("b", 64) || len(packet.Cost.PriceTableRegions) != 1 ||
 		len(packet.Cost.Sources) != 1 || packet.Cost.Sources[0].ID != "fixture" {
 		t.Fatalf("packet decode = %v (%d resources, %d steps)", err, len(packet.Resources), len(packet.Steps))
@@ -333,7 +335,7 @@ func TestShowPlanRejectsUnavailableTrustedClock(t *testing.T) {
 
 func TestRenderRedactsSecretShapes(t *testing.T) {
 	t.Parallel()
-	packet := Packet{Schema: PacketSchemaV4, Plan: PacketPlan{PlanID: "plan-0123456789abcdef", Account: "token=ya29.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"}}
+	packet := Packet{Schema: PacketSchemaV5, Plan: PacketPlan{PlanID: "plan-0123456789abcdef", Account: "token=ya29.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"}}
 	packet.Recovery.Risks = []string{"-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----", "password: hunter2"}
 	rendered := strings.Join(RenderPacket(packet), "\n")
 	for _, secret := range []string{"ya29.", "MIIB", "hunter2"} {

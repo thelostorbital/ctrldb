@@ -411,6 +411,7 @@ func desiredStateFor(configuration config.HarnessConfiguration, account string) 
 		PlanValiditySeconds:    int64(configuration.PlanValidity() / time.Second),
 	}
 	desired.NightlyWipe = nightlyWipeDesiredStateWithImage(desired, configuration.ImageRepository()+"@"+configuration.ImageDigest())
+	desired.IAMIdentities = iamIdentitiesDesiredState(desired)
 	return desired
 }
 

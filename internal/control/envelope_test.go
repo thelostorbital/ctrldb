@@ -51,7 +51,7 @@ func TestEnvelopeSealParseRoundTripIsCanonical(t *testing.T) {
 	// No credential-shaped field names or provider output are present. The one
 	// command is the compiler-owned T7 entrypoint sealed into PlanV1.
 	lower := strings.ToLower(string(encoded))
-	for _, forbidden := range []string{"token", "password", "secret", "authorization", "selflink", "argv", "gcloud"} {
+	for _, forbidden := range []string{`"token"`, `"accesstoken"`, `"refreshtoken"`, `"idtoken"`, "ya29.", "bearer ", "password", "secret", "authorization", "selflink", "argv", "gcloud"} {
 		if strings.Contains(lower, forbidden) {
 			t.Fatalf("envelope contains forbidden material %q", forbidden)
 		}

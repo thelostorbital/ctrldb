@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	CompiledPlanSchemaV5       = "ctrldb.ctrlboard.dev/wf-test-plan/v5"
+	CompiledPlanSchemaV6       = "ctrldb.ctrlboard.dev/wf-test-plan/v6"
 	PermissionEvidenceSchemaV2 = "ctrldb.ctrlboard.dev/permission-evidence/v2"
 	WorkflowID                 = isolation.WFTestWorkflowID
 
@@ -191,38 +191,97 @@ type DesiredResource struct {
 // HarnessDesiredState preserves all explicit manifest selections needed by
 // later typed adapters. Protocol-owned constants are named separately.
 type HarnessDesiredState struct {
-	Account                string                  `json:"account"`
-	Project                string                  `json:"project"`
-	Environment            string                  `json:"environment"`
-	Region                 string                  `json:"region"`
-	Zone                   string                  `json:"zone"`
-	CIDR                   string                  `json:"cidr"`
-	NamePrefix             string                  `json:"namePrefix"`
-	Labels                 map[string]string       `json:"labels"`
-	ControlBucket          string                  `json:"controlBucket"`
-	AuditBucket            string                  `json:"auditBucket"`
-	VPC                    string                  `json:"vpc"`
-	Subnet                 string                  `json:"subnet"`
-	Router                 string                  `json:"router"`
-	NAT                    string                  `json:"nat"`
-	IAPFirewall            string                  `json:"iapFirewall"`
-	InternalFirewall       string                  `json:"internalFirewall"`
-	NodeTag                string                  `json:"nodeTag"`
-	OperatorPrincipal      string                  `json:"operatorPrincipal"`
-	DestructivePrincipal   string                  `json:"destructivePrincipal"`
-	VMPrincipal            string                  `json:"vmPrincipal"`
-	WipePrincipal          string                  `json:"wipePrincipal"`
-	CIPrincipal            string                  `json:"ciPrincipal"`
-	OperatorRole           string                  `json:"operatorRole"`
-	DestructiveRole        string                  `json:"destructiveRole"`
-	OperatorSupportRole    string                  `json:"operatorSupportRole"`
-	DestructiveSupportRole string                  `json:"destructiveSupportRole"`
-	SubnetUserRole         string                  `json:"subnetUserRole"`
-	WipeRunJob             string                  `json:"wipeRunJob"`
-	WipeSchedulerJob       string                  `json:"wipeSchedulerJob"`
-	WipeMaxLifetimeSeconds int64                   `json:"wipeMaxLifetimeSeconds"`
-	NightlyWipe            NightlyWipeDesiredState `json:"nightlyWipe"`
-	PlanValiditySeconds    int64                   `json:"planValiditySeconds"`
+	Account                string                    `json:"account"`
+	Project                string                    `json:"project"`
+	Environment            string                    `json:"environment"`
+	Region                 string                    `json:"region"`
+	Zone                   string                    `json:"zone"`
+	CIDR                   string                    `json:"cidr"`
+	NamePrefix             string                    `json:"namePrefix"`
+	Labels                 map[string]string         `json:"labels"`
+	ControlBucket          string                    `json:"controlBucket"`
+	AuditBucket            string                    `json:"auditBucket"`
+	VPC                    string                    `json:"vpc"`
+	Subnet                 string                    `json:"subnet"`
+	Router                 string                    `json:"router"`
+	NAT                    string                    `json:"nat"`
+	IAPFirewall            string                    `json:"iapFirewall"`
+	InternalFirewall       string                    `json:"internalFirewall"`
+	NodeTag                string                    `json:"nodeTag"`
+	OperatorPrincipal      string                    `json:"operatorPrincipal"`
+	DestructivePrincipal   string                    `json:"destructivePrincipal"`
+	VMPrincipal            string                    `json:"vmPrincipal"`
+	WipePrincipal          string                    `json:"wipePrincipal"`
+	CIPrincipal            string                    `json:"ciPrincipal"`
+	OperatorRole           string                    `json:"operatorRole"`
+	DestructiveRole        string                    `json:"destructiveRole"`
+	OperatorSupportRole    string                    `json:"operatorSupportRole"`
+	DestructiveSupportRole string                    `json:"destructiveSupportRole"`
+	SubnetUserRole         string                    `json:"subnetUserRole"`
+	IAMIdentities          IAMIdentitiesDesiredState `json:"iamIdentities"`
+	WipeRunJob             string                    `json:"wipeRunJob"`
+	WipeSchedulerJob       string                    `json:"wipeSchedulerJob"`
+	WipeMaxLifetimeSeconds int64                     `json:"wipeMaxLifetimeSeconds"`
+	NightlyWipe            NightlyWipeDesiredState   `json:"nightlyWipe"`
+	PlanValiditySeconds    int64                     `json:"planValiditySeconds"`
+}
+
+// IAMIdentitiesDesiredState is the complete, provider-independent T5
+// contract. It serializes every principal, custom-role permission, binding
+// member, target, and condition that an owner approves with the plan.
+type IAMIdentitiesDesiredState struct {
+	CatalogVersion         string                      `json:"catalogVersion"`
+	Principals             IAMPrincipalSetDesiredState `json:"principals"`
+	Roles                  []IAMRoleDesiredState       `json:"roles"`
+	ProjectBindings        []IAMBindingDesiredState    `json:"projectBindings"`
+	SubnetBindings         []IAMBindingDesiredState    `json:"subnetBindings"`
+	ServiceAccountBindings []IAMBindingDesiredState    `json:"serviceAccountBindings"`
+}
+
+// IAMPrincipalDesiredState is one exact IAM member and, when applicable,
+// its Policy Troubleshooter email form.
+type IAMPrincipalDesiredState struct {
+	Role   string `json:"role"`
+	Member string `json:"member"`
+	Email  string `json:"email,omitempty"`
+}
+
+// IAMPrincipalSetDesiredState is the closed T5 principal set.
+type IAMPrincipalSetDesiredState struct {
+	Project         string                   `json:"project"`
+	Human           IAMPrincipalDesiredState `json:"human"`
+	CI              IAMPrincipalDesiredState `json:"ci"`
+	TestOperator    IAMPrincipalDesiredState `json:"testOperator"`
+	TestDestructive IAMPrincipalDesiredState `json:"testDestructive"`
+	TestVM          IAMPrincipalDesiredState `json:"testVm"`
+	TestWipe        IAMPrincipalDesiredState `json:"testWipe"`
+}
+
+// IAMRoleDesiredState is one exact custom-role definition.
+type IAMRoleDesiredState struct {
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Stage       string   `json:"stage"`
+	Permissions []string `json:"permissions"`
+}
+
+// IAMConditionDesiredState is the complete condition attached to one binding.
+type IAMConditionDesiredState struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Expression  string `json:"expression"`
+}
+
+// IAMBindingDesiredState is one exact target, role, member, and condition.
+type IAMBindingDesiredState struct {
+	Target    string                    `json:"target"`
+	Project   string                    `json:"project"`
+	Resource  string                    `json:"resource"`
+	Location  string                    `json:"location,omitempty"`
+	Role      string                    `json:"role"`
+	Member    string                    `json:"member"`
+	Condition *IAMConditionDesiredState `json:"condition,omitempty"`
 }
 
 // NightlyWipeDesiredState is the complete immutable T7 contract. It is

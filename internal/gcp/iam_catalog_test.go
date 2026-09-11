@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
 
 const testHumanAccount = "operator@example.invalid"
@@ -22,6 +23,45 @@ func testPrincipals(t *testing.T) (config.HarnessConfiguration, IAMPrincipalSet)
 		t.Fatalf("IAMHarnessPrincipals() error = %v", err)
 	}
 	return configuration, principals
+}
+
+func TestPlannedIAMDesiredStateMatchesProviderCatalogAndRejectsDrift(t *testing.T) {
+	configuration := validHarnessConfiguration(t)
+	planned := storageFixturePlan(t).DesiredState().IAMIdentities
+	desired, err := iamDesiredIdentitiesFromPlan(configuration, storageTestAccount, planned)
+	if err != nil {
+		t.Fatalf("iamDesiredIdentitiesFromPlan() error = %v", err)
+	}
+	expected, err := IAMDesiredIdentities(configuration, storageTestAccount)
+	if err != nil || !iamEqualDesiredIdentities(desired, expected) {
+		t.Fatalf("planned/provider desired state mismatch: %v", err)
+	}
+	for name, mutate := range map[string]func(*bootstrap.IAMIdentitiesDesiredState){
+		"catalog version": func(value *bootstrap.IAMIdentitiesDesiredState) { value.CatalogVersion += "-other" },
+		"principal member": func(value *bootstrap.IAMIdentitiesDesiredState) {
+			value.Principals.Human.Member = "user:other@example.invalid"
+		},
+		"role permission": func(value *bootstrap.IAMIdentitiesDesiredState) {
+			value.Roles[0].Permissions[0] = "compute.addresses.create"
+		},
+		"binding member": func(value *bootstrap.IAMIdentitiesDesiredState) {
+			value.ProjectBindings[0].Member = value.Principals.Human.Member
+		},
+		"condition": func(value *bootstrap.IAMIdentitiesDesiredState) {
+			value.ProjectBindings[0].Condition.Expression += " || true"
+		},
+		"extra binding": func(value *bootstrap.IAMIdentitiesDesiredState) {
+			value.SubnetBindings = append(value.SubnetBindings, value.SubnetBindings[0])
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := storageFixturePlan(t).DesiredState().IAMIdentities
+			mutate(&candidate)
+			if _, err := iamDesiredIdentitiesFromPlan(configuration, storageTestAccount, candidate); err == nil {
+				t.Fatal("drifted planned IAM desired state was accepted")
+			}
+		})
+	}
 }
 
 func TestIAMCatalogRolesAreClosedSortedAndExcludeForbiddenFamilies(t *testing.T) {

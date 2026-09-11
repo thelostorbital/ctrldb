@@ -69,6 +69,14 @@ func TestCompileProducesCompleteWFTestPlan(t *testing.T) {
 		desired.SubnetUserRole != subnetUserRoleName {
 		t.Fatalf("DesiredState() lost split least-privilege roles: %#v", desired)
 	}
+	iam := desired.IAMIdentities
+	if iam.CatalogVersion != iamCatalogVersion || iam.Principals.Human.Member != "user:"+testAccount ||
+		iam.Principals.CI.Member != desired.CIPrincipal || len(iam.Roles) != 5 ||
+		len(iam.ProjectBindings) != 12 || len(iam.SubnetBindings) != 1 || len(iam.ServiceAccountBindings) != 5 ||
+		iam.Roles[0].ID != operatorRoleName || !slices.Equal(iam.Roles[0].Permissions, iamOperatorPermissions) ||
+		iam.ProjectBindings[0].Condition == nil || !strings.Contains(iam.ProjectBindings[0].Condition.Expression, desired.NamePrefix) {
+		t.Fatalf("T5 IAM desired state is incomplete: %#v", iam)
+	}
 	wipe := desired.NightlyWipe
 	if wipe.RunJob.ImageReference != "us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe@sha256:"+strings.Repeat("2", 64) ||
 		wipe.RunJob.Command != WipeJobCommand || wipe.RunJob.TaskCount != 1 || wipe.RunJob.Parallelism != 1 ||

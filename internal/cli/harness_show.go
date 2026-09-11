@@ -14,26 +14,27 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/redact"
 )
 
-// PacketSchemaV4 names the component-priced owner-facing apply packet.
-const PacketSchemaV4 = "WFTestApplyPacketV4"
+// PacketSchemaV5 names the component-priced, exact-IAM owner-facing packet.
+const PacketSchemaV5 = "WFTestApplyPacketV5"
 
 // Packet is the owner-facing review packet rendered from a saved plan. It is
 // derived only from the sealed plan; it contains no credential, token, or
 // provider output.
 type Packet struct {
-	Schema        string                            `json:"schema"`
-	GeneratedAt   time.Time                         `json:"generatedAt"`
-	ApprovalReady bool                              `json:"approvalReady"`
-	Blockers      []string                          `json:"blockers"`
-	Plan          PacketPlan                        `json:"plan"`
-	Resources     []PacketResource                  `json:"resources"`
-	Steps         []PacketStep                      `json:"steps"`
-	Buckets       PacketBuckets                     `json:"controlPlane"`
-	Cost          PacketCost                        `json:"cost"`
-	Production    PacketProduction                  `json:"productionImpact"`
-	Recovery      PacketRecovery                    `json:"interruptionAndRecovery"`
-	NightlyWipe   bootstrap.NightlyWipeDesiredState `json:"nightlyWipe"`
-	Hashes        PacketHashes                      `json:"hashes"`
+	Schema        string                              `json:"schema"`
+	GeneratedAt   time.Time                           `json:"generatedAt"`
+	ApprovalReady bool                                `json:"approvalReady"`
+	Blockers      []string                            `json:"blockers"`
+	Plan          PacketPlan                          `json:"plan"`
+	Resources     []PacketResource                    `json:"resources"`
+	Steps         []PacketStep                        `json:"steps"`
+	Buckets       PacketBuckets                       `json:"controlPlane"`
+	Cost          PacketCost                          `json:"cost"`
+	Production    PacketProduction                    `json:"productionImpact"`
+	Recovery      PacketRecovery                      `json:"interruptionAndRecovery"`
+	IAMIdentities bootstrap.IAMIdentitiesDesiredState `json:"iamIdentities"`
+	NightlyWipe   bootstrap.NightlyWipeDesiredState   `json:"nightlyWipe"`
+	Hashes        PacketHashes                        `json:"hashes"`
 }
 
 type PacketPlan struct {
@@ -160,7 +161,7 @@ type PacketHashes struct {
 
 func (run *invocation) showPlan(args []string) int {
 	set := newFlagSet("test-harness show-plan", run.stderr)
-	asJSON := set.Bool("json", false, "emit the WFTestApplyPacketV4 JSON packet")
+	asJSON := set.Bool("json", false, "emit the WFTestApplyPacketV5 JSON packet")
 	if err := set.Parse(args); err != nil || set.NArg() != 1 {
 		run.usage()
 		return ExitUsage
@@ -214,11 +215,10 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 	risks := plan.Risks()
 	contract := plan.ExecutionContract()
 	packet := Packet{
-		Schema: PacketSchemaV4, GeneratedAt: now, ApprovalReady: false,
+		Schema: PacketSchemaV5, GeneratedAt: now, ApprovalReady: false,
 		Blockers: []string{
-			"exact T5 IAM binding members, roles, and conditions are not serialized as reviewable PlanV1 fields",
 			"BootstrapEnvelopeV2 has not been sealed, so its immutable hash is absent",
-			"live pricing, permission, storage, mutation, and T8 verification adapters are not wired",
+			"live storage, mutation orchestration, and T8 verification adapters are not fully wired",
 		},
 		Plan: PacketPlan{
 			PlanID: reviewed.PlanID, WorkflowID: reviewed.WorkflowID, Project: reviewed.ProjectID, Region: desired.Region, Zone: desired.Zone,
@@ -259,7 +259,8 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 			Teardown: "WF-TEST-01 --teardown (AP-4) may delete only the recorded harness resources; the control and audit buckets are permanent",
 			Resume:   "interruption pauses at the current durable boundary; resume rediscovers live state before continuing; unknown outcomes are never guessed",
 		},
-		NightlyWipe: desired.NightlyWipe,
+		IAMIdentities: desired.IAMIdentities,
+		NightlyWipe:   desired.NightlyWipe,
 		Hashes: PacketHashes{
 			PlanV1Hash: reviewed.PlanHash, DocumentSHA256: plan.DocumentHash(), EnvelopeBinding: plan.Binding().BindingSHA256,
 			ManifestHash: plan.Binding().ManifestHash, ObservationRevision: plan.Binding().ObservationRevision,
@@ -362,7 +363,33 @@ func RenderPacket(packet Packet) []string {
 	}
 	add("   IAM bindings: k3 bucket IAM, t5 conditional project bindings, t6 control-prefix bindings (see step verification below)")
 	add("")
-	add("2. Identities and exact permission decisions")
+	add("2. Identities, exact T5 IAM desired state, and permission decisions")
+	add("   IAM catalog %s", packet.IAMIdentities.CatalogVersion)
+	for _, principal := range []bootstrap.IAMPrincipalDesiredState{
+		packet.IAMIdentities.Principals.Human, packet.IAMIdentities.Principals.CI,
+		packet.IAMIdentities.Principals.TestOperator, packet.IAMIdentities.Principals.TestDestructive,
+		packet.IAMIdentities.Principals.TestVM, packet.IAMIdentities.Principals.TestWipe,
+	} {
+		add("   principal %-16s %s", principal.Role, principal.Member)
+	}
+	for _, role := range packet.IAMIdentities.Roles {
+		add("   role %s · %s · %s · %s · permissions %s", role.ID, role.Title, role.Stage, role.Description, strings.Join(role.Permissions, ","))
+	}
+	for _, group := range [][]bootstrap.IAMBindingDesiredState{
+		packet.IAMIdentities.ProjectBindings, packet.IAMIdentities.SubnetBindings, packet.IAMIdentities.ServiceAccountBindings,
+	} {
+		for _, binding := range group {
+			condition := "unconditioned"
+			if binding.Condition != nil {
+				condition = binding.Condition.Title + " · " + binding.Condition.Description + " · " + binding.Condition.Expression
+			}
+			location := "global"
+			if binding.Location != "" {
+				location = binding.Location
+			}
+			add("   binding %s/%s · project %s · location %s · role %s · member %s · %s", binding.Target, binding.Resource, binding.Project, location, binding.Role, binding.Member, condition)
+		}
+	}
 	for _, step := range packet.Steps {
 		add("   %-18s as %-6s %s", step.ID, step.Identity, renderPermissions(step.Permissions))
 		if len(step.CompensationPermissions) != 0 {

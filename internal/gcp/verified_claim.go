@@ -17,6 +17,7 @@ var errVerifiedClaim = errors.New("verified bootstrap claim rejected")
 type verifiedClaimExecution struct {
 	intent     bootstrap.StepIntent
 	resources  []bootstrap.DesiredResource
+	desired    bootstrap.HarnessDesiredState
 	validUntil time.Time
 }
 
@@ -98,8 +99,7 @@ func bindVerifiedClaim(
 		resources[index] = resource
 	}
 	return verifiedClaimExecution{
-		intent:    intent,
-		resources: resources,
+		intent: intent, resources: resources, desired: plan.DesiredState(),
 		validUntil: earliestVerifiedClaimDeadline(
 			claim.Record.ObservationValidUntil,
 			claim.Record.Approval.ValidUntil,

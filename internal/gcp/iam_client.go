@@ -129,7 +129,10 @@ func (client *IAMClient) ApplyVerifiedClaim(
 	if execution.intent.Kind != bootstrap.IntentIdentities || execution.intent.StepID != "t5-identities" {
 		return IAMIdentitiesRecord{}, iamError(IAMFailureAuthorization, "verified claim kind")
 	}
-	desired, err := IAMDesiredIdentities(target.Configuration, target.Account)
+	if !bootstrap.HarnessDesiredStateMatches(execution.desired, target.Configuration, target.Account) {
+		return IAMIdentitiesRecord{}, iamError(IAMFailureInvalid, "verified claim target")
+	}
+	desired, err := iamDesiredIdentitiesFromPlan(target.Configuration, target.Account, execution.desired.IAMIdentities)
 	if err != nil {
 		return IAMIdentitiesRecord{}, iamError(IAMFailureInvalid, "verified claim target")
 	}
@@ -143,6 +146,59 @@ func (client *IAMClient) ApplyVerifiedClaim(
 		Now: client.clock().UTC(),
 	}
 	return client.ApplyIdentities(ctx, authorization, execution.intent, desired)
+}
+
+func iamDesiredIdentitiesFromPlan(
+	configuration config.HarnessConfiguration,
+	humanAccount string,
+	planned bootstrap.IAMIdentitiesDesiredState,
+) (IAMIdentitiesDesired, error) {
+	if planned.CatalogVersion != IAMCatalogVersion {
+		return IAMIdentitiesDesired{}, iamError(IAMFailureInvalid, "planned IAM catalog")
+	}
+	principal := func(value bootstrap.IAMPrincipalDesiredState) IAMPrincipal {
+		return IAMPrincipal{Role: IAMPrincipalRole(value.Role), Member: value.Member, Email: value.Email}
+	}
+	converted := IAMIdentitiesDesired{
+		Principals: IAMPrincipalSet{
+			Project: planned.Principals.Project, Human: principal(planned.Principals.Human), CI: principal(planned.Principals.CI),
+			TestOperator: principal(planned.Principals.TestOperator), TestDestructive: principal(planned.Principals.TestDestructive),
+			TestVM: principal(planned.Principals.TestVM), TestWipe: principal(planned.Principals.TestWipe),
+		},
+		Roles:                  make([]IAMRoleDefinition, len(planned.Roles)),
+		ProjectBindings:        iamBindingsFromPlan(planned.ProjectBindings),
+		SubnetBindings:         iamBindingsFromPlan(planned.SubnetBindings),
+		ServiceAccountBindings: iamBindingsFromPlan(planned.ServiceAccountBindings),
+	}
+	for index, role := range planned.Roles {
+		converted.Roles[index] = IAMRoleDefinition{
+			ID: role.ID, Title: role.Title, Description: role.Description, Stage: role.Stage,
+			Permissions: append([]string(nil), role.Permissions...),
+		}
+	}
+	expected, err := iamDesiredIdentities(configuration, humanAccount)
+	if err != nil || !iamEqualDesiredIdentities(converted, expected) {
+		return IAMIdentitiesDesired{}, iamError(IAMFailureInvalid, "planned IAM desired state")
+	}
+	expected.configuration = configuration
+	return expected, nil
+}
+
+func iamBindingsFromPlan(values []bootstrap.IAMBindingDesiredState) []IAMBindingSpec {
+	result := make([]IAMBindingSpec, len(values))
+	for index, value := range values {
+		var condition *IAMCondition
+		if value.Condition != nil {
+			condition = &IAMCondition{
+				Title: value.Condition.Title, Description: value.Condition.Description, Expression: value.Condition.Expression,
+			}
+		}
+		result[index] = IAMBindingSpec{
+			Target: IAMBindingTarget(value.Target), Project: value.Project, Resource: value.Resource,
+			Location: value.Location, Role: value.Role, Member: value.Member, Condition: condition,
+		}
+	}
+	return result
 }
 
 // NewIAMClient seals gcloud into the process boundary exactly as

@@ -32,6 +32,7 @@ func TestParseCompiledPlanRejectsMalformedOrNoncanonicalDocuments(t *testing.T) 
 		{name: "unknown top level", encoded: addTopLevelField(t, valid, "unknown", true)},
 		{name: "wrong schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "wf-test-plan/v3" })},
 		{name: "superseded v4 schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "ctrldb.ctrlboard.dev/wf-test-plan/v4" })},
+		{name: "superseded v5 schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "ctrldb.ctrlboard.dev/wf-test-plan/v5" })},
 		{name: "outer hash mismatch", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.DocumentSHA256 = repeatedHex("f") })},
 	}
 	for _, test := range tests {
@@ -244,9 +245,38 @@ func TestDesiredStateReturnsDetachedT7Slices(t *testing.T) {
 	desired := compiled.DesiredState()
 	desired.NightlyWipe.RunJob.Args[0] = "tampered"
 	desired.NightlyWipe.Compensation.DeleteOrder[0] = "tampered"
+	desired.IAMIdentities.Roles[0].Permissions[0] = "tampered"
+	desired.IAMIdentities.ProjectBindings[0].Condition.Expression = "tampered"
 	fresh := compiled.DesiredState()
 	if fresh.NightlyWipe.RunJob.Args[0] == "tampered" || fresh.NightlyWipe.Compensation.DeleteOrder[0] == "tampered" {
 		t.Fatal("DesiredState() aliases canonical T7 slices")
+	}
+	if fresh.IAMIdentities.Roles[0].Permissions[0] == "tampered" || fresh.IAMIdentities.ProjectBindings[0].Condition.Expression == "tampered" {
+		t.Fatal("DesiredState() aliases canonical T5 IAM slices or conditions")
+	}
+}
+
+func TestParseCompiledPlanRejectsRehashedIAMDesiredStateTampering(t *testing.T) {
+	t.Parallel()
+	compiled := mustCompile(t, validCompileRequest(t))
+	for name, mutate := range map[string]func(*IAMIdentitiesDesiredState){
+		"catalog":    func(value *IAMIdentitiesDesiredState) { value.CatalogVersion += "-other" },
+		"principal":  func(value *IAMIdentitiesDesiredState) { value.Principals.Human.Member = "user:other@example.invalid" },
+		"permission": func(value *IAMIdentitiesDesiredState) { value.Roles[0].Permissions[0] = "compute.addresses.create" },
+		"condition":  func(value *IAMIdentitiesDesiredState) { value.ProjectBindings[0].Condition.Expression += " || true" },
+		"missing binding": func(value *IAMIdentitiesDesiredState) {
+			value.ServiceAccountBindings = value.ServiceAccountBindings[1:]
+		},
+		"reordered roles": func(value *IAMIdentitiesDesiredState) {
+			value.Roles[0], value.Roles[1] = value.Roles[1], value.Roles[0]
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			encoded := rehashedMutation(t, compiled, func(payload *compiledPayloadV1) { mutate(&payload.Desired.IAMIdentities) })
+			if _, err := ParseCompiledPlan(encoded); !errors.Is(err, ErrInvalidCompiledPlan) {
+				t.Fatalf("ParseCompiledPlan(tampered IAM) error = %v; want ErrInvalidCompiledPlan", err)
+			}
+		})
 	}
 }
 
@@ -259,7 +289,7 @@ func rehashedMutation(t *testing.T, compiled CompiledPlan, mutate func(*compiled
 	if err != nil {
 		t.Fatalf("hashJSON(payload) unexpected error: %v", err)
 	}
-	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV5, Payload: payload, DocumentSHA256: hash})
+	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV6, Payload: payload, DocumentSHA256: hash})
 	if err != nil {
 		t.Fatalf("json.Marshal(wire) unexpected error: %v", err)
 	}

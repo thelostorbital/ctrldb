@@ -10,7 +10,38 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestVerifyControlSeedsV2RequiresExactCurrentBootstrapValues(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	envelope := fixtureEnvelopeV2(t)
+	store := NewMemoryControlStore()
+	created, err := SeedControlStoreV2(ctx, store, envelope, fixtureNow.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := VerifyControlSeedsV2(ctx, store, envelope)
+	if err != nil || len(verified) != 3 {
+		t.Fatalf("VerifyControlSeedsV2() = %#v, %v", verified, err)
+	}
+	for index := range verified {
+		if !verified[index].Preexisting || verified[index].Descriptor != created[index].Descriptor {
+			t.Fatalf("verified seed %d = %#v", index, verified[index])
+		}
+	}
+
+	policyName, _ := ApprovedPolicyObjectName(envelope.Environment)
+	policy, _ := store.Read(ctx, policyName)
+	tampered := bytes.Replace(policy.Content, []byte(envelope.ApprovingHuman), []byte("other@example.invalid"), 1)
+	if _, err := store.CompareAndSwap(ctx, policyName, policy.Descriptor.Generation, tampered); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyControlSeedsV2(ctx, store, envelope); !errors.Is(err, ErrSeedIncompatible) {
+		t.Fatalf("tampered exact policy error = %v", err)
+	}
+}
 
 func TestSeedObjectsAreExactAndCreateOnly(t *testing.T) {
 	t.Parallel()

@@ -15,7 +15,7 @@ import (
 var ErrBootstrapProviderLifecycleRejected = errors.New("gcp bootstrap provider lifecycle rejected")
 
 // BootstrapProviderLifecycleOptions contains every provider dependency used
-// by the implemented K1b/T1-T7 lifecycle. Terminal owns T8, documentation,
+// by the implemented K1b/T1-T8 lifecycle. Terminal owns documentation,
 // quiescence, and verified release; construction fails rather than installing
 // a permissive placeholder when that boundary is absent.
 type BootstrapProviderLifecycleOptions struct {
@@ -40,9 +40,17 @@ func NewBootstrapProviderLifecycle(options BootstrapProviderLifecycleOptions) (c
 		options.Storage == nil || options.ControlStore == nil || options.Terminal == nil || options.Clock == nil {
 		return nil, bootstrapProviderLifecycleError("options")
 	}
+	t8, err := NewBootstrapT8LifecyclePort(BootstrapT8LifecyclePortOptions{
+		Envelope: options.Envelope, Configuration: options.Configuration, Read: options.Read,
+		Network: options.Network, IAM: options.IAM, Run: options.Run, Storage: options.Storage,
+		ControlStore: options.ControlStore, Delegate: options.Terminal, Clock: options.Clock,
+	})
+	if err != nil {
+		return nil, bootstrapProviderLifecycleError("T8")
+	}
 	wipe, err := NewBootstrapWipeLifecyclePort(BootstrapWipeLifecyclePortOptions{
 		Envelope: options.Envelope, Configuration: options.Configuration, Run: options.Run,
-		Storage: options.Storage, Delegate: options.Terminal, Clock: options.Clock,
+		Storage: options.Storage, Delegate: t8, Clock: options.Clock,
 	})
 	if err != nil {
 		return nil, bootstrapProviderLifecycleError("wipe")

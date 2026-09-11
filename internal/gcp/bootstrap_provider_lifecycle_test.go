@@ -45,8 +45,12 @@ func TestBootstrapProviderLifecycleBuildsTheOnlySupportedDispatchOrder(t *testin
 		t.Fatalf("core delegate = %T", core.delegate)
 	}
 	wipeLayer, ok := storageLayer.delegate.(*BootstrapWipeLifecyclePort)
-	if !ok || wipeLayer.delegate != terminal {
+	if !ok {
 		t.Fatalf("storage/wipe/terminal chain = %T -> %T", storageLayer.delegate, wipeLayer.delegate)
+	}
+	t8Layer, ok := wipeLayer.delegate.(*BootstrapT8LifecyclePort)
+	if !ok || t8Layer.delegate != terminal {
+		t.Fatalf("wipe/T8/terminal chain = %T -> %T", wipeLayer.delegate, t8Layer.delegate)
 	}
 
 	options.Terminal = nil

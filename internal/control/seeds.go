@@ -292,6 +292,60 @@ func SeedControlStoreV2(
 	return outcomes, nil
 }
 
+// VerifyControlSeedsV2 performs an exact, read-only T8 verification of the
+// three K4 non-lock seeds. Unlike bootstrap adoption, T8 accepts no historical
+// plan, principal, operation, cost, or estimated-cost variance.
+func VerifyControlSeedsV2(
+	ctx context.Context,
+	store ControlStore,
+	envelope BootstrapEnvelopeV2,
+) ([]SeedOutcome, error) {
+	if store == nil || ctx == nil {
+		return nil, fmt.Errorf("%w: V2 seed verification", ErrInvalidStoreRequest)
+	}
+	plan, err := bootstrap.ParseCompiledPlan(envelope.Plan)
+	if err != nil {
+		return nil, invalidBootstrapRecord("V2 seed verification plan")
+	}
+	// The policy and ceiling seeds are byte-exact. Adoption has one runtime
+	// timestamp, so its complete typed value is checked below.
+	seeds, err := seedObjectsV2(envelope, plan, envelope.Approval.ApprovedAt)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]SeedOutcome, len(seeds))
+	for index, seed := range seeds {
+		object, err := store.Read(ctx, seed.Name)
+		if err != nil || !object.Descriptor.MatchesContent(object.Content) {
+			return nil, fmt.Errorf("%w: %s readback", ErrSeedIncompatible, seed.Name)
+		}
+		if strings.HasPrefix(seed.Name.value, "adoption/") {
+			if err := verifyExactAdoptionSeedV2(object.Content, seed, envelope, plan); err != nil {
+				return nil, err
+			}
+		} else if !bytes.Equal(object.Content, seed.Content) {
+			return nil, fmt.Errorf("%w: %s exact content", ErrSeedIncompatible, seed.Name)
+		}
+		result[index] = SeedOutcome{Name: seed.Name, Descriptor: object.Descriptor, Preexisting: true}
+	}
+	return result, nil
+}
+
+func verifyExactAdoptionSeedV2(content []byte, seed SeedObject, envelope BootstrapEnvelopeV2, plan bootstrap.CompiledPlan) error {
+	var actual AdoptionRecordV1
+	if err := decodeStrictSeed(content, &actual); err != nil || actual.Schema != AdoptionRecordSchemaV1 ||
+		actual.Environment != envelope.Environment || actual.Project != envelope.Project ||
+		actual.OperationID != envelope.OperationID || actual.PlanID != envelope.PlanID ||
+		actual.AdoptedAt.Before(envelope.Approval.ApprovedAt) || !actual.AdoptedAt.Before(envelope.Approval.ValidUntil) {
+		return fmt.Errorf("%w: %s", ErrSeedIncompatible, seed.Name)
+	}
+	expected, err := seedObjectsV2(envelope, plan, actual.AdoptedAt)
+	if err != nil || len(expected) != 3 || expected[0].Name != seed.Name || !bytes.Equal(expected[0].Content, content) {
+		return fmt.Errorf("%w: %s exact adoption", ErrSeedIncompatible, seed.Name)
+	}
+	return nil
+}
+
 func seedObjectsV2(
 	envelope BootstrapEnvelopeV2,
 	plan bootstrap.CompiledPlan,

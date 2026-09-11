@@ -36,8 +36,8 @@ type storageLifecycleObservation struct {
 	descriptors map[string]string
 }
 
-// BootstrapStorageLifecyclePort owns verified K1b and K3 execution and
-// delegates T6-T8 plus terminal concerns to the next composition layer.
+// BootstrapStorageLifecyclePort owns verified K1b, K3, and T6 execution and
+// delegates T7-T8 plus terminal concerns to the next composition layer.
 type BootstrapStorageLifecyclePort struct {
 	envelope      control.BootstrapEnvelopeV2
 	configuration config.HarnessConfiguration
@@ -154,8 +154,8 @@ func (port *BootstrapStorageLifecyclePort) ExecuteClaimedStep(
 	switch intent.Kind {
 	case bootstrap.IntentAuditRetention:
 		return port.executeK1b(ctx, claim, session, observation)
-	case bootstrap.IntentBucketIAM:
-		return port.executeK3(ctx, claim, session, observation)
+	case bootstrap.IntentBucketIAM, bootstrap.IntentControlPrefix:
+		return port.executeBucketIAM(ctx, claim, session, observation)
 	default:
 		return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("intent kind")
 	}
@@ -166,7 +166,8 @@ func (port *BootstrapStorageLifecyclePort) supportedIntent(stepID string) (boots
 	if !ok {
 		return bootstrap.StepIntent{}, false
 	}
-	return intent, intent.Kind == bootstrap.IntentAuditRetention || intent.Kind == bootstrap.IntentBucketIAM
+	return intent, intent.Kind == bootstrap.IntentAuditRetention || intent.Kind == bootstrap.IntentBucketIAM ||
+		intent.Kind == bootstrap.IntentControlPrefix
 }
 
 func (port *BootstrapStorageLifecyclePort) intentResources(
@@ -347,7 +348,7 @@ func (port *BootstrapStorageLifecyclePort) executeK1b(
 	return control.ClaimedStepObservation{Resources: resources}, err
 }
 
-func (port *BootstrapStorageLifecyclePort) executeK3(
+func (port *BootstrapStorageLifecyclePort) executeBucketIAM(
 	ctx context.Context,
 	claim control.VerifiedPhaseClaim,
 	session *StorageSession,
@@ -358,7 +359,7 @@ func (port *BootstrapStorageLifecyclePort) executeK3(
 		OperatorPrincipal: port.configuration.OperatorPrincipal(), DestructivePrincipal: port.configuration.DestructivePrincipal(),
 		VMPrincipal: port.configuration.VMPrincipal(), WipePrincipal: port.configuration.WipeServiceAccount(),
 	}
-	policy, err := control.RenderBucketPolicy("k3-bucket-iam", desired)
+	policy, err := control.RenderBucketPolicy(claim.Record.StepID, desired)
 	if err != nil {
 		return control.ClaimedStepObservation{}, err
 	}
@@ -374,11 +375,23 @@ func (port *BootstrapStorageLifecyclePort) executeK3(
 			Name: port.configuration.ControlBucket(), Project: port.configuration.Project(), Location: port.configuration.Region(),
 		},
 	}
+	buckets := make([]string, 0, len(byBucket))
 	for _, bucket := range []string{port.configuration.AuditBucket(), port.configuration.ControlBucket()} {
+		if len(byBucket[bucket]) != 0 {
+			buckets = append(buckets, bucket)
+		}
+	}
+	if len(buckets) != len(byBucket) {
+		return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("bucket IAM target")
+	}
+	for _, bucket := range buckets {
 		wanted := byBucket[bucket]
 		current, readErr := session.GetBindings(ctx, identities[bucket])
 		if readErr != nil {
 			return control.ClaimedStepObservation{}, readErr
+		}
+		if !port.admissibleBucketIAM(claim.Record.StepID, bucket, current, wanted) {
+			return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("bucket IAM baseline")
 		}
 		for _, binding := range wanted {
 			if !slices.Contains(current, binding) {
@@ -391,6 +404,9 @@ func (port *BootstrapStorageLifecyclePort) executeK3(
 		if readErr != nil {
 			return control.ClaimedStepObservation{}, readErr
 		}
+		if !port.admissibleBucketIAM(claim.Record.StepID, bucket, current, wanted) {
+			return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("bucket IAM verification")
+		}
 		for _, binding := range wanted {
 			count := 0
 			for _, actual := range current {
@@ -399,11 +415,11 @@ func (port *BootstrapStorageLifecyclePort) executeK3(
 				}
 			}
 			if count != 1 {
-				return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("K3 binding verification")
+				return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("bucket IAM binding verification")
 			}
 		}
 	}
-	descriptors := make(map[string]string, 2)
+	descriptors := make(map[string]string, len(buckets))
 	for _, expected := range claim.Record.Resources {
 		if expected.Kind != bootstrap.ResourceBucket {
 			continue
@@ -411,12 +427,54 @@ func (port *BootstrapStorageLifecyclePort) executeK3(
 		bindings := append([]control.BucketBinding(nil), byBucket[expected.Name]...)
 		descriptor, hashErr := iamHashCanonical(bindings)
 		if hashErr != nil || len(bindings) == 0 {
-			return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("K3 result descriptor")
+			return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("bucket IAM result descriptor")
 		}
 		descriptors[expected.ResourceID] = descriptor
 	}
 	resources, err := storageLifecycleResults(claim, observation, descriptors)
 	return control.ClaimedStepObservation{Resources: resources}, err
+}
+
+func (port *BootstrapStorageLifecyclePort) admissibleBucketIAM(
+	stepID string,
+	bucket string,
+	current []control.BucketBinding,
+	wanted []control.BucketBinding,
+) bool {
+	allowed := make(map[control.BucketBinding]struct{}, len(wanted)+3)
+	for _, binding := range wanted {
+		allowed[binding] = struct{}{}
+	}
+	if stepID == "t6-control-prefix" {
+		prior, err := control.RenderBucketPolicy("k3-bucket-iam", bootstrap.HarnessDesiredState{
+			AuditBucket: port.configuration.AuditBucket(), ControlBucket: port.configuration.ControlBucket(),
+			OperatorPrincipal: port.configuration.OperatorPrincipal(), DestructivePrincipal: port.configuration.DestructivePrincipal(),
+			VMPrincipal: port.configuration.VMPrincipal(), WipePrincipal: port.configuration.WipeServiceAccount(),
+		})
+		if err != nil {
+			return false
+		}
+		for _, binding := range prior.Bindings {
+			if binding.Bucket == bucket {
+				allowed[binding] = struct{}{}
+			}
+		}
+	}
+	managed := map[string]struct{}{
+		"serviceAccount:" + port.configuration.OperatorPrincipal():    {},
+		"serviceAccount:" + port.configuration.DestructivePrincipal(): {},
+		"serviceAccount:" + port.configuration.VMPrincipal():          {},
+		"serviceAccount:" + port.configuration.WipeServiceAccount():   {},
+	}
+	for _, binding := range current {
+		if _, isManaged := managed[binding.Member]; !isManaged {
+			continue
+		}
+		if _, ok := allowed[binding]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func storageLifecycleResults(

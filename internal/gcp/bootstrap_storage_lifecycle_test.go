@@ -136,6 +136,55 @@ func TestBootstrapStorageLifecycleConvergesK3BindingsWithoutDuplicates(t *testin
 	}
 }
 
+func TestBootstrapStorageLifecycleConvergesT6ControlPrefixBindingsWithoutDuplicates(t *testing.T) {
+	plan, port, fake, delegate, _ := bootstrapStorageLifecycleFixture(t)
+	expected := intentExpectedObservations(t, port.envelope, "t6-control-prefix")
+	_, _, _, observed, err := port.ObserveIntent(context.Background(), "t6-control-prefix", expected)
+	if err != nil {
+		t.Fatalf("ObserveIntent() = %v", err)
+	}
+	preflight := port.observations["t6-control-prefix"].preflight
+	claim := verifiedClaimForStep(t, plan, port.envelope, "t6-control-prefix", preflight, observed)
+	result, err := port.ExecuteClaimedStep(context.Background(), claim)
+	if err != nil {
+		t.Fatalf("ExecuteClaimedStep() = %v", err)
+	}
+	if len(result.Resources) != 1 || len(fake.buckets[storageTestAudit].bindings) != 0 ||
+		len(fake.buckets[storageTestControl].bindings) != 2 || len(delegate.executedSteps) != 0 {
+		t.Fatalf("result=%#v audit=%d control=%d delegate=%v", result,
+			len(fake.buckets[storageTestAudit].bindings), len(fake.buckets[storageTestControl].bindings), delegate.executedSteps)
+	}
+	addsBefore := countStorageCommand(fake.calls, "storage", "buckets", "add-iam-policy-binding")
+	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err != nil {
+		t.Fatalf("replayed ExecuteClaimedStep() = %v", err)
+	}
+	if countStorageCommand(fake.calls, "storage", "buckets", "add-iam-policy-binding") != addsBefore {
+		t.Fatal("T6 replay added duplicate bindings")
+	}
+}
+
+func TestBootstrapStorageLifecycleRejectsBroadT6IdentityGrantBeforeMutation(t *testing.T) {
+	plan, port, fake, _, _ := bootstrapStorageLifecycleFixture(t)
+	fake.buckets[storageTestControl].bindings = []control.BucketBinding{{
+		Bucket: storageTestControl, Role: control.RoleObjectUser,
+		Member: "serviceAccount:" + port.configuration.OperatorPrincipal(),
+	}}
+	expected := intentExpectedObservations(t, port.envelope, "t6-control-prefix")
+	_, _, _, observed, err := port.ObserveIntent(context.Background(), "t6-control-prefix", expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight := port.observations["t6-control-prefix"].preflight
+	claim := verifiedClaimForStep(t, plan, port.envelope, "t6-control-prefix", preflight, observed)
+	addsBefore := countStorageCommand(fake.calls, "storage", "buckets", "add-iam-policy-binding")
+	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err == nil {
+		t.Fatal("broad control-bucket identity grant was accepted")
+	}
+	if countStorageCommand(fake.calls, "storage", "buckets", "add-iam-policy-binding") != addsBefore {
+		t.Fatal("T6 mutated after observing a broad identity grant")
+	}
+}
+
 func TestBootstrapStorageLifecycleRejectsStaleObservationBeforeProvider(t *testing.T) {
 	plan, port, fake, _, now := bootstrapStorageLifecycleFixture(t)
 	expected := intentExpectedObservations(t, port.envelope, "k3-bucket-iam")
@@ -157,12 +206,12 @@ func TestBootstrapStorageLifecycleRejectsStaleObservationBeforeProvider(t *testi
 
 func TestBootstrapStorageLifecycleDelegatesOtherSteps(t *testing.T) {
 	_, port, fake, delegate, _ := bootstrapStorageLifecycleFixture(t)
-	expected := intentExpectedObservations(t, port.envelope, "t6-control-prefix")
+	expected := intentExpectedObservations(t, port.envelope, "t7-nightly-wipe")
 	before := len(fake.calls)
-	if _, _, _, _, err := port.ObserveIntent(context.Background(), "t6-control-prefix", expected); err != nil {
+	if _, _, _, _, err := port.ObserveIntent(context.Background(), "t7-nightly-wipe", expected); err != nil {
 		t.Fatal(err)
 	}
-	claim := control.VerifiedPhaseClaim{Record: control.BootstrapPhaseClaimV1{StepID: "t6-control-prefix"}}
+	claim := control.VerifiedPhaseClaim{Record: control.BootstrapPhaseClaimV1{StepID: "t7-nightly-wipe"}}
 	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err != nil {
 		t.Fatal(err)
 	}

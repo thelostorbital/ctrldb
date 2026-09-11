@@ -215,6 +215,7 @@ var storageStepKinds = map[string]bootstrap.IntentKind{
 	"k2h-lock-adoption":        bootstrap.IntentLockAdoption,
 	"k1b-audit-retention-lock": bootstrap.IntentAuditRetention,
 	"k3-bucket-iam":            bootstrap.IntentBucketIAM,
+	"t6-control-prefix":        bootstrap.IntentControlPrefix,
 	"k4-seed-control":          bootstrap.IntentSeedControl,
 	"k5-lock-continuity":       bootstrap.IntentLockContinuity,
 	"terminal-lock-release":    bootstrap.IntentLockRelease,
@@ -247,6 +248,7 @@ var admittedOperations = map[bootstrap.IntentKind]map[storageOperation]struct{}{
 	bootstrap.IntentAuditRetention: set(opDescribeBucket, opDescribeObject, opReadObject, opRetention, opLockRetention),
 	bootstrap.IntentControlBucket:  set(opDescribeBucket, opCreateControl, opEnableVersioning),
 	bootstrap.IntentBucketIAM:      set(opDescribeBucket, opGetIAM, opAddBinding, opRemoveBinding),
+	bootstrap.IntentControlPrefix:  set(opDescribeBucket, opGetIAM, opAddBinding, opRemoveBinding),
 	bootstrap.IntentSeedControl:    set(opDescribeBucket, opUploadCreateOnly, opDescribeObject, opReadObject),
 	bootstrap.IntentBootstrapOwner: set(opDescribeObject, opListAuditPrefix, opReadObject, opUploadCreateOnly),
 	bootstrap.IntentBootstrapLock:  set(opDescribeObject, opReadObject, opUploadCreateOnly),
@@ -279,7 +281,7 @@ type StorageSession struct {
 	controlBucket string
 	environment   string
 	preclaimAudit bool
-	// policy is the exact rendered K3 binding set; IAM changes outside it
+	// policy is the exact rendered K3 or T6 binding set; IAM changes outside it
 	// are refused.
 	policy map[control.BucketBinding]struct{}
 	// objects is the closed object-name set a K4/K5 session may touch.
@@ -420,13 +422,17 @@ func (client *StorageClient) AuthorizeVerifiedClaim(
 // the validated configuration, never from caller input.
 func (session *StorageSession) bindStepTargets(configuration config.HarnessConfiguration) error {
 	switch session.kind {
-	case bootstrap.IntentBucketIAM:
+	case bootstrap.IntentBucketIAM, bootstrap.IntentControlPrefix:
 		desired := bootstrap.HarnessDesiredState{
 			AuditBucket: configuration.AuditBucket(), ControlBucket: configuration.ControlBucket(),
 			OperatorPrincipal: configuration.OperatorPrincipal(), DestructivePrincipal: configuration.DestructivePrincipal(),
 			VMPrincipal: configuration.VMPrincipal(), WipePrincipal: configuration.WipeServiceAccount(),
 		}
-		policy, err := control.RenderBucketPolicy("k3-bucket-iam", desired)
+		stepID := "k3-bucket-iam"
+		if session.kind == bootstrap.IntentControlPrefix {
+			stepID = "t6-control-prefix"
+		}
+		policy, err := control.RenderBucketPolicy(stepID, desired)
 		if err != nil {
 			return storageError(StorageFailureUnauthorized, "rendered policy")
 		}

@@ -367,7 +367,7 @@ func (session *StorageSession) changeBinding(ctx context.Context, operation stor
 		return storageError(StorageFailureUnauthorized, "binding shape")
 	}
 	if _, rendered := session.policy[binding]; !rendered {
-		return storageError(StorageFailureUnauthorized, "binding is not in the rendered K3 policy")
+		return storageError(StorageFailureUnauthorized, "binding is not in the rendered step policy")
 	}
 	arguments := session.globals("storage", "buckets", verb, bucketURL(identity.Name), "--member="+binding.Member, "--role="+binding.Role,
 		"--condition=expression="+binding.ConditionExpression+",title="+binding.ConditionTitle)

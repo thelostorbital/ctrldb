@@ -448,8 +448,8 @@ func TestStorageAuthorizeFailsClosedBeforeAnyProcess(t *testing.T) {
 		t.Fatal("network intent accepted by the storage adapter")
 	}
 	t6 := storageIntent("t6-control-prefix", bootstrap.IntentControlPrefix, "control-bucket")
-	if _, err := client.Authorize(validStorageAuthorization("t6-control-prefix"), t6, []bootstrap.DesiredResource{storageResource("control-bucket", storageTestControl)}, target); err == nil {
-		t.Fatal("non-K intent accepted by the storage adapter")
+	if _, err := client.Authorize(validStorageAuthorization("t6-control-prefix"), t6, []bootstrap.DesiredResource{storageResource("control-bucket", storageTestControl)}, target); err != nil {
+		t.Fatalf("T6 storage policy intent rejected: %v", err)
 	}
 	mismatchedKind := intent
 	mismatchedKind.Kind = bootstrap.IntentControlBucket

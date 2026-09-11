@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -17,22 +18,17 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/pricing"
 )
 
 const (
-	readCommandTimeout = 30 * time.Second
-	readEvidenceTTL    = observation.MaxEvidenceLifetime
-	// ErrEvidenceProvidersUnwired names the M1-09b gap: pricing and permission
-	// evidence providers are not part of this build, so no plan can be compiled.
-	evidenceUnwiredMessage = "pricing and permission evidence providers are not wired in this build (pending M1-09b); no plan was compiled and nothing was written"
+	readCommandTimeout     = 30 * time.Second
+	readEvidenceTTL        = observation.MaxEvidenceLifetime
+	maximumPriceTableBytes = 8 << 20
 )
 
-// ErrEvidenceProvidersUnwired is returned by plan when no evidence provider
-// exists. It is a precondition failure, never a fallback to defaults.
-var ErrEvidenceProvidersUnwired = errors.New(evidenceUnwiredMessage)
-
 type planFlags struct {
-	manifest, account, gcloud, planOut string
+	manifest, account, gcloud, priceTable, planOut string
 }
 
 func (run *invocation) plan(args []string) int {
@@ -41,6 +37,7 @@ func (run *invocation) plan(args []string) int {
 	set.StringVar(&flags.manifest, "manifest", "", "path to the disposable environment manifest")
 	set.StringVar(&flags.account, "account", "", "explicit human account used for the read-only preflight")
 	set.StringVar(&flags.gcloud, "gcloud", "", "absolute path to the gcloud executable")
+	set.StringVar(&flags.priceTable, "price-table", "", "path to an externally verified V2 list-price table")
 	set.StringVar(&flags.planOut, "plan-out", "", "path for the compiled plan (created exclusively, mode 0600)")
 	if err := set.Parse(args); err != nil || set.NArg() != 0 {
 		run.usage()
@@ -73,11 +70,24 @@ func (run *invocation) compilePlan(ctx context.Context, flags planFlags) (int, e
 	if err != nil {
 		return ExitPreconditionFailed, fmt.Errorf("manifest is not a valid disposable test-isolation manifest: %w", err)
 	}
-	if run.providers.Pricing == nil || run.providers.Permissions == nil {
-		return ExitPreconditionFailed, ErrEvidenceProvidersUnwired
-	}
 	if _, err := os.Stat(flags.planOut); err == nil {
 		return ExitPreconditionFailed, fmt.Errorf("plan output %q already exists; refusing to overwrite", filepath.Base(flags.planOut))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ExitError, fmt.Errorf("inspect plan output: %w", err)
+	}
+	pricingProvider := run.providers.Pricing
+	if pricingProvider == nil {
+		if flags.priceTable == "" {
+			return ExitPreconditionFailed, errors.New("--price-table is required; the embedded table is intentionally incomplete")
+		}
+		table, err := readPriceTable(flags.priceTable)
+		if err != nil {
+			return ExitPreconditionFailed, err
+		}
+		pricingProvider = explicitPricingProvider{table: table}
+	}
+	if run.providers.Permissions == nil && (flags.gcloud == "" || !filepath.IsAbs(flags.gcloud)) {
+		return ExitPreconditionFailed, errors.New("--gcloud must be an absolute path for read-only permission proof; PATH lookup is not permitted")
 	}
 	observer, err := run.observer(flags.gcloud)
 	if err != nil {
@@ -93,16 +103,20 @@ func (run *invocation) compilePlan(ctx context.Context, flags planFlags) (int, e
 	if err != nil {
 		return ExitPreconditionFailed, err
 	}
-	pricing, err := run.providers.Pricing.Price(ctx, PricingRequest{
+	pricing, err := pricingProvider.Price(ctx, PricingRequest{
 		Configuration: configuration, Preflight: preflight, Now: evidenceAt,
 	})
 	if err != nil {
 		return ExitPreconditionFailed, fmt.Errorf("pricing evidence: %w", err)
 	}
-	permissions, err := run.providers.Permissions.Prove(ctx, PermissionRequest{
-		Account: flags.account, Project: configuration.Project(), Configuration: configuration,
-		Preflight: preflight, Now: evidenceAt,
-	})
+	permissionRequest := PermissionRequest{Account: flags.account, Project: configuration.Project(), Configuration: configuration,
+		Preflight: preflight, Now: evidenceAt}
+	var permissions bootstrap.PermissionEvidence
+	if run.providers.Permissions != nil {
+		permissions, err = run.providers.Permissions.Prove(ctx, permissionRequest)
+	} else {
+		permissions, err = run.proveBootstrapPermissions(ctx, flags.gcloud, permissionRequest)
+	}
 	if err != nil {
 		return ExitPreconditionFailed, fmt.Errorf("permission evidence: %w", err)
 	}
@@ -152,6 +166,83 @@ func (run *invocation) compilePlan(ctx context.Context, flags planFlags) (int, e
 	run.outputf("plan %s written (document sha256 %s); review with `ctrldb test-harness show-plan %s`",
 		compiled.Plan().PlanID, compiled.DocumentHash(), filepath.Base(flags.planOut))
 	return ExitOK, nil
+}
+
+type explicitPricingProvider struct{ table pricing.Table }
+
+func (provider explicitPricingProvider) Price(_ context.Context, request PricingRequest) (bootstrap.PricingEvidence, error) {
+	return pricing.ProduceWithTable(provider.table, request.Configuration, request.Preflight, request.Now)
+}
+
+func readPriceTable(path string) (table pricing.Table, returnErr error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return pricing.Table{}, fmt.Errorf("read price table: %w", err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			closeErr := fmt.Errorf("close price table: %w", err)
+			if returnErr == nil {
+				returnErr = closeErr
+			} else {
+				returnErr = errors.Join(returnErr, closeErr)
+			}
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return pricing.Table{}, errors.New("price table must be a regular file")
+	}
+	encoded, err := io.ReadAll(io.LimitReader(file, maximumPriceTableBytes+1))
+	if err != nil {
+		return pricing.Table{}, fmt.Errorf("read price table: %w", err)
+	}
+	if len(encoded) > maximumPriceTableBytes {
+		return pricing.Table{}, errors.New("price table exceeds the 8 MiB limit")
+	}
+	table, err = pricing.ParseTable(encoded)
+	if err != nil {
+		return pricing.Table{}, fmt.Errorf("price table rejected: %w", err)
+	}
+	return table, nil
+}
+
+func (run *invocation) proveBootstrapPermissions(ctx context.Context, gcloudPath string, request PermissionRequest) (bootstrap.PermissionEvidence, error) {
+	if request.Project != request.Configuration.Project() || request.Now.IsZero() {
+		return bootstrap.PermissionEvidence{}, errors.New("permission request does not match the configured project and trusted clock")
+	}
+	home, err := run.environment.HomeDir()
+	if err != nil || home == "" {
+		return bootstrap.PermissionEvidence{}, errors.New("home directory is not available")
+	}
+	sdkConfig := run.environment.Getenv("CLOUDSDK_CONFIG")
+	if sdkConfig == "" {
+		sdkConfig = filepath.Join(home, ".config", "gcloud")
+	}
+	scratch, err := os.MkdirTemp("", "ctrldb-plan-permissions-")
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, fmt.Errorf("create permission scratch directory: %w", err)
+	}
+	client, clientErr := gcp.NewIAMClient(gcp.IAMClientOptions{
+		GcloudPath: gcloudPath, SearchPath: filepath.Dir(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
+		Locale: "C.UTF-8", CommandTimeout: readCommandTimeout, ScratchDirectory: scratch,
+		Clock: func() time.Time { return run.environment.Now().UTC().Truncate(time.Second) },
+	})
+	if clientErr != nil {
+		_ = os.Remove(scratch)
+		return bootstrap.PermissionEvidence{}, fmt.Errorf("permission client: %w", clientErr)
+	}
+	evidence, proofErr := client.ProveBootstrapPermissions(ctx, gcp.BootstrapPermissionProofRequest{
+		Account: request.Account, Configuration: request.Configuration, Preflight: request.Preflight,
+	})
+	cleanupErr := os.Remove(scratch)
+	if proofErr != nil {
+		return bootstrap.PermissionEvidence{}, proofErr
+	}
+	if cleanupErr != nil {
+		return bootstrap.PermissionEvidence{}, fmt.Errorf("remove permission scratch directory: %w", cleanupErr)
+	}
+	return evidence, nil
 }
 
 func (run *invocation) sampleTime(notBefore time.Time) (time.Time, error) {

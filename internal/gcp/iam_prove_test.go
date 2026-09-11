@@ -5,6 +5,9 @@ package gcp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +79,58 @@ func testProofRequest(t *testing.T) IAMProofRequest {
 		Account: testHumanAccount, Project: testProject, TroubleshooterAPIEnabled: true,
 		Principals: principals, Configuration: configuration, Preflight: testPreflight(t),
 	}
+}
+
+func testBootstrapProofRequest(t *testing.T) BootstrapPermissionProofRequest {
+	t.Helper()
+	configuration, _ := testPrincipals(t)
+	return BootstrapPermissionProofRequest{Account: testHumanAccount, Configuration: configuration, Preflight: testPreflightWithTroubleshooter(t, observation.APIEnabled)}
+}
+
+func testPreflightWithTroubleshooter(t *testing.T, state observation.APIState) observation.HarnessPreflight {
+	t.Helper()
+	source := testPreflight(t)
+	apis := source.APIs()
+	found := false
+	for index := range apis {
+		if apis[index].Name == IAMTroubleshooterAPI {
+			apis[index].State = state
+			found = true
+		}
+	}
+	if !found {
+		apis = append(apis, observation.APIService{Name: IAMTroubleshooterAPI, State: state})
+	}
+	result, err := observation.NewHarnessPreflight(observation.Seed{
+		Account: source.Account(), Project: source.Project(), Region: source.Region(), Zone: source.Zone(),
+		GcloudVersion: source.GcloudVersion(), CompletenessPolicy: source.CompletenessPolicy(),
+		ObservedAt: source.ObservedAt(), ValidUntil: source.ValidUntil(), Schemas: source.Schemas(),
+		Regions: source.Regions(), Zones: source.Zones(), MachineTypes: source.MachineTypes(),
+		SubnetRanges: source.SubnetRanges(), Resources: source.Resources(), APIs: apis,
+		Firewalls: source.Firewalls(), Exhaustive: source.Exhaustive(),
+	})
+	if err != nil {
+		t.Fatalf("NewHarnessPreflight() error = %v", err)
+	}
+	return result
+}
+
+func bootstrapProofProbes(t *testing.T, request BootstrapPermissionProofRequest) []IAMProbe {
+	t.Helper()
+	grants, err := bootstrap.ExpectedPermissionGrants(request.Configuration, request.Account)
+	if err != nil {
+		t.Fatalf("ExpectedPermissionGrants() error = %v", err)
+	}
+	probes := make([]IAMProbe, len(grants))
+	for index, grant := range grants {
+		probes[index] = IAMProbe{
+			StepID: grant.StepID, Principal: grant.Principal, Permission: grant.Permission,
+			FullResourceName: grant.FullResourceName, ResourceName: grant.ResourceName,
+			ResourceType: grant.ResourceType, ResourceService: grant.ResourceService,
+			Expected: IAMDecisionGranted,
+		}
+	}
+	return probes
 }
 
 func TestIAMExpectedProbesCoverEveryAllowAndDenyExactlyOnce(t *testing.T) {
@@ -190,6 +245,110 @@ func TestProvePermissionsProducesValidatingMatrixWithExactArgv(t *testing.T) {
 	}
 	if _, err := client.ProvePermissions(context.Background(), testAuthorization(), testIdentityIntent(), request); err != nil {
 		t.Fatalf("T5 authorization must be accepted: %v", err)
+	}
+}
+
+func TestProveBootstrapPermissionsProducesExactCompilerOwnedEvidence(t *testing.T) {
+	request := testBootstrapProofRequest(t)
+	probes := bootstrapProofProbes(t, request)
+	simulator := newIAMSimulator(t)
+	seedOracle(simulator, probes)
+	client := testIAMClient(t, simulator)
+	evidence, err := client.ProveBootstrapPermissions(context.Background(), request)
+	if err != nil {
+		t.Fatalf("ProveBootstrapPermissions() error = %v", err)
+	}
+	expected, _ := bootstrap.ExpectedPermissionGrants(request.Configuration, request.Account)
+	if len(simulator.calls) != len(expected) || len(evidence.Grants) != len(expected) ||
+		evidence.Account != request.Account || evidence.Project != request.Configuration.Project() ||
+		evidence.Schema != bootstrap.PermissionEvidenceSchemaV2 || evidence.ObservedAt != fixedClock() ||
+		evidence.ValidUntil != request.Preflight.ValidUntil() {
+		t.Fatalf("bootstrap evidence/calls mismatch: calls=%d evidence=%#v", len(simulator.calls), evidence)
+	}
+	for index := range expected {
+		if evidence.Grants[index] != expected[index] {
+			t.Fatalf("grant[%d] = %#v, want %#v", index, evidence.Grants[index], expected[index])
+		}
+	}
+	copy := evidence
+	copy.Revision = ""
+	encoded, _ := json.Marshal(copy)
+	digest := sha256.Sum256(encoded)
+	if evidence.Revision != hex.EncodeToString(digest[:]) {
+		t.Fatalf("revision = %q", evidence.Revision)
+	}
+	first := probes[0]
+	want := "policy-troubleshoot iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
+		" --resource-name=" + first.ResourceName + " --resource-type=" + first.ResourceType + " --resource-service=" + first.ResourceService +
+		" --format=json(access,errors) --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
+	if simulator.calls[0] != want || simulator.mutations != 0 {
+		t.Fatalf("first call/mutations = %q/%d", simulator.calls[0], simulator.mutations)
+	}
+}
+
+func TestProveBootstrapPermissionsFailsClosed(t *testing.T) {
+	request := testBootstrapProofRequest(t)
+	probes := bootstrapProofProbes(t, request)
+	for _, test := range []struct {
+		name   string
+		access string
+		fail   bool
+	}{
+		{name: "denied", access: "NOT_GRANTED"},
+		{name: "unknown", access: "UNKNOWN_CONDITIONAL"},
+		{name: "command failure", fail: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			simulator := newIAMSimulator(t)
+			seedOracle(simulator, probes)
+			key := oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)
+			if test.access != "" {
+				simulator.oracle[key] = test.access
+			}
+			if test.fail {
+				simulator.failCommand = "policy-troubleshoot iam"
+			}
+			_, err := testIAMClient(t, simulator).ProveBootstrapPermissions(context.Background(), request)
+			if err == nil || simulator.mutations != 0 {
+				t.Fatalf("error/mutations = %v/%d", err, simulator.mutations)
+			}
+		})
+	}
+	client := testIAMClient(t, newIAMSimulator(t))
+	invalid := request
+	invalid.Account = "other@example.invalid"
+	if _, err := client.ProveBootstrapPermissions(context.Background(), invalid); err == nil || len(client.runner.(*iamSimulator).calls) != 0 {
+		t.Fatalf("cross-context proof was not rejected before commands: %v", err)
+	}
+	disabled := request
+	disabled.Preflight = testPreflightWithTroubleshooter(t, observation.APIDisabled)
+	if _, err := client.ProveBootstrapPermissions(context.Background(), disabled); err == nil || len(client.runner.(*iamSimulator).calls) != 0 {
+		t.Fatalf("disabled API proof was not rejected before commands: %v", err)
+	}
+}
+
+func TestProveBootstrapPermissionsRejectsClockExpiryAndRegression(t *testing.T) {
+	request := testBootstrapProofRequest(t)
+	probes := bootstrapProofProbes(t, request)
+	for _, times := range [][]time.Time{
+		{fixedClock(), request.Preflight.ValidUntil()},
+		{fixedClock(), fixedClock().Add(-time.Second)},
+	} {
+		simulator := newIAMSimulator(t)
+		seedOracle(simulator, probes)
+		client := testIAMClient(t, simulator)
+		index := 0
+		client.clock = func() time.Time {
+			if index >= len(times) {
+				return times[len(times)-1]
+			}
+			value := times[index]
+			index++
+			return value
+		}
+		if _, err := client.ProveBootstrapPermissions(context.Background(), request); err == nil || simulator.mutations != 0 {
+			t.Fatalf("times %v: error/mutations = %v/%d", times, err, simulator.mutations)
+		}
 	}
 }
 

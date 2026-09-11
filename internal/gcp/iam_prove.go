@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
@@ -97,6 +98,16 @@ type IAMProofRequest struct {
 	Principals               IAMPrincipalSet
 	Configuration            config.HarnessConfiguration
 	Preflight                observation.HarnessPreflight
+}
+
+// BootstrapPermissionProofRequest binds the pre-plan permission proof to the
+// approving human and the exact immutable harness projection. Unlike
+// IAMProofRequest it carries no caller-selected probe set or mutation
+// authorization: this path is read-only and must run before a plan exists.
+type BootstrapPermissionProofRequest struct {
+	Account       string
+	Configuration config.HarnessConfiguration
+	Preflight     observation.HarnessPreflight
 }
 
 func iamProbeKey(probe IAMProbe) string {
@@ -235,6 +246,75 @@ func (client *IAMClient) ProvePermissions(ctx context.Context, authorization IAM
 		return matrix, err
 	}
 	return matrix, nil
+}
+
+// ProveBootstrapPermissions evaluates the compiler-owned complete forward
+// permission catalogue for the approving human. Every tuple must be granted;
+// denied, unknown, malformed, missing, or failed evaluations stop planning.
+func (client *IAMClient) ProveBootstrapPermissions(ctx context.Context, request BootstrapPermissionProofRequest) (bootstrap.PermissionEvidence, error) {
+	if client == nil || ctx == nil {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "client")
+	}
+	project := request.Configuration.Project()
+	now := client.clock().UTC()
+	if !iamHumanAccountPattern.MatchString(request.Account) || !iamProjectIDPattern.MatchString(project) ||
+		!iamValidUTC(now) || request.Preflight.Account() != request.Account || request.Preflight.Project() != project ||
+		request.Preflight.Region() != request.Configuration.Region() || request.Preflight.Zone() != request.Configuration.Zone() ||
+		!request.Preflight.Exhaustive() || !request.Preflight.FreshAt(now) ||
+		request.Preflight.APIState(IAMTroubleshooterAPI) != observation.APIEnabled {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureAuthorization, "bootstrap proof context")
+	}
+	expected, err := bootstrap.ExpectedPermissionGrants(request.Configuration, request.Account)
+	if err != nil || len(expected) == 0 {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "bootstrap permission catalogue")
+	}
+	probes := make([]IAMProbe, len(expected))
+	for index, grant := range expected {
+		if !grant.Granted || grant.Principal != request.Account || grant.Identity != domain.IdentityHuman ||
+			grant.FullResourceName != "//"+grant.ResourceService+"/"+grant.ResourceName {
+			return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "bootstrap permission tuple")
+		}
+		probes[index] = IAMProbe{
+			StepID: grant.StepID, Principal: grant.Principal, Permission: grant.Permission,
+			FullResourceName: grant.FullResourceName, ResourceName: grant.ResourceName,
+			ResourceType: grant.ResourceType, ResourceService: grant.ResourceService,
+			Expected: IAMDecisionGranted,
+		}
+	}
+	deadline := now.Add(observation.MaxEvidenceLifetime)
+	if request.Preflight.ValidUntil().Before(deadline) {
+		deadline = request.Preflight.ValidUntil().UTC()
+	}
+	if !now.Before(deadline) {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureAuthorization, "bootstrap proof freshness")
+	}
+	rows, err := client.evaluateProbes(ctx, commandContext{account: request.Account, project: project}, probes, now, deadline)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	if len(rows) != len(expected) {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureVerification, "bootstrap proof row count")
+	}
+	for index, row := range rows {
+		if row.IAMProbe != probes[index] || row.Decision != IAMDecisionGranted {
+			return bootstrap.PermissionEvidence{}, iamError(IAMFailureVerification, "bootstrap permission not granted")
+		}
+	}
+	evidence := bootstrap.PermissionEvidence{
+		Account: request.Account, Project: project, Schema: bootstrap.PermissionEvidenceSchemaV2,
+		ObservedAt: now, ValidUntil: deadline, Grants: append([]bootstrap.PermissionGrant(nil), expected...),
+	}
+	encoded, err := json.Marshal(evidence)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "bootstrap proof revision")
+	}
+	digest := sha256.Sum256(encoded)
+	evidence.Revision = hex.EncodeToString(digest[:])
+	verifiedAt := client.clock().UTC()
+	if !iamValidUTC(verifiedAt) || verifiedAt.Before(now) || !verifiedAt.Before(deadline) {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureAuthorization, "bootstrap proof expired or clock regressed")
+	}
+	return evidence, nil
 }
 
 func (client *IAMClient) evaluateProbes(

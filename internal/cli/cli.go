@@ -47,7 +47,8 @@ type Environment struct {
 	Now     func() time.Time
 }
 
-// PricingProvider supplies fresh pricing evidence. Not wired in this build.
+// PricingProvider supplies fresh pricing evidence. The command-mode default
+// reads an explicit, bounded V2 table supplied with --price-table.
 type PricingProvider interface {
 	Price(ctx context.Context, request PricingRequest) (bootstrap.PricingEvidence, error)
 }
@@ -59,7 +60,8 @@ type PricingRequest struct {
 	Now           time.Time
 }
 
-// PermissionProvider supplies fresh permission evidence. Not wired here.
+// PermissionProvider supplies fresh permission evidence. The command-mode
+// default uses the sealed IAM client for read-only Policy Troubleshooter calls.
 type PermissionProvider interface {
 	Prove(ctx context.Context, request PermissionRequest) (bootstrap.PermissionEvidence, error)
 }
@@ -79,8 +81,9 @@ type HarnessObserver interface {
 	ObserveHarness(ctx context.Context, request gcp.HarnessReadRequest) (observation.HarnessPreflight, error)
 }
 
-// Providers are the optional evidence and observation dependencies. A nil
-// provider makes `test-harness plan` fail closed before any process runs.
+// Providers are optional test or embedding overrides. Command mode resolves
+// nil entries to sealed read-only production providers and never defaults a
+// project, account, executable, or price table.
 type Providers struct {
 	Pricing     PricingProvider
 	Permissions PermissionProvider
@@ -122,7 +125,7 @@ func Run(args []string, stdout, stderr io.Writer, environment Environment, provi
 func (run *invocation) usage() {
 	const message = "usage:\n" +
 		"  ctrldb version [--json]\n" +
-		"  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>\n" +
+		"  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --price-table <path> --plan-out <path>\n" +
 		"  ctrldb test-harness show-plan <path> [--json]\n" +
 		"  ctrldb test-harness apply <plan-id> --approve <plan-id>\n" +
 		"exit codes: 0 ok, 1 error, 2 usage, 3 precondition or plan blocked, 4 approval required,\n" +

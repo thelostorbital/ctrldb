@@ -97,13 +97,13 @@ func TestApplyAlwaysRefuses(t *testing.T) {
 	}
 }
 
-func TestPlanFailsClosedWithoutEvidenceProviders(t *testing.T) {
+func TestPlanRequiresExplicitPriceTableBeforeObservation(t *testing.T) {
 	t.Parallel()
 	out := filepath.Join(t.TempDir(), "plan.json")
 	observer := &fakeObserver{t: t}
 	result := runCLI(t, Providers{Observer: observer}, fixedNow,
 		"test-harness", "plan", "--manifest", "testdata/manifest-disposable.json", "--account", fixtureAccount, "--plan-out", out)
-	if result.code != ExitPreconditionFailed || !strings.Contains(result.stderr, "pending M1-09b") || result.stdout != "" {
+	if result.code != ExitPreconditionFailed || !strings.Contains(result.stderr, "--price-table is required") || result.stdout != "" {
 		t.Fatalf("plan without providers = %+v", result)
 	}
 	if observer.calls != 0 {
@@ -111,6 +111,64 @@ func TestPlanFailsClosedWithoutEvidenceProviders(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("plan output written despite refusal: %v", err)
+	}
+}
+
+func TestPlanRejectsInvalidOrOversizedPriceTableBeforeObservation(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		data []byte
+		text string
+	}{
+		{name: "invalid", data: []byte(`{}`), text: "price table rejected"},
+		{name: "oversized", data: make([]byte, maximumPriceTableBytes+1), text: "exceeds the 8 MiB limit"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			table := filepath.Join(directory, "prices.json")
+			if err := os.WriteFile(table, test.data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			observer := &fakeObserver{t: t}
+			result := runCLI(t, Providers{Observer: observer, Permissions: fakeProviders{t: t}}, fixedNow,
+				"test-harness", "plan", "--manifest", "testdata/manifest-disposable.json", "--account", fixtureAccount,
+				"--price-table", table, "--plan-out", filepath.Join(directory, "plan.json"))
+			if result.code != ExitPreconditionFailed || !strings.Contains(result.stderr, test.text) || observer.calls != 0 {
+				t.Fatalf("result = %+v, observations = %d", result, observer.calls)
+			}
+		})
+	}
+}
+
+func TestPlanUsesExplicitPriceTableWithInjectedReadOnlyDependencies(t *testing.T) {
+	t.Parallel()
+	out := filepath.Join(t.TempDir(), "plan.json")
+	providers := Providers{Observer: &fakeObserver{t: t}, Permissions: fakeProviders{t: t}}
+	result := runCLI(t, providers, fixedNow,
+		"test-harness", "plan", "--manifest", "testdata/manifest-disposable.json", "--account", fixtureAccount,
+		"--price-table", "testdata/price-table-v2.json", "--plan-out", out)
+	if result.code != ExitOK {
+		t.Fatalf("plan = %+v", result)
+	}
+	encoded, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := bootstrap.ParseCompiledPlan(encoded)
+	if err != nil || plan.Pricing().Schema != bootstrap.PricingSchemaV3 || plan.Pricing().PriceTableDate != "2026-09-01" {
+		t.Fatalf("compiled pricing = %#v, err = %v", plan.Pricing(), err)
+	}
+}
+
+func TestPlanRequiresAbsoluteGcloudForDefaultPermissionProofBeforeObservation(t *testing.T) {
+	t.Parallel()
+	observer := &fakeObserver{t: t}
+	result := runCLI(t, Providers{Observer: observer}, fixedNow,
+		"test-harness", "plan", "--manifest", "testdata/manifest-disposable.json", "--account", fixtureAccount,
+		"--gcloud", "gcloud", "--price-table", "testdata/price-table-v2.json", "--plan-out", filepath.Join(t.TempDir(), "plan.json"))
+	if result.code != ExitPreconditionFailed || !strings.Contains(result.stderr, "absolute path") || observer.calls != 0 {
+		t.Fatalf("result = %+v, observations = %d", result, observer.calls)
 	}
 }
 

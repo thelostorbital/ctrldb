@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command ctrldb is the command-mode entry point. This build renders and
-// reviews WF-TEST-01 plans; live apply is not authorized (M1-09b).
+// reviews WF-TEST-01 plans using explicit read-only evidence inputs; live
+// apply is not authorized.
 package main
 
 import (

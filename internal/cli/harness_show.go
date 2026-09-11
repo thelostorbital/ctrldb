@@ -10,13 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/redact"
 )
 
-// PacketSchemaV1 names the owner-facing apply packet (ownership doc §6).
-const PacketSchemaV1 = "WFTestApplyPacketV1"
+// PacketSchemaV2 names the owner-facing apply packet (ownership doc §6).
+const PacketSchemaV2 = "WFTestApplyPacketV2"
 
 // Packet is the owner-facing review packet rendered from a saved plan. It is
 // derived only from the sealed plan; it contains no credential, token, or
@@ -62,17 +61,30 @@ type PacketResource struct {
 }
 
 type PacketStep struct {
-	ID              string   `json:"id"`
-	Kind            string   `json:"kind"`
-	Identity        string   `json:"executingIdentity"`
-	Resources       []string `json:"resources"`
-	Permissions     []string `json:"permissions"`
-	MaxAttempts     uint32   `json:"maxAttempts"`
-	TimeoutSeconds  int64    `json:"timeoutSeconds"`
-	CancelSafe      bool     `json:"cancelSafe"`
-	Verification    []string `json:"verification"`
-	Compensation    string   `json:"compensation"`
-	PointOfNoReturn string   `json:"pointOfNoReturn"`
+	ID                      string             `json:"id"`
+	Kind                    string             `json:"kind"`
+	Identity                string             `json:"executingIdentity"`
+	Resources               []string           `json:"resources"`
+	Permissions             []PacketPermission `json:"permissions"`
+	CompensationPermissions []PacketPermission `json:"compensationPermissions"`
+	MaxAttempts             uint32             `json:"maxAttempts"`
+	TimeoutSeconds          int64              `json:"timeoutSeconds"`
+	CancelSafe              bool               `json:"cancelSafe"`
+	Verification            []string           `json:"verification"`
+	Compensation            string             `json:"compensation"`
+	PointOfNoReturn         string             `json:"pointOfNoReturn"`
+}
+
+type PacketPermission struct {
+	Identity         string `json:"identity"`
+	Principal        string `json:"principal"`
+	Permission       string `json:"permission"`
+	ResourceID       string `json:"resourceId"`
+	FullResourceName string `json:"fullResourceName"`
+	ResourceName     string `json:"resourceName"`
+	ResourceType     string `json:"resourceType"`
+	ResourceService  string `json:"resourceService"`
+	Decision         string `json:"decision"`
 }
 
 type PacketBuckets struct {
@@ -179,10 +191,10 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 	risks := plan.Risks()
 	contract := plan.ExecutionContract()
 	packet := Packet{
-		Schema: PacketSchemaV1, GeneratedAt: now, ApprovalReady: false,
+		Schema: PacketSchemaV2, GeneratedAt: now, ApprovalReady: false,
 		Blockers: []string{
 			"component estimates for Cloud NAT, Scheduler, Run, Storage, logging, and transient tests are not sealed in PlanV1",
-			"exact IAM binding members, roles, conditions, and resource scopes are not serialized as reviewable PlanV1 fields",
+			"exact T5 IAM binding members, roles, and conditions are not serialized as reviewable PlanV1 fields",
 			"BootstrapEnvelopeV1 has not been sealed, so its immutable hash is absent",
 			"live pricing, permission, storage, mutation, and T8 verification adapters are not wired",
 		},
@@ -228,11 +240,11 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 			ProviderID: resource.ProviderID, Permanence: string(resource.Permanence), Fingerprint: resource.DesiredStateFingerprint,
 		})
 	}
-	permissions := stepPermissions(reviewed)
 	for _, intent := range plan.Intents() {
 		packet.Steps = append(packet.Steps, PacketStep{
 			ID: intent.StepID, Kind: string(intent.Kind), Identity: string(intent.ExecutingIdentity),
-			Resources: intent.ResourceIDs, Permissions: permissions[intent.StepID], MaxAttempts: intent.Retry.MaxAttempts,
+			Resources: intent.ResourceIDs, Permissions: packetPermissions(intent.ForwardPermissions),
+			CompensationPermissions: packetPermissions(intent.CompensationPermissions), MaxAttempts: intent.Retry.MaxAttempts,
 			TimeoutSeconds: intent.TimeoutSeconds, CancelSafe: intent.CancelSafe, Verification: intent.Verification,
 			Compensation: intent.Compensation, PointOfNoReturn: string(intent.PointOfNoReturn),
 		})
@@ -240,16 +252,34 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 	return packet
 }
 
-func stepPermissions(plan domain.Plan) map[string][]string {
-	result := make(map[string][]string)
-	for _, permission := range plan.Permissions {
-		decision := "allow"
-		if !permission.Granted {
-			decision = "deny"
-		}
-		result[permission.StepID] = append(result[permission.StepID], string(permission.Identity)+" "+permission.Permission+" "+decision)
+func packetPermissions(requirements []bootstrap.PermissionRequirement) []PacketPermission {
+	result := make([]PacketPermission, 0, len(requirements))
+	for _, requirement := range requirements {
+		result = append(result, PacketPermission{
+			Identity: string(requirement.Identity), Principal: requirement.Principal, Permission: requirement.Permission,
+			ResourceID: requirement.ResourceID, FullResourceName: requirement.FullResourceName,
+			ResourceName: requirement.ResourceName, ResourceType: requirement.ResourceType,
+			ResourceService: requirement.ResourceService, Decision: "allow",
+		})
 	}
 	return result
+}
+
+func renderPermission(permission PacketPermission) string {
+	return fmt.Sprintf(
+		"%s %s %s %s @ %s [resourceId=%s, resource.name=%s, resource.type=%s, resource.service=%s]",
+		permission.Identity, permission.Principal, permission.Permission, permission.Decision,
+		permission.FullResourceName, permission.ResourceID, permission.ResourceName,
+		permission.ResourceType, permission.ResourceService,
+	)
+}
+
+func renderPermissions(permissions []PacketPermission) string {
+	result := make([]string, len(permissions))
+	for index, permission := range permissions {
+		result[index] = renderPermission(permission)
+	}
+	return strings.Join(result, "; ")
 }
 
 func textStrings(values []redact.Text) []string {
@@ -294,7 +324,10 @@ func RenderPacket(packet Packet) []string {
 	add("")
 	add("2. Identities and exact permission decisions")
 	for _, step := range packet.Steps {
-		add("   %-18s as %-6s %s", step.ID, step.Identity, strings.Join(step.Permissions, "; "))
+		add("   %-18s as %-6s %s", step.ID, step.Identity, renderPermissions(step.Permissions))
+		if len(step.CompensationPermissions) != 0 {
+			add("   %-18s rollback %s", "", renderPermissions(step.CompensationPermissions))
+		}
 	}
 	add("")
 	add("3. Control and audit buckets and the irreversible retention lock")

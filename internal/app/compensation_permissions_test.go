@@ -30,9 +30,22 @@ func TestCompensationPermissionCatalogueIsClosedAndExact(t *testing.T) {
 		bootstrap.IntentNightlyWipe: {"cloudscheduler.jobs.delete", "cloudscheduler.jobs.get", "run.jobs.delete", "run.jobs.get"},
 	}
 	for kind, expected := range cases {
-		actual, err := compensationPermissions(bootstrap.StepIntent{Kind: kind})
-		if err != nil || !slices.Equal(actual, expected) {
-			t.Fatalf("compensationPermissions(%s) = %v, %v; want %v", kind, actual, err, expected)
+		intent := intentByKind(t, kind)
+		actual, err := compensationPermissions(intent)
+		permissions := make([]string, 0)
+		for _, requirement := range actual {
+			if requirement.StepID != intent.StepID || requirement.Principal != testAccount ||
+				requirement.ResourceID == "" || requirement.FullResourceName == "" ||
+				requirement.ResourceName == "" || requirement.ResourceType == "" || requirement.ResourceService == "" {
+				t.Fatalf("compensationPermissions(%s) contains an unscoped tuple: %#v", kind, requirement)
+			}
+			if !slices.Contains(permissions, requirement.Permission) {
+				permissions = append(permissions, requirement.Permission)
+			}
+		}
+		slices.Sort(permissions)
+		if err != nil || !slices.Equal(permissions, expected) {
+			t.Fatalf("compensationPermissions(%s) names = %v, %v; want %v", kind, permissions, err, expected)
 		}
 	}
 	for _, kind := range []bootstrap.IntentKind{
@@ -42,4 +55,15 @@ func TestCompensationPermissionCatalogueIsClosedAndExact(t *testing.T) {
 			t.Fatalf("compensationPermissions(%s) = %v", kind, err)
 		}
 	}
+}
+
+func intentByKind(t *testing.T, kind bootstrap.IntentKind) bootstrap.StepIntent {
+	t.Helper()
+	for _, intent := range fixturePlan(t).Intents() {
+		if intent.Kind == kind {
+			return intent
+		}
+	}
+	t.Fatalf("fixture plan has no intent kind %s", kind)
+	return bootstrap.StepIntent{}
 }

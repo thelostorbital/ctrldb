@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/observation"
@@ -66,23 +67,25 @@ func RequiredAPIs() []string {
 }
 
 type stepDefinition struct {
-	id             string
-	kind           IntentKind
-	identity       domain.ExecutionIdentity
-	resourceIDs    []string
-	dependencies   []string
-	preconditions  []string
-	verification   []string
-	retry          domain.RetryPolicy
-	timeoutSeconds int64
-	cancelSafe     bool
-	compensation   string
-	ponr           PointOfNoReturnClass
-	transition     *HarnessTransition
-	permissions    []string
-	summary        string
-	success        string
-	failure        domain.FailureBehavior
+	id                      string
+	kind                    IntentKind
+	identity                domain.ExecutionIdentity
+	resourceIDs             []string
+	dependencies            []string
+	preconditions           []string
+	verification            []string
+	retry                   domain.RetryPolicy
+	timeoutSeconds          int64
+	cancelSafe              bool
+	compensation            string
+	ponr                    PointOfNoReturnClass
+	transition              *HarnessTransition
+	permissions             []string
+	forwardPermissions      []PermissionRequirement
+	compensationPermissions []PermissionRequirement
+	summary                 string
+	success                 string
+	failure                 domain.FailureBehavior
 }
 
 // Compile validates all immutable inputs and seals a deterministic WF-TEST-01
@@ -105,7 +108,10 @@ func Compile(request CompileRequest) (CompiledPlan, error) {
 	if err != nil {
 		return CompiledPlan{}, err
 	}
-	definitions := stepRegistry(desiredResources)
+	definitions, err := bindStepPermissionMatrices(stepRegistry(desiredResources), desiredResources, desired.Account)
+	if err != nil {
+		return CompiledPlan{}, err
+	}
 	if err := validatePermissionEvidence(request.Permissions, definitions, request.Preflight.Account(), request.Configuration.Project(), request.CreatedAt); err != nil {
 		return CompiledPlan{}, err
 	}
@@ -261,7 +267,7 @@ func validatePermissionEvidence(
 	account, project string,
 	at time.Time,
 ) error {
-	if evidence.Schema != PermissionEvidenceSchemaV1 || evidence.Account != account || evidence.Project != project ||
+	if evidence.Schema != PermissionEvidenceSchemaV2 || evidence.Account != account || evidence.Project != project ||
 		!validUTC(evidence.ObservedAt) || !validUTC(evidence.ValidUntil) ||
 		!evidence.ObservedAt.Before(evidence.ValidUntil) || at.Before(evidence.ObservedAt) || !at.Before(evidence.ValidUntil) ||
 		!sha256Pattern.MatchString(evidence.Revision) {
@@ -288,11 +294,30 @@ func validatePermissionEvidence(
 func expectedPermissionGrants(definitions []stepDefinition) []PermissionGrant {
 	result := make([]PermissionGrant, 0)
 	for _, definition := range definitions {
-		for _, permission := range definition.permissions {
-			result = append(result, PermissionGrant{StepID: definition.id, Identity: definition.identity, Permission: permission, Granted: true})
+		for _, requirement := range definition.forwardPermissions {
+			result = append(result, PermissionGrant{PermissionRequirement: requirement, Granted: true})
 		}
 	}
 	return result
+}
+
+// ExpectedPermissionGrants derives the complete canonical forward proof set
+// for a validated harness configuration. Permission providers use this exact
+// compiler-owned catalogue; callers cannot supply or reorder proof tuples.
+func ExpectedPermissionGrants(configuration config.HarnessConfiguration, account string) ([]PermissionGrant, error) {
+	if strings.TrimSpace(account) == "" || account != strings.TrimSpace(account) {
+		return nil, invalidCompile("permission principal")
+	}
+	desired := desiredStateFor(configuration, account)
+	resources, err := buildDesiredResources(desired)
+	if err != nil {
+		return nil, invalidCompile("permission resources")
+	}
+	definitions, err := bindStepPermissionMatrices(stepRegistry(resources), resources, account)
+	if err != nil {
+		return nil, err
+	}
+	return expectedPermissionGrants(definitions), nil
 }
 
 func buildRunLimits(request CompileRequest) (RunLimits, error) {
@@ -312,9 +337,12 @@ func buildRunLimits(request CompileRequest) (RunLimits, error) {
 }
 
 func desiredState(request CompileRequest) HarnessDesiredState {
-	configuration := request.Configuration
+	return desiredStateFor(request.Configuration, request.Preflight.Account())
+}
+
+func desiredStateFor(configuration config.HarnessConfiguration, account string) HarnessDesiredState {
 	return HarnessDesiredState{
-		Account: request.Preflight.Account(), Project: configuration.Project(), Environment: configuration.Environment(), Region: configuration.Region(), Zone: configuration.Zone(),
+		Account: account, Project: configuration.Project(), Environment: configuration.Environment(), Region: configuration.Region(), Zone: configuration.Zone(),
 		CIDR: configuration.CIDR(), NamePrefix: configuration.NamePrefix(), Labels: configuration.Labels(), ControlBucket: configuration.ControlBucket(),
 		AuditBucket: configuration.AuditBucket(), VPC: configuration.VPC(), Subnet: configuration.Subnet(),
 		Router: configuration.Router(), NAT: configuration.NAT(), IAPFirewall: iapFirewallName,
@@ -521,11 +549,13 @@ func buildPlanValues(
 			return domain.Plan{}, domain.ExecutionContract{}, invalidCompile("step resource binding")
 		}
 		fingerprint, err := hashJSON(struct {
-			ID        string            `json:"id"`
-			Kind      IntentKind        `json:"kind"`
-			Resources []DesiredResource `json:"resources"`
-			Limits    RunLimits         `json:"limits"`
-		}{definition.id, definition.kind, targets, limits})
+			ID                      string                  `json:"id"`
+			Kind                    IntentKind              `json:"kind"`
+			Resources               []DesiredResource       `json:"resources"`
+			Limits                  RunLimits               `json:"limits"`
+			ForwardPermissions      []PermissionRequirement `json:"forwardPermissions"`
+			CompensationPermissions []PermissionRequirement `json:"compensationPermissions"`
+		}{definition.id, definition.kind, targets, limits, definition.forwardPermissions, definition.compensationPermissions})
 		if err != nil {
 			return domain.Plan{}, domain.ExecutionContract{}, invalidCompile("step fingerprint")
 		}
@@ -655,8 +685,11 @@ func buildIntents(definitions []stepDefinition, binding string) []StepIntent {
 			Dependencies: cloneStrings(definition.dependencies), Preconditions: cloneStrings(definition.preconditions),
 			Verification: cloneStrings(definition.verification), Retry: definition.retry,
 			TimeoutSeconds: definition.timeoutSeconds, CancelSafe: definition.cancelSafe,
-			Compensation: definition.compensation, PointOfNoReturn: definition.ponr,
-			Transition: cloneTransition(definition.transition)}
+			Compensation:            definition.compensation,
+			ForwardPermissions:      append([]PermissionRequirement{}, definition.forwardPermissions...),
+			CompensationPermissions: append([]PermissionRequirement{}, definition.compensationPermissions...),
+			PointOfNoReturn:         definition.ponr,
+			Transition:              cloneTransition(definition.transition)}
 	}
 	return result
 }

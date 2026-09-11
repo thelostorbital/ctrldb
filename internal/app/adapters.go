@@ -119,7 +119,7 @@ type PermissionProver interface {
 // permission set required by a recorded rollback. Forward plan permissions
 // are deliberately insufficient evidence for a destructive compensator.
 type CompensationPermissionProver interface {
-	ProveCompensation(ctx context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, required []string) (bootstrap.PermissionEvidence, error)
+	ProveCompensation(ctx context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, required []bootstrap.PermissionRequirement) (bootstrap.PermissionEvidence, error)
 }
 
 // IsolationGateVerifier runs the complete T8 TEST-ISO proof set and returns

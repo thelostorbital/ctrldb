@@ -424,11 +424,10 @@ func (provider *fakeProvider) Prove(ctx context.Context, authorization MutationA
 	if provider.proveHook != nil {
 		provider.proveHook(intent.StepID)
 	}
-	step := intent.StepID
-	return permissionEvidenceFor(step, authorization.Now), nil
+	return permissionEvidenceForRequirements(intent.ForwardPermissions, authorization.Now), nil
 }
 
-func (provider *fakeProvider) ProveCompensation(_ context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, _ []bootstrap.DesiredResource, required []string) (bootstrap.PermissionEvidence, error) {
+func (provider *fakeProvider) ProveCompensation(_ context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, _ []bootstrap.DesiredResource, required []bootstrap.PermissionRequirement) (bootstrap.PermissionEvidence, error) {
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
 	provider.rollbackProveCalls = append(provider.rollbackProveCalls, authorization)
@@ -438,7 +437,7 @@ func (provider *fakeProvider) ProveCompensation(_ context.Context, authorization
 	if provider.proveDenied {
 		return bootstrap.PermissionEvidence{}, errors.New("permission denied")
 	}
-	return permissionEvidenceForRequired(intent.StepID, authorization.Now, required), nil
+	return permissionEvidenceForRequirements(required, authorization.Now), nil
 }
 
 func (provider *fakeProvider) Verify(_ context.Context, authorization MutationAuthorization, intent bootstrap.StepIntent, _ []bootstrap.DesiredResource) (isolation.T8Evidence, error) {
@@ -520,22 +519,13 @@ func (fixture *harness) run() (RunReport, error) {
 	})
 }
 
-func permissionEvidenceFor(step string, now time.Time) bootstrap.PermissionEvidence {
-	for _, candidate := range stepPermissions {
-		if candidate.step == step {
-			return permissionEvidenceForRequired(step, now, candidate.permissions)
-		}
-	}
-	return permissionEvidenceForRequired(step, now, nil)
-}
-
-func permissionEvidenceForRequired(step string, now time.Time, required []string) bootstrap.PermissionEvidence {
+func permissionEvidenceForRequirements(required []bootstrap.PermissionRequirement, now time.Time) bootstrap.PermissionEvidence {
 	evidence := bootstrap.PermissionEvidence{
-		Account: testAccount, Project: testProject, Schema: bootstrap.PermissionEvidenceSchemaV1,
+		Account: testAccount, Project: testProject, Schema: bootstrap.PermissionEvidenceSchemaV2,
 		ObservedAt: now, ValidUntil: now.Add(4 * time.Minute), Grants: []bootstrap.PermissionGrant{},
 	}
-	for _, permission := range required {
-		evidence.Grants = append(evidence.Grants, bootstrap.PermissionGrant{StepID: step, Identity: domain.IdentityHuman, Permission: permission, Granted: true})
+	for _, requirement := range required {
+		evidence.Grants = append(evidence.Grants, bootstrap.PermissionGrant{PermissionRequirement: requirement, Granted: true})
 	}
 	revision, _ := hashJSON(evidence)
 	evidence.Revision = revision

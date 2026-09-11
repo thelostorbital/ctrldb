@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	CompiledPlanSchemaV2       = "ctrldb.ctrlboard.dev/wf-test-plan/v2"
-	PermissionEvidenceSchemaV1 = "ctrldb.ctrlboard.dev/permission-evidence/v1"
+	CompiledPlanSchemaV3       = "ctrldb.ctrlboard.dev/wf-test-plan/v3"
+	PermissionEvidenceSchemaV2 = "ctrldb.ctrlboard.dev/permission-evidence/v2"
 	WorkflowID                 = isolation.WFTestWorkflowID
 )
 
@@ -73,13 +73,27 @@ type PricingSource struct {
 	Selection   string `json:"selection"`
 }
 
+// PermissionRequirement is one exact, resource-scoped IAM proof tuple. The
+// condition-context fields are explicit because a parent or project result
+// must never be treated as proof for a child resource.
+type PermissionRequirement struct {
+	StepID           string                   `json:"stepId"`
+	Identity         domain.ExecutionIdentity `json:"identity"`
+	Principal        string                   `json:"principal"`
+	Permission       string                   `json:"permission"`
+	ResourceID       string                   `json:"resourceId"`
+	FullResourceName string                   `json:"fullResourceName"`
+	ResourceName     string                   `json:"resourceName"`
+	ResourceType     string                   `json:"resourceType"`
+	ResourceService  string                   `json:"resourceService"`
+}
+
 // PermissionGrant is one exact positive permission observation. Missing,
-// denied, duplicated, or additional entries make the evidence unusable.
+// denied, duplicated, reordered, cross-resource, or additional entries make
+// the evidence unusable.
 type PermissionGrant struct {
-	StepID     string                   `json:"stepId"`
-	Identity   domain.ExecutionIdentity `json:"identity"`
-	Permission string                   `json:"permission"`
-	Granted    bool                     `json:"granted"`
+	PermissionRequirement
+	Granted bool `json:"granted"`
 }
 
 // PermissionEvidence binds the complete pre-mutation grant set to the human,
@@ -242,20 +256,22 @@ type HarnessTransition struct {
 // StepIntent is a closed, provider-independent mutation or verification
 // intent. It contains no command, argv, token, credential, or provider output.
 type StepIntent struct {
-	StepID                string                   `json:"stepId"`
-	Kind                  IntentKind               `json:"kind"`
-	EnvelopeBindingSHA256 string                   `json:"envelopeBindingSha256"`
-	ExecutingIdentity     domain.ExecutionIdentity `json:"executingIdentity"`
-	ResourceIDs           []string                 `json:"resourceIds"`
-	Dependencies          []string                 `json:"dependencies"`
-	Preconditions         []string                 `json:"preconditions"`
-	Verification          []string                 `json:"verification"`
-	Retry                 domain.RetryPolicy       `json:"retry"`
-	TimeoutSeconds        int64                    `json:"timeoutSeconds"`
-	CancelSafe            bool                     `json:"cancelSafe"`
-	Compensation          string                   `json:"compensation"`
-	PointOfNoReturn       PointOfNoReturnClass     `json:"pointOfNoReturn"`
-	Transition            *HarnessTransition       `json:"transition,omitempty"`
+	StepID                  string                   `json:"stepId"`
+	Kind                    IntentKind               `json:"kind"`
+	EnvelopeBindingSHA256   string                   `json:"envelopeBindingSha256"`
+	ExecutingIdentity       domain.ExecutionIdentity `json:"executingIdentity"`
+	ResourceIDs             []string                 `json:"resourceIds"`
+	Dependencies            []string                 `json:"dependencies"`
+	Preconditions           []string                 `json:"preconditions"`
+	Verification            []string                 `json:"verification"`
+	Retry                   domain.RetryPolicy       `json:"retry"`
+	TimeoutSeconds          int64                    `json:"timeoutSeconds"`
+	CancelSafe              bool                     `json:"cancelSafe"`
+	Compensation            string                   `json:"compensation"`
+	ForwardPermissions      []PermissionRequirement  `json:"forwardPermissions"`
+	CompensationPermissions []PermissionRequirement  `json:"compensationPermissions"`
+	PointOfNoReturn         PointOfNoReturnClass     `json:"pointOfNoReturn"`
+	Transition              *HarnessTransition       `json:"transition,omitempty"`
 }
 
 // RiskSummary is the owner-facing non-secret impact summary sealed with the

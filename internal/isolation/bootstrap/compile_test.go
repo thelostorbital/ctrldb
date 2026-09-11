@@ -388,6 +388,8 @@ func TestCompiledPlanGettersAreDetached(t *testing.T) {
 	desired.Labels["managed-by"] = "tampered"
 	intents := compiled.Intents()
 	intents[0].Dependencies = append(intents[0].Dependencies, "tampered")
+	intents[0].ForwardPermissions[0].ResourceName = "tampered"
+	intents[0].CompensationPermissions[0].ResourceName = "tampered"
 	intents[len(intents)-2].Transition.ToBootstrapPhase = "tampered"
 	capabilities := compiled.CleanupCapabilities()
 	capabilities[0] = isolation.CleanupCapability("tampered")
@@ -409,7 +411,9 @@ func TestStepPermissionsCoverWipeExecutionAndEveryT8Read(t *testing.T) {
 	compiled := mustCompile(t, validCompileRequest(t))
 	byStep := make(map[string][]string)
 	for _, grant := range compiled.PermissionEvidence().Grants {
-		byStep[grant.StepID] = append(byStep[grant.StepID], grant.Permission)
+		if !slices.Contains(byStep[grant.StepID], grant.Permission) {
+			byStep[grant.StepID] = append(byStep[grant.StepID], grant.Permission)
+		}
 	}
 	if !slices.Contains(byStep["t7-nightly-wipe"], "run.jobs.run") {
 		t.Fatal("T7 omits run.jobs.run required by its first-run verification")
@@ -460,10 +464,19 @@ func TestCompileRequiresExactFreshPermissionEvidence(t *testing.T) {
 		{name: "denied grant", mutate: func(value *PermissionEvidence) { value.Grants[0].Granted = false }},
 		{name: "wrong permission", mutate: func(value *PermissionEvidence) { value.Grants[0].Permission = "storage.buckets.delete" }},
 		{name: "wrong identity", mutate: func(value *PermissionEvidence) { value.Grants[0].Identity = domain.IdentityOperator }},
+		{name: "wrong principal", mutate: func(value *PermissionEvidence) { value.Grants[0].Principal = "other@example.invalid" }},
+		{name: "wrong resource ID", mutate: func(value *PermissionEvidence) { value.Grants[0].ResourceID = "control-bucket" }},
+		{name: "parent substituted for child", mutate: func(value *PermissionEvidence) {
+			value.Grants[1].ResourceName = "projects/" + testProject
+			value.Grants[1].FullResourceName = "//cloudresourcemanager.googleapis.com/projects/" + testProject
+			value.Grants[1].ResourceType = "cloudresourcemanager.googleapis.com/Project"
+			value.Grants[1].ResourceService = "cloudresourcemanager.googleapis.com"
+		}},
+		{name: "reordered", mutate: func(value *PermissionEvidence) { value.Grants[0], value.Grants[1] = value.Grants[1], value.Grants[0] }},
 		{name: "wrong account", mutate: func(value *PermissionEvidence) { value.Account = "other@example.invalid" }},
 		{name: "wrong project", mutate: func(value *PermissionEvidence) { value.Project = "other-project" }},
 		{name: "stale", mutate: func(value *PermissionEvidence) { value.ValidUntil = testNow }},
-		{name: "unknown schema", mutate: func(value *PermissionEvidence) { value.Schema = "permission-evidence/v2" }},
+		{name: "unknown schema", mutate: func(value *PermissionEvidence) { value.Schema = "permission-evidence/v3" }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -485,15 +498,78 @@ func TestCompiledPermissionsMatchFreshEvidence(t *testing.T) {
 	if !reflect.DeepEqual(compiled.PermissionEvidence(), request.Permissions) {
 		t.Fatal("compiled permission evidence differs from the exact fresh input")
 	}
-	permissions := compiled.Plan().Permissions
-	if len(permissions) != len(request.Permissions.Grants) {
-		t.Fatalf("plan permissions = %d; want %d", len(permissions), len(request.Permissions.Grants))
+	intents := compiled.Intents()
+	want := make([]PermissionRequirement, 0, len(request.Permissions.Grants))
+	for _, grant := range request.Permissions.Grants {
+		want = append(want, grant.PermissionRequirement)
 	}
-	for index, permission := range permissions {
-		grant := request.Permissions.Grants[index]
-		if permission.StepID != grant.StepID || permission.Identity != grant.Identity ||
-			permission.Permission != grant.Permission || !permission.Granted {
-			t.Fatalf("plan permission %d does not match evidence", index)
+	got := make([]PermissionRequirement, 0, len(want))
+	for _, intent := range intents {
+		got = append(got, intent.ForwardPermissions...)
+		for _, requirement := range intent.CompensationPermissions {
+			if requirement.StepID != intent.StepID || requirement.Identity != intent.ExecutingIdentity {
+				t.Fatalf("compensation permission is not attributed to %s", intent.StepID)
+			}
 		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal("intent forward matrices do not match the exact fresh evidence")
+	}
+	for _, permission := range compiled.Plan().Permissions {
+		matched := false
+		for _, grant := range request.Permissions.Grants {
+			matched = matched || permission.StepID == grant.StepID && permission.Identity == grant.Identity &&
+				permission.Permission == grant.Permission && permission.Granted
+		}
+		if !matched {
+			t.Fatalf("PlanV1 permission is absent from the scoped evidence: %#v", permission)
+		}
+	}
+}
+
+func TestPermissionMatricesUseExactEnforcementScopes(t *testing.T) {
+	t.Parallel()
+
+	compiled := mustCompile(t, validCompileRequest(t))
+	intents := make(map[string]StepIntent)
+	for _, intent := range compiled.Intents() {
+		intents[intent.StepID] = intent
+	}
+	assertTargets := func(stepID, permission string, compensation bool, want ...string) {
+		t.Helper()
+		matrix := intents[stepID].ForwardPermissions
+		if compensation {
+			matrix = intents[stepID].CompensationPermissions
+		}
+		got := make([]string, 0)
+		for _, requirement := range matrix {
+			if requirement.Permission == permission {
+				got = append(got, requirement.ResourceID)
+				if requirement.FullResourceName != "//"+requirement.ResourceService+"/"+requirement.ResourceName {
+					t.Fatalf("%s %s has inconsistent full resource name: %#v", stepID, permission, requirement)
+				}
+			}
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s %s compensation=%t targets = %v; want %v", stepID, permission, compensation, got, want)
+		}
+	}
+
+	assertTargets("k1a-audit-handoff", "storage.buckets.create", false, "project")
+	assertTargets("k1a-audit-handoff", "storage.buckets.get", false, "audit-bucket")
+	assertTargets("k2h-lock-adoption", "storage.objects.create", false, "control-adoption", "pending-harness")
+	assertTargets("k2h-lock-adoption", "storage.objects.update", false, "environment-lock")
+	assertTargets("t1-network", "compute.networks.delete", true, "test-network")
+	assertTargets("t1-network", "compute.networks.list", true, "project")
+	assertTargets("t5-identities", "iam.serviceAccounts.setIamPolicy", false,
+		"test-destructive-sa", "test-operator-sa", "test-vm-sa")
+	assertTargets("t7-nightly-wipe", "run.jobs.create", false, "project")
+	assertTargets("t7-nightly-wipe", "run.jobs.get", false, "test-wipe-job")
+	assertTargets("t7-nightly-wipe", "iam.serviceAccounts.actAs", false, "test-wipe-sa")
+	if len(intents["bootstrap-owner-election"].CompensationPermissions) != 0 ||
+		len(intents["t8-isolation-gate"].CompensationPermissions) != 0 {
+		t.Fatal("non-compensating intents must seal an empty compensation matrix")
 	}
 }

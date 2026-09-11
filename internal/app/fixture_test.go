@@ -31,32 +31,6 @@ const (
 
 var testNow = time.Date(2026, 9, 7, 12, 1, 0, 0, time.UTC)
 
-// stepPermissions mirrors the frozen M1-04 registry so the fixture can
-// present exact fresh permission evidence through the public compiler API.
-var stepPermissions = []struct {
-	step        string
-	permissions []string
-}{
-	{"k1a-audit-handoff", []string{"storage.buckets.create", "storage.buckets.get", "storage.buckets.update", "storage.objects.create", "storage.objects.get", "storage.objects.list"}},
-	{"bootstrap-owner-election", []string{"storage.objects.create", "storage.objects.get", "storage.objects.list"}},
-	{"k2-control-bucket", []string{"storage.buckets.create", "storage.buckets.get", "storage.buckets.update", "storage.objects.create", "storage.objects.get"}},
-	{"k2l-bootstrap-lock", []string{"storage.objects.create", "storage.objects.get"}},
-	{"k2h-lock-adoption", []string{"storage.objects.create", "storage.objects.get", "storage.objects.update"}},
-	{"k1b-audit-retention-lock", []string{"storage.buckets.get", "storage.buckets.update", "storage.objects.get", "storage.objects.update"}},
-	{"k3-bucket-iam", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy", "storage.objects.get", "storage.objects.update"}},
-	{"k4-seed-control", []string{"storage.objects.create", "storage.objects.get"}},
-	{"k5-lock-continuity", []string{"storage.objects.get", "storage.objects.update"}},
-	{"t1-network", []string{"compute.networks.create", "compute.networks.get"}},
-	{"t2-subnet", []string{"compute.subnetworks.create", "compute.subnetworks.get"}},
-	{"t3-nat", []string{"compute.routers.create", "compute.routers.get", "compute.routers.update"}},
-	{"t4-firewall", []string{"compute.firewalls.create", "compute.firewalls.get"}},
-	{"t5-identities", []string{"compute.subnetworks.getIamPolicy", "compute.subnetworks.setIamPolicy", "iam.roles.create", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.create", "iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy", "resourcemanager.projects.getIamPolicy", "resourcemanager.projects.setIamPolicy"}},
-	{"t6-control-prefix", []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}},
-	{"t7-nightly-wipe", []string{"cloudscheduler.jobs.create", "cloudscheduler.jobs.get", "iam.serviceAccounts.actAs", "run.jobs.create", "run.jobs.get", "run.jobs.run"}},
-	{"t8-isolation-gate", []string{"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get", "compute.subnetworks.get", "compute.subnetworks.getIamPolicy", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy", "resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy"}},
-	{"terminal-lock-release", []string{"storage.objects.get", "storage.objects.update"}},
-}
-
 var (
 	fixtureOnce    sync.Once
 	fixtureEncoded []byte
@@ -110,19 +84,19 @@ func fixtureCompileRequest(t *testing.T) bootstrap.CompileRequest {
 // for only the named step when stepFilter is set.
 func fixturePermissionEvidence(t *testing.T, observedAt, validUntil time.Time, stepFilter *string) bootstrap.PermissionEvidence {
 	t.Helper()
+	grants, err := bootstrap.ExpectedPermissionGrants(fixtureConfiguration(t), testAccount)
+	if err != nil {
+		t.Fatalf("ExpectedPermissionGrants() unexpected error: %v", err)
+	}
 	evidence := bootstrap.PermissionEvidence{
-		Account: testAccount, Project: testProject, Schema: bootstrap.PermissionEvidenceSchemaV1,
+		Account: testAccount, Project: testProject, Schema: bootstrap.PermissionEvidenceSchemaV2,
 		ObservedAt: observedAt, ValidUntil: validUntil, Grants: []bootstrap.PermissionGrant{},
 	}
-	for _, step := range stepPermissions {
-		if stepFilter != nil && *stepFilter != step.step {
+	for _, grant := range grants {
+		if stepFilter != nil && *stepFilter != grant.StepID {
 			continue
 		}
-		for _, permission := range step.permissions {
-			evidence.Grants = append(evidence.Grants, bootstrap.PermissionGrant{
-				StepID: step.step, Identity: domain.IdentityHuman, Permission: permission, Granted: true,
-			})
-		}
+		evidence.Grants = append(evidence.Grants, grant)
 	}
 	evidence.Revision = revisionOf(t, evidence)
 	return evidence

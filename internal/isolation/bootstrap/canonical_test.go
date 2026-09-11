@@ -71,6 +71,33 @@ func TestParseCompiledPlanRejectsRehashedSemanticTampering(t *testing.T) {
 		}},
 		{name: "duplicate step ID", mutate: func(value *compiledPayloadV1) { value.Intents[1].StepID = value.Intents[0].StepID }},
 		{name: "wrong identity", mutate: func(value *compiledPayloadV1) { value.Intents[0].ExecutingIdentity = domain.IdentityOperator }},
+		{name: "missing forward permission tuple", mutate: func(value *compiledPayloadV1) {
+			value.Intents[0].ForwardPermissions = value.Intents[0].ForwardPermissions[1:]
+		}},
+		{name: "reordered forward permission tuples", mutate: func(value *compiledPayloadV1) {
+			value.Intents[0].ForwardPermissions[0], value.Intents[0].ForwardPermissions[1] =
+				value.Intents[0].ForwardPermissions[1], value.Intents[0].ForwardPermissions[0]
+		}},
+		{name: "parent scope substituted for child", mutate: func(value *compiledPayloadV1) {
+			permission := &value.Intents[0].ForwardPermissions[1]
+			permission.ResourceID = projectPermissionResourceID
+			permission.ResourceName = "projects/" + testProject
+			permission.FullResourceName = "//cloudresourcemanager.googleapis.com/projects/" + testProject
+			permission.ResourceType = "cloudresourcemanager.googleapis.com/Project"
+			permission.ResourceService = "cloudresourcemanager.googleapis.com"
+		}},
+		{name: "missing compensation permission tuple", mutate: func(value *compiledPayloadV1) {
+			value.Intents[0].CompensationPermissions = value.Intents[0].CompensationPermissions[1:]
+		}},
+		{name: "reordered compensation permission tuples", mutate: func(value *compiledPayloadV1) {
+			value.Intents[0].CompensationPermissions[0], value.Intents[0].CompensationPermissions[1] =
+				value.Intents[0].CompensationPermissions[1], value.Intents[0].CompensationPermissions[0]
+		}},
+		{name: "compensation added to non-compensating intent", mutate: func(value *compiledPayloadV1) {
+			value.Intents[1].CompensationPermissions = append(
+				value.Intents[1].CompensationPermissions, value.Intents[0].CompensationPermissions[0],
+			)
+		}},
 		{name: "missing permission", mutate: func(value *compiledPayloadV1) { value.Plan.Permissions = value.Plan.Permissions[1:] }},
 		{name: "missing verification", mutate: func(value *compiledPayloadV1) { value.Intents[0].Verification = []string{} }},
 		{name: "missing compensation", mutate: func(value *compiledPayloadV1) { value.Intents[0].Compensation = "" }},
@@ -178,7 +205,7 @@ func rehashedMutation(t *testing.T, compiled CompiledPlan, mutate func(*compiled
 	if err != nil {
 		t.Fatalf("hashJSON(payload) unexpected error: %v", err)
 	}
-	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV2, Payload: payload, DocumentSHA256: hash})
+	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV3, Payload: payload, DocumentSHA256: hash})
 	if err != nil {
 		t.Fatalf("json.Marshal(wire) unexpected error: %v", err)
 	}

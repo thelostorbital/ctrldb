@@ -60,10 +60,14 @@ func validCompileRequest(t *testing.T) CompileRequest {
 	if err != nil {
 		t.Fatalf("buildDesiredResources() unexpected error: %v", err)
 	}
+	definitions, err := bindStepPermissionMatrices(stepRegistry(resources), resources, testAccount)
+	if err != nil {
+		t.Fatalf("bindStepPermissionMatrices() unexpected error: %v", err)
+	}
 	request.Permissions = PermissionEvidence{
-		Account: testAccount, Project: testProject, Schema: PermissionEvidenceSchemaV1,
+		Account: testAccount, Project: testProject, Schema: PermissionEvidenceSchemaV2,
 		ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(4 * time.Minute),
-		Grants: expectedPermissionGrants(stepRegistry(resources)),
+		Grants: expectedPermissionGrants(definitions),
 	}
 	refreshPermissionRevision(t, &request.Permissions)
 	return request

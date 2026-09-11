@@ -37,7 +37,7 @@ func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	if err != nil || digest != value.documentHash {
 		return nil, invalidCompiled("document hash")
 	}
-	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV2, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
+	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV3, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
 }
 
 // ParseCompiledPlan accepts only canonical JSON with a complete valid
@@ -59,7 +59,7 @@ func ParseCompiledPlan(encoded []byte) (CompiledPlan, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return CompiledPlan{}, invalidCompiled("trailing data")
 	}
-	if wire.SchemaVersion != CompiledPlanSchemaV2 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
+	if wire.SchemaVersion != CompiledPlanSchemaV3 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
 		return CompiledPlan{}, invalidCompiled("schema or document hash")
 	}
 	contract, err := validateCompiledPayload(wire.Payload)
@@ -106,7 +106,10 @@ func validateCompiledPayload(payload compiledPayloadV1) (domain.ExecutionContrac
 	if !slices.Equal(payload.CleanupCapabilities, isolation.InitialCleanupCapabilities()) {
 		return domain.ExecutionContract{}, invalidCompiled("cleanup capabilities")
 	}
-	definitions := stepRegistry(expectedResources)
+	definitions, err := bindStepPermissionMatrices(stepRegistry(expectedResources), expectedResources, payload.Desired.Account)
+	if err != nil {
+		return domain.ExecutionContract{}, invalidCompiled("permission matrices")
+	}
 	if err := validatePermissionEvidence(payload.Permissions, definitions, payload.Desired.Account, payload.Desired.Project, payload.Plan.CreatedAt); err != nil {
 		return domain.ExecutionContract{}, invalidCompiled("permission evidence")
 	}
@@ -319,6 +322,8 @@ func cloneIntents(values []StepIntent) []StepIntent {
 		value.Dependencies = cloneStrings(value.Dependencies)
 		value.Preconditions = cloneStrings(value.Preconditions)
 		value.Verification = cloneStrings(value.Verification)
+		value.ForwardPermissions = append([]PermissionRequirement{}, value.ForwardPermissions...)
+		value.CompensationPermissions = append([]PermissionRequirement{}, value.CompensationPermissions...)
 		value.Transition = cloneTransition(value.Transition)
 		result[index] = value
 	}

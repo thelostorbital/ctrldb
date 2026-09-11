@@ -199,23 +199,39 @@ func TestRevalidatePermissionsRequiresExactFreshEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Authorize() unexpected error: %v", err)
 	}
-	good := permissionEvidenceFor(authorization.StepID, authorization.Now)
+	good := permissionEvidenceForRequirements(fixture.request.Intent.ForwardPermissions, authorization.Now)
 	if err := RevalidatePermissions(fixture.plan, authorization, &good); err != nil {
 		t.Fatalf("RevalidatePermissions(good) = %v", err)
 	}
 	for name, mutate := range map[string]func(*bootstrap.PermissionEvidence){
-		"missing grant":   func(evidence *bootstrap.PermissionEvidence) { evidence.Grants = evidence.Grants[1:] },
-		"denied grant":    func(evidence *bootstrap.PermissionEvidence) { evidence.Grants[0].Granted = false },
-		"foreign step":    func(evidence *bootstrap.PermissionEvidence) { evidence.Grants[0].StepID = "t1-network" },
+		"missing grant":     func(evidence *bootstrap.PermissionEvidence) { evidence.Grants = evidence.Grants[1:] },
+		"denied grant":      func(evidence *bootstrap.PermissionEvidence) { evidence.Grants[0].Granted = false },
+		"foreign step":      func(evidence *bootstrap.PermissionEvidence) { evidence.Grants[0].StepID = "t1-network" },
+		"foreign principal": func(evidence *bootstrap.PermissionEvidence) { evidence.Grants[0].Principal = "other@example.invalid" },
+		"cross-resource":    func(evidence *bootstrap.PermissionEvidence) { evidence.Grants[0].ResourceID = "control-bucket" },
+		"parent for child": func(evidence *bootstrap.PermissionEvidence) {
+			evidence.Grants[1].ResourceName = "projects/" + testProject
+			evidence.Grants[1].FullResourceName = "//cloudresourcemanager.googleapis.com/projects/" + testProject
+			evidence.Grants[1].ResourceType = "cloudresourcemanager.googleapis.com/Project"
+			evidence.Grants[1].ResourceService = "cloudresourcemanager.googleapis.com"
+		},
+		"reordered": func(evidence *bootstrap.PermissionEvidence) {
+			evidence.Grants[0], evidence.Grants[1] = evidence.Grants[1], evidence.Grants[0]
+		},
 		"foreign project": func(evidence *bootstrap.PermissionEvidence) { evidence.Project = "another-project" },
 		"stale":           func(evidence *bootstrap.PermissionEvidence) { evidence.ValidUntil = authorization.Now },
 		"forged revision": func(evidence *bootstrap.PermissionEvidence) { evidence.Revision = strings.Repeat("0", 64) },
 		"extra grant": func(evidence *bootstrap.PermissionEvidence) {
-			evidence.Grants = append(evidence.Grants, bootstrap.PermissionGrant{StepID: authorization.StepID, Identity: domain.IdentityHuman, Permission: "storage.buckets.delete", Granted: true})
+			extra := evidence.Grants[0]
+			extra.Permission = "storage.buckets.delete"
+			evidence.Grants = append(evidence.Grants, extra)
 		},
 	} {
-		evidence := permissionEvidenceFor(authorization.StepID, authorization.Now)
+		evidence := permissionEvidenceForRequirements(fixture.request.Intent.ForwardPermissions, authorization.Now)
 		mutate(&evidence)
+		if name != "forged revision" {
+			evidence.Revision, _ = hashJSON(func() bootstrap.PermissionEvidence { evidence.Revision = ""; return evidence }())
+		}
 		if err := RevalidatePermissions(fixture.plan, authorization, &evidence); !errors.Is(err, ErrPermissionRevalidation) {
 			t.Fatalf("%s: RevalidatePermissions() = %v", name, err)
 		}
@@ -232,17 +248,19 @@ func TestCompensationPermissionsAreSeparateAndExact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compensationPermissions() = %v", err)
 	}
-	evidence := permissionEvidenceForRequired(fixture.request.Intent.StepID, fixture.request.Now, required)
+	evidence := permissionEvidenceForRequirements(required, fixture.request.Now)
 	if err := validateCompensationPermissions(&evidence, fixture.plan.Plan(), fixture.request.Intent, fixture.request.Now, required); err != nil {
 		t.Fatalf("validateCompensationPermissions() = %v", err)
 	}
 	for name, mutate := range map[string]func(*bootstrap.PermissionEvidence){
 		"missing": func(value *bootstrap.PermissionEvidence) { value.Grants = value.Grants[1:] },
 		"forward instead": func(value *bootstrap.PermissionEvidence) {
-			*value = permissionEvidenceFor(fixture.request.Intent.StepID, fixture.request.Now)
+			*value = permissionEvidenceForRequirements(fixture.request.Intent.ForwardPermissions, fixture.request.Now)
 		},
 		"extra": func(value *bootstrap.PermissionEvidence) {
-			value.Grants = append(value.Grants, bootstrap.PermissionGrant{StepID: fixture.request.Intent.StepID, Identity: domain.IdentityHuman, Permission: "storage.buckets.update", Granted: true})
+			extra := value.Grants[0]
+			extra.Permission = "storage.buckets.update"
+			value.Grants = append(value.Grants, extra)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

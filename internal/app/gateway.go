@@ -231,22 +231,33 @@ func RevalidatePermissions(plan bootstrap.CompiledPlan, authorization MutationAu
 }
 
 func validateStepPermissions(evidence *bootstrap.PermissionEvidence, reviewed domain.Plan, intent bootstrap.StepIntent, now time.Time) error {
-	required := make([]string, 0)
+	declared := make([]string, 0)
 	for _, permission := range reviewed.Permissions {
 		if permission.StepID == intent.StepID {
 			if permission.Identity != intent.ExecutingIdentity || !permission.Granted {
 				return deniedAs(ErrPermissionRevalidation, "plan permission is not granted to the executing identity")
 			}
-			required = append(required, permission.Permission)
+			declared = append(declared, permission.Permission)
 		}
 	}
-	if len(required) == 0 {
+	if len(declared) == 0 || len(intent.ForwardPermissions) == 0 {
 		return deniedAs(ErrPermissionRevalidation, "plan declares no permission for the step")
 	}
-	return validatePermissionEvidence(evidence, reviewed, intent, now, required)
+	observedNames := make([]string, 0)
+	for _, requirement := range intent.ForwardPermissions {
+		if !slices.Contains(observedNames, requirement.Permission) {
+			observedNames = append(observedNames, requirement.Permission)
+		}
+	}
+	slices.Sort(observedNames)
+	slices.Sort(declared)
+	if !slices.Equal(observedNames, declared) {
+		return deniedAs(ErrPermissionRevalidation, "PlanV1 and scoped intent permission catalogues differ")
+	}
+	return validatePermissionEvidence(evidence, reviewed, intent, now, intent.ForwardPermissions)
 }
 
-func validateCompensationPermissions(evidence *bootstrap.PermissionEvidence, reviewed domain.Plan, intent bootstrap.StepIntent, now time.Time, required []string) error {
+func validateCompensationPermissions(evidence *bootstrap.PermissionEvidence, reviewed domain.Plan, intent bootstrap.StepIntent, now time.Time, required []bootstrap.PermissionRequirement) error {
 	want, err := compensationPermissions(intent)
 	if err != nil || !slices.Equal(required, want) {
 		return deniedAs(ErrPermissionRevalidation, "compensation permission catalogue mismatch")
@@ -254,11 +265,11 @@ func validateCompensationPermissions(evidence *bootstrap.PermissionEvidence, rev
 	return validatePermissionEvidence(evidence, reviewed, intent, now, required)
 }
 
-func validatePermissionEvidence(evidence *bootstrap.PermissionEvidence, reviewed domain.Plan, intent bootstrap.StepIntent, now time.Time, required []string) error {
+func validatePermissionEvidence(evidence *bootstrap.PermissionEvidence, reviewed domain.Plan, intent bootstrap.StepIntent, now time.Time, required []bootstrap.PermissionRequirement) error {
 	if evidence == nil {
 		return deniedAs(ErrPermissionRevalidation, "fresh permission evidence missing")
 	}
-	if evidence.Schema != bootstrap.PermissionEvidenceSchemaV1 || evidence.Account != reviewed.Principal ||
+	if evidence.Schema != bootstrap.PermissionEvidenceSchemaV2 || evidence.Account != reviewed.Principal ||
 		evidence.Project != reviewed.ProjectID || evidence.Revision == "" || !freshAt(evidence.ObservedAt, evidence.ValidUntil, now) {
 		return deniedAs(ErrPermissionRevalidation, "permission evidence is not fresh and exact")
 	}
@@ -269,12 +280,13 @@ func validatePermissionEvidence(evidence *bootstrap.PermissionEvidence, reviewed
 	if err != nil || revision != evidence.Revision {
 		return deniedAs(ErrPermissionRevalidation, "permission evidence revision mismatch")
 	}
-	observed := make([]string, 0, len(evidence.Grants))
+	observed := make([]bootstrap.PermissionRequirement, 0, len(evidence.Grants))
 	for _, grant := range evidence.Grants {
-		if grant.StepID != intent.StepID || grant.Identity != intent.ExecutingIdentity || !grant.Granted {
+		if grant.StepID != intent.StepID || grant.Identity != intent.ExecutingIdentity ||
+			grant.Principal != reviewed.Principal || !grant.Granted {
 			return deniedAs(ErrPermissionRevalidation, "evidence contains a foreign, denied, or misattributed grant")
 		}
-		observed = append(observed, grant.Permission)
+		observed = append(observed, grant.PermissionRequirement)
 	}
 	if !slices.Equal(observed, required) {
 		return deniedAs(ErrPermissionRevalidation, "evidence does not equal the declared step permissions")

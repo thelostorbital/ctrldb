@@ -130,6 +130,37 @@ func TestCompileProducesCompleteWFTestPlan(t *testing.T) {
 	}
 }
 
+func TestHarnessFingerprintsBindCompleteIAMDesiredState(t *testing.T) {
+	t.Parallel()
+	compiled := mustCompile(t, validCompileRequest(t))
+
+	fingerprints, err := HarnessFingerprints(compiled)
+	if err != nil {
+		t.Fatalf("HarnessFingerprints() unexpected error: %v", err)
+	}
+	wantIAM, err := harnessFingerprintJSON(compiled.DesiredState().IAMIdentities)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyRoles := make([]DesiredResource, 0, 2)
+	for _, resource := range compiled.DesiredResources() {
+		if resource.ID == "test-operator-role" || resource.ID == "test-destructive-role" {
+			legacyRoles = append(legacyRoles, resource)
+		}
+	}
+	legacyTwoRoleDigest, err := harnessFingerprintJSON(legacyRoles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fingerprints.RoleBindings != wantIAM || fingerprints.RoleBindings == legacyTwoRoleDigest {
+		t.Fatalf("role/binding fingerprint = %q; want complete IAM digest %q and not legacy digest %q", fingerprints.RoleBindings, wantIAM, legacyTwoRoleDigest)
+	}
+	second, err := HarnessFingerprints(compiled)
+	if err != nil || second != fingerprints {
+		t.Fatalf("HarnessFingerprints() is not deterministic: %#v, %v", second, err)
+	}
+}
+
 func TestRequiredAPIsAreClosedCanonicalAndDetached(t *testing.T) {
 	t.Parallel()
 

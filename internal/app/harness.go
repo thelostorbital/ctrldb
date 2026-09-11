@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation"
@@ -21,57 +20,10 @@ const (
 )
 
 // HarnessFingerprints derives the closed HarnessStateV1 resource fingerprints
-// from the approved plan's desired-state fingerprints. Every value is a
-// SHA-256 over canonical JSON of the exact desired resources it binds.
+// from the approved plan's complete desired state. Every value is a SHA-256
+// over canonical JSON of the exact resources or IAM contract it binds.
 func HarnessFingerprints(plan bootstrap.CompiledPlan) (isolation.HarnessResourceFingerprints, error) {
-	byID := make(map[string]bootstrap.DesiredResource)
-	for _, resource := range plan.DesiredResources() {
-		byID[resource.ID] = resource
-	}
-	group := func(ids ...string) (string, error) {
-		selected := make([]bootstrap.DesiredResource, 0, len(ids))
-		for _, id := range ids {
-			resource, ok := byID[id]
-			if !ok || resource.DesiredStateFingerprint == "" {
-				return "", denied("desired resource " + id + " missing from the approved plan")
-			}
-			selected = append(selected, resource)
-		}
-		return hashJSON(selected)
-	}
-	network, err := group("test-network", "test-subnet", "test-router", "test-nat", "test-iap-firewall", "test-internal-firewall")
-	if err != nil {
-		return isolation.HarnessResourceFingerprints{}, err
-	}
-	roles, err := group("test-operator-role", "test-destructive-role")
-	if err != nil {
-		return isolation.HarnessResourceFingerprints{}, err
-	}
-	accounts, err := group("test-operator-sa", "test-destructive-sa", "test-vm-sa", "test-wipe-sa")
-	if err != nil {
-		return isolation.HarnessResourceFingerprints{}, err
-	}
-	wipe, err := group("test-wipe-job")
-	if err != nil {
-		return isolation.HarnessResourceFingerprints{}, err
-	}
-	scheduler, err := group("test-wipe-scheduler")
-	if err != nil {
-		return isolation.HarnessResourceFingerprints{}, err
-	}
-	imageReference := plan.DesiredState().NightlyWipe.RunJob.ImageReference
-	separator := strings.LastIndex(imageReference, "@sha256:")
-	if separator < 0 {
-		return isolation.HarnessResourceFingerprints{}, denied("image reference is not pinned by sha256")
-	}
-	digest := imageReference[separator+len("@sha256:"):]
-	if len(digest) != sha256.Size*2 {
-		return isolation.HarnessResourceFingerprints{}, denied("image digest is not a sha256 value")
-	}
-	return isolation.HarnessResourceFingerprints{
-		Network: network, RoleBindings: roles, ServiceAccounts: accounts,
-		WipeJob: wipe, Scheduler: scheduler, Image: digest,
-	}, nil
+	return bootstrap.HarnessFingerprints(plan)
 }
 
 // bootstrapStepIDs returns the sorted canonical step set the pending state

@@ -15,6 +15,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
 
 type coordinatorClock struct {
@@ -324,6 +325,16 @@ func TestBootstrapCoordinatorCompletesCleanLifecycleWithOneLockAcquisition(t *te
 	parsedLock, err := ParseLockRecordV2(lockObject.Content)
 	if err != nil || parsedLock.State != LockStateReleased {
 		t.Fatalf("final lock = %#v, %v", parsedLock, err)
+	}
+	harnessObject, err := controlStore.Read(context.Background(), HarnessStateObjectName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness, err := isolation.ParseHarnessStateV1(harnessObject.Content)
+	wantFingerprints, fingerprintErr := bootstrap.HarnessFingerprints(coordinator.plan)
+	if err != nil || fingerprintErr != nil || harness.Resources() != wantFingerprints ||
+		harness.Resources().Network == repeatHex("1") {
+		t.Fatalf("pending harness did not derive sealed-plan fingerprints: got=%#v want=%#v parse=%v fingerprint=%v", harness.Resources(), wantFingerprints, err, fingerprintErr)
 	}
 	assertLockMutationHistory(t, controlStore.Events(), mustLockObjectName(t, envelope.Environment).String(), result.AcquisitionID)
 	for _, name := range SeedObjectNames(envelope.Environment) {

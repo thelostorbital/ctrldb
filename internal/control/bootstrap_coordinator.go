@@ -1195,6 +1195,10 @@ func (coordinator *BootstrapCoordinator) resultResourcesByID(
 func (coordinator *BootstrapCoordinator) pendingHarness(lockGeneration uint64) (isolation.HarnessStateV1, error) {
 	seed := coordinator.options.PendingHarnessSeed
 	sealed := coordinator.plan.Plan()
+	fingerprints, err := bootstrap.HarnessFingerprints(coordinator.plan)
+	if err != nil {
+		return isolation.HarnessStateV1{}, invalidBootstrapRecord("pending harness fingerprints")
+	}
 	seed.ProjectID = sealed.ProjectID
 	seed.Environment = sealed.Environment
 	seed.EnvironmentClass = string(sealed.EnvironmentClass)
@@ -1203,6 +1207,7 @@ func (coordinator *BootstrapCoordinator) pendingHarness(lockGeneration uint64) (
 	seed.OperationID = coordinator.options.Envelope.OperationID
 	seed.BootstrapEnvelopeHash = coordinator.options.Envelope.EnvelopeSHA256
 	seed.ControlRecordGeneration = lockGeneration
+	seed.Resources = fingerprints
 	seed.CleanupCapabilities = coordinator.plan.CleanupCapabilities()
 	seed.ApprovedAt = coordinator.options.Envelope.Approval.ApprovedAt
 	seed.ApprovalValidUntil = coordinator.options.Envelope.Approval.ValidUntil

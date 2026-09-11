@@ -27,7 +27,7 @@ var testNow = time.Date(2026, 9, 9, 12, 1, 0, 0, time.UTC)
 // fictionalTableJSON prices a fictional region so golden values never depend
 // on the embedded list prices.
 const fictionalTableJSON = `{
-	"schema": "ctrldb.ctrlboard.dev/price-table/v1",
+	"schema": "ctrldb.ctrlboard.dev/price-table/v2",
 	"tableDate": "2026-09-01",
 	"currency": "USD",
 	"sources": [
@@ -40,6 +40,14 @@ const fictionalTableJSON = `{
 	"disks": [
 		{"region": "us-central1", "type": "pd-balanced", "scope": "zonal", "gibHourNanos": 136986, "sourceId": "fixture"},
 		{"region": "us-central1", "type": "pd-standard", "scope": "zonal", "gibHourNanos": 54795, "sourceId": "fixture"}
+	],
+	"components": [
+		{"region": "us-central1", "kind": "cloud-nat", "amountMicros": 0, "basis": "fictional bounded NAT usage", "sourceId": "fixture"},
+		{"region": "us-central1", "kind": "scheduler", "amountMicros": 0, "basis": "fictional bounded Scheduler usage", "sourceId": "fixture"},
+		{"region": "us-central1", "kind": "run", "amountMicros": 0, "basis": "fictional bounded Run usage", "sourceId": "fixture"},
+		{"region": "us-central1", "kind": "storage", "amountMicros": 0, "basis": "fictional bounded Storage usage", "sourceId": "fixture"},
+		{"region": "us-central1", "kind": "logging", "amountMicros": 0, "basis": "fictional bounded logging usage", "sourceId": "fixture"},
+		{"region": "us-central1", "kind": "transient-verification", "amountMicros": 0, "basis": "fictional bounded transient verification usage", "sourceId": "fixture"}
 	]
 }`
 
@@ -202,4 +210,8 @@ func mustProduce(t *testing.T, table Table, caps capOverrides, preflight observa
 		t.Fatalf("ProduceWithTable() unexpected error: %v", err)
 	}
 	return evidence
+}
+
+func fixtureComponent(basis string) bootstrap.PricingComponentEstimate {
+	return bootstrap.PricingComponentEstimate{AmountMicros: 0, SourceIDs: []string{"fixture"}, Basis: basis}
 }

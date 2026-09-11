@@ -40,9 +40,10 @@ func storageFixturePlan(t *testing.T) bootstrap.CompiledPlan {
 		CreatedAt: createdAt, ExpiresAt: createdAt.Add(time.Hour), LocalPolicyHash: hexRepeat("a"), ApprovedPolicyHash: hexRepeat("a"),
 		Pricing: bootstrap.PricingEvidence{MachineType: "e2-medium", Region: storageTestRegion, Zone: "us-central1-a", GuestCPUs: 2, MemoryMiB: 4096,
 			DiskGiB: 100, Instances: 3, LifetimeSeconds: int64((8 * time.Hour) / time.Second), EstimatedRunMicros: 5_000_000, Currency: "USD",
+			Components:     fixturePricingComponents(),
 			PriceTableDate: "2026-09-09", PriceTableRevision: hexRepeat("b"), PriceTableRegions: []string{storageTestRegion},
 			Sources: []bootstrap.PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-09", Selection: "fictional test pricing"}},
-			Schema:  bootstrap.PricingSchemaV2, ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute)},
+			Schema:  bootstrap.PricingSchemaV3, ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute)},
 	}
 	request.Pricing.Revision = revisionOf(t, request.Pricing)
 	grants, err := bootstrap.ExpectedPermissionGrants(configuration, storageTestAccount)
@@ -57,6 +58,18 @@ func storageFixturePlan(t *testing.T) bootstrap.CompiledPlan {
 		t.Fatalf("bootstrap.Compile() error = %v", err)
 	}
 	return plan
+}
+
+func fixturePricingComponents() bootstrap.PricingComponents {
+	estimate := func(amount int64, basis string) bootstrap.PricingComponentEstimate {
+		return bootstrap.PricingComponentEstimate{AmountMicros: amount, SourceIDs: []string{"fixture"}, Basis: basis}
+	}
+	return bootstrap.PricingComponents{
+		Compute: estimate(1_000_000, "maximum compute"), Disks: estimate(1_000_000, "maximum disks"),
+		CloudNAT: estimate(500_000, "bounded NAT"), Scheduler: estimate(500_000, "bounded scheduler"),
+		Run: estimate(500_000, "bounded Run"), Storage: estimate(500_000, "bounded storage"),
+		Logging: estimate(500_000, "bounded logging"), TransientVerification: estimate(500_000, "bounded transient verification"),
+	}
 }
 
 func revisionOf(t *testing.T, value any) string {

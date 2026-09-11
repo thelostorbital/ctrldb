@@ -35,14 +35,24 @@ func validCompileRequest(t *testing.T) CompileRequest {
 		LocalPolicyHash:    repeatedHex("a"),
 		ApprovedPolicyHash: repeatedHex("a"),
 		Pricing: PricingEvidence{
-			MachineType:        "e2-medium",
-			Region:             testRegion,
-			Zone:               testZone,
-			GuestCPUs:          2,
-			MemoryMiB:          4096,
-			DiskGiB:            100,
-			Instances:          3,
-			LifetimeSeconds:    int64((8 * time.Hour) / time.Second),
+			MachineType:     "e2-medium",
+			Region:          testRegion,
+			Zone:            testZone,
+			GuestCPUs:       2,
+			MemoryMiB:       4096,
+			DiskGiB:         100,
+			Instances:       3,
+			LifetimeSeconds: int64((8 * time.Hour) / time.Second),
+			Components: PricingComponents{
+				Compute:               componentEstimate(1_000_000, "maximum compute"),
+				Disks:                 componentEstimate(1_000_000, "maximum disks"),
+				CloudNAT:              componentEstimate(500_000, "bounded NAT"),
+				Scheduler:             componentEstimate(500_000, "bounded scheduler"),
+				Run:                   componentEstimate(500_000, "bounded Run control plane"),
+				Storage:               componentEstimate(500_000, "bounded storage"),
+				Logging:               componentEstimate(500_000, "bounded logging"),
+				TransientVerification: componentEstimate(500_000, "bounded transient verification"),
+			},
 			EstimatedRunMicros: 5_000_000,
 			Currency:           "USD",
 			PriceTableDate:     "2026-09-07",
@@ -50,7 +60,7 @@ func validCompileRequest(t *testing.T) CompileRequest {
 			PriceTableRegions:  []string{testRegion},
 			Sources: []PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing",
 				RetrievedAt: "2026-09-07", Selection: "fictional test pricing"}},
-			Schema:     PricingSchemaV2,
+			Schema:     PricingSchemaV3,
 			ObservedAt: testNow.Add(-time.Minute),
 			ValidUntil: testNow.Add(4 * time.Minute),
 		},
@@ -71,6 +81,10 @@ func validCompileRequest(t *testing.T) CompileRequest {
 	}
 	refreshPermissionRevision(t, &request.Permissions)
 	return request
+}
+
+func componentEstimate(amount int64, basis string) PricingComponentEstimate {
+	return PricingComponentEstimate{AmountMicros: amount, SourceIDs: []string{"fixture"}, Basis: basis}
 }
 
 func refreshPricingRevision(t *testing.T, evidence *PricingEvidence) {

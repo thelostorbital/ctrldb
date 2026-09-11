@@ -56,18 +56,27 @@ func TestTableStalePredicate(t *testing.T) {
 func TestParseTableRejectsMalformedDocuments(t *testing.T) {
 	replace := func(old, new string) string { return strings.Replace(fictionalTableJSON, old, new, 1) }
 	tests := map[string]string{
-		"empty":                     "",
-		"trailing data":             fictionalTableJSON + "{}",
-		"unknown field":             replace(`"currency"`, `"note": "x", "currency"`),
-		"duplicate field":           replace(`"currency": "USD",`, `"currency": "USD", "currency": "USD",`),
-		"case-folded root field":    replace(`"schema"`, `"Schema"`),
-		"case-folded nested field":  replace(`"hourNanos"`, `"HourNanos"`),
-		"case-folded duplicate":     replace(`"currency": "USD",`, `"currency": "USD", "Currency": "USD",`),
-		"wrong schema":              replace("price-table/v1", "price-table/v2"),
-		"non-USD currency":          replace(`"currency": "USD"`, `"currency": "EUR"`),
-		"malformed table date":      replace(`"tableDate": "2026-09-01"`, `"tableDate": "2026-9-1"`),
-		"source after table date":   replace(`"retrievedAt": "2026-09-01"`, `"retrievedAt": "2026-09-02"`),
-		"source before table date":  replace(`"retrievedAt": "2026-09-01"`, `"retrievedAt": "2026-08-31"`),
+		"empty":                    "",
+		"trailing data":            fictionalTableJSON + "{}",
+		"unknown field":            replace(`"currency"`, `"note": "x", "currency"`),
+		"duplicate field":          replace(`"currency": "USD",`, `"currency": "USD", "currency": "USD",`),
+		"case-folded root field":   replace(`"schema"`, `"Schema"`),
+		"case-folded nested field": replace(`"hourNanos"`, `"HourNanos"`),
+		"case-folded duplicate":    replace(`"currency": "USD",`, `"currency": "USD", "Currency": "USD",`),
+		"wrong schema":             replace("price-table/v2", "price-table/v3"),
+		"non-USD currency":         replace(`"currency": "USD"`, `"currency": "EUR"`),
+		"malformed table date":     replace(`"tableDate": "2026-09-01"`, `"tableDate": "2026-9-1"`),
+		"source after table date":  replace(`"retrievedAt": "2026-09-01"`, `"retrievedAt": "2026-09-02"`),
+		"source before table date": replace(`"retrievedAt": "2026-09-01"`, `"retrievedAt": "2026-08-31"`),
+		"source selection whitespace": replace(
+			`"selection": "fictional fixture table"`,
+			`"selection": " fictional fixture table"`,
+		),
+		"source selection control": replace(
+			`"selection": "fictional fixture table"`,
+			`"selection": "fictional\nfixture table"`,
+		),
+		"source selection too long": replace(`fictional fixture table`, strings.Repeat("x", 513)),
 		"non-https source":          replace("https://cloud.google.com", "http://cloud.google.com"),
 		"non-official source":       replace("https://cloud.google.com", "https://pricing.example.invalid"),
 		"no sources":                replace(`"sources": [`, `"sources": [], "unused": [`),
@@ -79,8 +88,22 @@ func TestParseTableRejectsMalformedDocuments(t *testing.T) {
 		"duplicate machine":         replace(`"name": "e2-standard-4", "guestCpus": 4, "memoryMiB": 16384`, `"name": "e2-medium", "guestCpus": 4, "memoryMiB": 16384`),
 		"duplicate disk":            replace(`"type": "pd-standard"`, `"type": "pd-balanced"`),
 		"negative cpu":              replace(`"guestCpus": 2`, `"guestCpus": -2`),
-		"null document":             "null",
-		"array document":            "[]",
+		"unknown component":         replace(`"kind": "cloud-nat"`, `"kind": "future-service"`),
+		"duplicate component":       replace(`"kind": "scheduler"`, `"kind": "cloud-nat"`),
+		"missing component": strings.Replace(
+			fictionalTableJSON,
+			`{"region": "us-central1", "kind": "scheduler", "amountMicros": 0, "basis": "fictional bounded Scheduler usage", "sourceId": "fixture"},`,
+			"",
+			1,
+		),
+		"negative component":         replace(`"amountMicros": 0`, `"amountMicros": -1`),
+		"component unknown source":   replace(`"kind": "cloud-nat", "amountMicros": 0, "basis": "fictional bounded NAT usage", "sourceId": "fixture"`, `"kind": "cloud-nat", "amountMicros": 0, "basis": "fictional bounded NAT usage", "sourceId": "other"`),
+		"component control in basis": replace(`"basis": "fictional bounded NAT usage"`, `"basis": "fictional\nbounded NAT usage"`),
+		"component basis too long":   replace(`fictional bounded NAT usage`, strings.Repeat("x", 513)),
+		"component-only region":      replace(`"region": "us-central1", "kind": "cloud-nat"`, `"region": "europe-west1", "kind": "cloud-nat"`),
+		"v1 cannot carry components": replace("price-table/v2", "price-table/v1"),
+		"null document":              "null",
+		"array document":             "[]",
 	}
 	for name, document := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -138,12 +161,13 @@ func TestParseTableExposesDetachedCopies(t *testing.T) {
 	table := fictionalTable(t)
 	table.Machines()[0].HourNanos = 1
 	table.Disks()[0].GiBHourNanos = 1
+	table.Components()[0].Basis = "tampered"
 	table.Sources()[0].URL = "https://tampered.example.invalid/"
 	regions := table.Regions()
 	regions[0] = "europe-west1"
 	price, ok := table.Machine(testRegion, testMachine)
 	if !ok || price.HourNanos != 33_503_000 || table.Sources()[0].URL != "https://cloud.google.com/fixture-pricing" ||
-		len(table.Regions()) != 1 || table.Regions()[0] != testRegion {
+		len(table.Regions()) != 1 || table.Regions()[0] != testRegion || table.Components()[0].Basis != "fictional bounded NAT usage" {
 		t.Fatal("accessor results are not detached from the table")
 	}
 	if _, ok := table.Machine("europe-west1", testMachine); ok {

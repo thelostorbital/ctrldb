@@ -17,8 +17,8 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
-// Golden evidence for the fictional table: (33,503,000 + 100 × 136,986)
-// nano-USD/h × 3 instances × 8 h = 1,132,838,400 nano-USD → 1,132,839 µUSD.
+// Golden evidence for the fictional table. Compute rounds to 804,072 µUSD;
+// disks round independently to 328,767 µUSD, for 1,132,839 µUSD total.
 const goldenEstimateMicros = int64(1_132_839)
 
 func TestProduceGoldenEvidence(t *testing.T) {
@@ -27,10 +27,18 @@ func TestProduceGoldenEvidence(t *testing.T) {
 
 	expected := bootstrap.PricingEvidence{
 		MachineType: testMachine, Region: testRegion, Zone: testZone, GuestCPUs: 2, MemoryMiB: 4096,
-		DiskGiB: 100, Instances: 3, LifetimeSeconds: 8 * 3600, EstimatedRunMicros: goldenEstimateMicros,
-		Currency: "USD", PriceTableDate: "2026-09-01", PriceTableRevision: table.Revision(),
+		DiskGiB: 100, Instances: 3, LifetimeSeconds: 8 * 3600,
+		Components: bootstrap.PricingComponents{
+			Compute:  bootstrap.PricingComponentEstimate{AmountMicros: 804_072, SourceIDs: []string{"fixture"}, Basis: "maximum instance count and lifetime at the selected machine-hour rate"},
+			Disks:    bootstrap.PricingComponentEstimate{AmountMicros: 328_767, SourceIDs: []string{"fixture"}, Basis: "maximum disk GiB, instance count, and lifetime at the selected disk rate"},
+			CloudNAT: fixtureComponent("fictional bounded NAT usage"), Scheduler: fixtureComponent("fictional bounded Scheduler usage"),
+			Run: fixtureComponent("fictional bounded Run usage"), Storage: fixtureComponent("fictional bounded Storage usage"),
+			Logging: fixtureComponent("fictional bounded logging usage"), TransientVerification: fixtureComponent("fictional bounded transient verification usage"),
+		},
+		EstimatedRunMicros: goldenEstimateMicros,
+		Currency:           "USD", PriceTableDate: "2026-09-01", PriceTableRevision: table.Revision(),
 		PriceTableRegions: []string{testRegion}, Sources: []bootstrap.PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-01", Selection: "fictional fixture table"}},
-		Schema:     bootstrap.PricingSchemaV2,
+		Schema:     bootstrap.PricingSchemaV3,
 		ObservedAt: testNow, ValidUntil: testNow.Add(4 * time.Minute), Revision: evidence.Revision,
 	}
 	if !reflect.DeepEqual(evidence, expected) {
@@ -89,16 +97,16 @@ func TestProduceValidUntilNeverOutlivesTheObservation(t *testing.T) {
 func TestProduceRoundsUpToWholeMicroUSD(t *testing.T) {
 	caps := capOverrides{machineType: testMachine, diskGiB: 1, instances: 1, lifetime: "1h", usdCap: 25}
 	evidence := mustProduce(t, fictionalTable(t), caps, defaultPreflight(t))
-	// 33,503,000 + 136,986 = 33,639,986 nano-USD → 33,639.986 µUSD → 33,640.
+	// Compute is 33,503 µUSD and disk is 136.986 → 137 µUSD.
 	if evidence.EstimatedRunMicros != 33_640 {
 		t.Fatalf("EstimatedRunMicros = %d, want 33640 (rounded up)", evidence.EstimatedRunMicros)
 	}
 
 	caps.lifetime = "10s"
 	evidence = mustProduce(t, fictionalTable(t), caps, defaultPreflight(t))
-	// 33,639,986 × 10 / 3600 = 93,444.405… nano-USD → 93.444… µUSD → 94.
-	if evidence.EstimatedRunMicros != 94 {
-		t.Fatalf("EstimatedRunMicros = %d, want 94 (rounded up)", evidence.EstimatedRunMicros)
+	// Compute rounds to 94 µUSD and disk independently rounds to 1 µUSD.
+	if evidence.EstimatedRunMicros != 95 {
+		t.Fatalf("EstimatedRunMicros = %d, want 95 (separately rounded)", evidence.EstimatedRunMicros)
 	}
 }
 
@@ -120,6 +128,13 @@ func TestProduceCapBoundary(t *testing.T) {
 func TestProduceRefusesUnrepresentableEstimate(t *testing.T) {
 	caps := capOverrides{machineType: testMachine, diskGiB: 1_000_000_000_000, instances: 100, lifetime: "8760h", usdCap: 25}
 	_, err := ProduceWithTable(fictionalTable(t), harnessConfiguration(t, caps), defaultPreflight(t), testNow)
+	if !errors.Is(err, ErrUnrepresentableCost) {
+		t.Fatalf("error = %v, want ErrUnrepresentableCost", err)
+	}
+}
+
+func TestRoundedMicrosRefusesIntermediateOverflow(t *testing.T) {
+	_, err := roundedMicros(1, int64(^uint64(0)>>1), int64(^uint64(0)>>1), int64(^uint64(0)>>1))
 	if !errors.Is(err, ErrUnrepresentableCost) {
 		t.Fatalf("error = %v, want ErrUnrepresentableCost", err)
 	}
@@ -203,6 +218,17 @@ func TestProduceRejectsUnparsedTable(t *testing.T) {
 	_, err := ProduceWithTable(Table{}, harnessConfiguration(t, defaultCaps()), defaultPreflight(t), testNow)
 	if !errors.Is(err, ErrInvalidPriceTable) {
 		t.Fatalf("error = %v, want ErrInvalidPriceTable", err)
+	}
+}
+
+func TestProduceRefusesToTreatMissingAncillaryComponentsAsFree(t *testing.T) {
+	embedded, parseErr := EmbeddedTable()
+	if parseErr != nil {
+		t.Fatalf("EmbeddedTable() unexpected error: %v", parseErr)
+	}
+	_, err := ProduceWithTable(embedded, harnessConfiguration(t, defaultCaps()), defaultPreflight(t), testNow)
+	if !errors.Is(err, ErrIncompleteComponents) {
+		t.Fatalf("error = %v, want ErrIncompleteComponents", err)
 	}
 }
 

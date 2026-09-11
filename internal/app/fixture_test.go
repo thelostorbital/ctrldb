@@ -68,16 +68,29 @@ func fixtureCompileRequest(t *testing.T) bootstrap.CompileRequest {
 		Pricing: bootstrap.PricingEvidence{
 			MachineType: "e2-medium", Region: testRegion, Zone: testZone, GuestCPUs: 2, MemoryMiB: 4096, DiskGiB: 100,
 			Instances: 3, LifetimeSeconds: int64((8 * time.Hour) / time.Second), EstimatedRunMicros: 5_000_000,
-			Currency: "USD", PriceTableDate: "2026-09-07", PriceTableRevision: strings.Repeat("b", 64),
+			Components: fixturePricingComponents(),
+			Currency:   "USD", PriceTableDate: "2026-09-07", PriceTableRevision: strings.Repeat("b", 64),
 			PriceTableRegions: []string{testRegion}, Sources: []bootstrap.PricingSource{{
 				ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-07", Selection: "fictional test pricing",
-			}}, Schema: bootstrap.PricingSchemaV2,
+			}}, Schema: bootstrap.PricingSchemaV3,
 			ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(4 * time.Minute),
 		},
 	}
 	request.Pricing.Revision = revisionOf(t, request.Pricing)
 	request.Permissions = fixturePermissionEvidence(t, testNow.Add(-time.Minute), testNow.Add(4*time.Minute), nil)
 	return request
+}
+
+func fixturePricingComponents() bootstrap.PricingComponents {
+	estimate := func(amount int64, basis string) bootstrap.PricingComponentEstimate {
+		return bootstrap.PricingComponentEstimate{AmountMicros: amount, SourceIDs: []string{"fixture"}, Basis: basis}
+	}
+	return bootstrap.PricingComponents{
+		Compute: estimate(1_000_000, "maximum compute"), Disks: estimate(1_000_000, "maximum disks"),
+		CloudNAT: estimate(500_000, "bounded NAT"), Scheduler: estimate(500_000, "bounded scheduler"),
+		Run: estimate(500_000, "bounded Run"), Storage: estimate(500_000, "bounded storage"),
+		Logging: estimate(500_000, "bounded logging"), TransientVerification: estimate(500_000, "bounded transient verification"),
+	}
 }
 
 // fixturePermissionEvidence returns exact fresh evidence for every step, or

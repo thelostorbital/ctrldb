@@ -31,6 +31,7 @@ func TestParseCompiledPlanRejectsMalformedOrNoncanonicalDocuments(t *testing.T) 
 		{name: "duplicate top level", encoded: []byte(`{"schemaVersion":"a","schemaVersion":"b","payload":{},"documentSha256":"` + repeatedHex("a") + `"}`)},
 		{name: "unknown top level", encoded: addTopLevelField(t, valid, "unknown", true)},
 		{name: "wrong schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "wf-test-plan/v3" })},
+		{name: "superseded v4 schema", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.SchemaVersion = "ctrldb.ctrlboard.dev/wf-test-plan/v4" })},
 		{name: "outer hash mismatch", encoded: rewriteWire(t, valid, func(wire *compiledWireV1) { wire.DocumentSHA256 = repeatedHex("f") })},
 	}
 	for _, test := range tests {
@@ -113,6 +114,8 @@ func TestParseCompiledPlanRejectsRehashedSemanticTampering(t *testing.T) {
 		{name: "pricing table revision", mutate: func(value *compiledPayloadV1) { value.Pricing.PriceTableRevision = repeatedHex("c") }},
 		{name: "pricing region coverage", mutate: func(value *compiledPayloadV1) { value.Pricing.PriceTableRegions[0] = "europe-west1" }},
 		{name: "pricing source", mutate: func(value *compiledPayloadV1) { value.Pricing.Sources[0].Selection = "different table rows" }},
+		{name: "pricing component", mutate: func(value *compiledPayloadV1) { value.Pricing.Components.CloudNAT.AmountMicros++ }},
+		{name: "pricing component source", mutate: func(value *compiledPayloadV1) { value.Pricing.Components.Run.SourceIDs[0] = "missing" }},
 		{name: "permission proof", mutate: func(value *compiledPayloadV1) { value.Permissions.Grants[0].Granted = false }},
 		{name: "machine shape bypass", mutate: func(value *compiledPayloadV1) { value.Limits.MaximumGuestCPUs++ }},
 		{name: "resource fingerprint", mutate: func(value *compiledPayloadV1) { value.DesiredResources[0].DesiredStateFingerprint = repeatedHex("c") }},
@@ -256,7 +259,7 @@ func rehashedMutation(t *testing.T, compiled CompiledPlan, mutate func(*compiled
 	if err != nil {
 		t.Fatalf("hashJSON(payload) unexpected error: %v", err)
 	}
-	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV4, Payload: payload, DocumentSHA256: hash})
+	encoded, err := json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV5, Payload: payload, DocumentSHA256: hash})
 	if err != nil {
 		t.Fatalf("json.Marshal(wire) unexpected error: %v", err)
 	}

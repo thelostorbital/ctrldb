@@ -20,11 +20,15 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
 	// TableSchemaV1 identifies the embedded price-table document format.
 	TableSchemaV1 = "ctrldb.ctrlboard.dev/price-table/v1"
+	// TableSchemaV2 adds the six separately rounded, source-bound ancillary
+	// component ceilings required for a complete run estimate.
+	TableSchemaV2 = "ctrldb.ctrlboard.dev/price-table/v2"
 	// TableCurrency is the only currency the table and evidence may carry.
 	TableCurrency = "USD"
 	// StaleAfter is the IMPLEMENTATION.md stale-release threshold for the
@@ -47,10 +51,10 @@ var (
 	sourceIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	httpsPattern    = regexp.MustCompile(`^https://cloud\.google\.com/[^\s"]*$`)
 	allowedTableKey = map[string]struct{}{
-		"schema": {}, "tableDate": {}, "currency": {}, "sources": {}, "machines": {}, "disks": {},
+		"schema": {}, "tableDate": {}, "currency": {}, "sources": {}, "machines": {}, "disks": {}, "components": {},
 		"id": {}, "url": {}, "retrievedAt": {}, "selection": {},
 		"region": {}, "name": {}, "guestCpus": {}, "memoryMiB": {}, "hourNanos": {}, "sourceId": {},
-		"type": {}, "scope": {}, "gibHourNanos": {},
+		"type": {}, "scope": {}, "gibHourNanos": {}, "kind": {}, "amountMicros": {}, "basis": {},
 	}
 )
 
@@ -86,27 +90,59 @@ type DiskPrice struct {
 	SourceID     string `json:"sourceId"`
 }
 
+type ComponentKind string
+
+const (
+	ComponentCloudNAT              ComponentKind = "cloud-nat"
+	ComponentScheduler             ComponentKind = "scheduler"
+	ComponentRun                   ComponentKind = "run"
+	ComponentStorage               ComponentKind = "storage"
+	ComponentLogging               ComponentKind = "logging"
+	ComponentTransientVerification ComponentKind = "transient-verification"
+)
+
+var componentKinds = []ComponentKind{
+	ComponentCloudNAT, ComponentScheduler, ComponentRun,
+	ComponentStorage, ComponentLogging, ComponentTransientVerification,
+}
+
+// ComponentPrice is one already upward-rounded run ceiling in micro-USD. Its
+// basis states the bounded usage quantity used to obtain the amount.
+type ComponentPrice struct {
+	Region       string        `json:"region"`
+	Kind         ComponentKind `json:"kind"`
+	AmountMicros int64         `json:"amountMicros"`
+	Basis        string        `json:"basis"`
+	SourceID     string        `json:"sourceId"`
+}
+
 type tableWire struct {
-	Schema    string         `json:"schema"`
-	TableDate string         `json:"tableDate"`
-	Currency  string         `json:"currency"`
-	Sources   []Source       `json:"sources"`
-	Machines  []MachinePrice `json:"machines"`
-	Disks     []DiskPrice    `json:"disks"`
+	Schema     string           `json:"schema"`
+	TableDate  string           `json:"tableDate"`
+	Currency   string           `json:"currency"`
+	Sources    []Source         `json:"sources"`
+	Machines   []MachinePrice   `json:"machines"`
+	Disks      []DiskPrice      `json:"disks"`
+	Components []ComponentPrice `json:"components,omitempty"`
 }
 
 // Table is an immutable, validated list-price table.
 type Table struct {
-	wire     tableWire
-	date     time.Time
-	revision string
-	machines map[machineKey]MachinePrice
-	disks    map[diskKey]DiskPrice
+	wire       tableWire
+	date       time.Time
+	revision   string
+	machines   map[machineKey]MachinePrice
+	disks      map[diskKey]DiskPrice
+	components map[componentKey]ComponentPrice
 }
 
 type machineKey struct{ region, name string }
 
 type diskKey struct{ region, diskType, scope string }
+type componentKey struct {
+	region string
+	kind   ComponentKind
+}
 
 // EmbeddedTable parses and validates the table compiled into the binary.
 func EmbeddedTable() (Table, error) {
@@ -135,7 +171,7 @@ func ParseTable(encoded []byte) (Table, error) {
 }
 
 func buildTable(wire tableWire, encoded []byte) (Table, error) {
-	if wire.Schema != TableSchemaV1 || wire.Currency != TableCurrency {
+	if (wire.Schema != TableSchemaV1 && wire.Schema != TableSchemaV2) || wire.Currency != TableCurrency {
 		return Table{}, invalidTable("schema or currency")
 	}
 	date, ok := parseDate(wire.TableDate)
@@ -154,11 +190,74 @@ func buildTable(wire tableWire, encoded []byte) (Table, error) {
 	if err != nil {
 		return Table{}, err
 	}
+	components, err := indexComponents(wire.Schema, wire.Components, sources, machines, disks)
+	if err != nil {
+		return Table{}, err
+	}
 	digest := sha256.Sum256(encoded)
 	return Table{
 		wire: cloneWire(wire), date: date, revision: hex.EncodeToString(digest[:]),
-		machines: machines, disks: disks,
+		machines: machines, disks: disks, components: components,
 	}, nil
+}
+
+func indexComponents(
+	schema string,
+	prices []ComponentPrice,
+	sources map[string]struct{},
+	machines map[machineKey]MachinePrice,
+	disks map[diskKey]DiskPrice,
+) (map[componentKey]ComponentPrice, error) {
+	if schema == TableSchemaV1 {
+		if len(prices) != 0 {
+			return nil, invalidTable("v1 component price")
+		}
+		return map[componentKey]ComponentPrice{}, nil
+	}
+	result := make(map[componentKey]ComponentPrice, len(prices))
+	for _, price := range prices {
+		if !regionPattern.MatchString(price.Region) || !knownComponentKind(price.Kind) ||
+			price.AmountMicros < 0 || price.AmountMicros > MaximumExactMicros ||
+			price.Basis == "" || price.Basis != strings.TrimSpace(price.Basis) || len(price.Basis) > 512 ||
+			strings.IndexFunc(price.Basis, unicode.IsControl) >= 0 {
+			return nil, invalidTable("component price")
+		}
+		if _, cited := sources[price.SourceID]; !cited {
+			return nil, invalidTable("component price source")
+		}
+		key := componentKey{region: price.Region, kind: price.Kind}
+		if _, duplicate := result[key]; duplicate {
+			return nil, invalidTable("duplicate component price")
+		}
+		result[key] = price
+	}
+	regions := make(map[string]struct{}, len(machines)+len(disks))
+	for key := range machines {
+		regions[key.region] = struct{}{}
+	}
+	for key := range disks {
+		regions[key.region] = struct{}{}
+	}
+	for region := range regions {
+		for _, kind := range componentKinds {
+			if _, ok := result[componentKey{region: region, kind: kind}]; !ok {
+				return nil, invalidTable("incomplete component region")
+			}
+		}
+	}
+	if len(result) != len(regions)*len(componentKinds) {
+		return nil, invalidTable("component region without machine or disk prices")
+	}
+	return result, nil
+}
+
+func knownComponentKind(kind ComponentKind) bool {
+	for _, expected := range componentKinds {
+		if kind == expected {
+			return true
+		}
+	}
+	return false
 }
 
 func indexSources(sources []Source, tableDate time.Time) (map[string]struct{}, error) {
@@ -169,7 +268,9 @@ func indexSources(sources []Source, tableDate time.Time) (map[string]struct{}, e
 	for _, source := range sources {
 		retrieved, ok := parseDate(source.RetrievedAt)
 		if !sourceIDPattern.MatchString(source.ID) || !httpsPattern.MatchString(source.URL) ||
-			strings.TrimSpace(source.Selection) == "" || !ok || !retrieved.Equal(tableDate) {
+			source.Selection == "" || source.Selection != strings.TrimSpace(source.Selection) ||
+			len(source.Selection) > 512 || strings.IndexFunc(source.Selection, unicode.IsControl) >= 0 ||
+			!ok || !retrieved.Equal(tableDate) {
 			return nil, invalidTable("source citation")
 		}
 		if _, duplicate := seen[source.ID]; duplicate {
@@ -259,6 +360,11 @@ func (table Table) Machines() []MachinePrice {
 // Disks returns detached copies of every priced disk type.
 func (table Table) Disks() []DiskPrice { return append([]DiskPrice(nil), table.wire.Disks...) }
 
+// Components returns detached ancillary price rows.
+func (table Table) Components() []ComponentPrice {
+	return append([]ComponentPrice(nil), table.wire.Components...)
+}
+
 // Stale reports whether the table is older than StaleAfter at the given
 // instant. A zero table is always stale.
 func (table Table) Stale(now time.Time) bool {
@@ -283,10 +389,16 @@ func (table Table) Disk(region, diskType, scope string) (DiskPrice, bool) {
 	return price, ok
 }
 
+func (table Table) component(region string, kind ComponentKind) (ComponentPrice, bool) {
+	price, ok := table.components[componentKey{region: region, kind: kind}]
+	return price, ok
+}
+
 func cloneWire(wire tableWire) tableWire {
 	wire.Sources = append([]Source(nil), wire.Sources...)
 	wire.Machines = append([]MachinePrice(nil), wire.Machines...)
 	wire.Disks = append([]DiskPrice(nil), wire.Disks...)
+	wire.Components = append([]ComponentPrice(nil), wire.Components...)
 	return wire
 }
 

@@ -38,9 +38,10 @@ func fixturePlan(t *testing.T) bootstrap.CompiledPlan {
 		Pricing: bootstrap.PricingEvidence{
 			MachineType: "e2-medium", Region: fixtureRegion, Zone: fixtureZone, GuestCPUs: 2, MemoryMiB: 4096,
 			DiskGiB: 100, Instances: 3, LifetimeSeconds: int64((8 * time.Hour) / time.Second), EstimatedRunMicros: 5_000_000,
-			Currency: "USD", PriceTableDate: "2026-09-09", PriceTableRevision: repeatHex("b"),
+			Components: fixturePricingComponents(),
+			Currency:   "USD", PriceTableDate: "2026-09-09", PriceTableRevision: repeatHex("b"),
 			PriceTableRegions: []string{fixtureRegion}, Sources: []bootstrap.PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-09", Selection: "fictional test pricing"}},
-			Schema:     bootstrap.PricingSchemaV2,
+			Schema:     bootstrap.PricingSchemaV3,
 			ObservedAt: fixtureNow.Add(-time.Minute), ValidUntil: fixtureNow.Add(4 * time.Minute),
 		},
 	}
@@ -59,6 +60,18 @@ func fixturePlan(t *testing.T) bootstrap.CompiledPlan {
 		t.Fatalf("bootstrap.Compile() unexpected error: %v", err)
 	}
 	return plan
+}
+
+func fixturePricingComponents() bootstrap.PricingComponents {
+	estimate := func(amount int64, basis string) bootstrap.PricingComponentEstimate {
+		return bootstrap.PricingComponentEstimate{AmountMicros: amount, SourceIDs: []string{"fixture"}, Basis: basis}
+	}
+	return bootstrap.PricingComponents{
+		Compute: estimate(1_000_000, "maximum compute"), Disks: estimate(1_000_000, "maximum disks"),
+		CloudNAT: estimate(500_000, "bounded NAT"), Scheduler: estimate(500_000, "bounded scheduler"),
+		Run: estimate(500_000, "bounded Run"), Storage: estimate(500_000, "bounded storage"),
+		Logging: estimate(500_000, "bounded logging"), TransientVerification: estimate(500_000, "bounded transient verification"),
+	}
 }
 
 func fixtureRevision(t *testing.T, value any) string {

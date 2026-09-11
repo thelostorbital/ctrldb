@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/app"
+	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/observation"
@@ -212,7 +213,15 @@ func TestPlanRevalidatesClockAndEvidenceBeforeWriting(t *testing.T) {
 }
 
 func TestShowPlanGoldenOutputs(t *testing.T) {
-	t.Parallel()
+	if *update {
+		encoded, err := fixtureCompiledPlan(t).CanonicalJSON()
+		if err != nil {
+			t.Fatalf("encode fixture plan: %v", err)
+		}
+		if err := os.WriteFile("testdata/wf-test-plan.json", encoded, 0o644); err != nil {
+			t.Fatalf("write fixture plan: %v", err)
+		}
+	}
 	human := runCLI(t, Providers{}, fixedNow, "test-harness", "show-plan", "testdata/wf-test-plan.json")
 	if human.code != ExitOK || human.stderr != "" {
 		t.Fatalf("show-plan = %+v", human)
@@ -223,8 +232,10 @@ func TestShowPlanGoldenOutputs(t *testing.T) {
 		t.Fatalf("show-plan --json = %+v", asJSON)
 	}
 	var packet Packet
-	if err := json.Unmarshal([]byte(asJSON.stdout), &packet); err != nil || packet.Schema != PacketSchemaV3 || packet.ApprovalReady ||
-		len(packet.Blockers) != 4 || packet.Hashes.EnvelopeHash != "" || len(packet.Resources) != 24 || len(packet.Steps) != 18 {
+	if err := json.Unmarshal([]byte(asJSON.stdout), &packet); err != nil || packet.Schema != PacketSchemaV4 || packet.ApprovalReady ||
+		len(packet.Blockers) != 3 || packet.Hashes.EnvelopeHash != "" || len(packet.Resources) != 24 || len(packet.Steps) != 18 ||
+		packet.Cost.PriceTableRevision != strings.Repeat("b", 64) || len(packet.Cost.PriceTableRegions) != 1 ||
+		len(packet.Cost.Sources) != 1 || packet.Cost.Sources[0].ID != "fixture" {
 		t.Fatalf("packet decode = %v (%d resources, %d steps)", err, len(packet.Resources), len(packet.Steps))
 	}
 	compareGolden(t, "testdata/show-plan.golden.json", asJSON.stdout)
@@ -264,7 +275,7 @@ func TestShowPlanRejectsUnavailableTrustedClock(t *testing.T) {
 
 func TestRenderRedactsSecretShapes(t *testing.T) {
 	t.Parallel()
-	packet := Packet{Schema: PacketSchemaV3, Plan: PacketPlan{PlanID: "plan-0123456789abcdef", Account: "token=ya29.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"}}
+	packet := Packet{Schema: PacketSchemaV4, Plan: PacketPlan{PlanID: "plan-0123456789abcdef", Account: "token=ya29.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"}}
 	packet.Recovery.Risks = []string{"-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----", "password: hunter2"}
 	rendered := strings.Join(RenderPacket(packet), "\n")
 	for _, secret := range []string{"ya29.", "MIIB", "hunter2"} {
@@ -354,13 +365,67 @@ func (observer *fakeObserver) ObserveHarness(_ context.Context, request gcp.Harn
 type fakeProviders struct{ t *testing.T }
 
 func (providers fakeProviders) savedPlan() bootstrap.CompiledPlan {
-	encoded, err := os.ReadFile("testdata/wf-test-plan.json")
+	return fixtureCompiledPlan(providers.t)
+}
+
+func fixtureCompiledPlan(t *testing.T) bootstrap.CompiledPlan {
+	t.Helper()
+	manifest, err := os.ReadFile("testdata/manifest-disposable.json")
 	if err != nil {
-		providers.t.Fatalf("read fixture: %v", err)
+		t.Fatalf("read fixture manifest: %v", err)
 	}
-	plan, err := bootstrap.ParseCompiledPlan(encoded)
+	document, err := config.DecodeManifest(manifest)
 	if err != nil {
-		providers.t.Fatalf("parse fixture: %v", err)
+		t.Fatalf("decode fixture manifest: %v", err)
+	}
+	configuration, err := config.HarnessConfigurationFromManifest(document)
+	if err != nil {
+		t.Fatalf("project fixture manifest: %v", err)
+	}
+	preflight, err := (&fakeObserver{t: t}).ObserveHarness(context.Background(), gcp.HarnessReadRequest{
+		Account: fixtureAccount, Configuration: configuration, RequiredAPIs: bootstrap.RequiredAPIs(),
+	})
+	if err != nil {
+		t.Fatalf("build fixture preflight: %v", err)
+	}
+	estimate := func(amount int64, basis string) bootstrap.PricingComponentEstimate {
+		return bootstrap.PricingComponentEstimate{AmountMicros: amount, SourceIDs: []string{"fixture"}, Basis: basis}
+	}
+	pricing := bootstrap.PricingEvidence{
+		MachineType: "e2-medium", Region: fixtureRegion, Zone: fixtureZone, GuestCPUs: 2, MemoryMiB: 4096,
+		DiskGiB: 100, Instances: 3, LifetimeSeconds: int64((8 * time.Hour) / time.Second),
+		Components: bootstrap.PricingComponents{
+			Compute: estimate(1_000_000, "maximum compute"), Disks: estimate(1_000_000, "maximum disks"),
+			CloudNAT: estimate(500_000, "bounded NAT"), Scheduler: estimate(500_000, "bounded scheduler"),
+			Run: estimate(500_000, "bounded Run"), Storage: estimate(500_000, "bounded storage"),
+			Logging: estimate(500_000, "bounded logging"), TransientVerification: estimate(500_000, "bounded transient verification"),
+		},
+		EstimatedRunMicros: 5_000_000, Currency: "USD", PriceTableDate: "2026-09-07",
+		PriceTableRevision: strings.Repeat("b", 64), PriceTableRegions: []string{fixtureRegion},
+		Sources: []bootstrap.PricingSource{{ID: "fixture", URL: "https://cloud.google.com/fixture-pricing", RetrievedAt: "2026-09-07", Selection: "fictional test pricing"}},
+		Schema:  bootstrap.PricingSchemaV3, ObservedAt: fixedNow.Add(-time.Minute), ValidUntil: fixedNow.Add(4 * time.Minute),
+	}
+	pricing.Revision = revision(t, pricing)
+	grants, err := bootstrap.ExpectedPermissionGrants(configuration, fixtureAccount)
+	if err != nil {
+		t.Fatalf("build fixture grants: %v", err)
+	}
+	permissions := bootstrap.PermissionEvidence{
+		Account: fixtureAccount, Project: fixtureProject, Schema: bootstrap.PermissionEvidenceSchemaV2,
+		ObservedAt: fixedNow.Add(-time.Minute), ValidUntil: fixedNow.Add(4 * time.Minute), Grants: grants,
+	}
+	permissions.Revision = revision(t, permissions)
+	snapshot, err := config.BuildPolicySnapshot(document)
+	if err != nil {
+		t.Fatalf("build fixture policy snapshot: %v", err)
+	}
+	plan, err := bootstrap.Compile(bootstrap.CompileRequest{
+		Configuration: configuration, Preflight: preflight, PlanID: "plan-0123456789abcdef",
+		CreatedAt: fixedNow, ExpiresAt: fixedNow.Add(time.Hour), LocalPolicyHash: snapshot.SHA256(), ApprovedPolicyHash: snapshot.SHA256(),
+		Pricing: pricing, Permissions: permissions,
+	})
+	if err != nil {
+		t.Fatalf("compile fixture plan: %v", err)
 	}
 	return plan
 }

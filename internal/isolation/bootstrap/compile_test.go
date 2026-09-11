@@ -334,6 +334,26 @@ func TestCompileRejectsUnresolvedOrAmbiguousPricing(t *testing.T) {
 		{name: "non-official source", mutate: func(value *CompileRequest) { value.Pricing.Sources[0].URL = "https://example.invalid/pricing" }},
 		{name: "source date mismatch", mutate: func(value *CompileRequest) { value.Pricing.Sources[0].RetrievedAt = "2026-09-06" }},
 		{name: "blank source selection", mutate: func(value *CompileRequest) { value.Pricing.Sources[0].Selection = " " }},
+		{name: "source selection with control character", mutate: func(value *CompileRequest) {
+			value.Pricing.Sources[0].Selection = "machine price\nforeign text"
+		}},
+		{name: "source selection too long", mutate: func(value *CompileRequest) {
+			value.Pricing.Sources[0].Selection = strings.Repeat("x", 513)
+		}},
+		{name: "component sum mismatch", mutate: func(value *CompileRequest) { value.Pricing.Components.Logging.AmountMicros++ }},
+		{name: "component missing basis", mutate: func(value *CompileRequest) { value.Pricing.Components.Storage.Basis = "" }},
+		{name: "component basis with control character", mutate: func(value *CompileRequest) {
+			value.Pricing.Components.Storage.Basis = "bounded\nusage"
+		}},
+		{name: "component basis too long", mutate: func(value *CompileRequest) {
+			value.Pricing.Components.Storage.Basis = strings.Repeat("x", 513)
+		}},
+		{name: "component missing source", mutate: func(value *CompileRequest) { value.Pricing.Components.Scheduler.SourceIDs = nil }},
+		{name: "component unknown source", mutate: func(value *CompileRequest) { value.Pricing.Components.Run.SourceIDs[0] = "other" }},
+		{name: "component duplicate source", mutate: func(value *CompileRequest) {
+			value.Pricing.Components.CloudNAT.SourceIDs = []string{"fixture", "fixture"}
+		}},
+		{name: "negative component", mutate: func(value *CompileRequest) { value.Pricing.Components.TransientVerification.AmountMicros = -1 }},
 		{name: "expired pricing", mutate: func(value *CompileRequest) { value.Pricing.ValidUntil = value.CreatedAt }},
 		{name: "unknown schema", mutate: func(value *CompileRequest) { value.Pricing.Schema = "pricing/v2" }},
 	}
@@ -369,6 +389,7 @@ func TestCompileAcceptsExactIntegerCostBoundary(t *testing.T) {
 	t.Parallel()
 
 	request := validCompileRequest(t)
+	request.Pricing.Components.Compute.AmountMicros += 20_000_000
 	request.Pricing.EstimatedRunMicros = 25_000_000
 	refreshPricingRevision(t, &request.Pricing)
 	compiled := mustCompile(t, request)
@@ -420,6 +441,7 @@ func TestCompiledPlanGettersAreDetached(t *testing.T) {
 	pricing := compiled.Pricing()
 	pricing.PriceTableRegions[0] = "tampered"
 	pricing.Sources[0].URL = "https://cloud.google.com/tampered"
+	pricing.Components.Compute.SourceIDs[0] = "tampered"
 	if !bytes.Equal(original, mustCanonical(t, compiled)) {
 		t.Fatal("detached getter mutation changed compiled plan")
 	}

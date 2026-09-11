@@ -1,5 +1,4 @@
 WF-TEST-01 apply packet · NOT APPROVAL-READY · plan plan-0123456789abcdef · AP-3 security-sensitive · valid
-blocker: component estimates for Cloud NAT, Scheduler, Run, Storage, logging, and transient tests are not sealed in PlanV1
 blocker: exact T5 IAM binding members, roles, and conditions are not serialized as reviewable PlanV1 fields
 blocker: BootstrapEnvelopeV2 has not been sealed, so its immutable hash is absent
 blocker: live pricing, permission, storage, mutation, and T8 verification adapters are not wired
@@ -70,7 +69,17 @@ created 2026-09-07T12:30:00Z · expires 2026-09-07T13:30:00Z · generated 2026-0
    T8 success persists pending/unusable -> open/usable as one compare-and-swap; failure keeps pending/unusable
 
 4. Cost
-   estimated disposable run USD 5.000000 · approved ceiling USD 25.000000 · price table 2026-09-07
+   estimated disposable run USD 5.000000 · approved ceiling USD 25.000000 · price table 2026-09-07 · revision bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+   table regions: us-central1
+   source fixture · https://cloud.google.com/fixture-pricing · retrieved 2026-09-07 · fictional test pricing
+   Compute                USD 1.000000 · maximum compute · sources fixture
+   disks                  USD 1.000000 · maximum disks · sources fixture
+   Cloud NAT              USD 0.500000 · bounded NAT · sources fixture
+   Scheduler              USD 0.500000 · bounded scheduler · sources fixture
+   Run                    USD 0.500000 · bounded Run · sources fixture
+   Storage                USD 0.500000 · bounded storage · sources fixture
+   logging                USD 0.500000 · bounded logging · sources fixture
+   transient verification USD 0.500000 · bounded transient verification · sources fixture
    caps: e2-medium · 3 instances · 100 GiB disk · 28800 s lifetime
    permanent residuals (Cloud NAT, retained audit data, control bucket): audit bucket with locked 365-day retention; versioned control bucket; test harness singletons
 
@@ -119,7 +128,7 @@ created 2026-09-07T12:30:00Z · expires 2026-09-07T13:30:00Z · generated 2026-0
 
 8. Immutable hashes
    PlanV1 e18cce999c39e0e1fb85fd264a26bb535b4b2702d825f64edd726026f6278e4a
-   document 49e8199295888e52aa0ebb8d67c0c2f54f9bfd611dc5fb29dd57e23c039d6e5c
+   document b8f0a60cfffa71f3ec6fe07e5e87f60c2fd601e5eccd2c7539b66e21a1725370
    envelope binding 6d51e9485d053c54419727996935bbd653e4635e22516da7b68006630d75ae2e
    manifest 0a52f12505defc5b38bb0484e79f6d2e1b28cd3f5ed84539da8d23e814bda46d
    observation fe7a96a96bd62e73228bee1be40986b089836744f69361d9bcfdf5ca3e3f9ff6 · permissions 396a4f673f6b6dec7fb079aa49b0bf136457449bc97d58467d164fca6cefc6db

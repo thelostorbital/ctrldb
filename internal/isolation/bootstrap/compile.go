@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/domain"
@@ -24,7 +25,7 @@ import (
 )
 
 const (
-	PricingSchemaV2            = "ctrldb.ctrlboard.dev/pricing-evidence/v2"
+	PricingSchemaV3            = "ctrldb.ctrlboard.dev/pricing-evidence/v3"
 	minimumPlanValidity        = 30 * time.Minute
 	maximumPricingAge          = 31 * 24 * time.Hour
 	maximumExactMicros         = int64(1 << 53)
@@ -192,7 +193,7 @@ func validateCompileRequest(request CompileRequest) error {
 
 func validatePricing(request CompileRequest) error {
 	price := request.Pricing
-	if price.Schema != PricingSchemaV2 || !sha256Pattern.MatchString(price.Revision) ||
+	if price.Schema != PricingSchemaV3 || !sha256Pattern.MatchString(price.Revision) ||
 		!sha256Pattern.MatchString(price.PriceTableRevision) ||
 		price.MachineType != request.Configuration.Caps().MaxMachineType() ||
 		price.Region != request.Configuration.Region() || price.Zone != request.Configuration.Zone() ||
@@ -215,6 +216,9 @@ func validatePricing(request CompileRequest) error {
 	}
 	if !validPricingProvenance(price) {
 		return invalidCompile("pricing provenance")
+	}
+	if !validPricingComponents(price) {
+		return invalidCompile("pricing components")
 	}
 	if revision, err := pricingEvidenceRevision(price); err != nil || revision != price.Revision {
 		return invalidCompile("pricing revision")
@@ -249,11 +253,52 @@ func validPricingProvenance(price PricingEvidence) bool {
 	for index, source := range price.Sources {
 		if !pricingSourceIDPattern.MatchString(source.ID) || !pricingSourceURLPattern.MatchString(source.URL) ||
 			strings.TrimSpace(source.Selection) == "" || source.Selection != strings.TrimSpace(source.Selection) ||
+			len(source.Selection) > 512 || strings.IndexFunc(source.Selection, unicode.IsControl) >= 0 ||
 			source.RetrievedAt != price.PriceTableDate || (index > 0 && price.Sources[index-1].ID >= source.ID) {
 			return false
 		}
 	}
 	return regionPresent
+}
+
+func validPricingComponents(price PricingEvidence) bool {
+	sources := make(map[string]struct{}, len(price.Sources))
+	for _, source := range price.Sources {
+		sources[source.ID] = struct{}{}
+	}
+	total := int64(0)
+	for _, component := range pricingComponentEstimates(&price.Components) {
+		if component.AmountMicros < 0 || component.AmountMicros > maximumExactMicros ||
+			component.Basis == "" || component.Basis != strings.TrimSpace(component.Basis) ||
+			len(component.Basis) > 512 || strings.IndexFunc(component.Basis, unicode.IsControl) >= 0 ||
+			len(component.SourceIDs) == 0 {
+			return false
+		}
+		for index, sourceID := range component.SourceIDs {
+			if _, ok := sources[sourceID]; !ok ||
+				index > 0 && component.SourceIDs[index-1] >= sourceID {
+				return false
+			}
+		}
+		if total > maximumExactMicros-component.AmountMicros {
+			return false
+		}
+		total += component.AmountMicros
+	}
+	return total == price.EstimatedRunMicros
+}
+
+func pricingComponentEstimates(components *PricingComponents) []*PricingComponentEstimate {
+	return []*PricingComponentEstimate{
+		&components.Compute,
+		&components.Disks,
+		&components.CloudNAT,
+		&components.Scheduler,
+		&components.Run,
+		&components.Storage,
+		&components.Logging,
+		&components.TransientVerification,
+	}
 }
 
 func pricingEvidenceRevision(value PricingEvidence) (string, error) {

@@ -38,7 +38,7 @@ func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	if err != nil || digest != value.documentHash {
 		return nil, invalidCompiled("document hash")
 	}
-	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV4, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
+	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV5, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
 }
 
 // ParseCompiledPlan accepts only canonical JSON with a complete valid
@@ -60,7 +60,7 @@ func ParseCompiledPlan(encoded []byte) (CompiledPlan, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return CompiledPlan{}, invalidCompiled("trailing data")
 	}
-	if wire.SchemaVersion != CompiledPlanSchemaV4 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
+	if wire.SchemaVersion != CompiledPlanSchemaV5 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
 		return CompiledPlan{}, invalidCompiled("schema or document hash")
 	}
 	contract, err := validateCompiledPayload(wire.Payload)
@@ -207,9 +207,10 @@ func validateLimitsAndPricing(limits RunLimits, price PricingEvidence, plan doma
 		limits.MaximumDiskGiB <= 0 || limits.MaximumInstances <= 0 || limits.MaximumLifetimeSec <= 0 ||
 		limits.MaximumCostMicros < 0 || limits.MaximumCostMicros > maximumExactMicros ||
 		limits.EstimatedCostMicros != price.EstimatedRunMicros || limits.EstimatedCostMicros < 0 ||
-		limits.EstimatedCostMicros > limits.MaximumCostMicros || price.Schema != PricingSchemaV2 ||
+		limits.EstimatedCostMicros > limits.MaximumCostMicros || price.Schema != PricingSchemaV3 ||
 		!sha256Pattern.MatchString(price.Revision) || !sha256Pattern.MatchString(price.PriceTableRevision) ||
-		!validPricingProvenance(price) || !validUTC(price.ObservedAt) || !validUTC(price.ValidUntil) ||
+		!validPricingProvenance(price) || !validPricingComponents(price) ||
+		!validUTC(price.ObservedAt) || !validUTC(price.ValidUntil) ||
 		!price.ObservedAt.Before(price.ValidUntil) || price.ObservedAt.After(plan.CreatedAt) ||
 		!plan.CreatedAt.Before(price.ValidUntil) {
 		return invalidCompiled("limits or pricing")
@@ -327,6 +328,10 @@ func cloneDesired(value HarnessDesiredState) HarnessDesiredState {
 func clonePricingEvidence(value PricingEvidence) PricingEvidence {
 	value.PriceTableRegions = cloneStrings(value.PriceTableRegions)
 	value.Sources = append([]PricingSource(nil), value.Sources...)
+	components := pricingComponentEstimates(&value.Components)
+	for _, component := range components {
+		component.SourceIDs = cloneStrings(component.SourceIDs)
+	}
 	return value
 }
 

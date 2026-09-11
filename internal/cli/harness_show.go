@@ -14,8 +14,8 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/redact"
 )
 
-// PacketSchemaV3 names the owner-facing apply packet (ownership doc §6).
-const PacketSchemaV3 = "WFTestApplyPacketV3"
+// PacketSchemaV4 names the component-priced owner-facing apply packet.
+const PacketSchemaV4 = "WFTestApplyPacketV4"
 
 // Packet is the owner-facing review packet rendered from a saved plan. It is
 // derived only from the sealed plan; it contains no credential, token, or
@@ -101,14 +101,35 @@ type PacketBuckets struct {
 }
 
 type PacketCost struct {
-	EstimatedRunUSD    string   `json:"estimatedRunUSD"`
-	CeilingUSD         string   `json:"ceilingUSD"`
-	PriceTableDate     string   `json:"priceTableDate"`
-	MaximumMachineType string   `json:"maximumMachineType"`
-	MaximumInstances   int64    `json:"maximumInstances"`
-	MaximumDiskGiB     int64    `json:"maximumDiskGiB"`
-	MaximumLifetimeSec int64    `json:"maximumLifetimeSeconds"`
-	PermanentResiduals []string `json:"permanentResiduals"`
+	EstimatedRunUSD    string                    `json:"estimatedRunUSD"`
+	Components         PacketCostComponents      `json:"components"`
+	CeilingUSD         string                    `json:"ceilingUSD"`
+	PriceTableDate     string                    `json:"priceTableDate"`
+	PriceTableRevision string                    `json:"priceTableRevision"`
+	PriceTableRegions  []string                  `json:"priceTableRegions"`
+	Sources            []bootstrap.PricingSource `json:"sources"`
+	MaximumMachineType string                    `json:"maximumMachineType"`
+	MaximumInstances   int64                     `json:"maximumInstances"`
+	MaximumDiskGiB     int64                     `json:"maximumDiskGiB"`
+	MaximumLifetimeSec int64                     `json:"maximumLifetimeSeconds"`
+	PermanentResiduals []string                  `json:"permanentResiduals"`
+}
+
+type PacketCostComponents struct {
+	Compute               PacketCostComponent `json:"compute"`
+	Disks                 PacketCostComponent `json:"disks"`
+	CloudNAT              PacketCostComponent `json:"cloudNat"`
+	Scheduler             PacketCostComponent `json:"scheduler"`
+	Run                   PacketCostComponent `json:"run"`
+	Storage               PacketCostComponent `json:"storage"`
+	Logging               PacketCostComponent `json:"logging"`
+	TransientVerification PacketCostComponent `json:"transientVerification"`
+}
+
+type PacketCostComponent struct {
+	AmountUSD string   `json:"amountUSD"`
+	Basis     string   `json:"basis"`
+	SourceIDs []string `json:"sourceIds"`
 }
 
 type PacketProduction struct {
@@ -139,7 +160,7 @@ type PacketHashes struct {
 
 func (run *invocation) showPlan(args []string) int {
 	set := newFlagSet("test-harness show-plan", run.stderr)
-	asJSON := set.Bool("json", false, "emit the WFTestApplyPacketV3 JSON packet")
+	asJSON := set.Bool("json", false, "emit the WFTestApplyPacketV4 JSON packet")
 	if err := set.Parse(args); err != nil || set.NArg() != 1 {
 		run.usage()
 		return ExitUsage
@@ -189,12 +210,12 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 	reviewed := plan.Plan()
 	desired := plan.DesiredState()
 	limits := plan.Limits()
+	pricing := plan.Pricing()
 	risks := plan.Risks()
 	contract := plan.ExecutionContract()
 	packet := Packet{
-		Schema: PacketSchemaV3, GeneratedAt: now, ApprovalReady: false,
+		Schema: PacketSchemaV4, GeneratedAt: now, ApprovalReady: false,
 		Blockers: []string{
-			"component estimates for Cloud NAT, Scheduler, Run, Storage, logging, and transient tests are not sealed in PlanV1",
 			"exact T5 IAM binding members, roles, and conditions are not serialized as reviewable PlanV1 fields",
 			"BootstrapEnvelopeV2 has not been sealed, so its immutable hash is absent",
 			"live pricing, permission, storage, mutation, and T8 verification adapters are not wired",
@@ -214,8 +235,18 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 		},
 		Cost: PacketCost{
 			EstimatedRunUSD: microsToUSD(limits.EstimatedCostMicros), CeilingUSD: microsToUSD(limits.MaximumCostMicros),
-			PriceTableDate: plan.Pricing().PriceTableDate, MaximumMachineType: limits.MaximumMachineType,
-			MaximumInstances: limits.MaximumInstances, MaximumDiskGiB: limits.MaximumDiskGiB, MaximumLifetimeSec: limits.MaximumLifetimeSec,
+			Components: PacketCostComponents{
+				Compute: packetCostComponent(pricing.Components.Compute), Disks: packetCostComponent(pricing.Components.Disks),
+				CloudNAT: packetCostComponent(pricing.Components.CloudNAT), Scheduler: packetCostComponent(pricing.Components.Scheduler),
+				Run: packetCostComponent(pricing.Components.Run), Storage: packetCostComponent(pricing.Components.Storage),
+				Logging:               packetCostComponent(pricing.Components.Logging),
+				TransientVerification: packetCostComponent(pricing.Components.TransientVerification),
+			},
+			PriceTableDate: pricing.PriceTableDate, PriceTableRevision: pricing.PriceTableRevision,
+			PriceTableRegions:  append([]string(nil), pricing.PriceTableRegions...),
+			Sources:            append([]bootstrap.PricingSource(nil), pricing.Sources...),
+			MaximumMachineType: limits.MaximumMachineType,
+			MaximumInstances:   limits.MaximumInstances, MaximumDiskGiB: limits.MaximumDiskGiB, MaximumLifetimeSec: limits.MaximumLifetimeSec,
 			PermanentResiduals: risks.PermanentResiduals,
 		},
 		Production: PacketProduction{
@@ -252,6 +283,13 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 		})
 	}
 	return packet
+}
+
+func packetCostComponent(component bootstrap.PricingComponentEstimate) PacketCostComponent {
+	return PacketCostComponent{
+		AmountUSD: microsToUSD(component.AmountMicros), Basis: component.Basis,
+		SourceIDs: append([]string(nil), component.SourceIDs...),
+	}
 }
 
 func packetPermissions(requirements []bootstrap.PermissionRequirement) []PacketPermission {
@@ -339,7 +377,22 @@ func RenderPacket(packet Packet) []string {
 	add("   %s", packet.Buckets.BootstrapPhaseTransition)
 	add("")
 	add("4. Cost")
-	add("   estimated disposable run %s · approved ceiling %s · price table %s", packet.Cost.EstimatedRunUSD, packet.Cost.CeilingUSD, packet.Cost.PriceTableDate)
+	add("   estimated disposable run %s · approved ceiling %s · price table %s · revision %s", packet.Cost.EstimatedRunUSD, packet.Cost.CeilingUSD, packet.Cost.PriceTableDate, packet.Cost.PriceTableRevision)
+	add("   table regions: %s", strings.Join(packet.Cost.PriceTableRegions, ","))
+	for _, source := range packet.Cost.Sources {
+		add("   source %s · %s · retrieved %s · %s", source.ID, source.URL, source.RetrievedAt, source.Selection)
+	}
+	for _, component := range []struct {
+		name string
+		item PacketCostComponent
+	}{
+		{"Compute", packet.Cost.Components.Compute}, {"disks", packet.Cost.Components.Disks},
+		{"Cloud NAT", packet.Cost.Components.CloudNAT}, {"Scheduler", packet.Cost.Components.Scheduler},
+		{"Run", packet.Cost.Components.Run}, {"Storage", packet.Cost.Components.Storage},
+		{"logging", packet.Cost.Components.Logging}, {"transient verification", packet.Cost.Components.TransientVerification},
+	} {
+		add("   %-22s %s · %s · sources %s", component.name, component.item.AmountUSD, component.item.Basis, strings.Join(component.item.SourceIDs, ","))
+	}
 	add("   caps: %s · %d instances · %d GiB disk · %d s lifetime", packet.Cost.MaximumMachineType, packet.Cost.MaximumInstances, packet.Cost.MaximumDiskGiB, packet.Cost.MaximumLifetimeSec)
 	add("   permanent residuals (Cloud NAT, retained audit data, control bucket): %s", strings.Join(packet.Cost.PermanentResiduals, "; "))
 	add("")

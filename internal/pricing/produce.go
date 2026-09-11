@@ -39,10 +39,12 @@ var (
 	ErrUnpricedSelection     = errors.New("selection is not in the price table")
 	ErrCapExceeded           = errors.New("estimate exceeds the manifest cost cap")
 	ErrUnrepresentableCost   = errors.New("estimate cannot be represented losslessly")
+	ErrIncompleteComponents  = errors.New("pricing components are incomplete")
 )
 
-// Produce builds fresh PricingEvidence for the configured harness from the
-// embedded table. It is the entry point the CLI calls before bootstrap.Compile.
+// Produce builds fresh PricingEvidence from the embedded table. The current
+// V1 embedded table deliberately lacks ancillary rows, so this entry point
+// fails with ErrIncompleteComponents until release-generated V2 data exists.
 func Produce(
 	configuration config.HarnessConfiguration,
 	preflight observation.HarnessPreflight,
@@ -57,6 +59,15 @@ func Produce(
 
 // ProduceWithTable is Produce against an explicit, already validated table.
 func ProduceWithTable(
+	table Table,
+	configuration config.HarnessConfiguration,
+	preflight observation.HarnessPreflight,
+	now time.Time,
+) (bootstrap.PricingEvidence, error) {
+	return produceWithTable(table, configuration, preflight, now)
+}
+
+func produceWithTable(
 	table Table,
 	configuration config.HarnessConfiguration,
 	preflight observation.HarnessPreflight,
@@ -78,7 +89,28 @@ func ProduceWithTable(
 		return bootstrap.PricingEvidence{}, err
 	}
 	caps := configuration.Caps()
-	estimate, err := estimateRunMicros(machinePrice, diskPrice, caps)
+	computeMicros, diskMicros, err := estimateRunComponents(machinePrice, diskPrice, caps)
+	if err != nil {
+		return bootstrap.PricingEvidence{}, err
+	}
+	ancillary, err := ancillaryComponents(table, configuration.Region())
+	if err != nil {
+		return bootstrap.PricingEvidence{}, err
+	}
+	components := bootstrap.PricingComponents{
+		Compute: bootstrap.PricingComponentEstimate{
+			AmountMicros: computeMicros, SourceIDs: []string{machinePrice.SourceID},
+			Basis: "maximum instance count and lifetime at the selected machine-hour rate",
+		},
+		Disks: bootstrap.PricingComponentEstimate{
+			AmountMicros: diskMicros, SourceIDs: []string{diskPrice.SourceID},
+			Basis: "maximum disk GiB, instance count, and lifetime at the selected disk rate",
+		},
+		CloudNAT: ancillary.CloudNAT, Scheduler: ancillary.Scheduler,
+		Run: ancillary.Run, Storage: ancillary.Storage, Logging: ancillary.Logging,
+		TransientVerification: ancillary.TransientVerification,
+	}
+	estimate, err := sumComponents(components)
 	if err != nil {
 		return bootstrap.PricingEvidence{}, err
 	}
@@ -89,9 +121,9 @@ func ProduceWithTable(
 		MachineType: machine.Name, Region: configuration.Region(), Zone: configuration.Zone(),
 		GuestCPUs: machine.GuestCPUs, MemoryMiB: machine.MemoryMiB, DiskGiB: caps.MaxDiskGiB(),
 		Instances: int64(caps.MaxInstances()), LifetimeSeconds: int64(caps.MaxLifetime() / time.Second),
-		EstimatedRunMicros: estimate, Currency: TableCurrency, PriceTableDate: table.wire.TableDate,
+		Components: components, EstimatedRunMicros: estimate, Currency: TableCurrency, PriceTableDate: table.wire.TableDate,
 		PriceTableRevision: table.Revision(), PriceTableRegions: table.Regions(), Sources: pricingSources(table),
-		Schema: bootstrap.PricingSchemaV2, ObservedAt: window.observedAt, ValidUntil: window.validUntil,
+		Schema: bootstrap.PricingSchemaV3, ObservedAt: window.observedAt, ValidUntil: window.validUntil,
 	}
 	revision, err := Revision(evidence)
 	if err != nil {
@@ -197,36 +229,98 @@ func lookupPrices(
 	return machinePrice, diskPrice, nil
 }
 
-// estimateRunMicros prices instances × lifetime × (machine + disk) exactly in
-// nano-USD and rounds up once to whole micro-USD, so the estimate never
-// understates the list price.
-func estimateRunMicros(machine MachinePrice, disk DiskPrice, caps config.HarnessCaps) (int64, error) {
+// estimateRunComponents prices and rounds Compute and disks independently, as
+// required by the V3 component contract. The total therefore cannot hide one
+// component's fractional micro-USD behind another component's remainder.
+func estimateRunComponents(machine MachinePrice, disk DiskPrice, caps config.HarnessCaps) (int64, int64, error) {
 	instances := int64(caps.MaxInstances())
 	diskGiB := caps.MaxDiskGiB()
 	lifetimeSeconds := int64(caps.MaxLifetime() / time.Second)
 	if instances <= 0 || diskGiB <= 0 || lifetimeSeconds <= 0 || caps.MaxEstimatedCostMicros() < 0 ||
 		caps.MaxLifetime()%time.Second != 0 {
-		return 0, invalidRequest("caps")
+		return 0, 0, invalidRequest("caps")
 	}
-	perInstanceHourNanos := new(big.Int).Add(
-		big.NewInt(machine.HourNanos),
-		new(big.Int).Mul(big.NewInt(disk.GiBHourNanos), big.NewInt(diskGiB)),
-	)
-	totalNanoSeconds := new(big.Int).Mul(perInstanceHourNanos, big.NewInt(instances))
-	totalNanoSeconds.Mul(totalNanoSeconds, big.NewInt(lifetimeSeconds))
+	compute, err := roundedMicros(machine.HourNanos, instances, lifetimeSeconds)
+	if err != nil {
+		return 0, 0, err
+	}
+	disks, err := roundedMicros(disk.GiBHourNanos, instances, diskGiB, lifetimeSeconds)
+	if err != nil {
+		return 0, 0, err
+	}
+	return compute, disks, nil
+}
+
+func roundedMicros(hourNanos int64, factors ...int64) (int64, error) {
+	if hourNanos <= 0 || len(factors) == 0 {
+		return 0, invalidRequest("component factors")
+	}
+	totalNanoSeconds := big.NewInt(hourNanos)
+	for _, factor := range factors {
+		if factor <= 0 {
+			return 0, invalidRequest("component factors")
+		}
+		totalNanoSeconds.Mul(totalNanoSeconds, big.NewInt(factor))
+	}
 	divisor := big.NewInt(secondsPerHour * nanosPerMicro)
 	micros, remainder := new(big.Int).QuoRem(totalNanoSeconds, divisor, new(big.Int))
 	if remainder.Sign() != 0 {
 		micros.Add(micros, big.NewInt(1))
 	}
 	if !micros.IsInt64() || micros.Int64() > MaximumExactMicros {
-		return 0, fmt.Errorf("%w: estimate exceeds %d micro-USD", ErrUnrepresentableCost, MaximumExactMicros)
+		return 0, fmt.Errorf("%w: component exceeds %d micro-USD", ErrUnrepresentableCost, MaximumExactMicros)
 	}
 	value := micros.Int64()
 	if !losslessMicros(value) {
 		return 0, fmt.Errorf("%w: %d micro-USD", ErrUnrepresentableCost, value)
 	}
 	return value, nil
+}
+
+func ancillaryComponents(table Table, region string) (bootstrap.PricingComponents, error) {
+	lookup := func(kind ComponentKind) (bootstrap.PricingComponentEstimate, error) {
+		price, ok := table.component(region, kind)
+		if !ok {
+			return bootstrap.PricingComponentEstimate{}, fmt.Errorf("%w: %s in region %s", ErrIncompleteComponents, kind, region)
+		}
+		return bootstrap.PricingComponentEstimate{
+			AmountMicros: price.AmountMicros, SourceIDs: []string{price.SourceID}, Basis: price.Basis,
+		}, nil
+	}
+	var result bootstrap.PricingComponents
+	bindings := []struct {
+		kind   ComponentKind
+		target *bootstrap.PricingComponentEstimate
+	}{
+		{ComponentCloudNAT, &result.CloudNAT}, {ComponentScheduler, &result.Scheduler},
+		{ComponentRun, &result.Run}, {ComponentStorage, &result.Storage},
+		{ComponentLogging, &result.Logging}, {ComponentTransientVerification, &result.TransientVerification},
+	}
+	for _, binding := range bindings {
+		component, err := lookup(binding.kind)
+		if err != nil {
+			return bootstrap.PricingComponents{}, err
+		}
+		*binding.target = component
+	}
+	return result, nil
+}
+
+func sumComponents(components bootstrap.PricingComponents) (int64, error) {
+	values := []int64{
+		components.Compute.AmountMicros, components.Disks.AmountMicros,
+		components.CloudNAT.AmountMicros, components.Scheduler.AmountMicros,
+		components.Run.AmountMicros, components.Storage.AmountMicros,
+		components.Logging.AmountMicros, components.TransientVerification.AmountMicros,
+	}
+	total := int64(0)
+	for _, value := range values {
+		if value < 0 || value > MaximumExactMicros || total > MaximumExactMicros-value {
+			return 0, fmt.Errorf("%w: component sum", ErrUnrepresentableCost)
+		}
+		total += value
+	}
+	return total, nil
 }
 
 // losslessMicros mirrors the compiler's PlanV1 float64 round-trip rule.

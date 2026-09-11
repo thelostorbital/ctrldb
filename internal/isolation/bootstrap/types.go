@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	CompiledPlanSchemaV4       = "ctrldb.ctrlboard.dev/wf-test-plan/v4"
+	CompiledPlanSchemaV5       = "ctrldb.ctrlboard.dev/wf-test-plan/v5"
 	PermissionEvidenceSchemaV2 = "ctrldb.ctrlboard.dev/permission-evidence/v2"
 	WorkflowID                 = isolation.WFTestWorkflowID
 
@@ -60,24 +60,48 @@ type CompileRequest struct {
 // PricingEvidence is a fresh, externally obtained integer-micro-USD estimate.
 // M1-04 validates and binds it but never performs pricing I/O.
 type PricingEvidence struct {
-	MachineType        string          `json:"machineType"`
-	Region             string          `json:"region"`
-	Zone               string          `json:"zone"`
-	GuestCPUs          int64           `json:"guestCpus"`
-	MemoryMiB          int64           `json:"memoryMiB"`
-	DiskGiB            int64           `json:"diskGiB"`
-	Instances          int64           `json:"instances"`
-	LifetimeSeconds    int64           `json:"lifetimeSeconds"`
-	EstimatedRunMicros int64           `json:"estimatedRunMicros"`
-	Currency           string          `json:"currency"`
-	PriceTableDate     string          `json:"priceTableDate"`
-	PriceTableRevision string          `json:"priceTableRevision"`
-	PriceTableRegions  []string        `json:"priceTableRegions"`
-	Sources            []PricingSource `json:"sources"`
-	Schema             string          `json:"schema"`
-	Revision           string          `json:"revision"`
-	ObservedAt         time.Time       `json:"observedAt"`
-	ValidUntil         time.Time       `json:"validUntil"`
+	MachineType        string            `json:"machineType"`
+	Region             string            `json:"region"`
+	Zone               string            `json:"zone"`
+	GuestCPUs          int64             `json:"guestCpus"`
+	MemoryMiB          int64             `json:"memoryMiB"`
+	DiskGiB            int64             `json:"diskGiB"`
+	Instances          int64             `json:"instances"`
+	LifetimeSeconds    int64             `json:"lifetimeSeconds"`
+	Components         PricingComponents `json:"components"`
+	EstimatedRunMicros int64             `json:"estimatedRunMicros"`
+	Currency           string            `json:"currency"`
+	PriceTableDate     string            `json:"priceTableDate"`
+	PriceTableRevision string            `json:"priceTableRevision"`
+	PriceTableRegions  []string          `json:"priceTableRegions"`
+	Sources            []PricingSource   `json:"sources"`
+	Schema             string            `json:"schema"`
+	Revision           string            `json:"revision"`
+	ObservedAt         time.Time         `json:"observedAt"`
+	ValidUntil         time.Time         `json:"validUntil"`
+}
+
+// PricingComponentEstimate is one independently upward-rounded part of the
+// run ceiling. SourceIDs identify the exact official table citations used for
+// the amount; Basis makes the bounded usage assumption reviewable.
+type PricingComponentEstimate struct {
+	AmountMicros int64    `json:"amountMicros"`
+	SourceIDs    []string `json:"sourceIds"`
+	Basis        string   `json:"basis"`
+}
+
+// PricingComponents is the closed M1-09b cost catalog. A struct, rather than
+// an open list, makes omission or invention of a component unrepresentable in
+// a schema-valid PricingEvidence value.
+type PricingComponents struct {
+	Compute               PricingComponentEstimate `json:"compute"`
+	Disks                 PricingComponentEstimate `json:"disks"`
+	CloudNAT              PricingComponentEstimate `json:"cloudNat"`
+	Scheduler             PricingComponentEstimate `json:"scheduler"`
+	Run                   PricingComponentEstimate `json:"run"`
+	Storage               PricingComponentEstimate `json:"storage"`
+	Logging               PricingComponentEstimate `json:"logging"`
+	TransientVerification PricingComponentEstimate `json:"transientVerification"`
 }
 
 // PricingSource is canonical, non-secret provenance for one official source

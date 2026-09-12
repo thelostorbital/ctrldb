@@ -98,10 +98,6 @@ func testRunClientWithClock(t *testing.T, clock func() time.Time) (*RunClient, s
 	return client, sdkConfig
 }
 
-func wipeInstanceObservationJSON(providerID string) string {
-	return `{"name":"ctrldb-test-run-0a1b-node","id":"` + providerID + `","zone":"https://compute.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a","creationTimestamp":"2026-09-09T13:00:00Z","labels":{"managed-by":"ctrldb","environment":"disposable","purpose":"test","run-id":"run-0a1b"},"disks":[]}`
-}
-
 func scriptResponse(t *testing.T, sdkConfig, key, output string, exitCode int) {
 	t.Helper()
 	path := filepath.Join(sdkConfig, "responses", key)
@@ -755,6 +751,24 @@ func wipeSelection(t *testing.T, project string) cleanup.Selection {
 		return value
 	}
 	old := runTestNow.Add(-7 * time.Hour)
+	contract := isolation.RunLifetimeContract{
+		ProjectID: project, RunID: "run-0a1b",
+		Plan:        isolation.PlanIdentity{ID: "plan-0123456789abcdef", Hash: strings.Repeat("b", 64)},
+		OperationID: "op-0123456789abcdef", RecordID: "lifetime-0123456789abcdef", RecordGeneration: 3,
+		CreatedAt: old, ExpiresAt: old.Add(6 * time.Hour), RevocationWorkflowID: isolation.TestHarnessRevocationWorkflowID,
+	}
+	fingerprint, err := isolation.RunLifetimeContractFingerprint(contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	description, err := isolation.RunFirewallDescription(fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []cleanup.LifetimeRecord{{Contract: contract, Expected: isolation.OwnershipRecordExpectation{
+		RecordID: contract.RecordID, RecordGeneration: contract.RecordGeneration, Revision: fingerprint,
+		ObservedAt: runTestNow.Add(-time.Minute), ValidUntil: runTestNow.Add(time.Minute),
+	}}}
 	inventory := cleanup.Inventory{
 		ProjectID: project, Revision: strings.Repeat("1", 64), ObservedAt: runTestNow.Add(-time.Minute), ValidUntil: runTestNow.Add(time.Minute), Exhaustive: true,
 		Instances: []cleanup.InstanceObservation{{Identity: identity(isolation.ComputeInstanceKind, isolation.ResourceScopeZone, "us-central1-a", "ctrldb-test-run-0a1b-node"), ProviderID: "1001", Labels: labels, CreatedAt: old}},
@@ -762,137 +776,66 @@ func wipeSelection(t *testing.T, project string) cleanup.Selection {
 			{Identity: identity(isolation.ComputeDiskKind, isolation.ResourceScopeZone, "us-central1-a", "ctrldb-test-run-0a1b-data"), ProviderID: "2001", Labels: labels, CreatedAt: old},
 			{Identity: identity(isolation.ComputeDiskKind, isolation.ResourceScopeRegion, "us-central1", "ctrldb-test-run-0a1b-regional"), ProviderID: "2002", Labels: labels, CreatedAt: old},
 		},
+		Firewalls: []cleanup.FirewallObservation{{
+			Identity:   identity(isolation.ComputeFirewallKind, isolation.ResourceScopeGlobal, "global", "ctrldb-test-run-0a1b-iap-ssh"),
+			ProviderID: "3001", Description: description, CreatedAt: old,
+		}},
 	}
-	selection, err := cleanup.Select(cleanup.WipePolicy{ProjectID: project, MaxLifetime: 6 * time.Hour}, isolation.InitialCleanupCapabilities(), inventory, nil, runTestNow)
+	selection, err := cleanup.Select(cleanup.WipePolicy{ProjectID: project, MaxLifetime: 6 * time.Hour}, isolation.InitialCleanupCapabilities(), inventory, records, runTestNow)
 	if err != nil {
 		t.Fatalf("Select() error = %v", err)
 	}
 	return selection
 }
 
-func TestWipeDeleterIssuesOnlySealedProjectPinnedDeletions(t *testing.T) {
+func TestWipeDeleterRefusesSealedDeletionsWithoutAnyProcess(t *testing.T) {
 	client, sdkConfig := testRunClient(t)
-	deleter := client.WipeDeleter()
-	labels := `"labels":{"managed-by":"ctrldb","environment":"disposable","purpose":"test","run-id":"run-0a1b"}`
-	scriptResponse(t, sdkConfig, "compute_instances_describe_ctrldb-test-run-0a1b-node",
-		`{"name":"ctrldb-test-run-0a1b-node","id":"1001","zone":"https://compute.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a","creationTimestamp":"2026-09-09T13:00:00Z",`+labels+`,"disks":[]}`, 0)
-	scriptResponse(t, sdkConfig, "compute_disks_describe_ctrldb-test-run-0a1b-data",
-		`{"name":"ctrldb-test-run-0a1b-data","id":"2001","zone":"https://compute.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a","creationTimestamp":"2026-09-09T13:00:00Z",`+labels+`,"users":[]}`, 0)
-	scriptResponse(t, sdkConfig, "compute_disks_describe_ctrldb-test-run-0a1b-regional",
-		`{"name":"ctrldb-test-run-0a1b-regional","id":"2002","region":"https://compute.googleapis.com/compute/v1/projects/example-project/regions/us-central1","creationTimestamp":"2026-09-09T13:00:00Z",`+labels+`,"users":[]}`, 0)
-	scriptResponse(t, sdkConfig, "compute_instances_list", `[]`, 0)
-	scriptResponse(t, sdkConfig, "compute_disks_list", `[]`, 0)
-	for _, key := range []string{"compute_instances_delete_ctrldb-test-run-0a1b-node", "compute_disks_delete_ctrldb-test-run-0a1b-data", "compute_disks_delete_ctrldb-test-run-0a1b-regional"} {
-		scriptResponse(t, sdkConfig, key, `{}`, 0)
-	}
 	selection := wipeSelection(t, runTestProject)
+	if len(selection.Deletions) != 4 {
+		t.Fatal("fixture must cover instances, zonal and regional disks, and firewalls")
+	}
 	for _, deletion := range selection.Deletions {
-		if err := deleter.Delete(context.Background(), deletion); err != nil {
-			t.Fatalf("Delete(%s) error = %v", deletion.Identity.Name, err)
+		var failure *RunError
+		err := client.WipeDeleter().Delete(context.Background(), deletion)
+		if !errors.As(err, &failure) || failure.Kind() != RunFailureUnsupported ||
+			failure.Mutation() != domain.MutationNotOccurred ||
+			!strings.Contains(err.Error(), "provider incarnation precondition unavailable") {
+			t.Fatalf("sealed deletion must be blocked: %v", err)
 		}
 	}
-	commands := commandLog(t, sdkConfig)
-	identity := " --account=" + runTestAccount + " --project=" + runTestProject + " --quiet --verbosity=error"
-	want := []string{
-		"compute instances describe ctrldb-test-run-0a1b-node --zone=us-central1-a" + identity + " --format=" + wipeInstancesFormat,
-		"compute instances delete ctrldb-test-run-0a1b-node --zone=us-central1-a --keep-disks=all" + identity + " --format=" + deleteFormat,
-		"compute instances list --filter=name=ctrldb-test-run-0a1b-node --zones=us-central1-a" + identity + " --format=" + deletionIdentityFormat,
-		"compute disks describe ctrldb-test-run-0a1b-regional --region=us-central1" + identity + " --format=" + wipeDisksFormat,
-		"compute disks delete ctrldb-test-run-0a1b-regional --region=us-central1" + identity + " --format=" + deleteFormat,
-		"compute disks list --filter=name=ctrldb-test-run-0a1b-regional --regions=us-central1" + identity + " --format=" + deletionIdentityFormat,
-		"compute disks describe ctrldb-test-run-0a1b-data --zone=us-central1-a" + identity + " --format=" + wipeDisksFormat,
-		"compute disks delete ctrldb-test-run-0a1b-data --zone=us-central1-a" + identity + " --format=" + deleteFormat,
-		"compute disks list --filter=name=ctrldb-test-run-0a1b-data --zones=us-central1-a" + identity + " --format=" + deletionIdentityFormat,
+	if commands := commandLog(t, sdkConfig); len(commands) != 0 {
+		t.Fatalf("blocked deletion invoked provider: %v", commands)
 	}
-	if !slices.Equal(commands, want) {
-		t.Fatalf("argv = %q\nwant %q", commands, want)
-	}
+}
 
+func TestWipeDeleterStillRejectsUnsealedAndForeignRequests(t *testing.T) {
+	client, sdkConfig := testRunClient(t)
+	deleter := client.WipeDeleter()
+	selection := wipeSelection(t, runTestProject)
 	var failure *RunError
 	unsealed := selection.Deletions[0]
 	unsealed.Identity.Name = "ctrldb-prod-db-1"
 	if err := deleter.Delete(context.Background(), unsealed); !errors.As(err, &failure) || failure.Kind() != RunFailureUnsealed {
 		t.Fatalf("modified deletion error = %v", err)
 	}
-	if err := deleter.Delete(context.Background(), cleanup.Deletion{Capability: isolation.CleanupComputeInstances, Identity: selection.Deletions[0].Identity}); !errors.As(err, &failure) || failure.Kind() != RunFailureUnsealed {
+	if err := deleter.Delete(context.Background(), cleanup.Deletion{}); !errors.As(err, &failure) || failure.Kind() != RunFailureUnsealed {
 		t.Fatalf("caller-built deletion error = %v", err)
 	}
 	foreign := wipeSelection(t, "foreign-project-42")
 	if err := deleter.Delete(context.Background(), foreign.Deletions[0]); !errors.As(err, &failure) || failure.Kind() != RunFailureCrossProject {
 		t.Fatalf("cross-project deletion error = %v", err)
 	}
-	if commands := commandLog(t, sdkConfig); len(commands) != 9 {
-		t.Fatalf("rejected deletions must not run: %v", commands)
+	for _, invalid := range []*WipeDeleter{nil, {}} {
+		if err := invalid.Delete(context.Background(), selection.Deletions[0]); !errors.As(err, &failure) || failure.Kind() != RunFailureInvalid {
+			t.Fatalf("invalid adapter error = %v", err)
+		}
 	}
-}
-
-func TestWipeDeleterRejectsReplacementAndRequiresObservedAbsence(t *testing.T) {
-	selection := wipeSelection(t, runTestProject)
-	deletion := selection.Deletions[0]
-
-	t.Run("same name replacement", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
-		scriptResponse(t, sdkConfig, "compute_instances_describe_ctrldb-test-run-0a1b-node", wipeInstanceObservationJSON("9999"), 0)
-		var failure *RunError
-		if err := client.WipeDeleter().Delete(context.Background(), deletion); !errors.As(err, &failure) || failure.Kind() != RunFailureDrift {
-			t.Fatalf("replacement error = %v", err)
-		}
-		if commands := commandLog(t, sdkConfig); len(commands) != 1 || !strings.Contains(commands[0], " instances describe ") {
-			t.Fatalf("replacement must stop before delete: %v", commands)
-		}
-	})
-
-	t.Run("resource still present", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
-		scriptResponse(t, sdkConfig, "compute_instances_describe_ctrldb-test-run-0a1b-node", wipeInstanceObservationJSON("1001"), 0)
-		scriptResponse(t, sdkConfig, "compute_instances_delete_ctrldb-test-run-0a1b-node", `{}`, 0)
-		scriptResponse(t, sdkConfig, "compute_instances_list", `[{"name":"ctrldb-test-run-0a1b-node","id":"1001","zone":"https://compute.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a","region":""}]`, 0)
-		var failure *RunError
-		if err := client.WipeDeleter().Delete(context.Background(), deletion); !errors.As(err, &failure) || failure.Kind() != RunFailureVerification {
-			t.Fatalf("presence error = %v", err)
-		}
-	})
-
-	t.Run("delete and absence observation both fail", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
-		scriptResponse(t, sdkConfig, "compute_instances_describe_ctrldb-test-run-0a1b-node", wipeInstanceObservationJSON("1001"), 0)
-		scriptResponse(t, sdkConfig, "compute_instances_delete_ctrldb-test-run-0a1b-node", ``, 1)
-		scriptResponse(t, sdkConfig, "compute_instances_list", ``, 1)
-		var failure *RunError
-		if err := client.WipeDeleter().Delete(context.Background(), deletion); !errors.As(err, &failure) ||
-			failure.Kind() != RunFailureProcess || failure.Mutation() != domain.MutationUnknown {
-			t.Fatalf("ambiguous deletion error = %v", err)
-		}
-	})
-}
-
-func TestWipeDeleterRechecksInventoryWindowImmediatelyBeforeDelete(t *testing.T) {
-	selection := wipeSelection(t, runTestProject)
-	deletion := selection.Deletions[0]
-	for name, third := range map[string]time.Time{
-		"expired":   deletion.ValidUntil,
-		"regressed": deletion.SelectedAt.Add(-time.Second),
-	} {
-		t.Run(name, func(t *testing.T) {
-			values := []time.Time{deletion.SelectedAt, deletion.SelectedAt, third}
-			index := 0
-			client, sdkConfig := testRunClientWithClock(t, func() time.Time {
-				if index >= len(values) {
-					return values[len(values)-1]
-				}
-				value := values[index]
-				index++
-				return value
-			})
-			scriptResponse(t, sdkConfig, "compute_instances_describe_ctrldb-test-run-0a1b-node", wipeInstanceObservationJSON("1001"), 0)
-			var failure *RunError
-			if err := client.WipeDeleter().Delete(context.Background(), deletion); !errors.As(err, &failure) || failure.Kind() != RunFailureUnauthorized {
-				t.Fatalf("window error = %v", err)
-			}
-			if commands := commandLog(t, sdkConfig); len(commands) != 1 {
-				t.Fatalf("expired window must stop before delete: %v", commands)
-			}
-		})
+	var missingContext context.Context
+	if err := deleter.Delete(missingContext, selection.Deletions[0]); !errors.As(err, &failure) || failure.Kind() != RunFailureInvalid {
+		t.Fatalf("nil context error = %v", err)
+	}
+	if commands := commandLog(t, sdkConfig); len(commands) != 0 {
+		t.Fatalf("rejected deletion invoked provider: %v", commands)
 	}
 }
 

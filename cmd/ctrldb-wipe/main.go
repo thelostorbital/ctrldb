@@ -4,8 +4,10 @@
 // Command ctrldb-wipe is the minimal WF-TEST-01 step T7 runtime executed by
 // the Cloud Run job. It observes the configured project's inventory through
 // the typed Run adapter, plans with the cleanup selector, records every
-// decision, and issues only sealed deletions. Every input is an explicit flag
-// from the job's fixed argv; nothing is inferred from the environment.
+// decision, and passes sealed selections to a deletion boundary which currently
+// refuses all provider deletes. Empty first-run verification remains possible;
+// a nonempty deletion plan fails with mutation not-occurred. Every input is an
+// explicit flag from the job's fixed argv.
 package main
 
 import (

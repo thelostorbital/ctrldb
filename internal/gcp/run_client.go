@@ -128,8 +128,8 @@ type RunClientOptions struct {
 	Clock          func() time.Time
 }
 
-// RunClient exposes only the typed T7 operations and the wipe's delete verbs.
-// It has no generic command method.
+// RunClient exposes typed T7 operations and a blocked wipe deletion boundary.
+// It has no generic command method or name-only wipe deletion capability.
 type RunClient struct {
 	boundary       runner.Runner
 	executable     string

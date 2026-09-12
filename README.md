@@ -19,6 +19,9 @@ repeatable, and difficult to perform unsafely. The initial scope includes:
 The command-line interface will support both an interactive terminal UI and
 scriptable, non-interactive commands.
 
+The current CLI supports read-only harness planning and [local preparation and
+envelope confirmation](docs/bootstrap-preparation.md). Cloud apply remains disabled.
+
 ## Development
 
 CtrlDB requires Go 1.27 or later. The repository uses

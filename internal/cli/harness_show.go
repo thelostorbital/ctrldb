@@ -193,7 +193,7 @@ func (run *invocation) showPlan(args []string) int {
 	return ExitOK
 }
 
-func (run *invocation) emitJSON(packet Packet) int {
+func (run *invocation) emitJSON(packet any) int {
 	raw, err := json.MarshalIndent(packet, "", "  ")
 	if err != nil {
 		run.errorf("encode packet: %v", err)
@@ -218,7 +218,7 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 		Schema: PacketSchemaV5, GeneratedAt: now, ApprovalReady: false,
 		Blockers: []string{
 			"BootstrapEnvelopeV2 has not been sealed, so its immutable hash is absent",
-			"live storage, mutation orchestration, and T8 verification adapters are not fully wired",
+			automaticDeletionBlocker + "; " + applyIntegrationBlocker,
 		},
 		Plan: PacketPlan{
 			PlanID: reviewed.PlanID, WorkflowID: reviewed.WorkflowID, Project: reviewed.ProjectID, Region: desired.Region, Zone: desired.Zone,

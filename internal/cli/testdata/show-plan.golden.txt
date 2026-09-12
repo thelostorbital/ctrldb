@@ -1,6 +1,6 @@
 WF-TEST-01 apply packet · NOT APPROVAL-READY · plan plan-0123456789abcdef · AP-3 security-sensitive · valid
 blocker: BootstrapEnvelopeV2 has not been sealed, so its immutable hash is absent
-blocker: live storage, mutation orchestration, and T8 verification adapters are not fully wired
+blocker: automatic wipe and teardown remain blocked until provider-side incarnation preconditions or exclusivity prevent same-name replacement; live apply remains disabled pending the execution entry point and terminal recovery/release integration
 project example-project · region us-central1 · zone us-central1-a · environment disposable-test (disposable) · account operator@example.invalid
 created 2026-09-07T12:30:00Z · expires 2026-09-07T13:30:00Z · generated 2026-09-07T12:30:00Z
 

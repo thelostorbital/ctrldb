@@ -127,6 +127,9 @@ func (run *invocation) usage() {
 		"  ctrldb version [--json]\n" +
 		"  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --price-table <path> --plan-out <path>\n" +
 		"  ctrldb test-harness show-plan <path> [--json]\n" +
+		"  ctrldb test-harness prepare-apply --plan <path> --approve-plan <document-sha256> --account <account> --project <project> --envelope-out <path>\n" +
+		"  ctrldb test-harness show-apply [--json] <envelope-path>\n" +
+		"  ctrldb test-harness confirm-apply --envelope <path> --approve-envelope <sha256> --account <account> --project <project> --confirmation-out <path>\n" +
 		"  ctrldb test-harness apply <plan-id> --approve <plan-id>\n" +
 		"exit codes: 0 ok, 1 error, 2 usage, 3 precondition or plan blocked, 4 approval required,\n" +
 		"5 lock held, 6 stale plan, 7 verification failed, 8 partial (resumable), 9 documentation error\n"
@@ -143,6 +146,12 @@ func (run *invocation) testHarness(args []string) int {
 		return run.plan(args[1:])
 	case "show-plan":
 		return run.showPlan(args[1:])
+	case "prepare-apply":
+		return run.prepareApply(args[1:])
+	case "show-apply":
+		return run.showApply(args[1:])
+	case "confirm-apply":
+		return run.confirmApply(args[1:])
 	case "apply":
 		return run.apply(args[1:])
 	default:

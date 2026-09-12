@@ -4,8 +4,8 @@
 package cli
 
 // LiveApplyRefusal is the exact message every apply invocation prints until
-// M1-09b wires live adapters, the live T8 verifier, and the section 6 packet
-// approval. No flag, environment variable, or plan can bypass it.
+// execution/recovery integration and provider deletion safety are complete.
+// Local envelope confirmation cannot bypass this independent execution gate.
 const LiveApplyRefusal = "live apply not authorized in this build"
 
 func (run *invocation) apply(_ []string) int {

@@ -17,11 +17,13 @@ import (
 )
 
 type BootstrapReconstruction struct {
-	Lifecycle []domain.BootstrapLifecycleState
-	Owner     BootstrapOwnerV1
-	Adoption  BootstrapLockAdoptedV1
-	Claims    []BootstrapPhaseClaimV1
-	Results   []BootstrapPhaseResultV1
+	Lifecycle     []domain.BootstrapLifecycleState
+	Owner         BootstrapOwnerV1
+	Adoption      BootstrapLockAdoptedV1
+	Claims        []BootstrapPhaseClaimV1
+	Results       []BootstrapPhaseResultV1
+	FinalLock     BootstrapLockHandleV2
+	ReleaseResult RecordRefV1
 }
 
 // ReconstructCleanBootstrapV2 verifies the complete remote BL-01 lineage.
@@ -32,6 +34,14 @@ func ReconstructCleanBootstrapV2(
 	store AuditEvidenceStore,
 	controlStore ControlStore,
 	envelope BootstrapEnvelopeV2,
+) (BootstrapReconstruction, error) {
+	return reconstructBootstrapV2(ctx, store, controlStore, envelope, true)
+}
+
+// reconstructBootstrapV2 also checks the held, pre-release boundary. Neither
+// form proves provider quiescence or authorizes resuming provider work.
+func reconstructBootstrapV2(ctx context.Context, store AuditEvidenceStore, controlStore ControlStore,
+	envelope BootstrapEnvelopeV2, released bool,
 ) (BootstrapReconstruction, error) {
 	if ctx == nil || store == nil || controlStore == nil {
 		return BootstrapReconstruction{}, ErrInvalidStoreRequest
@@ -48,9 +58,11 @@ func ReconstructCleanBootstrapV2(
 		return BootstrapReconstruction{}, err
 	}
 	approvalName, _ := BootstrapApprovalObjectName(envelope.Environment, envelope.OperationID)
-	if err := verifyAuditObjectBytes(ctx, store, approvalName, approvalJSON); err != nil {
-		return BootstrapReconstruction{}, err
+	approvalObject, err := store.Read(ctx, approvalName)
+	if err != nil || !approvalObject.Descriptor.MatchesContent(approvalJSON) || !bytes.Equal(approvalObject.Content, approvalJSON) {
+		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction approval readback")
 	}
+	approvalRef := RecordRefV1{Name: approvalName.String(), Descriptor: ProviderDescriptor(approvalObject.Descriptor), RecordSHA256: envelope.Approval.RecordSHA256}
 	planName, _ := PlanObjectName(envelope.Environment, envelope.PlanID)
 	if err := verifyAuditObjectBytes(ctx, store, planName, envelope.Plan); err != nil {
 		return BootstrapReconstruction{}, err
@@ -72,7 +84,12 @@ func ReconstructCleanBootstrapV2(
 		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction owner read")
 	}
 	owner, err := ParseBootstrapOwnerV1(ownerObject.Content)
-	if err != nil || owner.Project != envelope.Project || owner.OperationID != envelope.OperationID ||
+	if err != nil || owner.Project != envelope.Project || owner.Environment != envelope.Environment ||
+		owner.WorkflowID != envelope.WorkflowID || owner.OperationID != envelope.OperationID || owner.PlanID != envelope.PlanID ||
+		owner.PlanV1Hash != envelope.PlanV1Hash || owner.PlanDocumentSHA256 != envelope.PlanDocumentSHA256 ||
+		owner.ContractHash != envelope.ContractHash || owner.EnvelopeBindingSHA256 != envelope.EnvelopeBindingSHA256 ||
+		owner.Epoch != 1 || owner.AuthorizationRef != approvalRef ||
+		ownerObject.Descriptor.TimeCreated.Before(approvalRef.Descriptor.TimeCreated) ||
 		owner.EnvelopeSHA256 != sealedEnvelope.EnvelopeSHA256 || owner.Holder.Account != envelope.ApprovingHuman {
 		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction owner lineage")
 	}
@@ -98,6 +115,11 @@ func ReconstructCleanBootstrapV2(
 		object, readErr := store.Read(ctx, name)
 		heartbeat, parseErr := ParseBootstrapHeartbeatV1(object.Content)
 		if readErr != nil || parseErr != nil || !object.Descriptor.MatchesContent(object.Content) ||
+			heartbeat.Project != envelope.Project || heartbeat.Environment != envelope.Environment ||
+			heartbeat.WorkflowID != envelope.WorkflowID || heartbeat.OperationID != envelope.OperationID ||
+			heartbeat.PlanID != envelope.PlanID || heartbeat.EnvelopeSHA256 != envelope.EnvelopeSHA256 ||
+			heartbeat.EnvelopeBindingSHA256 != envelope.EnvelopeBindingSHA256 || heartbeat.Epoch != 1 ||
+			object.Descriptor.TimeCreated.Before(ownerRef.Descriptor.TimeCreated) ||
 			heartbeat.Sequence != sequence || heartbeat.OwnerRef != ownerRef ||
 			heartbeat.HolderSessionID != owner.Holder.SessionID ||
 			absDuration(object.Descriptor.TimeCreated.Sub(heartbeat.EmittedAt)) > 60*time.Second ||
@@ -116,7 +138,15 @@ func ReconstructCleanBootstrapV2(
 	adoptionName, _ := BootstrapLockAdoptedObjectName(envelope.Environment, envelope.OperationID)
 	adoptionObject, err := store.Read(ctx, adoptionName)
 	adoption, parseErr := ParseBootstrapLockAdoptedV1(adoptionObject.Content)
+	lockName, _ := LockObjectName(envelope.Environment)
 	if err != nil || parseErr != nil || !adoptionObject.Descriptor.MatchesContent(adoptionObject.Content) ||
+		adoption.Project != envelope.Project || adoption.Environment != envelope.Environment ||
+		adoption.WorkflowID != envelope.WorkflowID || adoption.OperationID != envelope.OperationID ||
+		adoption.PlanID != envelope.PlanID || adoption.PlanV1Hash != envelope.PlanV1Hash ||
+		adoption.PlanDocumentSHA256 != envelope.PlanDocumentSHA256 || adoption.ContractHash != envelope.ContractHash ||
+		adoption.EnvelopeBindingSHA256 != envelope.EnvelopeBindingSHA256 ||
+		adoption.LockRef != lockName.String() || adoption.PendingHarnessRef.Name != HarnessStateObjectName().String() ||
+		adoption.FirstLockHeartbeat.Generation <= adoption.Lock.Generation ||
 		adoption.OwnerRef != ownerName.String() || adoption.OwnerSHA256 != owner.RecordSHA256 ||
 		adoption.OwnerEpoch != owner.Epoch || adoption.HolderSessionID != owner.Holder.SessionID ||
 		adoption.EnvelopeSHA256 != envelope.EnvelopeSHA256 ||
@@ -130,7 +160,7 @@ func ReconstructCleanBootstrapV2(
 	}
 	expectedIntents := make([]bootstrap.StepIntent, 0, len(plan.Intents())-1)
 	for _, intent := range plan.Intents() {
-		if intent.Kind != bootstrap.IntentBootstrapOwner {
+		if intent.Kind != bootstrap.IntentBootstrapOwner && (released || intent.StepID != "terminal-lock-release") {
 			expectedIntents = append(expectedIntents, intent)
 		}
 	}
@@ -147,6 +177,7 @@ func ReconstructCleanBootstrapV2(
 	claimSet := auditNameSet(claimNames)
 	resultSet := auditNameSet(resultNames)
 	reconstruction := BootstrapReconstruction{Owner: owner}
+	var previousResultAt time.Time
 	for _, intent := range expectedIntents {
 		claimName, _ := BootstrapClaimObjectName(envelope.Environment, envelope.OperationID, intent.StepID, 1)
 		resultName, _ := BootstrapResultObjectName(envelope.Environment, envelope.OperationID, intent.StepID, 1)
@@ -156,14 +187,10 @@ func ReconstructCleanBootstrapV2(
 		claimObject, readErr := store.Read(ctx, claimName)
 		claim, parseErr := ParseBootstrapPhaseClaimV1(claimObject.Content)
 		if readErr != nil || parseErr != nil || !claimObject.Descriptor.MatchesContent(claimObject.Content) ||
+			!reconstructedClaimMatchesEnvelope(claim, envelope, intent) || claim.ClaimedAt.Before(previousResultAt) ||
 			claim.Phase != intent.Kind ||
 			claim.StepID != intent.StepID || claim.Attempt != 1 || len(claim.Resources) != len(intent.ResourceIDs) {
 			return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction claim")
-		}
-		for index, resourceID := range intent.ResourceIDs {
-			if claim.Resources[index].ResourceID != resourceID {
-				return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction claim resource")
-			}
 		}
 		if err := validateReconstructedClaimAuthority(claim, ownerRef, heartbeatRefs, adoption); err != nil {
 			return BootstrapReconstruction{}, err
@@ -176,13 +203,24 @@ func ReconstructCleanBootstrapV2(
 			(result.Outcome != ResultCreated && result.Outcome != ResultDesired) {
 			return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction result")
 		}
+		if !reconstructedAdoptionResultMatches(result, adoption, ProviderDescriptor(adoptionObject.Descriptor)) {
+			return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction adoption result")
+		}
 		reconstruction.Claims = append(reconstruction.Claims, claim)
 		reconstruction.Results = append(reconstruction.Results, result)
+		previousResultAt = result.RecordedAt
+		if intent.StepID == "terminal-lock-release" {
+			reconstruction.ReleaseResult = RecordRefV1{Name: resultName.String(), Descriptor: ProviderDescriptor(resultObject.Descriptor), RecordSHA256: result.RecordSHA256}
+		}
 	}
 
 	stepsPrefix, _ := BootstrapStepsPrefix(envelope.Environment, envelope.OperationID)
 	stepNames, err := store.List(ctx, stepsPrefix)
-	if err != nil || len(stepNames) != 9 {
+	wantLifecycleCount := 8
+	if released {
+		wantLifecycleCount = 9
+	}
+	if err != nil || len(stepNames) != wantLifecycleCount {
 		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction lifecycle count")
 	}
 	slices.SortFunc(stepNames, func(left, right AuditObjectName) int { return bytes.Compare([]byte(left.value), []byte(right.value)) })
@@ -191,7 +229,9 @@ func ReconstructCleanBootstrapV2(
 	for index, name := range stepNames {
 		object, readErr := store.Read(ctx, name)
 		entry, parseErr := workflow.DecodeJournalEntry(object.Content)
+		expectedName, nameErr := JournalEntryObjectName(envelope.Environment, entry)
 		if readErr != nil || parseErr != nil || !object.Descriptor.MatchesContent(object.Content) ||
+			nameErr != nil || name != expectedName ||
 			entry.Sequence != uint64(index+1) ||
 			entry.OperationID != envelope.OperationID || entry.PlanID != envelope.PlanID ||
 			entry.ContractHash != envelope.ContractHash || entry.BootstrapLifecycle == nil ||
@@ -210,27 +250,102 @@ func ReconstructCleanBootstrapV2(
 		reconstruction.Lifecycle = append(reconstruction.Lifecycle, previous)
 	}
 
-	lockName, err := LockObjectName(envelope.Environment)
-	if err != nil {
-		return BootstrapReconstruction{}, err
-	}
 	lockObject, err := controlStore.Read(ctx, lockName)
-	released, parseErr := ParseLockRecordV2(lockObject.Content)
+	lockRecord, parseErr := ParseLockRecordV2(lockObject.Content)
 	if err != nil || parseErr != nil || !lockObject.Descriptor.MatchesContent(lockObject.Content) ||
-		released.State != LockStateReleased || released.Project != envelope.Project || released.Environment != envelope.Environment {
+		lockRecord.Project != envelope.Project || lockRecord.Environment != envelope.Environment {
 		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction released lock")
+	}
+	reconstruction.Adoption = adoption
+	if !released {
+		if lockRecord.State != LockStateHeld || lockRecord.Holder == nil || *lockRecord.Holder != owner.Holder ||
+			lockRecord.AcquisitionID != adoption.AcquisitionID || lockRecord.WorkflowID != envelope.WorkflowID ||
+			lockRecord.OperationID != envelope.OperationID || lockRecord.PlanID != envelope.PlanID ||
+			lockRecord.PlanV1Hash != envelope.PlanV1Hash || lockRecord.PlanDocumentSHA256 != envelope.PlanDocumentSHA256 ||
+			lockRecord.ContractHash != envelope.ContractHash || lockRecord.EnvelopeSHA256 != envelope.EnvelopeSHA256 ||
+			lockRecord.EnvelopeBindingSHA256 != envelope.EnvelopeBindingSHA256 ||
+			uint64(lockObject.Descriptor.Generation) < adoption.FirstLockHeartbeat.Generation {
+			return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction held lock")
+		}
+		return reconstruction, nil
+	}
+	if lockRecord.State != LockStateReleased {
+		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction lock not released")
 	}
 	releaseDescriptorHash, err := hashCanonicalJSON(ProviderDescriptor(lockObject.Descriptor))
 	if err != nil {
 		return BootstrapReconstruction{}, err
 	}
 	terminalResult := reconstruction.Results[len(reconstruction.Results)-1]
+	terminalClaim := reconstruction.Claims[len(reconstruction.Claims)-1]
 	if terminalResult.StepID != "terminal-lock-release" || len(terminalResult.Resources) != 1 ||
+		terminalClaim.Authority.Lock == nil || uint64(lockObject.Descriptor.Generation) <= terminalClaim.Authority.Lock.Generation ||
 		terminalResult.Resources[0].ProviderDescriptorSHA256 != releaseDescriptorHash {
 		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction release evidence")
 	}
-	reconstruction.Adoption = adoption
+	reconstruction.FinalLock = BootstrapLockHandleV2{Record: lockRecord, Bytes: append([]byte(nil), lockObject.Content...), SHA256: lockRecord.RecordSHA256, Descriptor: ProviderDescriptor(lockObject.Descriptor)}
 	return reconstruction, nil
+}
+
+func reconstructedAdoptionResultMatches(result BootstrapPhaseResultV1, adoption BootstrapLockAdoptedV1, descriptor ProviderObjectDescriptorV1) bool {
+	var expected map[string]ProviderObjectDescriptorV1
+	switch result.StepID {
+	case "k2l-bootstrap-lock":
+		expected = map[string]ProviderObjectDescriptorV1{"environment-lock": adoption.Lock}
+	case "k2h-lock-adoption":
+		expected = map[string]ProviderObjectDescriptorV1{
+			"environment-lock": adoption.FirstLockHeartbeat,
+			"pending-harness":  adoption.PendingHarnessRef.Descriptor,
+			"control-adoption": descriptor,
+		}
+	default:
+		return true
+	}
+	if len(result.Resources) != len(expected) {
+		return false
+	}
+	for _, resource := range result.Resources {
+		want, exists := expected[resource.ResourceID]
+		hash, err := hashCanonicalJSON(want)
+		if !exists || err != nil || resource.ProviderDescriptorSHA256 != hash {
+			return false
+		}
+	}
+	return true
+}
+
+func reconstructedClaimMatchesEnvelope(claim BootstrapPhaseClaimV1, envelope BootstrapEnvelopeV2, intent bootstrap.StepIntent) bool {
+	approvalName, _ := BootstrapApprovalObjectName(envelope.Environment, envelope.OperationID)
+	if claim.Project != envelope.Project || claim.Environment != envelope.Environment ||
+		claim.WorkflowID != envelope.WorkflowID || claim.OperationID != envelope.OperationID || claim.PlanID != envelope.PlanID ||
+		claim.PlanV1Hash != envelope.PlanV1Hash || claim.PlanDocumentSHA256 != envelope.PlanDocumentSHA256 ||
+		claim.ContractHash != envelope.ContractHash || claim.EnvelopeSHA256 != envelope.EnvelopeSHA256 ||
+		claim.EnvelopeBindingSHA256 != envelope.EnvelopeBindingSHA256 ||
+		claim.ApprovalRef != approvalName.String() || claim.Approval != envelope.Approval ||
+		claim.ExecutingIdentity != intent.ExecutingIdentity || len(claim.Resources) != len(intent.ResourceIDs) {
+		return false
+	}
+	for index, resourceID := range intent.ResourceIDs {
+		found := false
+		for _, expected := range envelope.ExpectedObservations {
+			if expected.ResourceID != resourceID {
+				continue
+			}
+			actual := claim.Resources[index]
+			// Fresh observations may change; the approved identity and desired
+			// state may not. Compare every remaining field, including order.
+			actual.ObservationClass = expected.ObservationClass
+			actual.ObservationFingerprint = expected.ObservationFingerprint
+			if actual != expected {
+				return false
+			}
+			found = true
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func validateReconstructedClaimAuthority(
@@ -257,7 +372,8 @@ func validateReconstructedClaimAuthority(
 		claim.ClaimedAt.Before(heartbeatRef.Descriptor.TimeCreated) {
 		return invalidBootstrapRecord("clean reconstruction heartbeat authority")
 	}
-	if authority.Kind == AuthorityLockV2 && authority.AcquisitionID != adoption.AcquisitionID {
+	if authority.Kind == AuthorityLockV2 && (authority.AcquisitionID != adoption.AcquisitionID ||
+		authority.LockRef != adoption.LockRef || authority.Lock == nil || authority.Lock.Generation < adoption.FirstLockHeartbeat.Generation) {
 		return invalidBootstrapRecord("clean reconstruction lock authority")
 	}
 	return nil

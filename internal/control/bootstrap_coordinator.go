@@ -467,6 +467,9 @@ func (coordinator *BootstrapCoordinator) runAfterAdoption(
 	if err := coordinator.options.LifecyclePort.Document(ctx, coordinator.options.Envelope, lock); err != nil {
 		return coordinator.failed(result, err)
 	}
+	if _, err := reconstructBootstrapV2(ctx, coordinator.options.AuditStore, coordinator.options.ControlStore, coordinator.options.Envelope, false); err != nil {
+		return coordinator.failed(result, err)
+	}
 	quiescent, err := coordinator.options.LifecyclePort.ProviderQuiescent(ctx)
 	if err != nil || !quiescent {
 		return coordinator.failed(result, providerQuiescenceError("provider quiescence", quiescent, err))
@@ -501,7 +504,11 @@ func (coordinator *BootstrapCoordinator) runAfterAdoption(
 	}
 	quiescent, err = coordinator.options.LifecyclePort.ProviderQuiescent(ctx)
 	if err != nil || !quiescent {
-		return result, fmt.Errorf("%w: final quiescence: %v", ErrBootstrapReleasePending, err)
+		return result, fmt.Errorf("%w: %v", ErrBootstrapReleasePending, providerQuiescenceError("final quiescence", quiescent, err))
+	}
+	terminal, err := ReconstructCleanBootstrapV2(ctx, coordinator.options.AuditStore, coordinator.options.ControlStore, coordinator.options.Envelope)
+	if err != nil || !equalCanonicalValue(terminal.FinalLock, released) || terminal.ReleaseResult != releaseRef {
+		return result, fmt.Errorf("%w: terminal evidence verification", ErrBootstrapReleasePending)
 	}
 	if err := coordinator.options.LifecyclePort.Finalize(ctx, coordinator.options.Envelope, released, releaseRef); err != nil {
 		return result, fmt.Errorf("%w: final operation record: %v", ErrBootstrapReleasePending, err)

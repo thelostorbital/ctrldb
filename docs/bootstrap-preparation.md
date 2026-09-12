@@ -84,3 +84,16 @@ The standalone wipe runtime also refuses every selected deletion before any
 provider process, reporting mutation `not-occurred`. Zero-delete first-run
 verification remains possible; this is not a functioning automatic cleanup
 service and must not be relied on to remove expired resources.
+
+The coordinator now rereads the remote bootstrap lineage before releasing its
+held lock and again before calling terminal finalization. Claims must match the
+sealed envelope, approval, execution identity, resource identities, and desired
+state; owner, heartbeat, adoption, result, and journal references must agree.
+The final read must identify the exact released-lock generation and release
+result. Internally consistent hashes alone do not satisfy these checks.
+
+Failed pre-release evidence or quiescence checks retain the held lock for
+recovery. Failed post-release checks report release pending and do not call
+finalization. This evidence gate is not a provider-quiescence implementation,
+documentation renderer, final operation-record writer, or recovery entry point;
+those production integrations remain required before live execution.

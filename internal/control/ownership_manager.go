@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 )
 
@@ -60,6 +59,7 @@ const (
 )
 
 type ownershipRequest struct {
+	ctx       context.Context
 	operation ownershipOperation
 	handle    BootstrapLockHandleV2
 	response  chan ownershipResponse
@@ -75,7 +75,6 @@ type ownershipResponse struct {
 type OwnershipManager struct {
 	requests chan ownershipRequest
 	done     chan struct{}
-	once     sync.Once
 }
 
 type ownershipRuntime struct {
@@ -149,10 +148,17 @@ func (manager *OwnershipManager) run(ctx context.Context, runtime *ownershipRunt
 				runtime.fatal = runtime.onTick(ctx, at.UTC())
 			}
 		case request := <-manager.requests:
-			response := runtime.handle(ctx, request)
+			operationCtx, cancel := context.WithCancel(ctx)
+			stopCancel := context.AfterFunc(request.ctx, cancel)
+			if request.ctx.Err() != nil {
+				cancel()
+			}
+			response := runtime.handle(operationCtx, request)
+			stopCancel()
+			cancel()
 			request.response <- response
 			close(request.response)
-			if request.operation == operationStop || request.operation == operationRelease && response.err == nil {
+			if (request.operation == operationStop || request.operation == operationRelease) && response.err == nil {
 				return
 			}
 		}
@@ -175,7 +181,17 @@ func (runtime *ownershipRuntime) onTick(ctx context.Context, at time.Time) error
 	return nil
 }
 
-func (runtime *ownershipRuntime) handle(ctx context.Context, request ownershipRequest) ownershipResponse {
+func (runtime *ownershipRuntime) handle(ctx context.Context, request ownershipRequest) (response ownershipResponse) {
+	if err := ctx.Err(); err != nil {
+		return ownershipResponse{mode: runtime.mode, err: err}
+	}
+	defer func() {
+		// A failed ownership operation may have reached the provider. Never
+		// silently retry, renew or release after an ambiguous/lost lease.
+		if response.err != nil && (request.operation == operationAdopt || request.operation == operationRenew || request.operation == operationContinuity || request.operation == operationRelease) {
+			runtime.fatal = response.err
+		}
+	}()
 	if runtime.fatal != nil && request.operation != operationSnapshot && request.operation != operationStop {
 		return ownershipResponse{mode: runtime.mode, err: runtime.fatal}
 	}
@@ -360,8 +376,11 @@ func (manager *OwnershipManager) request(
 	if manager == nil || ctx == nil {
 		return ownershipResponse{}, ErrInvalidStoreRequest
 	}
+	if err := ctx.Err(); err != nil {
+		return ownershipResponse{}, err
+	}
 	response := make(chan ownershipResponse, 1)
-	request := ownershipRequest{operation: operation, handle: handle, response: response}
+	request := ownershipRequest{ctx: ctx, operation: operation, handle: handle, response: response}
 	select {
 	case manager.requests <- request:
 	case <-manager.done:
@@ -373,7 +392,14 @@ func (manager *OwnershipManager) request(
 	case result := <-response:
 		return result, result.err
 	case <-manager.done:
-		return ownershipResponse{}, fmt.Errorf("%w: ownership manager stopped", ErrInvalidStoreRequest)
+		// The actor publishes a response before closing done. Preserve that
+		// verified outcome when both channels become ready together.
+		select {
+		case result := <-response:
+			return result, result.err
+		default:
+			return ownershipResponse{}, fmt.Errorf("%w: ownership manager stopped", ErrInvalidStoreRequest)
+		}
 	case <-ctx.Done():
 		return ownershipResponse{}, ctx.Err()
 	}
@@ -409,10 +435,34 @@ func (manager *OwnershipManager) Snapshot(ctx context.Context) (BootstrapLockHan
 	return result.handle, result.heartbeatRef, string(result.mode), err
 }
 
+// Stop waits for local ownership maintenance to end. It never releases the
+// remote lock. Concurrent or repeated calls converge on done; a canceled call
+// does not consume the ability to stop later.
 func (manager *OwnershipManager) Stop(ctx context.Context) error {
-	var result error
-	manager.once.Do(func() {
-		_, result = manager.request(ctx, operationStop, BootstrapLockHandleV2{})
-	})
-	return result
+	if manager == nil || ctx == nil || manager.done == nil || manager.requests == nil {
+		return ErrInvalidStoreRequest
+	}
+	select {
+	case <-manager.done:
+		return nil
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := manager.request(ctx, operationStop, BootstrapLockHandleV2{})
+	if err != nil {
+		select {
+		case <-manager.done:
+			return nil
+		default:
+			return err
+		}
+	}
+	select {
+	case <-manager.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

@@ -1,0 +1,144 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/gcp"
+	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+type ProvisioningObserver interface {
+	ObserveProvisioning(context.Context, gcp.ProvisioningReadRequest) (observation.ProvisioningInventory, error)
+}
+
+func (run *invocation) provisioning(args []string) int {
+	if len(args) > 0 && args[0] == "show" {
+		return run.showProvisioning(args[1:])
+	}
+	if len(args) == 0 || (args[0] != "preflight" && args[0] != "plan") {
+		run.errorf("usage: ctrldb provision <preflight|plan> --manifest <path> --account <account> --gcloud <path> [--plan-out <path>] [--json]; ctrldb provision show --plan <path> [--json]")
+		return ExitUsage
+	}
+	set := newFlagSet("provision "+args[0], run.stderr)
+	path := set.String("manifest", "", "single-node deployment manifest")
+	account := set.String("account", "", "explicit authenticated account")
+	executable := set.String("gcloud", "", "absolute gcloud executable path")
+	asJSON := set.Bool("json", false, "emit scoped ProvisioningInventoryV1 JSON")
+	var planOutput string
+	if args[0] == "plan" {
+		set.StringVar(&planOutput, "plan-out", "", "create-only local deployment review artifact (not executable)")
+	}
+	if err := set.Parse(args[1:]); err != nil || set.NArg() != 0 || *path == "" || *account == "" || (args[0] == "plan" && planOutput == "") {
+		return ExitUsage
+	}
+	document, err := readManifest(*path)
+	if err != nil {
+		run.errorf("manifest rejected: %v", err)
+		return ExitPreconditionFailed
+	}
+	target, err := config.ProvisioningConfigurationFromManifest(document)
+	if err != nil {
+		run.errorf("provisioning inputs rejected: %v", err)
+		return ExitPreconditionFailed
+	}
+	reader := run.providers.Provisioning
+	if reader == nil {
+		reader, err = run.readClient(*executable)
+		if err != nil {
+			run.errorf("%v", err)
+			return ExitPreconditionFailed
+		}
+	}
+	ctx, cancel := context.WithTimeout(run.environment.Context, observation.MaxEvidenceLifetime)
+	defer cancel()
+	observed, err := reader.ObserveProvisioning(ctx, gcp.ProvisioningReadRequest{Account: *account, Configuration: target})
+	if err != nil {
+		run.errorf("provisioning inventory failed: %v", err)
+		return ExitPreconditionFailed
+	}
+	now, err := run.sampleTime(observed.ObservedAt())
+	if err != nil || ctx.Err() != nil || !observed.FreshAt(now) || observed.Account() != *account || observed.Project() != target.Project() || observed.Region() != target.Region() || observed.Zone() != target.Zone() || observed.ManifestSHA256() != target.Revision() {
+		run.errorf("provisioning evidence is stale or belongs to another target")
+		return ExitPreconditionFailed
+	}
+	if args[0] == "plan" {
+		imageRequest, err := provision.BootImageRequest(target, *account)
+		if err != nil {
+			run.errorf("image inputs rejected: %v", err)
+			return ExitPreconditionFailed
+		}
+		imageReader := run.providers.BootImage
+		if imageReader == nil {
+			client, err := run.readClient(*executable)
+			if err != nil {
+				run.errorf("%v", err)
+				return ExitPreconditionFailed
+			}
+			imageReader = bootImageReader{client}
+		}
+		image, err := imageReader.ObserveBootImage(ctx, imageRequest)
+		if err != nil {
+			run.errorf("boot image observation failed: %v", err)
+			return ExitPreconditionFailed
+		}
+		imageAt, err := run.sampleTime(now)
+		if err != nil || ctx.Err() != nil || image == nil || !image.FreshFor(imageRequest, imageAt) || !observed.FreshAt(imageAt) {
+			run.errorf("boot image or inventory expired before planning")
+			return ExitStalePlan
+		}
+		metadata, err := run.observeBootMetadata(ctx, *executable, *account, target.Project(), target.Zone())
+		if err != nil {
+			run.errorf("inherited boot metadata observation failed: %v", err)
+			return ExitPreconditionFailed
+		}
+		metadataAt, err := run.sampleTime(imageAt)
+		if err != nil || ctx.Err() != nil || metadata == nil || !metadata.FreshFor(*account, target.Project(), target.Zone(), metadataAt) || !image.FreshFor(imageRequest, metadataAt) || !observed.FreshAt(metadataAt) {
+			run.errorf("inherited boot metadata, image or inventory is stale or belongs to another target")
+			return ExitStalePlan
+		}
+		now = metadataAt
+		plan, err := provision.Compile(provision.Request{Configuration: target, Inventory: observed, Account: *account, Now: now, BootImage: image.JSON(), BootMetadata: metadata.JSON()})
+		if err != nil {
+			run.errorf("deployment plan rejected: %v", err)
+			return ExitPreconditionFailed
+		}
+		writeAt, err := run.sampleTime(now)
+		if err != nil || ctx.Err() != nil || (!observed.FreshAt(writeAt) || !image.FreshFor(imageRequest, writeAt) || !metadata.FreshFor(*account, target.Project(), target.Zone(), writeAt)) {
+			run.errorf("deployment evidence expired before plan write")
+			return ExitStalePlan
+		}
+		if err := writeExclusive(planOutput, plan.JSON()); err != nil {
+			run.errorf("write deployment plan: %v", err)
+			return ExitError
+		}
+		if *asJSON {
+			return run.writeJSON(json.RawMessage(plan.JSON()))
+		}
+		run.outputf("saved deployment review plan; creation permission, software pins, cost, custody and execution acceptance remain blocked; this artifact cannot authorize apply")
+		return ExitOK
+	}
+	if *asJSON {
+		return run.writeJSON(struct {
+			Schema         string                     `json:"schema"`
+			ManifestSHA256 string                     `json:"manifestSha256"`
+			Project        string                     `json:"project"`
+			Region         string                     `json:"region"`
+			Zone           string                     `json:"zone"`
+			ObservedAt     time.Time                  `json:"observedAt"`
+			ValidUntil     time.Time                  `json:"validUntil"`
+			Revision       string                     `json:"revision"`
+			Scope          []observation.ResourceKind `json:"scope"`
+			Resources      []observation.Resource     `json:"resources"`
+			APIs           []observation.APIService   `json:"apis"`
+		}{observation.ProvisioningInventorySchema, target.Revision(), observed.Project(), observed.Region(), observed.Zone(), observed.ObservedAt(), observed.ValidUntil(), observed.Revision(), observation.ProvisioningResourceKinds(), observed.Resources(), observed.APIs()})
+	}
+	run.outputf("observed %d resources across %d inventory kinds in %s; valid until %s; readiness and mutation permission remain unverified", len(observed.Resources()), len(observation.ProvisioningResourceKinds()), observed.Project(), observed.ValidUntil().Format(time.RFC3339))
+	return ExitOK
+}

@@ -7,14 +7,22 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/cli"
 )
 
 func main() {
-	os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr, cli.Environment{
-		Getenv: os.Getenv, HomeDir: os.UserHomeDir, Now: time.Now,
-	}, cli.Providers{}))
+	os.Exit(run())
+}
+
+func run() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return cli.Run(os.Args[1:], os.Stdout, os.Stderr, cli.Environment{
+		Context: ctx, Getenv: os.Getenv, HomeDir: os.UserHomeDir, Now: time.Now,
+	}, cli.Providers{})
 }

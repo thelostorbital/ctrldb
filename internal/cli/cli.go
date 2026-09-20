@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package cli implements the stdlib-flag command surface. Every command in
-// this build is non-mutating: plan and show-plan construct at most the sealed
-// read-only GCP client, and apply refuses until M1-09b wires live adapters.
+// this build is non-mutating. Harness and provisioning discovery use sealed
+// read-only GCP clients; apply remains disabled pending complete integration.
 package cli
 
 import (
@@ -42,6 +42,7 @@ const (
 // Environment is the process environment the CLI may consult. Nothing in it
 // selects a project, account, or resource; those are explicit flags.
 type Environment struct {
+	Context context.Context
 	Getenv  func(string) string
 	HomeDir func() (string, error)
 	Now     func() time.Time
@@ -85,9 +86,12 @@ type HarnessObserver interface {
 // nil entries to sealed read-only production providers and never defaults a
 // project, account, executable, or price table.
 type Providers struct {
-	Pricing     PricingProvider
-	Permissions PermissionProvider
-	Observer    HarnessObserver
+	BootImage    BootImageObserver
+	BootMetadata BootMetadataObserver
+	Pricing      PricingProvider
+	Permissions  PermissionProvider
+	Observer     HarnessObserver
+	Provisioning ProvisioningObserver
 }
 
 type invocation struct {
@@ -102,6 +106,9 @@ func Run(args []string, stdout, stderr io.Writer, environment Environment, provi
 		_, _ = fmt.Fprintln(stderr, "ctrldb: incomplete environment")
 		return ExitError
 	}
+	if environment.Context == nil {
+		environment.Context = context.Background()
+	}
 	run := &invocation{stdout: stdout, stderr: stderr, environment: environment, providers: providers}
 	if len(args) == 0 {
 		run.usage()
@@ -110,6 +117,10 @@ func Run(args []string, stdout, stderr io.Writer, environment Environment, provi
 	switch args[0] {
 	case "version":
 		return run.version(args[1:])
+	case "validate":
+		return run.validateManifest(args[1:])
+	case "provision":
+		return run.provisioning(args[1:])
 	case "test-harness":
 		return run.testHarness(args[1:])
 	case "help", "-h", "--help":
@@ -125,6 +136,11 @@ func Run(args []string, stdout, stderr io.Writer, environment Environment, provi
 func (run *invocation) usage() {
 	const message = "usage:\n" +
 		"  ctrldb version [--json]\n" +
+		"  ctrldb validate --manifest <path> [--provisioning] [--json]\n" +
+		"  ctrldb provision plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>\n" +
+		"  ctrldb provision show --plan <path> [--json]\n" +
+		"  ctrldb provision preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
+		"  ctrldb test-harness preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --price-table <path> --plan-out <path>\n" +
 		"  ctrldb test-harness show-plan <path> [--json]\n" +
 		"  ctrldb test-harness prepare-apply --plan <path> --approve-plan <document-sha256> --account <account> --project <project> --envelope-out <path>\n" +
@@ -142,6 +158,8 @@ func (run *invocation) testHarness(args []string) int {
 		return ExitUsage
 	}
 	switch args[0] {
+	case "preflight":
+		return run.preflight(args[1:])
 	case "plan":
 		return run.plan(args[1:])
 	case "show-plan":

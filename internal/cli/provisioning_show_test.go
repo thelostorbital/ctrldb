@@ -1,0 +1,64 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/gcp"
+	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	result := runCLI(t, Providers{Provisioning: planningCLIObserver(t, false), BootImage: planningImageObserver{}, BootMetadata: planningMetadataObserver{}}, fixedNow, "provision", "plan", "--manifest", provisioningCLIManifest(t), "--account", fixtureAccount, "--plan-out", path)
+	if result.code != ExitOK {
+		t.Fatal(result)
+	}
+	offline := Providers{Provisioning: provisioningObserverFunc(func(context.Context, gcp.ProvisioningReadRequest) (observation.ProvisioningInventory, error) {
+		t.Fatal("inspection contacted provider")
+		return observation.ProvisioningInventory{}, nil
+	})}
+	for _, test := range []struct {
+		at    time.Time
+		state string
+	}{{fixedNow, "current"}, {fixedNow.Add(time.Minute), "expired"}, {fixedNow.Add(-time.Second), "not-yet-valid"}} {
+		result = runCLI(t, offline, test.at, "provision", "show", "--plan", path, "--json")
+		var review provision.Review
+		if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &review) != nil || review.Validity != test.state || review.ApprovalReady || review.DocumentSHA256 == "" || review.BootImage == nil || review.BootImage.Image.ID != "12345" {
+			t.Fatal("incorrect review", result)
+		}
+	}
+	result = runCLI(t, offline, fixedNow, "provision", "show", "--plan", path)
+	if result.code != ExitOK || !strings.Contains(result.stdout, "numeric ID 12345") || !strings.Contains(result.stdout, "Execution unavailable") || !strings.Contains(result.stdout, "Resource instance:") || !strings.Contains(result.stdout, "Step backup-and-pitr:") || !strings.Contains(result.stdout, "Blocked:") {
+		t.Fatal(result)
+	}
+	result = runCLI(t, offline, time.Time{}, "provision", "show", "--plan", path)
+	if result.code != ExitPreconditionFailed || result.stdout != "" {
+		t.Fatal("missing clock accepted", result)
+	}
+}
+
+func TestProvisioningShowRejectsCorruptionAndInvalidArguments(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(path, []byte(`{"schema":"ProvisioningPlanV1","mutationReady":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := runCLI(t, Providers{}, fixedNow, "provision", "show", "--plan", path, "--json")
+	if result.code != ExitPreconditionFailed || result.stdout != "" {
+		t.Fatal("corrupt artifact displayed", result)
+	}
+	for _, args := range [][]string{{"provision", "show"}, {"provision", "show", "--plan", path, "extra"}, {"provision", "show", "--plan", path, "--account", fixtureAccount}} {
+		if got := runCLI(t, Providers{}, fixedNow, args...); got.code != ExitUsage {
+			t.Fatal(got)
+		}
+	}
+}

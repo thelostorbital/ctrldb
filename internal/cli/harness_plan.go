@@ -47,7 +47,7 @@ func (run *invocation) plan(args []string) int {
 		run.errorf("--manifest, --account, and --plan-out are required; no value is defaulted")
 		return ExitUsage
 	}
-	code, err := run.compilePlan(context.Background(), flags)
+	code, err := run.compilePlan(run.environment.Context, flags)
 	if err != nil {
 		run.errorf("%v", err)
 	}
@@ -224,7 +224,7 @@ func (run *invocation) proveBootstrapPermissions(ctx context.Context, gcloudPath
 		return bootstrap.PermissionEvidence{}, fmt.Errorf("create permission scratch directory: %w", err)
 	}
 	client, clientErr := gcp.NewIAMClient(gcp.IAMClientOptions{
-		GcloudPath: gcloudPath, SearchPath: filepath.Dir(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
+		GcloudPath: gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
 		Locale: "C.UTF-8", CommandTimeout: readCommandTimeout, ScratchDirectory: scratch,
 		Clock: func() time.Time { return run.environment.Now().UTC().Truncate(time.Second) },
 	})
@@ -267,6 +267,10 @@ func (run *invocation) observer(gcloudPath string) (HarnessObserver, error) {
 	if run.providers.Observer != nil {
 		return run.providers.Observer, nil
 	}
+	return run.readClient(gcloudPath)
+}
+
+func (run *invocation) readClient(gcloudPath string) (*gcp.ReadClient, error) {
 	if gcloudPath == "" || !filepath.IsAbs(gcloudPath) {
 		return nil, errors.New("--gcloud must be an absolute path; PATH lookup is not permitted")
 	}
@@ -279,7 +283,7 @@ func (run *invocation) observer(gcloudPath string) (HarnessObserver, error) {
 		sdkConfig = filepath.Join(home, ".config", "gcloud")
 	}
 	client, err := gcp.NewReadClient(gcp.ReadClientOptions{
-		GcloudPath: gcloudPath, SearchPath: filepath.Dir(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
+		GcloudPath: gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
 		Locale: "C.UTF-8", CommandTimeout: readCommandTimeout, EvidenceTTL: readEvidenceTTL,
 		Clock: func() time.Time { return run.environment.Now().UTC() },
 	})
@@ -312,4 +316,11 @@ func writeExclusive(path string, content []byte) error {
 		return fmt.Errorf("sync plan output: %w", err)
 	}
 	return file.Close()
+}
+
+// gcloud's launcher uses system utilities and a system Python when its SDK
+// archive has no bundled interpreter. Never inherit a workstation PATH with
+// relative or caller-controlled helper directories.
+func gcloudSearchPath(executable string) string {
+	return filepath.Dir(executable) + string(os.PathListSeparator) + "/usr/bin" + string(os.PathListSeparator) + "/bin"
 }

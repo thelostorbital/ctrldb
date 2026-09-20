@@ -227,7 +227,7 @@ func NewIAMClient(options IAMClientOptions) (*IAMClient, error) {
 		return nil, iamError(IAMFailureInvalid, "process boundary")
 	}
 	return &IAMClient{
-		runner: boundary, executable: options.GcloudPath, environment: append([]runner.EnvironmentVariable(nil), environment...),
+		runner: &iamSDKBoundary{runtime: storageSDKBoundary{process: boundary, request: runner.Request{Executable: options.GcloudPath, Environment: append([]runner.EnvironmentVariable(nil), environment...), Timeout: options.CommandTimeout, StdoutLimitBytes: iamStdoutLimit, StderrLimitBytes: iamStderrLimit}}}, executable: options.GcloudPath, environment: append([]runner.EnvironmentVariable(nil), environment...),
 		commandTimeout: options.CommandTimeout, scratch: options.ScratchDirectory, clock: options.Clock,
 	}, nil
 }
@@ -344,9 +344,8 @@ func iamDesiredIdentities(configuration config.HarnessConfiguration, humanAccoun
 		return IAMIdentitiesDesired{}, err
 	}
 	return IAMIdentitiesDesired{
-		Principals: principals,
-		Roles: []IAMRoleDefinition{IAMTestOperatorRole(), IAMTestDestructiveRole(), IAMTestOperatorSupportRole(),
-			IAMTestDestructiveSupportRole(), IAMTestSubnetUserRole()},
+		Principals:      principals,
+		Roles:           iamHarnessRoles(configuration),
 		ProjectBindings: projectBindings, SubnetBindings: subnetBindings, ServiceAccountBindings: serviceAccountBindings,
 	}, nil
 }
@@ -423,12 +422,12 @@ func (desired IAMIdentitiesDesired) validateBindings(roles map[string]struct{}, 
 	for _, spec := range desired.ProjectBindings {
 		_, catalogRole := roles[spec.Role]
 		_, knownMember := members[spec.Member]
-		conditionedMutation := spec.Condition != nil && (spec.Role == IAMCustomRoleName(principals.Project, IAMTestOperatorRoleID) ||
-			spec.Role == IAMCustomRoleName(principals.Project, IAMTestDestructiveRoleID))
+		conditionedMutation := spec.Condition != nil && (spec.Role == IAMCustomRoleName(principals.Project, desired.configuration.Names().OperatorRole) ||
+			spec.Role == IAMCustomRoleName(principals.Project, desired.configuration.Names().DestructiveRole))
 		unconditionedSupport := spec.Condition == nil && ((spec.Member == principals.TestOperator.Member &&
-			spec.Role == IAMCustomRoleName(principals.Project, IAMTestOperatorSupportRoleID)) ||
+			spec.Role == IAMCustomRoleName(principals.Project, desired.configuration.Names().OperatorSupportRole)) ||
 			((spec.Member == principals.TestDestructive.Member || spec.Member == principals.TestWipe.Member) &&
-				spec.Role == IAMCustomRoleName(principals.Project, IAMTestDestructiveSupportRoleID)))
+				spec.Role == IAMCustomRoleName(principals.Project, desired.configuration.Names().DestructiveSupportRole)))
 		if spec.Target != IAMBindingTargetProject || spec.Project != principals.Project || !catalogRole || !knownMember ||
 			(!conditionedMutation && !unconditionedSupport) || spec.Member == principals.Human.Member || spec.Member == principals.CI.Member {
 			return iamError(IAMFailureInvalid, "project bindings")
@@ -440,7 +439,7 @@ func (desired IAMIdentitiesDesired) validateBindings(roles map[string]struct{}, 
 	for _, spec := range desired.SubnetBindings {
 		if spec.Target != IAMBindingTargetSubnetwork || spec.Project != principals.Project ||
 			spec.Resource != desired.configuration.Subnet() || spec.Location != desired.configuration.Region() ||
-			spec.Role != IAMCustomRoleName(principals.Project, IAMTestSubnetUserRoleID) ||
+			spec.Role != IAMCustomRoleName(principals.Project, desired.configuration.Names().SubnetUserRole) ||
 			spec.Member != principals.TestOperator.Member || spec.Condition != nil {
 			return iamError(IAMFailureInvalid, "subnetwork bindings")
 		}
@@ -460,13 +459,8 @@ func (desired IAMIdentitiesDesired) validateBindings(roles map[string]struct{}, 
 }
 
 func iamTestRoleID(roleID string) bool {
-	switch roleID {
-	case IAMTestOperatorRoleID, IAMTestDestructiveRoleID, IAMTestOperatorSupportRoleID,
-		IAMTestDestructiveSupportRoleID, IAMTestSubnetUserRoleID:
-		return true
-	default:
-		return false
-	}
+	_, ok := iamBaseTestRoleID(roleID)
+	return ok
 }
 
 func iamServiceAccountBelongsToProject(email, project string) bool {
@@ -620,8 +614,12 @@ func (client *IAMClient) applyServiceAccounts(ctx context.Context, command comma
 	// disabled state on one account blocks the whole step without mutation.
 	for _, account := range desired.Principals.ServiceAccounts() {
 		if _, present := existing[account.Email]; present {
-			if _, verifyErr := client.verifyServiceAccount(ctx, command, account.Email); verifyErr != nil {
+			observed, verifyErr := client.verifyServiceAccount(ctx, command, account.Email)
+			if verifyErr != nil {
 				return verifyErr
+			}
+			if observed.UniqueID != existing[account.Email] {
+				return iamError(IAMFailureDrift, "existing service account replaced during discovery")
 			}
 		}
 	}
@@ -644,9 +642,18 @@ func (client *IAMClient) applyServiceAccounts(ctx context.Context, command comma
 		if verifyErr != nil {
 			return verifyErr
 		}
-		if _, present := existing[account.Email]; present {
+		if originalID, present := existing[account.Email]; present {
+			if observed.UniqueID != originalID {
+				return iamError(IAMFailureDrift, "existing service account replaced before verification")
+			}
 			record.ServiceAccounts = append(record.ServiceAccounts, observed)
 		} else {
+			// Only the create response proves which incarnation this operation
+			// created. A later same-name read must never replace that identity.
+			original := record.ServiceAccounts[len(record.ServiceAccounts)-1]
+			if observed.UniqueID != original.UniqueID {
+				return iamError(IAMFailureDrift, "created service account replaced before verification")
+			}
 			record.ServiceAccounts[len(record.ServiceAccounts)-1] = observed
 		}
 	}
@@ -707,7 +714,7 @@ type iamServiceAccountListWire struct {
 	UniqueID  string `json:"uniqueId"`
 }
 
-func (client *IAMClient) listServiceAccounts(ctx context.Context, command commandContext) (map[string]struct{}, error) {
+func (client *IAMClient) listServiceAccounts(ctx context.Context, command commandContext) (map[string]string, error) {
 	output, err := client.run(ctx, iamCommand{schemaServiceAccounts, globalArguments(command, "iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)")}, true)
 	if err != nil {
 		return nil, err
@@ -716,15 +723,17 @@ func (client *IAMClient) listServiceAccounts(ctx context.Context, command comman
 	if err := decodeNetworkProviderJSON(output, &wire); err != nil {
 		return nil, iamError(IAMFailureSchema, schemaServiceAccounts)
 	}
-	result := make(map[string]struct{}, len(wire))
+	result := make(map[string]string, len(wire))
+	seenIDs := make(map[string]bool, len(wire))
 	for _, item := range wire {
 		if item.ProjectID != command.project || !iamUniqueIDPattern.MatchString(item.UniqueID) || item.Email == "" {
 			return nil, iamError(IAMFailureSchema, schemaServiceAccounts)
 		}
-		if _, duplicate := result[item.Email]; duplicate {
+		if _, duplicate := result[item.Email]; duplicate || seenIDs[item.UniqueID] {
 			return nil, iamError(IAMFailureSchema, schemaServiceAccounts)
 		}
-		result[item.Email] = struct{}{}
+		result[item.Email] = item.UniqueID
+		seenIDs[item.UniqueID] = true
 	}
 	return result, nil
 }
@@ -798,24 +807,24 @@ func (client *IAMClient) applyRoles(ctx context.Context, command commandContext,
 			}
 			return mutateErr
 		}
-		observed, describeErr := client.describeRole(ctx, command, definition.ID)
-		if describeErr != nil {
-			record.Roles = append(record.Roles, mutated)
-			if prior != nil {
-				record.UpdatedRoles = append(record.UpdatedRoles, IAMRoleRevision{ID: definition.ID, Prior: *prior, After: mutated})
-			} else {
-				record.CreatedRoles = append(record.CreatedRoles, definition.ID)
-			}
-			return describeErr
-		}
-		if !iamRoleMatches(observed, definition) {
-			return iamError(IAMFailureVerification, "role does not match its definition after mutation")
-		}
-		record.Roles = append(record.Roles, observed)
+		// Preserve the authoritative mutation response before verification. A
+		// later matching definition with a different etag is somebody else's
+		// revision, never evidence that this operation owns that revision.
+		record.Roles = append(record.Roles, mutated)
 		if prior != nil {
-			record.UpdatedRoles = append(record.UpdatedRoles, IAMRoleRevision{ID: definition.ID, Prior: *prior, After: observed})
+			record.UpdatedRoles = append(record.UpdatedRoles, IAMRoleRevision{ID: definition.ID, Prior: *prior, After: mutated})
 		} else {
 			record.CreatedRoles = append(record.CreatedRoles, definition.ID)
+		}
+		if !iamRoleMatches(mutated, definition) {
+			return iamError(IAMFailureVerification, "role mutation response does not match its definition")
+		}
+		observed, describeErr := client.describeRole(ctx, command, definition.ID)
+		if describeErr != nil {
+			return describeErr
+		}
+		if !iamEqualRoleObservation(observed, mutated) {
+			return iamError(IAMFailureDrift, "role revision changed after mutation")
 		}
 	}
 	return nil
@@ -975,6 +984,16 @@ func (client *IAMClient) RollbackIdentities(ctx context.Context, authorization I
 	if err := iamValidateRollbackRecord(desired, authorization, record); err != nil {
 		return IAMRollbackRecord{}, err
 	}
+	if len(record.CreatedRoles) > 0 {
+		if preparer, ok := client.runner.(interface{ prepareRoleDeletion(context.Context) error }); ok {
+			if err := preparer.prepareRoleDeletion(ctx); err != nil {
+				return IAMRollbackRecord{}, iamError(IAMFailureProcess, "role deletion runtime")
+			}
+			if err := authorize(); err != nil {
+				return IAMRollbackRecord{}, err
+			}
+		}
+	}
 	command := commandContext{account: desired.Principals.Human.Email, project: desired.Principals.Project}
 	result := IAMRollbackRecord{OperationID: record.OperationID, StepID: record.StepID, RemovedBindings: []IAMBindingSpec{},
 		RestoredRoles: []string{}, DeletedRoles: []string{}, DeletedServiceAccounts: []string{}, Untouched: []IAMRoleRevision{}}
@@ -1006,9 +1025,25 @@ func (client *IAMClient) RollbackIdentities(ctx context.Context, authorization I
 		if err := authorize(); err != nil {
 			return result, err
 		}
-		if _, err := client.run(ctx, iamRoleDeleteArguments(command, roleID), false); err != nil {
+		output, err := client.run(ctx, iamRoleDeleteArguments(command, roleID, expected.Etag), false)
+		if err != nil {
 			return result, err
 		}
+		deleted, err := iamParseRole(output, command.project, roleID)
+		if err != nil || !deleted.Deleted || deleted.Etag == expected.Etag {
+			return result, iamError(IAMFailureVerification, "conditional role deletion response")
+		}
+		comparable := deleted
+		comparable.Deleted = false
+		comparable.Etag = expected.Etag
+		if !iamEqualRoleObservation(comparable, expected) {
+			return result, iamError(IAMFailureVerification, "deleted role identity")
+		}
+		observed, err := client.describeRole(ctx, command, roleID)
+		if err != nil || !iamEqualRoleObservation(observed, deleted) {
+			return result, iamError(IAMFailureVerification, "deleted role readback")
+		}
+
 		roles, err := client.listRoles(ctx, command)
 		if err != nil || !roles[IAMCustomRoleName(command.project, roleID)] {
 			return result, iamError(IAMFailureVerification, "created role deletion")
@@ -1027,15 +1062,15 @@ func (client *IAMClient) RollbackIdentities(ctx context.Context, authorization I
 		if err := authorize(); err != nil {
 			return result, err
 		}
-		if _, err := client.run(ctx, iamServiceAccountDeleteArguments(command, email), false); err != nil {
-			return result, err
-		}
-		accounts, err := client.listServiceAccounts(ctx, command)
+		deletion, err := iamServiceAccountDeleteArguments(command, expected.UniqueID)
 		if err != nil {
+			return result, iamError(IAMFailureAuthorization, "service-account deletion identity")
+		}
+		if _, err := client.run(ctx, deletion, false); err != nil {
 			return result, err
 		}
-		if _, present := accounts[email]; present {
-			return result, iamError(IAMFailureVerification, "created service-account deletion")
+		if err := client.verifyServiceAccountDeletion(ctx, command, expected.UniqueID); err != nil {
+			return result, err
 		}
 		result.DeletedServiceAccounts = append(result.DeletedServiceAccounts, email)
 	}

@@ -12,7 +12,7 @@ import (
 
 var (
 	errIAMParse           = errors.New("iam provider output rejected")
-	iamUniqueIDPattern    = regexp.MustCompile(`^[0-9]{1,32}$`)
+	iamUniqueIDPattern    = regexp.MustCompile(`^[1-9][0-9]{0,31}$`)
 	iamEtagPattern        = regexp.MustCompile(`^[A-Za-z0-9+/=_-]{1,256}$`)
 	iamRoleNamePattern    = regexp.MustCompile(`^(?:roles/[A-Za-z0-9_.]{1,128}|projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/roles/[A-Za-z0-9_.]{3,64}|organizations/[0-9]+/roles/[A-Za-z0-9_.]{3,64})$`)
 	iamMemberValuePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*:[^[:space:][:cntrl:]]+$|^principal(?:Set)?://[^[:space:][:cntrl:]]+$|^allUsers$|^allAuthenticatedUsers$`)

@@ -15,9 +15,9 @@ import (
 var ErrBootstrapProviderLifecycleRejected = errors.New("gcp bootstrap provider lifecycle rejected")
 
 // BootstrapProviderLifecycleOptions contains every provider dependency used
-// by the implemented K1b/T1-T8 lifecycle. Terminal owns documentation,
-// quiescence, and verified release; construction fails rather than installing
-// a permissive placeholder when that boundary is absent.
+// by the implemented K1b/T1-T8 lifecycle. Terminal checks control state and
+// provider quiescence; the coordinator owns generated documents, release, and
+// the final audit receipt. Construction requires a concrete terminal boundary.
 type BootstrapProviderLifecycleOptions struct {
 	Envelope      control.BootstrapEnvelopeV2
 	Configuration config.HarnessConfiguration

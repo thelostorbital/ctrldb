@@ -38,11 +38,6 @@ const (
 	IAMRunInvokerRole         = "roles/run.invoker"
 	IAMObjectUserRole         = "roles/storage.objectUser"
 
-	// The two permanent T4 firewall rules share the harness prefix and are
-	// therefore excluded by name from every run-scoped firewall condition.
-	iamPermanentIAPFirewall      = "ctrldb-test-iap-ssh"
-	iamPermanentInternalFirewall = "ctrldb-test-internal"
-
 	// IAM allows at most twelve logical operators per condition expression.
 	iamMaxConditionOperators = 12
 )
@@ -266,16 +261,17 @@ func ValidateIAMRoleDefinition(definition IAMRoleDefinition) error {
 		}
 	}
 	var expected IAMRoleDefinition
+	baseID, testRole := iamBaseTestRoleID(definition.ID)
 	switch {
-	case definition.ID == IAMTestOperatorRoleID:
+	case testRole && baseID == IAMTestOperatorRoleID:
 		expected = IAMTestOperatorRole()
-	case definition.ID == IAMTestDestructiveRoleID:
+	case testRole && baseID == IAMTestDestructiveRoleID:
 		expected = IAMTestDestructiveRole()
-	case definition.ID == IAMTestOperatorSupportRoleID:
+	case testRole && baseID == IAMTestOperatorSupportRoleID:
 		expected = IAMTestOperatorSupportRole()
-	case definition.ID == IAMTestDestructiveSupportRoleID:
+	case testRole && baseID == IAMTestDestructiveSupportRoleID:
 		expected = IAMTestDestructiveSupportRole()
-	case definition.ID == IAMTestSubnetUserRoleID:
+	case testRole && baseID == IAMTestSubnetUserRoleID:
 		expected = IAMTestSubnetUserRole()
 	case strings.HasPrefix(definition.ID, IAMEscrowWriterRoleBase+"_"):
 		environment := strings.ReplaceAll(strings.TrimPrefix(definition.ID, IAMEscrowWriterRoleBase+"_"), "_", "-")
@@ -286,6 +282,9 @@ func ValidateIAMRoleDefinition(definition IAMRoleDefinition) error {
 		expected = escrow
 	default:
 		return fmt.Errorf("%w: role %q is outside the closed catalog", ErrIAMCatalog, definition.ID)
+	}
+	if testRole {
+		expected.ID = definition.ID
 	}
 	if !iamEqualRoleDefinition(definition, expected) {
 		return fmt.Errorf("%w: role %q does not equal its catalog definition", ErrIAMCatalog, definition.ID)
@@ -410,13 +409,13 @@ func iamRunScopedClauses(configuration config.HarnessConfiguration) []iamConditi
 	firewall := func(name string) string { return iamComputeResourceName(project, "global", "firewalls", name) }
 	return []iamConditionClause{
 		{title: "instances", expression: `resource.type == "compute.googleapis.com/Instance" && resource.name.startsWith("` +
-			iamComputeResourceName(project, "zones/"+zone, "instances", IAMTestResourcePrefix) + `")`},
+			iamComputeResourceName(project, "zones/"+zone, "instances", configuration.NamePrefix()) + `")`},
 		{title: "disks", expression: `resource.type == "compute.googleapis.com/Disk" && (resource.name.startsWith("` +
-			iamComputeResourceName(project, "zones/"+zone, "disks", IAMTestResourcePrefix) + `") || resource.name.startsWith("` +
-			iamComputeResourceName(project, "regions/"+region, "disks", IAMTestResourcePrefix) + `"))`},
+			iamComputeResourceName(project, "zones/"+zone, "disks", configuration.NamePrefix()) + `") || resource.name.startsWith("` +
+			iamComputeResourceName(project, "regions/"+region, "disks", configuration.NamePrefix()) + `"))`},
 		{title: "firewalls", expression: `resource.type == "compute.googleapis.com/Firewall" && resource.name.startsWith("` +
-			firewall(IAMTestResourcePrefix) + `") && resource.name != "` + firewall(iamPermanentIAPFirewall) +
-			`" && resource.name != "` + firewall(iamPermanentInternalFirewall) + `"`},
+			firewall(configuration.NamePrefix()) + `") && resource.name != "` + firewall(configuration.Names().IAPFirewall) +
+			`" && resource.name != "` + firewall(configuration.Names().InternalFirewall) + `"`},
 	}
 }
 
@@ -432,9 +431,9 @@ func IAMProjectBindings(principals IAMPrincipalSet, configuration config.Harness
 		principal IAMPrincipal
 		role      string
 	}{
-		{principals.TestOperator, IAMTestOperatorRoleID},
-		{principals.TestDestructive, IAMTestDestructiveRoleID},
-		{principals.TestWipe, IAMTestDestructiveRoleID},
+		{principals.TestOperator, configuration.Names().OperatorRole},
+		{principals.TestDestructive, configuration.Names().DestructiveRole},
+		{principals.TestWipe, configuration.Names().DestructiveRole},
 	}
 	result := make([]IAMBindingSpec, 0)
 	for _, grant := range grants {
@@ -454,9 +453,9 @@ func IAMProjectBindings(principals IAMPrincipalSet, configuration config.Harness
 		principal IAMPrincipal
 		role      string
 	}{
-		{principals.TestOperator, IAMTestOperatorSupportRoleID},
-		{principals.TestDestructive, IAMTestDestructiveSupportRoleID},
-		{principals.TestWipe, IAMTestDestructiveSupportRoleID},
+		{principals.TestOperator, configuration.Names().OperatorSupportRole},
+		{principals.TestDestructive, configuration.Names().DestructiveSupportRole},
+		{principals.TestWipe, configuration.Names().DestructiveSupportRole},
 	} {
 		result = append(result, IAMBindingSpec{
 			Target: IAMBindingTargetProject, Project: principals.Project, Resource: principals.Project,
@@ -474,7 +473,7 @@ func IAMSubnetworkBindings(principals IAMPrincipalSet, configuration config.Harn
 	}
 	result := []IAMBindingSpec{{
 		Target: IAMBindingTargetSubnetwork, Project: principals.Project, Resource: configuration.Subnet(),
-		Location: configuration.Region(), Role: IAMCustomRoleName(principals.Project, IAMTestSubnetUserRoleID),
+		Location: configuration.Region(), Role: IAMCustomRoleName(principals.Project, configuration.Names().SubnetUserRole),
 		Member: principals.TestOperator.Member,
 	}}
 	return result, iamValidateBindingSpecs(result)
@@ -702,4 +701,27 @@ func iamContainsControl(value string) bool {
 
 func iamContainsControlOrSpace(value string) bool {
 	return iamContainsControl(value) || strings.ContainsAny(value, " \t")
+}
+
+func iamBaseTestRoleID(value string) (string, bool) {
+	for _, base := range []string{IAMTestOperatorRoleID, IAMTestDestructiveRoleID, IAMTestOperatorSupportRoleID, IAMTestDestructiveSupportRoleID, IAMTestSubnetUserRoleID} {
+		if value == base {
+			return base, true
+		}
+		suffix, ok := strings.CutPrefix(value, base+"_")
+		if ok && suffix != "" && config.ValidHarnessPrefix(config.TestResourcePrefix+suffix+"-") {
+			return base, true
+		}
+	}
+	return "", false
+}
+
+func iamHarnessRoles(configuration config.HarnessConfiguration) []IAMRoleDefinition {
+	names := configuration.Names()
+	roles := []IAMRoleDefinition{IAMTestOperatorRole(), IAMTestDestructiveRole(), IAMTestOperatorSupportRole(), IAMTestDestructiveSupportRole(), IAMTestSubnetUserRole()}
+	ids := []string{names.OperatorRole, names.DestructiveRole, names.OperatorSupportRole, names.DestructiveSupportRole, names.SubnetUserRole}
+	for i := range roles {
+		roles[i].ID = ids[i]
+	}
+	return roles
 }

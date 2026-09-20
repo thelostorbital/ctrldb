@@ -358,6 +358,23 @@ func (boundary *processBoundary) runSDKRecordRead(ctx context.Context, request r
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+// runSDKRoleDelete admits only the embedded conditional IAM deletion program.
+func (boundary *processBoundary) runSDKRoleDelete(ctx context.Context, request runner.Request, runtime sdkBucketRuntime, target sdkIAMRoleDeleteTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkIAMRoleDeleteProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 // startIAP opens only a port-22 stdio tunnel. It cannot invoke compute ssh,
 // modify metadata, import keys, select another port, or run a remote command.
 // No public adapter exposes this until provider custody/permission admission is

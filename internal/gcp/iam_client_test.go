@@ -186,8 +186,13 @@ func (simulator *iamSimulator) dispatch(key string, arguments []string) (string,
 		return "[" + strings.Join(items, ",") + "]", nil
 	case "iam service-accounts delete":
 		simulator.mutations++
-		delete(simulator.accounts, arguments[3])
-		return "{}", nil
+		for email, uniqueID := range simulator.accounts {
+			if uniqueID == arguments[3] {
+				delete(simulator.accounts, email)
+				return "{}", nil
+			}
+		}
+		return "", errors.New("NOT_FOUND")
 	case "iam service-accounts get-iam-policy":
 		return simulator.policyJSON(arguments[3]), nil
 	case "iam service-accounts set-iam-policy":
@@ -211,15 +216,18 @@ func (simulator *iamSimulator) dispatch(key string, arguments []string) (string,
 	case "iam roles create", "iam roles update":
 		return simulator.mutateRole(key, arguments[3], strings.TrimPrefix(arguments[4], "--file="))
 	case "iam roles delete":
-		simulator.mutations++
 		role, ok := simulator.roles[arguments[3]]
 		if !ok {
 			return "", errors.New("NOT_FOUND")
 		}
+		if !strings.Contains(strings.Join(arguments, " "), "--etag=role-etag-"+strconv.Itoa(role.etag)+" ") {
+			return "", errors.New("ABORTED etag")
+		}
+		simulator.mutations++
 		role.deleted = true
 		role.etag++
 		simulator.roles[arguments[3]] = role
-		return "{}", nil
+		return simulator.roleJSON(arguments[3])
 	}
 	return "", fmt.Errorf("unsupported command %q", key)
 }

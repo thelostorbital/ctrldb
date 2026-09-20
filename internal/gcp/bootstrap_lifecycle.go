@@ -161,7 +161,8 @@ func (port *BootstrapLifecyclePort) ExecuteClaimedStep(
 			Account: port.envelope.ApprovingHuman, Configuration: port.configuration,
 		})
 		if applyErr != nil {
-			return control.ClaimedStepObservation{}, applyErr
+			resources, evidenceErr := lifecycleFailedIAMResults(claim, record)
+			return control.ClaimedStepObservation{Resources: resources}, errors.Join(applyErr, evidenceErr)
 		}
 		resources, convertErr := lifecycleIAMResults(claim, record)
 		return control.ClaimedStepObservation{Resources: resources}, convertErr
@@ -392,6 +393,16 @@ func lifecycleIAMResults(claim control.VerifiedPhaseClaim, record IAMIdentitiesR
 			ResourceID: expected.ResourceID, ProviderID: expected.ProviderID, Outcome: outcome,
 			ObservedStateFingerprint: expected.DesiredStateFingerprint, ProviderDescriptorSHA256: hash,
 		}
+	}
+	evidence, err := lifecycleFailedIAMResults(claim, record)
+	if err != nil {
+		return nil, err
+	}
+	if len(evidence) != len(resources) {
+		return nil, lifecycleError("missing IAM result evidence")
+	}
+	for index := range resources {
+		resources[index].ServiceAccountCreation = evidence[index].ServiceAccountCreation
 	}
 	return resources, nil
 }

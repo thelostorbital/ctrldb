@@ -53,8 +53,13 @@ func iamServiceAccountCreateArguments(ctx commandContext, accountID, displayName
 		"--display-name="+displayName, "--description="+description, iamServiceAccountFields)}
 }
 
-func iamServiceAccountDeleteArguments(ctx commandContext, email string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountDelete, globalArguments(ctx, "iam", "service-accounts", "delete", email, "--format=json")}
+// A numeric ID is the provider-enforced incarnation selector. An email can
+// resolve to a replacement after the last read and must never reach deletion.
+func iamServiceAccountDeleteArguments(ctx commandContext, uniqueID string) (iamCommand, error) {
+	if !iamUniqueIDPattern.MatchString(uniqueID) {
+		return iamCommand{}, errIAMRender
+	}
+	return iamCommand{iamSchemaServiceAccountDelete, globalArguments(ctx, "iam", "service-accounts", "delete", uniqueID, "--format=json")}, nil
 }
 
 func iamServiceAccountKeysArguments(ctx commandContext, email string) iamCommand {
@@ -82,8 +87,8 @@ func iamRoleUpdateArguments(ctx commandContext, roleID, rolePath string) iamComm
 	return iamCommand{iamSchemaRoleUpdate, globalArguments(ctx, "iam", "roles", "update", roleID, "--file="+rolePath, iamRoleFields)}
 }
 
-func iamRoleDeleteArguments(ctx commandContext, roleID string) iamCommand {
-	return iamCommand{iamSchemaRoleDelete, globalArguments(ctx, "iam", "roles", "delete", roleID, iamRoleFields)}
+func iamRoleDeleteArguments(ctx commandContext, roleID, etag string) iamCommand {
+	return iamCommand{iamSchemaRoleDelete, globalArguments(ctx, "iam", "roles", "delete", roleID, "--etag="+etag, iamRoleFields)}
 }
 
 func iamProjectPolicyGetArguments(ctx commandContext) iamCommand {

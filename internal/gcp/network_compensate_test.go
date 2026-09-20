@@ -109,7 +109,12 @@ func TestNetworkClientRetriesConvergeWithoutASecondCreate(t *testing.T) {
 		if kind == bootstrap.IntentSubnet {
 			script = append(script, ok("[]"))
 		}
-		script = append(script, ok(""), networkFakeStep{err: errors.New("interrupted")})
+		if kind == bootstrap.IntentNetwork {
+			script = append(script, ok("[]"), ok("[]"), ok(networkCreationFixture()), ok(networkInsertionFixture()), ok(networkRoutesFixture()))
+		} else {
+			script = append(script, ok(""))
+		}
+		script = append(script, networkFakeStep{err: errors.New("interrupted")})
 		client, fake := testNetworkClient(t, script...)
 		first := networkAuthorization(intent, target.Preflight)
 		result, err := client.ApplyStep(context.Background(), first, intent, networkStepResources(kind), target)
@@ -124,6 +129,9 @@ func TestNetworkClientRetriesConvergeWithoutASecondCreate(t *testing.T) {
 		second.Attempt = 2
 		second.ClaimGeneration = 2
 		firstResourceCalls := len(presentObservations(kind)[0]) + 2
+		if kind == bootstrap.IntentNetwork {
+			firstResourceCalls += 4
+		}
 		if kind == bootstrap.IntentSubnet {
 			firstResourceCalls++
 		}
@@ -190,32 +198,19 @@ func compensateScript(kind bootstrap.IntentKind) []networkFakeStep {
 	return script
 }
 
-func TestNetworkClientCompensatesOnlyRecordedResourcesWithByteExactArgv(t *testing.T) {
+func TestNetworkCompensationRefusesNameOnlyDeletion(t *testing.T) {
 	for _, kind := range networkKinds {
 		t.Run(string(kind), func(t *testing.T) {
 			intent := networkIntent(kind)
 			target := networkTarget(t)
 			authorization := networkAuthorization(intent, target.Preflight)
-			authorization.Attempt = 2
-			records := createdRecords(authorization, intent, intent.ResourceIDs...)
-			records[0].Attempt = 1
 			client, fake := testNetworkClient(t, compensateScript(kind)...)
-			result, err := client.CompensateStep(context.Background(), authorization, intent, networkStepResources(kind), target, records)
-			if err != nil {
-				t.Fatalf("CompensateStep() error = %v", err)
+			result, err := client.CompensateStep(context.Background(), authorization, intent, networkStepResources(kind), target, createdRecords(authorization, intent, intent.ResourceIDs...))
+			assertNetworkFailure(t, "missing provider precondition", err, NetworkFailureUnsupported, domain.MutationNotOccurred)
+			if len(result.Resources) != 0 || len(result.Created) != 0 {
+				t.Fatalf("refusal reported completion: %#v", result)
 			}
-			if got, want := encodeCalls(t, fake.calls), readGoldenArgv(t, intent.StepID+"-compensate"); got != want {
-				t.Fatalf("argv differs from fixture:\n got: %s\nwant: %s", got, want)
-			}
-			assertClosedCommandShape(t, fake.calls, kind, "delete")
-			if len(result.Resources) != len(intent.ResourceIDs) || len(result.Created) != 0 {
-				t.Fatalf("result = %#v", result)
-			}
-			for index, resource := range result.Resources {
-				if resource.Outcome != NetworkResourceDeleted || resource.ResourceID != intent.ResourceIDs[len(intent.ResourceIDs)-1-index] {
-					t.Fatalf("resource %d = %#v", index, resource)
-				}
-			}
+			assertNoCreate(t, fake.calls)
 		})
 	}
 }
@@ -230,7 +225,9 @@ func TestNetworkClientCompensationIsIdempotentAndPartial(t *testing.T) {
 	// touched, even though it is part of the step.
 	client, fake := testNetworkClient(t, ok(presentFirewall("test-iap-firewall")), ok(""), ok("[]"))
 	result, err := client.CompensateStep(context.Background(), authorization, intent, resources, target, createdRecords(authorization, intent, "test-iap-firewall"))
-	if err != nil || len(result.Resources) != 1 || result.Resources[0].ResourceID != "test-iap-firewall" || result.Resources[0].Outcome != NetworkResourceDeleted || len(fake.calls) != 3 {
+	assertNetworkFailure(t, "partial compensation blocked", err, NetworkFailureUnsupported, domain.MutationNotOccurred)
+	assertNoCreate(t, fake.calls)
+	if len(result.Resources) != 0 || len(fake.calls) != 1 {
 		t.Fatalf("partial compensation error = %v result = %#v calls = %d", err, result, len(fake.calls))
 	}
 	for _, call := range fake.calls {
@@ -344,14 +341,16 @@ func TestNetworkClientRefusesToDeleteWhatItCannotProveItCreated(t *testing.T) {
 	assertNoCreate(t, fake.calls)
 }
 
-func TestNetworkClientCanCompensateAnUnhealthyCreatedNAT(t *testing.T) {
+func TestNetworkClientRefusesNameOnlyCompensationOfUnhealthyNAT(t *testing.T) {
 	intent := networkIntent(bootstrap.IntentNAT)
 	target := networkTarget(t)
 	authorization := networkAuthorization(intent, target.Preflight)
 	client, fake := testNetworkClient(t, ok(presentNAT), ok(presentNATOwner), ok(""), ok("[]"))
 	result, err := client.CompensateStep(context.Background(), authorization, intent, networkStepResources(intent.Kind), target,
 		createdRecords(authorization, intent, "test-nat"))
-	if err != nil || len(result.Resources) != 1 || result.Resources[0].Outcome != NetworkResourceDeleted {
+	assertNetworkFailure(t, "NAT compensation blocked", err, NetworkFailureUnsupported, domain.MutationNotOccurred)
+	assertNoCreate(t, fake.calls)
+	if len(result.Resources) != 0 {
 		t.Fatalf("CompensateStep() error = %v result = %#v", err, result)
 	}
 	for _, call := range fake.calls {
@@ -381,16 +380,14 @@ func TestNetworkClientRouterCompensationNeverRemovesAnUnrecordedNAT(t *testing.T
 	assertNetworkFailure(t, "router attachment drift during compensation preflight", err, NetworkFailureDrift, domain.MutationNotOccurred)
 	assertNoCreate(t, fake.calls)
 
-	// With both recorded, the NAT is removed first and the router only after
-	// the NAT list is proven empty.
-	client, fake = testNetworkClient(t, ok(presentNAT), ok(presentNATOwner), ok(""), ok("[]"), ok(presentRouter), ok("[]"), ok(presentRouter), ok(""), ok("[]"))
+	// With both recorded, refusal on the NAT must prevent a router delete.
+	client, fake = testNetworkClient(t, ok(presentNAT), ok(presentNATOwner))
 	result, err := client.CompensateStep(context.Background(), authorization, intent, resources, target, createdRecords(authorization, intent, "test-router", "test-nat"))
-	if err != nil || len(result.Resources) != 2 || result.Resources[0].ResourceID != "test-nat" || result.Resources[1].ResourceID != "test-router" {
-		t.Fatalf("ordered compensation error = %v result = %#v", err, result)
+	assertNetworkFailure(t, "NAT blocks router compensation", err, NetworkFailureUnsupported, domain.MutationNotOccurred)
+	if len(result.Resources) != 0 || len(fake.calls) != 2 {
+		t.Fatalf("result=%#v calls=%d", result, len(fake.calls))
 	}
-	if strings.Join(fake.calls[2], " ") != strings.Join(natDeleteArguments(commandContext{account: networkTestAccount, project: networkTestProject, region: networkTestRegion, zone: networkTestZone}, "ctrldb-test-nat", "ctrldb-test-router"), " ") {
-		t.Fatalf("first delete = %q", fake.calls[2])
-	}
+	assertNoCreate(t, fake.calls)
 }
 
 func TestNetworkClientReportsMutationObservationOnCompensationFailure(t *testing.T) {
@@ -400,16 +397,8 @@ func TestNetworkClientReportsMutationObservationOnCompensationFailure(t *testing
 	resources := networkStepResources(intent.Kind)
 	records := createdRecords(authorization, intent, "test-network")
 
-	client, _ := testNetworkClient(t, ok(presentNetwork), networkFakeStep{exitCode: 1, stderr: "ERROR: token=SYNTHETIC_SECRET_VALUE"})
-	_, err := client.CompensateStep(context.Background(), authorization, intent, resources, target, records)
-	assertNetworkFailure(t, "delete exit", err, NetworkFailureProcess, domain.MutationUnknown)
-
-	client, _ = testNetworkClient(t, ok(presentNetwork), ok(""), ok(presentNetwork))
-	_, err = client.CompensateStep(context.Background(), authorization, intent, resources, target, records)
-	assertNetworkFailure(t, "present after delete", err, NetworkFailureUnverified, domain.MutationOccurred)
-
 	client, fake := testNetworkClient(t, networkFakeStep{stdout: "[]", stderr: "WARNING: partial"})
-	_, err = client.CompensateStep(context.Background(), authorization, intent, resources, target, records)
+	_, err := client.CompensateStep(context.Background(), authorization, intent, resources, target, records)
 	assertNetworkFailure(t, "diagnostic", err, NetworkFailureProcess, domain.MutationNotOccurred)
 	assertNoCreate(t, fake.calls)
 }
@@ -446,31 +435,6 @@ func TestNetworkClientRevalidatesAuthorizationImmediatelyBeforeEveryCompensation
 		})
 	}
 
-	t.Run("authorization expires between deletes", func(t *testing.T) {
-		intent := networkIntent(bootstrap.IntentNAT)
-		target := networkTarget(t)
-		authorization := networkAuthorization(intent, target.Preflight)
-		client, fake := testNetworkClient(t, compensateScript(bootstrap.IntentNAT)...)
-		calls := 0
-		client.clock = func() time.Time {
-			calls++
-			if calls <= 2 {
-				return authorization.Now
-			}
-			return authorization.ValidUntil
-		}
-		result, err := client.CompensateStep(context.Background(), authorization, intent, networkStepResources(intent.Kind), target,
-			createdRecords(authorization, intent, "test-router", "test-nat"))
-		assertNetworkFailure(t, "expiry between deletes", err, NetworkFailureAuthorization, domain.MutationOccurred)
-		if len(result.Resources) != 1 || result.Resources[0].ResourceID != "test-nat" || result.Resources[0].Outcome != NetworkResourceDeleted {
-			t.Fatalf("result = %#v", result)
-		}
-		for _, call := range fake.calls {
-			if len(call) > 2 && call[0] == "compute" && call[1] == "routers" && call[2] == "delete" {
-				t.Fatalf("router delete ran after authorization expiry: %q", call)
-			}
-		}
-	})
 }
 
 func TestNetworkApplyAndVerifyNeverRenderADelete(t *testing.T) {

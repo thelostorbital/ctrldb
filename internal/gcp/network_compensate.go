@@ -5,18 +5,16 @@ package gcp
 
 import (
 	"context"
-	"errors"
 	"net/netip"
 	"strings"
 	"time"
 
-	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
-// compensableNetworkResource is the only value which can render a delete. It
-// is constructed solely by admitCompensation from a creation record whose
+// compensableNetworkResource is constructed solely by admitCompensation
+// from a creation record whose
 // operation, step, attempt, and complete provider identity were verified.
 type compensableNetworkResource struct {
 	expected expectedNetworkResource
@@ -31,24 +29,9 @@ func validIncarnationID(kind bootstrap.ResourceKind, value string) bool {
 	return len(parts) == 2 && validNetworkID(parts[0]) && validRouterFingerprint(parts[1])
 }
 
-func (compensable compensableNetworkResource) deleteArguments() []string {
-	expected := compensable.expected
-	switch expected.resource.Kind {
-	case bootstrap.ResourceNetwork:
-		return networkDeleteArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceSubnetwork:
-		return subnetDeleteArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceRouter:
-		return routerDeleteArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceNAT:
-		return natDeleteArguments(expected.command, expected.resource.Name, expected.router)
-	default:
-		return firewallDeleteArguments(expected.command, expected.resource.Name)
-	}
-}
-
-// CompensateStep removes, in reverse dependency order, only the resources
-// whose creation records name this exact operation and step. A recorded
+// CompensateStep inspects recorded resources in reverse dependency order.
+// Present resources require a durable cleanup capability; use
+// CompensateNetworkClaim for a network with complete creation evidence. A recorded
 // resource which is already absent is reported as absent without a delete; a
 // recorded resource whose live state no longer equals the desired state is
 // refused, because the adapter cannot prove it is still the object it created.
@@ -75,29 +58,21 @@ func (client *NetworkClient) CompensateStep(
 	defer cancel()
 
 	result := NetworkStepResult{OperationID: authorization.OperationID, StepID: intent.StepID, Attempt: authorization.Attempt, Kind: intent.Kind}
-	mutated := false
 	for _, item := range compensable {
 		outcome, deleteErr := client.deleteResource(stepContext, item, func() error {
 			return client.validateNetworkAuthorization(authorization, intent, target.Preflight)
 		})
 		if deleteErr != nil {
-			if mutated {
-				var failure *NetworkError
-				if errors.As(deleteErr, &failure) && failure.Mutation() == domain.MutationNotOccurred {
-					deleteErr = networkMutationError(failure.kind, failure.source, domain.MutationOccurred)
-				}
-			}
 			return result, deleteErr
 		}
 		result.Resources = append(result.Resources, outcome)
-		mutated = mutated || outcome.Outcome == NetworkResourceDeleted
 	}
 	return result, nil
 }
 
 // admitCompensation binds every creation record to exactly one admitted
-// desired resource of this operation and step and orders the deletes so a
-// dependent (NAT, firewall) never outlives a delete of its parent.
+// desired resource of this operation and step and orders inspection so a
+// dependent (NAT, firewall) blocks progress before its parent.
 func admitCompensation(plan []expectedNetworkResource, authorization NetworkMutationAuthorization, intent bootstrap.StepIntent, created []NetworkCreatedResource) ([]compensableNetworkResource, error) {
 	byID := make(map[string]expectedNetworkResource, len(plan))
 	for _, expected := range plan {
@@ -172,19 +147,10 @@ func (client *NetworkClient) deleteResource(
 	if err := authorizeMutation(); err != nil {
 		return NetworkResourceResult{}, err
 	}
-	if _, err := client.run(ctx, item.deleteArguments(), expected.resource.ID+" delete"); err != nil {
-		var failure *NetworkError
-		if errors.As(err, &failure) {
-			return NetworkResourceResult{}, networkMutationError(failure.kind, failure.source, domain.MutationUnknown)
-		}
-		return NetworkResourceResult{}, networkMutationError(NetworkFailureProcess, expected.resource.ID+" delete", domain.MutationUnknown)
-	}
-	result.Outcome = NetworkResourceDeleted
-	observed, err = client.observe(ctx, expected, false)
-	if err != nil || observed.present {
-		return NetworkResourceResult{}, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" present after delete", domain.MutationOccurred)
-	}
-	return result, nil
+	// A caller-supplied creation struct is insufficient deletion authority.
+	// The enabled network path requires the independently stored original
+	// claim/result and a new durable, one-use cleanup capability.
+	return NetworkResourceResult{}, networkError(NetworkFailureUnsupported, "compensation blocked: durable cleanup claim required")
 }
 
 // requireNoNAT refuses a router delete while any NAT is attached, because a

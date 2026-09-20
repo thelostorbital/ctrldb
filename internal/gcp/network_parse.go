@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
@@ -86,17 +85,18 @@ func networkProvider(project string, parts ...string) string {
 // extra, missing, disposable, or retargeted resources fail here.
 func expectedNetworkResources(intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, target NetworkTarget) ([]expectedNetworkResource, error) {
 	configuration := target.Configuration
+	names := configuration.Names()
 	project, region := configuration.Project(), configuration.Region()
 	vpc, subnet, router, nat, cidr := configuration.VPC(), configuration.Subnet(), configuration.Router(), configuration.NAT(), configuration.CIDR()
-	for _, name := range []string{vpc, subnet, router, nat, isolation.TestIAPSSHFirewallName, isolation.TestInternalFirewallName, networkTestNodeTag} {
-		if !networkNamePattern.MatchString(name) || !strings.HasPrefix(name, config.TestResourcePrefix) {
+	for _, name := range []string{vpc, subnet, router, nat, names.IAPFirewall, names.InternalFirewall, names.NodeTag} {
+		if !networkNamePattern.MatchString(name) || !strings.HasPrefix(name, configuration.NamePrefix()) {
 			return nil, networkError(NetworkFailureTarget, "reserved test name")
 		}
 	}
-	if router != config.TestRouterName || !canonicalPrivateIPv4Prefix(cidr) {
+	if router != names.Router || !canonicalPrivateIPv4Prefix(cidr) {
 		return nil, networkError(NetworkFailureTarget, "router name or subnet CIDR")
 	}
-	if err := isolation.ValidateFirewallTags([]string{networkTestNodeTag}, []string{networkTestNodeTag}); err != nil {
+	if err := isolation.ValidateFirewallTags([]string{names.NodeTag}, []string{names.NodeTag}); err != nil {
 		return nil, networkError(NetworkFailureTarget, "test node tag")
 	}
 	command := commandContext{account: target.Account, project: project, region: region, zone: configuration.Zone()}
@@ -114,10 +114,10 @@ func expectedNetworkResources(intent bootstrap.StepIntent, resources []bootstrap
 			state: networkStateV1{Mode: "custom-network-router"}},
 		"test-nat": {resource: networkDesired("test-nat", bootstrap.ResourceNAT, nat, project, region, routerProvider+"/nats/"+nat, routerProvider),
 			state: networkStateV1{Mode: "auto-ip-all-subnet-ranges"}},
-		"test-iap-firewall": {resource: networkDesired("test-iap-firewall", bootstrap.ResourceFirewall, isolation.TestIAPSSHFirewallName, project, "global", networkProvider(project, "global", "firewalls", isolation.TestIAPSSHFirewallName), networkParent),
-			state: networkStateV1{Mode: "ingress", Source: isolation.IAPTCPSourceCIDR, Targets: []string{networkTestNodeTag}, Protocol: "tcp", Port: networkSSHPort}},
-		"test-internal-firewall": {resource: networkDesired("test-internal-firewall", bootstrap.ResourceFirewall, isolation.TestInternalFirewallName, project, "global", networkProvider(project, "global", "firewalls", isolation.TestInternalFirewallName), networkParent),
-			state: networkStateV1{Mode: "ingress", Source: networkTestNodeTag, Targets: []string{networkTestNodeTag}, Protocol: "tcp", Port: networkMongoDBPort}},
+		"test-iap-firewall": {resource: networkDesired("test-iap-firewall", bootstrap.ResourceFirewall, names.IAPFirewall, project, "global", networkProvider(project, "global", "firewalls", names.IAPFirewall), networkParent),
+			state: networkStateV1{Mode: "ingress", Source: isolation.IAPTCPSourceCIDR, Targets: []string{names.NodeTag}, Protocol: "tcp", Port: networkSSHPort}},
+		"test-internal-firewall": {resource: networkDesired("test-internal-firewall", bootstrap.ResourceFirewall, names.InternalFirewall, project, "global", networkProvider(project, "global", "firewalls", names.InternalFirewall), networkParent),
+			state: networkStateV1{Mode: "ingress", Source: names.NodeTag, Targets: []string{names.NodeTag}, Protocol: "tcp", Port: networkMongoDBPort}},
 	}
 	if len(resources) != len(intent.ResourceIDs) {
 		return nil, networkError(NetworkFailureTarget, "resource count")
@@ -140,9 +140,9 @@ func expectedNetworkResources(intent bootstrap.StepIntent, resources []bootstrap
 		description := networkOwnershipDescription(entry.resource)
 		switch entry.resource.ID {
 		case "test-iap-firewall":
-			expected.firewall = iapFirewallSpec(vpc, description)
+			expected.firewall = iapFirewallSpec(vpc, description, names)
 		case "test-internal-firewall":
-			expected.firewall = internalFirewallSpec(vpc, description)
+			expected.firewall = internalFirewallSpec(vpc, description, names)
 		}
 		result = append(result, expected)
 	}
@@ -162,7 +162,7 @@ func canonicalPrivateIPv4Prefix(value string) bool {
 func (expected expectedNetworkResource) createArguments() []string {
 	switch expected.resource.Kind {
 	case bootstrap.ResourceNetwork:
-		return networkCreateArguments(expected.command, expected.resource.Name)
+		return networkCreateArguments(expected.command, expected.resource.Name, networkOwnershipDescription(expected.resource))
 	case bootstrap.ResourceSubnetwork:
 		return subnetCreateArguments(expected.command, expected.resource.Name, expected.vpc, expected.cidr)
 	case bootstrap.ResourceRouter:
@@ -200,6 +200,7 @@ type networkListWire struct {
 	Name                  string `json:"name"`
 	SelfLink              string `json:"selfLink"`
 	AutoCreateSubnetworks *bool  `json:"autoCreateSubnetworks"`
+	Description           string `json:"description"`
 	IPv4Range             string `json:"IPv4Range"`
 	Peerings              []struct {
 		Name string `json:"name"`
@@ -399,6 +400,9 @@ func parseNetworkObservation(expected expectedNetworkResource, data []byte) (net
 	}
 	if len(item.Peerings) != 0 {
 		return networkObservation{}, expected.drift("has network peerings")
+	}
+	if item.Description != networkOwnershipDescription(expected.resource) {
+		return networkObservation{}, expected.drift("ownership description changed")
 	}
 	state := networkStateV1{}
 	if item.AutoCreateSubnetworks != nil && !*item.AutoCreateSubnetworks && item.IPv4Range == "" {

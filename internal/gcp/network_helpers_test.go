@@ -183,7 +183,7 @@ func ok(stdout string) networkFakeStep { return networkFakeStep{stdout: stdout} 
 
 // Present-state fixtures equal to the desired state.
 const (
-	presentNetwork  = `[{"id":"` + networkIncarnation + `","name":"ctrldb-test-vpc","selfLink":"` + computeBase + `global/networks/ctrldb-test-vpc","autoCreateSubnetworks":false}]`
+	presentNetwork  = `[{"id":"` + networkIncarnation + `","name":"ctrldb-test-vpc","selfLink":"` + computeBase + `global/networks/ctrldb-test-vpc","autoCreateSubnetworks":false,"description":"ctrldb-ownership/v1 workflow=WF-TEST-01 permanence=permanent-singleton resource=test-network fingerprint=72655d84df09ba0f76adab7cd6d06c34c3b7a64b3849cb2716c9a6f2678ba26a"}]`
 	presentSubnet   = `[{"id":"` + subnetIncarnation + `","name":"ctrldb-test-subnet","selfLink":"` + computeBase + `regions/us-central1/subnetworks/ctrldb-test-subnet","region":"` + computeBase + `regions/us-central1","network":"` + computeBase + `global/networks/ctrldb-test-vpc","ipCidrRange":"10.40.0.0/24","privateIpGoogleAccess":true,"purpose":"PRIVATE","stackType":"IPV4_ONLY","enableFlowLogs":false}]`
 	presentRouter   = `[{"id":"` + routerIncarnation + `","name":"ctrldb-test-router","selfLink":"` + computeBase + `regions/us-central1/routers/ctrldb-test-router","region":"` + computeBase + `regions/us-central1","network":"` + computeBase + `global/networks/ctrldb-test-vpc"}]`
 	presentNAT      = `[{"name":"ctrldb-test-nat","natIpAllocateOption":"AUTO_ONLY","sourceSubnetworkIpRangesToNat":"ALL_SUBNETWORKS_ALL_IP_RANGES","type":"PUBLIC"}]`
@@ -230,7 +230,11 @@ func createScript(kind bootstrap.IntentKind) []networkFakeStep {
 		if kind == bootstrap.IntentSubnet && index == 0 {
 			script = append(script, ok("[]"))
 		}
-		script = append(script, ok(""))
+		if kind == bootstrap.IntentNetwork {
+			script = append(script, ok("[]"), ok("[]"), ok(networkCreationFixture()), ok(networkInsertionFixture()), ok(networkRoutesFixture()))
+		} else {
+			script = append(script, ok(""))
+		}
 		script = append(script, present...)
 	}
 	return script

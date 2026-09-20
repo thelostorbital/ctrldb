@@ -152,7 +152,7 @@ func (port *BootstrapLifecyclePort) ExecuteClaimedStep(
 			Account: port.envelope.ApprovingHuman, Configuration: port.configuration, Preflight: observation.preflight,
 		})
 		if applyErr != nil {
-			return control.ClaimedStepObservation{}, applyErr
+			return control.ClaimedStepObservation{Resources: lifecycleFailedNetworkResults(claim, result)}, applyErr
 		}
 		resources, convertErr := lifecycleNetworkResults(claim, result)
 		return control.ClaimedStepObservation{Resources: resources}, convertErr
@@ -323,6 +323,10 @@ func lifecycleNetworkResults(claim control.VerifiedPhaseClaim, result NetworkSte
 		}
 		outcome := control.ResultDesired
 		if actual.Outcome == NetworkResourceCreated {
+			if claim.Record.Phase == bootstrap.IntentNetwork && (actual.CreationEvidence == nil ||
+				actual.CreationEvidence.IncarnationID != actual.IncarnationID || len(actual.CreationEvidence.Routes) != 1) {
+				return nil, lifecycleError("network creation evidence missing")
+			}
 			outcome = control.ResultCreated
 		} else if actual.Outcome != NetworkResourceAlreadyPresent {
 			return nil, lifecycleError("network result outcome")
@@ -330,6 +334,7 @@ func lifecycleNetworkResults(claim control.VerifiedPhaseClaim, result NetworkSte
 		resources[index] = control.BootstrapResultResourceV1{
 			ResourceID: actual.ResourceID, ProviderID: actual.ProviderID, Outcome: outcome,
 			ObservedStateFingerprint: actual.DesiredStateFingerprint, ProviderDescriptorSHA256: descriptor,
+			NetworkCreation: lifecycleNetworkCreation(actual.CreationEvidence),
 		}
 	}
 	return resources, nil
@@ -421,4 +426,42 @@ func lifecycleError(source string) error {
 
 func lifecycleUnsupported(stepID string) error {
 	return fmt.Errorf("%w: %s", ErrBootstrapLifecycleUnsupported, stepID)
+}
+
+// Copy the evidence into the durable result so caller-owned slices cannot
+// change the recorded route identities after conversion.
+func lifecycleNetworkCreation(proof *NetworkCreationEvidence) *control.BootstrapNetworkCreationV1 {
+	if proof == nil {
+		return nil
+	}
+	result := &control.BootstrapNetworkCreationV1{
+		IncarnationID: proof.IncarnationID, CreationTime: proof.CreationTime,
+		OperationID: proof.OperationID, OperationName: proof.OperationName,
+		InsertTime: proof.InsertTime, EndTime: proof.EndTime,
+		Routes: make([]control.BootstrapNetworkRouteV1, len(proof.Routes)),
+	}
+	for index, route := range proof.Routes {
+		result.Routes[index] = control.BootstrapNetworkRouteV1{IncarnationID: route.IncarnationID,
+			Name: route.Name, ProviderID: route.ProviderID, CreationTime: route.CreationTime}
+	}
+	return result
+}
+
+// A failed verification never becomes a successful resource outcome. Preserve
+// independently proven creation identities even when later reads fail or see a
+// replacement; the coordinator records them with recovery-required status.
+func lifecycleFailedNetworkResults(claim control.VerifiedPhaseClaim, result NetworkStepResult) []control.BootstrapResultResourceV1 {
+	resources := make([]control.BootstrapResultResourceV1, len(claim.Record.Resources))
+	for index, expected := range claim.Record.Resources {
+		resources[index] = control.BootstrapResultResourceV1{ResourceID: expected.ResourceID,
+			ProviderID: expected.ProviderID, ObservedStateFingerprint: expected.DesiredStateFingerprint, Outcome: control.ResultUnknown}
+		for _, created := range result.Created {
+			if created.ResourceID == expected.ResourceID && created.ProviderID == expected.ProviderID &&
+				created.OperationID == claim.Record.OperationID && created.StepID == claim.Record.StepID && created.Attempt == claim.Record.Attempt &&
+				created.CreationEvidence != nil && created.IncarnationID == created.CreationEvidence.IncarnationID {
+				resources[index].NetworkCreation = lifecycleNetworkCreation(created.CreationEvidence)
+			}
+		}
+	}
+	return resources
 }

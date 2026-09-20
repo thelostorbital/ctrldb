@@ -69,6 +69,7 @@ type NetworkFailureKind string
 
 const (
 	NetworkFailureInvalid       NetworkFailureKind = "invalid"
+	NetworkFailureUnsupported   NetworkFailureKind = "unsupported"
 	NetworkFailureAuthorization NetworkFailureKind = "authorization"
 	NetworkFailureIntent        NetworkFailureKind = "intent"
 	NetworkFailureTarget        NetworkFailureKind = "target"
@@ -267,6 +268,7 @@ type NetworkResourceResult struct {
 	Outcome                 NetworkResourceOutcome
 	DesiredStateFingerprint string
 	IncarnationID           string
+	CreationEvidence        *NetworkCreationEvidence
 }
 
 // NetworkCreatedResource records one resource created by exactly this
@@ -274,16 +276,17 @@ type NetworkResourceResult struct {
 // incarnation observed after creation. Only such records can ever authorize
 // a compensating delete.
 type NetworkCreatedResource struct {
-	OperationID   string
-	StepID        string
-	Attempt       uint32
-	ResourceID    string
-	Kind          bootstrap.ResourceKind
-	Name          string
-	Project       string
-	Location      string
-	ProviderID    string
-	IncarnationID string
+	OperationID      string
+	StepID           string
+	Attempt          uint32
+	ResourceID       string
+	Kind             bootstrap.ResourceKind
+	Name             string
+	Project          string
+	Location         string
+	ProviderID       string
+	IncarnationID    string
+	CreationEvidence *NetworkCreationEvidence
 }
 
 // NetworkStepResult is the typed result of one T1-T4 apply or verify. On a
@@ -366,7 +369,7 @@ func (client *NetworkClient) execute(
 				OperationID: authorization.OperationID, StepID: intent.StepID, Attempt: authorization.Attempt,
 				ResourceID: expected.resource.ID, Kind: expected.resource.Kind, Name: expected.resource.Name,
 				Project: expected.resource.Project, Location: expected.resource.Location, ProviderID: expected.resource.ProviderID,
-				IncarnationID: outcome.IncarnationID,
+				IncarnationID: outcome.IncarnationID, CreationEvidence: outcome.CreationEvidence,
 			})
 		}
 		if applyErr != nil {
@@ -410,12 +413,20 @@ func (client *NetworkClient) applyResource(
 	if err := authorizeMutation(); err != nil {
 		return NetworkResourceResult{}, err
 	}
-	if err := client.create(ctx, expected); err != nil {
-		return NetworkResourceResult{}, err
+	creation, err := client.create(ctx, expected, authorizeMutation)
+	result.CreationEvidence = creation
+	if creation != nil {
+		result.IncarnationID = creation.IncarnationID
+		result.Outcome = NetworkResourceCreated
+	}
+	if err != nil {
+		return result, err
 	}
 	result.Outcome = NetworkResourceCreated
 	observed, err = client.observe(ctx, expected, true)
-	result.IncarnationID = observed.incarnationID
+	if creation == nil {
+		result.IncarnationID = observed.incarnationID
+	}
 	if err != nil {
 		var failure *NetworkError
 		if errors.As(err, &failure) {
@@ -425,6 +436,9 @@ func (client *NetworkClient) applyResource(
 	}
 	if !observed.present {
 		return result, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" absent after create", domain.MutationOccurred)
+	}
+	if creation != nil && observed.incarnationID != creation.IncarnationID {
+		return result, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" replaced after create", domain.MutationOccurred)
 	}
 	return result, nil
 }
@@ -467,16 +481,19 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 	return observed, nil
 }
 
-func (client *NetworkClient) create(ctx context.Context, expected expectedNetworkResource) error {
+func (client *NetworkClient) create(ctx context.Context, expected expectedNetworkResource, authorizeMutation func() error) (*NetworkCreationEvidence, error) {
+	if expected.resource.Kind == bootstrap.ResourceNetwork {
+		return client.createNetwork(ctx, expected, authorizeMutation)
+	}
 	_, err := client.run(ctx, expected.createArguments(), expected.resource.ID+" create")
 	if err == nil {
-		return nil
+		return nil, nil
 	}
 	var failure *NetworkError
 	if errors.As(err, &failure) {
-		return networkMutationError(failure.kind, failure.source, domain.MutationUnknown)
+		return nil, networkMutationError(failure.kind, failure.source, domain.MutationUnknown)
 	}
-	return networkMutationError(NetworkFailureProcess, expected.resource.ID+" create", domain.MutationUnknown)
+	return nil, networkMutationError(NetworkFailureProcess, expected.resource.ID+" create", domain.MutationUnknown)
 }
 
 func (client *NetworkClient) run(ctx context.Context, arguments []string, source string) ([]byte, error) {
@@ -518,7 +535,7 @@ func validateNetworkTarget(target NetworkTarget) error {
 		!networkNamePattern.MatchString(configuration.Project()) || !networkRegionPattern.MatchString(configuration.Region()) {
 		return networkError(NetworkFailureTarget, "harness configuration")
 	}
-	if configuration.NamePrefix() != config.TestResourcePrefix {
+	if !config.ValidHarnessPrefix(configuration.NamePrefix()) {
 		return networkError(NetworkFailureTarget, "harness prefix")
 	}
 	preflight := target.Preflight
@@ -622,12 +639,12 @@ type networkFirewallSpec struct {
 	description string
 }
 
-func iapFirewallSpec(vpc, description string) networkFirewallSpec {
-	return networkFirewallSpec{name: isolation.TestIAPSSHFirewallName, network: vpc, sourceRange: isolation.IAPTCPSourceCIDR,
-		targetTags: []string{networkTestNodeTag}, port: networkSSHPort, description: description}
+func iapFirewallSpec(vpc, description string, names config.HarnessNames) networkFirewallSpec {
+	return networkFirewallSpec{name: names.IAPFirewall, network: vpc, sourceRange: isolation.IAPTCPSourceCIDR,
+		targetTags: []string{names.NodeTag}, port: networkSSHPort, description: description}
 }
 
-func internalFirewallSpec(vpc, description string) networkFirewallSpec {
-	return networkFirewallSpec{name: isolation.TestInternalFirewallName, network: vpc, sourceTag: networkTestNodeTag,
-		targetTags: []string{networkTestNodeTag}, port: networkMongoDBPort, description: description}
+func internalFirewallSpec(vpc, description string, names config.HarnessNames) networkFirewallSpec {
+	return networkFirewallSpec{name: names.InternalFirewall, network: vpc, sourceTag: names.NodeTag,
+		targetTags: []string{names.NodeTag}, port: networkMongoDBPort, description: description}
 }

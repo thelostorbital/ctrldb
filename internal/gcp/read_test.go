@@ -115,6 +115,19 @@ func TestReadClientObservesCompleteDeterministicHarnessPreflight(t *testing.T) {
 		t.Fatalf("read command log: %v", err)
 	}
 	assertReadOnlyCommands(t, string(commands), request)
+	// Nested provider arrays must survive projection before the parser can
+	// detect public ingress, NAT collisions or secondary-range overlap.
+	for _, field := range []string{"secondaryIpRanges[].ipCidrRange", "nats[].name", "allowed[].IPProtocol", "allowed[].ports"} {
+		if !strings.Contains(string(commands), field) {
+			t.Fatalf("inventory projection omits array traversal for %s", field)
+		}
+	}
+	for cidr, want := range map[string]bool{"10.41.0.0/24": true, "10.42.0.0/24": false} {
+		got, err := first.CIDROverlapsAt(cidr, first.ObservedAt())
+		if err != nil || got != want {
+			t.Fatalf("secondary CIDR overlap %s = %v, %v; want %v", cidr, got, err, want)
+		}
+	}
 }
 
 func TestReadClientRejectsInvalidContextAndOptions(t *testing.T) {

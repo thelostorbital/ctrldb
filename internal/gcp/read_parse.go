@@ -256,7 +256,7 @@ func (client *ReadClient) readNetworks(ctx context.Context, command commandConte
 }
 
 func (client *ReadClient) readSubnets(ctx context.Context, command commandContext) ([]observation.SubnetRange, []observation.Resource, error) {
-	data, err := client.run(ctx, schemaSubnets, globalArguments(command, "compute", "networks", "subnets", "list", "--format=json(name,region,ipCidrRange,secondaryIpRanges.ipCidrRange,selfLink)"))
+	data, err := client.run(ctx, schemaSubnets, globalArguments(command, "compute", "networks", "subnets", "list", "--format=json(name,region,ipCidrRange,secondaryIpRanges[].ipCidrRange,selfLink)"))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -281,7 +281,7 @@ func (client *ReadClient) readSubnets(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readRouters(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaRouters, globalArguments(command, "compute", "routers", "list", "--format=json(name,region,nats.name,selfLink)"))
+	data, err := client.run(ctx, schemaRouters, globalArguments(command, "compute", "routers", "list", "--format=json(name,region,nats[].name,selfLink)"))
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +305,7 @@ func (client *ReadClient) readRouters(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readFirewalls(ctx context.Context, command commandContext) ([]observation.FirewallRule, []observation.Resource, error) {
-	data, err := client.run(ctx, schemaFirewalls, globalArguments(command, "compute", "firewall-rules", "list", "--format=json(name,selfLink,direction,disabled,sourceRanges,allowed.IPProtocol,allowed.ports)"))
+	data, err := client.run(ctx, schemaFirewalls, globalArguments(command, "compute", "firewall-rules", "list", "--format=json(name,selfLink,direction,disabled,sourceRanges,allowed[].IPProtocol,allowed[].ports)"))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -17,14 +17,14 @@ import (
 // proven by an exact-name list which returns an empty JSON array, because
 // gcloud describe reports absence only through exit status and human text.
 const (
-	networkFormat   = "--format=json(id,name,selfLink,autoCreateSubnetworks,IPv4Range,peerings.name,description)"
-	subnetFormat    = "--format=json(id,name,selfLink,region,network,ipCidrRange,privateIpGoogleAccess,purpose,secondaryIpRanges.ipCidrRange,stackType,enableFlowLogs)"
+	networkFormat   = "--format=json(id,name,selfLink,autoCreateSubnetworks,IPv4Range,peerings[].name,description)"
+	subnetFormat    = "--format=json(id,name,selfLink,region,network,ipCidrRange,privateIpGoogleAccess,purpose,secondaryIpRanges[].ipCidrRange,stackType,enableFlowLogs)"
 	routerFormat    = "--format=json(id,name,selfLink,region,network,nats[].name,interfaces[].name,bgpPeers[].name,encryptedInterconnectRouter)"
 	natFormat       = "--format=json(name,natIpAllocateOption,sourceSubnetworkIpRangesToNat,natIps,type)"
 	natOwnerFormat  = "--format=json(id,name,selfLink,region,network,nats[].name,nats[].natIpAllocateOption,nats[].sourceSubnetworkIpRangesToNat,nats[].natIps,nats[].type)"
-	allSubnetFormat = "--format=json(name,region,ipCidrRange,secondaryIpRanges.ipCidrRange,selfLink)"
+	allSubnetFormat = "--format=json(name,region,ipCidrRange,secondaryIpRanges[].ipCidrRange,selfLink)"
 	natStatusFmt    = "--format=json(result.network,result.natStatus[].name,result.natStatus[].minExtraNatIpsNeeded)"
-	firewallFormat  = "--format=json(id,name,selfLink,network,direction,disabled,priority,description,sourceRanges,sourceTags,targetTags,destinationRanges,sourceServiceAccounts,targetServiceAccounts,allowed.IPProtocol,allowed.ports,denied.IPProtocol,denied.ports,logConfig.enable)"
+	firewallFormat  = "--format=json(id,name,selfLink,network,direction,disabled,priority,description,sourceRanges,sourceTags,targetTags,destinationRanges,sourceServiceAccounts,targetServiceAccounts,allowed[].IPProtocol,allowed[].ports,denied[].IPProtocol,denied[].ports,logConfig.enable)"
 )
 
 func exactNameFilter(name string) string { return "--filter=name=" + name }

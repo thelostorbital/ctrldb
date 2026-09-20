@@ -40,6 +40,7 @@ func enrollmentFixture(t *testing.T) (*os.Root, []byte, []byte, string, *http.Cl
 		t.Fatal("manifest fixture")
 	}
 	spec := wire["spec"].(map[string]any)
+	spec["host"].(map[string]any)["bootDisk"].(map[string]any)["imageFamily"] = "ubuntu-2204-lts"
 	spec["gcp"].(map[string]any)["networkProvisioning"] = map[string]any{"cidr": "10.20.0.0/24", "router": "ctrldb-staging-router", "nat": "ctrldb-staging-nat"}
 	spec["topology"].(map[string]any)["target"] = "single-member"
 	spec["mongodb"].(map[string]any)["imageDigest"] = strings.SplitN(host.MongoImage, "@", 2)[1]

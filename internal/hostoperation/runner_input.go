@@ -60,7 +60,11 @@ func ParseRunnerInput(raw []byte, now time.Time) (ValidatedRunnerInput, error) {
 	if err != nil || configuration.Revision() != input.Request.ManifestSHA256 || configuration.Project() != input.Request.Project || configuration.Zone() != input.Request.Zone {
 		return fail()
 	}
-	if _, err := host.RenderProvisionedStack(configuration); err != nil {
+	// Use the same candidate installation boundary as the reviewed plan. Stack
+	// rendering alone does not check the OS publisher/family for pinned runtime
+	// packages. This check precedes enrollment files, claims and host mutations;
+	// it is not a substitute for original Compute image custody or live OS proof.
+	if _, err := host.RenderProvisionedInstallation(configuration); err != nil {
 		return fail()
 	}
 	var projection struct {

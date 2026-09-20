@@ -71,23 +71,32 @@ func readLiveBootstrapFile(t *testing.T, root, name string, limit int64) []byte 
 	}
 	return data
 }
-func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn, connect func() (net.Conn, error), request hosttransport.BootstrapRequest, write func(string, any)) {
+
+type liveBootstrapBuild struct {
+	Schema          string `json:"schema"`
+	Classification  string `json:"classification"`
+	BundleSHA256    string `json:"bundleSha256"`
+	ArchiveSHA256   string `json:"archiveSha256"`
+	BootstrapSHA256 string `json:"bootstrapSha256"`
+	ArchiveBytes    int    `json:"archiveBytes"`
+	Files           int    `json:"files"`
+	PublicKeySHA256 string `json:"publicKeySha256"`
+	Version         string `json:"version"`
+}
+
+type liveBootstrapArtifacts struct {
+	build                    liveBootstrapBuild
+	executable, archive, key []byte
+	signatureSHA             string
+}
+
+func prepareLiveBootstrapInstall(t *testing.T, ctx context.Context) liveBootstrapArtifacts {
 	t.Helper()
 	artifacts := os.Getenv("CTRLDB_LIVE_BOOTSTRAP_ARTIFACTS")
 	if !filepath.IsAbs(artifacts) {
 		t.Fatal("explicit absolute development artifact directory required")
 	}
-	var build struct {
-		Schema          string `json:"schema"`
-		Classification  string `json:"classification"`
-		BundleSHA256    string `json:"bundleSha256"`
-		ArchiveSHA256   string `json:"archiveSha256"`
-		BootstrapSHA256 string `json:"bootstrapSha256"`
-		ArchiveBytes    int    `json:"archiveBytes"`
-		Files           int    `json:"files"`
-		PublicKeySHA256 string `json:"publicKeySha256"`
-		Version         string `json:"version"`
-	}
+	var build liveBootstrapBuild
 	if decodeVersionJSON(readLiveBootstrapFile(t, artifacts, "build-receipt.json", 8192), &build) != nil || build.Schema != "DisposableHostBuildV1" || build.Classification != "development-only; no release candidate" || build.Version != "0.1.1-dev" {
 		t.Fatal("development artifact receipt rejected")
 	}
@@ -118,6 +127,15 @@ func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn,
 	if signatureSHA == "" {
 		t.Fatal("signature metadata absent")
 	}
+	if hosttransport.VerifyBootstrapPayload(ctx, executable, archive, key, build.BootstrapSHA256, build.BundleSHA256) != nil {
+		t.Fatal("development installation payload rejected before provider access")
+	}
+	return liveBootstrapArtifacts{build, executable, archive, key, signatureSHA}
+}
+
+func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn, connect func() (net.Conn, error), request hosttransport.BootstrapRequest, artifacts liveBootstrapArtifacts, write func(string, any)) {
+	t.Helper()
+	build, executable, archive, key, signatureSHA := artifacts.build, artifacts.executable, artifacts.archive, artifacts.key, artifacts.signatureSHA
 	request.BootstrapSHA256 = build.BootstrapSHA256
 	request.SSH.ReleaseSHA256 = build.BundleSHA256
 	recorder := liveBootstrapRecorder{write, request}
@@ -191,3 +209,18 @@ func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn,
 
 //go:embed bootstrap_install_verify.py
 var liveInstallationCheck string
+
+// This optional check is local-only: it never discovers credentials, requests a
+// certificate, opens IAP, or installs anything on a host.
+func TestBootstrapArtifactPreflightFromDisk(t *testing.T) {
+	if os.Getenv("CTRLDB_LIVE_BOOTSTRAP_ARTIFACTS") == "" {
+		t.Skip("explicit local development artifact directory not supplied")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	artifacts := prepareLiveBootstrapInstall(t, ctx)
+	if len(artifacts.executable) == 0 || len(artifacts.archive) == 0 || artifacts.signatureSHA == "" {
+		t.Fatal("payload not retained")
+	}
+	t.Log("development payload hashes, archive signature and release pin verified locally; no provider calls")
+}

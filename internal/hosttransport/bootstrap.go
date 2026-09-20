@@ -89,6 +89,24 @@ func bootstrapDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// VerifyBootstrapPayload checks installation artifacts locally, before a caller
+// obtains a login certificate or opens a provider connection. Pins and the
+// release key must have independent trusted provenance. Success grants no
+// dispatch authority; InstallBootstrap rechecks the actual bytes it sends.
+func VerifyBootstrapPayload(ctx context.Context, executable, archive, trustedReleaseKey []byte, executableSHA256, bundleSHA256 string) error {
+	if ctx == nil || ctx.Err() != nil || !digestPattern.MatchString(executableSHA256) || !digestPattern.MatchString(bundleSHA256) || len(executable) < 64 || len(executable) > 128<<20 || len(archive) == 0 || len(archive) > 129<<20 {
+		return errBootstrap
+	}
+	if !bytes.HasPrefix(executable, []byte{0x7f, 'E', 'L', 'F', 2, 1}) || bootstrapDigest(executable) != executableSHA256 {
+		return errBootstrap
+	}
+	bundle, err := hostinstall.ReadArchive(ctx, trustedReleaseKey, bytes.NewReader(archive))
+	if err != nil || bundle.Digest() != bundleSHA256 || ctx.Err() != nil {
+		return errBootstrap
+	}
+	return nil
+}
+
 // InstallBootstrap takes ownership of conn, verifies all payloads locally,
 // persists intent through recorder, then sends one fixed command over pinned
 // SSH. It never retries. The caller must retain original VM custody and the
@@ -107,11 +125,7 @@ func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, ex
 	}
 	// Snapshot before validation so the bytes sent are the bytes verified.
 	executable, archive = bytes.Clone(executable), bytes.Clone(archive)
-	if !bytes.HasPrefix(executable, []byte{0x7f, 'E', 'L', 'F', 2, 1}) || bootstrapDigest(executable) != r.BootstrapSHA256 {
-		return outcome, errBootstrap
-	}
-	bundle, err := hostinstall.ReadArchive(ctx, trustedReleaseKey, bytes.NewReader(archive))
-	if err != nil || bundle.Digest() != r.SSH.ReleaseSHA256 {
+	if VerifyBootstrapPayload(ctx, executable, archive, trustedReleaseKey, r.BootstrapSHA256, r.SSH.ReleaseSHA256) != nil {
 		return outcome, errBootstrap
 	}
 	// The receiver pin occupies the key-pin field of the shared SSH validation;
@@ -120,13 +134,13 @@ func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, ex
 	if !validBootstrapSSH(r.SSH, now) {
 		return outcome, errBootstrap
 	}
-	review := BootstrapReview{"HostBootstrapDispatchV1", r.OperationID, r.Project, r.Zone, r.InstanceID, r.SSH.Stack, r.BootstrapSHA256, bundle.Digest(), bootstrapDigest(archive), bootstrapDigest(bootstrapReceiver), r.SSH.ExpiresAt}
+	review := BootstrapReview{"HostBootstrapDispatchV1", r.OperationID, r.Project, r.Zone, r.InstanceID, r.SSH.Stack, r.BootstrapSHA256, r.SSH.ReleaseSHA256, bootstrapDigest(archive), bootstrapDigest(bootstrapReceiver), r.SSH.ExpiresAt}
 	ctx, cancel := context.WithDeadline(ctx, r.SSH.ExpiresAt)
 	defer cancel()
 	if ctx.Err() != nil || recorder.BeforeBootstrap(ctx, review) != nil || ctx.Err() != nil {
 		return outcome, errBootstrap
 	}
-	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(bootstrapReceiver) + `"))' ` + r.BootstrapSHA256 + " " + bundle.Digest() + " " + filepath.Base(r.SSH.Stack) + " " + r.OperationID + " " + r.SSH.ExpiresAt.Format(time.RFC3339) + " " + r.Project + " " + r.Zone + " " + r.InstanceID
+	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(bootstrapReceiver) + `"))' ` + r.BootstrapSHA256 + " " + r.SSH.ReleaseSHA256 + " " + filepath.Base(r.SSH.Stack) + " " + r.OperationID + " " + r.SSH.ExpiresAt.Format(time.RFC3339) + " " + r.Project + " " + r.Zone + " " + r.InstanceID
 	outcome.DispatchAttempted = true
 	session, err := openCommand(ctx, conn, r.SSH, command)
 	if err != nil {
@@ -158,7 +172,7 @@ func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, ex
 	}
 	canonical, encodeErr := json.Marshal(receipt)
 	observed := time.Now().UTC()
-	if encodeErr != nil || !bytes.Equal(raw, append(canonical, '\n')) || receipt.Schema != "BootstrapResultV1" || (receipt.State != "installed" && receipt.State != "blocked") || receipt.Operation != r.OperationID || receipt.Stack != filepath.Base(r.SSH.Stack) || receipt.Digest != bundle.Digest() || receipt.ExpiresAt != r.SSH.ExpiresAt || receipt.RecordedAt.Location() != time.UTC || receipt.RecordedAt.Before(now.Add(-5*time.Second)) || receipt.RecordedAt.After(observed.Add(5*time.Second)) {
+	if encodeErr != nil || !bytes.Equal(raw, append(canonical, '\n')) || receipt.Schema != "BootstrapResultV1" || (receipt.State != "installed" && receipt.State != "blocked") || receipt.Operation != r.OperationID || receipt.Stack != filepath.Base(r.SSH.Stack) || receipt.Digest != r.SSH.ReleaseSHA256 || receipt.ExpiresAt != r.SSH.ExpiresAt || receipt.RecordedAt.Location() != time.UTC || receipt.RecordedAt.Before(now.Add(-5*time.Second)) || receipt.RecordedAt.After(observed.Add(5*time.Second)) {
 		return outcome, errBootstrap
 	}
 	if (!receipt.Created && (receipt.ActivationPossible || receipt.Activated)) || (receipt.Activated && !receipt.ActivationPossible) || (receipt.State == "installed" && (!receipt.Created || !receipt.ActivationPossible || !receipt.Activated || !receipt.RecordedAt.Before(receipt.ExpiresAt))) {

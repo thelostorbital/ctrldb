@@ -334,3 +334,59 @@ func TestBootstrapCancellationLeavesDispatchAmbiguous(t *testing.T) {
 		t.Fatal("canceled upload remained blocked")
 	}
 }
+
+func TestVerifyBootstrapPayloadBeforeProviderAccess(t *testing.T) {
+	for _, fault := range []string{"valid", "nil context", "canceled", "program drift", "wrong ELF", "archive drift", "wrong key", "wrong bundle", "invalid pin"} {
+		t.Run(fault, func(t *testing.T) {
+			program, archive, key, digest := bootstrapPayload(t)
+			pin := bootstrapDigest(program)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch fault {
+			case "nil context":
+				ctx = nil
+			case "canceled":
+				cancel()
+			case "program drift":
+				program[len(program)-1] ^= 1
+			case "wrong ELF":
+				program[0] = 0
+				pin = bootstrapDigest(program)
+			case "archive drift":
+				archive[512] ^= 1
+			case "wrong key":
+				_, _, key, _ = bootstrapPayload(t)
+			case "wrong bundle":
+				digest = strings.Repeat("0", 64)
+			case "invalid pin":
+				pin = "not-a-pin"
+			}
+			err := VerifyBootstrapPayload(ctx, program, archive, key, pin, digest)
+			if (err == nil) != (fault == "valid") {
+				t.Fatalf("payload preflight result: %v", err)
+			}
+		})
+	}
+}
+
+func TestBootstrapRevalidatesBytesAfterSuccessfulPreflight(t *testing.T) {
+	program, archive, key, digest := bootstrapPayload(t)
+	pin := bootstrapDigest(program)
+	if err := VerifyBootstrapPayload(context.Background(), program, archive, key, pin, digest); err != nil {
+		t.Fatal(err)
+	}
+	program[len(program)-1] ^= 1
+	conn, request, _, commands := bootstrapSSH(t, digest, "ok")
+	request.BootstrapSHA256 = pin
+	journal := &bootstrapJournal{}
+	outcome, err := InstallBootstrap(context.Background(), conn, request, program, archive, key, journal)
+	if err == nil || outcome.DispatchAttempted || journal.before != 0 {
+		t.Fatal("changed payload reached intent or dispatch")
+	}
+	select {
+	case <-commands:
+		t.Fatal("changed payload reached SSH command")
+	default:
+	}
+
+}

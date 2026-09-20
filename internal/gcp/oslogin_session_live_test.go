@@ -39,6 +39,14 @@ func runLiveOSLoginCertificateIAP(t *testing.T, install bool) {
 	if os.Getenv(flag) != "owned-disposable" {
 		t.Skip("disposable certificate/IAP test not requested")
 	}
+	// Validate and retain the exact signed artifact bytes before any provider
+	// access, particularly certificate issuance. Dispatch validates them again.
+	var artifacts liveBootstrapArtifacts
+	if install {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		artifacts = prepareLiveBootstrapInstall(t, ctx)
+	}
 	raw, err := os.ReadFile(os.Getenv("CTRLDB_LIVE_CERTIFICATE_TARGET"))
 	if err != nil {
 		t.Fatal("target unavailable")
@@ -191,7 +199,7 @@ func runLiveOSLoginCertificateIAP(t *testing.T, install bool) {
 		runLiveBootstrapInstall(t, ctx, stream, connect, hosttransport.BootstrapRequest{
 			SSH:         hosttransport.Request{User: profile.Username(), Stack: "/opt/ctrldb-installer-test", HostKey: host, Signer: signer, ExpiresAt: time.Now().UTC().Add(2 * time.Minute).Truncate(time.Second)},
 			OperationID: os.Getenv("CTRLDB_LIVE_BOOTSTRAP_OPERATION"), Project: target.Project, Zone: target.Zone, InstanceID: target.InstanceID,
-		}, write)
+		}, artifacts, write)
 		return
 	}
 	if stream.SetDeadline(time.Now().Add(20*time.Second)) != nil {

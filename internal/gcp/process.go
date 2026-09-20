@@ -299,3 +299,67 @@ func (capture *boundedCapture) bytes() []byte {
 func (capture *boundedCapture) digest() string {
 	return hex.EncodeToString(capture.hash.Sum(nil))
 }
+
+// startIAP opens only a port-22 stdio tunnel. It cannot invoke compute ssh,
+// modify metadata, import keys, select another port, or run a remote command.
+// No public adapter exposes this until provider custody/permission admission is
+// connected. Pipe deadlines support the native pinned SSH layer above it.
+func (boundary *processBoundary) startIAP(parent context.Context, target iapTarget, expires time.Time) (*iapStream, error) {
+	now := time.Now()
+	if boundary == nil || parent == nil || parent.Err() != nil || !target.valid() || expires.Location() != time.UTC || !now.Before(expires) || expires.Sub(now) > 30*time.Minute || !boundary.executableIdentityMatches() {
+		return nil, errIAPStream
+	}
+	ctx, cancel := context.WithDeadline(parent, expires)
+	inRead, inWrite, err := os.Pipe()
+	if err != nil {
+		cancel()
+		return nil, errIAPStream
+	}
+	outRead, outWrite, err := os.Pipe()
+	if err != nil {
+		_ = inRead.Close()
+		_ = inWrite.Close()
+		cancel()
+		return nil, errIAPStream
+	}
+	command := exec.CommandContext(ctx, boundary.resolvedExecutable, target.arguments()...)
+	command.Env = append([]string(nil), boundary.environment...)
+	command.Stdin = inRead
+	command.Stdout = outWrite
+	command.Stderr = &iapDiagnostics{remaining: 64 << 10, cancel: cancel}
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.WaitDelay = processWaitDelay
+	command.Cancel = func() error {
+		if command.Process == nil {
+			return os.ErrProcessDone
+		}
+		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	if command.Start() != nil {
+		_ = inRead.Close()
+		_ = inWrite.Close()
+		_ = outRead.Close()
+		_ = outWrite.Close()
+		cancel()
+		return nil, errIAPStream
+	}
+	_ = inRead.Close()
+	_ = outWrite.Close()
+	stream := &iapStream{input: inWrite, output: outRead, target: target, cancel: cancel, done: make(chan struct{})}
+	stop := context.AfterFunc(ctx, func() { _ = inWrite.Close(); _ = outRead.Close() })
+	go func() {
+		result := command.Wait()
+		if result != nil || ctx.Err() != nil {
+			stream.err = errIAPStream
+		}
+		stop()
+		cancel()
+		_ = inWrite.Close()
+		close(stream.done)
+	}()
+	return stream, nil
+}

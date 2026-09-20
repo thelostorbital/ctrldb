@@ -28,6 +28,10 @@ func TestMain(m *testing.M) {
 		}
 	}
 	if filepath.Base(os.Args[0]) == "gcloud" && len(os.Args) > 1 && !processHelper {
+		if len(os.Args) > 2 && os.Args[1] == "compute" && os.Args[2] == "start-iap-tunnel" {
+			runIAPStreamHelper()
+			os.Exit(0)
+		}
 		runReadHelper()
 		os.Exit(0)
 	}

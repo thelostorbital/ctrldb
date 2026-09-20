@@ -31,13 +31,30 @@ func signer(t *testing.T) ssh.Signer {
 func fixture(t *testing.T, mode string) (net.Conn, Request, <-chan string, <-chan struct{}) {
 	t.Helper()
 	host, user := signer(t), signer(t)
+	ca := signer(t)
+	if mode == "certificate" {
+		now := time.Now().UTC()
+		cert := &ssh.Certificate{Key: user.PublicKey(), CertType: ssh.UserCert, ValidPrincipals: []string{"operator"}, ValidAfter: uint64(now.Unix() - 1), ValidBefore: uint64(now.Unix() + 299)}
+		if err := cert.SignCert(rand.Reader, ca); err != nil {
+			t.Fatal(err)
+		}
+		bound, err := (&LoginKey{user}).CertificateSigner(ssh.MarshalAuthorizedKey(cert), "operator", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		user = bound
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
 	commands := make(chan string, 1)
-	cfg := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
+	cfg := &ssh.ServerConfig{PublicKeyCallback: func(meta ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
+		if mode == "certificate" {
+			checker := ssh.CertChecker{IsUserAuthority: func(k ssh.PublicKey) bool { return bytes.Equal(k.Marshal(), ca.PublicKey().Marshal()) }}
+			return checker.Authenticate(meta, k)
+		}
 		if !bytes.Equal(k.Marshal(), user.PublicKey().Marshal()) {
 			return nil, errSession
 		}
@@ -84,7 +101,7 @@ func fixture(t *testing.T, mode string) (net.Conn, Request, <-chan string, <-cha
 				}
 				_ = req.Reply(true, nil)
 				switch mode {
-				case "echo":
+				case "echo", "certificate":
 					b := make([]byte, 4)
 					if _, err = io.ReadFull(ch, b); err == nil {
 						_, _ = ch.Write(b)

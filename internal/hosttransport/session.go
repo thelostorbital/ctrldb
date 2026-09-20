@@ -60,6 +60,9 @@ func Open(parent context.Context, conn net.Conn, r Request) (*Session, error) {
 	if parent == nil || parent.Err() != nil || !userPattern.MatchString(r.User) || filepath.Dir(r.Stack) != "/opt" || filepath.Clean(r.Stack) != r.Stack || !hostlayout.ValidStackName(filepath.Base(r.Stack)) || !digestPattern.MatchString(r.ReleaseSHA256) || !digestPattern.MatchString(r.SessionKeySHA256) || r.HostKey == nil || r.Signer == nil || r.ExpiresAt.Location() != time.UTC || !now.Before(r.ExpiresAt) || r.ExpiresAt.Sub(now) > 30*time.Minute {
 		return nil, errSession
 	}
+	if cert, ok := r.Signer.PublicKey().(*ssh.Certificate); ok && validateLoginCertificate(cert, r.User, now) != nil {
+		return nil, errSession
+	}
 	// Snapshot trust bytes: callbacks must not depend on a mutable caller slice.
 	hostKey := bytes.Clone(r.HostKey.Marshal())
 	if _, err := ssh.ParsePublicKey(hostKey); err != nil {

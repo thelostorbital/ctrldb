@@ -24,6 +24,7 @@ import (
 )
 
 type fakeBus struct {
+	runner                                  *runnerBus
 	startup                                 *startBus
 	pendingSignals                          []*dbus.Message
 	environment                             []string
@@ -131,6 +132,11 @@ func (b *fakeBus) reply(t *testing.T, r *dbus.Message) *dbus.Message {
 	m := &dbus.Message{Type: dbus.TypeMethodReply, Headers: map[dbus.HeaderField]dbus.Variant{
 		dbus.FieldReplySerial: dbus.MakeVariant(r.Serial()), dbus.FieldSender: dbus.MakeVariant(busName), dbus.FieldDestination: dbus.MakeVariant(":1.400"),
 	}}
+	if b.runner != nil {
+		if reply, handled := b.runner.reply(t, b, r, m, method); handled {
+			return reply
+		}
+	}
 	switch method {
 	case "AddMatch", "Subscribe", "StartUnit":
 		if b.startup == nil {

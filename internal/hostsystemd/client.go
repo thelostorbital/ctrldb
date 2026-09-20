@@ -185,7 +185,7 @@ func (c *Client) DiscoverEmptyNamespace(ctx context.Context, files host.EngineFi
 type unitFile struct{ Path, State string }
 
 func (c *Client) discover(ctx context.Context, names []string) ([]string, error) {
-	if c == nil || c.state == nil || c.state.conn == nil || ctx == nil || len(names) != 2 {
+	if c == nil || c.state == nil || c.state.conn == nil || ctx == nil || len(names) < 1 || len(names) > 2 {
 		return nil, errManager
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)

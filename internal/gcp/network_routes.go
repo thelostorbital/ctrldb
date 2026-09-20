@@ -29,6 +29,7 @@ type networkRouteWire struct {
 	CreationTimestamp time.Time `json:"creationTimestamp"`
 	Destination       string    `json:"destRange"`
 	Gateway           string    `json:"nextHopGateway"`
+	NextHopNetwork    string    `json:"nextHopNetwork,omitempty"`
 	Priority          *uint64   `json:"priority"`
 	Tags              []string  `json:"tags"`
 }
@@ -58,7 +59,7 @@ func parseCreatedNetworkRoutes(data []byte, expected expectedNetworkResource, cr
 	if !validNetworkID(route.ID) || !networkNamePattern.MatchString(route.Name) || !strings.HasPrefix(route.Name, "default-route-") ||
 		!computeSelfLinkMatches(route.SelfLink, providerID) || !computeSelfLinkMatches(route.Network, expected.resource.ProviderID) ||
 		!computeSelfLinkMatches(route.Gateway, networkProvider(expected.command.project, "global", "gateways", "default-internet-gateway")) ||
-		route.Destination != "0.0.0.0/0" || route.Priority == nil || *route.Priority != 1000 || len(route.Tags) != 0 ||
+		route.NextHopNetwork != "" || route.Destination != "0.0.0.0/0" || route.Priority == nil || *route.Priority != 1000 || len(route.Tags) != 0 ||
 		route.CreationTimestamp.Before(creation.InsertTime) || route.CreationTimestamp.After(creation.EndTime) {
 		return nil, networkError(NetworkFailureUnverified, expected.resource.ID+" automatic route identity")
 	}

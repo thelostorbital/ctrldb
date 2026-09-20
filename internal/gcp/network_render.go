@@ -42,7 +42,7 @@ func networkObserveArguments(command commandContext, vpc string) []string {
 // --range=<cidr> --enable-private-ip-google-access`.
 func subnetCreateArguments(command commandContext, subnet, vpc, cidr string) []string {
 	return globalArguments(command, "compute", "networks", "subnets", "create", subnet,
-		"--network="+vpc, "--region="+command.region, "--range="+cidr, "--enable-private-ip-google-access")
+		"--network="+vpc, "--region="+command.region, "--range="+cidr, "--enable-private-ip-google-access", networkCreationFormat)
 }
 
 func subnetObserveArguments(command commandContext, subnet string) []string {

@@ -62,7 +62,12 @@ func validNetworkCreation(resource BootstrapResultResourceV1, project string, re
 		collection = "firewalls/"
 	}
 	name := strings.TrimPrefix(resource.ProviderID, prefix+collection)
-	if !validComputeName(name) || resource.ProviderID != prefix+collection+name ||
+	validResource := validComputeName(name) && resource.ProviderID == prefix+collection+name
+	parts := strings.Split(resource.ProviderID, "/")
+	if len(parts) == 6 && parts[0] == "projects" && parts[1] == project && parts[2] == "regions" && validComputeName(parts[3]) && parts[4] == "subnetworks" && validComputeName(parts[5]) {
+		validResource = true
+	}
+	if !validResource ||
 		(resource.Outcome != ResultCreated && resource.Outcome != ResultUnknown) ||
 		!validComputeIncarnation(evidence.IncarnationID) || !validComputeIncarnation(evidence.OperationID) ||
 		!validComputeName(evidence.OperationName) || !strings.HasPrefix(evidence.OperationName, "operation-") ||

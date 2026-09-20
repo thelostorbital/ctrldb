@@ -125,7 +125,7 @@ func assertClosedCommandShape(t *testing.T, calls [][]string, kind bootstrap.Int
 			}
 		}
 		if regional && !strings.Contains(joined, "--region="+networkTestRegion) && !strings.Contains(joined, "--regions="+networkTestRegion) &&
-			!strings.Contains(joined, allSubnetFormat) {
+			!strings.Contains(joined, allSubnetFormat) && !strings.Contains(joined, subnetRoutesFormat) {
 			t.Fatalf("regional command lacks explicit region: %s", joined)
 		}
 		if call[0] != "compute" {

@@ -50,10 +50,10 @@ type networkInsertionWire struct {
 	Error         json.RawMessage `json:"error"`
 }
 
-func (client *NetworkClient) createGlobalNetworkResource(ctx context.Context, expected expectedNetworkResource, authorizeMutation func() error) (*NetworkCreationEvidence, error) {
+func (client *NetworkClient) createNetworkResource(ctx context.Context, expected expectedNetworkResource, authorizeMutation func() error) (*NetworkCreationEvidence, error) {
 	// Prove permission to obtain the required post-create evidence before any
 	// mutation. Refuse an in-flight operation on this name or an existing route.
-	pending := globalArguments(expected.command, "compute", "operations", "list", "--global",
+	pending := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
 		"--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id,status)")
 	queries := [][]string{pending}
 	if expected.resource.Kind == bootstrap.ResourceNetwork {
@@ -67,6 +67,14 @@ func (client *NetworkClient) createGlobalNetworkResource(ctx context.Context, ex
 		var empty []json.RawMessage
 		if err := decodeNetworkProviderJSON(data, &empty); err != nil || empty == nil || len(empty) != 0 {
 			return nil, networkError(NetworkFailureUnverified, expected.resource.ID+" creation evidence preflight")
+		}
+	}
+	var subnetBaseline []networkRouteWire
+	if expected.resource.Kind == bootstrap.ResourceSubnetwork {
+		var err error
+		subnetBaseline, err = client.subnetRouteBaseline(ctx, expected)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if err := authorizeMutation(); err != nil {
@@ -93,7 +101,7 @@ func (client *NetworkClient) createGlobalNetworkResource(ctx context.Context, ex
 	if !validNetworkID(item.ID) || !expected.identityMatches(item.Name, item.SelfLink) || item.CreationTimestamp.Before(started) || item.CreationTimestamp.After(client.clock().UTC()) {
 		return nil, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" creation identity", domain.MutationUnknown)
 	}
-	args := globalArguments(expected.command, "compute", "operations", "list", "--global",
+	args := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
 		"--filter=targetId="+item.ID+" AND operationType=insert", networkInsertionFormat)
 	data, err := client.run(ctx, args, expected.resource.ID+" insertion")
 	if err != nil {
@@ -104,6 +112,14 @@ func (client *NetworkClient) createGlobalNetworkResource(ctx context.Context, ex
 		return nil, err
 	}
 	if expected.resource.Kind == bootstrap.ResourceFirewall {
+		return proof, nil
+	}
+	if expected.resource.Kind == bootstrap.ResourceSubnetwork {
+		routes, err := client.observeCreatedSubnetRoutes(ctx, expected, *proof, subnetBaseline)
+		proof.Routes = routes
+		if err != nil {
+			return proof, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" automatic subnet route", domain.MutationOccurred)
+		}
 		return proof, nil
 	}
 	routes, err := client.observeCreatedNetworkRoutes(ctx, expected, *proof)
@@ -121,7 +137,7 @@ func verifyNetworkInsertion(data []byte, expected expectedNetworkResource, item 
 	}
 	op := operations[0]
 	if !validNetworkID(op.ID) || !networkNamePattern.MatchString(op.Name) ||
-		!computeSelfLinkMatches(op.SelfLink, networkProvider(expected.command.project, "global", "operations", op.Name)) ||
+		!computeSelfLinkMatches(op.SelfLink, networkOperationProvider(expected, op.Name)) ||
 		op.TargetID != item.ID || !expected.identityMatches(item.Name, op.TargetLink) ||
 		op.OperationType != "insert" || op.Status != "DONE" || op.User != expected.command.account || len(op.Error) != 0 ||
 		op.InsertTime.Before(started) || op.EndTime.Before(op.InsertTime) || op.EndTime.After(completed) ||
@@ -130,4 +146,18 @@ func verifyNetworkInsertion(data []byte, expected expectedNetworkResource, item 
 	}
 	return &NetworkCreationEvidence{IncarnationID: item.ID, CreationTime: item.CreationTimestamp.UTC(),
 		OperationID: op.ID, OperationName: op.Name, InsertTime: op.InsertTime.UTC(), EndTime: op.EndTime.UTC()}, nil
+}
+
+func networkOperationScope(expected expectedNetworkResource) string {
+	if expected.resource.Kind == bootstrap.ResourceSubnetwork {
+		return "--regions=" + expected.command.region
+	}
+	return "--global"
+}
+
+func networkOperationProvider(expected expectedNetworkResource, name string) string {
+	if expected.resource.Kind == bootstrap.ResourceSubnetwork {
+		return networkProvider(expected.command.project, "regions", expected.command.region, "operations", name)
+	}
+	return networkProvider(expected.command.project, "global", "operations", name)
 }

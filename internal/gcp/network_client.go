@@ -482,8 +482,8 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 }
 
 func (client *NetworkClient) create(ctx context.Context, expected expectedNetworkResource, authorizeMutation func() error) (*NetworkCreationEvidence, error) {
-	if expected.resource.Kind == bootstrap.ResourceNetwork || expected.resource.Kind == bootstrap.ResourceFirewall {
-		return client.createGlobalNetworkResource(ctx, expected, authorizeMutation)
+	if expected.resource.Kind == bootstrap.ResourceNetwork || expected.resource.Kind == bootstrap.ResourceFirewall || expected.resource.Kind == bootstrap.ResourceSubnetwork {
+		return client.createNetworkResource(ctx, expected, authorizeMutation)
 	}
 	_, err := client.run(ctx, expected.createArguments(), expected.resource.ID+" create")
 	if err == nil {

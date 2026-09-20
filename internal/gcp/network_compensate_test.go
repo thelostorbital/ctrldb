@@ -88,12 +88,14 @@ func TestNetworkClientFreshSubnetSetAcceptsEveryCanonicalPrefixSealedByPreflight
 	target := networkTarget(t)
 	target.Preflight = networkPreflight(t, []observation.SubnetRange{foreign})
 	fresh := `[{"name":"ipv6-services","region":"` + computeBase + `regions/us-east1","ipCidrRange":"fd20::/64","selfLink":"` + foreign.ProviderID + `"}]`
-	client, fake := testNetworkClient(t, ok("[]"), ok(fresh), ok(""), ok(presentSubnet))
+	script := createScript(intent.Kind)
+	script[1], script[4] = ok(fresh), ok(fresh)
+	client, fake := testNetworkClient(t, script...)
 	result, err := client.ApplyStep(context.Background(), networkAuthorization(intent, target.Preflight), intent, networkStepResources(intent.Kind), target)
 	if err != nil || len(result.Resources) != 1 || result.Resources[0].Outcome != NetworkResourceCreated {
 		t.Fatalf("ApplyStep() error = %v result = %#v", err, result)
 	}
-	if len(fake.calls) != 4 {
+	if len(fake.calls) != 9 {
 		t.Fatalf("calls = %d", len(fake.calls))
 	}
 }
@@ -112,6 +114,8 @@ func TestNetworkClientRetriesConvergeWithoutASecondCreate(t *testing.T) {
 		switch kind {
 		case bootstrap.IntentNetwork:
 			script = append(script, ok("[]"), ok("[]"), ok(networkCreationFixture()), ok(networkInsertionFixture()), ok(networkRoutesFixture()))
+		case bootstrap.IntentSubnet:
+			script = append(script, ok("[]"), ok(networkRoutesFixture()), ok("[]"), ok(subnetCreationFixture()), ok(subnetInsertionFixture()), ok(subnetRoutesFixture()))
 		case bootstrap.IntentFirewall:
 			script = append(script, ok("[]"), ok(firewallCreationFixture("test-iap-firewall")), ok(firewallInsertionFixture("test-iap-firewall")))
 		default:
@@ -139,7 +143,7 @@ func TestNetworkClientRetriesConvergeWithoutASecondCreate(t *testing.T) {
 			firstResourceCalls += 2
 		}
 		if kind == bootstrap.IntentSubnet {
-			firstResourceCalls++
+			firstResourceCalls += 6
 		}
 		client, fake = testNetworkClient(t, append(presentObservations(kind)[0], createScript(kind)[firstResourceCalls:]...)...)
 		result, err = client.ApplyStep(context.Background(), second, intent, networkStepResources(kind), target)

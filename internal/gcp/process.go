@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -132,13 +133,18 @@ func (boundary *processBoundary) Run(ctx context.Context, request runner.Request
 		return runner.Result{}, &processFailure{kind: processFailureInvalid}
 	}
 
+	return runPinnedProcess(ctx, request, boundary.resolvedExecutable, boundary.environment)
+}
+
+// Only the sealed gcloud boundary and fixed embedded SDK bridges call this.
+func runPinnedProcess(ctx context.Context, request runner.Request, executable string, environment []string) (runner.Result, error) {
 	stdout := newBoundedCapture(request.StdoutLimitBytes)
 	stderr := newBoundedCapture(request.StderrLimitBytes)
 	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
 	defer cancel()
 
-	command := exec.CommandContext(runContext, boundary.resolvedExecutable, request.Arguments...)
-	command.Env = append([]string(nil), boundary.environment...)
+	command := exec.CommandContext(runContext, executable, request.Arguments...)
+	command.Env = append([]string(nil), environment...)
 	command.Stdin = nil
 	command.Stdout = stdout
 	command.Stderr = stderr
@@ -362,4 +368,23 @@ func (boundary *processBoundary) startIAP(parent context.Context, target iapTarg
 		close(stream.done)
 	}()
 	return stream, nil
+}
+
+// signOSLoginCertificate is a closed, one-dispatch SDK transport. It is not
+// exposed by read-only adapters. Admission, durable intent and original VM
+// revalidation must precede its use by a production controller.
+func (boundary *processBoundary) signOSLoginCertificate(ctx context.Context, runtime sdkRuntime, target osloginCertificateTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", osloginCertificateProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 32 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+	if err != nil || ctx.Err() != nil {
+		return nil, errOSLoginCertificate
+	}
+	return parseOSLoginCertificate(result.Stdout)
 }

@@ -1,0 +1,67 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/runner"
+)
+
+// sdkRuntime pins the interpreter selected by the supported SDK. Discovery is
+// local and read-only; it must finish before mutation admission/revalidation.
+type sdkRuntime struct {
+	root, python string
+	pythonInfo   os.FileInfo
+}
+
+func (runtime sdkRuntime) matches(boundary *processBoundary) bool {
+	if boundary == nil || !boundary.executableIdentityMatches() || runtime.root != filepath.Dir(filepath.Dir(boundary.resolvedExecutable)) {
+		return false
+	}
+	info, err := os.Stat(runtime.python)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 &&
+		runtime.pythonInfo != nil && os.SameFile(info, runtime.pythonInfo)
+}
+
+func discoverSDKRuntime(ctx context.Context, boundary *processBoundary, request runner.Request) (sdkRuntime, error) {
+	fail := func() (sdkRuntime, error) { return sdkRuntime{}, &processFailure{kind: processFailureInvalid} }
+	if ctx == nil || ctx.Err() != nil || boundary == nil {
+		return fail()
+	}
+	request.Arguments = []string{"info", "--format=json(basic.python_location,basic.version,installation.sdk_root)", "--quiet", "--verbosity=error"}
+	result, err := boundary.Run(ctx, request)
+	if err != nil {
+		return sdkRuntime{}, err
+	}
+	var wire struct {
+		Basic struct {
+			Python  string `json:"python_location"`
+			Version string `json:"version"`
+		} `json:"basic"`
+		Installation struct {
+			Root string `json:"sdk_root"`
+		} `json:"installation"`
+	}
+	if decodeVersionJSON(result.Stdout, &wire) != nil || wire.Basic.Version != observation.SupportedGcloudVersion || !filepath.IsAbs(wire.Basic.Python) || !filepath.IsAbs(wire.Installation.Root) {
+		return fail()
+	}
+	root, err := filepath.EvalSymlinks(wire.Installation.Root)
+	if err != nil {
+		return fail()
+	}
+	python, err := filepath.EvalSymlinks(wire.Basic.Python)
+	if err != nil {
+		return fail()
+	}
+	info, err := os.Stat(python)
+	runtime := sdkRuntime{root: root, python: python, pythonInfo: info}
+	if err != nil || ctx.Err() != nil || !runtime.matches(boundary) {
+		return fail()
+	}
+	return runtime, nil
+}

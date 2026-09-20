@@ -23,7 +23,7 @@ type NetworkCleanupResult struct {
 	VerifiedAbsent bool
 }
 
-// CompensateNetworkClaim is the durable network/firewall deletion entrance. Plain
+// CompensateNetworkClaim is the durable network, firewall and subnet deletion entrance. Plain
 // creation structs and CompensateStep cannot confer deletion capability. The
 // control store must first verify the original immutable creation records and
 // persist an exact cleanup intent under current continuous lock ownership.
@@ -46,7 +46,7 @@ func (client *NetworkClient) CompensateNetworkClaim(ctx context.Context, claim *
 			break
 		}
 	}
-	if (intent.Kind != bootstrap.IntentNetwork && intent.Kind != bootstrap.IntentFirewall) || intent.Compensation == "" {
+	if (intent.Kind != bootstrap.IntentNetwork && intent.Kind != bootstrap.IntentFirewall && intent.Kind != bootstrap.IntentSubnet) || intent.Compensation == "" {
 		return NetworkCleanupResult{}, networkError(NetworkFailureIntent, "cleanup intent")
 	}
 	var resources []bootstrap.DesiredResource

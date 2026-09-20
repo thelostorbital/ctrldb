@@ -24,6 +24,16 @@ func durableNetworkCleanupFixture(t *testing.T) (*control.NetworkCleanupClaim, N
 
 func durableNetworkResourceCleanupFixture(t *testing.T, firewall bool) (*control.NetworkCleanupClaim, NetworkTarget, time.Time, *control.MemoryAuditStore) {
 	t.Helper()
+	kind := bootstrap.IntentNetwork
+	if firewall {
+		kind = bootstrap.IntentFirewall
+	}
+	return durableCleanupKindFixture(t, kind)
+}
+
+func durableCleanupKindFixture(t *testing.T, kind bootstrap.IntentKind) (*control.NetworkCleanupClaim, NetworkTarget, time.Time, *control.MemoryAuditStore) {
+	t.Helper()
+	firewall := kind == bootstrap.IntentFirewall
 	ctx := context.Background()
 	plan := storageFixturePlan(t)
 	envelope := verifiedClaimEnvelope(t, plan)
@@ -95,6 +105,9 @@ func durableNetworkResourceCleanupFixture(t *testing.T, firewall bool) (*control
 		OwnerEpoch: 1, HolderSessionID: holder.SessionID, LockRef: lockName.String(), Lock: &lockDescriptor, LockSHA256: lock.RecordSHA256, AcquisitionID: acquisition}
 	preflight := verifiedClaimPreflight(t, now)
 	step := "t1-network"
+	if kind == bootstrap.IntentSubnet {
+		step = "t2-subnet"
+	}
 	if firewall {
 		step = "t4-firewall"
 	}
@@ -118,6 +131,12 @@ func durableNetworkResourceCleanupFixture(t *testing.T, firewall bool) (*control
 			OperationName: "operation-example", InsertTime: now, EndTime: now, Routes: []control.BootstrapNetworkRouteV1{{IncarnationID: "3001",
 				Name: "default-route-example", ProviderID: "projects/example-project/global/routes/default-route-example", CreationTime: now}}}}
 	resources := []control.BootstrapResultResourceV1{resource}
+	if kind == bootstrap.IntentSubnet {
+		proof := resources[0].NetworkCreation
+		proof.IncarnationID = subnetIncarnation
+		proof.OperationID = "2002"
+		proof.Routes = []control.BootstrapNetworkRouteV1{{IncarnationID: "3002", Name: "default-route-r-example", ProviderID: "projects/example-project/global/routes/default-route-r-example", CreationTime: now}}
+	}
 	if firewall {
 		resources[0].NetworkCreation.IncarnationID = iapIncarnation
 		resources[0].NetworkCreation.Routes = nil
@@ -152,6 +171,8 @@ func durableNetworkResourceCleanupFixture(t *testing.T, firewall bool) (*control
 	var cleanup *control.NetworkCleanupClaim
 	if firewall {
 		cleanup, err = store.ClaimFirewallCleanup(ctx, auth, compensation, resource.ResourceID)
+	} else if kind == bootstrap.IntentSubnet {
+		cleanup, err = store.ClaimSubnetCleanup(ctx, auth, compensation)
 	} else {
 		cleanup, err = store.ClaimNetworkCleanup(ctx, auth, compensation)
 	}

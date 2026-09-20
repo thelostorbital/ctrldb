@@ -70,14 +70,21 @@ func parseCreatedSubnetRoutes(data []byte, expected expectedNetworkResource, cre
 	if !preserved || added == nil {
 		return fail()
 	}
-	route := *added
+	evidence, err := verifySubnetRoute(*added, expected, creation)
+	if err != nil {
+		return fail()
+	}
+	return []NetworkRouteEvidence{evidence}, nil
+}
+
+func verifySubnetRoute(route networkRouteWire, expected expectedNetworkResource, creation NetworkCreationEvidence) (NetworkRouteEvidence, error) {
 	network := networkProvider(expected.command.project, "global", "networks", expected.vpc)
 	providerID := networkProvider(expected.command.project, "global", "routes", route.Name)
 	if !validNetworkID(route.ID) || !networkNamePattern.MatchString(route.Name) || !strings.HasPrefix(route.Name, "default-route-") ||
 		!computeSelfLinkMatches(route.SelfLink, providerID) || !computeSelfLinkMatches(route.Network, network) || !computeSelfLinkMatches(route.NextHopNetwork, network) ||
 		route.Gateway != "" || route.Destination != expected.cidr || route.Priority == nil || *route.Priority != 0 || len(route.Tags) != 0 ||
 		route.CreationTimestamp.Before(creation.InsertTime) || route.CreationTimestamp.After(creation.EndTime) {
-		return fail()
+		return NetworkRouteEvidence{}, networkError(NetworkFailureUnverified, "subnet automatic route identity")
 	}
-	return []NetworkRouteEvidence{{IncarnationID: route.ID, Name: route.Name, ProviderID: providerID, CreationTime: route.CreationTimestamp.UTC()}}, nil
+	return NetworkRouteEvidence{IncarnationID: route.ID, Name: route.Name, ProviderID: providerID, CreationTime: route.CreationTimestamp.UTC()}, nil
 }

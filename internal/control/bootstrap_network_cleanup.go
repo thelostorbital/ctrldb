@@ -81,6 +81,10 @@ func cleanupResourceMatches(auth BootstrapPhaseClaimV1, resource BootstrapResult
 		if len(auth.Resources) != 1 || len(proof.Routes) != 1 || !strings.HasPrefix(resource.ProviderID, prefix+"networks/") {
 			return false
 		}
+	case bootstrap.IntentSubnet:
+		if len(auth.Resources) != 1 || len(proof.Routes) != 1 || !strings.HasPrefix(resource.ProviderID, "projects/"+auth.Project+"/regions/") {
+			return false
+		}
 	case bootstrap.IntentFirewall:
 		if len(auth.Resources) != 2 || len(proof.Routes) != 0 || !strings.HasPrefix(resource.ProviderID, prefix+"firewalls/") {
 			return false
@@ -140,6 +144,15 @@ func (claim *NetworkCleanupClaim) Record() (BootstrapNetworkCleanupV1, error) {
 // adopted, overwritten, or treated as permission to retry an unknown deletion.
 func (store *AuditProtocolStore) ClaimNetworkCleanup(ctx context.Context, authorization StoragePhaseAuthorization, compensation bootstrap.PermissionEvidence) (*NetworkCleanupClaim, error) {
 	if authorization.Phase != bootstrap.IntentNetwork || len(authorization.Resources) != 1 {
+		return nil, ErrInvalidStoreRequest
+	}
+	return store.claimNetworkResourceCleanup(ctx, authorization, compensation, authorization.Resources[0].ResourceID)
+}
+
+// ClaimSubnetCleanup admits the original regional subnet and its recorded
+// automatic route under the same immutable, one-use compensation protocol.
+func (store *AuditProtocolStore) ClaimSubnetCleanup(ctx context.Context, authorization StoragePhaseAuthorization, compensation bootstrap.PermissionEvidence) (*NetworkCleanupClaim, error) {
+	if authorization.Phase != bootstrap.IntentSubnet || len(authorization.Resources) != 1 {
 		return nil, ErrInvalidStoreRequest
 	}
 	return store.claimNetworkResourceCleanup(ctx, authorization, compensation, authorization.Resources[0].ResourceID)

@@ -30,6 +30,9 @@ type NetworkDeletionEvidence struct {
 // concurrent attachment causes network deletion to fail, not an automatic
 // cascade. Firewall cleanup also requires an empty workload inventory.
 func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item compensableNetworkResource, authorize func() error) (*NetworkDeletionEvidence, error) {
+	if item.expected.resource.Kind == bootstrap.ResourceSubnetwork {
+		return client.deleteRecordedSubnet(ctx, item, authorize)
+	}
 	expected := item.expected
 	proof := item.record.CreationEvidence
 	firewall := expected.resource.Kind == bootstrap.ResourceFirewall
@@ -45,26 +48,8 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 		proof.CreationTime.IsZero() || proof.EndTime.Before(proof.CreationTime) || proof.EndTime.After(client.clock().UTC()) {
 		return nil, networkError(NetworkFailureUnsupported, "compensation requires complete creation evidence")
 	}
-	// Re-read the authoritative insertion, rather than trusting the exported
-	// record fields or a name/label/prefix to confer ownership.
-	args := globalArguments(expected.command, "compute", "operations", "list", "--global",
-		"--filter=id="+proof.OperationID, networkInsertionFormat)
-	data, err := client.run(ctx, args, expected.resource.ID+" original insertion")
-	if err != nil {
+	if err := client.verifyOriginalNetworkInsertion(ctx, expected, proof); err != nil {
 		return nil, err
-	}
-	creationStarted := proof.InsertTime
-	if proof.CreationTime.Before(creationStarted) {
-		creationStarted = proof.CreationTime
-	}
-	original, err := verifyNetworkInsertion(data, expected, networkCreationWire{ID: proof.IncarnationID,
-		Name: expected.resource.Name, CreationTimestamp: proof.CreationTime}, creationStarted, proof.EndTime)
-	if err != nil {
-		return nil, networkError(NetworkFailureUnverified, "compensation insertion evidence")
-	}
-	if original.OperationID != proof.OperationID || original.OperationName != proof.OperationName ||
-		!original.InsertTime.Equal(proof.InsertTime) || !original.EndTime.Equal(proof.EndTime) {
-		return nil, networkError(NetworkFailureUnverified, "compensation insertion changed")
 	}
 	if !firewall {
 		routes, err := client.observeCreatedNetworkRoutes(ctx, expected, *proof)
@@ -124,9 +109,9 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 	if err != nil || result.ExitCode != 0 {
 		return nil, networkMutationError(NetworkFailureProcess, "network delete outcome requires investigation", domain.MutationUnknown)
 	}
-	args = globalArguments(expected.command, "compute", "operations", "list", "--global",
+	args := globalArguments(expected.command, "compute", "operations", "list", "--global",
 		"--filter=targetId="+proof.IncarnationID+" AND operationType=delete", networkInsertionFormat)
-	data, err = client.run(ctx, args, expected.resource.ID+" deletion operation")
+	data, err := client.run(ctx, args, expected.resource.ID+" deletion operation")
 	if err != nil {
 		return nil, networkMutationError(NetworkFailureUnverified, "network deletion operation", domain.MutationUnknown)
 	}
@@ -168,7 +153,7 @@ func verifyNetworkDeletion(data []byte, expected expectedNetworkResource, incarn
 		// Unknown or unfinished attempts are not silently ignored.
 		if op.TargetID != incarnation || op.OperationType != "delete" ||
 			!validNetworkID(op.ID) || !networkNamePattern.MatchString(op.Name) ||
-			!computeSelfLinkMatches(op.SelfLink, networkProvider(expected.command.project, "global", "operations", op.Name)) ||
+			!computeSelfLinkMatches(op.SelfLink, networkOperationProvider(expected, op.Name)) ||
 			!networkDeletionTargetMatches(expected, incarnation, op.TargetLink) || op.InsertTime.IsZero() || op.EndTime.Before(op.InsertTime) {
 			return failure()
 		}
@@ -176,7 +161,7 @@ func verifyNetworkDeletion(data []byte, expected expectedNetworkResource, incarn
 			continue
 		}
 		if selected != nil || !validNetworkID(op.ID) || !networkNamePattern.MatchString(op.Name) ||
-			!computeSelfLinkMatches(op.SelfLink, networkProvider(expected.command.project, "global", "operations", op.Name)) ||
+			!computeSelfLinkMatches(op.SelfLink, networkOperationProvider(expected, op.Name)) ||
 			op.TargetID != incarnation || !networkDeletionTargetMatches(expected, incarnation, op.TargetLink) ||
 			op.OperationType != "delete" || op.Status != "DONE" || op.User != expected.command.account || len(op.Error) != 0 ||
 			op.InsertTime.Before(started) || op.EndTime.Before(op.InsertTime) || op.EndTime.After(completed) {
@@ -194,9 +179,37 @@ func verifyNetworkDeletion(data []byte, expected expectedNetworkResource, incarn
 // Compute may return either the canonical name or the exact numeric selector
 // used by DELETE. The independently returned targetId is always checked too.
 func networkDeletionTargetMatches(expected expectedNetworkResource, incarnation, link string) bool {
+	if expected.resource.Kind == bootstrap.ResourceSubnetwork {
+		return expected.identityMatches(expected.resource.Name, link) || computeSelfLinkMatches(link, networkProvider(expected.command.project, "regions", expected.command.region, "subnetworks", incarnation))
+	}
 	collection := "networks"
 	if expected.resource.Kind == bootstrap.ResourceFirewall {
 		collection = "firewalls"
 	}
 	return expected.identityMatches(expected.resource.Name, link) || computeSelfLinkMatches(link, networkProvider(expected.command.project, "global", collection, incarnation))
+}
+
+func (client *NetworkClient) verifyOriginalNetworkInsertion(ctx context.Context, expected expectedNetworkResource, proof *NetworkCreationEvidence) error {
+	// Re-read the authoritative insertion, rather than trusting the exported
+	// record fields or a name/label/prefix to confer ownership.
+	args := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
+		"--filter=id="+proof.OperationID, networkInsertionFormat)
+	data, err := client.run(ctx, args, expected.resource.ID+" original insertion")
+	if err != nil {
+		return err
+	}
+	creationStarted := proof.InsertTime
+	if proof.CreationTime.Before(creationStarted) {
+		creationStarted = proof.CreationTime
+	}
+	original, err := verifyNetworkInsertion(data, expected, networkCreationWire{ID: proof.IncarnationID,
+		Name: expected.resource.Name, CreationTimestamp: proof.CreationTime}, creationStarted, proof.EndTime)
+	if err != nil {
+		return networkError(NetworkFailureUnverified, "compensation insertion evidence")
+	}
+	if original.OperationID != proof.OperationID || original.OperationName != proof.OperationName ||
+		!original.InsertTime.Equal(proof.InsertTime) || !original.EndTime.Equal(proof.EndTime) {
+		return networkError(NetworkFailureUnverified, "compensation insertion changed")
+	}
+	return nil
 }

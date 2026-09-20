@@ -282,12 +282,11 @@ func (runtime *ownershipRuntime) adopt(
 	ctx context.Context,
 	handle BootstrapLockHandleV2,
 ) (BootstrapLockHandleV2, error) {
-	if runtime.mode != ownershipPrelock || runtime.lock.Record.State == LockStateHeld ||
-		handle.Record.State != LockStateHeld ||
-		handle.Record.EnvelopeSHA256 != runtime.envelope.EnvelopeSHA256 ||
-		handle.Record.Holder == nil ||
-		!equalCanonicalValue(*handle.Record.Holder, runtime.owner.Holder) ||
-		handle.Record.AcquisitionID == "" {
+	if err := ctx.Err(); err != nil {
+		return BootstrapLockHandleV2{}, err
+	}
+	started := runtime.clock().UTC()
+	if runtime.mode != ownershipPrelock || runtime.lock.Record.State == LockStateHeld || runtime.validateAdoptionHandle(handle, started) != nil {
 		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock adoption")
 	}
 	observed, err := runtime.lockStore.ReadExact(ctx)
@@ -299,8 +298,11 @@ func (runtime *ownershipRuntime) adopt(
 		!bytes.Equal(observed.Bytes, handle.Bytes) {
 		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock adoption readback")
 	}
-	runtime.lock = observed
 	at := runtime.clock().UTC()
+	if ctx.Err() != nil || at.Before(started) || runtime.validateAdoptionHandle(observed, at) != nil {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock adoption current readback")
+	}
+	runtime.lock = detachOwnershipHandle(observed)
 	if runtime.lock.Record.HeartbeatAt != nil && !at.After(*runtime.lock.Record.HeartbeatAt) {
 		at = runtime.lock.Record.HeartbeatAt.Add(time.Nanosecond)
 	}

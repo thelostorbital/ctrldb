@@ -6,7 +6,9 @@ package hosttransport
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"golang.org/x/crypto/ssh"
 	"io"
@@ -61,6 +63,17 @@ func fixture(t *testing.T, mode string) (net.Conn, Request, <-chan string, <-cha
 		return nil, nil
 	}}
 	cfg.AddHostKey(host)
+	if mode == "mixed-keys" {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		alternate, err := ssh.NewSignerFromKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.AddHostKey(alternate)
+	}
 	go func() {
 		defer close(done)
 		defer func() { _ = listener.Close() }()
@@ -293,4 +306,18 @@ func TestSessionDeadlineClosesIdleConnection(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	waitStopped(t, s)
+}
+
+func TestSessionNegotiatesPinnedKeyWhenServerOffersOtherTypes(t *testing.T) {
+	conn, r, commands, _ := fixture(t, "mixed-keys")
+	session, err := Open(context.Background(), conn, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	select {
+	case <-commands:
+	case <-time.After(5 * time.Second):
+		t.Fatal("authenticated command not dispatched")
+	}
 }

@@ -65,7 +65,8 @@ func Open(parent context.Context, conn net.Conn, r Request) (*Session, error) {
 	}
 	// Snapshot trust bytes: callbacks must not depend on a mutable caller slice.
 	hostKey := bytes.Clone(r.HostKey.Marshal())
-	if _, err := ssh.ParsePublicKey(hostKey); err != nil {
+	pinnedKey, err := ssh.ParsePublicKey(hostKey)
+	if err != nil {
 		return nil, errSession
 	}
 	ctx, cancel := context.WithDeadline(parent, r.ExpiresAt)
@@ -83,7 +84,12 @@ func Open(parent context.Context, conn net.Conn, r Request) (*Session, error) {
 	if conn.SetDeadline(deadline) != nil {
 		return nil, errSession
 	}
-	cfg := &ssh.ClientConfig{User: r.User, Auth: []ssh.AuthMethod{ssh.PublicKeys(r.Signer)}, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+	// Negotiate the pinned key type instead of another key offered by the VM.
+	algorithms := []string{pinnedKey.Type()}
+	if pinnedKey.Type() == ssh.KeyAlgoRSA {
+		algorithms = []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512}
+	}
+	cfg := &ssh.ClientConfig{HostKeyAlgorithms: algorithms, User: r.User, Auth: []ssh.AuthMethod{ssh.PublicKeys(r.Signer)}, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		if key == nil || !bytes.Equal(key.Marshal(), hostKey) {
 			return errSession
 		}

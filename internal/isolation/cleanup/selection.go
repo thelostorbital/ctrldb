@@ -426,7 +426,7 @@ func selectFirewalls(policy WipePolicy, inventory Inventory, records []LifetimeR
 			return err
 		}
 		name := item.Identity.Name
-		if name == isolation.TestIAPSSHFirewallName || name == isolation.TestInternalFirewallName {
+		if config.IsPermanentHarnessFirewall(name) {
 			selection.Protected = append(selection.Protected, ProtectedResource{Identity: item.Identity})
 			continue
 		}

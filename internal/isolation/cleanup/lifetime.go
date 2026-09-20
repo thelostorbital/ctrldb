@@ -23,16 +23,17 @@ var ErrInvalidLifetimeRecord = errors.New("invalid test lifetime record")
 // create which persists them. A pinned read binds that generation before the
 // complete RunLifetimeContract fingerprint is computed.
 type LifetimeRecordDocumentV1 struct {
-	SchemaVersion        string    `json:"schemaVersion"`
-	ProjectID            string    `json:"projectId"`
-	RunID                string    `json:"runId"`
-	PlanID               string    `json:"planId"`
-	PlanHash             string    `json:"planHash"`
-	OperationID          string    `json:"operationId"`
-	RecordID             string    `json:"recordId"`
-	CreatedAt            time.Time `json:"createdAt"`
-	ExpiresAt            time.Time `json:"expiresAt"`
-	RevocationWorkflowID string    `json:"revocationWorkflowId"`
+	Network              isolation.ResourceIdentity `json:"network,omitzero"`
+	SchemaVersion        string                     `json:"schemaVersion"`
+	ProjectID            string                     `json:"projectId"`
+	RunID                string                     `json:"runId"`
+	PlanID               string                     `json:"planId"`
+	PlanHash             string                     `json:"planHash"`
+	OperationID          string                     `json:"operationId"`
+	RecordID             string                     `json:"recordId"`
+	CreatedAt            time.Time                  `json:"createdAt"`
+	ExpiresAt            time.Time                  `json:"expiresAt"`
+	RevocationWorkflowID string                     `json:"revocationWorkflowId"`
 }
 
 // CanonicalJSON validates and returns the one accepted byte representation.
@@ -102,7 +103,7 @@ func (record LifetimeRecordDocumentV1) Bind(generation uint64, observedAt, valid
 
 func (record LifetimeRecordDocumentV1) contract(generation uint64) isolation.RunLifetimeContract {
 	return isolation.RunLifetimeContract{
-		ProjectID: record.ProjectID, RunID: record.RunID,
+		ProjectID: record.ProjectID, RunID: record.RunID, Network: record.Network,
 		Plan:        isolation.PlanIdentity{ID: record.PlanID, Hash: record.PlanHash},
 		OperationID: record.OperationID, RecordID: record.RecordID, RecordGeneration: generation,
 		CreatedAt: record.CreatedAt, ExpiresAt: record.ExpiresAt, RevocationWorkflowID: record.RevocationWorkflowID,

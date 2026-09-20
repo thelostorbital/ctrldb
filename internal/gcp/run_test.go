@@ -90,7 +90,9 @@ func testRunClientWithClock(t *testing.T, clock func() time.Time) (*RunClient, s
 	}
 	client, err := NewRunClient(RunClientOptions{
 		GcloudPath: executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: sdkConfig,
-		Locale: "C.UTF-8", Account: runTestAccount, Project: runTestProject, CommandTimeout: 5 * time.Second, Clock: clock,
+		// Fixture subprocess startup can be slow on a loaded host. These tests
+		// exercise provider verification; process deadline tests use explicit short limits.
+		Locale: "C.UTF-8", Account: runTestAccount, Project: runTestProject, CommandTimeout: 30 * time.Second, Clock: clock,
 	})
 	if err != nil {
 		t.Fatalf("NewRunClient() error = %v", err)
@@ -799,7 +801,7 @@ func TestWipeDeleterRefusesSealedDeletionsWithoutAnyProcess(t *testing.T) {
 		err := client.WipeDeleter().Delete(context.Background(), deletion)
 		if !errors.As(err, &failure) || failure.Kind() != RunFailureUnsupported ||
 			failure.Mutation() != domain.MutationNotOccurred ||
-			!strings.Contains(err.Error(), "provider incarnation precondition unavailable") {
+			!strings.Contains(err.Error(), "authoritative creation evidence unavailable") {
 			t.Fatalf("sealed deletion must be blocked: %v", err)
 		}
 	}

@@ -10,8 +10,9 @@ import (
 )
 
 // WipeDeleter is the runtime's closed deletion boundary. The pinned provider
-// adapter cannot condition a Compute delete on the observed numeric resource
-// ID, so this build refuses every deletion before invoking a process.
+// adapter requires authoritative creation evidence for each selected incarnation.
+// Label-based wipe selection does not provide that evidence, so this build
+// refuses every generic wipe deletion before invoking a process.
 type WipeDeleter struct {
 	client *RunClient
 }
@@ -36,5 +37,5 @@ func (deleter *WipeDeleter) Delete(ctx context.Context, deletion cleanup.Deletio
 	if deletion.Identity.Project != deleter.client.project {
 		return runError(RunFailureCrossProject, "deletion")
 	}
-	return runError(RunFailureUnsupported, "automatic deletion blocked: provider incarnation precondition unavailable")
+	return runError(RunFailureUnsupported, "automatic deletion blocked: authoritative creation evidence unavailable")
 }

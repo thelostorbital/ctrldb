@@ -72,3 +72,42 @@ func validLifetimeDocument() cleanup.LifetimeRecordDocumentV1 {
 		ExpiresAt: time.Date(2026, 9, 11, 16, 0, 0, 0, time.UTC), RevocationWorkflowID: isolation.TestHarnessRevocationWorkflowID,
 	}
 }
+
+func TestLifetimeRecordPreservesExactNetwork(t *testing.T) {
+	t.Parallel()
+	document := validLifetimeDocument()
+	legacy, err := document.CanonicalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(legacy, []byte(`"network"`)) {
+		t.Fatal("legacy encoding changed")
+	}
+	document.Network = isolation.ResourceIdentity{
+		Service: isolation.ComputeServiceName, Project: document.ProjectID,
+		Scope: isolation.ResourceScopeGlobal, Location: "global", Kind: isolation.ComputeNetworkKind,
+		Name: "ctrldb-test-01234567-vpc",
+	}
+	document.Network.CanonicalKey, err = isolation.CanonicalTargetKey(document.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := document.CanonicalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := cleanup.ParseLifetimeRecordDocumentV1(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := document.CreatedAt
+	record, err := parsed.Bind(17, now, now.Add(time.Minute))
+	if err != nil || record.Contract.Network != document.Network {
+		t.Fatalf("network binding lost: %v", err)
+	}
+	parsed.Network = isolation.ResourceIdentity{}
+	old, err := parsed.Bind(17, now, now.Add(time.Minute))
+	if err != nil || old.Expected.Revision == record.Expected.Revision {
+		t.Fatal("network omitted from revision")
+	}
+}

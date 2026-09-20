@@ -11,7 +11,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/isolation/cleanup"
 	"github.com/thelostorbital/ctrldb/internal/observation"
@@ -144,7 +143,7 @@ func verifyT8CleanNamespace(inventory cleanup.Inventory) error {
 	}
 	for _, firewall := range inventory.Firewalls {
 		if strings.HasPrefix(firewall.Identity.Name, config.TestResourcePrefix) &&
-			firewall.Identity.Name != isolation.TestIAPSSHFirewallName && firewall.Identity.Name != isolation.TestInternalFirewallName {
+			!config.IsPermanentHarnessFirewall(firewall.Identity.Name) {
 			return runError(RunFailureVerification, "T8 residual test firewall")
 		}
 	}

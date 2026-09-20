@@ -10,7 +10,9 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+	"github.com/thelostorbital/ctrldb/internal/isolation/cleanup"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
@@ -102,4 +104,24 @@ func TestGlobalIsolationT8RejectsOverlapAndUnsupportedNamespaceWithoutMutation(t
 		t.Fatal("unsupported test resource was accepted")
 	}
 	assertNoCreate(t, fixture.fake.calls)
+}
+
+func TestT8NamespaceDistinguishesPermanentAndRunFirewalls(t *testing.T) {
+	for _, sample := range []struct {
+		name    string
+		blocked bool
+	}{
+		{"ctrldb-test-01234567-iap-ssh", false},
+		{"ctrldb-test-01234567-internal", false},
+		{"ctrldb-test-iap-ssh", false},
+		{"ctrldb-test-run-01234567-iap-ssh", true},
+		{"ctrldb-test-short-internal", true},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			inventory := cleanup.Inventory{Firewalls: []cleanup.FirewallObservation{{Identity: isolation.ResourceIdentity{Name: sample.name}}}}
+			if err := verifyT8CleanNamespace(inventory); (err != nil) != sample.blocked {
+				t.Fatal(err)
+			}
+		})
+	}
 }

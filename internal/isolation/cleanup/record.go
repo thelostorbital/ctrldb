@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/thelostorbital/ctrldb/internal/config"
 	"io"
 	"sort"
 	"strings"
@@ -289,7 +290,7 @@ func validateWipeRecord(record WipeRecordV1) error {
 	for _, protected := range record.Protected {
 		if protected.Capability != "" || protected.Reason != "permanent harness singleton" || protected.ExpiresAt != nil || len(protected.BlockedBy) != 0 ||
 			protected.Project != record.ProjectID || protected.Location != "global" ||
-			(protected.Name != isolation.TestIAPSSHFirewallName && protected.Name != isolation.TestInternalFirewallName) {
+			!config.IsPermanentHarnessFirewall(protected.Name) {
 			return ErrInvalidWipeRecord
 		}
 		key, err := recordedResourceKey(record.ProjectID, isolation.CleanupComputeFirewalls, protected.Project, protected.Scope, protected.Location, protected.Name)

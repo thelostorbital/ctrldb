@@ -454,3 +454,55 @@ func resealWipeRecord(t *testing.T, record cleanup.WipeRecordV1) []byte {
 	}
 	return encoded
 }
+
+func TestNamespacedPermanentFirewallsRemainProtectedInRecords(t *testing.T) {
+	t.Parallel()
+	input := planInput(t, openState(t), cleanup.History{PriorRuns: 1})
+	names := []string{"ctrldb-test-01234567-iap-ssh", "ctrldb-test-01234567-internal"}
+	replaced := 0
+	for i, firewall := range input.Inventory.Firewalls {
+		if firewall.Identity.Name == isolation.TestIAPSSHFirewallName || firewall.Identity.Name == isolation.TestInternalFirewallName {
+			input.Inventory.Firewalls[i].Identity = firewallIdentity(t, names[replaced])
+			replaced++
+		}
+	}
+	if replaced != 2 {
+		t.Fatal("fixture permanent firewalls missing")
+	}
+	plan, err := cleanup.Plan(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Selection.Protected) != 2 {
+		t.Fatal("namespaced permanent firewalls not protected")
+	}
+	for _, deletion := range plan.Selection.Deletions {
+		if slices.Contains(names, deletion.Identity.Name) {
+			t.Fatal("permanent firewall selected for deletion")
+		}
+	}
+	record, err := plan.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := record.CanonicalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := cleanup.ParseWipeRecordV1(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Protected) != 2 {
+		t.Fatal("protected resources lost on readback")
+	}
+	for _, resource := range parsed.Protected {
+		if !slices.Contains(names, resource.Name) {
+			t.Fatal("protected identity changed")
+		}
+	}
+	parsed.Protected[0].Name = "ctrldb-test-run-01234567-iap-ssh"
+	if _, err := parsed.CanonicalJSON(); err == nil {
+		t.Fatal("run firewall masqueraded as permanent")
+	}
+}

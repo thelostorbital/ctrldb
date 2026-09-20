@@ -29,3 +29,21 @@ and sanitized response-shape regressions do not establish a live end-to-end
 provisioning or cleanup pass. If deletion is ambiguous, preserve the intent,
 original identities and provider evidence for manual investigation; never delete
 records or substitute a name-based command to force progress.
+
+## Namespaced test lifetimes
+
+Run lifetime records can bind an explicit, canonical test VPC identity in the
+same project. That identity contributes to the lifetime fingerprint used by
+run firewall descriptions and target tags. A different VPC, altered identity,
+or an older fingerprint cannot authorize a namespaced run firewall. Legacy
+records that omit the network retain their original encoding and authorize
+only the legacy test VPC.
+
+Permanent harness IAP/internal firewalls are protected during generic cleanup
+selection in both legacy and valid session namespaces. Their exact identities
+remain in the serialized cleanup record. This classification does not establish
+creation ownership or permission to delete them through another path.
+
+Generic wipe deletion remains disabled: a selection based on names and labels
+lacks authoritative creation evidence for the selected incarnation. Numeric
+Compute deletion support alone does not satisfy that missing prerequisite.

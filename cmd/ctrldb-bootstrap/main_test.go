@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -105,8 +106,25 @@ func TestBootstrapCommandInstallsAndRecordsWithoutReplacing(t *testing.T) {
 			t.Fatal("durable record missing", err)
 		}
 	}
+	before := snapshotBootstrapTree(t, env.parent)
+	output.Reset()
+	diagnostics.Reset()
 	if code := run(context.Background(), args, bytes.NewReader(data), &output, &diagnostics, env); code == 0 {
 		t.Fatal("repeated install accepted")
+	}
+	var rejected refusal
+	if json.Unmarshal(output.Bytes(), &rejected) != nil || rejected.Schema != "BootstrapRefusalV1" || rejected.Reason != "existing-stack" || rejected.Operation != report.Operation || rejected.Stack != report.Stack || rejected.Digest != report.Digest || rejected.ExpiresAt != report.ExpiresAt {
+		t.Fatal("replay refusal was not scoped to the verified request")
+	}
+	after := snapshotBootstrapTree(t, env.parent)
+	if len(before) != len(after) {
+		t.Fatal("replay changed tree membership")
+	}
+	for name, original := range before {
+		actual, ok := after[name]
+		if !ok || !os.SameFile(original.info, actual.info) || original.info.Mode() != actual.info.Mode() || !original.info.ModTime().Equal(actual.info.ModTime()) || original.content != actual.content {
+			t.Fatal("replay changed original filesystem entry", name)
+		}
 	}
 	installed, err := os.ReadFile(filepath.Join(env.parent, "ctrldb-example", "bin", "ctrldb-agent"))
 	if err != nil || string(installed) != "synthetic agent" {
@@ -198,4 +216,42 @@ func TestBootstrapCancellationUnblocksStalledInput(t *testing.T) {
 	if err != nil || len(entries) != 0 {
 		t.Fatal("canceled input changed filesystem")
 	}
+}
+
+type bootstrapTreeEntry struct {
+	info    fs.FileInfo
+	content string
+}
+
+func snapshotBootstrapTree(t *testing.T, root string) map[string]bootstrapTreeEntry {
+	t.Helper()
+	entries := make(map[string]bootstrapTreeEntry)
+	err := filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		var content string
+		if info.Mode().IsRegular() {
+			data, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			content = string(data)
+		} else if info.Mode()&os.ModeSymlink != 0 {
+			content, err = os.Readlink(path)
+			if err != nil {
+				return err
+			}
+		}
+		entries[path] = bootstrapTreeEntry{info, content}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }

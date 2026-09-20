@@ -48,6 +48,18 @@ type result struct {
 	ExpiresAt          time.Time `json:"expiresAt"`
 }
 
+// refusal reports a known pre-mutation rejection, never installation success.
+// It is separate from the durable result of an earlier operation.
+type refusal struct {
+	Schema     string    `json:"schema"`
+	Reason     string    `json:"reason"`
+	Operation  string    `json:"operation"`
+	Stack      string    `json:"stack"`
+	Digest     string    `json:"digest"`
+	RecordedAt time.Time `json:"recordedAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+}
+
 func main() { os.Exit(entry()) }
 func entry() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -132,8 +144,14 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return fail("unsafe bootstrap installation parent")
 	}
 
-	if _, err := parent.Lstat(*stack); !errors.Is(err, fs.ErrNotExist) {
-		return fail("bootstrap refuses an existing or uninspectable stack directory")
+	if _, err := parent.Lstat(*stack); err == nil {
+		report := refusal{"BootstrapRefusalV1", "existing-stack", *operation, *stack, *digest, env.now().UTC(), expiry}
+		if json.NewEncoder(output).Encode(report) != nil {
+			return fail("bootstrap refusal output failed")
+		}
+		return fail("bootstrap refuses an existing stack entry")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fail("bootstrap refuses an uninspectable stack directory")
 	}
 	if ctx.Err() != nil || !env.now().Before(expiry) {
 		return fail("bootstrap interrupted or expired before installation")

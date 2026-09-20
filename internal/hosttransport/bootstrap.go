@@ -77,7 +77,20 @@ type BootstrapReceipt struct {
 	ExpiresAt          time.Time `json:"expiresAt"`
 }
 
+// BootstrapRefusal reports a known remote rejection before installation writes.
+// It proves neither prior installation success nor permission to retry or clean up.
+type BootstrapRefusal struct {
+	Schema     string    `json:"schema"`
+	Reason     string    `json:"reason"`
+	Operation  string    `json:"operation"`
+	Stack      string    `json:"stack"`
+	Digest     string    `json:"digest"`
+	RecordedAt time.Time `json:"recordedAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+}
+
 type BootstrapOutcome struct {
+	Refusal *BootstrapRefusal
 	// True means dispatch was attempted and installation may have occurred,
 	// including when an SSH response or durable-result write was lost.
 	DispatchAttempted bool
@@ -166,6 +179,12 @@ func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, ex
 	if readErr != nil || len(raw) > 8192 {
 		return outcome, errBootstrap
 	}
+	// Preserve a canonical scoped refusal separately from successful results.
+	// Missing output or transport failure alone is never proof of replay refusal.
+	if refusal := parseBootstrapRefusal(raw, r, now, time.Now().UTC()); refusal != nil {
+		outcome.Refusal = refusal
+		return outcome, errBootstrap
+	}
 	var receipt BootstrapReceipt
 	if json.Unmarshal(raw, &receipt) != nil {
 		return outcome, errBootstrap
@@ -190,4 +209,16 @@ func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, ex
 
 func validBootstrapSSH(r Request, now time.Time) bool {
 	return userPattern.MatchString(r.User) && filepath.Dir(r.Stack) == "/opt" && filepath.Clean(r.Stack) == r.Stack && hostlayout.ValidStackName(filepath.Base(r.Stack)) && digestPattern.MatchString(r.ReleaseSHA256) && r.HostKey != nil && r.Signer != nil && now.Before(r.ExpiresAt)
+}
+
+func parseBootstrapRefusal(raw []byte, r BootstrapRequest, started, observed time.Time) *BootstrapRefusal {
+	var v BootstrapRefusal
+	if json.Unmarshal(raw, &v) != nil {
+		return nil
+	}
+	canonical, err := json.Marshal(v)
+	if err != nil || !bytes.Equal(raw, append(canonical, '\n')) || v.Schema != "BootstrapRefusalV1" || v.Reason != "existing-stack" || v.Operation != r.OperationID || v.Stack != filepath.Base(r.SSH.Stack) || v.Digest != r.SSH.ReleaseSHA256 || v.ExpiresAt != r.SSH.ExpiresAt || v.RecordedAt.Location() != time.UTC || v.RecordedAt.Before(started.Add(-5*time.Second)) || v.RecordedAt.After(observed.Add(5*time.Second)) {
+		return nil
+	}
+	return &v
 }

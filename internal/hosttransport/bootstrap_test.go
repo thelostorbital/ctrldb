@@ -180,6 +180,9 @@ func bootstrapSSH(t *testing.T, digest string, mode string) (net.Conn, Bootstrap
 			return
 		}
 		encoded, _ := json.Marshal(receipt)
+		if mode == "refused" {
+			encoded, _ = json.Marshal(BootstrapRefusal{"BootstrapRefusalV1", "existing-stack", r.OperationID, "ctrldb-test", digest, time.Now().UTC(), r.SSH.ExpiresAt})
+		}
 		encoded = append(encoded, '\n')
 		if mode == "duplicate" {
 			encoded = append([]byte(`{"state":"installed",`), encoded[1:]...)
@@ -189,7 +192,7 @@ func bootstrapSSH(t *testing.T, digest string, mode string) (net.Conn, Bootstrap
 		}
 		_, _ = ch.Write(encoded)
 		code := uint32(0)
-		if mode == "failed-exit" {
+		if mode == "failed-exit" || mode == "refused" {
 			code = 1
 		}
 		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
@@ -389,4 +392,62 @@ func TestBootstrapRevalidatesBytesAfterSuccessfulPreflight(t *testing.T) {
 	default:
 	}
 
+}
+
+func TestBootstrapPreservesVerifiedRefusalWithoutReportingInstallation(t *testing.T) {
+	program, archive, key, digest := bootstrapPayload(t)
+	conn, r, _, commands := bootstrapSSH(t, digest, "refused")
+	r.BootstrapSHA256 = bootstrapDigest(program)
+	journal := &bootstrapJournal{}
+	outcome, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+	if err == nil || !outcome.DispatchAttempted || outcome.Receipt != nil || outcome.Refusal == nil || outcome.Refusal.Reason != "existing-stack" || journal.before != 1 || journal.results != 0 {
+		t.Fatal("refusal conflated with completion or ambiguity", outcome, err)
+	}
+	<-commands
+}
+
+func TestBootstrapRefusalRequiresCanonicalExactScope(t *testing.T) {
+	now := time.Now().UTC()
+	r := BootstrapRequest{OperationID: "op-1111111111111111", SSH: Request{Stack: "/opt/ctrldb-test", ReleaseSHA256: strings.Repeat("a", 64), ExpiresAt: now.Add(time.Minute)}}
+	for _, fault := range []string{"valid", "schema", "reason", "operation", "stack", "digest", "expiry", "future", "stale", "duplicate", "unknown", "trailing", "empty"} {
+		t.Run(fault, func(t *testing.T) {
+			v := BootstrapRefusal{"BootstrapRefusalV1", "existing-stack", r.OperationID, "ctrldb-test", r.SSH.ReleaseSHA256, now, r.SSH.ExpiresAt}
+			switch fault {
+			case "schema":
+				v.Schema = "BootstrapResultV1"
+			case "reason":
+				v.Reason = "unknown"
+			case "operation":
+				v.Operation = "op-2222222222222222"
+			case "stack":
+				v.Stack = "ctrldb-other"
+			case "digest":
+				v.Digest = strings.Repeat("b", 64)
+			case "expiry":
+				v.ExpiresAt = v.ExpiresAt.Add(time.Second)
+			case "future":
+				v.RecordedAt = now.Add(time.Minute)
+			case "stale":
+				v.RecordedAt = now.Add(-time.Minute)
+			}
+			raw, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = append(raw, '\n')
+			switch fault {
+			case "duplicate":
+				raw = append([]byte(`{"schema":"BootstrapRefusalV1",`), raw[1:]...)
+			case "unknown":
+				raw = append([]byte(`{"unknown":true,`), raw[1:]...)
+			case "trailing":
+				raw = append(raw, []byte("{}")...)
+			case "empty":
+				raw = nil
+			}
+			if (parseBootstrapRefusal(raw, r, now, now) != nil) != (fault == "valid") {
+				t.Fatal("unproven refusal admitted")
+			}
+		})
+	}
 }

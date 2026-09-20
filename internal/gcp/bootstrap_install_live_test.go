@@ -36,6 +36,7 @@ func liveBootstrapSHA(data []byte) string {
 }
 
 type liveBootstrapRecorder struct {
+	prefix   string
 	write    func(string, any)
 	expected hosttransport.BootstrapRequest
 }
@@ -44,11 +45,11 @@ func (r liveBootstrapRecorder) BeforeBootstrap(ctx context.Context, review hostt
 	if ctx.Err() != nil || review.OperationID != r.expected.OperationID || review.Project != r.expected.Project || review.Zone != r.expected.Zone || review.InstanceID != r.expected.InstanceID || review.Stack != r.expected.SSH.Stack || review.BootstrapSHA256 != r.expected.BootstrapSHA256 || review.BundleSHA256 != r.expected.SSH.ReleaseSHA256 {
 		return errors.New("live bootstrap scope changed")
 	}
-	r.write("installer-dispatch.intent.json", review)
+	r.write(r.prefix+"installer-dispatch.intent.json", review)
 	return nil
 }
 func (r liveBootstrapRecorder) RecordBootstrapResult(_ context.Context, review hosttransport.BootstrapReview, receipt hosttransport.BootstrapReceipt) error {
-	r.write("installer-dispatch.result.json", struct {
+	r.write(r.prefix+"installer-dispatch.result.json", struct {
 		Review  hosttransport.BootstrapReview
 		Receipt hosttransport.BootstrapReceipt
 	}{review, receipt})
@@ -135,19 +136,59 @@ func prepareLiveBootstrapInstall(t *testing.T, ctx context.Context) liveBootstra
 
 func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn, connect func() (net.Conn, error), request hosttransport.BootstrapRequest, artifacts liveBootstrapArtifacts, write func(string, any)) {
 	t.Helper()
-	build, executable, archive, key, signatureSHA := artifacts.build, artifacts.executable, artifacts.archive, artifacts.key, artifacts.signatureSHA
+	build, executable, archive, key := artifacts.build, artifacts.executable, artifacts.archive, artifacts.key
 	request.BootstrapSHA256 = build.BootstrapSHA256
 	request.SSH.ReleaseSHA256 = build.BundleSHA256
-	recorder := liveBootstrapRecorder{write, request}
+	recorder := liveBootstrapRecorder{write: write, expected: request}
 	outcome, err := hosttransport.InstallBootstrap(ctx, stream, request, executable, archive, key, recorder)
 	write("installer-outcome.json", struct {
 		DispatchAttempted bool
 		Receipt           *hosttransport.BootstrapReceipt
+		Refusal           *hosttransport.BootstrapRefusal
 		Succeeded         bool
-	}{outcome.DispatchAttempted, outcome.Receipt, err == nil})
+	}{outcome.DispatchAttempted, outcome.Receipt, outcome.Refusal, err == nil})
 	if err != nil || outcome.Receipt == nil {
 		t.Fatal("live installer refused or incomplete; investigate original attempt, never retry blindly")
 	}
+	before := verifyLiveBootstrapInstallation(t, ctx, connect, request, artifacts, outcome.Receipt)
+	write("independent-installation.json", before)
+	// This is a deliberate rejection test only AFTER independently verified
+	// success. Never reach it after an ambiguous first attempt or failed check.
+	replay, err := connect()
+	if err != nil {
+		t.Fatal("original VM unavailable for replay rejection test")
+	}
+	replayRecorder := liveBootstrapRecorder{write: write, expected: request, prefix: "replay-"}
+	repeated, replayErr := hosttransport.InstallBootstrap(ctx, replay, request, executable, archive, key, replayRecorder)
+	write("replay-outcome.json", struct {
+		Outcome hosttransport.BootstrapOutcome
+		Failed  bool
+	}{repeated, replayErr != nil})
+	if replayErr == nil || !repeated.DispatchAttempted || repeated.Refusal == nil || repeated.Receipt != nil {
+		t.Fatal("replay did not produce a verified existing-stack refusal; preserve evidence")
+	}
+	after := verifyLiveBootstrapInstallation(t, ctx, connect, request, artifacts, outcome.Receipt)
+	write("independent-after-replay.json", after)
+	if after != before {
+		t.Fatal("installation or original records changed during replay")
+	}
+	write("result.json", map[string]any{"at": time.Now().UTC(), "certificateAuthenticated": true, "iap": true, "pinnedHost": true, "nativeReceiverExecuted": true, "signedDevelopmentBundleInstalled": true, "independentFileVerification": true, "replayRefused": true, "originalInstallationUnchanged": true, "productionControllerVerified": false, "databaseReadinessVerified": false})
+	t.Log("Native installer and replay refusal independently verified through pinned IAP; production workflow and database acceptance remain unverified")
+}
+
+type liveInstallationSnapshot struct {
+	Schema          string
+	ManifestSHA256  string
+	PublicKeySHA256 string
+	SignatureSHA256 string
+	ResultSHA256    string
+	Files           int
+	SnapshotSHA256  string
+}
+
+func verifyLiveBootstrapInstallation(t *testing.T, ctx context.Context, connect func() (net.Conn, error), request hosttransport.BootstrapRequest, artifacts liveBootstrapArtifacts, receipt *hosttransport.BootstrapReceipt) liveInstallationSnapshot {
+	t.Helper()
+	build, signatureSHA := artifacts.build, artifacts.signatureSHA
 	// A second original-VM observation and fresh pinned connection independently
 	// check the installed bytes, modes, activation and durable result. SSH exit
 	// alone is not this verification.
@@ -182,7 +223,7 @@ func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn,
 	var output, diagnostics limitedLiveOutput
 	remote.Stdout = &output
 	remote.Stderr = &diagnostics
-	resultBytes, err := json.Marshal(outcome.Receipt)
+	resultBytes, err := json.Marshal(receipt)
 	if err != nil {
 		t.Fatal("receipt encoding")
 	}
@@ -190,21 +231,11 @@ func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn,
 	if remote.Run(command) != nil {
 		t.Fatal("independent installed-file verification failed")
 	}
-	var verified struct {
-		Schema          string
-		ManifestSHA256  string
-		PublicKeySHA256 string
-		SignatureSHA256 string
-		ResultSHA256    string
-		Files           int
-		SnapshotSHA256  string
-	}
+	var verified liveInstallationSnapshot
 	if decodeVersionJSON(output.Bytes(), &verified) != nil || verified.Schema != "LiveHostInstallationCheckV1" || verified.ManifestSHA256 != build.BundleSHA256 || verified.PublicKeySHA256 != build.PublicKeySHA256 || verified.SignatureSHA256 != signatureSHA || verified.ResultSHA256 != liveBootstrapSHA(resultBytes) || verified.Files != build.Files || len(verified.SnapshotSHA256) != 64 {
 		t.Fatal("independent installation result differs")
 	}
-	write("independent-installation.json", verified)
-	write("result.json", map[string]any{"at": time.Now().UTC(), "certificateAuthenticated": true, "iap": true, "pinnedHost": true, "nativeReceiverExecuted": true, "signedDevelopmentBundleInstalled": true, "independentFileVerification": true, "productionControllerVerified": false, "databaseReadinessVerified": false})
-	t.Log("Native receiver and signed development installer verified through pinned IAP; production workflow and database acceptance remain unverified")
+	return verified
 }
 
 //go:embed bootstrap_install_verify.py

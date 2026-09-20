@@ -107,7 +107,7 @@ func bootstrapPayload(t *testing.T) (program, archive, key []byte, digest string
 	return program, output.Bytes(), key, bootstrapDigest(raw)
 }
 
-func bootstrapSSH(t *testing.T, digest string, mode string) (net.Conn, BootstrapRequest, <-chan []byte, <-chan string) {
+func bootstrapSSH(t *testing.T, digest string, mode string, reply ...func(string) ([]byte, uint32)) (net.Conn, BootstrapRequest, <-chan []byte, <-chan string) {
 	t.Helper()
 	host, user := signer(t), signer(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -162,6 +162,12 @@ func bootstrapSSH(t *testing.T, digest string, mode string) (net.Conn, Bootstrap
 			return
 		}
 		payload <- data
+		if len(reply) != 0 {
+			response, code := reply[0](command.Command)
+			_, _ = ch.Write(response)
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
+			return
+		}
 		if strings.HasPrefix(mode, "enroll-") {
 			enrollmentSSHReply(ch, conn, data, mode)
 			return

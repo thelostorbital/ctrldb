@@ -36,3 +36,21 @@ Local tests and signature checks are not live Linux or GCP acceptance. Until
 the disposable scenario has run successfully, installer and replay acceptance
 remain unverified. The full production workflow also requires enrollment,
 database readiness, terminal records, and verified resource cleanup.
+
+## Independent installation verification
+
+`hosttransport.VerifyBootstrapInstallation` opens a separate, pinned SSH session
+on a caller-supplied connection to the original VM. It runs a fixed read-only
+verifier to check the reviewed release manifest, public key, signature, payload
+hashes, file modes, activation symlink and original operation intent/result.
+It accepts the release key/signature hashes and expected file count from
+independently verified release artifacts. The result is bounded, canonical and
+checked against those values; failed SSH exit, timeout, cancellation, mismatched
+files or malformed output return no verification evidence.
+
+This check does not acquire cloud ownership, prove the connection's provider
+incarnation, establish database readiness or authorize installation retry. The
+caller must freshly verify original VM custody before opening the connection,
+retain environment ownership, and durably record the returned observation.
+File reads are observations, not an atomic filesystem snapshot. The live
+installer test uses this same transport check before testing replay refusal.

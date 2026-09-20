@@ -162,6 +162,36 @@ func bootstrapSSH(t *testing.T, digest string, mode string) (net.Conn, Bootstrap
 			return
 		}
 		payload <- data
+		if strings.HasPrefix(mode, "verify-") {
+			args := strings.Fields(command.Command)
+			values := args[len(args)-6:]
+			result := BootstrapVerification{"HostInstallationVerificationV1", values[0], values[1], values[2], values[3], 3, strings.Repeat("e", 64)}
+			if mode == "verify-wrong-hash" {
+				result.ResultSHA256 = strings.Repeat("f", 64)
+			}
+			if mode == "verify-wrong-count" {
+				result.Files = 4
+			}
+			raw, _ := json.Marshal(result)
+			raw = append(raw, '\n')
+			if mode == "verify-duplicate" {
+				raw = append([]byte(`{"Files":3,`), raw[1:]...)
+			}
+			if mode == "verify-overflow" {
+				raw = bytes.Repeat([]byte("x"), 9000)
+			}
+			if mode == "verify-stall" {
+				_ = conn.Wait()
+				return
+			}
+			_, _ = ch.Write(raw)
+			code := uint32(0)
+			if mode == "verify-failed-exit" {
+				code = 1
+			}
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
+			return
+		}
 		receipt := BootstrapReceipt{"BootstrapResultV1", "installed", r.OperationID, "ctrldb-test", digest, true, true, true, time.Now().UTC(), r.SSH.ExpiresAt}
 		switch mode {
 		case "wrong-target":

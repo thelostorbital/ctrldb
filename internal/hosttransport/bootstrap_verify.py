@@ -1,8 +1,9 @@
 # Copyright 2026 CtrlBoard.dev
 # SPDX-License-Identifier: Apache-2.0
-# Fixed read-only independent verifier used only by the opt-in live test.
+# Fixed read-only verifier invoked through the pinned SSH transport.
 import hashlib,json,os,re,stat,sys
-bundle,key_hash,signature_hash,result_hash,operation=sys.argv[1:]
+bundle,key_hash,signature_hash,result_hash,operation,stack=sys.argv[1:]
+assert re.fullmatch(r"ctrldb(?:-[a-z0-9][a-z0-9-]{0,39})?",stack)
 assert all(re.fullmatch("[0-9a-f]{64}",v) for v in [bundle,key_hash,signature_hash,result_hash])
 assert re.fullmatch("op-[0-9a-f]{16}",operation)
 assert os.geteuid()==0
@@ -34,7 +35,7 @@ def read(name,parent,mode,maximum):
  finally:os.close(fd)
 try:
  parent=directory("/opt")
- root=directory("ctrldb-installer-test",parent)
+ root=directory(stack,parent)
  assert stat.S_IMODE(os.fstat(root).st_mode)==0o700
  assert os.readlink("bin",dir_fd=root)==".release-"+bundle
  release=directory(".release-"+bundle,root)
@@ -62,7 +63,7 @@ try:
  result=read(".ctrldb-"+operation+".result.json",parent,0o600,8192)
  assert hashlib.sha256(result).hexdigest()==result_hash
  intent=json.loads(read(".ctrldb-"+operation+".intent.json",parent,0o600,8192))
- assert intent["state"]=="intent" and intent["operation"]==operation and intent["digest"]==bundle and intent["stack"]=="ctrldb-installer-test" and not intent["stackCreated"]
- print(json.dumps(dict(Schema="LiveHostInstallationCheckV1",ManifestSHA256=bundle,PublicKeySHA256=key_hash,SignatureSHA256=signature_hash,ResultSHA256=result_hash,Files=len(document["files"]),SnapshotSHA256=hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).hexdigest())))
+ assert intent["state"]=="intent" and intent["operation"]==operation and intent["digest"]==bundle and intent["stack"]==stack and not intent["stackCreated"]
+ print(json.dumps(dict(Schema="HostInstallationVerificationV1",ManifestSHA256=bundle,PublicKeySHA256=key_hash,SignatureSHA256=signature_hash,ResultSHA256=result_hash,Files=len(document["files"]),SnapshotSHA256=hashlib.sha256(json.dumps(snapshot,sort_keys=True).encode()).hexdigest()),separators=(",",":")))
 finally:
  for fd in reversed(opened):os.close(fd)

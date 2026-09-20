@@ -12,7 +12,7 @@ import tempfile
 import types
 import unittest
 
-CODE = Path(__file__).with_name("bootstrap_install_verify.py").read_text()
+CODE = (Path(__file__).parent.parent / "hosttransport" / "bootstrap_verify.py").read_text()
 
 
 def sha(data):
@@ -20,7 +20,7 @@ def sha(data):
 
 
 class InstallationVerifier(unittest.TestCase):
-    def fixture(self, root):
+    def fixture(self, root, stack_name="ctrldb-installer-test"):
         operation = "op-0123456789abcdef"
         payload = {"ctrldb-agent": b"synthetic-agent", "ctrldb-run": b"synthetic-runner",
                    "AGENT-CHECKSUMS.txt": b"synthetic-catalog", "scripts/mdb-example.js": b"synthetic-script"}
@@ -28,7 +28,7 @@ class InstallationVerifier(unittest.TestCase):
                    for name, data in sorted(payload.items())]
         manifest = json.dumps(dict(schema="HostReleaseV1", files=entries)).encode()
         bundle = sha(manifest)
-        stack = root / "ctrldb-installer-test"
+        stack = root / stack_name
         release = stack / (".release-" + bundle)
         release.mkdir(parents=True, mode=0o700)
         stack.chmod(0o700)
@@ -40,13 +40,13 @@ class InstallationVerifier(unittest.TestCase):
             path = release / name
             path.write_bytes(data)
             path.chmod(0o750 if name in ("ctrldb-agent", "ctrldb-run") else 0o640)
-        intent = dict(state="intent", operation=operation, digest=bundle, stack="ctrldb-installer-test", stackCreated=False)
+        intent = dict(state="intent", operation=operation, digest=bundle, stack=stack_name, stackCreated=False)
         result = json.dumps(dict(state="installed")).encode()
         for kind, data in [("intent", json.dumps(intent).encode()), ("result", result)]:
             path = root / (".ctrldb-" + operation + "." + kind + ".json")
             path.write_bytes(data)
             path.chmod(0o600)
-        args = ["verifier", bundle, sha(b"public-key"), sha(b"signature"), sha(result), operation]
+        args = ["verifier", bundle, sha(b"public-key"), sha(b"signature"), sha(result), operation, stack_name]
         return release, args
 
     def execute(self, root, args, foreign_owner=False):
@@ -77,6 +77,16 @@ class InstallationVerifier(unittest.TestCase):
             exec(compile(CODE, "bootstrap_install_verify.py", "exec"), {"__builtins__": environment})
         return json.loads(output.getvalue())
 
+    def test_accepts_supported_stack_names_and_rejects_paths(self):
+        for name in ("ctrldb", "ctrldb-staging", "ctrldb-installer-test"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as path:
+                root = Path(path)
+                _, args = self.fixture(root, name)
+                self.assertEqual(self.execute(root, args)["Schema"], "HostInstallationVerificationV1")
+                args[-1] = "../" + name
+                with self.assertRaises(AssertionError):
+                    self.execute(root, args)
+
     def test_checks_real_file_bytes_and_rejects_changes(self):
         for fault in ("none", "payload", "signature", "public-key", "mode", "symlink", "activation", "receipt", "owner", "scripts-mode"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as path:
@@ -93,10 +103,10 @@ class InstallationVerifier(unittest.TestCase):
                 if fault == "activation":
                     (release.parent / "bin").unlink()
                     (release.parent / "bin").symlink_to("foreign")
-                if fault == "receipt": (root / (".ctrldb-" + args[-1] + ".result.json")).write_bytes(b"changed")
+                if fault == "receipt": (root / (".ctrldb-" + args[-2] + ".result.json")).write_bytes(b"changed")
                 if fault == "none":
                     result = self.execute(root, args)
-                    self.assertEqual(result["Schema"], "LiveHostInstallationCheckV1")
+                    self.assertEqual(result["Schema"], "HostInstallationVerificationV1")
                     self.assertEqual(result["Files"], 4)
                 else:
                     with self.assertRaises((AssertionError, OSError)):

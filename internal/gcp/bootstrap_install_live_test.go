@@ -8,10 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	_ "embed"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -21,7 +18,6 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
-	"golang.org/x/crypto/ssh"
 )
 
 // This opt-in mutates ONLY the explicitly prepared disposable VM. Before
@@ -176,70 +172,24 @@ func runLiveBootstrapInstall(t *testing.T, ctx context.Context, stream net.Conn,
 	t.Log("Native installer and replay refusal independently verified through pinned IAP; production workflow and database acceptance remain unverified")
 }
 
-type liveInstallationSnapshot struct {
-	Schema          string
-	ManifestSHA256  string
-	PublicKeySHA256 string
-	SignatureSHA256 string
-	ResultSHA256    string
-	Files           int
-	SnapshotSHA256  string
-}
+type liveInstallationSnapshot = hosttransport.BootstrapVerification
 
 func verifyLiveBootstrapInstallation(t *testing.T, ctx context.Context, connect func() (net.Conn, error), request hosttransport.BootstrapRequest, artifacts liveBootstrapArtifacts, receipt *hosttransport.BootstrapReceipt) liveInstallationSnapshot {
 	t.Helper()
-	build, signatureSHA := artifacts.build, artifacts.signatureSHA
-	// A second original-VM observation and fresh pinned connection independently
-	// check the installed bytes, modes, activation and durable result. SSH exit
-	// alone is not this verification.
 	current, err := connect()
 	if err != nil {
 		t.Fatal("original VM unavailable for independent installation check")
 	}
-	defer func() { _ = current.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = current.Close() })
-	defer stop()
-	if current.SetDeadline(time.Now().Add(30*time.Second)) != nil {
-		t.Fatal("verification deadline")
+	if receipt == nil {
+		_ = current.Close()
+		t.Fatal("installation receipt unavailable")
 	}
-	hostBytes := bytes.Clone(request.SSH.HostKey.Marshal())
-	cfg := &ssh.ClientConfig{HostKeyAlgorithms: []string{ssh.KeyAlgoED25519}, User: request.SSH.User, Auth: []ssh.AuthMethod{ssh.PublicKeys(request.SSH.Signer)}, HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
-		if !bytes.Equal(k.Marshal(), hostBytes) {
-			return errors.New("host key changed")
-		}
-		return nil
-	}}
-	conn, channels, requests, err := ssh.NewClientConn(current, "disposable-installer-verification", cfg)
+	verified, err := hosttransport.VerifyBootstrapInstallation(ctx, current, request, *receipt, artifacts.build.PublicKeySHA256, artifacts.signatureSHA, artifacts.build.Files)
 	if err != nil {
-		t.Fatal("verification authentication failed")
-	}
-	client := ssh.NewClient(conn, channels, requests)
-	defer func() { _ = client.Close() }()
-	remote, err := client.NewSession()
-	if err != nil {
-		t.Fatal("verification session unavailable")
-	}
-	defer func() { _ = remote.Close() }()
-	var output, diagnostics limitedLiveOutput
-	remote.Stdout = &output
-	remote.Stderr = &diagnostics
-	resultBytes, err := json.Marshal(receipt)
-	if err != nil {
-		t.Fatal("receipt encoding")
-	}
-	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString([]byte(liveInstallationCheck)) + `"))' ` + build.BundleSHA256 + " " + build.PublicKeySHA256 + " " + signatureSHA + " " + liveBootstrapSHA(resultBytes) + " " + request.OperationID
-	if remote.Run(command) != nil {
 		t.Fatal("independent installed-file verification failed")
-	}
-	var verified liveInstallationSnapshot
-	if decodeVersionJSON(output.Bytes(), &verified) != nil || verified.Schema != "LiveHostInstallationCheckV1" || verified.ManifestSHA256 != build.BundleSHA256 || verified.PublicKeySHA256 != build.PublicKeySHA256 || verified.SignatureSHA256 != signatureSHA || verified.ResultSHA256 != liveBootstrapSHA(resultBytes) || verified.Files != build.Files || len(verified.SnapshotSHA256) != 64 {
-		t.Fatal("independent installation result differs")
 	}
 	return verified
 }
-
-//go:embed bootstrap_install_verify.py
-var liveInstallationCheck string
 
 // This optional check is local-only: it never discovers credentials, requests a
 // certificate, opens IAP, or installs anything on a host.

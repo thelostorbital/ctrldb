@@ -1,0 +1,64 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package hosttransport
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestBootstrapVerificationUsesPinnedReadOnlyCommand(t *testing.T) {
+	for _, mode := range []string{"ok", "wrong-hash", "wrong-count", "duplicate", "overflow", "failed-exit", "wrong-host", "bad-receipt", "bad-key", "bad-stack", "canceled", "stall"} {
+		t.Run(mode, func(t *testing.T) {
+			digest := strings.Repeat("a", 64)
+			conn, r, payload, commands := bootstrapSSH(t, digest, "verify-"+mode)
+			receipt := BootstrapReceipt{"BootstrapResultV1", "installed", r.OperationID, "ctrldb-test", digest, true, true, true, time.Now().UTC(), r.SSH.ExpiresAt}
+			key := strings.Repeat("b", 64)
+			sig := strings.Repeat("c", 64)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch mode {
+			case "wrong-host":
+				r.SSH.HostKey = signer(t).PublicKey()
+			case "bad-receipt":
+				receipt.Operation = "op-ffffffffffffffff"
+			case "bad-key":
+				key = "invalid"
+			case "bad-stack":
+				r.SSH.Stack = "/opt/ctrldb-test;touch /tmp/unsafe"
+			case "canceled":
+				cancel()
+			case "stall":
+				var stop context.CancelFunc
+				ctx, stop = context.WithTimeout(ctx, 100*time.Millisecond)
+				defer stop()
+			}
+			got, err := VerifyBootstrapInstallation(ctx, conn, r, receipt, key, sig, 3)
+			if mode != "ok" {
+				if err == nil || got != (BootstrapVerification{}) {
+					t.Fatal("uncertain verification returned evidence", err)
+				}
+				if mode == "bad-receipt" || mode == "bad-key" || mode == "bad-stack" || mode == "canceled" || mode == "wrong-host" {
+					select {
+					case <-commands:
+						t.Fatal("invalid verification dispatched")
+					default:
+					}
+				}
+				return
+			}
+			if err != nil || got.ManifestSHA256 != digest || got.PublicKeySHA256 != key || got.SignatureSHA256 != sig || got.Files != 3 {
+				t.Fatal(got, err)
+			}
+			if sent := <-payload; len(sent) != 0 {
+				t.Fatal("read-only verification uploaded payload")
+			}
+			command := <-commands
+			if !strings.HasSuffix(command, " "+r.OperationID+" ctrldb-test") || !strings.Contains(command, "/usr/bin/python3 -I") {
+				t.Fatal("verification command scope")
+			}
+		})
+	}
+}

@@ -44,6 +44,7 @@ type Step struct {
 }
 
 type planWire struct {
+	BootMetadata      json.RawMessage          `json:"bootMetadata,omitempty"`
 	InstanceRequest   *InstanceCreationRequest `json:"instanceRequest,omitempty"`
 	DiskRequests      []DiskCreationRequest    `json:"diskRequests,omitempty"`
 	BootImage         json.RawMessage          `json:"bootImage,omitempty"`
@@ -75,6 +76,8 @@ type Plan struct{ encoded []byte }
 func (p Plan) JSON() []byte { return append([]byte(nil), p.encoded...) }
 
 type Request struct {
+	// BootMetadata is a saved review receipt, not reconstituted live evidence.
+	BootMetadata json.RawMessage
 	// BootImage is saved review data; only the CLI provider boundary proves live reads.
 	BootImage     json.RawMessage
 	Configuration config.ProvisioningConfiguration
@@ -138,13 +141,23 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage)
+	if len(r.BootMetadata) > 0 {
+		until, err := gcp.InspectBootMetadataDocument(r.BootMetadata, r.Account, c.Project(), c.Zone(), r.Now.UTC())
+		if err != nil {
+			return Plan{}, rejected("boot metadata review")
+		}
+		if until.Before(expires) {
+			expires = until
+		}
+	}
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image json.RawMessage) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata json.RawMessage) (Plan, error) {
 	wire := planWire{
-		BootImage: append(json.RawMessage(nil), image...),
-		Schema:    "ProvisioningPlanV1", WorkflowID: domain.ProvisioningWorkflowID, Manifest: c.Manifest().JSON(), ManifestSHA256: c.Revision(), InventoryRevision: inventory,
+		BootMetadata: append(json.RawMessage(nil), metadata...),
+		BootImage:    append(json.RawMessage(nil), image...),
+		Schema:       "ProvisioningPlanV1", WorkflowID: domain.ProvisioningWorkflowID, Manifest: c.Manifest().JSON(), ManifestSHA256: c.Revision(), InventoryRevision: inventory,
 		Account: account, Project: c.Project(), Environment: c.Environment(), CreatedAt: created, ExpiresAt: expires,
 		Resources: resources, Steps: deploymentSteps(),
 		Blockers: []string{
@@ -156,6 +169,9 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			"safe creation custody and cleanup paths must cover every generated resource",
 			"deployment execution and end-to-end acceptance are not yet available",
 		},
+	}
+	if len(metadata) == 0 {
+		wire.Blockers = append(wire.Blockers, "fresh inherited boot metadata review is required")
 	}
 	var identityInputs deploymentResourceWire
 	if json.Unmarshal(c.Manifest().JSON(), &identityInputs) != nil {

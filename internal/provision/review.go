@@ -66,7 +66,13 @@ func Parse(encoded []byte) (Plan, error) {
 			return Plan{}, rejected("boot image review validity")
 		}
 	}
-	expected, err := encodeReview(c, resources, wire.Account, wire.InventoryRevision, wire.CreatedAt, wire.ExpiresAt, wire.BootImage)
+	if len(wire.BootMetadata) > 0 {
+		until, err := gcp.InspectBootMetadataDocument(wire.BootMetadata, wire.Account, c.Project(), c.Zone(), wire.CreatedAt)
+		if err != nil || wire.ExpiresAt.After(until) {
+			return Plan{}, rejected("boot metadata review validity")
+		}
+	}
+	expected, err := encodeReview(c, resources, wire.Account, wire.InventoryRevision, wire.CreatedAt, wire.ExpiresAt, wire.BootImage, wire.BootMetadata)
 	if err != nil || !bytes.Equal(encoded, expected.encoded) {
 		return Plan{}, rejected("review is noncanonical, corrupt or differs from supported workflow")
 	}

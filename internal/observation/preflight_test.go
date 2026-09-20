@@ -218,8 +218,8 @@ func TestHarnessPreflightRejectsIncompleteAmbiguousAndCrossProjectEvidence(t *te
 		{name: "invalid firewall port", mutate: func(seed *Seed) { seed.Firewalls[0].Allowed[0].Ports = []string{"27017x"} }},
 		{name: "noncanonical firewall port", mutate: func(seed *Seed) { seed.Firewalls[0].Allowed[0].Ports = []string{"027017"} }},
 		{name: "noncanonical firewall source", mutate: func(seed *Seed) { seed.Firewalls[0].SourceRanges = []string{"0.0.0.1/0"} }},
-		{name: "duplicate firewall protocol", mutate: func(seed *Seed) {
-			seed.Firewalls[0].Allowed = append(seed.Firewalls[0].Allowed, Protocol{Name: "tcp", Ports: []string{"22"}})
+		{name: "invalid repeated firewall protocol ports", mutate: func(seed *Seed) {
+			seed.Firewalls[0].Allowed = []Protocol{{Name: "tcp"}, {Name: "tcp", Ports: []string{"not-a-port"}}}
 		}},
 		{name: "out of range numeric firewall protocol", mutate: func(seed *Seed) { seed.Firewalls[0].Allowed[0].Name = "256" }},
 		{name: "long evidence", mutate: func(seed *Seed) { seed.ValidUntil = seed.ObservedAt.Add(MaxEvidenceLifetime + time.Second) }},
@@ -286,6 +286,35 @@ func TestBucketImmutableIdentityChangesRevision(t *testing.T) {
 		seed.Resources[0].ImmutableID = id
 		if _, err := NewHarnessPreflight(seed); err == nil {
 			t.Fatalf("invalid bucket generation admitted: %q", id)
+		}
+	}
+}
+
+func TestRepeatedFirewallProtocolsPreserveExposureAndCanonicalRevision(t *testing.T) {
+	for _, ports := range [][]string{{"27017"}, {"27000-28000"}, nil, {"443"}} {
+		seed := validSeed()
+		seed.Firewalls = []FirewallRule{firewall("repeated", "INGRESS", false, []string{"0.0.0.0/0"}, []Protocol{{Name: "tcp", Ports: []string{"22", "80"}}, {Name: "tcp", Ports: ports}})}
+		first := mustPreflight(t, seed)
+		if len(first.Firewalls()[0].Allowed) != 2 {
+			t.Fatal("provider entries collapsed")
+		}
+		got, err := first.PublicMongoDBIngressAt(first.ObservedAt())
+		want := len(ports) == 0 || ports[0] != "443"
+		if err != nil || (len(got) == 1) != want {
+			t.Fatalf("exposure for %v = %v, %v", ports, got, err)
+		}
+		slices.Reverse(seed.Firewalls[0].Allowed)
+		for i := range seed.Firewalls[0].Allowed {
+			slices.Reverse(seed.Firewalls[0].Allowed[i].Ports)
+		}
+		second := mustPreflight(t, seed)
+		if first.Revision() != second.Revision() {
+			t.Fatal("reordered repeated protocols changed revision")
+		}
+		seed.Firewalls[0].Allowed[0].Ports = []string{"8080"}
+		third := mustPreflight(t, seed)
+		if first.Revision() == third.Revision() {
+			t.Fatal("changed protocol ports retained revision")
 		}
 	}
 }

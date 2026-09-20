@@ -526,7 +526,6 @@ func validatePayloadSchemas(value preflightPayload, catalogue []string) error {
 			return observationError("firewalls", "contains a duplicate identity")
 		}
 		seenFirewalls[firewall.ProviderID] = struct{}{}
-		seenProtocols := make(map[string]struct{}, len(firewall.Allowed))
 		for _, source := range firewall.SourceRanges {
 			prefix, err := netip.ParsePrefix(source)
 			if err != nil || prefix != prefix.Masked() {
@@ -537,10 +536,6 @@ func validatePayloadSchemas(value preflightPayload, catalogue []string) error {
 			if !validIPProtocol(allowed.Name) {
 				return observationError("firewalls", "contains an unsupported protocol")
 			}
-			if _, duplicate := seenProtocols[allowed.Name]; duplicate {
-				return observationError("firewalls", "contains a duplicate protocol")
-			}
-			seenProtocols[allowed.Name] = struct{}{}
 			for _, port := range allowed.Ports {
 				if !validPortExpression(port) {
 					return observationError("firewalls", "contains an invalid port expression")
@@ -840,7 +835,13 @@ func canonicalize(value *preflightPayload) {
 			sort.Strings(value.Firewalls[index].Allowed[protocol].Ports)
 		}
 		sort.Slice(value.Firewalls[index].Allowed, func(i, j int) bool {
-			return value.Firewalls[index].Allowed[i].Name < value.Firewalls[index].Allowed[j].Name
+			left, right := value.Firewalls[index].Allowed[i], value.Firewalls[index].Allowed[j]
+			if left.Name == right.Name {
+				// Compute can return multiple entries for one protocol. Preserve
+				// every entry, including all-port entries, in deterministic order.
+				return strings.Join(left.Ports, "\x00") < strings.Join(right.Ports, "\x00")
+			}
+			return left.Name < right.Name
 		})
 	}
 	sort.Slice(value.Firewalls, func(i, j int) bool { return value.Firewalls[i].ProviderID < value.Firewalls[j].ProviderID })

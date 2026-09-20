@@ -44,29 +44,31 @@ type Step struct {
 }
 
 type planWire struct {
-	BootMetadata      json.RawMessage          `json:"bootMetadata,omitempty"`
-	InstanceRequest   *InstanceCreationRequest `json:"instanceRequest,omitempty"`
-	DiskRequests      []DiskCreationRequest    `json:"diskRequests,omitempty"`
-	BootImage         json.RawMessage          `json:"bootImage,omitempty"`
-	WorkflowID        string                   `json:"workflowId"`
-	Schema            string                   `json:"schema"`
-	Manifest          json.RawMessage          `json:"manifest"`
-	ManifestSHA256    string                   `json:"manifestSha256"`
-	Escrow            json.RawMessage          `json:"escrow,omitempty"`
-	EscrowSHA256      string                   `json:"escrowSha256,omitempty"`
-	PBMStorage        json.RawMessage          `json:"pbmStorage,omitempty"`
-	PBMStorageSHA256  string                   `json:"pbmStorageSha256,omitempty"`
-	InventoryRevision string                   `json:"inventoryRevision"`
-	Account           string                   `json:"account"`
-	Project           string                   `json:"project"`
-	Environment       string                   `json:"environment"`
-	CreatedAt         time.Time                `json:"createdAt"`
-	ExpiresAt         time.Time                `json:"expiresAt"`
-	Resources         []Resource               `json:"resources"`
-	Steps             []Step                   `json:"steps"`
-	Blockers          []string                 `json:"blockers"`
-	MutationReady     bool                     `json:"mutationReady"`
-	DocumentSHA256    string                   `json:"documentSha256"`
+	HostInstallation       json.RawMessage          `json:"hostInstallation,omitempty"`
+	HostInstallationSHA256 string                   `json:"hostInstallationSha256,omitempty"`
+	BootMetadata           json.RawMessage          `json:"bootMetadata,omitempty"`
+	InstanceRequest        *InstanceCreationRequest `json:"instanceRequest,omitempty"`
+	DiskRequests           []DiskCreationRequest    `json:"diskRequests,omitempty"`
+	BootImage              json.RawMessage          `json:"bootImage,omitempty"`
+	WorkflowID             string                   `json:"workflowId"`
+	Schema                 string                   `json:"schema"`
+	Manifest               json.RawMessage          `json:"manifest"`
+	ManifestSHA256         string                   `json:"manifestSha256"`
+	Escrow                 json.RawMessage          `json:"escrow,omitempty"`
+	EscrowSHA256           string                   `json:"escrowSha256,omitempty"`
+	PBMStorage             json.RawMessage          `json:"pbmStorage,omitempty"`
+	PBMStorageSHA256       string                   `json:"pbmStorageSha256,omitempty"`
+	InventoryRevision      string                   `json:"inventoryRevision"`
+	Account                string                   `json:"account"`
+	Project                string                   `json:"project"`
+	Environment            string                   `json:"environment"`
+	CreatedAt              time.Time                `json:"createdAt"`
+	ExpiresAt              time.Time                `json:"expiresAt"`
+	Resources              []Resource               `json:"resources"`
+	Steps                  []Step                   `json:"steps"`
+	Blockers               []string                 `json:"blockers"`
+	MutationReady          bool                     `json:"mutationReady"`
+	DocumentSHA256         string                   `json:"documentSha256"`
 }
 
 // Plan is an immutable, expiring review artifact. It exposes no approval or
@@ -210,6 +212,12 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 		}
 		instance.RequiredRevalidations = append(instance.RequiredRevalidations, "reviewed first-boot producer on a fresh trusted image before any untrusted workload; original numeric VM serial port 4 announcement")
 		wire.InstanceRequest = instance
+	}
+	installation, installationErr := host.RenderProvisionedInstallation(c)
+	if installationErr != nil {
+		wire.Blockers = append(wire.Blockers, "host installation settings are outside the supported candidate profile")
+	} else {
+		wire.HostInstallation, wire.HostInstallationSHA256 = installation.JSON(), installation.SHA256()
 	}
 	// Include the exact keyless storage document in the review and its digest.
 	// An unsupported host/storage profile remains visibly blocked; it must not

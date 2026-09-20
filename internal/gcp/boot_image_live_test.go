@@ -36,7 +36,7 @@ func TestLiveBootImagePin(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	request := BootImageRequest{account, project, imageProject, family, 20}
+	request := BootImageRequest{Account: account, Project: project, ImageProject: imageProject, Family: family, BootDiskGiB: 20}
 	pin, err := c.ObserveBootImage(ctx, request)
 	if err != nil || !pin.FreshFor(request, time.Now().UTC()) {
 		t.Fatal("live image pin failed", err)

@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/bootreview"
 	"github.com/thelostorbital/ctrldb/internal/config"
-	"github.com/thelostorbital/ctrldb/internal/gcp"
 )
 
 // DiskCreationRequest is review data for one separate disks.insert. A request
@@ -45,7 +45,7 @@ func renderDiskRequests(c config.ProvisioningConfiguration, account string, imag
 	if err != nil {
 		return nil, err
 	}
-	if _, err := gcp.InspectBootImageDocument(image, request, at); err != nil {
+	if _, err := bootreview.InspectImage(image, request, at); err != nil {
 		return nil, rejected("disk image evidence")
 	}
 	var pin struct {

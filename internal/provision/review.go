@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/thelostorbital/ctrldb/internal/bootreview"
 	"github.com/thelostorbital/ctrldb/internal/config"
-	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
@@ -61,13 +61,13 @@ func Parse(encoded []byte) (Plan, error) {
 		if err != nil {
 			return Plan{}, err
 		}
-		until, err := gcp.InspectBootImageDocument(wire.BootImage, request, wire.CreatedAt)
+		until, err := bootreview.InspectImage(wire.BootImage, request, wire.CreatedAt)
 		if err != nil || wire.ExpiresAt.After(until) {
 			return Plan{}, rejected("boot image review validity")
 		}
 	}
 	if len(wire.BootMetadata) > 0 {
-		until, err := gcp.InspectBootMetadataDocument(wire.BootMetadata, wire.Account, c.Project(), c.Zone(), wire.CreatedAt)
+		until, err := bootreview.InspectMetadata(wire.BootMetadata, wire.Account, c.Project(), c.Zone(), wire.CreatedAt)
 		if err != nil || wire.ExpiresAt.After(until) {
 			return Plan{}, rejected("boot metadata review validity")
 		}

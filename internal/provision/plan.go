@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/bootreview"
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/domain"
-	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
@@ -133,7 +133,7 @@ func Compile(r Request) (Plan, error) {
 		if err != nil {
 			return Plan{}, err
 		}
-		until, err := gcp.InspectBootImageDocument(r.BootImage, request, r.Now.UTC())
+		until, err := bootreview.InspectImage(r.BootImage, request, r.Now.UTC())
 		if err != nil {
 			return Plan{}, rejected("boot image review")
 		}
@@ -142,7 +142,7 @@ func Compile(r Request) (Plan, error) {
 		}
 	}
 	if len(r.BootMetadata) > 0 {
-		until, err := gcp.InspectBootMetadataDocument(r.BootMetadata, r.Account, c.Project(), c.Zone(), r.Now.UTC())
+		until, err := bootreview.InspectMetadata(r.BootMetadata, r.Account, c.Project(), c.Zone(), r.Now.UTC())
 		if err != nil {
 			return Plan{}, rejected("boot metadata review")
 		}

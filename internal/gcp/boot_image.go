@@ -7,14 +7,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"strconv"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/bootreview"
 )
 
-type BootImageRequest struct {
-	Account, Project, ImageProject, Family string
-	BootDiskGiB                            int64
-}
+type BootImageRequest = bootreview.ImageRequest
 
 // BootImagePin identifies a freshly observed image incarnation. This does not
 // attest a tested kernel/runtime, permission to create disks, or creation custody.
@@ -34,20 +32,7 @@ func (p BootImagePin) FreshFor(r BootImageRequest, now time.Time) bool {
 	return len(p.document) > 0 && r == p.request && !now.Before(p.observedAt) && now.Before(p.validUntil)
 }
 
-type bootImageWire struct {
-	ID                string          `json:"id"`
-	Name              string          `json:"name"`
-	SelfLink          string          `json:"selfLink"`
-	Family            string          `json:"family"`
-	CreationTimestamp time.Time       `json:"creationTimestamp"`
-	Status            string          `json:"status"`
-	Architecture      string          `json:"architecture"`
-	DiskSizeGb        string          `json:"diskSizeGb"`
-	Deprecated        json.RawMessage `json:"deprecated,omitempty"`
-	GuestOsFeatures   []struct {
-		Type string `json:"type"`
-	} `json:"guestOsFeatures"`
-}
+type bootImageWire = bootreview.Image
 
 const bootImageProjection = "--format=json(id,name,selfLink,family,creationTimestamp,status,architecture,diskSizeGb,deprecated,guestOsFeatures)"
 
@@ -68,23 +53,17 @@ func parseBootImage(raw []byte, r BootImageRequest, now time.Time) (bootImageWir
 			return w, errInvalidJSON
 		}
 	}
-	size, err := strconv.ParseInt(w.DiskSizeGb, 10, 64)
-	if err != nil || strconv.FormatInt(size, 10) != w.DiskSizeGb || size <= 0 || size > r.BootDiskGiB || !validNetworkID(w.ID) || !networkNamePattern.MatchString(w.Name) || w.Family != r.Family || w.Status != "READY" || w.Architecture != "X86_64" || w.CreationTimestamp.IsZero() || w.CreationTimestamp.After(now) || len(w.Deprecated) != 0 || !computeSelfLinkMatches(w.SelfLink, "projects/"+r.ImageProject+"/global/images/"+w.Name) {
+	if bootreview.ValidateImage(w, r, now) != nil {
 		return w, errInvalidJSON
 	}
 	var features []map[string]json.RawMessage
 	if json.Unmarshal(fields["guestOsFeatures"], &features) != nil || len(features) == 0 || len(features) > 32 {
 		return w, errInvalidJSON
 	}
-	seen := map[string]bool{}
-	for i, f := range features {
-		if len(f) != 1 || f["type"] == nil || w.GuestOsFeatures[i].Type == "" || seen[w.GuestOsFeatures[i].Type] {
+	for _, f := range features {
+		if len(f) != 1 || f["type"] == nil {
 			return w, errInvalidJSON
 		}
-		seen[w.GuestOsFeatures[i].Type] = true
-	}
-	if !seen["UEFI_COMPATIBLE"] {
-		return w, errInvalidJSON
 	}
 	return w, nil
 }
@@ -136,7 +115,7 @@ func (c *ReadClient) ObserveBootImage(ctx context.Context, r BootImageRequest) (
 	if ctx.Err() != nil || now.Before(started) || !now.Before(until) {
 		return fail()
 	}
-	document, err := json.Marshal(bootImageDocument{"BootImagePinV1", r.ImageProject, encoded, started, until})
+	document, err := json.Marshal(bootImageDocument{Schema: "BootImagePinV1", ImageProject: r.ImageProject, Image: encoded, ObservedAt: started, ValidUntil: until})
 	if err != nil {
 		return fail()
 	}
@@ -146,29 +125,11 @@ func (c *ReadClient) ObserveBootImage(ctx context.Context, r BootImageRequest) (
 // InspectBootImageDocument validates saved review data only. It does not return
 // a live pin or establish that provider reads ever occurred.
 func InspectBootImageDocument(document []byte, r BootImageRequest, at time.Time) (time.Time, error) {
-	var d bootImageDocument
-	if len(document) == 0 || len(document) > 16384 || json.Unmarshal(document, &d) != nil {
-		return time.Time{}, errInvalidJSON
-	}
-	canonical, err := json.Marshal(d)
-	if err != nil || !bytes.Equal(canonical, document) || d.Schema != "BootImagePinV1" || d.ImageProject != r.ImageProject || d.ObservedAt.IsZero() || d.ObservedAt.Location() != time.UTC || d.ValidUntil.Location() != time.UTC || !d.ValidUntil.After(d.ObservedAt) || d.ValidUntil.Sub(d.ObservedAt) > 5*time.Minute || at.Before(d.ObservedAt) || !at.Before(d.ValidUntil) {
-		return time.Time{}, errInvalidJSON
-	}
-	image, err := parseBootImage(d.Image, r, d.ObservedAt)
+	until, err := bootreview.InspectImage(document, r, at)
 	if err != nil {
-		return time.Time{}, err
-	}
-	raw, err := json.Marshal(image)
-	if err != nil || !bytes.Equal(raw, d.Image) {
 		return time.Time{}, errInvalidJSON
 	}
-	return d.ValidUntil, nil
+	return until, nil
 }
 
-type bootImageDocument struct {
-	Schema       string          `json:"schema"`
-	ImageProject string          `json:"imageProject"`
-	Image        json.RawMessage `json:"image"`
-	ObservedAt   time.Time       `json:"observedAt"`
-	ValidUntil   time.Time       `json:"validUntil"`
-}
+type bootImageDocument = bootreview.ImageDocument

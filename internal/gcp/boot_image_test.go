@@ -22,7 +22,7 @@ func bootImageTestClient(t *testing.T) (*ReadClient, string, BootImageRequest) {
 	}
 	scriptResponse(t, sdk, "compute_images_describe-from-family_example-family", bootImageFixture, 0)
 	scriptResponse(t, sdk, "compute_images_describe_12345", bootImageFixture, 0)
-	return c, sdk, BootImageRequest{"operator@example.invalid", "example-project", "example-images", "example-family", 20}
+	return c, sdk, BootImageRequest{Account: "operator@example.invalid", Project: "example-project", ImageProject: "example-images", Family: "example-family", BootDiskGiB: 20}
 }
 func TestBootImagePinsNumericIdentityAndDetectsFamilyDrift(t *testing.T) {
 	c, sdk, r := bootImageTestClient(t)

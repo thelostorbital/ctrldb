@@ -184,9 +184,10 @@ func TestLiveOSLoginCertificateIAP(t *testing.T) {
 		t.Fatal("SSH session refused")
 	}
 	defer func() { _ = remote.Close() }()
-	var output limitedLiveOutput
+	// SSH drains stdout and stderr concurrently; keep their buffers separate.
+	var output, diagnostics limitedLiveOutput
 	remote.Stdout = &output
-	remote.Stderr = &output
+	remote.Stderr = &diagnostics
 	// Fixed read-only command, no installer or inert replacement agent. This
 	// proves OS Admin Login only; it does not claim agent/controller acceptance.
 	if remote.Run("/usr/bin/sudo -n -- /usr/bin/id -u") != nil || strings.TrimSpace(output.String()) != "0" {

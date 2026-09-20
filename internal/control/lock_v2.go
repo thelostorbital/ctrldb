@@ -41,7 +41,7 @@ func NewEnvironmentLockStore(store ControlStore, environment string) (*BoundEnvi
 }
 
 func (store *BoundEnvironmentLockStore) CreateHeld(ctx context.Context, record LockRecordV2) (BootstrapLockHandleV2, error) {
-	if record.State != LockStateHeld || record.Environment == "" || store == nil || store.store == nil {
+	if record.State != LockStateHeld || !store.matchesEnvironment(record) {
 		return BootstrapLockHandleV2{}, invalidBootstrapRecord("held lock create")
 	}
 	sealed, encoded, err := SealLockRecordV2(record)
@@ -64,7 +64,7 @@ func (store *BoundEnvironmentLockStore) ReadExact(ctx context.Context) (Bootstra
 		return BootstrapLockHandleV2{}, err
 	}
 	record, err := ParseLockRecordV2(object.Content)
-	if err != nil || !object.Descriptor.MatchesContent(object.Content) {
+	if err != nil || !store.matchesEnvironment(record) || !object.Descriptor.MatchesContent(object.Content) {
 		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock readback")
 	}
 	return BootstrapLockHandleV2{
@@ -80,7 +80,7 @@ func (store *BoundEnvironmentLockStore) CompareAndSwap(
 	expected uint64,
 	record LockRecordV2,
 ) (BootstrapLockHandleV2, error) {
-	if expected == 0 || store == nil || store.store == nil {
+	if expected == 0 || !store.matchesEnvironment(record) {
 		return BootstrapLockHandleV2{}, ErrInvalidStoreRequest
 	}
 	sealed, encoded, err := SealLockRecordV2(record)
@@ -92,6 +92,16 @@ func (store *BoundEnvironmentLockStore) CompareAndSwap(
 		return BootstrapLockHandleV2{}, err
 	}
 	return store.verifyReadback(ctx, sealed, encoded, descriptor)
+}
+
+// The object's fixed name and the embedded environment must agree. A valid
+// record hash proves integrity, not that it belongs in this bound lock slot.
+func (store *BoundEnvironmentLockStore) matchesEnvironment(record LockRecordV2) bool {
+	if store == nil || store.store == nil {
+		return false
+	}
+	name, err := LockObjectName(record.Environment)
+	return err == nil && name == store.name
 }
 
 func (store *BoundEnvironmentLockStore) verifyReadback(
@@ -109,7 +119,7 @@ func (store *BoundEnvironmentLockStore) verifyReadback(
 		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock descriptor readback")
 	}
 	parsed, err := ParseLockRecordV2(object.Content)
-	if err != nil || parsed.RecordSHA256 != record.RecordSHA256 {
+	if err != nil || !store.matchesEnvironment(parsed) || parsed.RecordSHA256 != record.RecordSHA256 {
 		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock record readback")
 	}
 	return BootstrapLockHandleV2{

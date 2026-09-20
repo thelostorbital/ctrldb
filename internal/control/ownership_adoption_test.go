@@ -62,7 +62,9 @@ func TestOwnershipAdoptionRejectsForeignLineageBeforeRenewal(t *testing.T) {
 			case "acquired before approval":
 				record.AcquiredAt = timePointer(envelope.Approval.ApprovedAt.Add(-time.Nanosecond))
 			}
-			bound, _ := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(func() time.Time { return now }), envelope.Environment)
+			// Create the foreign record in its own slot, then prove the manager
+			// refuses importing that valid handle into the approved environment.
+			bound, _ := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(func() time.Time { return now }), record.Environment)
 			handle, err := bound.CreateHeld(context.Background(), record)
 			if err != nil {
 				t.Fatal(err)

@@ -13,7 +13,7 @@ import (
 // immutable phase result. It does not authorize deletion or establish that a
 // resource observed later is the same incarnation. Missing route evidence is
 // retained only on a failed network operation, for manual investigation.
-// Firewall creation uses the same global insertion evidence without routes.
+// Firewalls and regional routers carry insertion evidence without routes.
 type BootstrapNetworkCreationV1 struct {
 	IncarnationID string                    `json:"incarnationId"`
 	CreationTime  time.Time                 `json:"creationTime"`
@@ -63,9 +63,11 @@ func validNetworkCreation(resource BootstrapResultResourceV1, project string, re
 	}
 	name := strings.TrimPrefix(resource.ProviderID, prefix+collection)
 	validResource := validComputeName(name) && resource.ProviderID == prefix+collection+name
+	router := false
 	parts := strings.Split(resource.ProviderID, "/")
-	if len(parts) == 6 && parts[0] == "projects" && parts[1] == project && parts[2] == "regions" && validComputeName(parts[3]) && parts[4] == "subnetworks" && validComputeName(parts[5]) {
+	if len(parts) == 6 && parts[0] == "projects" && parts[1] == project && parts[2] == "regions" && validComputeName(parts[3]) && (parts[4] == "subnetworks" || parts[4] == "routers") && validComputeName(parts[5]) {
 		validResource = true
+		router = parts[4] == "routers"
 	}
 	if !validResource ||
 		(resource.Outcome != ResultCreated && resource.Outcome != ResultUnknown) ||
@@ -74,8 +76,8 @@ func validNetworkCreation(resource BootstrapResultResourceV1, project string, re
 		!validUTC(evidence.CreationTime) || !validUTC(evidence.InsertTime) || !validUTC(evidence.EndTime) ||
 		evidence.EndTime.Before(evidence.InsertTime) || evidence.EndTime.Before(evidence.CreationTime) ||
 		evidence.EndTime.After(recordedAt) || len(evidence.Routes) > 1 ||
-		(firewall && len(evidence.Routes) != 0) ||
-		(!firewall && resource.Outcome == ResultCreated && len(evidence.Routes) != 1) {
+		((firewall || router) && len(evidence.Routes) != 0) ||
+		(!firewall && !router && resource.Outcome == ResultCreated && len(evidence.Routes) != 1) {
 		return false
 	}
 	for _, route := range evidence.Routes {

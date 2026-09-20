@@ -111,7 +111,7 @@ func (client *NetworkClient) createNetworkResource(ctx context.Context, expected
 	if err != nil {
 		return nil, err
 	}
-	if expected.resource.Kind == bootstrap.ResourceFirewall {
+	if expected.resource.Kind == bootstrap.ResourceFirewall || expected.resource.Kind == bootstrap.ResourceRouter {
 		return proof, nil
 	}
 	if expected.resource.Kind == bootstrap.ResourceSubnetwork {
@@ -149,14 +149,14 @@ func verifyNetworkInsertion(data []byte, expected expectedNetworkResource, item 
 }
 
 func networkOperationScope(expected expectedNetworkResource) string {
-	if expected.resource.Kind == bootstrap.ResourceSubnetwork {
+	if expected.resource.Kind == bootstrap.ResourceSubnetwork || expected.resource.Kind == bootstrap.ResourceRouter {
 		return "--regions=" + expected.command.region
 	}
 	return "--global"
 }
 
 func networkOperationProvider(expected expectedNetworkResource, name string) string {
-	if expected.resource.Kind == bootstrap.ResourceSubnetwork {
+	if expected.resource.Kind == bootstrap.ResourceSubnetwork || expected.resource.Kind == bootstrap.ResourceRouter {
 		return networkProvider(expected.command.project, "regions", expected.command.region, "operations", name)
 	}
 	return networkProvider(expected.command.project, "global", "operations", name)

@@ -415,38 +415,38 @@ func TestNetworkClientReportsMutationObservationOnPartialFailure(t *testing.T) {
 	resources := networkStepResources(bootstrap.IntentNAT)
 	authorization := networkAuthorization(intent, target.Preflight)
 
-	client, fake := testNetworkClient(t, ok("[]"), networkFakeStep{exitCode: 1, stderr: "ERROR: token=SYNTHETIC_SECRET_VALUE"})
+	client, fake := testNetworkClient(t, ok("[]"), ok("[]"), networkFakeStep{exitCode: 1, stderr: "ERROR: token=SYNTHETIC_SECRET_VALUE"})
 	result, err := client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "create exit", err, NetworkFailureProcess, domain.MutationUnknown)
-	if strings.Contains(err.Error(), "SYNTHETIC") || len(result.Created) != 0 || len(fake.calls) != 2 {
+	if strings.Contains(err.Error(), "SYNTHETIC") || len(result.Created) != 0 || len(fake.calls) != 3 {
 		t.Fatalf("create failure result = %#v, err = %v", result, err)
 	}
 
-	client, fake = testNetworkClient(t, ok("[]"), ok(""), ok("[]"))
+	client, fake = testNetworkClient(t, ok("[]"), ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()), ok("[]"))
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "absent after create", err, NetworkFailureUnverified, domain.MutationOccurred)
-	if len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" || len(fake.calls) != 3 {
+	if len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" || len(fake.calls) != 5 {
 		t.Fatalf("unverified result = %#v", result)
 	}
 
-	client, fake = testNetworkClient(t, ok("[]"), ok(""), ok(strings.Replace(presentRouter, "networks/ctrldb-test-vpc", "networks/default", 1)))
+	client, fake = testNetworkClient(t, ok("[]"), ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()), ok(strings.Replace(presentRouter, "networks/ctrldb-test-vpc", "networks/default", 1)))
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "drift after create", err, NetworkFailureUnverified, domain.MutationOccurred)
-	if len(result.Created) != 1 || len(fake.calls) != 3 {
+	if len(result.Created) != 1 || len(fake.calls) != 5 {
 		t.Fatalf("post-create drift result = %#v", result)
 	}
 
-	client, fake = testNetworkClient(t, ok("[]"), ok(""), ok(presentRouter), ok("[]"), networkFakeStep{err: errors.New("timeout")})
+	client, fake = testNetworkClient(t, ok("[]"), ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()), ok(presentRouter), ok("[]"), networkFakeStep{err: errors.New("timeout")})
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "second create", err, NetworkFailureProcess, domain.MutationUnknown)
-	if len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" || result.Created[0].OperationID != authorization.OperationID || len(fake.calls) != 5 {
+	if len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" || result.Created[0].OperationID != authorization.OperationID || len(fake.calls) != 7 {
 		t.Fatalf("partial result = %#v", result)
 	}
 
-	client, fake = testNetworkClient(t, ok("[]"), ok(""), ok(presentRouter), ok("[]"), ok(""), ok(presentNAT), ok(presentNATOwner), ok(strings.Replace(presentStatus, `"minExtraNatIpsNeeded":0`, `"minExtraNatIpsNeeded":2`, 1)))
+	client, fake = testNetworkClient(t, ok("[]"), ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()), ok(presentRouter), ok("[]"), ok(""), ok(presentNAT), ok(presentNATOwner), ok(strings.Replace(presentStatus, `"minExtraNatIpsNeeded":0`, `"minExtraNatIpsNeeded":2`, 1)))
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
 	assertNetworkFailure(t, "nat not operational after create", err, NetworkFailureUnverified, domain.MutationOccurred)
-	if len(result.Created) != 2 || len(fake.calls) != 8 {
+	if len(result.Created) != 2 || len(fake.calls) != 10 {
 		t.Fatalf("nat status result = %#v", result)
 	}
 
@@ -540,17 +540,15 @@ func TestNetworkClientRevalidatesAuthorizationImmediatelyBeforeEveryMutation(t *
 
 	t.Run("approval expires between creates", func(t *testing.T) {
 		client, fake := testNetworkClient(t, createScript(bootstrap.IntentNAT)...)
-		calls := 0
 		client.clock = func() time.Time {
-			calls++
-			if calls <= 2 {
+			if len(fake.calls) < 6 {
 				return authorization.Now
 			}
 			return authorization.ValidUntil
 		}
 		result, err := client.ApplyStep(context.Background(), authorization, intent, networkStepResources(intent.Kind), target)
 		assertNetworkFailure(t, "expiry between creates", err, NetworkFailureAuthorization, domain.MutationOccurred)
-		if len(fake.calls) != 4 || len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" {
+		if len(fake.calls) != 6 || len(result.Created) != 1 || result.Created[0].ResourceID != "test-router" {
 			t.Fatalf("calls = %d, result = %#v", len(fake.calls), result)
 		}
 		for _, call := range fake.calls {

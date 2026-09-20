@@ -118,6 +118,8 @@ func TestNetworkClientRetriesConvergeWithoutASecondCreate(t *testing.T) {
 			script = append(script, ok("[]"), ok(networkRoutesFixture()), ok("[]"), ok(subnetCreationFixture()), ok(subnetInsertionFixture()), ok(subnetRoutesFixture()))
 		case bootstrap.IntentFirewall:
 			script = append(script, ok("[]"), ok(firewallCreationFixture("test-iap-firewall")), ok(firewallInsertionFixture("test-iap-firewall")))
+		case bootstrap.IntentNAT:
+			script = append(script, ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()))
 		default:
 			script = append(script, ok(""))
 		}
@@ -139,7 +141,7 @@ func TestNetworkClientRetriesConvergeWithoutASecondCreate(t *testing.T) {
 		if kind == bootstrap.IntentNetwork {
 			firstResourceCalls += 4
 		}
-		if kind == bootstrap.IntentFirewall {
+		if kind == bootstrap.IntentFirewall || kind == bootstrap.IntentNAT {
 			firstResourceCalls += 2
 		}
 		if kind == bootstrap.IntentSubnet {

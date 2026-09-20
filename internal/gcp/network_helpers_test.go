@@ -238,6 +238,12 @@ func createScript(kind bootstrap.IntentKind) []networkFakeStep {
 		case bootstrap.IntentFirewall:
 			id := []string{"test-iap-firewall", "test-internal-firewall"}[index]
 			script = append(script, ok("[]"), ok(firewallCreationFixture(id)), ok(firewallInsertionFixture(id)))
+		case bootstrap.IntentNAT:
+			if index == 0 {
+				script = append(script, ok("[]"), ok(routerCreationFixture()), ok(routerInsertionFixture()))
+			} else {
+				script = append(script, ok(""))
+			}
 		default:
 			script = append(script, ok(""))
 		}

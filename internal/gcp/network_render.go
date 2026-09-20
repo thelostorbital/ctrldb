@@ -19,7 +19,7 @@ import (
 const (
 	networkFormat   = "--format=json(id,name,selfLink,autoCreateSubnetworks,IPv4Range,peerings.name,description)"
 	subnetFormat    = "--format=json(id,name,selfLink,region,network,ipCidrRange,privateIpGoogleAccess,purpose,secondaryIpRanges.ipCidrRange,stackType,enableFlowLogs)"
-	routerFormat    = "--format=json(id,name,selfLink,region,network,nats.name,interfaces.name,bgpPeers.name,encryptedInterconnectRouter)"
+	routerFormat    = "--format=json(id,name,selfLink,region,network,nats[].name,interfaces[].name,bgpPeers[].name,encryptedInterconnectRouter)"
 	natFormat       = "--format=json(name,natIpAllocateOption,sourceSubnetworkIpRangesToNat,natIps,type)"
 	natOwnerFormat  = "--format=json(id,name,selfLink,region,fingerprint)"
 	allSubnetFormat = "--format=json(name,region,ipCidrRange,secondaryIpRanges.ipCidrRange,selfLink)"
@@ -55,7 +55,7 @@ func allSubnetObserveArguments(command commandContext) []string {
 
 // T3 — `compute routers create <router> --network=<vpc> --region=<region>`.
 func routerCreateArguments(command commandContext, router, vpc string) []string {
-	return globalArguments(command, "compute", "routers", "create", router, "--network="+vpc, "--region="+command.region)
+	return globalArguments(command, "compute", "routers", "create", router, "--network="+vpc, "--region="+command.region, networkCreationFormat)
 }
 
 func routerObserveArguments(command commandContext, router string) []string {

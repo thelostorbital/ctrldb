@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	// TestRouterName is a protocol-owned permanent singleton, like the schema's
-	// fixed test VPC and NAT names. It is not a location or capacity default.
+	// TestRouterName is the original namespace router name. Session-scoped
+	// names are derived from the explicit manifest namePrefix.
 	TestRouterName = "ctrldb-test-router"
 	microsPerUSD   = int64(1_000_000)
 )
@@ -220,6 +220,11 @@ func HarnessConfigurationFromManifest(document ManifestDocument) (HarnessConfigu
 		return HarnessConfiguration{}, fmt.Errorf("%w: reconciler image repository must be an Artifact Registry image in the configured project", ErrInvalidHarnessConfiguration)
 	}
 
+	names, err := NamesForHarnessPrefix(wire.Spec.TestIsolation.NamePrefix)
+	if err != nil || wire.Spec.TestIsolation.Network.VPC != names.VPC || wire.Spec.TestIsolation.Network.NAT != names.NAT ||
+		!strings.HasPrefix(wire.Spec.TestIsolation.Network.Subnet, wire.Spec.TestIsolation.NamePrefix) {
+		return HarnessConfiguration{}, fmt.Errorf("%w: test network names must share the explicit namespace", ErrInvalidHarnessConfiguration)
+	}
 	hash := sha256.Sum256(document.JSON())
 	return HarnessConfiguration{
 		identity:     ManifestIdentity{APIVersion: wire.APIVersion, Kind: wire.Kind, Metadata: wire.Metadata},
@@ -231,7 +236,7 @@ func HarnessConfigurationFromManifest(document ManifestDocument) (HarnessConfigu
 		destructive:       wire.Spec.TestIsolation.DestructiveServiceAccount,
 		vmPrincipal:       wire.Spec.Host.ServiceAccount, ciPrincipal: wire.Spec.TestIsolation.CIPrincipal,
 		vpc: wire.Spec.TestIsolation.Network.VPC, subnet: wire.Spec.TestIsolation.Network.Subnet,
-		cidr: wire.Spec.TestIsolation.Network.CIDR, router: TestRouterName, nat: wire.Spec.TestIsolation.Network.NAT,
+		cidr: wire.Spec.TestIsolation.Network.CIDR, router: names.Router, nat: wire.Spec.TestIsolation.Network.NAT,
 		wipeSchedulerJob: wire.Spec.Reconciler.SchedulerJob, wipeRunJob: wire.Spec.Reconciler.RunJob,
 		wipeServiceAccount: wire.Spec.Reconciler.ServiceAccount, imageRepository: wire.Spec.Reconciler.ImageRepository,
 		imageDigest:       wire.Spec.Reconciler.ImageDigest,

@@ -21,7 +21,7 @@ jobs:
   quality:
     name: Test and analyze
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Check out repository
@@ -35,6 +35,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Set up Node for host-script tests
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Test fixed host scripts
+        run: node --test tests/hostcatalog/*.test.mjs
 
       - name: Install Qlty
         uses: qltysh/qlty-action/install@08a0a862c159eae9b9003081da6663d96efef637 # v2.3.0
@@ -54,10 +63,13 @@ jobs:
       - name: Enforce type-aware architecture boundaries
         run: go run ./internal/archcheck
 
+      - name: Enforce dependency exclusions
+        run: bash scripts/check-go-dependencies.sh
+
       - name: Run tests
         run: |
           go test ./...
-          go test -race ./...
+          go test -race -timeout=30m ./...
 
       - name: Run quality and security checks
         run: qlty check --all --no-fix --level=low --fail-level=low

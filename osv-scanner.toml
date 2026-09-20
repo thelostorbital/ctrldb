@@ -1,0 +1,8 @@
+# Module-level finding for packages excluded from every supported build graph.
+# scripts/check-go-dependencies.sh enforces transitive absence on all four
+# targets, including tests. archcheck also rejects direct source imports.
+# Reachability scans remain enabled. Re-review this narrow exception monthly.
+[[IgnoredVulns]]
+id = "GO-2026-5932"
+ignoreUntil = 2026-10-17
+reason = "Unmaintained golang.org/x/crypto/openpgp and its subpackages are absent from all supported target dependency graphs; mandatory check-go-dependencies.sh and architecture checks reject their introduction. The MongoDB observer uses SCRAM/TLS, not OpenPGP."

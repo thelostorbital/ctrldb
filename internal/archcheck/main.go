@@ -39,6 +39,8 @@ type sourceFile struct {
 type sourcePolicy struct {
 	allowBubbleTeaImport         bool
 	allowProcessBoundary         bool
+	allowFileMetadataBoundary    bool
+	allowPeerCredentialsBoundary bool
 	allowRuntimeIntrospection    bool
 	allowSourceImporter          bool
 	allowTestInfrastructure      bool
@@ -484,7 +486,7 @@ func findArchitectureViolations(filename string, contents []byte, policy sourceP
 			return nil, fmt.Errorf("decode import in %s: %w", filename, err)
 		}
 		var messages []string
-		if policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall") && imported.Name != nil {
+		if ((policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall")) || ((policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary) && importPath == "golang.org/x/sys/unix")) && imported.Name != nil {
 			messages = append(messages, "the process boundary must use the standard import name; aliases, dot imports, and blank imports are forbidden")
 		}
 		if message, forbidden := forbiddenProcessImportMessage(importPath, policy); forbidden {
@@ -516,6 +518,12 @@ func findArchitectureViolations(filename string, contents []byte, policy sourceP
 	}
 	if policy.allowProcessBoundary {
 		findings = append(findings, findProcessBoundarySelectorViolations(files, parsed)...)
+	}
+	if policy.allowFileMetadataBoundary {
+		findings = append(findings, findFileMetadataSelectorViolations(files, parsed)...)
+	}
+	if policy.allowPeerCredentialsBoundary {
+		findings = append(findings, findPeerCredentialSelectorViolations(files, parsed)...)
 	}
 
 	uses := make(map[*ast.Ident]types.Object)
@@ -652,6 +660,64 @@ func findProcessBoundarySelectorViolations(files *token.FileSet, parsed *ast.Fil
 	return findings
 }
 
+// This exact read-only file is the descriptor metadata boundary. Other
+// unix selectors (including exec, raw syscalls, writes and descriptor changes)
+// remain forbidden, as do aliases and copies of the boundary elsewhere.
+func findFileMetadataSelectorViolations(files *token.FileSet, parsed *ast.File) []finding {
+	var findings []finding
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		qualifier, ok := selector.X.(*ast.Ident)
+		if !ok || qualifier.Name != "unix" {
+			return true
+		}
+		if selector.Sel.Name == "Fstat" || selector.Sel.Name == "Stat_t" {
+			return true
+		}
+		position := files.Position(selector.Sel.Pos())
+		findings = append(findings, finding{filename: position.Filename, line: position.Line, column: position.Column, message: "the file metadata boundary may use unix only for descriptor Fstat and Stat_t"})
+		return true
+	})
+	return findings
+}
+
+// The peer boundary can read only Linux SO_PEERCRED. It cannot set options,
+// change descriptors, signal processes, or use raw syscalls.
+func findPeerCredentialSelectorViolations(files *token.FileSet, parsed *ast.File) []finding {
+	var findings []finding
+	report := func(node ast.Node) {
+		position := files.Position(node.Pos())
+		findings = append(findings, finding{filename: position.Filename, line: position.Line, column: position.Column, message: "the peer credential boundary may only obtain the held descriptor and read Linux SO_PEERCRED; other calls and socket operations are forbidden"})
+	}
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		switch value := node.(type) {
+		case *ast.SelectorExpr:
+			// Import aliases are independently forbidden. Keep the entire adapter
+			// restricted, including net methods and calls through RawConn.
+			switch value.Sel.Name {
+			case "GetsockoptUcred", "SOL_SOCKET", "SO_PEERCRED", "UnixConn", "SyscallConn", "Control", "Pid", "Uid", "Gid":
+			default:
+				report(value.Sel)
+			}
+		case *ast.CallExpr:
+			switch callee := value.Fun.(type) {
+			case *ast.SelectorExpr: // checked above, including indirect method values
+			case *ast.Ident:
+				if callee.Name != "int" && callee.Name != "uint32" {
+					report(callee)
+				}
+			default:
+				report(value.Fun)
+			}
+		}
+		return true
+	})
+	return findings
+}
+
 func calledFunction(expression ast.Expr, uses map[*ast.Ident]types.Object) (*types.Func, bool) {
 	var identifier *ast.Ident
 	switch value := expression.(type) {
@@ -738,24 +804,25 @@ func forbiddenImporterUse(name string, identifier *ast.Ident, approved map[*ast.
 // exact API type information is required. Syntax-only checks use closed stubs
 // and never invoke the Go tool.
 type architectureImporter struct {
-	standard types.Importer
-	packages map[string]*types.Package
+	loadStandard bool
+	packages     map[string]*types.Package
 }
 
 func newArchitectureImporter(loadStandard bool) *architectureImporter {
-	loader := &architectureImporter{packages: make(map[string]*types.Package)}
-	if loadStandard {
-		loader.standard = importer.ForCompiler(token.NewFileSet(), "source", nil)
-	}
-	return loader
+	return &architectureImporter{loadStandard: loadStandard, packages: make(map[string]*types.Package)}
 }
 
 func (loader *architectureImporter) Import(importPath string) (*types.Package, error) {
 	if imported, ok := loader.packages[importPath]; ok {
 		return imported, nil
 	}
-	if loader.standard != nil && isStandardLibraryImport(importPath) {
-		imported, err := loader.standard.Import(importPath)
+	if loader.loadStandard && isStandardLibraryImport(importPath) {
+		// Reuse the completed standard-library packages already loaded by
+		// classification. Source importers are not concurrency-safe, so every
+		// access remains serialized. Local fixture stubs stay per-check.
+		standardLibraryPackages.Lock()
+		imported, err := standardLibraryPackages.importer.Import(importPath)
+		standardLibraryPackages.Unlock()
 		if err != nil {
 			return nil, err
 		}
@@ -999,6 +1066,8 @@ func policyForSource(relativePath string) sourcePolicy {
 	policy := sourcePolicy{
 		allowBubbleTeaImport:         strings.HasPrefix(normalized, "internal/tui/"),
 		allowProcessBoundary:         normalized == "internal/gcp/process.go",
+		allowFileMetadataBoundary:    normalized == "internal/hostfs/owner.go",
+		allowPeerCredentialsBoundary: normalized == "internal/hostpeer/peer_linux.go",
 		allowRuntimeIntrospection:    isTest,
 		allowSourceImporter:          normalized == "internal/archcheck/main.go",
 		allowTestInfrastructure:      isTest,
@@ -1104,10 +1173,16 @@ func isTestInfrastructureImport(importPath string) bool {
 }
 
 func forbiddenProcessImportMessage(importPath string, policy sourcePolicy) (string, bool) {
+	if importPath == "golang.org/x/crypto/openpgp" || strings.HasPrefix(importPath, "golang.org/x/crypto/openpgp/") {
+		return "unmaintained OpenPGP packages are forbidden (GO-2026-5932)", true
+	}
 	if (importPath == "go/importer" || importPath == "go/build") && policy.allowSourceImporter {
 		return "", false
 	}
 	if policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall") {
+		return "", false
+	}
+	if (policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary) && importPath == "golang.org/x/sys/unix" {
 		return "", false
 	}
 	if message, forbidden := forbiddenProcessImports[importPath]; forbidden {

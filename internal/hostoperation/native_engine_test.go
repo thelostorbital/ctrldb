@@ -1,0 +1,239 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package hostoperation
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/netip"
+	"os"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostinstall"
+	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostruntime"
+	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+)
+
+// This opt-in test mutates ONLY a separately ledgered disposable host. The outer
+// harness must prove exact VM/disk creation custody, mount the owned data disk,
+// authenticate artifact hashes, and arrange VM/disk cleanup before dispatch.
+// It uses public host APIs, not fixture/native-observation substitutes. This is
+// host integration evidence; it is NOT CLI/controller-lock/database acceptance.
+// Successful initialization jobs are removed through their guarded cleanup.
+// Steady-state daemons and files remain for the outer identity-bound cleanup.
+func TestNativeClaimedEnginePreparation(t *testing.T) {
+	if os.Getenv("CTRLDB_NATIVE_ENGINE_PREPARE") != "1" {
+		t.Skip("requires separately owned disposable GCE host")
+	}
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || os.Getegid() != 0 {
+		t.Fatal("requires root Linux amd64")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	layout, err := hostlayout.New(os.Getenv("CTRLDB_NATIVE_STACK"), os.Getenv("CTRLDB_NATIVE_MOUNT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := host.RenderEngine(layout)
+	if err != nil || files.SHA256() != os.Getenv("CTRLDB_NATIVE_ENGINE_SHA256") {
+		t.Fatal("engine differs from outer reviewed test plan")
+	}
+	key := nativeEngineInput(t, "CTRLDB_NATIVE_RELEASE_KEY", 16<<10)
+	if nativeHash(key) != os.Getenv("CTRLDB_NATIVE_RELEASE_KEY_SHA256") {
+		t.Fatal("release key differs from outer reviewed test plan")
+	}
+	archive := nativeEngineInput(t, "CTRLDB_NATIVE_RELEASE_ARCHIVE", 65<<20)
+	if nativeHash(archive) != os.Getenv("CTRLDB_NATIVE_RELEASE_ARCHIVE_SHA256") {
+		t.Fatal("release archive differs from outer reviewed test plan")
+	}
+	bundle, err := hostinstall.ReadArchive(ctx, key, bytes.NewReader(archive))
+	if err != nil || bundle.Digest() != os.Getenv("CTRLDB_NATIVE_BUNDLE_SHA256") {
+		t.Fatal("signed release not verified", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	request := Request{
+		FilesystemUUID: os.Getenv("CTRLDB_NATIVE_UUID"), OperationID: os.Getenv("CTRLDB_NATIVE_OPERATION"),
+		Project: os.Getenv("CTRLDB_NATIVE_PROJECT"), Zone: os.Getenv("CTRLDB_NATIVE_ZONE"), InstanceID: os.Getenv("CTRLDB_NATIVE_INSTANCE_ID"),
+		BootDevice: os.Getenv("CTRLDB_NATIVE_BOOT"), DataDevice: os.Getenv("CTRLDB_NATIVE_DEVICE"),
+		ManifestSHA256: os.Getenv("CTRLDB_NATIVE_MANIFEST_SHA256"), PlanSHA256: os.Getenv("CTRLDB_NATIVE_PLAN_SHA256"),
+		BundleSHA256: bundle.Digest(), EngineSHA256: files.SHA256(),
+		ReplicaSet: "nativeProof", MemberDNS: os.Getenv("CTRLDB_NATIVE_MEMBER_DNS"), Scripts: []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}, ExpiresAt: now.Add(25 * time.Minute),
+	}
+	address, err := netip.ParseAddr(os.Getenv("CTRLDB_NATIVE_PRIVATE_IP"))
+	if err != nil || !address.Is4() || !address.IsPrivate() {
+		t.Fatal("missing reviewed native private IP")
+	}
+	prepared, err := PrepareInitialization(ctx, request, files, address, os.Getenv("CTRLDB_RUNTIME_PACKAGE_ROOT"), now, 24*time.Hour, 18*time.Hour)
+	if err != nil {
+		t.Fatal("host material preparation", err)
+	}
+	defer func() { _ = prepared.Close() }()
+	request, err = prepared.Request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := metadataClient()
+	defer metadata.CloseIdleConnections()
+	if verifyHostIdentity(ctx, metadata, request) != nil {
+		t.Fatal("native instance/attachment identity unverified")
+	}
+	volume, err := hostvolume.Inspect(ctx, layout, request.DataDevice, request.FilesystemUUID)
+	if err != nil {
+		t.Fatal("native volume unverified", err)
+	}
+	defer volume.Close()
+	// Neither Mkdir nor InstallFirst adopts existing host files.
+	if err := os.Mkdir(layout.StackDirectory(), 0700); err != nil {
+		t.Fatal("native stack already exists or cannot be created", err)
+	}
+	root, err := os.OpenRoot(layout.StackDirectory())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	t.Log("phase: signed bundle installation")
+	if _, err := hostinstall.InstallFirst(ctx, root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	// This locally signed fixture verifies host admission mechanics only; it
+	// is not evidence of a real controller ownership/approval issuer.
+	admittedAt := time.Now().UTC()
+	public, signer, admission := admissionFixture(t, request, admittedAt)
+	verified := signAdmission(t, public, signer, admission, admittedAt)
+	claim, err := prepared.Acquire(ctx, root, verified, key, admittedAt)
+	if err != nil {
+		t.Fatal("native claim acquisition", err)
+	}
+	defer func() { _ = claim.Close() }()
+	stopRefresh := nativeControllerRefresh(t, ctx, claim, signer, cancel)
+	defer stopRefresh()
+	if other, err := AcquireAdmitted(ctx, root, verified, key, time.Now().UTC()); err == nil || other != nil {
+		t.Fatal("second native operator admitted")
+	}
+	t.Log("phase: production coordinator runtime, engine, Mongo initialization, cleanup and PBM heartbeat")
+	initialized, err := prepared.Initialize(ctx)
+	if err != nil {
+		t.Fatal("native coordinated initialization", err)
+	}
+	defer initialized.Close()
+	if initialized.runtimeSHA256 != hostruntime.CatalogSHA256() || initialized.ready.Revalidate(ctx) != nil || claim.active != request.Scripts[len(request.Scripts)-1] {
+		t.Fatal("coordinator lost original runtime, Mongo readiness or final fence")
+	}
+	if repeated, err := prepared.Initialize(ctx); err == nil || repeated != nil {
+		t.Fatal("native coordinated initialization replayed")
+	}
+	if repeated, err := initialized.engine.PrepareFirstJob(ctx, initialized.inputs); err == nil || repeated != nil {
+		t.Fatal("native job admission replayed")
+	}
+	if _, err := initialized.job.Next(ctx); err == nil {
+		t.Fatal("native final job admitted an extra step")
+	}
+	if _, err := initialized.job.StartPBM(ctx, initialized.pbmInputs); err == nil {
+		t.Fatal("native PBM startup replayed")
+	}
+	if _, err := initialized.pbm.VerifyHeartbeat(ctx); err == nil {
+		t.Fatal("native PBM heartbeat attempt replayed")
+	}
+	heartbeat, err := initialized.HeartbeatReceipt(ctx)
+	if err != nil {
+		t.Fatal("coordinator heartbeat receipt unavailable", err)
+	}
+	if heartbeat.First.StorageHealthy || heartbeat.Second.StorageHealthy {
+		t.Fatal("native unconfigured backup storage unexpectedly healthy")
+	}
+	// All initialization scripts and their original job cleanup must succeed.
+	// Backup protection and controller integration remain separate.
+	result := struct {
+		Schema               string `json:"schema"`
+		EngineSHA256         string `json:"engineSHA256"`
+		RuntimeSHA256        string `json:"runtimeSHA256"`
+		ClaimSHA256          string `json:"claimSHA256"`
+		FirstJobAdmitted     bool   `json:"firstJobAdmitted"`
+		MongoReady           bool   `json:"mongoReady"`
+		JobExecuted          bool   `json:"jobExecuted"`
+		JobContainerRemoved  bool   `json:"jobContainerRemoved"`
+		InitializationJobs   int    `json:"initializationJobs"`
+		PBMProcessRunning    bool   `json:"pbmProcessRunning"`
+		PBMHeartbeatVerified bool   `json:"pbmHeartbeatVerified"`
+		CLIAcceptance        bool   `json:"cliAcceptance"`
+	}{"NativeClaimedEnginePreparationV1", files.SHA256(), initialized.runtimeSHA256, claim.Digest(), true, true, true, true, len(request.Scripts), true, true, false}
+	if err := writeStageRecord(root, "native.engine.result.json", result); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("native Mongo initialization, job cleanup, original PBM process and advancing heartbeat verified; backup protection and CLI integration incomplete; claim retained")
+}
+
+func nativeHash(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+func nativeEngineInput(t *testing.T, name string, maximum int64) []byte {
+	t.Helper()
+	file, err := os.Open(os.Getenv(name))
+	if err != nil {
+		t.Fatal("native input unavailable", name)
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maximum {
+		t.Fatal("invalid native input", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maximum+1))
+	if err != nil || int64(len(data)) != info.Size() {
+		t.Fatal("incomplete native input", name)
+	}
+	return data
+}
+
+// Local test signer only: this exercises the host's refresh mechanics, not the
+// controller's independent lock/approval checks. Never use it as an issuer.
+func nativeControllerRefresh(t *testing.T, parent context.Context, claim *Claim, signer ed25519.PrivateKey, interrupt context.CancelFunc) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(parent)
+	result := make(chan error, 1)
+	origin, digest, expires := claim.controller.origin, claim.Digest(), claim.record.Request.ExpiresAt
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for sequence := uint64(1); ; sequence++ {
+			select {
+			case <-ctx.Done():
+				result <- nil
+				return
+			case <-ticker.C:
+			}
+			now := time.Now().UTC()
+			until := now.Add(30 * time.Second)
+			if expires.Before(until) {
+				until = expires
+			}
+			proof := ControllerOwnershipProof{"HostControllerOwnershipV1", digest, origin, origin, sequence, now, until}
+			document, err := json.Marshal(proof)
+			if err == nil {
+				err = claim.RefreshControllerOwnership(ctx, document, ed25519.Sign(signer, document), now)
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					result <- nil
+				} else {
+					result <- err
+					interrupt()
+				}
+				return
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		if err := <-result; err != nil {
+			t.Error("native fixture ownership refresh failed", err)
+		}
+	}
+}

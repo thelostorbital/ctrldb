@@ -1,0 +1,300 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package hostoperation
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+)
+
+var errInitialization = errors.New("host initialization incomplete or refused; preserve original claim and investigate")
+
+// InitializationInputs contain already approved engine paths and host-generated
+// credentials. They are never serialized or logged by the coordinator. Runtime
+// files must match the compiled vendor catalog, as enforced by InstallRuntime.
+// The caller owns credential escrow and the controller's environment lock.
+type InitializationInputs struct {
+	Engine           host.EngineFiles
+	PrivateIP        netip.Addr
+	RuntimeDirectory string
+	Jobs             Materials
+	Mongo            MongoMaterials
+	AuthorityKey     host.Secret
+}
+
+// InitializedHost retains every descriptor needed to revalidate the original
+// running stack and configure PBM. Do not copy this handle. Close releases only
+// local descriptors; neither success nor failure releases the durable claim,
+// stops services, rolls back resources, or certifies backup protection.
+type InitializedHost struct {
+	mu              sync.Mutex
+	closed          bool
+	escrowAttempted bool
+	closeHandles    []func()
+	claim           *Claim
+	runtimeSHA256   string
+	engine          *EngineObservation
+	inputs          *StagedInputs
+	recovery        *StagedInputs
+	pbmInputs       *StagedPBMInputs
+	ready           *ReadyMongo
+	job             *EngineJob
+	pbm             *StartedPBM
+	heartbeat       PBMHeartbeatReceipt
+}
+
+// Initialize performs one continuous native startup: runtime, credentials,
+// isolated engine, Mongo readiness, the fixed three initialization jobs and
+// original-job cleanup, then PBM process and advancing heartbeat verification.
+// The caller must retain the original claim and an approved controller session.
+// All mutations still pass through the existing concrete claim-bound APIs.
+func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *InitializedHost, returnErr error) {
+	if c == nil || ctx == nil || ctx.Err() != nil {
+		return nil, errInitialization
+	}
+	ctx, cancel := context.WithDeadline(ctx, c.record.Request.ExpiresAt)
+	defer cancel()
+	if err := c.admitInitialization(ctx, input); err != nil {
+		return nil, err
+	}
+	state := &InitializedHost{claim: c}
+	defer func() {
+		if returnErr != nil {
+			state.Close()
+		}
+	}()
+	layout, err := hostlayout.New(input.Engine.StackDirectory(), input.Engine.DataMount())
+	if err != nil {
+		return nil, errInitialization
+	}
+	volume, err := hostvolume.Inspect(ctx, layout, c.record.Request.DataDevice, c.record.Request.FilesystemUUID)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, volume.Close)
+	state.recovery, err = c.stageRecovery(ctx, input)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, state.recovery.Close)
+	binaries, err := c.InstallRuntime(ctx, input.RuntimeDirectory)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, binaries.Close)
+	state.runtimeSHA256 = binaries.SHA256()
+	state.inputs, err = c.StageInputs(ctx, input.Jobs, time.Now().UTC())
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, state.inputs.Close)
+	mongoInputs, err := c.StageMongoInputs(ctx, input.Engine, input.PrivateIP, input.Mongo, time.Now().UTC())
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, mongoInputs.Close)
+	state.pbmInputs, err = state.inputs.StagePBMInputs(ctx, mongoInputs, input.Jobs.PBMPassword, time.Now().UTC())
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, state.pbmInputs.Close)
+	data, err := mongoInputs.CreateDataDirectory(ctx, volume)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, data.Close)
+	staged, err := c.StageEngine(ctx, input.Engine, time.Now().UTC())
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, staged.Close)
+	manager, err := hostsystemd.Open(ctx)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, manager.Close)
+	namespace, err := manager.DiscoverEmptyNamespace(ctx, input.Engine)
+	if err != nil {
+		return nil, errInitialization
+	}
+	installed, err := staged.InstallFiles(ctx, namespace, time.Now().UTC())
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, installed.Close)
+	loaded, err := installed.LoadDefinitions(ctx, namespace)
+	if err != nil {
+		return nil, errInitialization
+	}
+	running, err := installed.StartServices(ctx, loaded)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.engine, err = installed.ObserveEngine(ctx, running)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.closeHandles = append(state.closeHandles, state.engine.Close)
+	if state.engine.PrepareImages(ctx) != nil {
+		return nil, errInitialization
+	}
+	mongo, err := state.engine.StartMongo(ctx, data)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.ready, err = mongo.VerifyReady(ctx)
+	if err != nil || state.ready.Revalidate(ctx) != nil {
+		return nil, errInitialization
+	}
+	state.job, err = state.engine.PrepareFirstJob(ctx, state.inputs)
+	if err != nil {
+		return nil, errInitialization
+	}
+	for index := range c.record.Request.Scripts {
+		if _, err = state.job.Run(ctx, 5*time.Minute); err != nil {
+			return nil, errInitialization
+		}
+		if state.ready.Revalidate(ctx) != nil {
+			return nil, errInitialization
+		}
+		if index+1 < len(c.record.Request.Scripts) {
+			state.job, err = state.job.Next(ctx)
+			if err != nil {
+				return nil, errInitialization
+			}
+		}
+	}
+	if state.pbmInputs.Verify(ctx, time.Now().UTC()) != nil {
+		return nil, errInitialization
+	}
+	state.pbm, err = state.job.StartPBM(ctx, state.pbmInputs)
+	if err != nil {
+		return nil, errInitialization
+	}
+	state.heartbeat, err = state.pbm.VerifyHeartbeat(ctx)
+	if err != nil || state.pbm.Revalidate(ctx) != nil {
+		return nil, errInitialization
+	}
+	if state.recovery.Verify(ctx, time.Now().UTC()) != nil {
+		return nil, errInitialization
+	}
+	// This is an initialization milestone, never a terminal operation success.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.check(ctx, time.Now().UTC()) != nil || writeStageRecord(c.root, "host.initialize.result.json", struct {
+		Schema                   string              `json:"schema"`
+		ClaimSHA256              string              `json:"claimSHA256"`
+		Heartbeat                PBMHeartbeatReceipt `json:"heartbeat"`
+		BackupProtectionVerified bool                `json:"backupProtectionVerified"`
+		ClaimReleased            bool                `json:"claimReleased"`
+	}{"HostInitializationResultV1", c.Digest(), state.heartbeat, false, false}) != nil {
+		return nil, errInitialization
+	}
+	return state, nil
+}
+
+func (c *Claim) admitInitialization(ctx context.Context, input InitializationInputs) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now().UTC()
+	expected := []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}
+	if !c.nativeKernelChecked || c.initializationAttempted || c.runtimeInstallAttempted || c.active != "" || c.root == nil || c.root.Name() != input.Engine.StackDirectory() || input.Engine.SHA256() == "" || input.Engine.SHA256() != c.record.Request.EngineSHA256 || !slices.Equal(c.record.Request.Scripts, expected) || input.RuntimeDirectory == "" || c.check(ctx, now) != nil {
+		return errInitialization
+	}
+	layout, err := hostlayout.New(input.Engine.StackDirectory(), input.Engine.DataMount())
+	if err != nil || verifyMongoNetwork(ctx, c.metadata, c.record.Request, input.PrivateIP) != nil {
+		return errInitialization
+	}
+	jobs, err := c.materialFiles(input.Jobs, now)
+	if err != nil {
+		return errInitialization
+	}
+	defer func() {
+		for _, data := range jobs {
+			clear(data)
+		}
+	}()
+	mongo, _, err := c.mongoMaterialFiles(layout, input.PrivateIP, input.Mongo, now)
+	if err != nil {
+		return errInitialization
+	}
+	defer func() {
+		for _, data := range mongo {
+			clear(data)
+		}
+	}()
+	recovery, err := c.recoveryMaterialFiles(input, now)
+	if err != nil {
+		return errInitialization
+	}
+	clearRecoveryMaterial(recovery)
+	// Material and network validation can consume the remaining approval window.
+	if c.check(ctx, time.Now().UTC()) != nil || ctx.Err() != nil {
+		return errInitialization
+	}
+	// Consume before the first durable write; ambiguity cannot authorize replay.
+	c.initializationAttempted = true
+	if writeStageRecord(c.root, "host.initialize.intent.json", struct {
+		Schema       string    `json:"schema"`
+		ClaimSHA256  string    `json:"claimSHA256"`
+		EngineSHA256 string    `json:"engineSHA256"`
+		PrivateIP    string    `json:"privateIP"`
+		CreatedAt    time.Time `json:"createdAt"`
+	}{"HostInitializationIntentV1", c.Digest(), input.Engine.SHA256(), input.PrivateIP.String(), now}) != nil {
+		return errInitialization
+	}
+	return nil
+}
+
+// HeartbeatReceipt returns the original initialization observations only after
+// checking the retained original process and claim. It does not take a new
+// heartbeat sample or certify storage protection. Receipt fields are scalars.
+func (s *InitializedHost) HeartbeatReceipt(ctx context.Context) (PBMHeartbeatReceipt, error) {
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return PBMHeartbeatReceipt{}, errInitialization
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.pbm == nil || s.claim == nil || s.heartbeat.ClaimSHA256 != s.claim.Digest() || s.pbm.Revalidate(ctx) != nil || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
+		return PBMHeartbeatReceipt{}, errInitialization
+	}
+	return s.heartbeat, nil
+}
+
+func (s *InitializedHost) ConfigureStorage(ctx context.Context, desired host.PBMStorageConfiguration, permit *SignedPBMStorageProtection) (PBMStorageReceipt, error) {
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return PBMStorageReceipt{}, errInitialization
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.pbm == nil || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
+		return PBMStorageReceipt{}, errInitialization
+	}
+	return s.pbm.ConfigureStorage(ctx, desired, permit)
+}
+
+func (s *InitializedHost) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	for i := len(s.closeHandles) - 1; i >= 0; i-- {
+		s.closeHandles[i]()
+	}
+	s.closeHandles = nil
+}

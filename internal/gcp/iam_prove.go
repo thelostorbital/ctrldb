@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -29,8 +30,8 @@ const (
 	IAMPermissionMatrixSchemaV1 = "ctrldb.ctrlboard.dev/permission-matrix/v1"
 	IAMTroubleshooterAPI        = "policytroubleshooter.googleapis.com"
 	IAMProbeResourceName        = "ctrldb-test-probe"
-	iamSchemaTroubleshoot       = "gcloud-560/policy-troubleshoot-iam-v1"
-	iamTroubleshootFields       = "--format=json(access,errors)"
+	iamSchemaTroubleshoot       = "gcloud-560/policy-intelligence-iam-v3"
+	iamTroubleshootFields       = "--format=json(overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState)"
 
 	iamResourceTypeInstance       = "compute.googleapis.com/Instance"
 	iamResourceTypeDisk           = "compute.googleapis.com/Disk"
@@ -158,31 +159,53 @@ func iamValidateProbes(probes []IAMProbe, project string) error {
 }
 
 func iamTroubleshootArguments(ctx commandContext, probe IAMProbe) iamCommand {
-	return iamCommand{iamSchemaTroubleshoot, globalArguments(ctx, "policy-troubleshoot", "iam", probe.FullResourceName,
+	return iamCommand{iamSchemaTroubleshoot, globalArguments(ctx, "policy-intelligence", "troubleshoot-policy", "iam", probe.FullResourceName,
 		"--principal-email="+probe.Principal, "--permission="+probe.Permission, "--resource-name="+probe.ResourceName,
 		"--resource-type="+probe.ResourceType, "--resource-service="+probe.ResourceService, iamTroubleshootFields)}
 }
 
 type iamTroubleshootWire struct {
-	Access string            `json:"access"`
-	Errors []json.RawMessage `json:"errors"`
+	Overall string `json:"overallAccessState"`
+	Allow   struct {
+		State string `json:"allowAccessState"`
+	} `json:"allowPolicyExplanation"`
+	Deny struct {
+		State string `json:"denyAccessState"`
+	} `json:"denyPolicyExplanation"`
 }
 
-// iamParseTroubleshoot maps the documented access state. A response carrying
-// evaluation errors is incomplete evidence and is rejected outright.
+// iamParseTroubleshoot consumes the GA v3 combined allow/deny decision.
+// A grant requires both explicit allow and explicit absence of a deny. Missing,
+// unknown, contradictory, or legacy allow-only responses cannot prove access.
 func iamParseTroubleshoot(data []byte) (IAMDecision, error) {
 	var wire iamTroubleshootWire
-	if err := decodeProviderJSON(data, &wire, false); err != nil || len(wire.Errors) != 0 {
+	if err := decodeProviderJSON(data, &wire, false); err != nil {
 		return "", errIAMParse
 	}
-	switch wire.Access {
-	case "GRANTED":
+	switch wire.Allow.State {
+	case "ALLOW_ACCESS_STATE_GRANTED", "ALLOW_ACCESS_STATE_NOT_GRANTED", "ALLOW_ACCESS_STATE_UNKNOWN_CONDITIONAL", "ALLOW_ACCESS_STATE_UNKNOWN_INFO":
+	default:
+		return "", errIAMParse
+	}
+	switch wire.Deny.State {
+	case "DENY_ACCESS_STATE_DENIED", "DENY_ACCESS_STATE_NOT_DENIED", "DENY_ACCESS_STATE_UNKNOWN_CONDITIONAL", "DENY_ACCESS_STATE_UNKNOWN_INFO":
+	default:
+		return "", errIAMParse
+	}
+	switch wire.Overall {
+	case "CAN_ACCESS":
+		if wire.Allow.State != "ALLOW_ACCESS_STATE_GRANTED" || wire.Deny.State != "DENY_ACCESS_STATE_NOT_DENIED" {
+			return "", errIAMParse
+		}
 		return IAMDecisionGranted, nil
-	case "NOT_GRANTED":
+	case "CANNOT_ACCESS":
+		if wire.Allow.State != "ALLOW_ACCESS_STATE_NOT_GRANTED" && wire.Deny.State != "DENY_ACCESS_STATE_DENIED" {
+			return "", errIAMParse
+		}
 		return IAMDecisionNotGranted, nil
 	case "UNKNOWN_CONDITIONAL":
 		return IAMDecisionUnknownConditional, nil
-	case "UNKNOWN_INFO_DENIED":
+	case "UNKNOWN_INFO":
 		return IAMDecisionUnknownInfoDenied, nil
 	default:
 		return "", errIAMParse
@@ -255,7 +278,110 @@ func (client *IAMClient) ProvePermissions(ctx context.Context, authorization IAM
 // permission catalogue for the approving human. Every tuple must be granted;
 // denied, unknown, malformed, missing, or failed evaluations stop planning.
 func (client *IAMClient) ProveBootstrapPermissions(ctx context.Context, request BootstrapPermissionProofRequest) (bootstrap.PermissionEvidence, error) {
-	if client == nil || ctx == nil {
+	expected, err := bootstrap.ExpectedPermissionGrants(request.Configuration, request.Account)
+	if err != nil || len(expected) == 0 {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "bootstrap permission catalogue")
+	}
+	return client.proveBootstrapGrants(ctx, request, expected)
+}
+
+// ProveBootstrapInitialPermissions evaluates only exact project-scoped tuples.
+// Child-resource requirements remain explicitly deferred, never inferred from
+// an inherited grant or an absent-resource response. This is planning evidence.
+func (client *IAMClient) ProveBootstrapInitialPermissions(ctx context.Context, request BootstrapPermissionProofRequest) (bootstrap.PermissionEvidence, error) {
+	grants, deferred, err := bootstrap.InitialPermissionCatalogue(request.Configuration, request.Account)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	// Step IDs are local bookkeeping, not part of the IAM request. Evaluate
+	// identical principal/permission/resource/condition tuples once within this
+	// single proof window, then retain every step's exact required tuple.
+	unique := make([]bootstrap.PermissionGrant, 0, len(grants))
+	seen := make(map[bootstrap.PermissionRequirement]bool)
+	for _, grant := range grants {
+		key := grant.PermissionRequirement
+		key.StepID = ""
+		if !seen[key] {
+			seen[key] = true
+			unique = append(unique, grant)
+		}
+	}
+	evidence, err := client.proveBootstrapGrants(ctx, request, unique)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	evidence.Grants = grants
+	evidence.Schema = bootstrap.PermissionEvidenceSchemaV3
+	evidence.Deferred = deferred
+	evidence.Revision = ""
+	evidence.Revision, err = iamHashCanonical(evidence)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	if err := bootstrap.ValidateInitialPermissionEvidence(request.Configuration, request.Account, evidence, client.clock().UTC()); err != nil {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureVerification, "initial permission admission")
+	}
+	return evidence, nil
+}
+
+// ProveBootstrapStepPermissions refreshes only the exact forward catalogue of
+// one immutable compiled intent. It grants no execution capability; callers
+// must bind this fresh evidence into the durable claim and revalidate state,
+// credentials, approval, and the held lock before dispatch.
+func (client *IAMClient) ProveBootstrapStepPermissions(ctx context.Context, request BootstrapPermissionProofRequest, plan bootstrap.CompiledPlan, stepID string) (bootstrap.PermissionEvidence, error) {
+	expected, err := bootstrapStepPermissionGrants(request.Account, request.Configuration, plan, stepID)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	evidence, err := client.proveBootstrapGrants(ctx, request, expected)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	if err := bootstrap.ValidateStepPermissionEvidence(plan, stepID, evidence, client.clock().UTC()); err != nil {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureVerification, "step permission admission")
+	}
+	return evidence, nil
+}
+
+func bootstrapStepPermissionGrants(account string, configuration config.HarnessConfiguration, plan bootstrap.CompiledPlan, stepID string) ([]bootstrap.PermissionGrant, error) {
+	if plan.DocumentHash() == "" || !lifecycleConfigurationMatches(plan.DesiredState(), configuration, account) {
+		return nil, iamError(IAMFailureInvalid, "step permission plan")
+	}
+	var expected []bootstrap.PermissionGrant
+	for _, intent := range plan.Intents() {
+		if intent.StepID != stepID {
+			continue
+		}
+		if intent.ExecutingIdentity != domain.IdentityHuman {
+			return nil, iamError(IAMFailureInvalid, "step permission identity")
+		}
+		for _, permission := range intent.ForwardPermissions {
+			expected = append(expected, bootstrap.PermissionGrant{PermissionRequirement: permission, Granted: true})
+		}
+	}
+	if len(expected) == 0 {
+		return nil, iamError(IAMFailureInvalid, "step permission catalogue")
+	}
+	return expected, nil
+}
+
+func (client *IAMClient) proveBootstrapStepPermissionsWithContext(ctx context.Context, account string, configuration config.HarnessConfiguration, proof permissionProofContext, plan bootstrap.CompiledPlan, stepID string) (bootstrap.PermissionEvidence, error) {
+	expected, err := bootstrapStepPermissionGrants(account, configuration, plan, stepID)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	evidence, err := client.proveBootstrapGrantsWithContext(ctx, account, configuration, proof, expected)
+	if err != nil {
+		return bootstrap.PermissionEvidence{}, err
+	}
+	if err := bootstrap.ValidateStepPermissionEvidence(plan, stepID, evidence, client.clock().UTC()); err != nil {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureVerification, "step permission admission")
+	}
+	return evidence, nil
+}
+
+func (client *IAMClient) proveBootstrapGrants(ctx context.Context, request BootstrapPermissionProofRequest, expected []bootstrap.PermissionGrant) (bootstrap.PermissionEvidence, error) {
+	if client == nil || client.clock == nil || ctx == nil {
 		return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "client")
 	}
 	project := request.Configuration.Project()
@@ -267,14 +393,25 @@ func (client *IAMClient) ProveBootstrapPermissions(ctx context.Context, request 
 		request.Preflight.APIState(IAMTroubleshooterAPI) != observation.APIEnabled {
 		return bootstrap.PermissionEvidence{}, iamError(IAMFailureAuthorization, "bootstrap proof context")
 	}
-	expected, err := bootstrap.ExpectedPermissionGrants(request.Configuration, request.Account)
-	if err != nil || len(expected) == 0 {
-		return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "bootstrap permission catalogue")
+	proof := permissionProofContext{account: request.Account, project: project,
+		region: request.Preflight.Region(), zone: request.Preflight.Zone(), version: request.Preflight.GcloudVersion(),
+		observedAt: request.Preflight.ObservedAt(), validUntil: request.Preflight.ValidUntil(), troubleshooterEnabled: true}
+	return client.proveBootstrapGrantsWithContext(ctx, request.Account, request.Configuration, proof, expected)
+}
+
+func (client *IAMClient) proveBootstrapGrantsWithContext(ctx context.Context, account string, configuration config.HarnessConfiguration, proof permissionProofContext, expected []bootstrap.PermissionGrant) (bootstrap.PermissionEvidence, error) {
+	if client == nil || client.clock == nil || ctx == nil || len(expected) == 0 {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "permission context")
+	}
+	now := client.clock().UTC()
+	project := configuration.Project()
+	if !proof.validFor(account, configuration, now) {
+		return bootstrap.PermissionEvidence{}, iamError(IAMFailureAuthorization, "permission context")
 	}
 	probes := make([]IAMProbe, len(expected))
 	for index, grant := range expected {
-		if !grant.Granted || grant.Principal != request.Account || grant.Identity != domain.IdentityHuman ||
-			grant.FullResourceName != "//"+grant.ResourceService+"/"+grant.ResourceName {
+		if !grant.Granted || grant.Principal != account || grant.Identity != domain.IdentityHuman ||
+			!bootstrap.PermissionResourceContextMatches(grant.PermissionRequirement) {
 			return bootstrap.PermissionEvidence{}, iamError(IAMFailureInvalid, "bootstrap permission tuple")
 		}
 		probes[index] = IAMProbe{
@@ -285,13 +422,13 @@ func (client *IAMClient) ProveBootstrapPermissions(ctx context.Context, request 
 		}
 	}
 	deadline := now.Add(observation.MaxEvidenceLifetime)
-	if request.Preflight.ValidUntil().Before(deadline) {
-		deadline = request.Preflight.ValidUntil().UTC()
+	if proof.validUntil.Before(deadline) {
+		deadline = proof.validUntil.UTC()
 	}
 	if !now.Before(deadline) {
 		return bootstrap.PermissionEvidence{}, iamError(IAMFailureAuthorization, "bootstrap proof freshness")
 	}
-	rows, err := client.evaluateProbes(ctx, commandContext{account: request.Account, project: project}, probes, now, deadline)
+	rows, err := client.evaluateProbes(ctx, commandContext{account: account, project: project}, probes, now, deadline)
 	if err != nil {
 		return bootstrap.PermissionEvidence{}, err
 	}
@@ -304,7 +441,7 @@ func (client *IAMClient) ProveBootstrapPermissions(ctx context.Context, request 
 		}
 	}
 	evidence := bootstrap.PermissionEvidence{
-		Account: request.Account, Project: project, Schema: bootstrap.PermissionEvidenceSchemaV2,
+		Account: account, Project: project, Schema: bootstrap.PermissionEvidenceSchemaV2,
 		ObservedAt: now, ValidUntil: deadline, Grants: append([]bootstrap.PermissionGrant(nil), expected...),
 	}
 	encoded, err := json.Marshal(evidence)
@@ -334,11 +471,11 @@ func (client *IAMClient) evaluateProbes(
 		}
 		output, err := client.run(ctx, iamTroubleshootArguments(command, probe), true)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("permission probe %s %s: %w", probe.StepID, probe.Permission, err)
 		}
 		decision, parseErr := iamParseTroubleshoot(output)
 		if parseErr != nil {
-			return nil, iamError(IAMFailureSchema, iamSchemaTroubleshoot)
+			return nil, fmt.Errorf("permission probe %s %s: %w", probe.StepID, probe.Permission, iamError(IAMFailureSchema, iamSchemaTroubleshoot))
 		}
 		rows = append(rows, IAMPermissionDecision{IAMProbe: probe, Decision: decision})
 	}
@@ -499,21 +636,21 @@ func (builder *iamProbeBuilder) permissionTarget(permission string, configuratio
 	}
 	switch family {
 	case "compute.instances":
-		return iamResourceTypeInstance, iamComputeResourceName(builder.project, "zones/"+builder.zone, "instances", IAMProbeResourceName), true
+		return iamResourceTypeInstance, iamComputeResourceName(builder.project, "zones/"+builder.zone, "instances", configuration.NamePrefix()+"probe"), true
 	case "compute.disks":
-		return iamResourceTypeDisk, iamComputeResourceName(builder.project, "zones/"+builder.zone, "disks", IAMProbeResourceName), true
+		return iamResourceTypeDisk, iamComputeResourceName(builder.project, "zones/"+builder.zone, "disks", configuration.NamePrefix()+"probe"), true
 	case "compute.firewalls":
-		return iamResourceTypeFirewall, iamComputeResourceName(builder.project, "global", "firewalls", IAMProbeResourceName), true
+		return iamResourceTypeFirewall, iamComputeResourceName(builder.project, "global", "firewalls", configuration.NamePrefix()+"probe"), true
 	case "compute.networks":
 		return iamResourceTypeNetwork, iamComputeResourceName(builder.project, "global", "networks", configuration.VPC()), true
 	case "compute.subnetworks":
 		return iamResourceTypeSubnetwork, iamComputeResourceName(builder.project, "regions/"+builder.region, "subnetworks", configuration.Subnet()), true
 	case "compute.zoneOperations":
-		return "compute.googleapis.com/Operation", "projects/" + builder.project + "/zones/" + builder.zone + "/operations/" + IAMProbeResourceName, true
+		return "compute.googleapis.com/Operation", "projects/" + builder.project + "/zones/" + builder.zone + "/operations/" + configuration.NamePrefix() + "probe", true
 	case "compute.regionOperations":
-		return "compute.googleapis.com/Operation", "projects/" + builder.project + "/regions/" + builder.region + "/operations/" + IAMProbeResourceName, true
+		return "compute.googleapis.com/Operation", "projects/" + builder.project + "/regions/" + builder.region + "/operations/" + configuration.NamePrefix() + "probe", true
 	case "compute.globalOperations":
-		return "compute.googleapis.com/Operation", "projects/" + builder.project + "/global/operations/" + IAMProbeResourceName, true
+		return "compute.googleapis.com/Operation", "projects/" + builder.project + "/global/operations/" + configuration.NamePrefix() + "probe", true
 	}
 	return "", "", false
 }
@@ -540,7 +677,7 @@ func (builder *iamProbeBuilder) addRoleProbes(principal IAMPrincipal, granted, o
 			builder.add(principal, permission, "cloudresourcemanager.googleapis.com", iamResourceTypeProject,
 				"projects/"+builder.project, IAMDecisionNotGranted)
 		}
-		builder.addProductionDenials(principal, permission, resourceType, preflight)
+		builder.addProductionDenials(principal, permission, resourceType, preflight, configuration)
 	}
 	for _, permission := range other.Permissions {
 		if sort.SearchStrings(granted.Permissions, permission) < len(granted.Permissions) && granted.Permissions[sort.SearchStrings(granted.Permissions, permission)] == permission {
@@ -557,19 +694,19 @@ func (builder *iamProbeBuilder) addRoleProbes(principal IAMPrincipal, granted, o
 // addProductionDenials expects every catalog permission denied on every
 // discovered same-kind resource outside the harness namespace and, for
 // firewalls, on the two permanent harness rules.
-func (builder *iamProbeBuilder) addProductionDenials(principal IAMPrincipal, permission, resourceType string, preflight observation.HarnessPreflight) {
+func (builder *iamProbeBuilder) addProductionDenials(principal IAMPrincipal, permission, resourceType string, preflight observation.HarnessPreflight, configuration config.HarnessConfiguration) {
 	kind, scope := iamObservationKind(resourceType)
 	if kind == "" {
 		return
 	}
 	for _, resource := range preflight.Resources() {
-		if resource.Kind != kind || resource.Project != builder.project || strings.HasPrefix(resource.Name, IAMTestResourcePrefix) {
+		if resource.Kind != kind || resource.Project != builder.project || strings.HasPrefix(resource.Name, configuration.NamePrefix()) {
 			continue
 		}
 		builder.add(principal, permission, iamComputeService, resourceType, iamComputeResourceName(builder.project, iamScopePath(scope, resource.Location), string(iamCollection(kind)), resource.Name), IAMDecisionNotGranted)
 	}
 	if resourceType == iamResourceTypeFirewall {
-		for _, permanent := range []string{iamPermanentIAPFirewall, iamPermanentInternalFirewall} {
+		for _, permanent := range []string{configuration.Names().IAPFirewall, configuration.Names().InternalFirewall} {
 			builder.add(principal, permission, iamComputeService, resourceType, iamComputeResourceName(builder.project, "global", "firewalls", permanent), IAMDecisionNotGranted)
 		}
 	}

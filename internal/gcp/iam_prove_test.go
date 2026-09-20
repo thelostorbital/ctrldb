@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,10 @@ import (
 
 func testPreflight(t *testing.T) observation.HarnessPreflight {
 	t.Helper()
-	client, _ := testReadClient(t, "valid", 5*time.Second)
+	// This fixture launches real helper processes but does not test timeout
+	// behavior. Allow loaded developer/CI hosts time to start them; dedicated
+	// process-boundary tests continue to exercise short production deadlines.
+	client, _ := testReadClient(t, "valid", 30*time.Second)
 	preflight, err := client.ObserveHarness(context.Background(), validHarnessReadRequest(t))
 	if err != nil {
 		t.Fatalf("ObserveHarness() error = %v", err)
@@ -232,9 +236,9 @@ func TestProvePermissionsProducesValidatingMatrixWithExactArgv(t *testing.T) {
 		t.Fatalf("matrix validUntil = %s; want claim/preflight deadline %s", matrix.ValidUntil, request.Preflight.ValidUntil())
 	}
 	first := matrix.Rows[0].IAMProbe
-	want := "policy-troubleshoot iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
+	want := "policy-intelligence troubleshoot-policy iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
 		" --resource-name=" + first.ResourceName + " --resource-type=" + first.ResourceType + " --resource-service=" + first.ResourceService +
-		" --format=json(access,errors) --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
+		" --format=json(overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState) --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
 	if simulator.calls[0] != want {
 		t.Fatalf("call[0] = %q\nwant      %q", simulator.calls[0], want)
 	}
@@ -287,9 +291,9 @@ func TestProveBootstrapPermissionsProducesExactCompilerOwnedEvidence(t *testing.
 		t.Fatalf("revision = %q", evidence.Revision)
 	}
 	first := probes[0]
-	want := "policy-troubleshoot iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
+	want := "policy-intelligence troubleshoot-policy iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
 		" --resource-name=" + first.ResourceName + " --resource-type=" + first.ResourceType + " --resource-service=" + first.ResourceService +
-		" --format=json(access,errors) --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
+		" --format=json(overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState) --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
 	if simulator.calls[0] != want || simulator.mutations != 0 {
 		t.Fatalf("first call/mutations = %q/%d", simulator.calls[0], simulator.mutations)
 	}
@@ -315,11 +319,19 @@ func TestProveBootstrapPermissionsFailsClosed(t *testing.T) {
 				simulator.oracle[key] = test.access
 			}
 			if test.fail {
-				simulator.failCommand = "policy-troubleshoot iam"
+				simulator.failCommand = "policy-intelligence troubleshoot-policy iam"
 			}
 			_, err := testIAMClient(t, simulator).ProveBootstrapPermissions(context.Background(), request)
 			if err == nil || simulator.mutations != 0 {
 				t.Fatalf("error/mutations = %v/%d", err, simulator.mutations)
+			}
+			if test.fail {
+				var failure *IAMError
+				if !errors.As(err, &failure) || failure.Kind() != IAMFailureProcess ||
+					!strings.Contains(err.Error(), "permission probe "+probes[0].StepID+" "+probes[0].Permission) ||
+					strings.Contains(err.Error(), request.Account) {
+					t.Fatalf("missing safe typed probe diagnostic: %v", err)
+				}
 			}
 		})
 	}
@@ -512,8 +524,94 @@ func TestProvePermissionsFailsClosedWithoutRunningCommands(t *testing.T) {
 		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "GARBAGE"
 		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
 		assertIAMFailure(t, "unknown enum", err, IAMFailureSchema)
-		simulator.failCommand = "policy-troubleshoot iam"
+		simulator.failCommand = "policy-intelligence troubleshoot-policy iam"
 		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
 		assertIAMFailure(t, "process failure", err, IAMFailureProcess)
 	})
+}
+
+func TestProveBootstrapStepPermissionsUsesOnlySealedIntentCatalogue(t *testing.T) {
+	plan := storageFixturePlan(t)
+	request := BootstrapPermissionProofRequest{Account: storageTestAccount, Configuration: validHarnessConfiguration(t), Preflight: verifiedClaimPreflight(t, fixedClock())}
+	for _, step := range []string{"t1-network", "t5-identities", "terminal-lock-release"} {
+		t.Run(step, func(t *testing.T) {
+			simulator := newIAMSimulator(t)
+			seedOracle(simulator, bootstrapProofProbes(t, request))
+			client := testIAMClient(t, simulator)
+			evidence, err := client.ProveBootstrapStepPermissions(context.Background(), request, plan, step)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var expected []bootstrap.PermissionGrant
+			for _, grant := range plan.PermissionEvidence().Grants {
+				if grant.StepID == step {
+					expected = append(expected, grant)
+				}
+			}
+			if len(evidence.Grants) != len(expected) || len(simulator.calls) != len(expected) || simulator.mutations != 0 {
+				t.Fatal("step permission scope differs")
+			}
+			for index, grant := range expected {
+				if grant != evidence.Grants[index] {
+					t.Fatal("step grant differs from approved plan")
+				}
+			}
+			if !evidence.ObservedAt.Equal(fixedClock()) || !evidence.ValidUntil.Equal(request.Preflight.ValidUntil()) {
+				t.Fatal("proof reused initial plan evidence window")
+			}
+		})
+	}
+	for _, step := range []string{"", "unknown-step", "t1-network"} {
+		simulator := newIAMSimulator(t)
+		client := testIAMClient(t, simulator)
+		candidate := request
+		if step == "t1-network" {
+			candidate.Configuration = validHarnessConfiguration(t, "ctrldb-test-abcdef12-")
+		}
+		if _, err := client.ProveBootstrapStepPermissions(context.Background(), candidate, plan, step); err == nil || len(simulator.calls) != 0 {
+			t.Fatal("unbound request reached provider")
+		}
+	}
+}
+
+func TestProveBootstrapInitialPermissionsNeverProbesAbsentChildren(t *testing.T) {
+	request := testBootstrapProofRequest(t)
+	simulator := newIAMSimulator(t)
+	grants, _, err := bootstrap.InitialPermissionCatalogue(request.Configuration, request.Account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := make([]IAMProbe, 0, len(grants))
+	for _, grant := range grants {
+		initial = append(initial, IAMProbe{
+			StepID: grant.StepID, Principal: grant.Principal, Permission: grant.Permission,
+			FullResourceName: grant.FullResourceName, ResourceName: grant.ResourceName,
+			ResourceType: grant.ResourceType, ResourceService: grant.ResourceService, Expected: IAMDecisionGranted,
+		})
+	}
+	seedOracle(simulator, initial)
+	client := testIAMClient(t, simulator)
+	evidence, err := client.ProveBootstrapInitialPermissions(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unique := make(map[IAMProbe]bool)
+	for _, probe := range initial {
+		probe.StepID = ""
+		unique[probe] = true
+	}
+	if len(evidence.Grants) != len(initial) || len(evidence.Deferred) == 0 || len(simulator.calls) != len(unique) || simulator.mutations != 0 {
+		t.Fatal("initial permission boundary differs")
+	}
+	if len(unique) >= len(initial) {
+		t.Fatal("fixture does not exercise duplicate step tuples")
+	}
+	if err := bootstrap.ValidateInitialPermissionEvidence(request.Configuration, request.Account, evidence, fixedClock()); err != nil {
+		t.Fatal(err)
+	}
+	for _, grant := range evidence.Grants {
+		if grant.ResourceType != "cloudresourcemanager.googleapis.com/Project" || !grant.Granted {
+			t.Fatal("child permission fabricated")
+		}
+	}
 }

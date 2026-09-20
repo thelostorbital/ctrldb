@@ -69,6 +69,7 @@ type PermissionProvider interface {
 
 // PermissionRequest names the account and project evidence must cover.
 type PermissionRequest struct {
+	InitialOnly   bool
 	Account       string
 	Project       string
 	Configuration config.HarnessConfiguration
@@ -141,6 +142,7 @@ func (run *invocation) usage() {
 		"  ctrldb provision show --plan <path> [--json]\n" +
 		"  ctrldb provision preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness activity --manifest <path> --account <account> --gcloud <path> [--json]\n" +
+		"  ctrldb test-harness permissions --manifest <path> --account <account> --gcloud <path> [--initial-permissions] [--json]\n" +
 		"  ctrldb test-harness preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --price-table <path> --plan-out <path>\n" +
 		"  ctrldb test-harness show-plan <path> [--json]\n" +
@@ -161,6 +163,8 @@ func (run *invocation) testHarness(args []string) int {
 	switch args[0] {
 	case "activity":
 		return run.activity(args[1:])
+	case "permissions":
+		return run.permissions(args[1:])
 	case "preflight":
 		return run.preflight(args[1:])
 	case "plan":

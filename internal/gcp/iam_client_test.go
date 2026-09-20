@@ -117,7 +117,7 @@ func iamSimulatorVerbLength(arguments []string) int {
 	if len(arguments) >= 4 && arguments[0] == "compute" && arguments[1] == "networks" && arguments[2] == "subnets" {
 		return 4
 	}
-	if arguments[0] == "iam" {
+	if arguments[0] == "iam" || arguments[0] == "policy-intelligence" {
 		return 3
 	}
 	return 2
@@ -125,7 +125,7 @@ func iamSimulatorVerbLength(arguments []string) int {
 
 func (simulator *iamSimulator) dispatch(key string, arguments []string) (string, error) {
 	switch key {
-	case "policy-troubleshoot iam":
+	case "policy-intelligence troubleshoot-policy iam":
 		principal, permission, resourceName := "", "", ""
 		for _, argument := range arguments {
 			switch {
@@ -142,12 +142,22 @@ func (simulator *iamSimulator) dispatch(key string, arguments []string) (string,
 			return "", errors.New("missing troubleshooter fixture")
 		}
 		if access == "ERRORS" {
-			return `{"access":"GRANTED","errors":[{}]}`, nil
+			return `{"overallAccessState":"CAN_ACCESS","errors":[{}]}`, nil
 		}
 		if access == "GARBAGE" {
-			return `{"access":"UNRECOGNIZED","errors":[]}`, nil
+			return `{"overallAccessState":"UNRECOGNIZED"}`, nil
 		}
-		return fmt.Sprintf(`{"access":%q,"errors":[]}`, access), nil
+		overall, allow, deny := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED"
+		switch access {
+		case "NOT_GRANTED":
+			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		case "UNKNOWN_CONDITIONAL":
+			overall, allow = "UNKNOWN_CONDITIONAL", "ALLOW_ACCESS_STATE_UNKNOWN_CONDITIONAL"
+		case "UNKNOWN_INFO_DENIED":
+			overall, allow = "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_UNKNOWN_INFO"
+		}
+		return fmt.Sprintf(`{"overallAccessState":%q,"allowPolicyExplanation":{"allowAccessState":%q},"denyPolicyExplanation":{"denyAccessState":%q}}`, overall, allow, deny), nil
+
 	case "iam service-accounts list":
 		items := make([]string, 0, len(simulator.accounts))
 		for email, uniqueID := range simulator.accounts {

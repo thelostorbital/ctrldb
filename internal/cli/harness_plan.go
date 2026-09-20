@@ -28,12 +28,14 @@ const (
 )
 
 type planFlags struct {
+	initialPermissions                             bool
 	manifest, account, gcloud, priceTable, planOut string
 }
 
 func (run *invocation) plan(args []string) int {
 	set := newFlagSet("test-harness plan", run.stderr)
 	var flags planFlags
+	set.BoolVar(&flags.initialPermissions, "initial-permissions", false, "verify project permissions and explicitly defer resource checks until creation")
 	set.StringVar(&flags.manifest, "manifest", "", "path to the disposable environment manifest")
 	set.StringVar(&flags.account, "account", "", "explicit human account used for the read-only preflight")
 	set.StringVar(&flags.gcloud, "gcloud", "", "absolute path to the gcloud executable")
@@ -58,11 +60,10 @@ func (run *invocation) plan(args []string) int {
 // sealed read-only observation -> compile -> exclusive write. Every failure
 // returns before the next stage and never writes.
 func (run *invocation) compilePlan(ctx context.Context, flags planFlags) (int, error) {
-	manifest, err := os.ReadFile(flags.manifest)
-	if err != nil {
-		return ExitError, fmt.Errorf("read manifest: %w", err)
+	document, err := readManifest(flags.manifest)
+	if errors.Is(err, errManifestRead) {
+		return ExitError, err
 	}
-	document, err := config.DecodeManifest(manifest)
 	if err != nil {
 		return ExitPreconditionFailed, fmt.Errorf("manifest rejected: %w", err)
 	}
@@ -110,7 +111,7 @@ func (run *invocation) compilePlan(ctx context.Context, flags planFlags) (int, e
 		return ExitPreconditionFailed, fmt.Errorf("pricing evidence: %w", err)
 	}
 	permissionRequest := PermissionRequest{Account: flags.account, Project: configuration.Project(), Configuration: configuration,
-		Preflight: preflight, Now: evidenceAt}
+		Preflight: preflight, Now: evidenceAt, InitialOnly: flags.initialPermissions}
 	var permissions bootstrap.PermissionEvidence
 	if run.providers.Permissions != nil {
 		permissions, err = run.providers.Permissions.Prove(ctx, permissionRequest)
@@ -122,6 +123,13 @@ func (run *invocation) compilePlan(ctx context.Context, flags planFlags) (int, e
 	}
 	compileAt, err := run.sampleTime(evidenceAt)
 	if err != nil {
+		return ExitPreconditionFailed, err
+	}
+	if flags.initialPermissions {
+		if err := bootstrap.ValidateInitialPermissionEvidence(configuration, flags.account, permissions, compileAt); err != nil {
+			return ExitPreconditionFailed, err
+		}
+	} else if err := bootstrap.ValidateConfigurationPermissionEvidence(configuration, flags.account, permissions, compileAt); err != nil {
 		return ExitPreconditionFailed, err
 	}
 	planID, err := newPlanID()
@@ -232,9 +240,14 @@ func (run *invocation) proveBootstrapPermissions(ctx context.Context, gcloudPath
 		_ = os.Remove(scratch)
 		return bootstrap.PermissionEvidence{}, fmt.Errorf("permission client: %w", clientErr)
 	}
-	evidence, proofErr := client.ProveBootstrapPermissions(ctx, gcp.BootstrapPermissionProofRequest{
-		Account: request.Account, Configuration: request.Configuration, Preflight: request.Preflight,
-	})
+	proofRequest := gcp.BootstrapPermissionProofRequest{Account: request.Account, Configuration: request.Configuration, Preflight: request.Preflight}
+	var evidence bootstrap.PermissionEvidence
+	var proofErr error
+	if request.InitialOnly {
+		evidence, proofErr = client.ProveBootstrapInitialPermissions(ctx, proofRequest)
+	} else {
+		evidence, proofErr = client.ProveBootstrapPermissions(ctx, proofRequest)
+	}
 	cleanupErr := os.Remove(scratch)
 	if proofErr != nil {
 		return bootstrap.PermissionEvidence{}, proofErr

@@ -14,10 +14,15 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
-func storageFixturePlan(t *testing.T) bootstrap.CompiledPlan {
+func storageFixturePlan(t *testing.T, prefixes ...string) bootstrap.CompiledPlan {
+	t.Helper()
+	return storagePermissionFixturePlan(t, false, prefixes...)
+}
+
+func storagePermissionFixturePlan(t *testing.T, staged bool, prefixes ...string) bootstrap.CompiledPlan {
 	t.Helper()
 	createdAt := storageTestNow.Add(-10 * time.Minute)
-	configuration := validHarnessConfiguration(t)
+	configuration := validHarnessConfiguration(t, prefixes...)
 	services := make([]observation.APIService, 0)
 	for _, service := range bootstrap.RequiredAPIs() {
 		services = append(services, observation.APIService{Name: service, State: observation.APIEnabled})
@@ -52,6 +57,13 @@ func storageFixturePlan(t *testing.T) bootstrap.CompiledPlan {
 	}
 	request.Permissions = bootstrap.PermissionEvidence{Account: storageTestAccount, Project: storageTestProject, Schema: bootstrap.PermissionEvidenceSchemaV2,
 		ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute), Grants: grants}
+	if staged {
+		request.Permissions.Schema = bootstrap.PermissionEvidenceSchemaV3
+		request.Permissions.Grants, request.Permissions.Deferred, err = bootstrap.InitialPermissionCatalogue(configuration, storageTestAccount)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	request.Permissions.Revision = revisionOf(t, request.Permissions)
 	plan, err := bootstrap.Compile(request)
 	if err != nil {

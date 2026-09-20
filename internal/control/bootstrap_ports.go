@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
 
 type BucketObservation struct {
@@ -73,4 +74,10 @@ type BootstrapLifecycleMutationPort interface {
 	Document(context.Context, BootstrapEnvelopeV2, BootstrapLockHandleV2) error
 	ProviderQuiescent(context.Context) (bool, error)
 	Finalize(context.Context, BootstrapEnvelopeV2, BootstrapLockHandleV2, RecordRefV1) error
+}
+
+// BootstrapPermissionProver reads current permission decisions for the exact
+// sealed step. It cannot replace resource observations or ownership admission.
+type BootstrapPermissionProver interface {
+	ProveStepPermissions(context.Context, bootstrap.CompiledPlan, string) (bootstrap.PermissionEvidence, error)
 }

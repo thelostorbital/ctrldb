@@ -23,7 +23,7 @@ type NetworkCleanupResult struct {
 	VerifiedAbsent bool
 }
 
-// CompensateNetworkClaim is the only enabled network deletion entrance. Plain
+// CompensateNetworkClaim is the durable network/firewall deletion entrance. Plain
 // creation structs and CompensateStep cannot confer deletion capability. The
 // control store must first verify the original immutable creation records and
 // persist an exact cleanup intent under current continuous lock ownership.
@@ -46,13 +46,15 @@ func (client *NetworkClient) CompensateNetworkClaim(ctx context.Context, claim *
 			break
 		}
 	}
-	if intent.Kind != bootstrap.IntentNetwork || intent.Compensation == "" {
+	if (intent.Kind != bootstrap.IntentNetwork && intent.Kind != bootstrap.IntentFirewall) || intent.Compensation == "" {
 		return NetworkCleanupResult{}, networkError(NetworkFailureIntent, "cleanup intent")
 	}
 	var resources []bootstrap.DesiredResource
 	for _, resource := range compiled.DesiredResources() {
-		if resource.ID == record.Resource.ResourceID {
-			resources = append(resources, resource)
+		for _, id := range intent.ResourceIDs {
+			if resource.ID == id {
+				resources = append(resources, resource)
+			}
 		}
 	}
 	auth := record.Authorization
@@ -69,7 +71,13 @@ func (client *NetworkClient) CompensateNetworkClaim(ctx context.Context, claim *
 	if err != nil {
 		return NetworkCleanupResult{}, err
 	}
-	if len(expected) != 1 {
+	var selected *expectedNetworkResource
+	for i := range expected {
+		if expected[i].resource.ID == record.Resource.ResourceID {
+			selected = &expected[i]
+		}
+	}
+	if selected == nil {
 		return NetworkCleanupResult{}, networkError(NetworkFailureTarget, "cleanup resource")
 	}
 	creation := record.Resource.NetworkCreation
@@ -78,8 +86,8 @@ func (client *NetworkClient) CompensateNetworkClaim(ctx context.Context, claim *
 	for _, route := range creation.Routes {
 		proof.Routes = append(proof.Routes, NetworkRouteEvidence{IncarnationID: route.IncarnationID, Name: route.Name, ProviderID: route.ProviderID, CreationTime: route.CreationTime})
 	}
-	resource := expected[0].resource
-	item := compensableNetworkResource{expected: expected[0], record: NetworkCreatedResource{OperationID: auth.OperationID, StepID: auth.StepID,
+	resource := selected.resource
+	item := compensableNetworkResource{expected: *selected, record: NetworkCreatedResource{OperationID: auth.OperationID, StepID: auth.StepID,
 		Attempt: auth.Attempt, ResourceID: resource.ID, Kind: resource.Kind, Name: resource.Name, Project: resource.Project,
 		Location: resource.Location, ProviderID: resource.ProviderID, IncarnationID: proof.IncarnationID, CreationEvidence: proof}}
 	stepContext, cancel := context.WithTimeout(ctx, stepTimeout(intent))

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
@@ -23,15 +24,24 @@ type NetworkDeletionEvidence struct {
 }
 
 // deleteRecordedNetwork accepts only the original creation evidence. Compute's
-// network DELETE path accepts an immutable numeric ID; resource names cannot
+// network and firewall DELETE paths accept an immutable numeric ID; names cannot
 // be numeric. A replacement at the old name is therefore never a delete target.
 // Custom routes and network attachments are provider-enforced dependencies:
-// concurrent attachment causes deletion to fail, not an automatic cascade.
+// concurrent attachment causes network deletion to fail, not an automatic
+// cascade. Firewall cleanup also requires an empty workload inventory.
 func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item compensableNetworkResource, authorize func() error) (*NetworkDeletionEvidence, error) {
 	expected := item.expected
 	proof := item.record.CreationEvidence
+	firewall := expected.resource.Kind == bootstrap.ResourceFirewall
+	routeCount := 1
+	if firewall {
+		routeCount = 0
+	}
+	if !firewall && expected.resource.Kind != bootstrap.ResourceNetwork {
+		return nil, networkError(NetworkFailureUnsupported, "cleanup resource kind")
+	}
 	if proof == nil || proof.IncarnationID != item.record.IncarnationID || !validNetworkID(proof.OperationID) ||
-		!networkNamePattern.MatchString(proof.OperationName) || len(proof.Routes) != 1 || proof.InsertTime.IsZero() ||
+		!networkNamePattern.MatchString(proof.OperationName) || len(proof.Routes) != routeCount || proof.InsertTime.IsZero() ||
 		proof.CreationTime.IsZero() || proof.EndTime.Before(proof.CreationTime) || proof.EndTime.After(client.clock().UTC()) {
 		return nil, networkError(NetworkFailureUnsupported, "compensation requires complete creation evidence")
 	}
@@ -56,12 +66,14 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 		!original.InsertTime.Equal(proof.InsertTime) || !original.EndTime.Equal(proof.EndTime) {
 		return nil, networkError(NetworkFailureUnverified, "compensation insertion changed")
 	}
-	routes, err := client.observeCreatedNetworkRoutes(ctx, expected, *proof)
-	if err != nil {
-		return nil, err
-	}
-	if routes[0] != proof.Routes[0] {
-		return nil, expected.drift("automatic route changed")
+	if !firewall {
+		routes, err := client.observeCreatedNetworkRoutes(ctx, expected, *proof)
+		if err != nil {
+			return nil, err
+		}
+		if routes[0] != proof.Routes[0] {
+			return nil, expected.drift("automatic route changed")
+		}
 	}
 	// An empty list is the only accepted dependency/pre-existing operation
 	// state. Lists exhaust pagination through the pinned SDK, without --limit.
@@ -72,6 +84,14 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 		globalArguments(expected.command, "compute", "firewall-rules", "list", networkFilter, "--format=json(id)"),
 		globalArguments(expected.command, "compute", "operations", "list", "--global",
 			"--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id)"),
+	}
+	if firewall {
+		if err := client.requireNoFirewallWorkloads(ctx, expected); err != nil {
+			return nil, err
+		}
+		queries = [][]string{
+			globalArguments(expected.command, "compute", "operations", "list", "--global", "--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id)"),
+		}
 	}
 	for _, query := range queries {
 		data, err := client.run(ctx, query, expected.resource.ID+" deletion dependencies")
@@ -92,9 +112,13 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 	if err := authorize(); err != nil {
 		return nil, err
 	}
+	collection := "networks"
+	if firewall {
+		collection = "firewall-rules"
+	}
 	started := client.clock().UTC()
 	result, err := client.boundary.Run(ctx, runner.Request{Executable: client.executable,
-		Arguments:   globalArguments(expected.command, "compute", "networks", "delete", proof.IncarnationID, "--format=json"),
+		Arguments:   globalArguments(expected.command, "compute", collection, "delete", proof.IncarnationID, "--format=json"),
 		Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout,
 		StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit})
 	if err != nil || result.ExitCode != 0 {
@@ -110,12 +134,13 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 	if err != nil {
 		return nil, err
 	}
-	// An independently read inventory must prove both original incarnations
-	// absent. Never interpret a successful API call as complete cleanup.
-	for _, query := range [][]string{
-		globalArguments(expected.command, "compute", "networks", "list", "--filter=id="+proof.IncarnationID, "--format=json(id)"),
-		globalArguments(expected.command, "compute", "routes", "list", "--filter=id="+proof.Routes[0].IncarnationID, "--format=json(id)"),
-	} {
+	// Independently read inventory must prove the original resource and any
+	// automatic route absent. An API success alone is not complete cleanup.
+	inventories := [][]string{globalArguments(expected.command, "compute", collection, "list", "--filter=id="+proof.IncarnationID, "--format=json(id)")}
+	if !firewall {
+		inventories = append(inventories, globalArguments(expected.command, "compute", "routes", "list", "--filter=id="+proof.Routes[0].IncarnationID, "--format=json(id)"))
+	}
+	for _, query := range inventories {
 		data, err := client.run(ctx, query, expected.resource.ID+" deletion inventory")
 		if err != nil || !emptyNetworkInventory(data) {
 			return deletion, networkMutationError(NetworkFailureUnverified, "network deletion inventory", domain.MutationOccurred)
@@ -169,5 +194,9 @@ func verifyNetworkDeletion(data []byte, expected expectedNetworkResource, incarn
 // Compute may return either the canonical name or the exact numeric selector
 // used by DELETE. The independently returned targetId is always checked too.
 func networkDeletionTargetMatches(expected expectedNetworkResource, incarnation, link string) bool {
-	return expected.identityMatches(expected.resource.Name, link) || computeSelfLinkMatches(link, networkProvider(expected.command.project, "global", "networks", incarnation))
+	collection := "networks"
+	if expected.resource.Kind == bootstrap.ResourceFirewall {
+		collection = "firewalls"
+	}
+	return expected.identityMatches(expected.resource.Name, link) || computeSelfLinkMatches(link, networkProvider(expected.command.project, "global", collection, incarnation))
 }

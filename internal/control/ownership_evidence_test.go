@@ -156,3 +156,26 @@ func TestOwnershipEvidenceRejectsReadbackDelayAndCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestOwnershipEvidenceRejectsCancellationBeforeBridgeCallback(t *testing.T) {
+	manager, store, now := evidenceManager(t, "")
+	snapshot, _, _, err := manager.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := &ownershipRuntime{lock: snapshot, lockStore: store, mode: ownershipLockV2, clock: func() time.Time { return now }, cliVersion: "v0.0.0-test"}
+	requestContext, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store.afterRead = cancel
+	// Model the interval before AfterFunc propagates cancellation: the caller
+	// context is canceled by readback, but the provider context remains live.
+	response := runtime.handle(context.Background(), ownershipRequest{ctx: requestContext, operation: operationObserve})
+	if !errors.Is(response.err, context.Canceled) || response.evidence.FreshAt(now) || response.evidence.SHA256() != "" || runtime.fatal == nil {
+		t.Fatal("canceled request published ownership or left actor unfenced")
+	}
+	before := store.swaps
+	retry := runtime.handle(context.Background(), ownershipRequest{ctx: context.Background(), operation: operationRenew})
+	if retry.err == nil || store.swaps != before {
+		t.Fatal("canceled evidence permitted later renewal")
+	}
+}

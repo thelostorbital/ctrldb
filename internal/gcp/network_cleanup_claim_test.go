@@ -19,6 +19,11 @@ import (
 // provider process is doubled; no synthetic cleanup capability is manufactured.
 func durableNetworkCleanupFixture(t *testing.T) (*control.NetworkCleanupClaim, NetworkTarget, time.Time, *control.MemoryAuditStore) {
 	t.Helper()
+	return durableNetworkResourceCleanupFixture(t, false)
+}
+
+func durableNetworkResourceCleanupFixture(t *testing.T, firewall bool) (*control.NetworkCleanupClaim, NetworkTarget, time.Time, *control.MemoryAuditStore) {
+	t.Helper()
 	ctx := context.Background()
 	plan := storageFixturePlan(t)
 	envelope := verifiedClaimEnvelope(t, plan)
@@ -89,7 +94,11 @@ func durableNetworkCleanupFixture(t *testing.T) (*control.NetworkCleanupClaim, N
 		OwnerHeartbeatRef: heartbeatRef.Name, OwnerHeartbeat: &heartbeatRef.Descriptor, OwnerHeartbeatSHA256: heartbeatRef.RecordSHA256,
 		OwnerEpoch: 1, HolderSessionID: holder.SessionID, LockRef: lockName.String(), Lock: &lockDescriptor, LockSHA256: lock.RecordSHA256, AcquisitionID: acquisition}
 	preflight := verifiedClaimPreflight(t, now)
-	original := verifiedClaimForStep(t, plan, envelope, "t1-network", preflight).Record
+	step := "t1-network"
+	if firewall {
+		step = "t4-firewall"
+	}
+	original := verifiedClaimForStep(t, plan, envelope, step, preflight).Record
 	auth := control.StoragePhaseAuthorization{Phase: original.Phase, StepID: original.StepID, Attempt: 1, Authority: authority,
 		ApprovalRef: approvalRef.Name, Approval: envelope.Approval, ExecutingIdentity: original.ExecutingIdentity,
 		ObservationRevision: preflight.Revision(), ObservedAt: preflight.ObservedAt(), ObservationValidUntil: preflight.ValidUntil(),
@@ -108,6 +117,12 @@ func durableNetworkCleanupFixture(t *testing.T) (*control.NetworkCleanupClaim, N
 		NetworkCreation: &control.BootstrapNetworkCreationV1{IncarnationID: networkIncarnation, CreationTime: now, OperationID: "2001",
 			OperationName: "operation-example", InsertTime: now, EndTime: now, Routes: []control.BootstrapNetworkRouteV1{{IncarnationID: "3001",
 				Name: "default-route-example", ProviderID: "projects/example-project/global/routes/default-route-example", CreationTime: now}}}}
+	resources := []control.BootstrapResultResourceV1{resource}
+	if firewall {
+		resources[0].NetworkCreation.IncarnationID = iapIncarnation
+		resources[0].NetworkCreation.Routes = nil
+		resources = append(resources, control.BootstrapResultResourceV1{ResourceID: original.Resources[1].ResourceID, ProviderID: original.Resources[1].ProviderID, Outcome: control.ResultUnknown, ObservedStateFingerprint: original.Resources[1].DesiredStateFingerprint})
+	}
 	writer, err := store.ArmResultWriter(creationClaim)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +132,7 @@ func durableNetworkCleanupFixture(t *testing.T) (*control.NetworkCleanupClaim, N
 		PlanID: envelope.PlanID, PlanV1Hash: envelope.PlanV1Hash, PlanDocumentSHA256: envelope.PlanDocumentSHA256, ContractHash: envelope.ContractHash,
 		EnvelopeSHA256: envelope.EnvelopeSHA256, EnvelopeBindingSHA256: envelope.EnvelopeBindingSHA256, Phase: original.Phase, StepID: original.StepID, Attempt: 1,
 		ClaimRef: creationClaim.Ref.Name, Claim: creationClaim.Ref.Descriptor, ClaimSHA256: original.RecordSHA256,
-		CallIssued: true, Outcome: control.ResultUnknown, Resources: []control.BootstrapResultResourceV1{resource}, ErrorClass: control.ResultErrorUnknown,
+		CallIssued: true, Outcome: control.ResultUnknown, Resources: resources, ErrorClass: control.ResultErrorUnknown,
 		NextLifecycleState: control.ResultRecoveryRequired, RecordedAt: now})
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +149,12 @@ func durableNetworkCleanupFixture(t *testing.T) (*control.NetworkCleanupClaim, N
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanup, err := store.ClaimNetworkCleanup(ctx, auth, compensation)
+	var cleanup *control.NetworkCleanupClaim
+	if firewall {
+		cleanup, err = store.ClaimFirewallCleanup(ctx, auth, compensation, resource.ResourceID)
+	} else {
+		cleanup, err = store.ClaimNetworkCleanup(ctx, auth, compensation)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

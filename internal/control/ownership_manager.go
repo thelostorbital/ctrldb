@@ -192,6 +192,12 @@ func (runtime *ownershipRuntime) handle(ctx context.Context, request ownershipRe
 		return ownershipResponse{mode: runtime.mode, err: err}
 	}
 	defer func() {
+		// AfterFunc cancellation propagation runs asynchronously. The originating
+		// request may already be canceled while the bridged context still looks
+		// live. Never publish ownership evidence or success across that boundary.
+		if response.err == nil && request.ctx.Err() != nil {
+			response = ownershipResponse{mode: runtime.mode, err: request.ctx.Err()}
+		}
 		// A failed ownership operation may have reached the provider. Never
 		// silently retry, renew or release after an ambiguous/lost lease.
 		if response.err != nil && (request.operation == operationAdopt || request.operation == operationRenew || request.operation == operationContinuity || request.operation == operationRelease || request.operation == operationObserve) {

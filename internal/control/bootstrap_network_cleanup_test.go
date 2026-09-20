@@ -14,18 +14,37 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
 
-type cleanupNetworkLifecycle struct{ terminalHookLifecycle }
+type cleanupNetworkLifecycle struct {
+	terminalHookLifecycle
+	cleanupStep string
+}
 
 func (port *cleanupNetworkLifecycle) ExecuteClaimedStep(ctx context.Context, claim VerifiedPhaseClaim) (ClaimedStepObservation, error) {
-	if claim.Record.StepID != "t1-network" {
+	step := port.cleanupStep
+	if step == "" {
+		step = "t1-network"
+	}
+	if claim.Record.StepID != step {
 		return port.coordinatorLifecyclePort.ExecuteClaimedStep(ctx, claim)
 	}
-	resource := coordinatorResultResource(claim.Record.Resources[0], ResultUnknown)
-	resource.NetworkCreation = networkEvidenceFixture(claim.Record.ClaimedAt)
-	return ClaimedStepObservation{Resources: []BootstrapResultResourceV1{resource}}, context.Canceled
+	var resources []BootstrapResultResourceV1
+	for _, expected := range claim.Record.Resources {
+		resource := coordinatorResultResource(expected, ResultUnknown)
+		resource.NetworkCreation = networkEvidenceFixture(claim.Record.ClaimedAt)
+		if claim.Record.Phase == bootstrap.IntentFirewall {
+			resource.NetworkCreation.Routes = nil
+		}
+		resources = append(resources, resource)
+	}
+	return ClaimedStepObservation{Resources: resources}, context.Canceled
 }
 
 func cleanupStoreFixture(t *testing.T, staged ...bool) (*AuditProtocolStore, *MemoryAuditStore, *MemoryControlStore, StoragePhaseAuthorization, func() time.Time) {
+	t.Helper()
+	return cleanupResourceStoreFixture(t, "t1-network", staged...)
+}
+
+func cleanupResourceStoreFixture(t *testing.T, step string, staged ...bool) (*AuditProtocolStore, *MemoryAuditStore, *MemoryControlStore, StoragePhaseAuthorization, func() time.Time) {
 	t.Helper()
 	coordinator, audit, state, lifecycle := terminalCoordinatorFixture(t, staged...)
 	if len(staged) > 0 && staged[0] {
@@ -38,12 +57,12 @@ func cleanupStoreFixture(t *testing.T, staged ...bool) (*AuditProtocolStore, *Me
 			return err
 		}
 	}
-	coordinator.options.LifecyclePort = &cleanupNetworkLifecycle{terminalHookLifecycle: *lifecycle}
+	coordinator.options.LifecyclePort = &cleanupNetworkLifecycle{terminalHookLifecycle: *lifecycle, cleanupStep: step}
 	if _, err := coordinator.Run(context.Background()); !errors.Is(err, ErrBootstrapRecoveryRequired) {
 		t.Fatalf("expected partial creation: %v", err)
 	}
 	envelope := coordinator.options.Envelope
-	name, err := BootstrapClaimObjectName(envelope.Environment, envelope.OperationID, "t1-network", 1)
+	name, err := BootstrapClaimObjectName(envelope.Environment, envelope.OperationID, step, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,10 +49,8 @@ func (value *BootstrapNetworkCleanupV1) validateCore() error {
 	if _, err := ParseBootstrapPhaseClaimV1(encoded); err != nil {
 		return err
 	}
-	if value.Schema != networkCleanupSchema || auth.Phase != bootstrap.IntentNetwork || auth.Authority.Kind != AuthorityLockV2 ||
-		len(auth.Resources) != 1 || value.Resource.ResourceID != auth.Resources[0].ResourceID ||
-		value.Resource.ProviderID != auth.Resources[0].ProviderID || value.Resource.ObservedStateFingerprint != auth.Resources[0].DesiredStateFingerprint ||
-		value.Resource.NetworkCreation == nil || len(value.Resource.NetworkCreation.Routes) != 1 ||
+	if value.Schema != networkCleanupSchema || auth.Authority.Kind != AuthorityLockV2 ||
+		!cleanupResourceMatches(auth, value.Resource) ||
 		!validNetworkCreation(value.Resource, auth.Project, auth.ClaimedAt) ||
 		!validDescriptor(value.CreationClaim.Descriptor) || !validDescriptor(value.CreationResult.Descriptor) ||
 		!sha256Pattern.MatchString(value.CreationClaim.RecordSHA256) || !sha256Pattern.MatchString(value.CreationResult.RecordSHA256) ||
@@ -67,6 +66,34 @@ func (value *BootstrapNetworkCleanupV1) validateCore() error {
 		return invalidBootstrapRecord("cleanup result path")
 	}
 	return nil
+}
+
+// cleanupResourceMatches selects one resource from the complete authorized
+// step. It never narrows the step authorization or infers custody for siblings.
+func cleanupResourceMatches(auth BootstrapPhaseClaimV1, resource BootstrapResultResourceV1) bool {
+	proof := resource.NetworkCreation
+	if proof == nil {
+		return false
+	}
+	prefix := "projects/" + auth.Project + "/global/"
+	switch auth.Phase {
+	case bootstrap.IntentNetwork:
+		if len(auth.Resources) != 1 || len(proof.Routes) != 1 || !strings.HasPrefix(resource.ProviderID, prefix+"networks/") {
+			return false
+		}
+	case bootstrap.IntentFirewall:
+		if len(auth.Resources) != 2 || len(proof.Routes) != 0 || !strings.HasPrefix(resource.ProviderID, prefix+"firewalls/") {
+			return false
+		}
+	default:
+		return false
+	}
+	for _, expected := range auth.Resources {
+		if resource.ResourceID == expected.ResourceID {
+			return resource.ProviderID == expected.ProviderID && resource.ObservedStateFingerprint == expected.DesiredStateFingerprint
+		}
+	}
+	return false
 }
 
 func ParseBootstrapNetworkCleanupV1(encoded []byte) (BootstrapNetworkCleanupV1, error) {
@@ -112,7 +139,23 @@ func (claim *NetworkCleanupClaim) Record() (BootstrapNetworkCleanupV1, error) {
 // before persisting the exact cleanup intent. Existing intent objects are never
 // adopted, overwritten, or treated as permission to retry an unknown deletion.
 func (store *AuditProtocolStore) ClaimNetworkCleanup(ctx context.Context, authorization StoragePhaseAuthorization, compensation bootstrap.PermissionEvidence) (*NetworkCleanupClaim, error) {
-	if store == nil || ctx == nil || store.control == nil || authorization.Phase != bootstrap.IntentNetwork ||
+	if authorization.Phase != bootstrap.IntentNetwork || len(authorization.Resources) != 1 {
+		return nil, ErrInvalidStoreRequest
+	}
+	return store.claimNetworkResourceCleanup(ctx, authorization, compensation, authorization.Resources[0].ResourceID)
+}
+
+// ClaimFirewallCleanup admits exactly one original firewall from the immutable
+// two-firewall phase result. The sibling requires its own create-only intent.
+func (store *AuditProtocolStore) ClaimFirewallCleanup(ctx context.Context, authorization StoragePhaseAuthorization, compensation bootstrap.PermissionEvidence, resourceID string) (*NetworkCleanupClaim, error) {
+	if authorization.Phase != bootstrap.IntentFirewall || !canonicalIDPattern.MatchString(resourceID) {
+		return nil, ErrInvalidStoreRequest
+	}
+	return store.claimNetworkResourceCleanup(ctx, authorization, compensation, resourceID)
+}
+
+func (store *AuditProtocolStore) claimNetworkResourceCleanup(ctx context.Context, authorization StoragePhaseAuthorization, compensation bootstrap.PermissionEvidence, resourceID string) (*NetworkCleanupClaim, error) {
+	if store == nil || ctx == nil || store.control == nil ||
 		authorization.Authority.Kind != AuthorityLockV2 {
 		return nil, ErrInvalidStoreRequest
 	}
@@ -144,8 +187,20 @@ func (store *AuditProtocolStore) ClaimNetworkCleanup(ctx context.Context, author
 		return nil, invalidBootstrapRecord("cleanup original result readback")
 	}
 	result, err := ParseBootstrapPhaseResultV1(resultObject.Content)
-	if err != nil || ValidateClaimResultBinding(creationClaim, claimRef, result) != nil || len(result.Resources) != 1 {
+	if err != nil || ValidateClaimResultBinding(creationClaim, claimRef, result) != nil {
 		return nil, invalidBootstrapRecord("cleanup original result binding")
+	}
+	var selected *BootstrapResultResourceV1
+	for i := range result.Resources {
+		if result.Resources[i].ResourceID == resourceID {
+			if selected != nil {
+				return nil, invalidBootstrapRecord("duplicate cleanup resource")
+			}
+			selected = &result.Resources[i]
+		}
+	}
+	if selected == nil {
+		return nil, invalidBootstrapRecord("cleanup resource absent from original result")
 	}
 	auth := creationClaim
 	auth.Authority, auth.ObservationRevision = authorization.Authority, authorization.ObservationRevision
@@ -158,7 +213,7 @@ func (store *AuditProtocolStore) ClaimNetworkCleanup(ctx context.Context, author
 	}
 	record := BootstrapNetworkCleanupV1{CompensationEvidence: compensation, Schema: networkCleanupSchema, Authorization: auth, CreationClaim: claimRef,
 		CreationResult: RecordRefV1{Name: resultName.String(), Descriptor: ProviderDescriptor(resultObject.Descriptor), RecordSHA256: result.RecordSHA256},
-		Resource:       result.Resources[0]}
+		Resource:       *selected}
 	encoded, err := sealBootstrapRecord(&record)
 	if err != nil {
 		return nil, err
@@ -225,8 +280,8 @@ func (claim *NetworkCleanupClaim) BeginDispatch(ctx context.Context, now time.Ti
 }
 
 // NetworkCleanupOutcome retains operation evidence even when the final absence
-// check failed. VerifiedAbsent means BOTH recorded network and route IDs were
-// independently absent, not merely that the SDK returned success.
+// check failed. VerifiedAbsent means the original resource and any recorded
+// automatic routes were independently absent, not just that the SDK succeeded.
 type NetworkCleanupOutcome struct {
 	VerifiedAbsent bool       `json:"verifiedAbsent"`
 	OperationID    string     `json:"operationId,omitempty"`

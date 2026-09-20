@@ -642,6 +642,8 @@ func TestPermissionMatricesUseExactEnforcementScopes(t *testing.T) {
 	assertTargets("k1a-audit-handoff", "storage.buckets.get", false, "audit-bucket")
 	assertTargets("k2h-lock-adoption", "storage.objects.create", false, "control-adoption", "pending-harness")
 	assertTargets("k2h-lock-adoption", "storage.objects.update", false, "environment-lock")
+	assertTargets("t1-network", "compute.networks.create", false, "project")
+	assertTargets("t1-network", "compute.networks.get", false, "test-network")
 	assertTargets("t1-network", "compute.networks.delete", true, "test-network")
 	assertTargets("t1-network", "compute.networks.list", true, "project")
 	assertTargets("t5-identities", "iam.serviceAccounts.setIamPolicy", false,

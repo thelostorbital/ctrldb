@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	CompiledPlanSchemaV7       = "ctrldb.ctrlboard.dev/wf-test-plan/v7"
+	PermissionEvidenceSchemaV3 = "ctrldb.ctrlboard.dev/permission-evidence/v3"
 	CompiledPlanSchemaV6       = "ctrldb.ctrlboard.dev/wf-test-plan/v6"
 	PermissionEvidenceSchemaV2 = "ctrldb.ctrlboard.dev/permission-evidence/v2"
 	WorkflowID                 = isolation.WFTestWorkflowID
@@ -137,8 +139,9 @@ type PermissionGrant struct {
 	Granted bool `json:"granted"`
 }
 
-// PermissionEvidence binds the complete pre-mutation grant set to the human,
-// project, and freshness window used to compile the plan.
+// PermissionEvidence binds permission observations to the human, project, and
+// freshness window. V2 contains complete positive evidence; V3 is planning-only
+// and separates verified project grants from deferred resource requirements.
 type PermissionEvidence struct {
 	Account    string            `json:"account"`
 	Project    string            `json:"project"`
@@ -147,6 +150,8 @@ type PermissionEvidence struct {
 	ObservedAt time.Time         `json:"observedAt"`
 	ValidUntil time.Time         `json:"validUntil"`
 	Grants     []PermissionGrant `json:"grants"`
+	// Deferred tuples are requirements, never positive permission evidence.
+	Deferred []PermissionRequirement `json:"deferred,omitempty"`
 }
 
 // ResourceKind is the closed set of provider objects referenced by M1-04.
@@ -492,3 +497,9 @@ func (value CompiledPlan) CleanupCapabilities() []isolation.CleanupCapability {
 func (value CompiledPlan) Intents() []StepIntent { return cloneIntents(value.payload.Intents) }
 func (value CompiledPlan) Risks() RiskSummary    { return cloneRisks(value.payload.Risks) }
 func (value CompiledPlan) DocumentHash() string  { return value.documentHash }
+
+// RequiresStepPermissionEvidence identifies plans whose initial observations
+// explicitly defer resource checks. It exposes no mutable plan state.
+func (value CompiledPlan) RequiresStepPermissionEvidence() bool {
+	return value.payload.Permissions.Schema == PermissionEvidenceSchemaV3
+}

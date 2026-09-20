@@ -68,25 +68,26 @@ func RequiredAPIs() []string {
 }
 
 type stepDefinition struct {
-	id                      string
-	kind                    IntentKind
-	identity                domain.ExecutionIdentity
-	resourceIDs             []string
-	dependencies            []string
-	preconditions           []string
-	verification            []string
-	retry                   domain.RetryPolicy
-	timeoutSeconds          int64
-	cancelSafe              bool
-	compensation            string
-	ponr                    PointOfNoReturnClass
-	transition              *HarnessTransition
-	permissions             []string
-	forwardPermissions      []PermissionRequirement
-	compensationPermissions []PermissionRequirement
-	summary                 string
-	success                 string
-	failure                 domain.FailureBehavior
+	storageObjectPolicyLookup bool
+	id                        string
+	kind                      IntentKind
+	identity                  domain.ExecutionIdentity
+	resourceIDs               []string
+	dependencies              []string
+	preconditions             []string
+	verification              []string
+	retry                     domain.RetryPolicy
+	timeoutSeconds            int64
+	cancelSafe                bool
+	compensation              string
+	ponr                      PointOfNoReturnClass
+	transition                *HarnessTransition
+	permissions               []string
+	forwardPermissions        []PermissionRequirement
+	compensationPermissions   []PermissionRequirement
+	summary                   string
+	success                   string
+	failure                   domain.FailureBehavior
 }
 
 // Compile validates all immutable inputs and seals a deterministic WF-TEST-01
@@ -109,17 +110,17 @@ func Compile(request CompileRequest) (CompiledPlan, error) {
 	if err != nil {
 		return CompiledPlan{}, err
 	}
-	definitions, err := bindStepPermissionMatrices(stepRegistry(desiredResources), desiredResources, desired.Account)
+	definitions, err := bindStepPermissionMatrices(planningStepRegistry(desiredResources, request.Permissions), desiredResources, desired.Account)
 	if err != nil {
 		return CompiledPlan{}, err
 	}
-	if err := validatePermissionEvidence(request.Permissions, definitions, request.Preflight.Account(), request.Configuration.Project(), request.CreatedAt); err != nil {
+	if err := validatePlanningPermissionEvidence(request.Permissions, definitions, request.Preflight.Account(), request.Configuration.Project(), request.CreatedAt); err != nil {
 		return CompiledPlan{}, err
 	}
 	plan, contract, err := buildPlanValues(
 		request.PlanID, request.Configuration.Project(), request.Configuration.Environment(), request.Preflight.Account(),
 		request.CreatedAt, request.ExpiresAt, request.LocalPolicyHash, request.ApprovedPolicyHash,
-		request.Pricing, definitions, desiredResources, limits,
+		request.Pricing, definitions, desiredResources, limits, request.Permissions,
 	)
 	if err != nil {
 		return CompiledPlan{}, err
@@ -312,7 +313,7 @@ func validatePermissionEvidence(
 	account, project string,
 	at time.Time,
 ) error {
-	if evidence.Schema != PermissionEvidenceSchemaV2 || evidence.Account != account || evidence.Project != project ||
+	if evidence.Schema != PermissionEvidenceSchemaV2 || len(evidence.Deferred) != 0 || evidence.Account != account || evidence.Project != project ||
 		!validUTC(evidence.ObservedAt) || !validUTC(evidence.ValidUntil) ||
 		!evidence.ObservedAt.Before(evidence.ValidUntil) || at.Before(evidence.ObservedAt) || !at.Before(evidence.ValidUntil) ||
 		!sha256Pattern.MatchString(evidence.Revision) {
@@ -394,17 +395,18 @@ func HarnessDesiredStateMatches(desired HarnessDesiredState, configuration confi
 }
 
 func desiredStateFor(configuration config.HarnessConfiguration, account string) HarnessDesiredState {
+	names := configuration.Names()
 	desired := HarnessDesiredState{
 		Account: account, Project: configuration.Project(), Environment: configuration.Environment(), Region: configuration.Region(), Zone: configuration.Zone(),
 		CIDR: configuration.CIDR(), NamePrefix: configuration.NamePrefix(), Labels: configuration.Labels(), ControlBucket: configuration.ControlBucket(),
 		AuditBucket: configuration.AuditBucket(), VPC: configuration.VPC(), Subnet: configuration.Subnet(),
-		Router: configuration.Router(), NAT: configuration.NAT(), IAPFirewall: iapFirewallName,
-		InternalFirewall: internalFirewallName, NodeTag: testNodeTag,
+		Router: configuration.Router(), NAT: configuration.NAT(), IAPFirewall: names.IAPFirewall,
+		InternalFirewall: names.InternalFirewall, NodeTag: names.NodeTag,
 		OperatorPrincipal: configuration.OperatorPrincipal(), DestructivePrincipal: configuration.DestructivePrincipal(),
 		VMPrincipal: configuration.VMPrincipal(), WipePrincipal: configuration.WipeServiceAccount(),
-		CIPrincipal: configuration.CIPrincipal(), OperatorRole: operatorRoleName,
-		DestructiveRole: destructiveRoleName, OperatorSupportRole: operatorSupportRoleName,
-		DestructiveSupportRole: destructiveSupportRoleName, SubnetUserRole: subnetUserRoleName,
+		CIPrincipal: configuration.CIPrincipal(), OperatorRole: names.OperatorRole,
+		DestructiveRole: names.DestructiveRole, OperatorSupportRole: names.OperatorSupportRole,
+		DestructiveSupportRole: names.DestructiveSupportRole, SubnetUserRole: names.SubnetUserRole,
 		WipeRunJob:             configuration.WipeRunJob(),
 		WipeSchedulerJob:       configuration.WipeSchedulerJob(),
 		WipeMaxLifetimeSeconds: int64(configuration.Caps().MaxLifetime() / time.Second),
@@ -628,6 +630,7 @@ func buildPlanValues(
 	definitions []stepDefinition,
 	desiredResources []DesiredResource,
 	limits RunLimits,
+	evidence PermissionEvidence,
 ) (domain.Plan, domain.ExecutionContract, error) {
 	planResources := make([]domain.PlanResource, len(definitions))
 	steps := make([]domain.PlanStep, len(definitions))
@@ -660,7 +663,7 @@ func buildPlanValues(
 		}
 		for _, permission := range definition.permissions {
 			permissions = append(permissions, domain.PlanPermission{StepID: definition.id, Identity: definition.identity,
-				Permission: permission, Resource: planResource, Granted: true})
+				Permission: permission, Resource: planResource, Granted: planningPermissionGranted(evidence, definition.id, permission)})
 		}
 		effect := domain.StepEffectMutation
 		if definition.kind == IntentIsolationGate {
@@ -694,7 +697,7 @@ func buildPlanValues(
 		Principal: account, CreatedAt: createdAt, ExpiresAt: expiresAt,
 		ApprovalClass: domain.ApprovalSecuritySensitive, CoolingOffSeconds: 0,
 		Identity: domain.DefaultIdentityPlan(), PolicyHash: domain.PlanPolicyHash{Local: localPolicyHash, Approved: approvedPolicyHash, Match: true},
-		Resources: planResources, Preconditions: planPreconditions(), Permissions: permissions, Steps: steps,
+		Resources: planResources, Preconditions: planningPreconditions(evidence), Permissions: permissions, Steps: steps,
 		Cost: domain.PlanCost{RunRate: domain.PlanCostRate{AmountUSD: estimateUSD, Period: "run"},
 			Items:  []domain.PlanCostItem{{Resource: "wf-test-01", Kind: "test-harness", AmountUSD: estimateUSD}},
 			Source: domain.CostSourceListPriceTable, PriceTableDate: pricing.PriceTableDate,

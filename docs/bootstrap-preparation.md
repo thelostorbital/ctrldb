@@ -4,6 +4,28 @@
 with local files. They do not construct a cloud client, consult credentials,
 acquire a cloud lock, or execute a bootstrap. Live `apply` remains disabled.
 
+## Permission review
+
+Saved-plan review distinguishes three permission decisions:
+
+- `allow`: the saved evidence contains the exact positive grant.
+- `deferred`: the target-dependent check has not been completed.
+- `requires-proof`: the requirement has no positive evidence in this review,
+  including rollback permissions.
+
+These are observations in the saved plan, not current execution authority.
+The compiler supports planning-only permission evidence v3 in saved-plan v7:
+verified project grants and deferred resource checks remain separate. Dispatch
+requires fresh, complete evidence for the exact step; renewing that evidence
+cannot extend the approved plan lifetime. The CLI still blocks live apply.
+
+Complete permission evidence v2 uses saved-plan v6. Plans made with the old,
+incorrect network-creation permission scope must be regenerated and reviewed;
+network creation is checked on the project. Old hashes and approvals cannot be
+carried over to the corrected plan. Schema relabeling is rejected.
+
+## Local approval records
+
 The two approval steps resolve an ordering constraint: `BootstrapEnvelopeV2`
 contains the approval of the plan, so its final hash exists only after that
 approval has been recorded. Confirmation of the resulting envelope is a

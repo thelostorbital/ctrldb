@@ -109,7 +109,7 @@ func refreshPermissionRevision(t *testing.T, evidence *PermissionEvidence) {
 	evidence.Revision = revision
 }
 
-func validHarnessConfiguration(t *testing.T) config.HarnessConfiguration {
+func validHarnessConfiguration(t *testing.T, prefixes ...string) config.HarnessConfiguration {
 	t.Helper()
 
 	manifest := fixtureManifest(t)
@@ -137,6 +137,15 @@ func validHarnessConfiguration(t *testing.T) config.HarnessConfiguration {
 	reconciler["runJob"] = "ctrldb-test-wipe"
 	reconciler["serviceAccount"] = "ctrldb-test-wipe@example-project.iam.gserviceaccount.com"
 
+	if len(prefixes) > 1 {
+		t.Fatal("at most one namespace")
+	}
+	if len(prefixes) == 1 {
+		isolation := nestedObject(t, manifest, "spec", "testIsolation")
+		isolation["namePrefix"] = prefixes[0]
+		network := nestedObject(t, isolation, "network")
+		network["vpc"], network["subnet"], network["nat"] = prefixes[0]+"vpc", prefixes[0]+"subnet", prefixes[0]+"nat"
+	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatalf("json.Marshal(manifest) unexpected error: %v", err)

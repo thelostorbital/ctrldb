@@ -428,7 +428,7 @@ func (providers fakeProviders) savedPlan() bootstrap.CompiledPlan {
 	return fixtureCompiledPlan(providers.t)
 }
 
-func fixtureCompiledPlan(t *testing.T) bootstrap.CompiledPlan {
+func fixtureCompiledPlan(t *testing.T, initial ...bool) bootstrap.CompiledPlan {
 	t.Helper()
 	manifest, err := os.ReadFile("testdata/manifest-disposable.json")
 	if err != nil {
@@ -473,6 +473,16 @@ func fixtureCompiledPlan(t *testing.T) bootstrap.CompiledPlan {
 	permissions := bootstrap.PermissionEvidence{
 		Account: fixtureAccount, Project: fixtureProject, Schema: bootstrap.PermissionEvidenceSchemaV2,
 		ObservedAt: fixedNow.Add(-time.Minute), ValidUntil: fixedNow.Add(4 * time.Minute), Grants: grants,
+	}
+	if len(initial) > 1 {
+		t.Fatal("at most one permission mode")
+	}
+	if len(initial) == 1 && initial[0] {
+		permissions.Schema = bootstrap.PermissionEvidenceSchemaV3
+		permissions.Grants, permissions.Deferred, err = bootstrap.InitialPermissionCatalogue(configuration, fixtureAccount)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	permissions.Revision = revision(t, permissions)
 	snapshot, err := config.BuildPolicySnapshot(document)

@@ -277,11 +277,14 @@ func BuildPacket(plan bootstrap.CompiledPlan, now time.Time) Packet {
 	for _, intent := range plan.Intents() {
 		packet.Steps = append(packet.Steps, PacketStep{
 			ID: intent.StepID, Kind: string(intent.Kind), Identity: string(intent.ExecutingIdentity),
-			Resources: intent.ResourceIDs, Permissions: packetPermissions(intent.ForwardPermissions),
+			Resources: intent.ResourceIDs, Permissions: packetForwardPermissions(intent.ForwardPermissions, plan.PermissionEvidence()),
 			CompensationPermissions: packetPermissions(intent.CompensationPermissions), MaxAttempts: intent.Retry.MaxAttempts,
 			TimeoutSeconds: intent.TimeoutSeconds, CancelSafe: intent.CancelSafe, Verification: intent.Verification,
 			Compensation: intent.Compensation, PointOfNoReturn: string(intent.PointOfNoReturn),
 		})
+	}
+	if len(plan.PermissionEvidence().Deferred) != 0 {
+		packet.Blockers = append(packet.Blockers, "resource permission checks remain deferred; exact positive evidence is required before dispatch")
 	}
 	return packet
 }
@@ -293,6 +296,23 @@ func packetCostComponent(component bootstrap.PricingComponentEstimate) PacketCos
 	}
 }
 
+func packetForwardPermissions(requirements []bootstrap.PermissionRequirement, evidence bootstrap.PermissionEvidence) []PacketPermission {
+	result := packetPermissions(requirements)
+	for i, requirement := range requirements {
+		for _, grant := range evidence.Grants {
+			if grant.PermissionRequirement == requirement && grant.Granted {
+				result[i].Decision = "allow"
+			}
+		}
+		for _, pending := range evidence.Deferred {
+			if pending == requirement {
+				result[i].Decision = "deferred"
+			}
+		}
+	}
+	return result
+}
+
 func packetPermissions(requirements []bootstrap.PermissionRequirement) []PacketPermission {
 	result := make([]PacketPermission, 0, len(requirements))
 	for _, requirement := range requirements {
@@ -300,7 +320,7 @@ func packetPermissions(requirements []bootstrap.PermissionRequirement) []PacketP
 			Identity: string(requirement.Identity), Principal: requirement.Principal, Permission: requirement.Permission,
 			ResourceID: requirement.ResourceID, FullResourceName: requirement.FullResourceName,
 			ResourceName: requirement.ResourceName, ResourceType: requirement.ResourceType,
-			ResourceService: requirement.ResourceService, Decision: "allow",
+			ResourceService: requirement.ResourceService, Decision: "requires-proof",
 		})
 	}
 	return result

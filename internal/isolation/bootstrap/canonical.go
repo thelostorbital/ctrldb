@@ -38,7 +38,7 @@ func (value CompiledPlan) CanonicalJSON() ([]byte, error) {
 	if err != nil || digest != value.documentHash {
 		return nil, invalidCompiled("document hash")
 	}
-	return json.Marshal(compiledWireV1{SchemaVersion: CompiledPlanSchemaV6, Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
+	return json.Marshal(compiledWireV1{SchemaVersion: compiledPermissionSchema(value.payload.Permissions), Payload: clonePayload(value.payload), DocumentSHA256: value.documentHash})
 }
 
 // ParseCompiledPlan accepts only canonical JSON with a complete valid
@@ -60,7 +60,7 @@ func ParseCompiledPlan(encoded []byte) (CompiledPlan, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return CompiledPlan{}, invalidCompiled("trailing data")
 	}
-	if wire.SchemaVersion != CompiledPlanSchemaV6 || !sha256Pattern.MatchString(wire.DocumentSHA256) {
+	if wire.SchemaVersion != compiledPermissionSchema(wire.Payload.Permissions) || !sha256Pattern.MatchString(wire.DocumentSHA256) {
 		return CompiledPlan{}, invalidCompiled("schema or document hash")
 	}
 	contract, err := validateCompiledPayload(wire.Payload)
@@ -107,11 +107,11 @@ func validateCompiledPayload(payload compiledPayloadV1) (domain.ExecutionContrac
 	if !slices.Equal(payload.CleanupCapabilities, isolation.InitialCleanupCapabilities()) {
 		return domain.ExecutionContract{}, invalidCompiled("cleanup capabilities")
 	}
-	definitions, err := bindStepPermissionMatrices(stepRegistry(expectedResources), expectedResources, payload.Desired.Account)
+	definitions, err := bindStepPermissionMatrices(planningStepRegistry(expectedResources, payload.Permissions), expectedResources, payload.Desired.Account)
 	if err != nil {
 		return domain.ExecutionContract{}, invalidCompiled("permission matrices")
 	}
-	if err := validatePermissionEvidence(payload.Permissions, definitions, payload.Desired.Account, payload.Desired.Project, payload.Plan.CreatedAt); err != nil {
+	if err := validatePlanningPermissionEvidence(payload.Permissions, definitions, payload.Desired.Account, payload.Desired.Project, payload.Plan.CreatedAt); err != nil {
 		return domain.ExecutionContract{}, invalidCompiled("permission evidence")
 	}
 	if err := validateBinding(payload.Binding, payload.Plan, payload.Permissions.Revision); err != nil {
@@ -120,7 +120,7 @@ func validateCompiledPayload(payload compiledPayloadV1) (domain.ExecutionContrac
 	expectedPlan, contract, err := buildPlanValues(
 		payload.Plan.PlanID, payload.Desired.Project, payload.Plan.Environment, payload.Desired.Account,
 		payload.Plan.CreatedAt, payload.Plan.ExpiresAt, payload.Plan.PolicyHash.Local, payload.Plan.PolicyHash.Approved,
-		payload.Pricing, definitions, expectedResources, payload.Limits,
+		payload.Pricing, definitions, expectedResources, payload.Limits, payload.Permissions,
 	)
 	if err != nil || !equalCanonicalValue(expectedPlan, payload.Plan) {
 		return domain.ExecutionContract{}, invalidCompiled("plan bindings")
@@ -156,7 +156,7 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 		config.LabelManagedBy:   config.LabelManagedByValue,
 		config.LabelEnvironment: config.TestEnvironmentLabel,
 		config.LabelPurpose:     config.TestResourcePurposeLabel,
-	}) || desired.NamePrefix != config.TestResourcePrefix {
+	}) || !config.ValidHarnessPrefix(desired.NamePrefix) {
 		return invalidCompiled("desired labels")
 	}
 	values := []string{desired.ControlBucket, desired.AuditBucket, desired.VPC, desired.Subnet, desired.Router, desired.NAT,
@@ -172,10 +172,15 @@ func validateDesiredState(desired HarnessDesiredState, plan domain.Plan) error {
 	if desired.ControlBucket == desired.AuditBucket {
 		return invalidCompiled("distinct control and audit buckets")
 	}
-	if desired.IAPFirewall != iapFirewallName || desired.InternalFirewall != internalFirewallName ||
-		desired.NodeTag != testNodeTag || desired.OperatorRole != operatorRoleName ||
-		desired.DestructiveRole != destructiveRoleName || desired.OperatorSupportRole != operatorSupportRoleName ||
-		desired.DestructiveSupportRole != destructiveSupportRoleName || desired.SubnetUserRole != subnetUserRoleName ||
+	names, err := config.NamesForHarnessPrefix(desired.NamePrefix)
+	if err != nil || desired.VPC != names.VPC || desired.Router != names.Router || desired.NAT != names.NAT ||
+		!strings.HasPrefix(desired.Subnet, desired.NamePrefix) {
+		return invalidCompiled("desired namespace")
+	}
+	if desired.IAPFirewall != names.IAPFirewall || desired.InternalFirewall != names.InternalFirewall ||
+		desired.NodeTag != names.NodeTag || desired.OperatorRole != names.OperatorRole ||
+		desired.DestructiveRole != names.DestructiveRole || desired.OperatorSupportRole != names.OperatorSupportRole ||
+		desired.DestructiveSupportRole != names.DestructiveSupportRole || desired.SubnetUserRole != names.SubnetUserRole ||
 		!NightlyWipeContractMatches(desired) || !equalCanonicalValue(desired.IAMIdentities, iamIdentitiesDesiredState(desired)) {
 		return invalidCompiled("protocol-owned desired state")
 	}
@@ -311,13 +316,6 @@ func clonePayload(payload compiledPayloadV1) compiledPayloadV1 {
 	return payload
 }
 
-func clonePlan(plan domain.Plan) domain.Plan {
-	encoded, _ := json.Marshal(plan)
-	var result domain.Plan
-	_ = json.Unmarshal(encoded, &result)
-	return result
-}
-
 func cloneDesired(value HarnessDesiredState) HarnessDesiredState {
 	value.Labels = cloneMap(value.Labels)
 	value.IAMIdentities.Roles = append([]IAMRoleDesiredState(nil), value.IAMIdentities.Roles...)
@@ -386,6 +384,7 @@ func cloneRisks(value RiskSummary) RiskSummary {
 
 func clonePermissionEvidence(value PermissionEvidence) PermissionEvidence {
 	value.Grants = append([]PermissionGrant(nil), value.Grants...)
+	value.Deferred = append([]PermissionRequirement(nil), value.Deferred...)
 	return value
 }
 

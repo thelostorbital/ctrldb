@@ -66,6 +66,13 @@ func buildPermissionMatrix(
 	result := make([]PermissionRequirement, 0)
 	for _, permission := range permissions {
 		resourceIDs, ok := permissionTargetIDs(definition.id, permission, compensation)
+		if definition.storageObjectPolicyLookup && !compensation && definition.id == "k2h-lock-adoption" && permission == "storage.objects.create" {
+			resourceIDs = []string{"environment-lock", "pending-harness", "control-adoption"}
+		}
+		if definition.storageObjectPolicyLookup && !compensation && definition.id == "k2h-lock-adoption" && permission == "storage.objects.delete" {
+			resourceIDs = []string{"environment-lock", "pending-harness"}
+		}
+
 		if !ok || len(resourceIDs) == 0 {
 			return nil, invalidCompile("permission target " + definition.id)
 		}
@@ -75,6 +82,16 @@ func buildPermissionMatrix(
 			)
 			if err != nil {
 				return nil, invalidCompile("permission scope " + definition.id)
+			}
+			if definition.storageObjectPolicyLookup && requirement.ResourceType == permissionServiceStorage+"/Object" {
+				object := resources[resourceID]
+				parent, ok := resourcesByProviderID(resources, object.ParentProviderID)
+				if !ok || parent.Kind != ResourceBucket || parent.Project != object.Project {
+					return nil, invalidCompile("object permission policy parent")
+				}
+				// Policy Troubleshooter resolves IAM on the bucket. The condition
+				// context remains the exact object; it is never replaced by the parent.
+				requirement.FullResourceName = "//" + permissionServiceStorage + "/projects/_/buckets/" + parent.Name
 			}
 			result = append(result, requirement)
 		}
@@ -92,6 +109,9 @@ func permissionTargetIDs(stepID, permission string, compensation bool) ([]string
 	if compensation && strings.HasPrefix(permission, "compute.") && strings.HasSuffix(permission, ".list") {
 		return []string{projectPermissionResourceID}, true
 	}
+	if !compensation && permission == "storage.buckets.list" {
+		return []string{projectPermissionResourceID}, true
+	}
 	if compensation {
 		switch stepID {
 		case "k1a-audit-handoff":
@@ -99,7 +119,7 @@ func permissionTargetIDs(stepID, permission string, compensation bool) ([]string
 				return []string{"audit-bucket"}, true
 			}
 			return []string{"audit-bucket"}, true
-		case "k2-control-bucket":
+		case "k2c-control-create", "k2-control-bucket":
 			return []string{"control-bucket"}, true
 		case "k3-bucket-iam":
 			return []string{"audit-bucket", "control-bucket"}, true
@@ -143,8 +163,8 @@ func permissionTargetIDs(stepID, permission string, compensation bool) ([]string
 		return []string{"audit-bucket"}, true
 	case "bootstrap-owner-election":
 		return []string{"audit-bucket"}, true
-	case "k2-control-bucket":
-		if permission == "storage.buckets.create" {
+	case "k2c-control-create", "k2-control-bucket":
+		if permission == "storage.buckets.create" || permission == "storage.buckets.list" {
 			return []string{projectPermissionResourceID}, true
 		}
 		return []string{"control-bucket"}, true
@@ -156,7 +176,7 @@ func permissionTargetIDs(stepID, permission string, compensation bool) ([]string
 			return []string{"pending-harness", "control-adoption"}, true
 		case "storage.objects.get":
 			return []string{"environment-lock", "pending-harness", "control-adoption"}, true
-		case "storage.objects.update":
+		case "storage.objects.update", "storage.objects.delete":
 			return []string{"environment-lock"}, true
 		}
 	case "k1b-audit-retention-lock":
@@ -174,6 +194,11 @@ func permissionTargetIDs(stepID, permission string, compensation bool) ([]string
 	case "k5-lock-continuity", "terminal-lock-release":
 		return []string{"environment-lock"}, true
 	case "t1-network":
+		// networks.insert authorizes creation on the containing project;
+		// the future network cannot be the IAM target of its own creation.
+		if permission == "compute.networks.create" {
+			return []string{projectPermissionResourceID}, true
+		}
 		return []string{"test-network"}, true
 	case "t2-subnet":
 		return []string{"test-subnet"}, true

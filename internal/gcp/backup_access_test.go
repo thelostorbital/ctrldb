@@ -1,0 +1,183 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+)
+
+func backupAccessWire(overall, allow, deny string) string {
+	return fmt.Sprintf(`{"overallAccessState":%q,"allowPolicyExplanation":{"allowAccessState":%q},"denyPolicyExplanation":{"denyAccessState":%q}}`, overall, "ALLOW_ACCESS_STATE_"+allow, "DENY_ACCESS_STATE_"+deny)
+}
+
+func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
+	for _, test := range []struct {
+		overall, allow, deny string
+		expect               backupAccessExpectation
+		pass                 bool
+	}{
+		{"CAN_ACCESS", "GRANTED", "NOT_DENIED", backupAccessGranted, true},
+		{"CANNOT_ACCESS", "GRANTED", "DENIED", backupAccessDenied, true},
+		{"CANNOT_ACCESS", "NOT_GRANTED", "DENIED", backupAccessDenied, true},
+		{"CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED", backupAccessDenied, false},
+		{"CANNOT_ACCESS", "UNKNOWN_INFO", "DENIED", backupAccessDenied, false},
+		{"CANNOT_ACCESS", "GRANTED", "UNKNOWN_CONDITIONAL", backupAccessDenied, false},
+		{"CAN_ACCESS", "GRANTED", "DENIED", backupAccessGranted, false},
+		{"UNKNOWN_INFO", "GRANTED", "DENIED", backupAccessDenied, false},
+	} {
+		got, err := parseBackupAccessDecision([]byte(backupAccessWire(test.overall, test.allow, test.deny)), test.expect)
+		if (err == nil) != test.pass {
+			t.Fatal("wrong enforcement decision", test, err)
+		}
+		if !test.pass && got != (backupAccessDecision{}) {
+			t.Fatal("partial decision exposed")
+		}
+	}
+	for _, raw := range []string{"null", `{"overallAccessState":"CANNOT_ACCESS"}`, strings.Replace(backupAccessWire("CANNOT_ACCESS", "GRANTED", "DENIED"), "denyAccessState", "DenyAccessState", 1), backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED") + " {}"} {
+		if _, err := parseBackupAccessDecision([]byte(raw), backupAccessDenied); err == nil {
+			t.Fatal("malformed result accepted")
+		}
+	}
+}
+
+func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
+	for _, fault := range []string{"none", "only missing allow"} {
+		t.Run(fault, func(t *testing.T) {
+			client, sdk := testReadClient(t, "valid", 5*time.Second)
+			client.evidenceTTL = 5 * time.Minute
+			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
+			client.clock = func() time.Time { return now }
+			r := backupConfigurationFixture(t, sdk)
+			probes, err := backupAccessProbes("operator@example.invalid", r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(probes) != 56 {
+				t.Fatal("matrix omitted or duplicated identity/permission", len(probes))
+			}
+			responses := map[string][]string{}
+			for _, probe := range probes {
+				wire := backupAccessWire("CANNOT_ACCESS", "GRANTED", "DENIED")
+				if probe.Expectation == backupAccessGranted {
+					wire = backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED")
+				} else if probe.Expectation == backupAccessNoGrant || fault == "only missing allow" {
+					wire = backupAccessWire("CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED")
+				}
+				key := "policy-intelligence_troubleshoot-policy_iam_" + strings.ReplaceAll(probe.Probe.FullResourceName, "/", "_")
+				responses[key] = append(responses[key], wire)
+				if probe.Probe.Permission == "storage.objects.delete" && (probe.Probe.ResourceType != "storage.googleapis.com/Object" || !strings.HasSuffix(probe.Probe.ResourceName, "/staging/ctrldb-permission-probe")) {
+					t.Fatal("object context lost")
+				}
+			}
+			for key, values := range responses {
+				scriptResponseSequence(t, sdk, key, values...)
+			}
+			var bindings []string
+			for i := 0; i < 4; i++ {
+				for _, request := range []BackupDenyRequest{r.Home, r.DR} {
+					target, err := backupTarget(request)
+					if err != nil {
+						t.Fatal(err)
+					}
+					parent := "//storage.googleapis.com/projects/_/buckets/" + target.bucket
+					data, err := json.Marshal([]map[string]string{{"parent": parent, "name": "tagBindings/" + url.PathEscape(parent) + "/" + request.TagValueID, "tagValue": request.TagValueID}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					bindings = append(bindings, string(data))
+				}
+			}
+			scriptResponseSequence(t, sdk, "resource-manager_tags_bindings_list", bindings...)
+			got, err := client.ObserveBackupAccess(context.Background(), "operator@example.invalid", r)
+			if (err == nil) != (fault == "none") {
+				t.Fatal("connected enforcement mismatch", fault, err)
+			}
+			if fault != "none" && (len(got.JSON()) != 0 || got.SHA256() != "") {
+				t.Fatal("partial enforcement evidence exposed")
+			}
+			if fault == "none" {
+				if !got.MatchesConfiguration(r, "operator@example.invalid", now) || got.ObservedAt() != now || got.ValidUntil() != now.Add(client.evidenceTTL) {
+					t.Fatal("access evidence lost original request or validity window")
+				}
+				if got.MatchesConfiguration(r, "foreign@example.invalid", now) || got.MatchesConfiguration(r, "operator@example.invalid", got.ValidUntil()) {
+					t.Fatal("foreign or expired access evidence accepted")
+				}
+				changed := r
+				changed.DRBucket.Generation++
+				if got.MatchesConfiguration(changed, "operator@example.invalid", now) {
+					t.Fatal("replacement bucket accepted")
+				}
+			}
+			commands, err := os.ReadFile(filepath.Join(sdk, "commands.log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(commands)
+			for _, verb := range []string{" create ", " update ", " delete ", " set-iam-policy "} {
+				if strings.Contains(text, verb) {
+					t.Fatal("permission evaluation mutated cloud")
+				}
+			}
+			if fault == "none" && (strings.Count(text, "policy-intelligence troubleshoot-policy iam ") != 56 || got.SHA256() != backupHash(got.JSON())) {
+				t.Fatal("incomplete matrix")
+			}
+		})
+	}
+}
+
+func TestBackupAccessDistinctDestructiveIdentityAndWriterAlias(t *testing.T) {
+	home, hb, _ := backupBucketFixture(t, BackupHome)
+	dr, db, _ := backupBucketFixture(t, BackupDR)
+	dr.PolicyID = "ctrldb-example-dr"
+	dr.Writer.UniqueID = "223456789012345678901"
+	var manifest map[string]any
+	if err := json.Unmarshal(home.Configuration.Manifest().JSON(), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	identity := manifest["spec"].(map[string]any)["gcp"].(map[string]any)["identity"].(map[string]any)
+	for _, alias := range []bool{false, true} {
+		principal := "ctrldb-destroyer@example-project.iam.gserviceaccount.com"
+		if alias {
+			principal = home.Writer.Email
+		}
+		identity["destructiveIdentity"] = principal
+		raw, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		document, err := config.DecodeManifest(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := config.ProvisioningConfigurationFromManifest(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		home.Configuration, dr.Configuration = c, c
+		r := BackupConfigurationRequest{Home: home, DR: dr, HomeBucket: hb, DRBucket: db, HomePolicyUID: "home-uid", DRPolicyUID: "dr-uid"}
+		probes, err := backupAccessProbes("operator@example.invalid", r)
+		if alias {
+			if err == nil {
+				t.Fatal("destructive identity aliases permanent writer")
+			}
+			continue
+		}
+		if err != nil || len(probes) != 66 {
+			t.Fatal("distinct destructive identity missing", len(probes), err)
+		}
+	}
+}

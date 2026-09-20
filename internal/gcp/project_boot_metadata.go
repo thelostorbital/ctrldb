@@ -14,7 +14,7 @@ import (
 )
 
 // ProjectBootMetadata observes only metadata keys and a revision fingerprint;
-// values may contain credentials and are neither requested nor retained. This
+// values may contain credentials and are excluded from SDK output to CtrlDB. This
 // is not VM creation authority or a fence against later project metadata edits.
 // The approved instance profile must still override OS Login, project SSH keys,
 // legacy endpoints and serial access exactly as rendered by provisioning.
@@ -77,9 +77,7 @@ func parseProjectBootMetadata(raw []byte, project string) ([]byte, error) {
 		// Only keys whose effects are disabled or explicitly overridden by the
 		// supported instance profile are admitted. Unknown guest-agent/cloud-init
 		// keys require investigation; do not attempt an incomplete script blacklist.
-		switch item.Key {
-		case "ssh-keys", "enable-oslogin", "block-project-ssh-keys", "disable-legacy-endpoints", "serial-port-enable":
-		default:
+		if !allowedBootMetadataKey(item.Key) {
 			return nil, errInvalidJSON
 		}
 	}
@@ -125,4 +123,12 @@ func (c *ReadClient) ObserveProjectBootMetadata(ctx context.Context, account, pr
 	}
 	digest := sha256.Sum256(previous)
 	return ProjectBootMetadata{account, project, start, until, hex.EncodeToString(digest[:])}, nil
+}
+
+func allowedBootMetadataKey(key string) bool {
+	switch key {
+	case "ssh-keys", "enable-oslogin", "block-project-ssh-keys", "disable-legacy-endpoints", "serial-port-enable":
+		return true
+	}
+	return false
 }

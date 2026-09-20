@@ -1,0 +1,158 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+// Package hosttransport carries the controller protocol over an authenticated
+// SSH connection. The caller must supply an IAP stream, original VM custody,
+// an independently obtained host key, and a scoped OS Login signer. This layer
+// neither establishes cloud ownership nor issues controller admissions.
+package hosttransport
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"golang.org/x/crypto/ssh"
+)
+
+var errSession = errors.New("authenticated host transport failed; preserve operation state")
+var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var userPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,63}$`)
+
+type Request struct {
+	User, Stack, ReleaseSHA256, SessionKeySHA256 string
+	HostKey                                      ssh.PublicKey
+	Signer                                       ssh.Signer
+	ExpiresAt                                    time.Time
+}
+
+type Session struct {
+	input  io.WriteCloser
+	output io.Reader
+	conn   net.Conn
+	cancel context.CancelFunc
+	done   chan struct{}
+	once   sync.Once
+	err    error // published by closing done
+}
+
+// Open takes ownership of conn even on failure. It requests no PTY, forwarding,
+// agent access, or user-controlled remote command. SSH host trust is exact-key
+// equality, never TOFU. A successful SSH exit is only transport completion.
+func Open(parent context.Context, conn net.Conn, r Request) (*Session, error) {
+	if conn == nil {
+		return nil, errSession
+	}
+	good := false
+	defer func() {
+		if !good {
+			_ = conn.Close()
+		}
+	}()
+	now := time.Now()
+	if parent == nil || parent.Err() != nil || !userPattern.MatchString(r.User) || filepath.Dir(r.Stack) != "/opt" || filepath.Clean(r.Stack) != r.Stack || !hostlayout.ValidStackName(filepath.Base(r.Stack)) || !digestPattern.MatchString(r.ReleaseSHA256) || !digestPattern.MatchString(r.SessionKeySHA256) || r.HostKey == nil || r.Signer == nil || r.ExpiresAt.Location() != time.UTC || !now.Before(r.ExpiresAt) || r.ExpiresAt.Sub(now) > 30*time.Minute {
+		return nil, errSession
+	}
+	// Snapshot trust bytes: callbacks must not depend on a mutable caller slice.
+	hostKey := bytes.Clone(r.HostKey.Marshal())
+	if _, err := ssh.ParsePublicKey(hostKey); err != nil {
+		return nil, errSession
+	}
+	ctx, cancel := context.WithDeadline(parent, r.ExpiresAt)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer func() {
+		if !good {
+			cancel()
+			stop()
+		}
+	}()
+	deadline := now.Add(20 * time.Second)
+	if r.ExpiresAt.Before(deadline) {
+		deadline = r.ExpiresAt
+	}
+	if conn.SetDeadline(deadline) != nil {
+		return nil, errSession
+	}
+	cfg := &ssh.ClientConfig{User: r.User, Auth: []ssh.AuthMethod{ssh.PublicKeys(r.Signer)}, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		if key == nil || !bytes.Equal(key.Marshal(), hostKey) {
+			return errSession
+		}
+		return nil
+	}}
+	wire, channels, requests, err := ssh.NewClientConn(conn, "ctrldb-iap-host", cfg)
+	if err != nil {
+		return nil, errSession
+	}
+	client := ssh.NewClient(wire, channels, requests)
+	remote, err := client.NewSession()
+	if err != nil {
+		return nil, errSession
+	}
+	input, err := remote.StdinPipe()
+	if err != nil {
+		return nil, errSession
+	}
+	output, err := remote.StdoutPipe()
+	if err != nil {
+		return nil, errSession
+	}
+	remote.Stderr = &limitedDiagnostics{cancel: cancel}
+	// Every interpolated component is restricted to a closed ASCII grammar.
+	command := "/usr/bin/sudo -n -- " + r.Stack + "/.release-" + r.ReleaseSHA256 + "/ctrldb-agent run-session --stack " + r.Stack + " --session-key-sha256 " + r.SessionKeySHA256
+	if remote.Start(command) != nil || ctx.Err() != nil || conn.SetDeadline(time.Time{}) != nil {
+		return nil, errSession
+	}
+	session := &Session{input: input, output: output, conn: conn, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		result := remote.Wait()
+		if result != nil || ctx.Err() != nil {
+			session.err = errSession
+		}
+		_ = remote.Close()
+		_ = client.Close()
+		cancel()
+		stop()
+		close(session.done)
+	}()
+	good = true
+	return session, nil
+}
+func (s *Session) Read(p []byte) (int, error)  { return s.output.Read(p) }
+func (s *Session) Write(p []byte) (int, error) { return s.input.Write(p) }
+func (s *Session) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.once.Do(func() { s.cancel(); _ = s.conn.Close() })
+	<-s.done
+	return nil
+}
+func (s *Session) Wait() error {
+	if s == nil {
+		return errSession
+	}
+	<-s.done
+	return s.err
+}
+
+type limitedDiagnostics struct {
+	n      int
+	cancel context.CancelFunc
+}
+
+func (w *limitedDiagnostics) Write(p []byte) (int, error) {
+	w.n += len(p)
+	if w.n > 64<<10 {
+		w.cancel()
+		return 0, errSession
+	}
+	// Diagnostics may contain remote secrets; never retain or return them.
+	return len(p), nil
+}

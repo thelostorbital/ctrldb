@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // ctrldb-run executes one admitted native host operation over an inherited
-// Unix stream. The enrolling agent owns FD3 and independently pins its session
-// key. No network listener, shell command, or controller private key is accepted.
+// Unix stream, inherited or connected at the fixed enrolled stack socket.
+// The controller key is independently pinned. No network listener, shell
+// command, arbitrary socket address or controller private key is accepted.
 package main
 
 import (
@@ -15,7 +16,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -26,7 +26,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
-	"github.com/thelostorbital/ctrldb/internal/hostpeer"
 )
 
 var releaseKeyBase64 string
@@ -45,6 +44,7 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 	flags := flag.NewFlagSet("initialize", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	stack := flags.String("stack", "", "installed stack directory")
+	connect := flags.Bool("connect-controller", false, "connect to the enrolled stack controller socket")
 	keyDigest := flags.String("session-key-sha256", "", "independently enrolled controller key digest")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || filepath.Dir(*stack) != "/opt" || !hostlayout.ValidStackName(filepath.Base(*stack)) || filepath.Clean(*stack) != *stack {
 		return fail("invalid runner arguments")
@@ -59,24 +59,6 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 	}
 	if ctx == nil || ctx.Err() != nil || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 {
 		return fail("runner requires an active root Linux AMD64 session")
-	}
-	inherited := os.NewFile(3, "controller-channel")
-	if inherited == nil {
-		return fail("controller channel unavailable")
-	}
-	conn, err := net.FileConn(inherited)
-	_ = inherited.Close()
-	if err != nil {
-		return fail("controller channel unavailable")
-	}
-	defer func() { _ = conn.Close() }()
-	unix, ok := conn.(*net.UnixConn)
-	if !ok {
-		return fail("controller channel must be an inherited Unix stream")
-	}
-	peer, err := hostpeer.Read(unix)
-	if err != nil || peer.UID != 0 || peer.GID != 0 {
-		return fail("controller peer credentials rejected")
 	}
 	before, err := os.Lstat(*stack)
 	if err != nil || !before.IsDir() {
@@ -116,6 +98,11 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 	if err != nil || bundle.Version() != releaseVersion || bundle.Digest() != input.BundleSHA256() {
 		return fail("installed release differs from admitted build")
 	}
+	conn, err := controllerConnection(ctx, root, *connect)
+	if err != nil {
+		return fail("controller connection unavailable or peer rejected")
+	}
+	defer func() { _ = conn.Close() }()
 	prepared, err := input.Prepare(ctx, time.Now().UTC().Truncate(time.Second))
 	if err != nil {
 		return fail("host material preparation rejected")

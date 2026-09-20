@@ -106,7 +106,9 @@ func buildPermissionMatrix(
 }
 
 func permissionTargetIDs(stepID, permission string, compensation bool) ([]string, bool) {
-	if compensation && strings.HasPrefix(permission, "compute.") &&
+	// Inventory and operation polling authorize on the project for both
+	// forward execution and compensation, not on a future resource.
+	if strings.HasPrefix(permission, "compute.") &&
 		(strings.HasSuffix(permission, ".list") || permission == "compute.globalOperations.get" || permission == "compute.regionOperations.get") {
 		return []string{projectPermissionResourceID}, true
 	}
@@ -202,10 +204,28 @@ func permissionTargetIDs(stepID, permission string, compensation bool) ([]string
 		}
 		return []string{"test-network"}, true
 	case "t2-subnet":
+		if permission == "compute.subnetworks.create" {
+			return []string{projectPermissionResourceID}, true
+		}
+		if permission == "compute.networks.updatePolicy" {
+			return []string{"test-network"}, true
+		}
 		return []string{"test-subnet"}, true
 	case "t3-nat":
+		if permission == "compute.routers.create" {
+			return []string{projectPermissionResourceID}, true
+		}
+		if permission == "compute.networks.updatePolicy" {
+			return []string{"test-network"}, true
+		}
 		return []string{"test-router"}, true
 	case "t4-firewall":
+		if permission == "compute.firewalls.create" {
+			return []string{projectPermissionResourceID}, true
+		}
+		if permission == "compute.networks.updatePolicy" {
+			return []string{"test-network"}, true
+		}
 		return []string{"test-iap-firewall", "test-internal-firewall"}, true
 	case "t5-identities":
 		switch {

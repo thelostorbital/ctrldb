@@ -500,8 +500,8 @@ func TestStepPermissionsCoverWipeExecutionAndEveryT8Read(t *testing.T) {
 		t.Fatal("T7 omits run.jobs.run required by its first-run verification")
 	}
 	wantT8 := []string{
-		"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.networks.get", "compute.routers.get",
-		"compute.subnetworks.get", "compute.subnetworks.getIamPolicy", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy",
+		"cloudscheduler.jobs.get", "compute.firewalls.get", "compute.firewalls.list", "compute.networks.get", "compute.networks.list", "compute.routers.get", "compute.routers.list",
+		"compute.subnetworks.get", "compute.subnetworks.getIamPolicy", "compute.subnetworks.list", "iam.roles.get", "iam.serviceAccounts.get", "iam.serviceAccounts.getIamPolicy",
 		"resourcemanager.projects.getIamPolicy", "run.jobs.get", "storage.buckets.get", "storage.buckets.getIamPolicy",
 	}
 	if !slices.Equal(byStep["t8-isolation-gate"], wantT8) {

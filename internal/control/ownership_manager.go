@@ -107,6 +107,9 @@ func NewOwnershipManager(options OwnershipManagerOptions) (*OwnershipManager, er
 		options.Owner.EnvelopeSHA256 != options.Envelope.EnvelopeSHA256 {
 		return nil, invalidBootstrapRecord("ownership manager options")
 	}
+	if err := validateOwnershipAdmission(&options); err != nil {
+		return nil, err
+	}
 	if options.Ticker == nil {
 		options.Ticker = realManagerTicker{ticker: time.NewTicker(BootstrapHeartbeatInterval)}
 	}
@@ -232,6 +235,12 @@ func (runtime *ownershipRuntime) handle(ctx context.Context, request ownershipRe
 func (runtime *ownershipRuntime) appendBootstrapHeartbeat(ctx context.Context, emittedAt time.Time) error {
 	if runtime.mode != ownershipPrelock {
 		return invalidBootstrapRecord("pre-lock authority retired")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if emittedAt.Before(runtime.envelope.Approval.ApprovedAt) || !emittedAt.Before(runtime.envelope.Approval.ValidUntil) {
+		return ErrEnvelopeExpired
 	}
 	sequence := runtime.heartbeatSequence + 1
 	if !validUTC(emittedAt) || sequence > 1 && !emittedAt.After(runtime.heartbeatEmittedAt) {

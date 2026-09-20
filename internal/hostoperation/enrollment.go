@@ -154,3 +154,37 @@ func writeEnrollmentFile(root *os.Root, name string, data []byte) error {
 	}
 	return nil
 }
+
+// VerifyEnrollment checks that both durable enrollment records describe these
+// exact inputs and the independently pinned key. This is completion evidence,
+// not execution authority; signed controller admission remains mandatory.
+func (v ValidatedRunnerInput) VerifyEnrollment(intent, result []byte, pinnedKey string, now time.Time) error {
+	if len(v.data) == 0 || !hashPattern.MatchString(pinnedKey) || now.IsZero() || !now.Before(v.input.Request.ExpiresAt) || v.input.Request.EscrowControllerKeySHA256 != pinnedKey || v.input.Request.PBMControllerKeySHA256 != pinnedKey {
+		return errEnrollment
+	}
+	sum := sha256.Sum256(v.data)
+	var previous time.Time
+	for i, raw := range [][]byte{intent, result} {
+		if len(raw) == 0 || len(raw) > 4096 {
+			return errEnrollment
+		}
+		var record SessionEnrollmentReceipt
+		if json.Unmarshal(raw, &record) != nil {
+			return errEnrollment
+		}
+		canonical, err := json.Marshal(record)
+		if err != nil || !bytes.Equal(canonical, raw) || record.RecordedAt.IsZero() || record.RecordedAt.Location() != time.UTC || record.RecordedAt.After(now) || (!previous.IsZero() && record.RecordedAt.Before(previous)) {
+			return errEnrollment
+		}
+		schema := "HostSessionEnrollmentIntentV1"
+		if i == 1 {
+			schema = "HostSessionEnrollmentResultV1"
+		}
+		expected := SessionEnrollmentReceipt{schema, v.input.Request.OperationID, pinnedKey, hex.EncodeToString(sum[:]), v.BundleSHA256(), record.RecordedAt, v.input.Request.ExpiresAt}
+		if record != expected {
+			return errEnrollment
+		}
+		previous = record.RecordedAt
+	}
+	return nil
+}

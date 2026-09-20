@@ -240,3 +240,93 @@ func TestSessionEnrollmentConcurrentCreateHasOneWinner(t *testing.T) {
 		t.Fatal("enrollment authorized execution", err)
 	}
 }
+
+func TestSessionEnrollmentCompletionBindsBothRecords(t *testing.T) {
+	root, data, release, pin, client := enrollmentFixture(t)
+	if _, err := enrollSession(context.Background(), root, data, release, "0.1.1-dev", pin, client); err != nil {
+		t.Fatal(err)
+	}
+	var outer SessionEnrollmentInput
+	if err := json.Unmarshal(data, &outer); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	input, err := ParseRunnerInput(outer.RunnerInput, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := os.ReadFile(root.Name() + "/controller-enrollment.intent.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := os.ReadFile(root.Name() + "/controller-enrollment.result.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := input.VerifyEnrollment(intent, result, pin, now); err != nil {
+		t.Fatal("complete enrollment refused", err)
+	}
+	for _, fault := range []string{"missing intent", "missing result", "wrong key", "expired", "future", "reversed", "operation", "input", "bundle", "expiry", "schema", "unknown", "duplicate", "whitespace"} {
+		t.Run(fault, func(t *testing.T) {
+			a, b, key, clock := bytes.Clone(intent), bytes.Clone(result), pin, now
+			var record, first SessionEnrollmentReceipt
+			if json.Unmarshal(b, &record) != nil || json.Unmarshal(a, &first) != nil {
+				t.Fatal("receipt fixture")
+			}
+			switch fault {
+			case "wrong key":
+				key = strings.Repeat("0", 64)
+			case "expired":
+				clock = input.input.Request.ExpiresAt
+			case "future":
+				record.RecordedAt = now.Add(time.Second)
+			case "reversed":
+				record.RecordedAt = first.RecordedAt.Add(-time.Nanosecond)
+			case "operation":
+				record.OperationID += "-other"
+			case "input":
+				record.InputSHA256 = strings.Repeat("0", 64)
+			case "bundle":
+				record.BundleSHA256 = strings.Repeat("0", 64)
+			case "expiry":
+				record.ExpiresAt = record.ExpiresAt.Add(time.Second)
+			case "schema":
+				record.Schema = first.Schema
+			}
+			b, err = json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch fault {
+			case "missing intent":
+				a = nil
+			case "missing result":
+				b = nil
+			case "unknown":
+				b = append([]byte(`{"unknown":true,`), b[1:]...)
+			case "duplicate":
+				b = append([]byte(`{"schema":"HostSessionEnrollmentResultV1",`), b[1:]...)
+			case "whitespace":
+				b = append(b, '\n')
+			}
+			if err := input.VerifyEnrollment(a, b, key, clock); err == nil {
+				t.Fatal("invalid completion accepted")
+			}
+			// The intent is independently bound, not merely checked for presence.
+			if fault == "operation" || fault == "input" || fault == "bundle" || fault == "expiry" {
+				record.Schema = first.Schema
+				record.RecordedAt = first.RecordedAt
+				a, err = json.Marshal(record)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := input.VerifyEnrollment(a, result, pin, now); err == nil {
+					t.Fatal("foreign intent accepted")
+				}
+			}
+		})
+	}
+	if err := (ValidatedRunnerInput{}).VerifyEnrollment(intent, result, pin, now); err == nil {
+		t.Fatal("zero input accepted")
+	}
+}

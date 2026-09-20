@@ -104,6 +104,14 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 	if err != nil || input.StackDirectory() != *stack {
 		return fail("operation input or host profile rejected")
 	}
+	intent, err := readPrivateInput(root, "controller-enrollment.intent.json", 4096)
+	if err != nil {
+		return fail("enrollment intent unavailable; preserve state and investigate")
+	}
+	result, err := readPrivateInput(root, "controller-enrollment.result.json", 4096)
+	if err != nil || input.VerifyEnrollment(intent, result, *keyDigest, time.Now().UTC()) != nil {
+		return fail("enrollment incomplete or inconsistent; preserve state and investigate")
+	}
 	bundle, err := hostinstall.Inspect(ctx, root, releaseKey)
 	if err != nil || bundle.Version() != releaseVersion || bundle.Digest() != input.BundleSHA256() {
 		return fail("installed release differs from admitted build")

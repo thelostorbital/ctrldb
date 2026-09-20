@@ -12,7 +12,8 @@ import (
 // BootstrapNetworkCreationV1 preserves provider creation evidence inside the
 // immutable phase result. It does not authorize deletion or establish that a
 // resource observed later is the same incarnation. Missing route evidence is
-// retained only on a failed operation, for manual investigation.
+// retained only on a failed network operation, for manual investigation.
+// Firewall creation uses the same global insertion evidence without routes.
 type BootstrapNetworkCreationV1 struct {
 	IncarnationID string                    `json:"incarnationId"`
 	CreationTime  time.Time                 `json:"creationTime"`
@@ -55,15 +56,21 @@ func validNetworkCreation(resource BootstrapResultResourceV1, project string, re
 		return true // Older records remain readable, but carry no creation proof.
 	}
 	prefix := "projects/" + project + "/global/"
-	name := strings.TrimPrefix(resource.ProviderID, prefix+"networks/")
-	if !validComputeName(name) || resource.ProviderID != prefix+"networks/"+name ||
+	collection := "networks/"
+	firewall := strings.HasPrefix(resource.ProviderID, prefix+"firewalls/")
+	if firewall {
+		collection = "firewalls/"
+	}
+	name := strings.TrimPrefix(resource.ProviderID, prefix+collection)
+	if !validComputeName(name) || resource.ProviderID != prefix+collection+name ||
 		(resource.Outcome != ResultCreated && resource.Outcome != ResultUnknown) ||
 		!validComputeIncarnation(evidence.IncarnationID) || !validComputeIncarnation(evidence.OperationID) ||
 		!validComputeName(evidence.OperationName) || !strings.HasPrefix(evidence.OperationName, "operation-") ||
 		!validUTC(evidence.CreationTime) || !validUTC(evidence.InsertTime) || !validUTC(evidence.EndTime) ||
 		evidence.EndTime.Before(evidence.InsertTime) || evidence.EndTime.Before(evidence.CreationTime) ||
 		evidence.EndTime.After(recordedAt) || len(evidence.Routes) > 1 ||
-		(resource.Outcome == ResultCreated && len(evidence.Routes) != 1) {
+		(firewall && len(evidence.Routes) != 0) ||
+		(!firewall && resource.Outcome == ResultCreated && len(evidence.Routes) != 1) {
 		return false
 	}
 	for _, route := range evidence.Routes {

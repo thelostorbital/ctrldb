@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
@@ -49,12 +50,16 @@ type networkInsertionWire struct {
 	Error         json.RawMessage `json:"error"`
 }
 
-func (client *NetworkClient) createNetwork(ctx context.Context, expected expectedNetworkResource, authorizeMutation func() error) (*NetworkCreationEvidence, error) {
+func (client *NetworkClient) createGlobalNetworkResource(ctx context.Context, expected expectedNetworkResource, authorizeMutation func() error) (*NetworkCreationEvidence, error) {
 	// Prove permission to obtain the required post-create evidence before any
 	// mutation. Refuse an in-flight operation on this name or an existing route.
 	pending := globalArguments(expected.command, "compute", "operations", "list", "--global",
 		"--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id,status)")
-	for _, args := range [][]string{pending, networkRoutesArguments(expected)} {
+	queries := [][]string{pending}
+	if expected.resource.Kind == bootstrap.ResourceNetwork {
+		queries = append(queries, networkRoutesArguments(expected))
+	}
+	for _, args := range queries {
 		data, err := client.run(ctx, args, expected.resource.ID+" creation evidence preflight")
 		if err != nil {
 			return nil, err
@@ -97,6 +102,9 @@ func (client *NetworkClient) createNetwork(ctx context.Context, expected expecte
 	proof, err := verifyNetworkInsertion(data, expected, item, started, client.clock().UTC())
 	if err != nil {
 		return nil, err
+	}
+	if expected.resource.Kind == bootstrap.ResourceFirewall {
+		return proof, nil
 	}
 	routes, err := client.observeCreatedNetworkRoutes(ctx, expected, *proof)
 	if err != nil {

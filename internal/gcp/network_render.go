@@ -95,7 +95,7 @@ func firewallCreateArguments(command commandContext, spec networkFirewallSpec) [
 		args = append(args, "--source-tags="+spec.sourceTag)
 	}
 	args = append(args, "--target-tags="+strings.Join(spec.targetTags, ","),
-		"--priority="+strconv.FormatUint(uint64(isolation.FirewallPriority), 10), "--description="+spec.description)
+		"--priority="+strconv.FormatUint(uint64(isolation.FirewallPriority), 10), "--description="+spec.description, networkCreationFormat)
 	return globalArguments(command, args...)
 }
 

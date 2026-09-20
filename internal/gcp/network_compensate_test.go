@@ -109,9 +109,12 @@ func TestNetworkClientRetriesConvergeWithoutASecondCreate(t *testing.T) {
 		if kind == bootstrap.IntentSubnet {
 			script = append(script, ok("[]"))
 		}
-		if kind == bootstrap.IntentNetwork {
+		switch kind {
+		case bootstrap.IntentNetwork:
 			script = append(script, ok("[]"), ok("[]"), ok(networkCreationFixture()), ok(networkInsertionFixture()), ok(networkRoutesFixture()))
-		} else {
+		case bootstrap.IntentFirewall:
+			script = append(script, ok("[]"), ok(firewallCreationFixture("test-iap-firewall")), ok(firewallInsertionFixture("test-iap-firewall")))
+		default:
 			script = append(script, ok(""))
 		}
 		script = append(script, networkFakeStep{err: errors.New("interrupted")})
@@ -131,6 +134,9 @@ func TestNetworkClientRetriesConvergeWithoutASecondCreate(t *testing.T) {
 		firstResourceCalls := len(presentObservations(kind)[0]) + 2
 		if kind == bootstrap.IntentNetwork {
 			firstResourceCalls += 4
+		}
+		if kind == bootstrap.IntentFirewall {
+			firstResourceCalls += 2
 		}
 		if kind == bootstrap.IntentSubnet {
 			firstResourceCalls++

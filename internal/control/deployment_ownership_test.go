@@ -263,3 +263,54 @@ func TestDeploymentOwnershipCannotTakeOverExpiredHeldLock(t *testing.T) {
 		t.Fatal("expired holder mutated")
 	}
 }
+
+func TestDeploymentOwnershipRejectsClockRegressionAtEveryBoundary(t *testing.T) {
+	for _, boundary := range []struct {
+		name   string
+		call   int
+		writes int
+	}{
+		{"initial read", 3, 0},
+		{"persisted intent", 4, 0},
+		{"provider write", 5, 1},
+		{"provider readback", 6, 1},
+		{"persisted result", 7, 1},
+	} {
+		t.Run(boundary.name, func(t *testing.T) {
+			o, store, clock := deploymentOptions(t)
+			started := clock.Now()
+			calls := 0
+			o.Clock = func() time.Time {
+				calls++
+				if calls == 1 {
+					return started
+				}
+				if calls >= boundary.call {
+					// Still after acquisition and the first observation, but before
+					// the last accepted observation. No lease is yet expired.
+					return started.Add(5 * time.Second)
+				}
+				return started.Add(10 * time.Second)
+			}
+			manager, err := acquireDeploymentOwnership(o)
+			if manager != nil {
+				stopDeploymentManager(t, manager)
+			}
+			if err == nil || manager != nil {
+				t.Fatal("clock regression admitted an ownership actor")
+			}
+			if store.creates != boundary.writes || store.swaps != 0 {
+				t.Fatal("unexpected provider mutation after clock regression")
+			}
+			if boundary.writes == 1 {
+				held, readErr := store.ReadExact(context.Background())
+				if readErr != nil || held.Record.State != LockStateHeld {
+					t.Fatal("ambiguous acquisition was released", readErr)
+				}
+				if _, readErr := readPrivateFile(filepath.Join(o.Directory.path, "deployment-ownership-"+o.Record.OperationID+".json"), 128<<10); readErr != nil {
+					t.Fatal("ambiguous acquisition lost its intent", readErr)
+				}
+			}
+		})
+	}
+}

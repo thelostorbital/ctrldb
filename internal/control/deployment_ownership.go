@@ -63,9 +63,12 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 		return fail()
 	}
 	started := o.Clock().UTC()
+	previousTime := started
 	fresh := func() bool {
 		now := o.Clock().UTC()
-		return o.Context.Err() == nil && !now.Before(started) && !now.Before(*record.AcquiredAt) && now.Sub(*record.AcquiredAt) < 30*time.Second && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
+		valid := o.Context.Err() == nil && !now.Before(previousTime) && !now.Before(*record.AcquiredAt) && now.Sub(*record.AcquiredAt) < 30*time.Second && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
+		previousTime = now
+		return valid
 	}
 	if !fresh() {
 		return fail()

@@ -140,6 +140,7 @@ func (run *invocation) usage() {
 		"  ctrldb provision plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>\n" +
 		"  ctrldb provision show --plan <path> [--json]\n" +
 		"  ctrldb provision preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
+		"  ctrldb test-harness activity --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness plan --manifest <path> --account <account> --gcloud <path> --price-table <path> --plan-out <path>\n" +
 		"  ctrldb test-harness show-plan <path> [--json]\n" +
@@ -158,6 +159,8 @@ func (run *invocation) testHarness(args []string) int {
 		return ExitUsage
 	}
 	switch args[0] {
+	case "activity":
+		return run.activity(args[1:])
 	case "preflight":
 		return run.preflight(args[1:])
 	case "plan":

@@ -1,0 +1,104 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const terminalExecutionActivity = `[{"metadata":{"name":"ctrldb-test-wipe-abcde","namespace":"123456789","uid":"01234567-89ab-cdef-0123-456789abcdef","generation":1,"labels":{"run.googleapis.com/job":"ctrldb-test-wipe"}},"status":{"observedGeneration":1,"runningCount":0,"completionTime":"2026-09-09T19:00:00Z","conditions":[{"type":"Completed","status":"True"}]}}]`
+
+func TestBootstrapExecutionActivityRejectsUnknownAndForeignStates(t *testing.T) {
+	for _, test := range []struct {
+		name, encoded      string
+		terminal, rejected bool
+	}{
+		{"empty", "[]", true, false},
+		{"complete", terminalExecutionActivity, true, false},
+		{"running", strings.Replace(terminalExecutionActivity, `"runningCount":0`, `"runningCount":1`, 1), false, false},
+		{"failed", strings.Replace(terminalExecutionActivity, `"status":"True"`, `"status":"False"`, 1), false, false},
+		{"unobserved", strings.Replace(terminalExecutionActivity, `"observedGeneration":1`, `"observedGeneration":0`, 1), false, false},
+		{"missing completion", strings.Replace(terminalExecutionActivity, `"completionTime":"2026-09-09T19:00:00Z"`, `"completionTime":""`, 1), false, false},
+		{"foreign project", strings.Replace(terminalExecutionActivity, "123456789", "987654321", 1), false, true},
+		{"foreign job", strings.Replace(terminalExecutionActivity, `"run.googleapis.com/job":"ctrldb-test-wipe"`, `"run.googleapis.com/job":"foreign-job"`, 1), false, true},
+		{"future", strings.Replace(terminalExecutionActivity, "2026-09-09T19:00:00Z", "2027-09-09T19:00:00Z", 1), false, true},
+		{"null", "null", false, true},
+		{"partial page envelope", `{ "items": [], "continue": "more" }`, false, true},
+		{"unknown field", strings.Replace(terminalExecutionActivity, `"runningCount":0`, `"extra":true,"runningCount":0`, 1), false, true},
+		{"duplicate field", strings.Replace(terminalExecutionActivity, `"runningCount":0`, `"runningCount":1,"runningCount":0`, 1), false, true},
+		{"duplicate entry", terminalExecutionActivity[:len(terminalExecutionActivity)-1] + "," + terminalExecutionActivity[1:], false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			terminal, err := bootstrapExecutionsTerminal([]byte(test.encoded), "example-project", "123456789", "ctrldb-test-wipe", runTestNow)
+			if terminal != test.terminal || (err != nil) != test.rejected {
+				t.Fatalf("terminal=%v err=%v", terminal, err)
+			}
+		})
+	}
+}
+
+func TestBootstrapActivityUsesCompleteExplicitReadPath(t *testing.T) {
+	for _, fault := range []string{"none", "active global", "active region", "active zone", "null compute", "denied compute", "denied executions", "unknown executions"} {
+		t.Run(fault, func(t *testing.T) {
+			client, sdk := testReadClient(t, "quiescence", 5*time.Second)
+			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			pending := []string{"[]", "[]", "[]"}
+			switch fault {
+			case "active global":
+				pending[0] = `[{"id":"101","status":"RUNNING"}]`
+			case "active region":
+				pending[1] = `[{"id":"102","status":"PENDING"}]`
+			case "active zone":
+				pending[2] = `[{"id":"103","status":"RUNNING"}]`
+			case "null compute":
+				pending[0] = "null"
+			}
+			scriptResponseSequence(t, sdk, "compute_operations_list", pending...)
+			if fault == "denied compute" {
+				scriptResponse(t, sdk, "compute_operations_list.1", "", 1)
+			}
+			executions, exitCode := "[]", 0
+			if fault == "denied executions" {
+				exitCode = 1
+			}
+			if fault == "unknown executions" {
+				executions = "null"
+			}
+			scriptResponse(t, sdk, "run_jobs_executions_list", executions, exitCode)
+			observed, err := client.ObserveBootstrapActivity(context.Background(), validHarnessReadRequest(t))
+			wantUnknown := strings.HasPrefix(fault, "denied") || fault == "null compute" || fault == "unknown executions"
+			if wantUnknown {
+				if err == nil || observed.Sealed() {
+					t.Fatal("unknown activity sealed")
+				}
+				return
+			}
+			if err != nil || !observed.Sealed() || observed.Quiescent != (fault == "none") {
+				t.Fatalf("activity=%+v err=%v", observed, err)
+			}
+			changed := observed
+			changed.Project = "foreign-project"
+			if changed.Sealed() {
+				t.Fatal("retargeted observation sealed")
+			}
+			for _, command := range commandLog(t, sdk) {
+				for _, forbidden := range []string{"--limit", "--page-size", " create ", " delete ", " update ", " execute ", "print-access-token"} {
+					if strings.Contains(command, forbidden) {
+						t.Fatalf("forbidden command: %s", command)
+					}
+				}
+				if !strings.HasPrefix(command, "version ") && (!strings.Contains(command, "--project=example-project") || !strings.Contains(command, "--account=operator@example.invalid")) {
+					t.Fatalf("implicit identity: %s", command)
+				}
+			}
+		})
+	}
+}

@@ -373,6 +373,13 @@ func runReadHelper() {
 		_, _ = io.WriteString(os.Stderr, "Some requests did not succeed")
 	}
 	output := helperOutput(key)
+	if scenario == "oslogin-profile-drift" && key == "compute os-login describe-profile" {
+		log, _ := os.ReadFile(logPath)
+		if strings.Count(string(log), "compute os-login describe-profile") == 2 {
+			output = strings.Replace(output, "operator_example_invalid", "replacement_user", 1)
+		}
+	}
+
 	if scenario == "empty-buckets" && key == "storage buckets list" {
 		output = `[]`
 	}
@@ -436,7 +443,7 @@ func commandKey(args []string) string {
 		}
 		plain = append(plain, arg)
 	}
-	candidates := []string{"compute machine-types list", "compute networks subnets list", "compute firewall-rules list", "compute resource-policies list", "iam service-accounts list", "storage buckets list", "run jobs list", "scheduler jobs list", "compute regions list", "compute zones list", "compute networks list", "compute routers list", "compute instances list", "compute disks list", "compute snapshots list", "compute addresses list", "iam roles list", "secrets list", "services list", "auth list", "config list", "projects describe", "version"}
+	candidates := []string{"compute os-login describe-profile", "compute machine-types list", "compute networks subnets list", "compute firewall-rules list", "compute resource-policies list", "iam service-accounts list", "storage buckets list", "run jobs list", "scheduler jobs list", "compute regions list", "compute zones list", "compute networks list", "compute routers list", "compute instances list", "compute disks list", "compute snapshots list", "compute addresses list", "iam roles list", "secrets list", "services list", "auth list", "config list", "projects describe", "version"}
 	joined := strings.Join(plain, " ")
 	for _, candidate := range candidates {
 		if strings.HasPrefix(joined, candidate) {
@@ -448,6 +455,9 @@ func commandKey(args []string) string {
 
 func helperOutput(key string) string {
 	switch key {
+	case "compute os-login describe-profile":
+		return `{"name":"123456789012345678901","posixAccounts":[{"username":"operator_example_invalid","uid":"1001234567","gid":"1001234567","primary":true,"operatingSystemType":"LINUX","homeDirectory":"/home/operator_example_invalid"}]}`
+
 	case "version":
 		return `{"Google Cloud SDK":"560.0.0","core":"2026.03.09"}`
 	case "auth list":

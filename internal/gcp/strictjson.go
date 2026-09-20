@@ -15,6 +15,7 @@ import (
 var errInvalidJSON = errors.New("invalid provider JSON")
 
 var projectedJSONKeys = map[string]struct{}{
+	"posixAccounts": {}, "username": {}, "uid": {}, "gid": {}, "primary": {}, "operatingSystemType": {}, "systemId": {}, "accountId": {}, "gecos": {}, "homeDirectory": {}, "shell": {},
 	"IPProtocol": {}, "account": {}, "allowed": {}, "auth": {}, "config": {}, "core": {}, "deleted": {},
 	"deprecated": {}, "direction": {}, "disabled": {}, "email": {}, "generation": {}, "guestCpus": {},
 	"ipCidrRange": {}, "isSharedCpu": {}, "lifecycleState": {}, "location": {}, "memoryMb": {},

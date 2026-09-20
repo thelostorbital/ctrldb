@@ -732,6 +732,9 @@ func ValidateRenewedLockV2(previous, next LockRecordV2) error {
 		previous.Client == nil || next.Client == nil ||
 		next.Client.HeartbeatSequence != previous.Client.HeartbeatSequence+1 ||
 		next.HeartbeatAt == nil || previous.HeartbeatAt == nil ||
+		previous.LeaseUntil == nil || previous.AuthorizationValidUntil == nil ||
+		!next.HeartbeatAt.Before(*previous.LeaseUntil) ||
+		!next.HeartbeatAt.Before(*previous.AuthorizationValidUntil) ||
 		!next.HeartbeatAt.After(*previous.HeartbeatAt) ||
 		next.RecordSHA256 == previous.RecordSHA256 {
 		return invalidBootstrapRecord("lock renewal progression")

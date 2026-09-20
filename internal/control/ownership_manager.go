@@ -139,13 +139,13 @@ func (manager *OwnershipManager) run(ctx context.Context, runtime *ownershipRunt
 		case <-ctx.Done():
 			runtime.fatal = fmt.Errorf("%w: ownership context: %v", ErrInvalidStoreRequest, ctx.Err())
 			return
-		case at, ok := <-runtime.ticker.Chan():
+		case _, ok := <-runtime.ticker.Chan():
 			if !ok {
 				runtime.fatal = fmt.Errorf("%w: ownership ticker closed", ErrInvalidStoreRequest)
 				return
 			}
 			if runtime.fatal == nil {
-				runtime.fatal = runtime.onTick(ctx, at.UTC())
+				runtime.fatal = runtime.onTick(ctx, runtime.clock().UTC())
 			}
 		case request := <-manager.requests:
 			operationCtx, cancel := context.WithCancel(ctx)

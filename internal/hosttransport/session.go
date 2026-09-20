@@ -47,6 +47,13 @@ type Session struct {
 // agent access, or user-controlled remote command. SSH host trust is exact-key
 // equality, never TOFU. A successful SSH exit is only transport completion.
 func Open(parent context.Context, conn net.Conn, r Request) (*Session, error) {
+	command := "/usr/bin/sudo -n -- " + r.Stack + "/.release-" + r.ReleaseSHA256 + "/ctrldb-agent run-session --stack " + r.Stack + " --session-key-sha256 " + r.SessionKeySHA256
+	return openCommand(parent, conn, r, command)
+}
+
+// openCommand is private: only the fixed protocol and installer commands below
+// may use this authenticated transport. Request validation precedes dispatch.
+func openCommand(parent context.Context, conn net.Conn, r Request, command string) (*Session, error) {
 	if conn == nil {
 		return nil, errSession
 	}
@@ -113,8 +120,6 @@ func Open(parent context.Context, conn net.Conn, r Request) (*Session, error) {
 		return nil, errSession
 	}
 	remote.Stderr = &limitedDiagnostics{cancel: cancel}
-	// Every interpolated component is restricted to a closed ASCII grammar.
-	command := "/usr/bin/sudo -n -- " + r.Stack + "/.release-" + r.ReleaseSHA256 + "/ctrldb-agent run-session --stack " + r.Stack + " --session-key-sha256 " + r.SessionKeySHA256
 	if remote.Start(command) != nil || ctx.Err() != nil || conn.SetDeadline(time.Time{}) != nil {
 		return nil, errSession
 	}

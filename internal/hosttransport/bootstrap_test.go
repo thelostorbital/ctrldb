@@ -1,0 +1,336 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package hosttransport
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/binary"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostinstall"
+	"golang.org/x/crypto/ssh"
+)
+
+type bootstrapJournal struct {
+	before, results    int
+	refuse, loseResult bool
+	intent             BootstrapReview
+}
+
+func (j *bootstrapJournal) BeforeBootstrap(_ context.Context, r BootstrapReview) error {
+	j.before++
+	j.intent = r
+	if j.refuse {
+		return errors.New("intent unavailable")
+	}
+	return nil
+}
+func (j *bootstrapJournal) RecordBootstrapResult(_ context.Context, r BootstrapReview, _ BootstrapReceipt) error {
+	j.results++
+	if r != j.intent || j.loseResult {
+		return errors.New("result unavailable")
+	}
+	return nil
+}
+func bootstrapPayload(t *testing.T) (program, archive, key []byte, digest string) {
+	t.Helper()
+	program = append([]byte{0x7f, 'E', 'L', 'F', 2, 1}, bytes.Repeat([]byte{1}, 100)...)
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&private.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key = pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	files := map[string][]byte{"ctrldb-agent": []byte("synthetic agent"), "ctrldb-run": []byte("synthetic runner")}
+	checksums := fmt.Sprintf("%s  ctrldb-agent\n%s  ctrldb-run\n", bootstrapDigest(files["ctrldb-agent"]), bootstrapDigest(files["ctrldb-run"]))
+	files["AGENT-CHECKSUMS.txt"] = []byte(checksums)
+	manifest := hostinstall.Manifest{Schema: "HostReleaseV1", Version: "0.1.1-dev", Platform: "linux/amd64"}
+	for _, name := range []string{"AGENT-CHECKSUMS.txt", "ctrldb-agent", "ctrldb-run"} {
+		mode := uint32(0750)
+		if name == "AGENT-CHECKSUMS.txt" {
+			mode = 0640
+		}
+		manifest.Files = append(manifest.Files, hostinstall.File{Name: name, SHA256: bootstrapDigest(files[name]), Mode: mode})
+	}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	signature, err := ecdsa.SignASN1(rand.Reader, private, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["release-manifest.json"], files["release-manifest.sig"] = raw, signature
+	names := []string{}
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var output bytes.Buffer
+	writer := tar.NewWriter(&output)
+	for _, name := range names {
+		mode := int64(0640)
+		if name == "ctrldb-agent" || name == "ctrldb-run" {
+			mode = 0750
+		}
+		if err := writer.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(files[name])), Typeflag: tar.TypeReg, Format: tar.FormatUSTAR}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write(files[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return program, output.Bytes(), key, bootstrapDigest(raw)
+}
+
+func bootstrapSSH(t *testing.T, digest string, mode string) (net.Conn, BootstrapRequest, <-chan []byte, <-chan string) {
+	t.Helper()
+	host, user := signer(t), signer(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := BootstrapRequest{SSH: Request{User: "operator", Stack: "/opt/ctrldb-test", ReleaseSHA256: digest, HostKey: host.PublicKey(), Signer: user, ExpiresAt: time.Now().UTC().Add(time.Minute).Truncate(time.Second)}, OperationID: "op-0123456789abcdef", Project: "example-project", Zone: "us-central1-a", InstanceID: "12345"}
+	payload := make(chan []byte, 1)
+	commands := make(chan string, 1)
+	done := make(chan struct{})
+	cfg := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
+		if !bytes.Equal(k.Marshal(), user.PublicKey().Marshal()) {
+			return nil, errSession
+		}
+		return nil, nil
+	}}
+	cfg.AddHostKey(host)
+	go func() {
+		defer close(done)
+		raw, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = raw.Close() }()
+		conn, channels, requests, err := ssh.NewServerConn(raw, cfg)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		go ssh.DiscardRequests(requests)
+		incoming, ok := <-channels
+		if !ok {
+			return
+		}
+		ch, reqs, err := incoming.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = ch.Close() }()
+		req, ok := <-reqs
+		if !ok || req.Type != "exec" {
+			return
+		}
+		var command struct{ Command string }
+		if ssh.Unmarshal(req.Payload, &command) != nil {
+			return
+		}
+		commands <- command.Command
+		_ = req.Reply(true, nil)
+		data, err := io.ReadAll(io.LimitReader(ch, 1<<20))
+		if err != nil {
+			return
+		}
+		payload <- data
+		receipt := BootstrapReceipt{"BootstrapResultV1", "installed", r.OperationID, "ctrldb-test", digest, true, true, true, time.Now().UTC(), r.SSH.ExpiresAt}
+		switch mode {
+		case "wrong-target":
+			receipt.Operation = "op-ffffffffffffffff"
+		case "incomplete":
+			receipt.Activated = false
+		case "blocked":
+			receipt.State = "blocked"
+			receipt.ActivationPossible, receipt.Activated = false, false
+		case "future":
+			receipt.RecordedAt = time.Now().UTC().Add(time.Hour)
+		}
+		if mode == "stall" {
+			_, _ = io.Copy(io.Discard, ch)
+			_ = conn.Wait()
+			return
+		}
+		encoded, _ := json.Marshal(receipt)
+		encoded = append(encoded, '\n')
+		if mode == "duplicate" {
+			encoded = append([]byte(`{"state":"installed",`), encoded[1:]...)
+		}
+		if mode == "overflow" {
+			encoded = bytes.Repeat([]byte("x"), 9000)
+		}
+		_, _ = ch.Write(encoded)
+		code := uint32(0)
+		if mode == "failed-exit" {
+			code = 1
+		}
+		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
+	}()
+	conn, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = conn.Close()
+		_ = listener.Close()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("bootstrap SSH fixture leaked")
+		}
+	})
+	return conn, r, payload, commands
+}
+
+func TestBootstrapTransfersVerifiedBytesAndRecordsExactOutcome(t *testing.T) {
+	program, archive, key, digest := bootstrapPayload(t)
+	conn, r, payload, commands := bootstrapSSH(t, digest, "ok")
+	r.BootstrapSHA256 = bootstrapDigest(program)
+	journal := &bootstrapJournal{}
+	outcome, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+	if err != nil || !outcome.DispatchAttempted || outcome.Receipt == nil || journal.before != 1 || journal.results != 1 {
+		t.Fatal("bootstrap failed", err, outcome, journal)
+	}
+	got := <-payload
+	if binary.BigEndian.Uint64(got[:8]) != uint64(len(program)) || !bytes.Equal(got[8:8+len(program)], program) || !bytes.Equal(got[8+len(program):], archive) {
+		t.Fatal("upload framing differs")
+	}
+	command := <-commands
+	if !strings.HasPrefix(command, "/usr/bin/sudo -n -- /usr/bin/python3 -I -c '") || !strings.HasSuffix(command, " example-project us-central1-a 12345") || journal.intent.ReceiverSHA256 != bootstrapDigest(bootstrapReceiver) || journal.intent.ArchiveSHA256 != bootstrapDigest(archive) {
+		t.Fatal("unbound dispatch")
+	}
+}
+
+func TestBootstrapFailureNeverClaimsCompletionOrRetries(t *testing.T) {
+	for _, mode := range []string{"wrong-target", "incomplete", "blocked", "future", "duplicate", "overflow", "failed-exit", "lost-result", "intent-failure", "wrong-host"} {
+		t.Run(mode, func(t *testing.T) {
+			program, archive, key, digest := bootstrapPayload(t)
+			conn, r, _, commands := bootstrapSSH(t, digest, mode)
+			r.BootstrapSHA256 = bootstrapDigest(program)
+			journal := &bootstrapJournal{refuse: mode == "intent-failure", loseResult: mode == "lost-result"}
+			if mode == "wrong-host" {
+				r.SSH.HostKey = signer(t).PublicKey()
+			}
+			result, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+			if err == nil {
+				t.Fatal("failed bootstrap succeeded")
+			}
+			if result.DispatchAttempted != (mode != "intent-failure") {
+				t.Fatal("dispatch ambiguity lost")
+			}
+			if mode == "lost-result" || mode == "failed-exit" || mode == "blocked" {
+				if result.Receipt == nil || journal.results != 1 {
+					t.Fatal("known remote result lost")
+				}
+			} else if result.Receipt != nil || journal.results != 0 {
+				t.Fatal("invalid completion recorded")
+			}
+			if mode == "intent-failure" || mode == "wrong-host" {
+				select {
+				case <-commands:
+					t.Fatal("refused request dispatched")
+				default:
+				}
+			}
+		})
+	}
+}
+
+func TestBootstrapRejectsUntrustedInputsBeforeIntentOrSSH(t *testing.T) {
+	for _, fault := range []string{"program", "archive", "key", "operation", "project", "zone", "instance", "stack", "expired", "user"} {
+		t.Run(fault, func(t *testing.T) {
+			program, archive, key, digest := bootstrapPayload(t)
+			conn, peer := net.Pipe()
+			defer func() { _ = peer.Close() }()
+			r := BootstrapRequest{SSH: Request{User: "operator", Stack: "/opt/ctrldb-test", ReleaseSHA256: digest, HostKey: signer(t).PublicKey(), Signer: signer(t), ExpiresAt: time.Now().UTC().Add(time.Minute).Truncate(time.Second)}, BootstrapSHA256: bootstrapDigest(program), OperationID: "op-0123456789abcdef", Project: "example-project", Zone: "us-central1-a", InstanceID: "12345"}
+			switch fault {
+			case "program":
+				program[8] ^= 1
+			case "archive":
+				archive[len(archive)/2] ^= 1
+			case "key":
+				key = []byte("untrusted")
+			case "operation":
+				r.OperationID = "op;id"
+			case "project":
+				r.Project = "project;id"
+			case "zone":
+				r.Zone = "zone;id"
+			case "instance":
+				r.InstanceID = "012345"
+			case "stack":
+				r.SSH.Stack = "/opt/ctrldb;id"
+			case "expired":
+				r.SSH.ExpiresAt = time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+			case "user":
+				r.SSH.User = "operator;id"
+			}
+			journal := &bootstrapJournal{}
+			result, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+			if err == nil || result.DispatchAttempted || journal.before != 0 {
+				t.Fatal("untrusted upload admitted")
+			}
+			b := make([]byte, 1)
+			if n, err := peer.Read(b); n != 0 || err != io.EOF {
+				t.Fatal("invalid input reached SSH")
+			}
+		})
+	}
+}
+
+func TestBootstrapCancellationLeavesDispatchAmbiguous(t *testing.T) {
+	program, archive, key, digest := bootstrapPayload(t)
+	conn, r, payload, _ := bootstrapSSH(t, digest, "stall")
+	r.BootstrapSHA256 = bootstrapDigest(program)
+	journal := &bootstrapJournal{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type result struct {
+		outcome BootstrapOutcome
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() { o, e := InstallBootstrap(ctx, conn, r, program, archive, key, journal); done <- result{o, e} }()
+	select {
+	case <-payload:
+	case <-time.After(5 * time.Second):
+		t.Fatal("upload did not reach server")
+	}
+	cancel()
+	select {
+	case got := <-done:
+		if got.err == nil || !got.outcome.DispatchAttempted || got.outcome.Receipt != nil || journal.results != 0 {
+			t.Fatal("canceled upload reported completion")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled upload remained blocked")
+	}
+}

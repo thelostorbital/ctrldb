@@ -73,6 +73,10 @@ func reconstructBootstrapV2(ctx context.Context, store AuditEvidenceStore, contr
 		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction continuation")
 	}
 
+	if err := requireNoBootstrapCleanup(ctx, store, envelope); err != nil {
+		return BootstrapReconstruction{}, err
+	}
+
 	ownersPrefix, _ := BootstrapOwnersPrefix(envelope.Environment, envelope.OperationID)
 	owners, err := store.List(ctx, ownersPrefix)
 	ownerName, _ := BootstrapOwnerObjectName(envelope.Environment, envelope.OperationID, 1)

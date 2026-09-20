@@ -484,3 +484,9 @@ func storeContext(ctx context.Context) error {
 func invalidName(field string) error {
 	return fmt.Errorf("%w: %s", ErrInvalidObjectName, strings.TrimSpace(field))
 }
+
+// BootstrapCleanupPrefix scopes compensation intents and outcomes. A clean
+// bootstrap reconstruction must refuse any operation that entered cleanup.
+func BootstrapCleanupPrefix(environment, operationID string) (TypedAuditPrefix, error) {
+	return typedBootstrapPrefix(environment, operationID, "cleanup/")
+}

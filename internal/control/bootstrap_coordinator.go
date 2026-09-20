@@ -483,6 +483,11 @@ func (coordinator *BootstrapCoordinator) runAfterAdoption(
 	if err != nil {
 		return result, coordinator.recovery(err)
 	}
+	// Quiescence and permission reads may outlive the earlier inventory check.
+	// Recheck cleanup immediately before the release dispatch boundary.
+	if err := requireNoBootstrapCleanup(ctx, coordinator.options.AuditStore, coordinator.options.Envelope); err != nil {
+		return result, coordinator.recovery(err)
+	}
 	if err := coordinator.ensureClaimDispatch(releaseClaim); err != nil {
 		return result, coordinator.recovery(err)
 	}

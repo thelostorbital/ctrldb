@@ -34,6 +34,7 @@ type ControllerListener struct {
 	ctx               context.Context
 	cancel            context.CancelFunc
 	attempted         atomic.Bool
+	records           map[string]enrollmentFileRecord
 }
 
 func (v ValidatedRunnerInput) ListenController(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string) (*ControllerListener, error) {
@@ -53,7 +54,7 @@ func (v ValidatedRunnerInput) listenController(parent context.Context, root *os.
 		return nil, errControllerChannel
 	}
 	ctx, cancel := context.WithDeadline(parent, v.input.Request.ExpiresAt)
-	endpoint := &ControllerListener{root: root, directory: directory, ctx: ctx, cancel: cancel}
+	endpoint := &ControllerListener{root: root, directory: directory, ctx: ctx, cancel: cancel, records: map[string]enrollmentFileRecord{}}
 	good := false
 	defer func() {
 		if !good {
@@ -92,7 +93,7 @@ func (v ValidatedRunnerInput) listenController(parent context.Context, root *os.
 	inputSum := sha256.Sum256(v.data)
 	record := SessionEnrollmentReceipt{"HostControllerListenerIntentV1", v.input.Request.OperationID, pin, hex.EncodeToString(inputSum[:]), v.BundleSHA256(), time.Now().UTC(), v.input.Request.ExpiresAt}
 	raw, err := json.Marshal(record)
-	if err != nil || endpoint.checkDirectory() != nil || writeEnrollmentFile(root, "controller-listener.intent.json", raw) != nil {
+	if err != nil || endpoint.checkDirectory() != nil || endpoint.record("controller-listener.intent.json", raw) != nil {
 		return nil, errControllerChannel
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(root.Name(), "controller.sock"), Net: "unix"})
@@ -114,7 +115,7 @@ func (v ValidatedRunnerInput) listenController(parent context.Context, root *os.
 	record.Schema = "HostControllerListenerResultV1"
 	record.RecordedAt = time.Now().UTC()
 	raw, err = json.Marshal(record)
-	if err != nil || endpoint.check() != nil || writeEnrollmentFile(root, "controller-listener.result.json", raw) != nil {
+	if err != nil || endpoint.check() != nil || endpoint.record("controller-listener.result.json", raw) != nil {
 		return nil, errControllerChannel
 	}
 	good = true
@@ -139,6 +140,24 @@ func (l *ControllerListener) check() error {
 	if err != nil || !os.SameFile(l.socket, current) || current.Mode().Type() != os.ModeSocket || current.Mode().Perm() != 0600 {
 		return errControllerChannel
 	}
+	for name, record := range l.records {
+		identity, err := l.root.Lstat(name)
+		if err != nil || !os.SameFile(record.identity, identity) {
+			return errControllerChannel
+		}
+		data, err := readEnrollmentFile(l.root, name, 4096)
+		if err != nil || !bytes.Equal(data, record.data) {
+			return errControllerChannel
+		}
+	}
+	return nil
+}
+func (l *ControllerListener) record(name string, data []byte) error {
+	identity, err := writeEnrollmentFileIdentity(l.root, name, data)
+	if err != nil {
+		return errControllerChannel
+	}
+	l.records[name] = enrollmentFileRecord{bytes.Clone(data), identity}
 	return nil
 }
 

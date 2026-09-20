@@ -24,6 +24,11 @@ import (
 
 var errEnrollment = errors.New("session enrollment refused or incomplete; preserve existing files and investigate")
 
+type enrollmentFileRecord struct {
+	data     []byte
+	identity os.FileInfo
+}
+
 type SessionEnrollmentInput struct {
 	Schema      string          `json:"schema"`
 	PublicKey   []byte          `json:"publicKey"`
@@ -122,37 +127,41 @@ func enrollSession(ctx context.Context, root *os.Root, raw, releaseKey []byte, v
 	return receipt, nil
 }
 func writeEnrollmentFile(root *os.Root, name string, data []byte) error {
+	_, err := writeEnrollmentFileIdentity(root, name, data)
+	return err
+}
+func writeEnrollmentFileIdentity(root *os.Root, name string, data []byte) (os.FileInfo, error) {
 	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return errEnrollment
+		return nil, errEnrollment
 	}
 	defer func() { _ = file.Close() }()
 	n, err := file.Write(data)
 	if err != nil || n != len(data) || file.Sync() != nil {
-		return errEnrollment
+		return nil, errEnrollment
 	}
 	identity, err := file.Stat()
 	if err != nil || !identity.Mode().IsRegular() || identity.Mode().Perm() != 0600 || !hostfs.OwnedByCurrentUser(file) || syncRoot(root) != nil {
-		return errEnrollment
+		return nil, errEnrollment
 	}
 	observed, err := root.Lstat(name)
 	if err != nil || !os.SameFile(identity, observed) {
-		return errEnrollment
+		return nil, errEnrollment
 	}
 	check, err := root.Open(name)
 	if err != nil {
-		return errEnrollment
+		return nil, errEnrollment
 	}
 	defer func() { _ = check.Close() }()
 	opened, err := check.Stat()
 	if err != nil || !os.SameFile(identity, opened) || !hostfs.OwnedByCurrentUser(check) {
-		return errEnrollment
+		return nil, errEnrollment
 	}
 	read, err := io.ReadAll(io.LimitReader(check, int64(len(data))+1))
 	if err != nil || !bytes.Equal(read, data) {
-		return errEnrollment
+		return nil, errEnrollment
 	}
-	return nil
+	return identity, nil
 }
 
 // VerifyEnrollment checks that both durable enrollment records describe these

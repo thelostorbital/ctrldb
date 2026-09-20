@@ -38,7 +38,7 @@ func verifiedClaimEnvelope(t *testing.T, plan bootstrap.CompiledPlan) control.Bo
 	return envelope
 }
 
-func verifiedClaimPreflight(t *testing.T, at time.Time) observation.HarnessPreflight {
+func verifiedClaimPreflight(t *testing.T, at time.Time, resources ...observation.Resource) observation.HarnessPreflight {
 	t.Helper()
 	services := make([]observation.APIService, 0, len(bootstrap.RequiredAPIs()))
 	for _, service := range bootstrap.RequiredAPIs() {
@@ -52,7 +52,7 @@ func verifiedClaimPreflight(t *testing.T, at time.Time) observation.HarnessPrefl
 		Zones:   []observation.Zone{{Name: networkTestZone, Region: storageTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/zones/us-central1-a"}},
 		MachineTypes: []observation.MachineType{{Name: "e2-medium", Zone: networkTestZone, GuestCPUs: 2, MemoryMiB: 4096,
 			ProviderID: "projects/example-project/zones/us-central1-a/machineTypes/e2-medium"}},
-		APIs: services, Exhaustive: true,
+		APIs: services, Resources: resources, Exhaustive: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func verifiedClaimForStep(
 	switch stepID {
 	case "k1a-audit-handoff":
 		authority = control.ClaimAuthorityV1{Kind: control.AuthorityApproval}
-	case "k2-control-bucket", "k2l-bootstrap-lock":
+	case "k2c-control-create", "k2-control-bucket", "k2l-bootstrap-lock":
 		authority.Kind = control.AuthorityBootstrapOwner
 		authority.LockRef, authority.Lock, authority.LockSHA256, authority.AcquisitionID = "", nil, "", ""
 	}
@@ -123,6 +123,15 @@ func verifiedClaimForStep(
 		ExecutingIdentity: intent.ExecutingIdentity, ObservationRevision: preflight.Revision(),
 		ObservedAt: preflight.ObservedAt(), ObservationValidUntil: preflight.ValidUntil(), Resources: resources,
 		ClaimedAt: preflight.ObservedAt().Add(time.Minute),
+	}
+	if plan.RequiresStepPermissionEvidence() {
+		proof := bootstrap.PermissionEvidence{Schema: bootstrap.PermissionEvidenceSchemaV2, Account: envelope.ApprovingHuman, Project: envelope.Project,
+			ObservedAt: claim.ObservedAt, ValidUntil: claim.ObservationValidUntil}
+		for _, requirement := range intent.ForwardPermissions {
+			proof.Grants = append(proof.Grants, bootstrap.PermissionGrant{PermissionRequirement: requirement, Granted: true})
+		}
+		proof.Revision = revisionOf(t, proof)
+		claim.PermissionEvidence = &proof
 	}
 	sealed, encoded, err := control.SealBootstrapPhaseClaimV1(claim)
 	if err != nil {
@@ -151,7 +160,11 @@ func TestNetworkApplyVerifiedClaimDerivesEverythingFromSealedEvidence(t *testing
 	now := plan.Plan().CreatedAt.Add(2 * time.Minute)
 	preflight := verifiedClaimPreflight(t, now)
 	claim := verifiedClaimForStep(t, plan, envelope, "t1-network", preflight)
-	client, fake := testNetworkClient(t, createScript(bootstrap.IntentNetwork)...)
+	script := createScript(bootstrap.IntentNetwork)
+	for index := range script {
+		script[index].stdout = strings.ReplaceAll(script[index].stdout, fixedClock().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	}
+	client, fake := testNetworkClient(t, script...)
 	client.clock = func() time.Time { return now }
 	target := NetworkTarget{Account: storageTestAccount, Configuration: validHarnessConfiguration(t), Preflight: preflight}
 

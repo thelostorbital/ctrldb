@@ -11,6 +11,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+	"github.com/thelostorbital/ctrldb/internal/runner"
 	"github.com/thelostorbital/ctrldb/internal/workflow"
 )
 
@@ -59,6 +60,8 @@ func bootstrapK1aRefs(t *testing.T, envelope control.BootstrapEnvelopeV2, at tim
 		t.Fatal(err)
 	}
 	return control.K1aRequest{
+		Created: control.BucketDescriptor{Identity: control.BucketIdentity{Name: envelope.AuditBucket, Project: envelope.Project, Location: envelope.AuditBucketLocation},
+			Generation: 1700000000000000001, Metageneration: 1, TimeCreated: storageTestNow, Fingerprint: strings.Repeat("b", 64)},
 		EnvelopeRef: ref(envelopeName.String()), ApprovalRef: ref(approvalName.String()),
 		PlanRef: ref(planName.String()), JournalRef: ref(journalName.String()),
 	}
@@ -120,7 +123,7 @@ func TestBootstrapStoragePortRejectsForeignK2BaselineBeforeMutation(t *testing.T
 	fake.buckets[storageTestControl] = &fakeBucket{
 		project: storageTestProject,
 		state: map[string]any{
-			"name": storageTestControl, "location": "US-CENTRAL1", "metageneration": 1,
+			"name": storageTestControl, "location": "US-CENTRAL1", "generation": int64(1700000000000000001), "metageneration": 1,
 			"creation_time": "2026-09-09T12:05:00+0000", "default_storage_class": "STANDARD",
 			"uniform_bucket_level_access": false, "public_access_prevention": "enforced",
 			"soft_delete_policy": map[string]any{
@@ -213,4 +216,141 @@ func countStorageCommand(calls [][]string, prefix ...string) int {
 		}
 	}
 	return count
+}
+
+func TestStagedControlCreationSeparatesInsertFromConfiguration(t *testing.T) {
+	for _, fault := range []string{"none", "missing identity", "replacement", "changed creation time", "missing bucket", "missing proof", "canceled"} {
+		t.Run(fault, func(t *testing.T) {
+			plan := storagePermissionFixturePlan(t, true)
+			envelope := verifiedClaimEnvelope(t, plan)
+			now := plan.Plan().CreatedAt.Add(2 * time.Minute)
+			client, fake := testStorageClient(t)
+			client.clock = func() time.Time { return now }
+			port, err := NewBootstrapStorageMutationPort(BootstrapStorageMutationPortOptions{Envelope: envelope, Configuration: validHarnessConfiguration(t), Storage: client})
+			if err != nil {
+				t.Fatal(err)
+			}
+			preflight := verifiedClaimPreflight(t, now)
+			createClaim := verifiedClaimForStep(t, plan, envelope, "k2c-control-create", preflight)
+			created, err := port.CreateControlBucket(context.Background(), createClaim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if countStorageCommand(fake.calls, "storage", "buckets", "update") != 0 {
+				t.Fatal("insert configured before resource proof")
+			}
+			session, err := client.AuthorizeVerifiedClaim(createClaim, envelope, port.target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := len(fake.calls)
+			if err := session.EnableVersioning(context.Background(), port.controlIdentity()); err == nil || len(fake.calls) != before {
+				t.Fatal("create claim authorized update")
+			}
+			claim := verifiedClaimForStep(t, plan, envelope, "k2-control-bucket", preflight)
+			request := control.K2Request{Created: &created.Bucket}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch fault {
+			case "missing identity":
+				request.Created = nil
+			case "replacement":
+				fake.buckets[storageTestControl].state["generation"] = created.Bucket.Generation + 1
+			case "changed creation time":
+				fake.buckets[storageTestControl].state["creation_time"] = now.Add(time.Second).Format(time.RFC3339Nano)
+			case "missing bucket":
+				delete(fake.buckets, storageTestControl)
+			case "missing proof":
+				claim.Record.PermissionEvidence = nil
+			case "canceled":
+				cancel()
+			}
+			_, err = port.ExecuteK2(ctx, claim, request)
+			updates := countStorageCommand(fake.calls, "storage", "buckets", "update")
+			if fault == "none" {
+				if err != nil || updates != 1 {
+					t.Fatalf("configuration: %v updates=%d", err, updates)
+				}
+			} else if err == nil || updates != 0 {
+				t.Fatalf("invalid configuration mutated: %v updates=%d", err, updates)
+			}
+			if countStorageCommand(fake.calls, "storage", "buckets", "create") != 1 {
+				t.Fatal("configuration recreated bucket")
+			}
+		})
+	}
+}
+
+func TestBootstrapAuditConfigurationRefusesMissingOrReplacedOriginal(t *testing.T) {
+	for _, fault := range []string{"missing evidence", "different generation", "different creation time", "missing bucket"} {
+		t.Run(fault, func(t *testing.T) {
+			plan, envelope, port, client, fake, now := bootstrapStoragePortFixture(t)
+			claim := verifiedClaimForStep(t, plan, envelope, "k1a-audit-handoff", verifiedClaimPreflight(t, now))
+			session, err := client.AuthorizeVerifiedClaim(claim, envelope, port.target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := session.CreateAuditBucket(context.Background(), port.auditIdentity()); err != nil {
+				t.Fatal(err)
+			}
+			request := bootstrapK1aRefs(t, envelope, now)
+			switch fault {
+			case "missing evidence":
+				request.Created = control.BucketDescriptor{}
+			case "different generation":
+				fake.buckets[storageTestAudit].state["generation"] = request.Created.Generation + 1
+			case "different creation time":
+				fake.buckets[storageTestAudit].state["creation_time"] = storageTestNow.Add(time.Second).Format(time.RFC3339Nano)
+			case "missing bucket":
+				delete(fake.buckets, storageTestAudit)
+			}
+			before := countStorageCommand(fake.calls, "storage", "buckets", "update")
+			if _, err := port.ExecuteK1aAfterBucket(context.Background(), claim, request); err == nil {
+				t.Fatal("unbound audit configuration admitted")
+			}
+			if countStorageCommand(fake.calls, "storage", "buckets", "update") != before {
+				t.Fatal("rejected original identity caused mutation")
+			}
+		})
+	}
+}
+
+type auditConfigurationReplacementRunner struct {
+	provider *gcloudStorageFake
+	trigger  string
+}
+
+func (boundary auditConfigurationReplacementRunner) Run(ctx context.Context, request runner.Request) (runner.Result, error) {
+	result, err := boundary.provider.Run(ctx, request)
+	trigger := boundary.trigger
+	if trigger == "" {
+		trigger = "--versioning"
+	}
+	if err == nil && strings.Contains(strings.Join(request.Arguments, " "), trigger) {
+		boundary.provider.mutex.Lock()
+		boundary.provider.buckets[storageTestAudit].state["generation"] = int64(1700000000000000002)
+		boundary.provider.mutex.Unlock()
+	}
+	return result, err
+}
+
+func TestBootstrapAuditConfigurationRevalidatesBetweenUpdates(t *testing.T) {
+	plan, envelope, port, client, fake, now := bootstrapStoragePortFixture(t)
+	claim := verifiedClaimForStep(t, plan, envelope, "k1a-audit-handoff", verifiedClaimPreflight(t, now))
+	session, err := client.AuthorizeVerifiedClaim(claim, envelope, port.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.CreateAuditBucket(context.Background(), port.auditIdentity()); err != nil {
+		t.Fatal(err)
+	}
+	fake.buckets[storageTestAudit].state["versioning_enabled"] = false
+	client.boundary = auditConfigurationReplacementRunner{provider: fake}
+	before := countStorageCommand(fake.calls, "storage", "buckets", "update")
+	if _, err := port.ExecuteK1aAfterBucket(context.Background(), claim, bootstrapK1aRefs(t, envelope, now)); err == nil {
+		t.Fatal("replacement between updates admitted")
+	}
+	if countStorageCommand(fake.calls, "storage", "buckets", "update") != before+1 {
+		t.Fatal("configuration continued after original bucket disappeared")
+	}
 }

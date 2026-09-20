@@ -325,8 +325,12 @@ func (value *BootstrapPhaseClaimV1) validateCore() error {
 		value.Approval.PlanDocumentSHA256 != value.PlanDocumentSHA256 ||
 		value.Approval.ContractHash != value.ContractHash ||
 		value.Approval.EnvelopeBindingSHA256 != value.EnvelopeBindingSHA256 ||
+		value.ClaimedAt.Before(value.Approval.ApprovedAt) ||
 		!value.ClaimedAt.Before(value.Approval.ValidUntil) {
 		return invalidBootstrapRecord("claim approval")
+	}
+	if err := validateClaimPermissionEvidence(*value); err != nil {
+		return err
 	}
 	if !validClaimAuthority(value.Phase, value.Authority) {
 		return invalidBootstrapRecord("claim authority")
@@ -424,6 +428,12 @@ func (value *BootstrapPhaseResultV1) validateCore() error {
 	}
 	seen := make(map[string]struct{}, len(value.Resources))
 	for _, resource := range value.Resources {
+		if !validServiceAccountCreation(resource, value.Project) {
+			return invalidBootstrapRecord("service account creation evidence")
+		}
+		if !validNetworkCreation(resource, value.Project, value.RecordedAt) {
+			return invalidBootstrapRecord("network creation evidence")
+		}
 		if !canonicalIDPattern.MatchString(resource.ResourceID) || resource.ProviderID == "" ||
 			(resource.Outcome != ResultCreated && resource.Outcome != ResultDesired &&
 				resource.Outcome != ResultNone && resource.Outcome != ResultUnknown &&
@@ -640,6 +650,21 @@ func SealBootstrapEnvelopeV2(value BootstrapEnvelopeV2) (BootstrapEnvelopeV2, []
 	encoded, err := sealBootstrapRecord(&value)
 	return value, encoded, err
 }
+
+// VerifyBootstrapEnvelopeV2 checks the supplied seal and returns a detached
+// canonical copy. Integrity verification does not grant approval or provider authority.
+func VerifyBootstrapEnvelopeV2(value BootstrapEnvelopeV2) (BootstrapEnvelopeV2, []byte, error) {
+	encoded, err := jsonCanonical(value)
+	if err != nil {
+		return BootstrapEnvelopeV2{}, nil, err
+	}
+	verified, err := ParseBootstrapEnvelopeV2(encoded)
+	if err != nil {
+		return BootstrapEnvelopeV2{}, nil, err
+	}
+	return verified, encoded, nil
+}
+
 func ParseBootstrapEnvelopeV2(encoded []byte) (BootstrapEnvelopeV2, error) {
 	value, err := parseBootstrapRecord(encoded, &BootstrapEnvelopeV2{})
 	if err != nil {
@@ -769,6 +794,9 @@ func ValidateClaimResultBinding(claim BootstrapPhaseClaimV1, claimRef RecordRefV
 	want := make([]string, len(claim.Resources))
 	got := make([]string, len(result.Resources))
 	for index := range claim.Resources {
+		if evidence := result.Resources[index].NetworkCreation; evidence != nil && (evidence.InsertTime.Before(claim.ClaimedAt) || evidence.CreationTime.Before(claim.ClaimedAt)) {
+			return invalidBootstrapRecord("creation predates claim")
+		}
 		want[index] = claim.Resources[index].ResourceID
 		got[index] = result.Resources[index].ResourceID
 		if result.Resources[index].ProviderID != claim.Resources[index].ProviderID ||

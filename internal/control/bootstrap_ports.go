@@ -38,6 +38,7 @@ type BootstrapControlObserver interface {
 }
 
 type K1aRequest struct {
+	Created     BucketDescriptor
 	EnvelopeRef RecordRefV1
 	ApprovalRef RecordRefV1
 	PlanRef     RecordRefV1
@@ -48,7 +49,20 @@ type K1aObservation struct {
 	Resource BootstrapResultResourceV1
 }
 
-type K2Request struct{}
+type K2Request struct {
+	Created *BucketDescriptor
+}
+
+type ControlCreationObservation struct {
+	Resource BootstrapResultResourceV1
+	Bucket   BucketDescriptor
+}
+
+// BootstrapControlCreator supplies a separate project-authorized insert for
+// staged plans. Its original descriptor is carried into configuration.
+type BootstrapControlCreator interface {
+	CreateControlBucket(context.Context, VerifiedPhaseClaim) (ControlCreationObservation, error)
+}
 
 type K2Observation struct {
 	Resource BootstrapResultResourceV1

@@ -160,7 +160,7 @@ func (port *BootstrapTerminalPort) Document(ctx context.Context, envelope contro
 	if port == nil || ctx == nil || envelope.EnvelopeSHA256 != port.options.Envelope.EnvelopeSHA256 {
 		return lifecycleError("terminal document binding")
 	}
-	if sealed, _, err := control.SealBootstrapEnvelopeV2(envelope); err != nil || sealed.EnvelopeSHA256 != port.options.Envelope.EnvelopeSHA256 {
+	if sealed, _, err := control.VerifyBootstrapEnvelopeV2(envelope); err != nil || sealed.EnvelopeSHA256 != port.options.Envelope.EnvelopeSHA256 {
 		return lifecycleError("terminal document envelope")
 	}
 	name, err := control.LockObjectName(envelope.Environment)

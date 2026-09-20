@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -58,9 +59,11 @@ func NewBootstrapStorageLifecyclePort(options BootstrapStorageLifecyclePortOptio
 	if options.Read == nil || options.Storage == nil || options.ControlStore == nil || options.Delegate == nil || options.Clock == nil {
 		return nil, bootstrapStorageLifecycleError("options")
 	}
-	if _, _, err := control.SealBootstrapEnvelopeV2(options.Envelope); err != nil {
+	envelope, _, err := control.VerifyBootstrapEnvelopeV2(options.Envelope)
+	if err != nil {
 		return nil, bootstrapStorageLifecycleError("envelope")
 	}
+	options.Envelope = envelope
 	plan, err := bootstrap.ParseCompiledPlan(options.Envelope.Plan)
 	if err != nil || !lifecycleConfigurationMatches(plan.DesiredState(), options.Configuration, options.Envelope.ApprovingHuman) {
 		return nil, bootstrapStorageLifecycleError("configuration")
@@ -91,7 +94,10 @@ func (port *BootstrapStorageLifecyclePort) ObserveIntent(
 	}
 	intent, supported := port.supportedIntent(stepID)
 	if !supported {
-		return port.delegate.ObserveIntent(ctx, stepID, expected)
+		intent, supported = port.intents[stepID]
+		if !supported || (intent.Kind != bootstrap.IntentControlBucket && intent.Kind != bootstrap.IntentBootstrapLock && intent.Kind != bootstrap.IntentLockAdoption) {
+			return port.delegate.ObserveIntent(ctx, stepID, expected)
+		}
 	}
 	desired, err := port.intentResources(intent, expected)
 	if err != nil {
@@ -195,7 +201,16 @@ func (port *BootstrapStorageLifecyclePort) controlResourceObservation(
 	desired bootstrap.DesiredResource,
 ) (control.ExpectedObservationV2, string, error) {
 	name, err := control.LockObjectName(port.configuration.Environment())
-	if err != nil || desired.ID != "environment-lock" || desired.Name != name.String() {
+	switch desired.ID {
+	case "environment-lock":
+	case "pending-harness":
+		name, err = control.HarnessStateObjectName(), nil
+	case "control-adoption":
+		name, err = control.AdoptionObjectName(port.configuration.Environment())
+	default:
+		return control.ExpectedObservationV2{}, "", bootstrapStorageLifecycleError("control resource kind")
+	}
+	if err != nil || desired.Name != name.String() {
 		return control.ExpectedObservationV2{}, "", bootstrapStorageLifecycleError("control resource identity")
 	}
 	stored, err := port.controlStore.Read(ctx, name)
@@ -213,6 +228,11 @@ func (port *BootstrapStorageLifecyclePort) controlResourceObservation(
 			return base, "", nil
 		}
 		return control.ExpectedObservationV2{}, "", err
+	}
+	// The clean adoption path creates these objects once. Their presence is
+	// evidence of prior or partial execution, never permission to overwrite.
+	if desired.ID != "environment-lock" {
+		return control.ExpectedObservationV2{}, "", bootstrapStorageLifecycleError("adoption object already exists")
 	}
 	if !stored.Descriptor.MatchesContent(stored.Content) {
 		return control.ExpectedObservationV2{}, "", bootstrapStorageLifecycleError("control descriptor")
@@ -309,7 +329,7 @@ func (port *BootstrapStorageLifecyclePort) executeK1b(
 	ctx context.Context,
 	claim control.VerifiedPhaseClaim,
 	session *StorageSession,
-	observation storageLifecycleObservation,
+	observed storageLifecycleObservation,
 ) (control.ClaimedStepObservation, error) {
 	identity := control.BucketIdentity{
 		Name: port.configuration.AuditBucket(), Project: port.configuration.Project(), Location: port.configuration.Region(),
@@ -318,25 +338,38 @@ func (port *BootstrapStorageLifecyclePort) executeK1b(
 	if err != nil || !exists || !auditFoundationBucket(state, identity) {
 		return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("K1b audit baseline")
 	}
+	matched := false
+	for _, resource := range observed.preflight.Resources() {
+		if resource.Kind == observation.ResourceBucket && resource.Name == identity.Name && resource.Project == identity.Project && resource.Location == identity.Location &&
+			resource.ImmutableID == strconv.FormatInt(state.Generation, 10) {
+			matched = true
+		}
+	}
+	if !matched {
+		return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("K1b observed audit incarnation changed")
+	}
+	original := state
 	if state.RetentionLocked {
 		if state.RetentionSeconds != control.AuditRetentionSeconds {
 			return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("K1b locked retention")
 		}
 	} else {
 		if state.RetentionSeconds == 0 {
-			if err := session.ConfigureRetention(ctx, identity, control.AuditRetentionSeconds); err != nil {
+			if err := session.configureRetention(ctx, identity, control.AuditRetentionSeconds, &original); err != nil {
 				return control.ClaimedStepObservation{}, err
 			}
 			state, exists, err = session.DescribeBucket(ctx, identity.Name)
 		}
-		if err != nil || !exists || state.RetentionSeconds != control.AuditRetentionSeconds || state.RetentionLocked {
+		if err != nil || !exists || state.Generation != original.Generation || !state.TimeCreated.Equal(original.TimeCreated) ||
+			!auditFoundationBucket(state, identity) || state.RetentionSeconds != control.AuditRetentionSeconds || state.RetentionLocked {
 			return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("K1b retention configuration")
 		}
-		if err := session.LockRetention(ctx, identity, state.Metageneration); err != nil {
+		if err := session.lockRetention(ctx, identity, state.Metageneration, &original); err != nil {
 			return control.ClaimedStepObservation{}, err
 		}
 		state, exists, err = session.DescribeBucket(ctx, identity.Name)
-		if err != nil || !exists || !state.RetentionLocked || state.RetentionSeconds != control.AuditRetentionSeconds {
+		if err != nil || !exists || state.Generation != original.Generation || !state.TimeCreated.Equal(original.TimeCreated) ||
+			!auditFoundationBucket(state, identity) || !state.RetentionLocked || state.RetentionSeconds != control.AuditRetentionSeconds {
 			return control.ClaimedStepObservation{}, bootstrapStorageLifecycleError("K1b retention lock")
 		}
 	}
@@ -344,7 +377,7 @@ func (port *BootstrapStorageLifecyclePort) executeK1b(
 	if err != nil {
 		return control.ClaimedStepObservation{}, err
 	}
-	resources, err := storageLifecycleResults(claim, observation, map[string]string{"audit-bucket": auditDescriptor})
+	resources, err := storageLifecycleResults(claim, observed, map[string]string{"audit-bucket": auditDescriptor})
 	return control.ClaimedStepObservation{Resources: resources}, err
 }
 
@@ -501,9 +534,10 @@ func storageLifecycleResults(
 
 func bucketStateDescriptor(state control.BucketState) (string, error) {
 	descriptor, err := iamHashCanonical(struct {
+		Generation     int64     `json:"generation"`
 		Metageneration int64     `json:"metageneration"`
 		TimeCreated    time.Time `json:"timeCreated"`
-	}{Metageneration: state.Metageneration, TimeCreated: state.TimeCreated})
+	}{Generation: state.Generation, Metageneration: state.Metageneration, TimeCreated: state.TimeCreated})
 	if err != nil {
 		return "", bootstrapStorageLifecycleError("bucket descriptor")
 	}

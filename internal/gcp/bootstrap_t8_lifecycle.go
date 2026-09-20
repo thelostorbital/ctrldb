@@ -67,9 +67,11 @@ func NewBootstrapT8LifecyclePort(options BootstrapT8LifecyclePortOptions) (*Boot
 		options.Storage == nil || options.ControlStore == nil || options.Delegate == nil || options.Clock == nil {
 		return nil, bootstrapT8LifecycleError("options")
 	}
-	if _, _, err := control.SealBootstrapEnvelopeV2(options.Envelope); err != nil {
+	envelope, _, err := control.VerifyBootstrapEnvelopeV2(options.Envelope)
+	if err != nil {
 		return nil, bootstrapT8LifecycleError("envelope")
 	}
+	options.Envelope = envelope
 	plan, err := bootstrap.ParseCompiledPlan(options.Envelope.Plan)
 	if err != nil || !lifecycleConfigurationMatches(plan.DesiredState(), options.Configuration, options.Envelope.ApprovingHuman) {
 		return nil, bootstrapT8LifecycleError("configuration")

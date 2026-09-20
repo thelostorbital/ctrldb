@@ -24,6 +24,16 @@ Configuration and locking of audit retention carry a metageneration precondition
 they cannot silently retry after a concurrent policy change. Retention locking is
 irreversible and requires its own reviewed approval.
 
+Bootstrap entry points verify the supplied envelope seal before retaining a
+separate copy. They reject missing or altered seals instead of recomputing them.
+This integrity check is not approval to execute the plan.
+
+For staged plans, control-bucket creation and configuration use separate durable
+claims and permission checks. Configuration requires the original creation
+response; audit handoff and retention checks also preserve the original bucket
+incarnation. Interrupted creation evidence remains evidence for investigation,
+not a successful result or permission to delete resources.
+
 These adapters do not enable live CLI apply or automatic cleanup. Metadata-reader
 verification establishes read behavior only; it does not prove creation,
 conditional writes, retention locking or end-to-end bootstrap acceptance.

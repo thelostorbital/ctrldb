@@ -17,8 +17,18 @@ import (
 type terminalHookLifecycle struct {
 	coordinatorLifecyclePort
 	documentHook    func(BootstrapLockHandleV2) error
+	observeHook     func(context.Context, string) error
 	quiescenceHook  func(int) (bool, error)
 	quiescenceCalls int
+}
+
+func (port *terminalHookLifecycle) ObserveIntent(ctx context.Context, step string, expected []ExpectedObservationV2) (string, time.Time, time.Time, []ExpectedObservationV2, error) {
+	if port.observeHook != nil {
+		if err := port.observeHook(ctx, step); err != nil {
+			return "", time.Time{}, time.Time{}, nil, err
+		}
+	}
+	return port.coordinatorLifecyclePort.ObserveIntent(ctx, step, expected)
 }
 
 func (port *terminalHookLifecycle) Document(ctx context.Context, envelope BootstrapEnvelopeV2, lock BootstrapLockHandleV2) error {
@@ -38,10 +48,18 @@ func (port *terminalHookLifecycle) ProviderQuiescent(context.Context) (bool, err
 	return true, nil
 }
 
-func terminalCoordinatorFixture(t *testing.T) (*BootstrapCoordinator, *MemoryAuditStore, *MemoryControlStore, *terminalHookLifecycle) {
+func terminalCoordinatorFixture(t *testing.T, staged ...bool) (*BootstrapCoordinator, *MemoryAuditStore, *MemoryControlStore, *terminalHookLifecycle) {
 	t.Helper()
 	clock := &coordinatorClock{now: fixtureNow.Add(3 * time.Minute)}
 	envelope := fixtureEnvelopeV2(t)
+	if len(staged) > 0 && staged[0] {
+		plan := fixturePermissionPlan(t, true)
+		var err error
+		envelope, err = PrepareBootstrapEnvelopeV2(plan, fixtureOperationID, fixtureAccount, fixtureProject, plan.DocumentHash(), fixtureNow.Add(2*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	audit := NewMemoryAuditStoreWithClock(clock.Now)
 	state := NewMemoryControlStoreWithClock(clock.Now)
 	lock, err := NewEnvironmentLockStore(state, envelope.Environment)
@@ -49,9 +67,10 @@ func terminalCoordinatorFixture(t *testing.T) (*BootstrapCoordinator, *MemoryAud
 		t.Fatal(err)
 	}
 	buckets := newCoordinatorBucketPorts(clock.Now, envelope, lock)
-	lifecycle := &terminalHookLifecycle{coordinatorLifecyclePort: coordinatorLifecyclePort{clock: clock.Now}}
+	lifecycle := &terminalHookLifecycle{coordinatorLifecyclePort: coordinatorLifecyclePort{clock: clock.Now, advance: clock.Advance}}
 	coordinator, err := NewBootstrapCoordinator(BootstrapCoordinatorOptions{
-		Directory: fixtureStateDirectory(t), Envelope: envelope, Holder: fixtureHolderV2(),
+		PermissionProver: coordinatorPermissionProver{clock: clock.Now},
+		Directory:        fixtureStateDirectory(t), Envelope: envelope, Holder: fixtureHolderV2(),
 		AcquisitionID: strings.Repeat("2", 32), CLIVersion: "v0.0.0-test", Clock: clock.Now,
 		Ticker: &idleOwnershipTicker{ticks: make(chan time.Time)}, AuditCreator: buckets,
 		ControlObserver: buckets, AuditStore: audit, ControlStore: state,
@@ -107,6 +126,18 @@ func rewriteTerminalClaimAndResult(t *testing.T, audit *MemoryAuditStore, envelo
 		t.Fatal(err)
 	}
 	mutate(&claim)
+	// Keep the forged permission record internally consistent too, so this
+	// exercises sealed-plan admission instead of only the structural decoder.
+	if claim.PermissionEvidence != nil {
+		for i := range claim.PermissionEvidence.Grants {
+			claim.PermissionEvidence.Grants[i].Identity = claim.ExecutingIdentity
+		}
+		claim.PermissionEvidence.Revision = ""
+		claim.PermissionEvidence.Revision, err = hashCanonicalJSON(*claim.PermissionEvidence)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	claim.RecordSHA256 = ""
 	claim, encoded, err := SealBootstrapPhaseClaimV1(claim)
 	if err != nil {
@@ -346,4 +377,50 @@ func cloneTerminalAuditStore(original *MemoryAuditStore) *MemoryAuditStore {
 		clone.objects.objects[name] = memoryObject{descriptor: object.descriptor, content: append([]byte(nil), object.content...)}
 	}
 	return clone
+}
+
+func TestStagedCoordinatorRenewsEvidenceUnderOneApprovalAndLock(t *testing.T) {
+	coordinator, audit, _, lifecycle := terminalCoordinatorFixture(t, true)
+	var renewed bool
+	lifecycle.observeHook = func(ctx context.Context, step string) error {
+		if step != "k1b-audit-retention-lock" {
+			return nil
+		}
+		lifecycle.advance(2 * time.Minute)
+		if !coordinator.options.Clock().After(coordinator.plan.Binding().ValidUntil) {
+			t.Fatal("fixture did not cross initial expiry")
+		}
+		handle, err := coordinator.manager.RenewNow(ctx)
+		renewed = err == nil && handle.Record.AcquisitionID == coordinator.options.AcquisitionID
+		return err
+	}
+	result, err := coordinator.Run(context.Background())
+	if err != nil || result.Status != string(domain.OperationComplete) || !renewed {
+		t.Fatalf("staged run: status=%s renewed=%v err=%v", result.Status, renewed, err)
+	}
+	if result.FinalLock.Record.State != LockStateReleased {
+		t.Fatal("final lock not released")
+	}
+	name, _ := BootstrapClaimObjectName(coordinator.options.Envelope.Environment, coordinator.options.Envelope.OperationID, "k1b-audit-retention-lock", 1)
+	object, err := audit.Read(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := ParseBootstrapPhaseClaimV1(object.Content)
+	if err != nil || claim.PermissionEvidence == nil || !claim.ClaimedAt.After(coordinator.plan.Binding().ValidUntil) {
+		t.Fatalf("renewed claim missing: %v", err)
+	}
+	if claim.Approval != coordinator.options.Envelope.Approval || claim.Authority.AcquisitionID != coordinator.options.AcquisitionID {
+		t.Fatal("renewal changed approval or acquisition")
+	}
+}
+
+func TestStagedCoordinatorRejectsMissingCreationPortBeforeRun(t *testing.T) {
+	coordinator, _, _, _ := terminalCoordinatorFixture(t, true)
+	options := coordinator.options
+	// Embed only the legacy interface to deliberately hide the creation method.
+	options.MutationPort = struct{ BootstrapMutationPort }{options.MutationPort}
+	if _, err := NewBootstrapCoordinator(options); err == nil {
+		t.Fatal("staged coordinator accepted a port that cannot create safely")
+	}
 }

@@ -30,6 +30,10 @@ const (
 var fixtureNow = time.Date(2026, 9, 9, 12, 1, 0, 0, time.UTC)
 
 func fixturePlan(t *testing.T) bootstrap.CompiledPlan {
+	return fixturePermissionPlan(t, false)
+}
+
+func fixturePermissionPlan(t *testing.T, staged bool) bootstrap.CompiledPlan {
 	t.Helper()
 	request := bootstrap.CompileRequest{
 		Configuration: fixtureConfiguration(t), Preflight: fixturePreflight(t), PlanID: fixturePlanID,
@@ -53,6 +57,13 @@ func fixturePlan(t *testing.T) bootstrap.CompiledPlan {
 	request.Permissions = bootstrap.PermissionEvidence{
 		Account: fixtureAccount, Project: fixtureProject, Schema: bootstrap.PermissionEvidenceSchemaV2,
 		ObservedAt: fixtureNow.Add(-time.Minute), ValidUntil: fixtureNow.Add(4 * time.Minute), Grants: grants,
+	}
+	if staged {
+		request.Permissions.Schema = bootstrap.PermissionEvidenceSchemaV3
+		request.Permissions.Grants, request.Permissions.Deferred, err = bootstrap.InitialPermissionCatalogue(request.Configuration, fixtureAccount)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	request.Permissions.Revision = fixtureRevision(t, request.Permissions)
 	plan, err := bootstrap.Compile(request)

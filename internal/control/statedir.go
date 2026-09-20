@@ -143,7 +143,7 @@ func EnsureBootstrapEnvelope(directory StateDirectory, envelope BootstrapEnvelop
 }
 
 func WriteBootstrapEnvelopeV2(directory StateDirectory, envelope BootstrapEnvelopeV2) error {
-	_, encoded, err := SealBootstrapEnvelopeV2(envelope)
+	_, encoded, err := VerifyBootstrapEnvelopeV2(envelope)
 	if err != nil {
 		return err
 	}

@@ -26,6 +26,7 @@ type StoragePhaseAuthorization struct {
 	ObservationRevision   string
 	ObservedAt            time.Time
 	ObservationValidUntil time.Time
+	PermissionEvidence    *bootstrap.PermissionEvidence
 	Resources             []ExpectedObservationV2
 	ClaimedAt             time.Time
 }
@@ -56,6 +57,7 @@ type AuditProtocolStore struct {
 	control  ControlStore
 	envelope BootstrapEnvelopeV2
 	intents  map[string]bootstrap.StepIntent
+	plan     bootstrap.CompiledPlan
 }
 
 func NewAuditProtocolStore(
@@ -69,9 +71,11 @@ func NewAuditProtocolStore(
 	if len(controlStores) > 1 || len(controlStores) == 1 && controlStores[0] == nil {
 		return nil, ErrInvalidStoreRequest
 	}
-	if _, encoded, err := SealBootstrapEnvelopeV2(envelope); err != nil || len(encoded) == 0 {
+	verified, _, err := VerifyBootstrapEnvelopeV2(envelope)
+	if err != nil {
 		return nil, invalidBootstrapRecord("audit protocol envelope")
 	}
+	envelope = verified
 	plan, err := bootstrap.ParseCompiledPlan(envelope.Plan)
 	if err != nil {
 		return nil, invalidBootstrapRecord("audit protocol plan")
@@ -83,7 +87,7 @@ func NewAuditProtocolStore(
 		}
 		intents[intent.StepID] = intent
 	}
-	store := &AuditProtocolStore{audit: audit, evidence: audit, envelope: envelope, intents: intents}
+	store := &AuditProtocolStore{audit: audit, evidence: audit, envelope: envelope, intents: intents, plan: plan}
 	if len(controlStores) == 1 {
 		store.control = controlStores[0]
 	}
@@ -123,6 +127,7 @@ func (store *AuditProtocolStore) CreateAndVerifyClaim(
 		ObservationRevision:   authorization.ObservationRevision,
 		ObservedAt:            authorization.ObservedAt,
 		ObservationValidUntil: authorization.ObservationValidUntil,
+		PermissionEvidence:    cloneClaimPermissionEvidence(authorization.PermissionEvidence),
 		Resources:             append([]ExpectedObservationV2(nil), authorization.Resources...),
 		ClaimedAt:             authorization.ClaimedAt,
 	}
@@ -178,6 +183,9 @@ func (store *AuditProtocolStore) validateAuthorization(
 			!bytes.Equal(object.Content, approvalJSON) {
 			return invalidBootstrapRecord("claim remote approval")
 		}
+	}
+	if _, err := bootstrap.ClaimEvidenceDeadline(store.plan, authorization.StepID, authorization.PermissionEvidence, authorization.ObservedAt, authorization.ObservationValidUntil, authorization.Approval.ValidUntil, authorization.ClaimedAt); err != nil {
+		return invalidBootstrapRecord("claim permission catalogue")
 	}
 	if err := store.validateAuthority(ctx, authorization); err != nil {
 		return err

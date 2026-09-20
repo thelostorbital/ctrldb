@@ -22,7 +22,7 @@ func bootstrapBucketPortFixture(
 	envelope := verifiedClaimEnvelope(t, plan)
 	now := plan.Plan().CreatedAt.Add(2 * time.Minute)
 	current := &now
-	read, _ := testReadClient(t, scenario, 5*time.Second)
+	read, _ := testReadClient(t, scenario, readTimeout)
 	read.clock = func() time.Time { return *current }
 	read.evidenceTTL = 2 * time.Minute
 	storage, fake := testStorageClient(t)

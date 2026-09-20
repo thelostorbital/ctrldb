@@ -139,3 +139,28 @@ func TestBootstrapConfirmationStrictCanonicalInput(t *testing.T) {
 		}
 	}
 }
+
+func TestStagedApprovalSeparatesStartWindowFromOperationLifetime(t *testing.T) {
+	plan := fixturePermissionPlan(t, true)
+	at := fixtureNow.Add(2 * time.Minute)
+	envelope, err := PrepareBootstrapEnvelopeV2(plan, fixtureOperationID, fixtureAccount, fixtureProject, plan.DocumentHash(), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Approval.ValidUntil != plan.Plan().ExpiresAt {
+		t.Fatal("staged approval not bounded by reviewed plan lifetime")
+	}
+	confirmation, err := NewBootstrapConfirmationV1(envelope, fixtureAccount, fixtureProject, envelope.EnvelopeSHA256, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !confirmation.ValidUntil.Before(envelope.Approval.ValidUntil) {
+		t.Fatal("initial start window silently extended")
+	}
+	if err := ValidateBootstrapConfirmationV1(confirmation, envelope, confirmation.ValidUntil); err == nil {
+		t.Fatal("expired start confirmation accepted")
+	}
+	if _, err := PrepareBootstrapEnvelopeV2(plan, fixtureOperationID, fixtureAccount, fixtureProject, plan.DocumentHash(), confirmation.ValidUntil); err == nil {
+		t.Fatal("expired initial evidence approved")
+	}
+}

@@ -59,9 +59,11 @@ func NewBootstrapWipeLifecyclePort(options BootstrapWipeLifecyclePortOptions) (*
 	if options.Run == nil || options.Storage == nil || options.Delegate == nil || options.Clock == nil {
 		return nil, bootstrapWipeLifecycleError("options")
 	}
-	if _, _, err := control.SealBootstrapEnvelopeV2(options.Envelope); err != nil {
+	envelope, _, err := control.VerifyBootstrapEnvelopeV2(options.Envelope)
+	if err != nil {
 		return nil, bootstrapWipeLifecycleError("envelope")
 	}
+	options.Envelope = envelope
 	plan, err := bootstrap.ParseCompiledPlan(options.Envelope.Plan)
 	if err != nil || !lifecycleConfigurationMatches(plan.DesiredState(), options.Configuration, options.Envelope.ApprovingHuman) {
 		return nil, bootstrapWipeLifecycleError("configuration")

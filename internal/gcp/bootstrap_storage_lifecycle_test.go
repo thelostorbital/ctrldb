@@ -100,6 +100,18 @@ func TestBootstrapStorageLifecycleLocksRetentionAndReplays(t *testing.T) {
 	if !locked {
 		t.Fatal("audit retention was not locked")
 	}
+	retentionCalls := 0
+	for _, args := range fake.calls {
+		if isSDKRetentionRequest(args) {
+			if _, err := parseSDKRetentionTarget(args); err != nil {
+				t.Fatalf("rendered retention call cannot reach SDK bridge: %v", err)
+			}
+			retentionCalls++
+		}
+	}
+	if retentionCalls != 2 {
+		t.Fatal("configuration and lock were not separate SDK calls")
+	}
 	locksBefore := countStorageFlag(fake.calls, "--lock-retention-period")
 	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err != nil {
 		t.Fatalf("replayed ExecuteClaimedStep() = %v", err)
@@ -230,4 +242,110 @@ func countStorageFlag(calls [][]string, wanted string) int {
 		}
 	}
 	return count
+}
+
+func TestBootstrapStorageLifecycleObservesEarlyControlSteps(t *testing.T) {
+	_, port, _, delegate, _ := bootstrapStorageLifecycleFixture(t)
+	for _, step := range []string{"k2-control-bucket", "k2l-bootstrap-lock"} {
+		expected := intentExpectedObservations(t, port.envelope, step)
+		_, _, _, observed, err := port.ObserveIntent(context.Background(), step, expected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(observed) != 1 || observed[0].ObservationClass != control.ObservationPartial {
+			t.Fatalf("%s observation: %#v", step, observed)
+		}
+		if _, ok := port.observations[step]; !ok {
+			t.Fatal("provider observation was delegated")
+		}
+	}
+	if len(delegate.observedSteps) != 0 {
+		t.Fatal("early storage observation delegated")
+	}
+}
+
+func TestStagedControlCreationObservesAbsentBucketThroughProvider(t *testing.T) {
+	plan := storagePermissionFixturePlan(t, true)
+	envelope := verifiedClaimEnvelope(t, plan)
+	now := plan.Plan().CreatedAt.Add(2 * time.Minute)
+	read, _ := testReadClient(t, "empty-buckets", 30*time.Second)
+	read.clock = func() time.Time { return now }
+	storage, _ := testStorageClient(t)
+	delegate := &lifecycleDelegate{}
+	port, err := NewBootstrapStorageLifecyclePort(BootstrapStorageLifecyclePortOptions{
+		Envelope: envelope, Configuration: validHarnessConfiguration(t), Read: read, Storage: storage,
+		ControlStore: control.NewMemoryControlStoreWithClock(func() time.Time { return now }), Delegate: delegate, Clock: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := "k2c-control-create"
+	expected := intentExpectedObservations(t, envelope, step)
+	_, _, _, observed, err := port.ObserveIntent(context.Background(), step, expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(observed) != 1 || observed[0].ObservationClass != control.ObservationAbsent || len(delegate.observedSteps) != 0 {
+		t.Fatalf("creation observation: %#v", observed)
+	}
+}
+
+func TestBootstrapStorageLifecycleObservesCleanAdoptionWithoutDelegation(t *testing.T) {
+	_, port, _, delegate, _ := bootstrapStorageLifecycleFixture(t)
+	step := "k2h-lock-adoption"
+	expected := intentExpectedObservations(t, port.envelope, step)
+	_, _, _, observed, err := port.ObserveIntent(context.Background(), step, expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(observed) != 3 || len(delegate.observedSteps) != 0 {
+		t.Fatalf("adoption observation: %#v", observed)
+	}
+	for _, resource := range observed {
+		want := control.ObservationAbsent
+		if resource.ResourceID == "environment-lock" {
+			want = control.ObservationPartial
+		}
+		if resource.ObservationClass != want {
+			t.Fatalf("%s: %s", resource.ResourceID, resource.ObservationClass)
+		}
+	}
+	name := control.HarnessStateObjectName()
+	if _, err := port.controlStore.Create(context.Background(), name, []byte("prior incomplete state")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, err := port.ObserveIntent(context.Background(), step, expected); err == nil {
+		t.Fatal("existing pending state admitted as clean adoption")
+	}
+}
+
+func TestAuditRetentionRefusesReplacementBeforeIrreversibleLock(t *testing.T) {
+	for _, point := range []string{"after discovery", "after retention configuration"} {
+		t.Run(point, func(t *testing.T) {
+			plan, port, fake, _, _ := bootstrapStorageLifecycleFixture(t)
+			step := "k1b-audit-retention-lock"
+			expected := intentExpectedObservations(t, port.envelope, step)
+			_, _, _, observed, err := port.ObserveIntent(context.Background(), step, expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := verifiedClaimForStep(t, plan, port.envelope, step, port.observations[step].preflight, observed)
+			if point == "after discovery" {
+				fake.buckets[storageTestAudit].state["generation"] = int64(1700000000000000002)
+			} else {
+				port.storage.boundary = auditConfigurationReplacementRunner{provider: fake, trigger: "--retention-period="}
+			}
+			before := countStorageFlag(fake.calls, "--lock-retention-period")
+			updates := countStorageCommand(fake.calls, "storage", "buckets", "update")
+			if _, err := port.ExecuteClaimedStep(context.Background(), claim); err == nil {
+				t.Fatal("replacement reached retention lock")
+			}
+			if countStorageFlag(fake.calls, "--lock-retention-period") != before {
+				t.Fatal("irreversible lock issued on replacement")
+			}
+			if point == "after discovery" && countStorageCommand(fake.calls, "storage", "buckets", "update") != updates {
+				t.Fatal("stale discovery authorized mutation")
+			}
+		})
+	}
 }

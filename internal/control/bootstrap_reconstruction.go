@@ -46,10 +46,11 @@ func reconstructBootstrapV2(ctx context.Context, store AuditEvidenceStore, contr
 	if ctx == nil || store == nil || controlStore == nil {
 		return BootstrapReconstruction{}, ErrInvalidStoreRequest
 	}
-	sealedEnvelope, envelopeJSON, err := SealBootstrapEnvelopeV2(envelope)
+	sealedEnvelope, envelopeJSON, err := VerifyBootstrapEnvelopeV2(envelope)
 	if err != nil {
 		return BootstrapReconstruction{}, err
 	}
+	envelope = sealedEnvelope
 	if err := verifyAuditObjectBytes(ctx, store, mustEnvelopeName(envelope), envelopeJSON); err != nil {
 		return BootstrapReconstruction{}, err
 	}
@@ -195,6 +196,9 @@ func reconstructBootstrapV2(ctx context.Context, store AuditEvidenceStore, contr
 			claim.Phase != intent.Kind ||
 			claim.StepID != intent.StepID || claim.Attempt != 1 || len(claim.Resources) != len(intent.ResourceIDs) {
 			return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction claim")
+		}
+		if _, err := bootstrap.ClaimEvidenceDeadline(plan, claim.StepID, claim.PermissionEvidence, claim.ObservedAt, claim.ObservationValidUntil, claim.Approval.ValidUntil, claim.ClaimedAt); err != nil {
+			return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction permission admission")
 		}
 		if err := validateReconstructedClaimAuthority(claim, ownerRef, heartbeatRefs, adoption); err != nil {
 			return BootstrapReconstruction{}, err

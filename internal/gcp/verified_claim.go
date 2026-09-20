@@ -41,7 +41,7 @@ func bindVerifiedClaim(
 		parsed.RecordSHA256 != claim.Record.RecordSHA256 {
 		return verifiedClaimExecution{}, errVerifiedClaim
 	}
-	if _, _, err := control.SealBootstrapEnvelopeV2(envelope); err != nil ||
+	if _, _, err := control.VerifyBootstrapEnvelopeV2(envelope); err != nil ||
 		claim.Record.Project != envelope.Project ||
 		claim.Record.Environment != envelope.Environment ||
 		claim.Record.WorkflowID != envelope.WorkflowID ||
@@ -98,16 +98,11 @@ func bindVerifiedClaim(
 		}
 		resources[index] = resource
 	}
-	return verifiedClaimExecution{
-		intent: intent, resources: resources, desired: plan.DesiredState(),
-		validUntil: earliestVerifiedClaimDeadline(
-			claim.Record.ObservationValidUntil,
-			claim.Record.Approval.ValidUntil,
-			plan.Plan().ExpiresAt,
-			plan.Binding().ValidUntil,
-			plan.PermissionEvidence().ValidUntil,
-		),
-	}, nil
+	deadline, err := bootstrap.ClaimEvidenceDeadline(plan, claim.Record.StepID, claim.Record.PermissionEvidence, claim.Record.ObservedAt, claim.Record.ObservationValidUntil, claim.Record.Approval.ValidUntil, claim.Record.ClaimedAt)
+	if err != nil {
+		return verifiedClaimExecution{}, errVerifiedClaim
+	}
+	return verifiedClaimExecution{intent: intent, resources: resources, desired: plan.DesiredState(), validUntil: deadline}, nil
 }
 
 func earliestVerifiedClaimDeadline(values ...time.Time) time.Time {

@@ -238,38 +238,41 @@ type ClaimAuthorityV1 struct {
 }
 
 type BootstrapPhaseClaimV1 struct {
-	Schema                string                   `json:"schema"`
-	Project               string                   `json:"project"`
-	Environment           string                   `json:"environment"`
-	WorkflowID            string                   `json:"workflowId"`
-	OperationID           string                   `json:"operationId"`
-	PlanID                string                   `json:"planId"`
-	PlanV1Hash            string                   `json:"planV1Hash"`
-	PlanDocumentSHA256    string                   `json:"planDocumentSha256"`
-	ContractHash          string                   `json:"contractHash"`
-	EnvelopeSHA256        string                   `json:"envelopeSha256"`
-	EnvelopeBindingSHA256 string                   `json:"envelopeBindingSha256"`
-	Phase                 bootstrap.IntentKind     `json:"phase"`
-	StepID                string                   `json:"stepId"`
-	Attempt               uint32                   `json:"attempt"`
-	Authority             ClaimAuthorityV1         `json:"authority"`
-	ApprovalRef           string                   `json:"approvalRef"`
-	Approval              BootstrapApprovalProofV2 `json:"approval"`
-	ExecutingIdentity     domain.ExecutionIdentity `json:"executingIdentity"`
-	ObservationRevision   string                   `json:"observationRevision"`
-	ObservedAt            time.Time                `json:"observedAt"`
-	ObservationValidUntil time.Time                `json:"observationValidUntil"`
-	Resources             []ExpectedObservationV2  `json:"resources"`
-	ClaimedAt             time.Time                `json:"claimedAt"`
-	RecordSHA256          string                   `json:"recordSha256"`
+	Schema                string                        `json:"schema"`
+	Project               string                        `json:"project"`
+	Environment           string                        `json:"environment"`
+	WorkflowID            string                        `json:"workflowId"`
+	OperationID           string                        `json:"operationId"`
+	PlanID                string                        `json:"planId"`
+	PlanV1Hash            string                        `json:"planV1Hash"`
+	PlanDocumentSHA256    string                        `json:"planDocumentSha256"`
+	ContractHash          string                        `json:"contractHash"`
+	EnvelopeSHA256        string                        `json:"envelopeSha256"`
+	EnvelopeBindingSHA256 string                        `json:"envelopeBindingSha256"`
+	Phase                 bootstrap.IntentKind          `json:"phase"`
+	StepID                string                        `json:"stepId"`
+	Attempt               uint32                        `json:"attempt"`
+	Authority             ClaimAuthorityV1              `json:"authority"`
+	ApprovalRef           string                        `json:"approvalRef"`
+	Approval              BootstrapApprovalProofV2      `json:"approval"`
+	ExecutingIdentity     domain.ExecutionIdentity      `json:"executingIdentity"`
+	ObservationRevision   string                        `json:"observationRevision"`
+	ObservedAt            time.Time                     `json:"observedAt"`
+	ObservationValidUntil time.Time                     `json:"observationValidUntil"`
+	PermissionEvidence    *bootstrap.PermissionEvidence `json:"permissionEvidence,omitempty"`
+	Resources             []ExpectedObservationV2       `json:"resources"`
+	ClaimedAt             time.Time                     `json:"claimedAt"`
+	RecordSHA256          string                        `json:"recordSha256"`
 }
 
 type BootstrapResultResourceV1 struct {
-	ResourceID               string `json:"resourceId"`
-	ProviderID               string `json:"providerId"`
-	Outcome                  string `json:"outcome"`
-	ObservedStateFingerprint string `json:"observedStateFingerprint"`
-	ProviderDescriptorSHA256 string `json:"providerDescriptorSha256,omitempty"`
+	ResourceID               string                             `json:"resourceId"`
+	ProviderID               string                             `json:"providerId"`
+	Outcome                  string                             `json:"outcome"`
+	ObservedStateFingerprint string                             `json:"observedStateFingerprint"`
+	ProviderDescriptorSHA256 string                             `json:"providerDescriptorSha256,omitempty"`
+	NetworkCreation          *BootstrapNetworkCreationV1        `json:"networkCreation,omitempty"`
+	ServiceAccountCreation   *BootstrapServiceAccountCreationV1 `json:"serviceAccountCreation,omitempty"`
 }
 
 type BootstrapPhaseResultV1 struct {

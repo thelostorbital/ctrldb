@@ -44,6 +44,12 @@ func PrepareBootstrapEnvelopeV2(plan bootstrap.CompiledPlan, operationID, accoun
 	if err != nil {
 		return BootstrapEnvelopeV2{}, err
 	}
+	// The initial evidence must be fresh when approval is sealed. A staged
+	// plan's approval lasts only to its reviewed expiry; each dispatch requires
+	// independently renewed observations and exact permission proof.
+	if plan.RequiresStepPermissionEvidence() {
+		deadline = plan.Plan().ExpiresAt
+	}
 	approval, err := NewBootstrapApprovalProofV2(plan, operationID, account, now, deadline)
 	if err != nil {
 		return BootstrapEnvelopeV2{}, err

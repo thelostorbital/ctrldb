@@ -126,13 +126,14 @@ func (store *trackingControlStore) Events() []controlMutationEvent {
 }
 
 type coordinatorBucketPorts struct {
-	clock           func() time.Time
-	auditIdentity   BucketIdentity
-	controlIdentity BucketIdentity
-	auditCreated    bool
-	controlCreated  bool
-	lock            *BoundEnvironmentLockStore
-	k1aError        error
+	clock             func() time.Time
+	auditIdentity     BucketIdentity
+	controlIdentity   BucketIdentity
+	auditCreated      bool
+	controlCreated    bool
+	controlConfigured bool
+	lock              *BoundEnvironmentLockStore
+	k1aError          error
 }
 
 func newCoordinatorBucketPorts(
@@ -156,32 +157,43 @@ func (ports *coordinatorBucketPorts) ObserveExactAuditBucket(context.Context) (B
 	at := ports.clock()
 	return BucketObservation{
 		Exists: ports.auditCreated, Identity: ports.auditIdentity, Fingerprint: repeatHex("b"),
-		ObservedAt: at, ValidUntil: at.Add(10 * time.Minute), Revision: repeatHex("c"),
+		ObservedAt: at, ValidUntil: at.Add(5 * time.Minute), Revision: repeatHex("c"),
 	}, nil
 }
 
 func (ports *coordinatorBucketPorts) CreateExactAuditBucket(context.Context) (BucketDescriptor, error) {
 	ports.auditCreated = true
-	return BucketDescriptor{Identity: ports.auditIdentity, Metageneration: 1, TimeCreated: ports.clock(), Fingerprint: repeatHex("a")}, nil
+	return BucketDescriptor{Identity: ports.auditIdentity, Generation: 1, Metageneration: 1, TimeCreated: ports.clock(), Fingerprint: repeatHex("a")}, nil
 }
 
 func (ports *coordinatorBucketPorts) ObserveExactControlBucket(context.Context) (BucketObservation, error) {
 	at := ports.clock()
 	return BucketObservation{
 		Exists: ports.controlCreated, Identity: ports.controlIdentity, Fingerprint: repeatHex("b"),
-		ObservedAt: at, ValidUntil: at.Add(10 * time.Minute), Revision: repeatHex("c"),
+		ObservedAt: at, ValidUntil: at.Add(5 * time.Minute), Revision: repeatHex("c"),
 	}, nil
 }
 
-func (ports *coordinatorBucketPorts) ExecuteK1aAfterBucket(_ context.Context, claim VerifiedPhaseClaim, _ K1aRequest) (K1aObservation, error) {
+func (ports *coordinatorBucketPorts) ExecuteK1aAfterBucket(_ context.Context, claim VerifiedPhaseClaim, request K1aRequest) (K1aObservation, error) {
+	if request.Created.Identity != ports.auditIdentity || request.Created.Generation != 1 || request.Created.Metageneration != 1 {
+		return K1aObservation{}, errors.New("original audit identity not handed to configuration")
+	}
 	if ports.k1aError != nil {
 		return K1aObservation{}, ports.k1aError
 	}
 	return K1aObservation{Resource: coordinatorResultResource(claim.Record.Resources[0], ResultCreated)}, nil
 }
 
+func (ports *coordinatorBucketPorts) CreateControlBucket(_ context.Context, claim VerifiedPhaseClaim) (ControlCreationObservation, error) {
+	ports.controlCreated = true
+	return ControlCreationObservation{Resource: coordinatorResultResource(claim.Record.Resources[0], ResultCreated), Bucket: BucketDescriptor{
+		Identity: ports.controlIdentity, Generation: 1, Metageneration: 1, TimeCreated: ports.clock(), Fingerprint: repeatHex("e"),
+	}}, nil
+}
+
 func (ports *coordinatorBucketPorts) ExecuteK2(_ context.Context, claim VerifiedPhaseClaim, _ K2Request) (K2Observation, error) {
 	ports.controlCreated = true
+	ports.controlConfigured = true
 	return K2Observation{Resource: coordinatorResultResource(claim.Record.Resources[0], ResultCreated)}, nil
 }
 
@@ -212,7 +224,7 @@ func (port *coordinatorLifecyclePort) ObserveIntent(
 		observed[index].ObservationClass = ObservationAbsent
 		observed[index].ObservationFingerprint = repeatHex("b")
 	}
-	return repeatHex("c"), at, at.Add(10 * time.Minute), observed, nil
+	return repeatHex("c"), at, at.Add(5 * time.Minute), observed, nil
 }
 
 func (port *coordinatorLifecyclePort) ExecuteClaimedStep(_ context.Context, claim VerifiedPhaseClaim) (ClaimedStepObservation, error) {
@@ -280,7 +292,8 @@ func TestBootstrapCoordinatorCompletesCleanLifecycleWithOneLockAcquisition(t *te
 	lifecycle := &coordinatorLifecyclePort{clock: clock.Now, advance: clock.Advance, ticks: ticker.ticks}
 	directory := fixtureStateDirectory(t)
 	coordinator, err := NewBootstrapCoordinator(BootstrapCoordinatorOptions{
-		Directory: directory, Envelope: envelope, Holder: fixtureHolderV2(),
+		PermissionProver: coordinatorPermissionProver{clock: clock.Now},
+		Directory:        directory, Envelope: envelope, Holder: fixtureHolderV2(),
 		AcquisitionID: strings.Repeat("2", 32), CLIVersion: "v0.0.0-test", Clock: clock.Now,
 		Ticker: ticker, AuditCreator: buckets,
 		ControlObserver: buckets, AuditStore: audit, ControlStore: controlStore,
@@ -395,7 +408,8 @@ func TestBootstrapCoordinatorRecordsUnknownResultAfterAmbiguousClaimedCall(t *te
 	buckets := newCoordinatorBucketPorts(clock.Now, envelope, lock)
 	buckets.k1aError = context.DeadlineExceeded
 	coordinator, err := NewBootstrapCoordinator(BootstrapCoordinatorOptions{
-		Directory: fixtureStateDirectory(t), Envelope: envelope, Holder: fixtureHolderV2(),
+		PermissionProver: coordinatorPermissionProver{clock: clock.Now},
+		Directory:        fixtureStateDirectory(t), Envelope: envelope, Holder: fixtureHolderV2(),
 		AcquisitionID: strings.Repeat("2", 32), CLIVersion: "v0.0.0-test", Clock: clock.Now,
 		Ticker: &idleOwnershipTicker{ticks: make(chan time.Time)}, AuditCreator: buckets,
 		ControlObserver: buckets, AuditStore: audit, ControlStore: controlStore,
@@ -435,7 +449,8 @@ func TestBootstrapCoordinatorReportsLockLostAfterRenewalConflict(t *testing.T) {
 	}
 	buckets := newCoordinatorBucketPorts(clock.Now, envelope, lock)
 	coordinator, err := NewBootstrapCoordinator(BootstrapCoordinatorOptions{
-		Directory: fixtureStateDirectory(t), Envelope: envelope, Holder: fixtureHolderV2(),
+		PermissionProver: coordinatorPermissionProver{clock: clock.Now},
+		Directory:        fixtureStateDirectory(t), Envelope: envelope, Holder: fixtureHolderV2(),
 		AcquisitionID: strings.Repeat("2", 32), CLIVersion: "v0.0.0-test", Clock: clock.Now,
 		Ticker: &idleOwnershipTicker{ticks: make(chan time.Time)}, AuditCreator: buckets,
 		ControlObserver: buckets, AuditStore: audit, ControlStore: controlStore,
@@ -481,7 +496,8 @@ func TestBootstrapCoordinatorKeepsOwnershipAndRecordsUnknownAfterCancellation(t 
 		clock: clock.Now, failStep: "k1b-audit-retention-lock", failErr: context.Canceled, cancel: cancel,
 	}
 	coordinator, err := NewBootstrapCoordinator(BootstrapCoordinatorOptions{
-		Directory: fixtureStateDirectory(t), Envelope: envelope, Holder: fixtureHolderV2(),
+		PermissionProver: coordinatorPermissionProver{clock: clock.Now},
+		Directory:        fixtureStateDirectory(t), Envelope: envelope, Holder: fixtureHolderV2(),
 		AcquisitionID: strings.Repeat("2", 32), CLIVersion: "v0.0.0-test", Clock: clock.Now,
 		Ticker: &idleOwnershipTicker{ticks: make(chan time.Time)}, AuditCreator: buckets,
 		ControlObserver: buckets, AuditStore: audit, ControlStore: controlStore,

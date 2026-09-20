@@ -31,3 +31,10 @@ locks. Denied access, expired observations, a changed identity, cancellation or
 malformed evidence produce a nonzero exit and no successful proof on stdout.
 Evidence expires; saving or replaying it does not renew approval. Protect output
 files because they contain resource and account identifiers.
+
+The coordinator records a fresh, complete step proof with each durable claim.
+Deferred requirements cannot appear in that complete proof. After permission
+evaluation, it checks cancellation, resource-evidence expiry and current
+ownership again before recording the claim. Dispatch uses the shortest applicable
+evidence deadline. Maintaining the environment lock does not renew permission to
+mutate resources or extend the reviewed approval.

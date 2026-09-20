@@ -37,9 +37,11 @@ func NewPendingHarnessBridge(
 	if control == nil || audit == nil {
 		return nil, ErrInvalidStoreRequest
 	}
-	if _, encoded, err := SealBootstrapEnvelopeV2(envelope); err != nil || len(encoded) == 0 {
+	verified, _, err := VerifyBootstrapEnvelopeV2(envelope)
+	if err != nil {
 		return nil, invalidBootstrapRecord("pending bridge envelope")
 	}
+	envelope = verified
 	return &BoundPendingHarnessBridge{control: control, audit: audit, envelope: envelope}, nil
 }
 

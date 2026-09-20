@@ -42,6 +42,7 @@ type BootstrapCoordinatorOptions struct {
 	ControlStore       ControlStore
 	MutationPort       BootstrapMutationPort
 	LifecyclePort      BootstrapLifecycleMutationPort
+	PermissionProver   BootstrapPermissionProver
 	PendingHarnessSeed isolation.HarnessStateSeed
 }
 
@@ -73,19 +74,25 @@ type BootstrapCoordinator struct {
 func NewBootstrapCoordinator(options BootstrapCoordinatorOptions) (*BootstrapCoordinator, error) {
 	if options.Clock == nil || options.AuditCreator == nil || options.ControlObserver == nil ||
 		options.AuditStore == nil || options.ControlStore == nil ||
-		options.MutationPort == nil || options.LifecyclePort == nil ||
+		options.MutationPort == nil || options.LifecyclePort == nil || options.PermissionProver == nil ||
 		options.CLIVersion == "" || !validHolder(options.Holder) ||
 		!sessionIDPattern.MatchString(options.AcquisitionID) ||
 		options.AcquisitionID == options.Holder.SessionID {
 		return nil, invalidBootstrapRecord("coordinator options")
 	}
-	_, envelopeJSON, err := SealBootstrapEnvelopeV2(options.Envelope)
+	envelope, envelopeJSON, err := VerifyBootstrapEnvelopeV2(options.Envelope)
 	if err != nil || len(envelopeJSON) == 0 {
 		return nil, invalidBootstrapRecord("coordinator envelope")
 	}
+	options.Envelope = envelope
 	plan, err := bootstrap.ParseCompiledPlan(options.Envelope.Plan)
 	if err != nil {
 		return nil, invalidBootstrapRecord("coordinator compiled plan")
+	}
+	if plan.RequiresStepPermissionEvidence() {
+		if _, ok := options.MutationPort.(BootstrapControlCreator); !ok {
+			return nil, invalidBootstrapRecord("control creation port")
+		}
 	}
 	if options.Holder.Account != options.Envelope.ApprovingHuman {
 		return nil, invalidBootstrapRecord("coordinator holder")
@@ -172,7 +179,6 @@ func (coordinator *BootstrapCoordinator) Run(ctx context.Context) (BootstrapRunR
 	k1aClaim, k1aWriter, err := coordinator.claimFromObservation(
 		ctx,
 		"k1a-audit-handoff",
-		ClaimAuthorityV1{Kind: AuthorityApproval},
 		k1aObservation,
 	)
 	if err != nil {
@@ -190,6 +196,7 @@ func (coordinator *BootstrapCoordinator) Run(ctx context.Context) (BootstrapRunR
 		ctx,
 		k1aClaim,
 		K1aRequest{
+			Created:     auditBucket,
 			EnvelopeRef: packageRefs.envelope,
 			ApprovalRef: packageRefs.approval,
 			PlanRef:     packageRefs.plan,
@@ -258,6 +265,34 @@ func (coordinator *BootstrapCoordinator) Run(ctx context.Context) (BootstrapRunR
 		return result, coordinator.recovery(err)
 	}
 
+	k2Request := K2Request{}
+	if coordinator.plan.RequiresStepPermissionEvidence() {
+		creator, ok := coordinator.options.MutationPort.(BootstrapControlCreator)
+		if !ok {
+			return result, coordinator.recovery(invalidBootstrapRecord("control creation port"))
+		}
+		claim, writer, err := coordinator.claim(ctx, "k2c-control-create")
+		if err != nil {
+			return result, coordinator.recovery(err)
+		}
+		if err := coordinator.ensureClaimDispatch(claim); err != nil {
+			return result, coordinator.recovery(err)
+		}
+		created, err := creator.CreateControlBucket(ctx, claim)
+		if err != nil {
+			return result, coordinator.recovery(coordinator.failClaim(ctx, writer, claim, err))
+		}
+		if created.Bucket.Identity.Name != envelope.ControlBucket || created.Bucket.Identity.Project != envelope.Project ||
+			created.Bucket.Identity.Location != envelope.AuditBucketLocation || created.Bucket.Generation <= 0 ||
+			created.Bucket.Metageneration <= 0 || !validUTC(created.Bucket.TimeCreated) || created.Bucket.TimeCreated.Before(claim.Record.ObservedAt) ||
+			!sha256Pattern.MatchString(created.Bucket.Fingerprint) || created.Bucket.Fingerprint != created.Resource.ProviderDescriptorSHA256 || created.Resource.Outcome != ResultCreated {
+			return result, coordinator.recovery(coordinator.failClaim(ctx, writer, claim, invalidBootstrapRecord("control creation identity")))
+		}
+		if _, err := coordinator.writeSuccessResult(ctx, writer, claim, []BootstrapResultResourceV1{created.Resource}); err != nil {
+			return result, coordinator.recovery(err)
+		}
+		k2Request.Created = &created.Bucket
+	}
 	k2Claim, k2Writer, err := coordinator.claim(ctx, "k2-control-bucket")
 	if err != nil {
 		return result, coordinator.recovery(err)
@@ -265,7 +300,7 @@ func (coordinator *BootstrapCoordinator) Run(ctx context.Context) (BootstrapRunR
 	if err := coordinator.ensureClaimDispatch(k2Claim); err != nil {
 		return result, coordinator.recovery(err)
 	}
-	k2Outcome, err := coordinator.options.MutationPort.ExecuteK2(ctx, k2Claim, K2Request{})
+	k2Outcome, err := coordinator.options.MutationPort.ExecuteK2(ctx, k2Claim, k2Request)
 	if err != nil {
 		return result, coordinator.recovery(coordinator.failClaim(ctx, k2Writer, k2Claim, err))
 	}
@@ -532,7 +567,7 @@ func (coordinator *BootstrapCoordinator) runAfterAdoption(
 
 func (coordinator *BootstrapCoordinator) verifyK1aEvidence(ctx context.Context, exactSingletons bool) error {
 	envelope := coordinator.options.Envelope
-	_, envelopeJSON, err := SealBootstrapEnvelopeV2(envelope)
+	_, envelopeJSON, err := VerifyBootstrapEnvelopeV2(envelope)
 	if err != nil {
 		return err
 	}
@@ -589,7 +624,7 @@ func (coordinator *BootstrapCoordinator) executeGenericStep(ctx context.Context,
 	}
 	outcome, err := coordinator.options.LifecyclePort.ExecuteClaimedStep(ctx, claim)
 	if err != nil {
-		return coordinator.failClaim(ctx, writer, claim, err)
+		return coordinator.failClaimWithEvidence(ctx, writer, claim, err, outcome.Resources)
 	}
 	_, err = coordinator.writeSuccessResult(ctx, writer, claim, outcome.Resources)
 	return err
@@ -797,7 +832,7 @@ func (coordinator *BootstrapCoordinator) validateCreatedAuditBucket(
 		Project:  coordinator.options.Envelope.Project,
 		Location: coordinator.options.Envelope.AuditBucketLocation,
 	}
-	if descriptor.Identity != expected || descriptor.Metageneration <= 0 ||
+	if descriptor.Identity != expected || descriptor.Generation <= 0 || descriptor.Metageneration <= 0 ||
 		!validUTC(descriptor.TimeCreated) || descriptor.TimeCreated.Before(observation.ObservedAt) ||
 		!sha256Pattern.MatchString(descriptor.Fingerprint) {
 		return invalidBootstrapRecord("created audit bucket descriptor")
@@ -816,7 +851,7 @@ func (coordinator *BootstrapCoordinator) ensureBeforeDeadline(values ...time.Tim
 func (coordinator *BootstrapCoordinator) ensureClaimDispatch(claim VerifiedPhaseClaim) error {
 	now := coordinator.options.Clock().UTC()
 	if !validUTC(now) || now.Before(claim.Record.ClaimedAt) ||
-		!now.Before(coordinator.minimumDeadline(claim.Record.ObservationValidUntil)) {
+		!now.Before(coordinator.claimDispatchDeadline(claim.Record)) {
 		return ErrEnvelopeExpired
 	}
 	return nil
@@ -837,17 +872,12 @@ func (coordinator *BootstrapCoordinator) claim(
 	if err != nil {
 		return VerifiedPhaseClaim{}, nil, err
 	}
-	authority, err := coordinator.currentAuthority(ctx, stepID)
-	if err != nil {
-		return VerifiedPhaseClaim{}, nil, err
-	}
-	return coordinator.claimFromObservation(ctx, stepID, authority, observation)
+	return coordinator.claimFromObservation(ctx, stepID, observation)
 }
 
 func (coordinator *BootstrapCoordinator) claimFromObservation(
 	ctx context.Context,
 	stepID string,
-	authority ClaimAuthorityV1,
 	observation intentObservation,
 ) (VerifiedPhaseClaim, PhaseResultWriter, error) {
 	intent, ok := coordinator.intents[stepID]
@@ -861,9 +891,30 @@ func (coordinator *BootstrapCoordinator) claimFromObservation(
 	if err != nil {
 		return VerifiedPhaseClaim{}, nil, err
 	}
+	// Permission evaluation may take long enough for ownership or resource
+	// evidence to expire. Check cancellation, evidence, and authority again
+	// after it returns, before writing any claim.
+	proof, err := coordinator.options.PermissionProver.ProveStepPermissions(ctx, coordinator.plan, stepID)
+	if err != nil {
+		return VerifiedPhaseClaim{}, nil, fmt.Errorf("step permission proof: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return VerifiedPhaseClaim{}, nil, err
+	}
 	now := coordinator.options.Clock().UTC()
-	if !now.Before(coordinator.minimumDeadline(observation.validUntil)) {
-		return VerifiedPhaseClaim{}, nil, ErrEnvelopeExpired
+	if err := bootstrap.ValidateStepPermissionEvidence(coordinator.plan, stepID, proof, now); err != nil {
+		return VerifiedPhaseClaim{}, nil, err
+	}
+	if proof.ObservedAt.Before(observation.observedAt) {
+		return VerifiedPhaseClaim{}, nil, invalidBootstrapRecord("permission proof predates observation")
+	}
+	authority, err := coordinator.currentAuthority(ctx, stepID)
+	if err != nil {
+		return VerifiedPhaseClaim{}, nil, err
+	}
+	now = coordinator.options.Clock().UTC()
+	if _, err := bootstrap.ClaimEvidenceDeadline(coordinator.plan, stepID, &proof, observation.observedAt, observation.validUntil, coordinator.options.Envelope.Approval.ValidUntil, now); err != nil {
+		return VerifiedPhaseClaim{}, nil, err
 	}
 	claim, err := coordinator.audit.CreateAndVerifyClaim(ctx, StoragePhaseAuthorization{
 		Phase:                 intent.Kind,
@@ -873,6 +924,7 @@ func (coordinator *BootstrapCoordinator) claimFromObservation(
 		ApprovalRef:           approvalName.String(),
 		Approval:              coordinator.options.Envelope.Approval,
 		ExecutingIdentity:     intent.ExecutingIdentity,
+		PermissionEvidence:    &proof,
 		ObservationRevision:   observation.revision,
 		ObservedAt:            observation.observedAt,
 		ObservationValidUntil: observation.validUntil,
@@ -916,7 +968,7 @@ func (coordinator *BootstrapCoordinator) currentAuthority(
 		OwnerEpoch:           coordinator.owner.Epoch,
 		HolderSessionID:      coordinator.owner.Holder.SessionID,
 	}
-	if stepID == "k2-control-bucket" || stepID == "k2l-bootstrap-lock" {
+	if stepID == "k2c-control-create" || stepID == "k2-control-bucket" || stepID == "k2l-bootstrap-lock" {
 		if mode != string(ownershipPrelock) {
 			return ClaimAuthorityV1{}, invalidBootstrapRecord("pre-lock claim mode")
 		}
@@ -955,7 +1007,19 @@ func (coordinator *BootstrapCoordinator) minimumDeadline(values ...time.Time) ti
 }
 
 func (coordinator *BootstrapCoordinator) authorizationDeadline(claim VerifiedPhaseClaim) time.Time {
-	return coordinator.minimumDeadline(claim.Record.ObservationValidUntil)
+	if coordinator.plan.RequiresStepPermissionEvidence() {
+		// Maintaining exclusion is not permission to dispatch a provider mutation.
+		return earliestTime(coordinator.plan.Plan().ExpiresAt, coordinator.options.Envelope.Approval.ValidUntil)
+	}
+	return coordinator.minimumDeadline(claim.Record.EvidenceValidUntil())
+}
+
+func (coordinator *BootstrapCoordinator) claimDispatchDeadline(claim BootstrapPhaseClaimV1) time.Time {
+	deadline, err := bootstrap.ClaimEvidenceDeadline(coordinator.plan, claim.StepID, claim.PermissionEvidence, claim.ObservedAt, claim.ObservationValidUntil, claim.Approval.ValidUntil, claim.ClaimedAt)
+	if err != nil {
+		return time.Time{}
+	}
+	return deadline
 }
 
 type remotePackageRefs struct {
@@ -967,7 +1031,7 @@ type remotePackageRefs struct {
 
 func (coordinator *BootstrapCoordinator) writeRemotePackage(ctx context.Context) (remotePackageRefs, error) {
 	envelope := coordinator.options.Envelope
-	_, envelopeJSON, err := SealBootstrapEnvelopeV2(envelope)
+	_, envelopeJSON, err := VerifyBootstrapEnvelopeV2(envelope)
 	if err != nil {
 		return remotePackageRefs{}, err
 	}
@@ -1133,6 +1197,16 @@ func (coordinator *BootstrapCoordinator) failClaim(
 	claim VerifiedPhaseClaim,
 	cause error,
 ) error {
+	return coordinator.failClaimWithEvidence(ctx, writer, claim, cause, nil)
+}
+
+func (coordinator *BootstrapCoordinator) failClaimWithEvidence(
+	ctx context.Context,
+	writer PhaseResultWriter,
+	claim VerifiedPhaseClaim,
+	cause error,
+	evidence []BootstrapResultResourceV1,
+) error {
 	outcome, errorClass := ResultUnknown, ResultErrorUnknown
 	if errors.Is(cause, ErrPreconditionFailed) {
 		outcome, errorClass = ResultConflict, ResultErrorConflict
@@ -1142,6 +1216,23 @@ func (coordinator *BootstrapCoordinator) failClaim(
 		resources[index] = BootstrapResultResourceV1{
 			ResourceID: resource.ResourceID, ProviderID: resource.ProviderID,
 			Outcome: outcome, ObservedStateFingerprint: resource.DesiredStateFingerprint,
+		}
+	}
+	if len(evidence) != 0 {
+		if len(evidence) != len(resources) {
+			return errors.Join(cause, invalidBootstrapRecord("failure evidence count"))
+		}
+		for index, supplied := range evidence {
+			if supplied.ResourceID != resources[index].ResourceID || supplied.ProviderID != resources[index].ProviderID ||
+				supplied.ObservedStateFingerprint != resources[index].ObservedStateFingerprint {
+				return errors.Join(cause, invalidBootstrapRecord("failure evidence binding"))
+			}
+			// Evidence cannot change the conservative failure disposition.
+			resources[index].NetworkCreation = supplied.NetworkCreation
+			if supplied.ServiceAccountCreation != nil {
+				creation := *supplied.ServiceAccountCreation
+				resources[index].ServiceAccountCreation = &creation
+			}
 		}
 	}
 	result := BootstrapPhaseResultV1{

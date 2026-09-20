@@ -53,9 +53,11 @@ func NewBootstrapBucketPort(options BootstrapBucketPortOptions) (*BootstrapBucke
 	if options.Read == nil || options.Storage == nil || options.Clock == nil {
 		return nil, bootstrapBucketPortError("options")
 	}
-	if _, _, err := control.SealBootstrapEnvelopeV2(options.Envelope); err != nil {
+	envelope, _, err := control.VerifyBootstrapEnvelopeV2(options.Envelope)
+	if err != nil {
 		return nil, bootstrapBucketPortError("envelope")
 	}
+	options.Envelope = envelope
 	plan, err := bootstrap.ParseCompiledPlan(options.Envelope.Plan)
 	if err != nil || !lifecycleConfigurationMatches(plan.DesiredState(), options.Configuration, options.Envelope.ApprovingHuman) {
 		return nil, bootstrapBucketPortError("configuration")
@@ -161,15 +163,16 @@ func (port *BootstrapBucketPort) CreateExactAuditBucket(ctx context.Context) (co
 	identity := control.BucketIdentity{
 		Name: port.configuration.AuditBucket(), Project: port.configuration.Project(), Location: port.configuration.Region(),
 	}
-	if err := session.CreateAuditBucket(ctx, identity); err != nil {
+	original, err := session.createAuditBucket(ctx, identity)
+	if err != nil {
 		return control.BucketDescriptor{}, err
 	}
 	state, exists, err := session.DescribeBucket(ctx, identity.Name)
-	if err != nil || !exists || !admissibleAuditBootstrapBucket(state, identity) {
+	if err != nil || !exists || state.Generation != original.Generation || !state.TimeCreated.Equal(original.TimeCreated) || !admissibleAuditBootstrapBucket(state, identity) {
 		return control.BucketDescriptor{}, bootstrapBucketPortError("created audit verification")
 	}
 	return control.BucketDescriptor{
-		Identity: identity, Metageneration: state.Metageneration,
+		Identity: identity, Generation: original.Generation, Metageneration: state.Metageneration,
 		TimeCreated: state.TimeCreated, Fingerprint: port.resource.DesiredStateFingerprint,
 	}, nil
 }

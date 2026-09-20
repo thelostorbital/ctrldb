@@ -191,10 +191,24 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			return Plan{}, err
 		}
 		wire.DiskRequests = disks
+		announcement, err := bootAnnouncement(c, account, inventory, created)
+		if err != nil {
+			return Plan{}, err
+		}
 		instance, err := renderInstanceRequest(c, disks)
 		if err != nil {
 			return Plan{}, err
 		}
+		var body instanceInsertBody
+		if json.Unmarshal(instance.Body, &body) != nil {
+			return Plan{}, rejected("bootstrap instance body")
+		}
+		body.Metadata.Items = append(body.Metadata.Items, instanceMetadataItem{"startup-script", announcement})
+		instance.Body, err = json.Marshal(body)
+		if err != nil {
+			return Plan{}, rejected("bootstrap instance encoding")
+		}
+		instance.RequiredRevalidations = append(instance.RequiredRevalidations, "reviewed first-boot producer on a fresh trusted image before any untrusted workload; original numeric VM serial port 4 announcement")
 		wire.InstanceRequest = instance
 	}
 	// Include the exact keyless storage document in the review and its digest.

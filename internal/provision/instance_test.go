@@ -52,8 +52,12 @@ func TestInstanceRequestHasPrivateProtectedExplicitDependencies(t *testing.T) {
 	for _, item := range body.Metadata.Items {
 		metadata[item.Key] = item.Value
 	}
-	if len(metadata) != 4 || metadata["enable-oslogin"] != "TRUE" || metadata["block-project-ssh-keys"] != "TRUE" || metadata["serial-port-enable"] != "FALSE" || metadata["disable-legacy-endpoints"] != "TRUE" {
+	if len(metadata) != 5 || metadata["enable-oslogin"] != "TRUE" || metadata["block-project-ssh-keys"] != "TRUE" || metadata["serial-port-enable"] != "FALSE" || metadata["disable-legacy-endpoints"] != "TRUE" {
 		t.Fatal("unsafe metadata")
+	}
+	announcement, err := bootAnnouncement(r.Configuration, r.Account, r.Inventory.Revision(), r.Now)
+	if err != nil || metadata["startup-script"] != announcement {
+		t.Fatal("reviewed first-boot producer missing")
 	}
 	if len(request.DependsOn) != 7 || len(request.RequiredRevalidations) == 0 || wire.MutationReady {
 		t.Fatal("unverified dependencies hidden")
@@ -69,7 +73,7 @@ func TestInstancePlanRejectsRehashedProtectionAndNetworkEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range [][2]string{{`"autoDelete":false`, `"autoDelete":true`}, {`"deletionProtection":true`, `"deletionProtection":false`}, {`"accessConfigs":[]`, `"accessConfigs":[{"type":"ONE_TO_ONE_NAT"}]`}, {`"enable-oslogin","value":"TRUE"`, `"enable-oslogin","value":"FALSE"`}} {
+	for _, change := range [][2]string{{"/dev/ttyS3", "/dev/ttyS2"}, {`"autoDelete":false`, `"autoDelete":true`}, {`"deletionProtection":true`, `"deletionProtection":false`}, {`"accessConfigs":[]`, `"accessConfigs":[{"type":"ONE_TO_ONE_NAT"}]`}, {`"enable-oslogin","value":"TRUE"`, `"enable-oslogin","value":"FALSE"`}} {
 		var wire planWire
 		if err := json.Unmarshal(plan.JSON(), &wire); err != nil {
 			t.Fatal(err)

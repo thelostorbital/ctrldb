@@ -1,0 +1,22 @@
+[
+  {
+    "clientSpecifiedPayloadChecksum": true,
+    "createTime": "2026-09-06T11:59:50.123456Z",
+    "etag": "\"synthetic-version-2\"",
+    "name": "projects/123456789/secrets/ctrldb-staging-escrow-root/versions/2",
+    "replicationStatus": {
+      "automatic": {}
+    },
+    "state": "ENABLED"
+  },
+  {
+    "clientSpecifiedPayloadChecksum": true,
+    "createTime": "2026-09-06T11:59:30.123456Z",
+    "etag": "\"synthetic-version-1\"",
+    "name": "projects/123456789/secrets/ctrldb-staging-escrow-root/versions/1",
+    "replicationStatus": {
+      "automatic": {}
+    },
+    "state": "ENABLED"
+  }
+]

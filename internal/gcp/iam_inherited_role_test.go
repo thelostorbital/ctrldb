@@ -1,0 +1,112 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestInheritedRoleScopes(t *testing.T) {
+	common := commandContext{account: "operator@example.invalid", project: "example-project"}
+	for _, test := range []struct {
+		name, organization, scope string
+		valid                     bool
+	}{
+		{"roles/owner", "", "", true},
+		{"projects/example-project/roles/escrow", "", "--project=example-project", true},
+		{"organizations/123456789/roles/escrow", "123456789", "--organization=123456789", true},
+		{"projects/foreign-project/roles/escrow", "", "", false},
+		{"organizations/987654321/roles/escrow", "123456789", "", false},
+		{"roles/owner/extra", "", "", false},
+	} {
+		args, err := inheritedRoleArguments(common, test.name, test.organization)
+		if (err == nil) != test.valid {
+			t.Fatal("role scope mismatch", test.name, err)
+		}
+		if !test.valid {
+			continue
+		}
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, "--account=operator@example.invalid") || !strings.Contains(joined, "--format=json") {
+			t.Fatal("missing explicit account or complete response")
+		}
+		if test.scope == "" {
+			if strings.Contains(joined, "--project") || strings.Contains(joined, "--organization") {
+				t.Fatal("global role incorrectly scoped")
+			}
+		} else if !strings.Contains(joined, test.scope) {
+			t.Fatal("missing scope")
+		}
+	}
+}
+
+func inheritedRoleFixture(t *testing.T, permissions []string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"name": "roles/owner", "title": "Synthetic owner", "description": "Synthetic fixture", "stage": "GA", "etag": "c3ludGhldGlj", "includedPermissions": permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+func TestInheritedRolePreservesLargeCompletePermissionSets(t *testing.T) {
+	permissions := []string{"secretmanager.versions.access"}
+	for i := 0; i < 14000; i++ {
+		permissions = append(permissions, fmt.Sprintf("synthetic.resource.permission%d", i))
+	}
+	got, err := parseInheritedRole(inheritedRoleFixture(t, permissions), "roles/owner")
+	if err != nil || len(got.Permissions) != len(permissions) {
+		t.Fatal("large role truncated", err)
+	}
+	found := false
+	for _, p := range got.Permissions {
+		if p == "secretmanager.versions.access" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("reader permission omitted")
+	}
+}
+func TestInheritedRoleRefusesAmbiguousEvidence(t *testing.T) {
+	raw := inheritedRoleFixture(t, []string{"secretmanager.versions.access"})
+	for _, value := range [][]byte{
+		[]byte("null"), []byte(`{"name":"roles/owner"}`),
+		[]byte(strings.Replace(string(raw), `"stage":"GA"`, `"stage":"DISABLED"`, 1)),
+		[]byte(strings.Replace(string(raw), `"name"`, `"Name"`, 1)),
+		[]byte(strings.Replace(string(raw), `"etag":"c3ludGhldGlj"`, `"etag":null`, 1)),
+		append([]byte(`{"deleted":true,`), raw[1:]...),
+		append([]byte(`{"name":"roles/owner",`), raw[1:]...),
+		inheritedRoleFixture(t, []string{"secretmanager.versions.access", "secretmanager.versions.access"}),
+		append(raw, []byte(`{}`)...),
+	} {
+		if _, err := parseInheritedRole(value, "roles/owner"); err == nil {
+			t.Fatal("ambiguous role accepted")
+		}
+	}
+}
+func TestInheritedRoleConnectedReadUsesGlobalScope(t *testing.T) {
+	c, sdk := testReadClient(t, "valid", 30*time.Second)
+	if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	scriptResponse(t, sdk, "iam_roles_describe_roles_owner", string(inheritedRoleFixture(t, []string{"secretmanager.versions.access"})), 0)
+	got, err := c.readInheritedRole(context.Background(), commandContext{account: "operator@example.invalid", project: "example-project"}, "roles/owner", "")
+	if err != nil || len(got.Permissions) != 1 {
+		t.Fatal("connected role read failed", err)
+	}
+	log, err := os.ReadFile(filepath.Join(sdk, "commands.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(log), "--project=") || !strings.HasPrefix(string(log), "iam roles describe roles/owner ") {
+		t.Fatal("incorrect global role invocation")
+	}
+}

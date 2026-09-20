@@ -56,11 +56,7 @@ func (p *PreparedInitialization) OpenControllerChannel(parent context.Context, c
 			_ = conn.Close()
 		}
 	}()
-	if channel.send("prepared", struct {
-		Schema         string  `json:"schema"`
-		Request        Request `json:"request"`
-		CertificatePEM []byte  `json:"certificatePEM"`
-	}{"HostPreparedInitializationV1", request, ca}) != nil {
+	if channel.send("prepared", PreparedPublicInitialization{"HostPreparedInitializationV1", request, ca}) != nil {
 		return nil, errControllerChannel
 	}
 	deadline := time.Now().Add(30 * time.Second)

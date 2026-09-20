@@ -56,6 +56,7 @@ const (
 	operationRelease
 	operationSnapshot
 	operationStop
+	operationObserve
 )
 
 type ownershipRequest struct {
@@ -66,6 +67,7 @@ type ownershipRequest struct {
 }
 
 type ownershipResponse struct {
+	evidence     OwnershipEvidence
 	handle       BootstrapLockHandleV2
 	heartbeatRef RecordRefV1
 	mode         ownershipMode
@@ -156,6 +158,7 @@ func (manager *OwnershipManager) run(ctx context.Context, runtime *ownershipRunt
 			response := runtime.handle(operationCtx, request)
 			stopCancel()
 			cancel()
+			response.handle = detachOwnershipHandle(response.handle)
 			request.response <- response
 			close(request.response)
 			if (request.operation == operationStop || request.operation == operationRelease) && response.err == nil {
@@ -188,7 +191,7 @@ func (runtime *ownershipRuntime) handle(ctx context.Context, request ownershipRe
 	defer func() {
 		// A failed ownership operation may have reached the provider. Never
 		// silently retry, renew or release after an ambiguous/lost lease.
-		if response.err != nil && (request.operation == operationAdopt || request.operation == operationRenew || request.operation == operationContinuity || request.operation == operationRelease) {
+		if response.err != nil && (request.operation == operationAdopt || request.operation == operationRenew || request.operation == operationContinuity || request.operation == operationRelease || request.operation == operationObserve) {
 			runtime.fatal = response.err
 		}
 	}()
@@ -214,6 +217,9 @@ func (runtime *ownershipRuntime) handle(ctx context.Context, request ownershipRe
 	case operationRelease:
 		handle, err := runtime.release(ctx)
 		return ownershipResponse{handle: handle, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: err}
+	case operationObserve:
+		evidence, err := runtime.observeOwnership(ctx)
+		return ownershipResponse{evidence: evidence, mode: runtime.mode, err: err}
 	case operationSnapshot:
 		return ownershipResponse{handle: runtime.lock, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: runtime.fatal}
 	case operationStop:
@@ -380,7 +386,7 @@ func (manager *OwnershipManager) request(
 		return ownershipResponse{}, err
 	}
 	response := make(chan ownershipResponse, 1)
-	request := ownershipRequest{ctx: ctx, operation: operation, handle: handle, response: response}
+	request := ownershipRequest{ctx: ctx, operation: operation, handle: detachOwnershipHandle(handle), response: response}
 	select {
 	case manager.requests <- request:
 	case <-manager.done:

@@ -106,7 +106,8 @@ func buildPermissionMatrix(
 }
 
 func permissionTargetIDs(stepID, permission string, compensation bool) ([]string, bool) {
-	if compensation && strings.HasPrefix(permission, "compute.") && strings.HasSuffix(permission, ".list") {
+	if compensation && strings.HasPrefix(permission, "compute.") &&
+		(strings.HasSuffix(permission, ".list") || permission == "compute.globalOperations.get" || permission == "compute.regionOperations.get") {
 		return []string{projectPermissionResourceID}, true
 	}
 	if !compensation && permission == "storage.buckets.list" {
@@ -286,13 +287,24 @@ func compensationPermissionNames(kind IntentKind) []string {
 	case IntentBucketIAM, IntentControlPrefix:
 		return []string{"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"}
 	case IntentNetwork:
-		return []string{"compute.networks.delete", "compute.networks.list"}
+		return []string{
+			"compute.networks.delete", "compute.networks.list", "compute.routes.list",
+			"compute.subnetworks.list", "compute.routers.list", "compute.firewalls.list",
+			"compute.globalOperations.list", "compute.globalOperations.get",
+		}
 	case IntentSubnet:
-		return []string{"compute.subnetworks.delete", "compute.subnetworks.list"}
+		return []string{
+			"compute.subnetworks.delete", "compute.subnetworks.list", "compute.routes.list",
+			"compute.instances.list", "compute.addresses.list", "compute.forwardingRules.list", "compute.routers.list",
+			"compute.regionOperations.list", "compute.regionOperations.get",
+		}
 	case IntentNAT:
 		return []string{"compute.routers.delete", "compute.routers.get", "compute.routers.list", "compute.routers.update"}
 	case IntentFirewall:
-		return []string{"compute.firewalls.delete", "compute.firewalls.list"}
+		return []string{
+			"compute.firewalls.delete", "compute.firewalls.list", "compute.instances.list",
+			"compute.globalOperations.list", "compute.globalOperations.get",
+		}
 	case IntentIdentities:
 		return []string{
 			"iam.roles.delete", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.delete",

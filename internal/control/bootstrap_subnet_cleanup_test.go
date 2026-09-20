@@ -45,3 +45,32 @@ func TestSubnetCleanupRequiresOriginalClaimAndSingleDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A delete grant alone must never admit cleanup when the caller cannot inspect
+// dependencies or establish the asynchronous provider outcome.
+func TestSubnetCleanupRejectsEachDeniedReadPrerequisite(t *testing.T) {
+	store, audit, _, auth, _ := cleanupResourceStoreFixture(t, "t2-subnet")
+	original := cleanupPermissionFixture(t, store, auth)
+	for index, grant := range original.Grants {
+		if grant.Permission == "compute.subnetworks.delete" {
+			continue
+		}
+		t.Run(grant.Permission, func(t *testing.T) {
+			proof := cleanupPermissionFixture(t, store, auth)
+			proof.Grants[index].Granted = false
+			proof.Revision = ""
+			var err error
+			proof.Revision, err = hashCanonicalJSON(proof)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := len(audit.Names())
+			if _, err := store.ClaimSubnetCleanup(context.Background(), auth, proof); err == nil {
+				t.Fatal("denied dependency read admitted")
+			}
+			if len(audit.Names()) != before {
+				t.Fatal("denied dependency read wrote cleanup intent")
+			}
+		})
+	}
+}

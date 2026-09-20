@@ -18,10 +18,10 @@ func TestCompensationPermissionCatalogueIsClosedAndExact(t *testing.T) {
 		bootstrap.IntentControlBucket:  {"storage.buckets.delete", "storage.buckets.get", "storage.objects.list"},
 		bootstrap.IntentBucketIAM:      {"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"},
 		bootstrap.IntentControlPrefix:  {"storage.buckets.getIamPolicy", "storage.buckets.setIamPolicy"},
-		bootstrap.IntentNetwork:        {"compute.networks.delete", "compute.networks.list"},
-		bootstrap.IntentSubnet:         {"compute.subnetworks.delete", "compute.subnetworks.list"},
+		bootstrap.IntentNetwork:        {"compute.firewalls.list", "compute.globalOperations.get", "compute.globalOperations.list", "compute.networks.delete", "compute.networks.list", "compute.routers.list", "compute.routes.list", "compute.subnetworks.list"},
+		bootstrap.IntentSubnet:         {"compute.addresses.list", "compute.forwardingRules.list", "compute.instances.list", "compute.regionOperations.get", "compute.regionOperations.list", "compute.routers.list", "compute.routes.list", "compute.subnetworks.delete", "compute.subnetworks.list"},
 		bootstrap.IntentNAT:            {"compute.routers.delete", "compute.routers.get", "compute.routers.list", "compute.routers.update"},
-		bootstrap.IntentFirewall:       {"compute.firewalls.delete", "compute.firewalls.list"},
+		bootstrap.IntentFirewall:       {"compute.firewalls.delete", "compute.firewalls.list", "compute.globalOperations.get", "compute.globalOperations.list", "compute.instances.list"},
 		bootstrap.IntentIdentities: {
 			"iam.roles.delete", "iam.roles.get", "iam.roles.update", "iam.serviceAccounts.delete",
 			"iam.serviceAccounts.get", "iam.serviceAccounts.setIamPolicy",

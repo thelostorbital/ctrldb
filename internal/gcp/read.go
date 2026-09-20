@@ -40,15 +40,20 @@ const (
 )
 
 type ReadError struct {
-	kind   ReadFailureKind
-	source string
+	kind          ReadFailureKind
+	source        string
+	processReason string
 }
 
 func (failure *ReadError) Error() string {
 	if failure == nil || failure.source == "" {
 		return "gcp read failed"
 	}
-	return "gcp read failed: " + failure.source
+	message := "gcp read failed (" + string(failure.kind) + "): " + failure.source
+	if failure.processReason != "" {
+		message += ": " + failure.processReason
+	}
+	return message
 }
 
 func (failure *ReadError) Unwrap() error { return ErrReadRejected }
@@ -70,8 +75,8 @@ type ReadClientOptions struct {
 	Clock          func() time.Time
 }
 
-// ReadClient exposes only the closed M1-03 observation operation. It has no
-// generic command or mutation method.
+// ReadClient exposes closed read-only inventory and identity operations. It
+// has no generic command or mutation method.
 type ReadClient struct {
 	boundary       *processBoundary
 	executable     string
@@ -194,6 +199,8 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 	return preflight, nil
 }
 
+// readIdentity verifies SDK compatibility, selected credentials, effective
+// configuration and the authoritative project identity without inventory.
 func (client *ReadClient) readIdentity(ctx context.Context, common commandContext) (commandContext, string, error) {
 	versionOutput, err := client.run(ctx, schemaVersion, []string{"version", "--format=json"})
 	if err != nil {
@@ -239,7 +246,12 @@ func (client *ReadClient) run(ctx context.Context, source string, arguments []st
 		Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
 	})
 	if err != nil {
-		return nil, &ReadError{kind: ReadFailureProcess, source: source}
+		failure := &ReadError{kind: ReadFailureProcess, source: source}
+		var processErr *processFailure
+		if errors.As(err, &processErr) {
+			failure.processReason = processErr.Error()
+		}
+		return nil, failure
 	}
 	if result.Stderr.String() != "" {
 		return nil, &ReadError{kind: ReadFailureProcess, source: source}

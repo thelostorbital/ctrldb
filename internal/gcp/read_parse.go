@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -30,7 +31,7 @@ const (
 	schemaResourcePolicies = "gcloud-560/compute-resource-policies-v1"
 	schemaServiceAccounts  = "gcloud-560/iam-service-accounts-v1"
 	schemaRoles            = "gcloud-560/iam-roles-v1"
-	schemaBuckets          = "gcloud-560/storage-buckets-v1"
+	schemaBuckets          = "gcloud-560/storage-buckets-v2"
 	schemaSecrets          = "gcloud-560/secrets-v1"
 	schemaRunJobs          = "gcloud-560/run-jobs-v1"
 	schemaSchedulerJobs    = "gcloud-560/scheduler-jobs-v1"
@@ -138,8 +139,9 @@ type roleWire struct {
 	Deleted bool   `json:"deleted"`
 }
 type bucketWire struct {
-	Name     string `json:"name"`
-	Location string `json:"location"`
+	Generation json.Number `json:"generation"`
+	Name       string      `json:"name"`
+	Location   string      `json:"location"`
 }
 type secretWire struct {
 	Name string `json:"name"`
@@ -219,6 +221,10 @@ func (client *ReadClient) readMachineTypes(ctx context.Context, command commandC
 	if err != nil {
 		return nil, err
 	}
+	return parseMachineTypes(data, command)
+}
+
+func parseMachineTypes(data []byte, command commandContext) ([]observation.MachineType, error) {
 	var wire []machineWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schemaMachineTypes, err)
@@ -226,6 +232,13 @@ func (client *ReadClient) readMachineTypes(ctx context.Context, command commandC
 	result := make([]observation.MachineType, 0, len(wire))
 	for _, item := range wire {
 		zone, locationOK := normalizeComputeLocation(item.Zone, command.project, "zones")
+		// gcloud 560 projects machine-type zones as short names. Only accept
+		// that shape when the full selfLink independently binds the exact
+		// project, requested zone, collection, and machine name.
+		if !locationOK && item.Zone == command.zone && computeSelfLinkMatches(item.SelfLink,
+			networkProvider(command.project, "zones", command.zone, "machineTypes", item.Name)) {
+			zone, locationOK = command.zone, true
+		}
 		if !locationOK {
 			return nil, sourceError(schemaMachineTypes, errInvalidJSON)
 		}
@@ -414,7 +427,7 @@ func (client *ReadClient) readRoles(ctx context.Context, command commandContext)
 }
 
 func (client *ReadClient) readBuckets(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaBuckets, globalArguments(command, "storage", "buckets", "list", "--format=json(name,location)"))
+	data, err := client.run(ctx, schemaBuckets, globalArguments(command, "storage", "buckets", "list", "--format=json(name,location,generation)"))
 	if err != nil {
 		return nil, err
 	}
@@ -425,7 +438,9 @@ func (client *ReadClient) readBuckets(ctx context.Context, command commandContex
 	result := make([]observation.Resource, 0, len(wire))
 	for _, item := range wire {
 		providerID := normalizedProviderID(command.project, observation.ResourceBucket, "global", item.Name)
-		result = append(result, resource(command.project, observation.ResourceBucket, item.Name, strings.ToLower(item.Location), providerID))
+		entry := resource(command.project, observation.ResourceBucket, item.Name, strings.ToLower(item.Location), providerID)
+		entry.ImmutableID = string(item.Generation)
+		result = append(result, entry)
 	}
 	return result, nil
 }

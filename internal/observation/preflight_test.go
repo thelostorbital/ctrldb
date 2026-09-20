@@ -272,3 +272,20 @@ func mustPreflight(t *testing.T, seed Seed) HarnessPreflight {
 	}
 	return value
 }
+
+func TestBucketImmutableIdentityChangesRevision(t *testing.T) {
+	seed := validSeed()
+	seed.Resources = []Resource{{Kind: ResourceBucket, Name: "example-test-bucket", Project: testProject, Location: testRegion, ProviderID: provider("global/" + string(ResourceBucket) + "/example-test-bucket"), ImmutableID: "1700000000000000001"}}
+	first := mustPreflight(t, seed)
+	seed.Resources[0].ImmutableID = "1700000000000000002"
+	second := mustPreflight(t, seed)
+	if first.Revision() == second.Revision() {
+		t.Fatal("same-name replacement kept old observation revision")
+	}
+	for _, id := range []string{"", "0", "-1", "01", "1e3", "9223372036854775808"} {
+		seed.Resources[0].ImmutableID = id
+		if _, err := NewHarnessPreflight(seed); err == nil {
+			t.Fatalf("invalid bucket generation admitted: %q", id)
+		}
+	}
+}

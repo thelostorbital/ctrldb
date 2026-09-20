@@ -271,7 +271,7 @@ func TestCompileRejectsProviderSafetyFailures(t *testing.T) {
 		firewalls []observation.FirewallRule
 		disable   string
 	}{
-		{name: "bucket collision", resources: []observation.Resource{{Kind: observation.ResourceBucket, Name: "example-project-ctrldb-audit", Project: testProject, Location: "us", ProviderID: provider(testProject, "global", string(observation.ResourceBucket), "example-project-ctrldb-audit")}}},
+		{name: "bucket collision", resources: []observation.Resource{{Kind: observation.ResourceBucket, ImmutableID: "1700000000000000001", Name: "example-project-ctrldb-audit", Project: testProject, Location: "us", ProviderID: provider(testProject, "global", string(observation.ResourceBucket), "example-project-ctrldb-audit")}}},
 		{name: "CIDR overlap", subnets: []observation.SubnetRange{{Name: "existing", Project: testProject, Region: testRegion, CIDR: "10.40.0.128/25", ProviderID: provider(testProject, "regions", testRegion, "subnetworks", "existing")}}},
 		{name: "public MongoDB", firewalls: []observation.FirewallRule{{
 			Name: "public-db", Project: testProject,

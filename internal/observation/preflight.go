@@ -113,7 +113,7 @@ var requiredSchemas = []string{
 	"gcloud-560/run-jobs-v1",
 	"gcloud-560/scheduler-jobs-v1",
 	"gcloud-560/secrets-v1",
-	"gcloud-560/storage-buckets-v1",
+	"gcloud-560/storage-buckets-v2",
 	"gcloud-560/version-v1",
 }
 
@@ -395,6 +395,10 @@ func (value HarnessPreflight) PublicMongoDBIngressAt(now time.Time) ([]string, e
 }
 
 func validatePayload(value preflightPayload) error {
+	return validatePayloadSchemas(value, requiredSchemas)
+}
+
+func validatePayloadSchemas(value preflightPayload, catalogue []string) error {
 	if !value.Exhaustive {
 		return observationError("exhaustive", "must be true for absence proof")
 	}
@@ -412,10 +416,10 @@ func validatePayload(value preflightPayload) error {
 	if err := validateWindow(value.ObservedAt, value.ValidUntil); err != nil {
 		return err
 	}
-	if hasDuplicateOrBlank(value.Schemas) || len(value.Schemas) != len(requiredSchemas) {
+	if hasDuplicateOrBlank(value.Schemas) || len(value.Schemas) != len(catalogue) {
 		return observationError("schemas", "must be the complete unique source catalogue")
 	}
-	for index, expected := range requiredSchemas {
+	for index, expected := range catalogue {
 		if value.Schemas[index] != expected {
 			return observationError("schemas", "does not match the closed source catalogue")
 		}
@@ -486,6 +490,11 @@ func validatePayload(value preflightPayload) error {
 		if resource.Kind == ResourceServiceAccount {
 			if !immutableIDPattern.MatchString(resource.ImmutableID) {
 				return observationError("resources."+string(resource.Kind), "contains an invalid immutable identity")
+			}
+		} else if resource.Kind == ResourceBucket {
+			generation, err := strconv.ParseInt(resource.ImmutableID, 10, 64)
+			if err != nil || generation <= 0 || strconv.FormatInt(generation, 10) != resource.ImmutableID {
+				return observationError("resources.bucket", "contains an invalid bucket generation")
 			}
 		} else if resource.ImmutableID != "" {
 			return observationError("resources."+string(resource.Kind), "contains an unexpected immutable identity")

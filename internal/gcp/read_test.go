@@ -236,9 +236,22 @@ func readHelperExecutable(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("resolve test executable: %v", err)
 	}
-	executable := filepath.Join(t.TempDir(), "gcloud")
-	if err := os.Link(current, executable); err != nil {
+	directory := t.TempDir()
+	instrumented := filepath.Join(directory, "instrumented")
+	if err := os.Mkdir(instrumented, 0o700); err != nil {
+		t.Fatalf("create helper directory: %v", err)
+	}
+	if err := os.Link(current, filepath.Join(instrumented, "gcloud")); err != nil {
 		t.Fatalf("create gcloud helper: %v", err)
+	}
+	// Each synchronous SDK fixture would otherwise spend one second in the
+	// race runtime's default exit delay. Keep instrumentation/reporting on;
+	// remove only that delay in the fixture subprocess, not the test runner.
+	// The wrapper is constant and forwards argv verbatim through exec.
+	const wrapper = "#!/bin/sh\nGORACE=atexit_sleep_ms=0\nexport GORACE\nexec \"${0%/*}/instrumented/gcloud\" \"$@\"\n"
+	executable := filepath.Join(directory, "gcloud")
+	if err := os.WriteFile(executable, []byte(wrapper), 0o700); err != nil {
+		t.Fatalf("write gcloud fixture launcher: %v", err)
 	}
 	return executable
 }
@@ -248,7 +261,7 @@ func validHarnessReadRequest(t *testing.T) HarnessReadRequest {
 	return HarnessReadRequest{Account: "operator@example.invalid", Configuration: validHarnessConfiguration(t), RequiredAPIs: []string{"iam.googleapis.com", "compute.googleapis.com"}}
 }
 
-func validHarnessConfiguration(t *testing.T) config.HarnessConfiguration {
+func validHarnessConfiguration(t *testing.T, prefixes ...string) config.HarnessConfiguration {
 	t.Helper()
 	fixture, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
 	if err != nil {
@@ -269,6 +282,15 @@ func validHarnessConfiguration(t *testing.T) config.HarnessConfiguration {
 		"    monitoringTests: manual-only",
 		"",
 	}, "\n")
+	if len(prefixes) > 1 {
+		t.Fatal("at most one namespace")
+	}
+	if len(prefixes) == 1 {
+		testIsolation = strings.Replace(testIsolation, "namePrefix: ctrldb-test-", "namePrefix: "+prefixes[0], 1)
+		for _, suffix := range []string{"vpc", "subnet", "nat"} {
+			testIsolation = strings.ReplaceAll(testIsolation, "ctrldb-test-"+suffix, prefixes[0]+suffix)
+		}
+	}
 	manifest = strings.Replace(manifest, "spec:\n", "spec:\n"+testIsolation, 1)
 	document, err := config.DecodeManifest([]byte(manifest))
 	if err != nil {
@@ -352,9 +374,9 @@ func runReadHelper() {
 	}
 	if scenario == "bootstrap-buckets" && key == "storage buckets list" {
 		output = `[{
-			"name":"example-project-ctrldb-audit","location":"US-CENTRAL1"
+			"name":"example-project-ctrldb-audit","location":"US-CENTRAL1","generation":1700000000000000001
 		},{
-			"name":"example-project-ctrldb-state","location":"US-CENTRAL1"
+			"name":"example-project-ctrldb-state","location":"US-CENTRAL1","generation":1700000000000000002
 		}]`
 	}
 	if scenario == "unsupported-version" && key == "version" {
@@ -459,7 +481,7 @@ func helperOutput(key string) string {
 	case "iam roles list":
 		return `[{"name":"projects/example-project/roles/ctrldbTestOperator","deleted":false}]`
 	case "storage buckets list":
-		return `[{"name":"example-project-ctrldb-state","location":"US-CENTRAL1"}]`
+		return `[{"name":"example-project-ctrldb-state","location":"US-CENTRAL1","generation":1700000000000000002}]`
 	case "secrets list":
 		return `[{"name":"projects/example-project/secrets/ctrldb-test-run-secret"}]`
 	case "run jobs list":

@@ -110,3 +110,18 @@ func TestInheritedRoleConnectedReadUsesGlobalScope(t *testing.T) {
 		t.Fatal("incorrect global role invocation")
 	}
 }
+
+func TestInheritedRoleAcceptsObservedPredefinedPermissionForms(t *testing.T) {
+	// Public permission names from real predefined-role metadata; no environment
+	// identity, policy binding or real etag is retained in this fixture.
+	permissions := []string{"networkservices.route_views.get", "networkservices.route_views.list", "cloudonefs.isiloncloud.com/clusters.create", "iam.googleapis.com/workloadIdentityPools.list", "secretmanager.versions.access"}
+	got, err := parseInheritedRole(inheritedRoleFixture(t, permissions), "roles/owner")
+	if err != nil || len(got.Permissions) != len(permissions) {
+		t.Fatal("documented provider forms rejected", err)
+	}
+	for _, permission := range []string{"*", "secretmanager.versions.*", "service//resource.action", "service.resource. action", "service.resource.action\n", "../resource.action"} {
+		if _, err := parseInheritedRole(inheritedRoleFixture(t, []string{permission}), "roles/owner"); err == nil {
+			t.Fatal("malformed permission accepted")
+		}
+	}
+}

@@ -7,12 +7,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 var errInheritedRole = errors.New("inherited IAM role unavailable or ambiguous")
+
+// Read-only predefined-role metadata also contains underscore and domain-qualified
+// permission names. Do not relax the separate custom-role mutation catalog.
+var inheritedPermissionPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[./][A-Za-z][A-Za-z0-9_]*){2,}$`)
 
 // inheritedRoleArguments distinguishes global predefined roles from scoped
 // custom roles. gcloud rejects a project flag for a predefined role. Organization
@@ -69,7 +74,7 @@ func parseInheritedRole(raw []byte, name string) (IAMRoleObservation, error) {
 	permissions := append([]string(nil), w.IncludedPermissions...)
 	sort.Strings(permissions)
 	for i, p := range permissions {
-		if !iamPermissionPattern.MatchString(p) || (i > 0 && permissions[i-1] == p) {
+		if len(p) > 256 || !inheritedPermissionPattern.MatchString(p) || (i > 0 && permissions[i-1] == p) {
 			return IAMRoleObservation{}, errInheritedRole
 		}
 	}

@@ -114,7 +114,7 @@ func TestInheritedRoleConnectedReadUsesGlobalScope(t *testing.T) {
 func TestInheritedRoleAcceptsObservedPredefinedPermissionForms(t *testing.T) {
 	// Public permission names from real predefined-role metadata; no environment
 	// identity, policy binding or real etag is retained in this fixture.
-	permissions := []string{"networkservices.route_views.get", "networkservices.route_views.list", "cloudonefs.isiloncloud.com/clusters.create", "iam.googleapis.com/workloadIdentityPools.list", "secretmanager.versions.access"}
+	permissions := []string{"networkservices.route_views.get", "networkservices.route_views.list", "cloudonefs.isiloncloud.com/clusters.create", "cloudvolumesgcp-api.netapp.com/activeDirectories.create", "iam.googleapis.com/workloadIdentityPools.list", "secretmanager.versions.access"}
 	got, err := parseInheritedRole(inheritedRoleFixture(t, permissions), "roles/owner")
 	if err != nil || len(got.Permissions) != len(permissions) {
 		t.Fatal("documented provider forms rejected", err)
@@ -124,4 +124,32 @@ func TestInheritedRoleAcceptsObservedPredefinedPermissionForms(t *testing.T) {
 			t.Fatal("malformed permission accepted")
 		}
 	}
+}
+
+// Opt-in replay of private read-only captures; no provider calls. The separate
+// policy-derived role list supplies expected identities for every response.
+func TestPrivateInheritedRoleCaptures(t *testing.T) {
+	directory := os.Getenv("CTRLDB_PRIVATE_ROLE_CAPTURES")
+	if directory == "" {
+		t.Skip("private provider captures not requested")
+	}
+	raw, err := os.ReadFile(filepath.Join(directory, "roles.json"))
+	if err != nil {
+		t.Fatal("private role index unavailable")
+	}
+	var names []string
+	if json.Unmarshal(raw, &names) != nil || len(names) == 0 {
+		t.Fatal("invalid private role index")
+	}
+	for i, name := range names {
+		raw, err := os.ReadFile(filepath.Join(directory, fmt.Sprintf("role-%02d.json", i)))
+		if err != nil {
+			t.Fatalf("capture %d unavailable", i)
+		}
+		got, err := parseInheritedRole(raw, name)
+		if err != nil || got.Name != name {
+			t.Fatalf("capture %d rejected", i)
+		}
+	}
+	t.Logf("Validated %d private role captures without cloud calls", len(names))
 }

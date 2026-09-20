@@ -17,7 +17,7 @@ var errInheritedRole = errors.New("inherited IAM role unavailable or ambiguous")
 
 // Read-only predefined-role metadata also contains underscore and domain-qualified
 // permission names. Do not relax the separate custom-role mutation catalog.
-var inheritedPermissionPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[./][A-Za-z][A-Za-z0-9_]*){2,}$`)
+var inheritedPermissionPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*(?:[./][A-Za-z][A-Za-z0-9_-]*){2,}$`)
 
 // inheritedRoleArguments distinguishes global predefined roles from scoped
 // custom roles. gcloud rejects a project flag for a predefined role. Organization

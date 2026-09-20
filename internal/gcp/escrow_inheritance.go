@@ -44,7 +44,13 @@ type EscrowInheritanceObservation struct {
 func (o EscrowInheritanceObservation) JSON() []byte   { return bytes.Clone(o.data) }
 func (o EscrowInheritanceObservation) SHA256() string { return o.digest }
 func (o EscrowInheritanceObservation) NoReaderGrants(account string, desired host.EscrowConfiguration, now time.Time) bool {
-	return o.noReaderGrants && len(o.data) > 0 && backupHash(o.data) == o.digest && o.account == account && desired.SHA256() != "" && desired.SHA256() == o.configurationSHA256 && !now.IsZero() && !now.Before(o.observedAt) && now.Before(o.validUntil)
+	return o.noReaderGrants && o.Matches(account, desired, now)
+}
+
+// Matches checks diagnostic scope and freshness even when reader grants exist.
+// Matching diagnostics never imply reader exclusion or mutation authority.
+func (o EscrowInheritanceObservation) Matches(account string, desired host.EscrowConfiguration, now time.Time) bool {
+	return len(o.data) > 0 && backupHash(o.data) == o.digest && o.account == account && desired.SHA256() != "" && desired.SHA256() == o.configurationSHA256 && !now.IsZero() && !now.Before(o.observedAt) && now.Before(o.validUntil)
 }
 
 func (c *ReadClient) readEscrowInheritance(ctx context.Context, common commandContext) (escrowInheritanceSnapshot, error) {

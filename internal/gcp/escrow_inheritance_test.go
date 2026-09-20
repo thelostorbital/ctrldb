@@ -81,6 +81,9 @@ func TestEscrowInheritanceReadsEveryScopeAndRejectsUncertainty(t *testing.T) {
 				if err != nil || got.SHA256() == "" {
 					t.Fatal("complete observation refused", err)
 				}
+				if !got.Matches("operator@example.invalid", desired, fixedClock()) || got.Matches("foreign@example.invalid", desired, fixedClock()) || got.Matches("operator@example.invalid", desired, fixedClock().Add(time.Hour)) {
+					t.Fatal("diagnostic evidence scope or expiry mismatch")
+				}
 				if got.NoReaderGrants("operator@example.invalid", desired, fixedClock()) != (fault == "none") {
 					t.Fatal("reader grant misclassified")
 				}

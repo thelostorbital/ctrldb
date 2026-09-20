@@ -19,11 +19,14 @@ type ProvisioningObserver interface {
 }
 
 func (run *invocation) provisioning(args []string) int {
+	if len(args) > 0 && args[0] == "escrow-readers" {
+		return run.escrowReaders(args[1:])
+	}
 	if len(args) > 0 && args[0] == "show" {
 		return run.showProvisioning(args[1:])
 	}
 	if len(args) == 0 || (args[0] != "preflight" && args[0] != "plan") {
-		run.errorf("usage: ctrldb provision <preflight|plan> --manifest <path> --account <account> --gcloud <path> [--plan-out <path>] [--json]; ctrldb provision show --plan <path> [--json]")
+		run.errorf("usage: ctrldb provision <preflight|plan|escrow-readers> --manifest <path> --account <account> --gcloud <path> [--plan-out <path>] [--json]; ctrldb provision show --plan <path> [--json]")
 		return ExitUsage
 	}
 	set := newFlagSet("provision "+args[0], run.stderr)

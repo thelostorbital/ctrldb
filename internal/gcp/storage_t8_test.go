@@ -31,7 +31,7 @@ func prepareStorageT8(t *testing.T) storageT8Fixture {
 	client, fake := testStorageClient(t)
 	client.clock = func() time.Time { return now }
 	audit := &fakeBucket{project: storageTestProject, objects: map[string]fakeStoredObject{}, state: map[string]any{
-		"name": storageTestAudit, "location": "US-CENTRAL1", "metageneration": 7,
+		"name": storageTestAudit, "location": "US-CENTRAL1", "generation": int64(1700000000000000001), "metageneration": 7,
 		"creation_time": "2026-09-09T12:05:00+0000", "default_storage_class": "STANDARD",
 		"uniform_bucket_level_access": true, "public_access_prevention": "enforced", "versioning_enabled": true,
 		"retention_period": control.AuditRetentionSeconds, "retention_policy_is_locked": true,
@@ -41,7 +41,7 @@ func prepareStorageT8(t *testing.T) storageT8Fixture {
 		}}},
 	}}
 	controlBucket := &fakeBucket{project: storageTestProject, objects: map[string]fakeStoredObject{}, state: map[string]any{
-		"name": storageTestControl, "location": "US-CENTRAL1", "metageneration": 5,
+		"name": storageTestControl, "location": "US-CENTRAL1", "generation": int64(1700000000000000001), "metageneration": 5,
 		"creation_time": "2026-09-09T12:05:00+0000", "default_storage_class": "STANDARD",
 		"uniform_bucket_level_access": true, "public_access_prevention": "enforced", "versioning_enabled": true,
 		"soft_delete_policy": map[string]any{"retentionDurationSeconds": controlSoftDeleteSeconds, "effectiveTime": "2026-09-09T12:05:00+0000"},

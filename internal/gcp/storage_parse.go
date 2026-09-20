@@ -24,6 +24,7 @@ import (
 type bucketWireV560 struct {
 	Name                     string              `json:"name"`
 	Location                 string              `json:"location"`
+	Generation               json.Number         `json:"generation"`
 	Metageneration           json.Number         `json:"metageneration"`
 	CreationTime             string              `json:"creation_time"`
 	DefaultStorageClass      string              `json:"default_storage_class"`
@@ -132,6 +133,10 @@ func parseBucketState(data []byte, expectedName string) (control.BucketState, bo
 }
 
 func bucketStateFromWire(wire bucketWireV560) (control.BucketState, error) {
+	generation, err := numberInt64(wire.Generation, true)
+	if err != nil || generation <= 0 || strconv.FormatInt(generation, 10) != string(wire.Generation) {
+		return control.BucketState{}, storageError(StorageFailureSchema, "bucket generation")
+	}
 	metageneration, err := numberInt64(wire.Metageneration, true)
 	if err != nil || metageneration <= 0 {
 		return control.BucketState{}, storageError(StorageFailureSchema, "bucket metageneration")
@@ -152,6 +157,7 @@ func bucketStateFromWire(wire bucketWireV560) (control.BucketState, error) {
 		Versioning:               boolValue(wire.VersioningEnabled),
 		RetentionSeconds:         retention,
 		RetentionLocked:          boolValue(wire.RetentionPolicyIsLocked),
+		Generation:               generation,
 		Metageneration:           metageneration,
 		TimeCreated:              created,
 	}
@@ -195,9 +201,8 @@ func (session *StorageSession) bindProject(state control.BucketState) control.Bu
 	return state
 }
 
-// parseObjectDescriptor decodes an exact-URL `objects list` answer: exactly
-// one object with the expected identity, or an empty array meaning absent.
-// gcloud 560 emits generation as a JSON string and size as a number.
+// parseObjectDescriptor decodes normalized SDK current-object metadata:
+// exactly one matching object, or authoritative 404 absence as an empty array.
 func parseObjectDescriptor(data []byte, expectedBucket, expectedName string) (control.ObjectDescriptor, bool, error) {
 	var items []objectWireV560
 	if err := decodeVersionJSON(data, &items); err != nil {
@@ -226,10 +231,15 @@ func parseObjectDescriptor(data []byte, expectedBucket, expectedName string) (co
 		return control.ObjectDescriptor{}, false, storageError(StorageFailureSchema, "object crc32c")
 	}
 	created, err := time.Parse(time.RFC3339Nano, wire.TimeCreated)
-	if err != nil || created.IsZero() || created.Location() != time.UTC || created.Format(time.RFC3339Nano) != wire.TimeCreated {
+	if err != nil || created.IsZero() {
 		return control.ObjectDescriptor{}, false, storageError(StorageFailureSchema, "object timeCreated")
 	}
-	return control.ObjectDescriptor{Generation: control.Generation(generation), Size: size, CRC32C: binary.BigEndian.Uint32(crc), TimeCreated: created}, true, nil
+	if _, offset := created.Zone(); offset != 0 {
+		return control.ObjectDescriptor{}, false, storageError(StorageFailureSchema, "object timeCreated offset")
+	}
+	// SDK DateTime serialization includes +00:00 and may retain fractional
+	// zeroes. Normalize provider input; durable CtrlDB records remain canonical.
+	return control.ObjectDescriptor{Generation: control.Generation(generation), Size: size, CRC32C: binary.BigEndian.Uint32(crc), TimeCreated: created.UTC()}, true, nil
 }
 
 func parseBucketBindings(data []byte, bucket string) ([]control.BucketBinding, error) {

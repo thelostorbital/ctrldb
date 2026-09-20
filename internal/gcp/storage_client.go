@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
@@ -127,12 +128,14 @@ type StorageClientOptions struct {
 // StorageClient seals the process boundary. It exposes no method that takes a
 // bare bucket name or argv; every operation is reached through Authorize.
 type StorageClient struct {
-	boundary       runner.Runner
-	executable     string
-	environment    []runner.EnvironmentVariable
-	commandTimeout time.Duration
-	workDirectory  string
-	clock          func() time.Time
+	incarnationMutex sync.RWMutex
+	incarnations     map[string]control.BucketDescriptor
+	boundary         runner.Runner
+	executable       string
+	environment      []runner.EnvironmentVariable
+	commandTimeout   time.Duration
+	workDirectory    string
+	clock            func() time.Time
 }
 
 // NewStorageClient validates the options and seals gcloud exactly like
@@ -161,7 +164,7 @@ func NewStorageClient(options StorageClientOptions) (*StorageClient, error) {
 		return nil, storageError(StorageFailureInvalid, "process boundary")
 	}
 	return &StorageClient{
-		boundary: boundary, executable: options.GcloudPath,
+		boundary: newStorageSDKBoundary(boundary, options.GcloudPath, environment, options.CommandTimeout), executable: options.GcloudPath,
 		environment:    append([]runner.EnvironmentVariable(nil), environment...),
 		commandTimeout: options.CommandTimeout, workDirectory: options.WorkDirectory, clock: options.Clock,
 	}, nil
@@ -209,6 +212,7 @@ type StorageTarget struct {
 }
 
 var storageStepKinds = map[string]bootstrap.IntentKind{
+	"k2c-control-create":       bootstrap.IntentControlBucket,
 	"k1a-audit-handoff":        bootstrap.IntentAuditBootstrap,
 	"bootstrap-owner-election": bootstrap.IntentBootstrapOwner,
 	"k2-control-bucket":        bootstrap.IntentControlBucket,
@@ -251,11 +255,11 @@ var admittedOperations = map[bootstrap.IntentKind]map[storageOperation]struct{}{
 	bootstrap.IntentBucketIAM:      set(opDescribeBucket, opGetIAM, opAddBinding, opRemoveBinding),
 	bootstrap.IntentControlPrefix:  set(opDescribeBucket, opGetIAM, opAddBinding, opRemoveBinding),
 	bootstrap.IntentSeedControl:    set(opDescribeBucket, opUploadCreateOnly, opDescribeObject, opReadObject),
-	bootstrap.IntentBootstrapOwner: set(opDescribeObject, opListAuditPrefix, opReadObject, opUploadCreateOnly),
-	bootstrap.IntentBootstrapLock:  set(opDescribeObject, opReadObject, opUploadCreateOnly),
-	bootstrap.IntentLockAdoption:   set(opDescribeObject, opReadObject, opUploadCreateOnly, opUploadCAS),
-	bootstrap.IntentLockContinuity: set(opDescribeObject, opReadObject, opUploadCAS),
-	bootstrap.IntentLockRelease:    set(opDescribeObject, opReadObject, opUploadCAS),
+	bootstrap.IntentBootstrapOwner: set(opDescribeBucket, opDescribeObject, opListAuditPrefix, opReadObject, opUploadCreateOnly),
+	bootstrap.IntentBootstrapLock:  set(opDescribeBucket, opDescribeObject, opReadObject, opUploadCreateOnly),
+	bootstrap.IntentLockAdoption:   set(opDescribeBucket, opDescribeObject, opReadObject, opUploadCreateOnly, opUploadCAS),
+	bootstrap.IntentLockContinuity: set(opDescribeBucket, opDescribeObject, opReadObject, opUploadCAS),
+	bootstrap.IntentLockRelease:    set(opDescribeBucket, opDescribeObject, opReadObject, opUploadCAS),
 	bootstrap.IntentIsolationGate:  set(opDescribeBucket, opGetIAM),
 }
 
@@ -272,17 +276,18 @@ func set(values ...storageOperation) map[storageOperation]struct{} {
 // re-checks that the bucket is one of the step's approved resources and that
 // the intent kind admits the operation.
 type StorageSession struct {
-	client        *StorageClient
-	authorization StorageMutationAuthorization
-	kind          bootstrap.IntentKind
-	account       string
-	project       string
-	location      string
-	buckets       map[string]bootstrap.DesiredResource
-	auditBucket   string
-	controlBucket string
-	environment   string
-	preclaimAudit bool
+	client               *StorageClient
+	authorization        StorageMutationAuthorization
+	kind                 bootstrap.IntentKind
+	account              string
+	project              string
+	location             string
+	buckets              map[string]bootstrap.DesiredResource
+	auditBucket          string
+	controlBucket        string
+	environment          string
+	preclaimAudit        bool
+	controlConfigureOnly bool
 	// policy is the exact rendered K3 or T6 binding set; IAM changes outside it
 	// are refused.
 	policy map[control.BucketBinding]struct{}
@@ -417,7 +422,16 @@ func (client *StorageClient) AuthorizeVerifiedClaim(
 		ValidUntil: claim.Record.ObservationValidUntil, AuthorizationValidUntil: execution.validUntil,
 		Now: client.clock().UTC(),
 	}
-	return client.Authorize(authorization, execution.intent, execution.resources, target)
+	session, err := client.Authorize(authorization, execution.intent, execution.resources, target)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := bootstrap.ParseCompiledPlan(envelope.Plan)
+	if err != nil {
+		return nil, err
+	}
+	session.controlConfigureOnly = plan.RequiresStepPermissionEvidence() && execution.intent.StepID == "k2-control-bucket"
+	return session, nil
 }
 
 // bindStepTargets closes the K3 policy set and the K4/K5 object-name set from
@@ -582,6 +596,12 @@ func (session *StorageSession) admit(operation storageOperation, bucket string) 
 	if _, ok := admittedOperations[session.kind][operation]; !ok {
 		return storageError(StorageFailureUnauthorized, string(operation))
 	}
+	if session.authorization.StepID == "k2c-control-create" && operation != opDescribeBucket && operation != opCreateControl {
+		return storageError(StorageFailureUnauthorized, "control creation operation")
+	}
+	if session.controlConfigureOnly && operation == opCreateControl {
+		return storageError(StorageFailureUnauthorized, "control configuration cannot create")
+	}
 	if session.preclaimAudit && operation != opDescribeBucket && operation != opCreateAudit {
 		return storageError(StorageFailureUnauthorized, "preclaim audit operation")
 	}
@@ -626,6 +646,16 @@ func (session *StorageSession) run(ctx context.Context, source storageOperation,
 	if ctx == nil {
 		return runner.Result{}, storageError(StorageFailureInvalid, string(source))
 	}
+	if err := ctx.Err(); err != nil {
+		return runner.Result{}, err
+	}
+	if source == opRetention || source == opLockRetention {
+		if preparer, ok := session.client.boundary.(interface{ prepareBucketCreation(context.Context) error }); ok {
+			if err := preparer.prepareBucketCreation(ctx); err != nil {
+				return runner.Result{}, err
+			}
+		}
+	}
 	if _, mutating := mutatingOperations[source]; mutating {
 		if err := session.fresh(); err != nil {
 			return runner.Result{}, err
@@ -639,7 +669,7 @@ func (session *StorageSession) run(ctx context.Context, source storageOperation,
 	})
 	if err != nil {
 		diagnostics := result.Stderr.String()
-		if (source == opUploadCreateOnly || source == opUploadCAS || source == opLockRetention) &&
+		if (source == opUploadCreateOnly || source == opUploadCAS || source == opRetention || source == opLockRetention) &&
 			(strings.Contains(diagnostics, "HTTPError 412") || strings.Contains(diagnostics, "status 412")) {
 			return result, &StorageError{kind: StorageFailurePrecondition, source: string(source), diagnostics: result.Stderr}
 		}

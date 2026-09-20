@@ -66,6 +66,8 @@ func newGcloudStorageFake() *gcloudStorageFake {
 	return &gcloudStorageFake{globalTaken: map[string]bool{}, buckets: map[string]*fakeBucket{}, failNext: map[string]int{}}
 }
 
+func (*gcloudStorageFake) originalBucketResponseAvailable() bool { return true }
+
 func (fake *gcloudStorageFake) Run(_ context.Context, request runner.Request) (runner.Result, error) {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()
@@ -154,7 +156,7 @@ func (fake *gcloudStorageFake) bucketsCreate(args []string) (runner.Result, erro
 	_, ubla := flag(args, "--uniform-bucket-level-access")
 	_, pap := flag(args, "--public-access-prevention")
 	state := map[string]any{
-		"name": name, "location": strings.ToUpper(location), "metageneration": 1, "creation_time": "2026-09-09T12:05:00+0000",
+		"name": name, "location": strings.ToUpper(location), "generation": int64(1700000000000000001), "metageneration": 1, "creation_time": "2026-09-09T12:05:00+0000",
 		"default_storage_class": class, "uniform_bucket_level_access": ubla,
 	}
 	if pap {
@@ -166,7 +168,9 @@ func (fake *gcloudStorageFake) bucketsCreate(args []string) (runner.Result, erro
 		state["soft_delete_policy"] = map[string]any{"retentionDurationSeconds": strings.TrimSuffix(softDelete, "s"), "effectiveTime": "2026-09-09T12:05:00.000000+00:00"}
 	}
 	fake.buckets[name] = &fakeBucket{project: storageTestProject, state: state, objects: map[string]fakeStoredObject{}}
-	return okJSON(map[string]any{})
+	// Model an original insert response. Real gcloud create emits none and
+	// must be rejected before subsequent mutation (see creation tests).
+	return okJSON([]any{state})
 }
 
 func (fake *gcloudStorageFake) bucketsUpdate(args []string) (runner.Result, error) {
@@ -174,6 +178,9 @@ func (fake *gcloudStorageFake) bucketsUpdate(args []string) (runner.Result, erro
 	bucket := fake.buckets[name]
 	if bucket == nil {
 		return failure("ERROR: NotFoundException 404")
+	}
+	if expected, present := flag(args, "--if-metageneration-match"); present && expected != strconv.Itoa(bucket.state["metageneration"].(int)) {
+		return failure("ERROR: HTTPError 412: conditionNotMet")
 	}
 	bump := func() { bucket.state["metageneration"] = bucket.state["metageneration"].(int) + 1 }
 	if _, ok := flag(args, "--versioning"); ok {
@@ -594,11 +601,6 @@ func TestStorageAuthorizeVerifiedClaimDerivesSessionFromSealedEvidence(t *testin
 func TestStorageTypedAuditPrefixListUsesAutomaticUnboundedPagination(t *testing.T) {
 	t.Parallel()
 	client, fake := testStorageClient(t)
-	fake.buckets[storageTestAudit] = &fakeBucket{
-		project: storageTestProject,
-		state:   map[string]any{"name": storageTestAudit},
-		objects: map[string]fakeStoredObject{},
-	}
 	session, err := client.Authorize(
 		validStorageAuthorization("k1a-audit-handoff"),
 		storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket"),
@@ -606,6 +608,9 @@ func TestStorageTypedAuditPrefixListUsesAutomaticUnboundedPagination(t *testing.
 		storageTarget(t),
 	)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.CreateAuditBucket(context.Background(), auditIdentity()); err != nil {
 		t.Fatal(err)
 	}
 	store := control.NewPortAuditEvidenceStore(session, auditIdentity())
@@ -624,7 +629,7 @@ func TestStorageTypedAuditPrefixListUsesAutomaticUnboundedPagination(t *testing.
 		t.Fatalf("List() = %v, %v", names, err)
 	}
 	argv := fake.argv()
-	line := argv[len(argv)-1]
+	line := argv[len(argv)-2]
 	if !strings.Contains(line, "--filter=name~^"+prefix.String()) ||
 		strings.Contains(line, "--limit") || strings.Contains(line, "page-token") ||
 		strings.Contains(line, "--delimiter") {
@@ -905,7 +910,7 @@ func TestStorageCreateConflictIsAnExplicitPreconditionFailureNeverAbsence(t *tes
 	// create is never rendered.
 	local := newGcloudStorageFake()
 	local.buckets[storageTestAudit] = &fakeBucket{project: storageTestProject, objects: map[string]fakeStoredObject{},
-		state: map[string]any{"name": storageTestAudit, "location": "US-CENTRAL1", "metageneration": 1, "creation_time": "2026-09-09T12:05:00+0000",
+		state: map[string]any{"name": storageTestAudit, "location": "US-CENTRAL1", "generation": int64(1700000000000000001), "metageneration": 1, "creation_time": "2026-09-09T12:05:00+0000",
 			"default_storage_class": "STANDARD", "uniform_bucket_level_access": true, "public_access_prevention": "enforced"}}
 	client.boundary = local
 	err = session.CreateAuditBucket(ctx, auditIdentity())
@@ -982,7 +987,7 @@ func TestStorageControlBucketAndIAMAndCAS(t *testing.T) {
 	}
 
 	fake.buckets[storageTestAudit] = &fakeBucket{project: storageTestProject, objects: map[string]fakeStoredObject{},
-		state: map[string]any{"name": storageTestAudit, "location": "US-CENTRAL1", "metageneration": 1, "creation_time": "2026-09-09T12:05:00+0000",
+		state: map[string]any{"name": storageTestAudit, "location": "US-CENTRAL1", "generation": int64(1700000000000000001), "metageneration": 1, "creation_time": "2026-09-09T12:05:00+0000",
 			"default_storage_class": "STANDARD", "uniform_bucket_level_access": true, "public_access_prevention": "enforced", "versioning_enabled": true}}
 	k3, err := client.Authorize(validStorageAuthorization("k3-bucket-iam"), storageIntent("k3-bucket-iam", bootstrap.IntentBucketIAM, "audit-bucket", "control-bucket"),
 		[]bootstrap.DesiredResource{storageResource("audit-bucket", storageTestAudit), storageResource("control-bucket", storageTestControl)}, target)
@@ -1107,30 +1112,36 @@ func TestStorageControlBucketAndIAMAndCAS(t *testing.T) {
 			}
 		}
 	}
-	entries, _ := os.ReadDir(client.workDirectory)
-	if len(entries) != 0 {
-		t.Fatalf("work files were left behind: %v", entries)
+	entries, err := os.ReadDir(client.workDirectory)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("expected only durable bucket intent and receipt: %v, %v", entries, err)
+	}
+	for _, entry := range entries {
+		path := filepath.Join(client.workDirectory, entry.Name())
+		if path != k2.bucketCreationRecordName(controlIdentity(), "intent") && path != k2.bucketCreationRecordName(controlIdentity(), "receipt") {
+			t.Fatal("transient work file left behind")
+		}
 	}
 }
 
 func TestStorageParsersFailClosedOnHostileOutput(t *testing.T) {
 	t.Parallel()
 	for name, input := range map[string]string{
-		"two buckets":       `[{"name":"` + storageTestAudit + `","location":"US","metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"},{"name":"` + storageTestAudit + `","location":"US","metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
-		"wrong name":        `[{"name":"other","location":"US","metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
-		"unknown key":       `[{"name":"` + storageTestAudit + `","location":"US","metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","surprise":1}]`,
-		"duplicate key":     `[{"name":"` + storageTestAudit + `","name":"` + storageTestAudit + `","location":"US","metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
-		"delete lifecycle":  `[{"name":"` + storageTestAudit + `","location":"US","metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","lifecycle_config":{"rule":[{"action":{"type":"Unknown"},"condition":{"age":1}}]}}]`,
+		"two buckets":       `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"},{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
+		"wrong name":        `[{"name":"other","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
+		"unknown key":       `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","surprise":1}]`,
+		"duplicate key":     `[{"name":"` + storageTestAudit + `","name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
+		"delete lifecycle":  `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","lifecycle_config":{"rule":[{"action":{"type":"Unknown"},"condition":{"age":1}}]}}]`,
 		"null":              `null`,
 		"trailing":          `[] {}`,
-		"two archive rules": `[{"name":"` + storageTestAudit + `","location":"US","metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","lifecycle_config":{"rule":[{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":30}},{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":365}}]}}]`,
-		"bad soft delete":   `[{"name":"` + storageTestAudit + `","location":"US","metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","soft_delete_policy":{"retentionDurationSeconds":"x"}}]`,
+		"two archive rules": `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","lifecycle_config":{"rule":[{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":30}},{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":365}}]}}]`,
+		"bad soft delete":   `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","soft_delete_policy":{"retentionDurationSeconds":"x"}}]`,
 	} {
 		if _, _, err := parseBucketState([]byte(input), storageTestAudit); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
 	}
-	state, exists, err := parseBucketState([]byte(`[{"name":"`+storageTestAudit+`","location":"US-CENTRAL1","metageneration":4,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","uniform_bucket_level_access":true,"public_access_prevention":"enforced","versioning_enabled":true,"retention_period":31536000,"retention_policy_is_locked":true,"soft_delete_policy":{"retentionDurationSeconds":"2592000","effectiveTime":"2026-09-09T12:05:00.000000+00:00"},"lifecycle_config":{"rule":[{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":365}},{"action":{"type":"Delete"},"condition":{"age":9}}]}}]`), storageTestAudit)
+	state, exists, err := parseBucketState([]byte(`[{"name":"`+storageTestAudit+`","location":"US-CENTRAL1","generation":1700000000000000001,"metageneration":4,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","uniform_bucket_level_access":true,"public_access_prevention":"enforced","versioning_enabled":true,"retention_period":31536000,"retention_policy_is_locked":true,"soft_delete_policy":{"retentionDurationSeconds":"2592000","effectiveTime":"2026-09-09T12:05:00.000000+00:00"},"lifecycle_config":{"rule":[{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":365}},{"action":{"type":"Delete"},"condition":{"age":9}}]}}]`), storageTestAudit)
 	if err != nil || !exists || state.Identity.Location != "us-central1" || state.RetentionSeconds != 31536000 || !state.RetentionLocked ||
 		state.LifecycleArchiveAfterDay != 365 || !state.LifecycleDeleteRule || state.Metageneration != 4 || state.SoftDeleteSeconds != 2592000 || !state.TimeCreated.Equal(time.Date(2026, 9, 9, 12, 5, 0, 0, time.UTC)) {
 		t.Fatalf("parsed = %#v, %v, %v", state, exists, err)

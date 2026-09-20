@@ -1,0 +1,29 @@
+# Storage evidence and failed operations
+
+The storage adapter retains private bucket-creation intent and receipt files in
+its work directory. The intent is written before dispatch; a receipt requires the
+original insert response, including bucket generation and creation time. A later
+lookup by name cannot substitute for that response. Preserve these files when
+investigating a failed operation, including incomplete files.
+
+An existing intent blocks blind redispatch. Do not delete it to force a retry.
+A successful API exit alone does not establish verified creation, and a creation
+receipt does not authorize deletion. Bucket generation is an identity field,
+not a bucket-delete precondition.
+
+Audit records use create-only writes. Control records use create-only writes or
+an exact object-generation precondition; the control-record interface exposes no
+delete, bucket configuration or IAM operation. Record access checks the original
+bucket identity before and after I/O. These checks are not atomic with an object
+request: a detected bucket replacement leaves the outcome ambiguous and returns
+no usable record evidence. Investigate before taking further action.
+
+Permission renewal never extends the sealed approval. Expired approval, failed
+permission checks, foreign operation names and cancellation stop record access.
+Configuration and locking of audit retention carry a metageneration precondition;
+they cannot silently retry after a concurrent policy change. Retention locking is
+irreversible and requires its own reviewed approval.
+
+These adapters do not enable live CLI apply or automatic cleanup. Metadata-reader
+verification establishes read behavior only; it does not prove creation,
+conditional writes, retention locking or end-to-end bootstrap acceptance.

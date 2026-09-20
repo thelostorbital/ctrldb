@@ -21,6 +21,7 @@ type BucketObservation struct {
 }
 
 type BucketDescriptor struct {
+	Generation     int64
 	Identity       BucketIdentity
 	Metageneration int64
 	TimeCreated    time.Time

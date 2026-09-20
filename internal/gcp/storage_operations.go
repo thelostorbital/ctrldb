@@ -15,7 +15,7 @@ import (
 // flag or verb is caller-provided and no delete verb exists in this file.
 
 const (
-	bucketDescribeProjection = "json(name,location,metageneration,creation_time,default_storage_class,uniform_bucket_level_access,public_access_prevention,versioning_enabled,retention_period,retention_policy_is_locked,lifecycle_config,soft_delete_policy)"
+	bucketDescribeProjection = "json(name,location,generation,metageneration,creation_time,default_storage_class,uniform_bucket_level_access,public_access_prevention,versioning_enabled,retention_period,retention_policy_is_locked,lifecycle_config,soft_delete_policy)"
 	objectDescribeProjection = "json(name,bucket,generation,metageneration,size,crc32c_hash,timeCreated)"
 	objectNameProjection     = "json(name)"
 	iamPolicyProjection      = "json(bindings,etag)"
@@ -46,37 +46,53 @@ func (session *StorageSession) DescribeBucket(ctx context.Context, name string) 
 // bucket that is not observable in the project is the explicit global
 // bucket-name conflict precondition failure, never an absence claim.
 func (session *StorageSession) CreateAuditBucket(ctx context.Context, identity control.BucketIdentity) error {
+	_, err := session.createAuditBucket(ctx, identity)
+	return err
+}
+
+func (session *StorageSession) createAuditBucket(ctx context.Context, identity control.BucketIdentity) (control.BucketState, error) {
+	var created control.BucketState
 	if err := session.admit(opCreateAudit, identity.Name); err != nil {
-		return err
+		return created, err
 	}
 	if err := session.identity(identity); err != nil {
-		return err
+		return created, err
 	}
 	if identity.Name != session.auditBucket {
-		return storageError(StorageFailureUnauthorized, "audit bucket identity")
+		return created, storageError(StorageFailureUnauthorized, "audit bucket identity")
 	}
 	arguments := session.globals("storage", "buckets", "create", bucketURL(identity.Name), "--location="+identity.Location,
-		"--uniform-bucket-level-access", "--public-access-prevention", "--default-storage-class=STANDARD")
-	return session.createBucket(ctx, opCreateAudit, identity, arguments, true)
+		"--uniform-bucket-level-access", "--public-access-prevention", "--default-storage-class=STANDARD",
+		"--labels=ctrldb-operation="+session.authorization.OperationID)
+	err := session.createBucket(ctx, opCreateAudit, identity, arguments, true, &created)
+	return created, err
 }
 
 // CreateControlBucket creates the mutable control bucket: UBLA, enforced PAP,
 // STANDARD class, 30-day soft delete. Versioning is a separate EnableVersioning
 // call so the executor can record the creation before converging it.
 func (session *StorageSession) CreateControlBucket(ctx context.Context, identity control.BucketIdentity) error {
+	_, err := session.createControlBucket(ctx, identity)
+	return err
+}
+
+func (session *StorageSession) createControlBucket(ctx context.Context, identity control.BucketIdentity) (control.BucketState, error) {
+	var created control.BucketState
 	if err := session.admit(opCreateControl, identity.Name); err != nil {
-		return err
+		return created, err
 	}
 	if err := session.identity(identity); err != nil {
-		return err
+		return created, err
 	}
 	if identity.Name != session.controlBucket {
-		return storageError(StorageFailureUnauthorized, "control bucket identity")
+		return created, storageError(StorageFailureUnauthorized, "control bucket identity")
 	}
 	arguments := session.globals("storage", "buckets", "create", bucketURL(identity.Name), "--location="+identity.Location,
 		"--uniform-bucket-level-access", "--public-access-prevention", "--default-storage-class=STANDARD",
-		"--soft-delete-duration="+strconv.FormatInt(controlSoftDeleteSeconds, 10)+"s")
-	return session.createBucket(ctx, opCreateControl, identity, arguments, false)
+		"--soft-delete-duration="+strconv.FormatInt(controlSoftDeleteSeconds, 10)+"s",
+		"--labels=ctrldb-operation="+session.authorization.OperationID)
+	err := session.createBucket(ctx, opCreateControl, identity, arguments, false, &created)
+	return created, err
 }
 
 // createBucket performs discovery inside the mutation boundary: a bucket
@@ -87,22 +103,67 @@ func (session *StorageSession) CreateControlBucket(ctx context.Context, identity
 // adapter never relabels a refusal as a conflict, even if a follow-up read
 // sees a bucket: appearance after an ambiguous call does not prove who
 // created it.
-func (session *StorageSession) createBucket(ctx context.Context, operation storageOperation, identity control.BucketIdentity, arguments []string, versioning bool) error {
+// originalBucketResponseSource is deliberately package-private. A transport
+// must explicitly guarantee an original insert descriptor; ordinary gcloud
+// process execution cannot. It must never implement this via a later lookup.
+type originalBucketResponseSource interface {
+	originalBucketResponseAvailable() bool
+}
+
+func (session *StorageSession) createBucket(ctx context.Context, operation storageOperation, identity control.BucketIdentity, arguments []string, versioning bool, original *control.BucketState) error {
+	source, supported := session.client.boundary.(originalBucketResponseSource)
+	if !supported || !source.originalBucketResponseAvailable() {
+		return storageError(StorageFailureVerification, "bucket creation transport unavailable")
+	}
+	if preparer, ok := session.client.boundary.(interface{ prepareBucketCreation(context.Context) error }); ok {
+		if err := preparer.prepareBucketCreation(ctx); err != nil {
+			return err
+		}
+	}
 	if _, exists, err := session.DescribeBucket(ctx, identity.Name); err != nil {
 		return err
 	} else if exists {
 		return storageError(StorageFailurePrecondition, string(operation))
 	}
-	if _, err := session.run(ctx, operation, arguments); err != nil {
+	intentHash, err := session.recordBucketCreationIntent(identity)
+	if err != nil {
+		return err
+	}
+	result, err := session.run(ctx, operation, arguments)
+	if err != nil {
 		// Re-observe for operator diagnostics, but never use appearance to
 		// claim attribution or to rewrite the ambiguous provider failure.
 		_, _, _ = session.DescribeBucket(ctx, identity.Name)
 		return err
 	}
-	if !versioning {
+	// The command's exit status does not identify the bucket it created.
+	// The typed SDK transport must supply the original insert descriptor.
+	// Never replace it with a later same-name lookup.
+	created, exists, err := parseBucketState(result.Stdout, identity.Name)
+	if err != nil || !exists || session.bindProject(created).Identity != identity {
+		return storageError(StorageFailureVerification, "original bucket creation response unavailable")
+	}
+	if err := session.recordBucketCreationReceipt(identity, created, result.Stdout, intentHash); err != nil {
+		return err
+	}
+	if err := session.client.rememberCreatedBucket(session.bindProject(created)); err != nil {
+		return err
+	}
+	if original != nil {
+		*original = session.bindProject(created)
+	}
+	observed, exists, err := session.DescribeBucket(ctx, identity.Name)
+	if err != nil {
+		return err
+	}
+	if !exists || observed.Identity != identity || observed.Generation != created.Generation ||
+		!observed.TimeCreated.Equal(created.TimeCreated) {
+		return storageError(StorageFailureVerification, "created bucket incarnation changed")
+	}
+	if !versioning || session.preclaimAudit {
 		return nil
 	}
-	_, err := session.run(ctx, opEnableVersioning, session.globals("storage", "buckets", "update", bucketURL(identity.Name), "--versioning"))
+	_, err = session.run(ctx, opEnableVersioning, session.globals("storage", "buckets", "update", bucketURL(identity.Name), "--versioning"))
 	return err
 }
 
@@ -178,6 +239,9 @@ func (session *StorageSession) upload(ctx context.Context, operation storageOper
 	}
 	var descriptor control.ObjectDescriptor
 	err := session.withWorkFile(content, func(path string) error {
+		if err := session.verifyRecordBucket(ctx, identity); err != nil {
+			return err
+		}
 		arguments := session.globals("storage", "cp", path, objectURL(identity.Name, object),
 			"--if-generation-match="+strconv.FormatUint(uint64(expected), 10), "--content-type="+storageContentType)
 		if _, err := session.run(ctx, operation, arguments); err != nil {
@@ -215,11 +279,17 @@ func (session *StorageSession) ListAuditPrefix(ctx context.Context, identity con
 	if identity.Name != session.auditBucket || !strings.HasPrefix(value, operationBase) {
 		return nil, storageError(StorageFailureUnauthorized, "typed audit prefix")
 	}
+	if err := session.verifyRecordBucket(ctx, identity); err != nil {
+		return nil, err
+	}
 	result, err := session.run(ctx, opListAuditPrefix, session.globals(
 		"storage", "objects", "list", bucketURL(identity.Name),
 		"--filter=name~^"+value, "--format="+objectNameProjection,
 	))
 	if err != nil {
+		return nil, err
+	}
+	if err := session.verifyRecordBucket(ctx, identity); err != nil {
 		return nil, err
 	}
 	return parseAuditObjectNames(result.Stdout)
@@ -244,8 +314,14 @@ func (session *StorageSession) describeObject(ctx context.Context, identity cont
 		return control.ObjectDescriptor{}, false, err
 	}
 	// objects list on the exact URL answers absence with an empty JSON array.
+	if err := session.verifyRecordBucket(ctx, identity); err != nil {
+		return control.ObjectDescriptor{}, false, err
+	}
 	result, err := session.run(ctx, opDescribeObject, session.globals("storage", "objects", "list", objectURL(identity.Name, object), "--format="+objectDescribeProjection))
 	if err != nil {
+		return control.ObjectDescriptor{}, false, err
+	}
+	if err := session.verifyRecordBucket(ctx, identity); err != nil {
 		return control.ObjectDescriptor{}, false, err
 	}
 	return parseObjectDescriptor(result.Stdout, identity.Name, object)
@@ -277,6 +353,9 @@ func (session *StorageSession) readObject(ctx context.Context, identity control.
 		return nil, control.ObjectDescriptor{}, false, err
 	}
 	content := append([]byte(nil), result.Stdout...)
+	if err := session.verifyRecordBucket(ctx, identity); err != nil {
+		return nil, control.ObjectDescriptor{}, false, err
+	}
 	if !descriptor.MatchesContent(content) {
 		return nil, control.ObjectDescriptor{}, false, storageError(StorageFailureSchema, "object bytes do not match the described checksum")
 	}
@@ -285,6 +364,10 @@ func (session *StorageSession) readObject(ctx context.Context, identity control.
 
 // ConfigureRetention sets the (still unlocked) retention period.
 func (session *StorageSession) ConfigureRetention(ctx context.Context, identity control.BucketIdentity, seconds int64) error {
+	return session.configureRetention(ctx, identity, seconds, nil)
+}
+
+func (session *StorageSession) configureRetention(ctx context.Context, identity control.BucketIdentity, seconds int64, original *control.BucketState) error {
 	if err := session.admit(opRetention, identity.Name); err != nil {
 		return err
 	}
@@ -294,7 +377,19 @@ func (session *StorageSession) ConfigureRetention(ctx context.Context, identity 
 	if seconds != control.AuditRetentionSeconds || identity.Name != session.auditBucket {
 		return storageError(StorageFailureUnauthorized, "retention period")
 	}
-	_, err := session.run(ctx, opRetention, session.globals("storage", "buckets", "update", bucketURL(identity.Name), "--retention-period="+strconv.FormatInt(seconds, 10)+"s"))
+	state, exists, err := session.DescribeBucket(ctx, identity.Name)
+	if err != nil {
+		return err
+	}
+	if !exists || state.Identity != identity || state.Metageneration <= 0 || state.RetentionLocked || state.RetentionSeconds != 0 {
+		return storageError(StorageFailurePrecondition, "retention configuration baseline")
+	}
+	if original != nil && (state.Generation != original.Generation || !state.TimeCreated.Equal(original.TimeCreated) || state.Identity != original.Identity) {
+		return storageError(StorageFailurePrecondition, "retention configuration incarnation")
+	}
+	_, err = session.run(ctx, opRetention, session.globals("storage", "buckets", "update", bucketURL(identity.Name),
+		"--retention-period="+strconv.FormatInt(seconds, 10)+"s",
+		"--if-metageneration-match="+strconv.FormatInt(state.Metageneration, 10)))
 	return err
 }
 
@@ -302,6 +397,12 @@ func (session *StorageSession) ConfigureRetention(ctx context.Context, identity 
 // provider mutation carries the exact positive metageneration precondition;
 // the preceding observation is validation, not a substitute for atomicity.
 func (session *StorageSession) LockRetention(ctx context.Context, identity control.BucketIdentity, expectedMetageneration int64) error {
+	return session.lockRetention(ctx, identity, expectedMetageneration, nil)
+}
+
+// lockRetention binds the verified lifecycle path to the original incarnation
+// as well as the provider's atomic metageneration precondition.
+func (session *StorageSession) lockRetention(ctx context.Context, identity control.BucketIdentity, expectedMetageneration int64, original *control.BucketState) error {
 	if err := session.admit(opLockRetention, identity.Name); err != nil {
 		return err
 	}
@@ -314,6 +415,9 @@ func (session *StorageSession) LockRetention(ctx context.Context, identity contr
 	state, exists, err := session.DescribeBucket(ctx, identity.Name)
 	if err != nil {
 		return err
+	}
+	if original != nil && (state.Generation != original.Generation || !state.TimeCreated.Equal(original.TimeCreated) || state.Identity != original.Identity) {
+		return storageError(StorageFailurePrecondition, "retention bucket incarnation")
 	}
 	if !exists || state.Identity != identity || state.RetentionSeconds != control.AuditRetentionSeconds || state.RetentionLocked ||
 		state.Metageneration != expectedMetageneration {

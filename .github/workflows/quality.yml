@@ -54,6 +54,9 @@ jobs:
       - name: Test independent host installation verifier
         run: python3 -B internal/gcp/bootstrap_install_verify_test.py
 
+      - name: Test fixed storage record reader
+        run: python3 -B internal/gcp/storage_sdk_records_test.py
+
       - name: Install Qlty
         uses: qltysh/qlty-action/install@08a0a862c159eae9b9003081da6663d96efef637 # v2.3.0
 

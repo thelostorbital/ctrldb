@@ -139,16 +139,24 @@ func admitStep(envelope BootstrapEnvelopeV1, intent bootstrap.StepIntent, comple
 // ControlSoftDeleteSeconds is the required 30-day control-bucket policy.
 const ControlSoftDeleteSeconds int64 = 30 * 24 * 60 * 60
 
-// PortControlStore adapts a StorageStepPort bound to the control bucket into
+// ControlStoragePort is the record-only provider surface. A control store
+// needs no bucket creation, retention or IAM mutation capability.
+type ControlStoragePort interface {
+	UploadControlCreateOnly(context.Context, BucketIdentity, ControlObjectName, []byte) (ObjectDescriptor, error)
+	UploadIfGenerationMatch(context.Context, BucketIdentity, ControlObjectName, Generation, []byte) (ObjectDescriptor, error)
+	ReadControlObject(context.Context, BucketIdentity, ControlObjectName) ([]byte, ObjectDescriptor, bool, error)
+}
+
+// PortControlStore adapts a ControlStoragePort bound to the control bucket into
 // the ControlStore interface. Create is create-only, CompareAndSwap needs a
 // positive generation, and there is no delete.
 type PortControlStore struct {
-	port     StorageStepPort
+	port     ControlStoragePort
 	identity BucketIdentity
 }
 
 // NewPortControlStore binds port to the control bucket identity.
-func NewPortControlStore(port StorageStepPort, identity BucketIdentity) *PortControlStore {
+func NewPortControlStore(port ControlStoragePort, identity BucketIdentity) *PortControlStore {
 	return &PortControlStore{port: port, identity: identity}
 }
 

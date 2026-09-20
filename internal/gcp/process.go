@@ -306,6 +306,58 @@ func (capture *boundedCapture) digest() string {
 	return hex.EncodeToString(capture.hash.Sum(nil))
 }
 
+// runSDKBucketInsert invokes only the embedded, fixed Storage Insert program.
+// Callers cannot supply Python source, a script path, an endpoint, or a verb.
+func (boundary *processBoundary) runSDKBucketInsert(ctx context.Context, request runner.Request, runtime sdkBucketRuntime, target sdkBucketInsertTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkBucketInsertProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
+// runSDKBucketRetention invokes only the closed configure/lock program.
+func (boundary *processBoundary) runSDKBucketRetention(ctx context.Context, request runner.Request, runtime sdkBucketRuntime, target sdkBucketRetentionTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkBucketRetentionProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
+// runSDKRecordRead invokes the fixed metadata/current-prefix reader only.
+func (boundary *processBoundary) runSDKRecordRead(ctx context.Context, request runner.Request, runtime sdkBucketRuntime, target sdkRecordReadTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkRecordReadProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 // startIAP opens only a port-22 stdio tunnel. It cannot invoke compute ssh,
 // modify metadata, import keys, select another port, or run a remote command.
 // No public adapter exposes this until provider custody/permission admission is

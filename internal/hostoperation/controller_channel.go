@@ -79,10 +79,7 @@ func (p *PreparedInitialization) OpenControllerChannel(parent context.Context, c
 		return nil, errControllerChannel
 	}
 	channel.claim = claim
-	if channel.send("claimed", struct {
-		Schema      string `json:"schema"`
-		ClaimSHA256 string `json:"claimSHA256"`
-	}{"HostControllerClaimV1", claim.Digest()}) != nil {
+	if channel.send("claimed", ControllerClaimAcknowledgement{"HostControllerClaimV1", claim.Digest()}) != nil {
 		return nil, errControllerChannel
 	}
 	success = true

@@ -28,7 +28,15 @@ import (
 // running this on an unused, disposable VM. It never imports persistent keys.
 // One signing intent is durably written; an ambiguous attempt is not retried.
 func TestLiveOSLoginCertificateIAP(t *testing.T) {
-	if os.Getenv("CTRLDB_LIVE_CERTIFICATE_IAP") != "owned-disposable" {
+	runLiveOSLoginCertificateIAP(t, false)
+}
+
+func runLiveOSLoginCertificateIAP(t *testing.T, install bool) {
+	flag := "CTRLDB_LIVE_CERTIFICATE_IAP"
+	if install {
+		flag = "CTRLDB_LIVE_BOOTSTRAP_IAP"
+	}
+	if os.Getenv(flag) != "owned-disposable" {
 		t.Skip("disposable certificate/IAP test not requested")
 	}
 	raw, err := os.ReadFile(os.Getenv("CTRLDB_LIVE_CERTIFICATE_TARGET"))
@@ -90,7 +98,11 @@ func TestLiveOSLoginCertificateIAP(t *testing.T) {
 	if err != nil {
 		t.Fatal("reader initialization failed")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	timeout := 3 * time.Minute
+	if install {
+		timeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	runtime, err := discoverSDKRuntime(ctx, c.boundary, runner.Request{Executable: c.executable, Environment: c.environment, Timeout: 30 * time.Second, StdoutLimitBytes: 8192, StderrLimitBytes: 1024})
 	if err != nil {
@@ -153,13 +165,35 @@ func TestLiveOSLoginCertificateIAP(t *testing.T) {
 	if err != nil || !bytes.Equal(host.Marshal(), currentKey.Marshal()) {
 		t.Fatal("host key changed")
 	}
-	stream, err := c.boundary.startIAP(ctx, iapTarget{target.Account, target.Project, target.Zone, target.Name}, time.Now().UTC().Add(time.Minute))
+	streamLifetime := time.Minute
+	if install {
+		streamLifetime = 2 * time.Minute
+	}
+	stream, err := c.boundary.startIAP(ctx, iapTarget{target.Account, target.Project, target.Zone, target.Name}, time.Now().UTC().Add(streamLifetime))
 	if err != nil {
 		t.Fatal("IAP stream unavailable")
 	}
 	defer func() { _ = stream.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
+	if install {
+		connect := func() (net.Conn, error) {
+			current, err := c.ObserveBootstrapHostKey(ctx, pinTarget)
+			if err != nil {
+				return nil, err
+			}
+			key, err := current.PublicKey()
+			if err != nil || !bytes.Equal(key.Marshal(), host.Marshal()) {
+				return nil, errors.New("original host changed")
+			}
+			return c.boundary.startIAP(ctx, iapTarget{target.Account, target.Project, target.Zone, target.Name}, time.Now().UTC().Add(2*time.Minute))
+		}
+		runLiveBootstrapInstall(t, ctx, stream, connect, hosttransport.BootstrapRequest{
+			SSH:         hosttransport.Request{User: profile.Username(), Stack: "/opt/ctrldb-installer-test", HostKey: host, Signer: signer, ExpiresAt: time.Now().UTC().Add(2 * time.Minute).Truncate(time.Second)},
+			OperationID: os.Getenv("CTRLDB_LIVE_BOOTSTRAP_OPERATION"), Project: target.Project, Zone: target.Zone, InstanceID: target.InstanceID,
+		}, write)
+		return
+	}
 	if stream.SetDeadline(time.Now().Add(20*time.Second)) != nil {
 		t.Fatal("IAP deadline")
 	}

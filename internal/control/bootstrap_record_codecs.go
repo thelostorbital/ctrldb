@@ -522,7 +522,7 @@ func (value *LockRecordV2) validateCore() error {
 		}
 	case LockStateHeld:
 		if !validProtocolIdentity(value.Project, value.Environment, value.OperationID, value.PlanID) ||
-			value.WorkflowID != bootstrap.WorkflowID ||
+			(value.WorkflowID != bootstrap.WorkflowID && value.WorkflowID != domain.ProvisioningWorkflowID) ||
 			!validLineageHashes(value.PlanV1Hash, value.PlanDocumentSHA256, value.ContractHash, value.EnvelopeSHA256, value.EnvelopeBindingSHA256) ||
 			!sessionIDPattern.MatchString(value.AcquisitionID) ||
 			value.AcquisitionID == strings.Repeat("0", 32) ||

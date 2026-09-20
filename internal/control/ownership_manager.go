@@ -313,6 +313,9 @@ func (runtime *ownershipRuntime) renew(ctx context.Context, at time.Time) (Boots
 	if runtime.lock.Record.State != LockStateHeld || runtime.mode == ownershipReleased {
 		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock renewal state")
 	}
+	if runtime.lock.Record.LeaseUntil == nil || !at.Before(*runtime.lock.Record.LeaseUntil) {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("ownership lease interrupted")
+	}
 	if runtime.lock.Record.AuthorizationValidUntil == nil ||
 		!at.Before(*runtime.lock.Record.AuthorizationValidUntil) {
 		return BootstrapLockHandleV2{}, ErrEnvelopeExpired
@@ -324,6 +327,10 @@ func (runtime *ownershipRuntime) renew(ctx context.Context, at time.Time) (Boots
 	updated, err := runtime.lockStore.CompareAndSwap(ctx, runtime.lock.Descriptor.Generation, next)
 	if err != nil {
 		return BootstrapLockHandleV2{}, err
+	}
+	completed := runtime.clock().UTC()
+	if ctx.Err() != nil || completed.Before(at) || !completed.Before(*runtime.lock.Record.LeaseUntil) || !completed.Before(*runtime.lock.Record.AuthorizationValidUntil) {
+		return BootstrapLockHandleV2{}, invalidBootstrapRecord("ownership renewal outcome crossed continuity window")
 	}
 	if err := ValidateRenewedLockV2(runtime.lock.Record, updated.Record); err != nil {
 		return BootstrapLockHandleV2{}, err

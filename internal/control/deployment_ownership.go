@@ -1,0 +1,143 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package control
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/domain"
+)
+
+// Kept private until the production approval boundary can call it. A lock
+// record's self-hash proves integrity, never approval. The caller must first
+// validate the production envelope, credential and exact lock-write permission.
+// OwnershipEvidence issued by the resulting actor still grants no host dispatch.
+type deploymentOwnershipOptions struct {
+	Context   context.Context
+	Directory StateDirectory
+	Record    LockRecordV2
+	Store     EnvironmentLockStore
+	Clock     func() time.Time
+	Ticker    OwnershipTicker
+}
+
+// acquireDeploymentOwnership can start a NEW ownership actor only through a
+// conditional provider write. It cannot adopt a saved handle, renew an expired
+// holder, or impersonate the disposable harness's bootstrap owner. Any failure
+// after the durable intent leaves the attempt visible for investigation.
+func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager, error) {
+	fail := func() (*OwnershipManager, error) {
+		return nil, invalidBootstrapRecord("deployment ownership acquisition; preserve intent and investigate")
+	}
+	if o.Context == nil || o.Context.Err() != nil || o.Clock == nil || o.Store == nil {
+		return fail()
+	}
+	if _, err := NewStateDirectory(o.Directory.path); err != nil {
+		return fail()
+	}
+	encoded, err := json.Marshal(o.Record)
+	if err != nil {
+		return fail()
+	}
+	record, err := ParseLockRecordV2(encoded)
+	if err != nil || record.WorkflowID != domain.ProvisioningWorkflowID || record.State != LockStateHeld || record.Client.HeartbeatSequence != 1 || !record.AcquiredAt.Equal(*record.HeartbeatAt) {
+		return fail()
+	}
+	// Never reuse a supplied acquisition identity, including one copied from a
+	// completed operation. Scope/approval hashes remain unchanged.
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return fail()
+	}
+	record.AcquisitionID = hex.EncodeToString(nonce)
+	record, encoded, err = SealLockRecordV2(record)
+	if err != nil {
+		return fail()
+	}
+	started := o.Clock().UTC()
+	fresh := func() bool {
+		now := o.Clock().UTC()
+		return o.Context.Err() == nil && !now.Before(started) && !now.Before(*record.AcquiredAt) && now.Sub(*record.AcquiredAt) < 30*time.Second && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
+	}
+	if !fresh() {
+		return fail()
+	}
+	previous, readErr := o.Store.ReadExact(o.Context)
+	absent := errors.Is(readErr, ErrObjectNotFound)
+	if !absent {
+		if readErr != nil || !validDeploymentLockHandle(previous) || previous.Record.State != LockStateReleased || previous.Record.Project != record.Project || previous.Record.Environment != record.Environment {
+			return fail()
+		}
+	}
+	if !fresh() {
+		return fail()
+	}
+	intent, err := json.Marshal(struct {
+		Schema   string                 `json:"schema"`
+		Record   json.RawMessage        `json:"record"`
+		Previous *BootstrapLockHandleV2 `json:"previous,omitempty"`
+	}{"DeploymentOwnershipIntentV1", encoded, func() *BootstrapLockHandleV2 {
+		if absent {
+			return nil
+		}
+		v := detachOwnershipHandle(previous)
+		return &v
+	}()})
+	if err != nil {
+		return fail()
+	}
+	path := filepath.Join(o.Directory.path, "deployment-ownership-"+record.OperationID+".json")
+	if writePrivateFileExclusive(path, intent) != nil {
+		return fail()
+	}
+	persisted, err := readPrivateFile(path, 128<<10)
+	if err != nil || !bytes.Equal(persisted, intent) || !fresh() {
+		return fail()
+	}
+	var acquired BootstrapLockHandleV2
+	if absent {
+		acquired, err = o.Store.CreateHeld(o.Context, record)
+	} else {
+		acquired, err = o.Store.CompareAndSwap(o.Context, previous.Descriptor.Generation, record)
+	}
+	if err != nil || !fresh() || !validDeploymentLockHandle(acquired) || !bytes.Equal(acquired.Bytes, encoded) || (!absent && acquired.Descriptor.Generation == previous.Descriptor.Generation) {
+		return fail()
+	}
+	observed, err := o.Store.ReadExact(o.Context)
+	if err != nil || !fresh() || !validDeploymentLockHandle(observed) || observed.Descriptor != acquired.Descriptor || !bytes.Equal(observed.Bytes, acquired.Bytes) {
+		return fail()
+	}
+	// Record exact creation/readback evidence before starting renewals. A failed
+	// result write never releases or re-acquires the remote lock.
+	result, err := json.Marshal(struct {
+		Schema string                `json:"schema"`
+		Handle BootstrapLockHandleV2 `json:"handle"`
+	}{"DeploymentOwnershipAcquiredV1", acquired})
+	if err != nil || writePrivateFileExclusive(filepath.Join(o.Directory.path, "deployment-owned-"+record.OperationID+".json"), result) != nil || !fresh() {
+		return fail()
+	}
+	if o.Ticker == nil {
+		o.Ticker = realManagerTicker{ticker: time.NewTicker(BootstrapHeartbeatInterval)}
+	}
+	manager := &OwnershipManager{requests: make(chan ownershipRequest), done: make(chan struct{})}
+	runtime := &ownershipRuntime{lockStore: o.Store, clock: o.Clock, ticker: o.Ticker, cliVersion: record.CLIVersion, mode: ownershipLockV2, lock: detachOwnershipHandle(acquired)}
+	go manager.run(o.Context, runtime)
+	return manager, nil
+}
+
+func validDeploymentLockHandle(h BootstrapLockHandleV2) bool {
+	parsed, err := ParseLockRecordV2(h.Bytes)
+	if err != nil || parsed.RecordSHA256 != h.SHA256 || !validDescriptor(h.Descriptor) || !h.Descriptor.ObjectDescriptor().MatchesContent(h.Bytes) {
+		return false
+	}
+	encoded, err := json.Marshal(h.Record)
+	return err == nil && bytes.Equal(encoded, h.Bytes)
+}

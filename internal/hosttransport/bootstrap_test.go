@@ -162,6 +162,10 @@ func bootstrapSSH(t *testing.T, digest string, mode string) (net.Conn, Bootstrap
 			return
 		}
 		payload <- data
+		if strings.HasPrefix(mode, "enroll-") {
+			enrollmentSSHReply(ch, conn, data, mode)
+			return
+		}
 		if strings.HasPrefix(mode, "verify-") {
 			args := strings.Fields(command.Command)
 			values := args[len(args)-6:]

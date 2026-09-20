@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -61,9 +62,17 @@ func NewBootstrapLifecyclePort(options BootstrapLifecyclePortOptions) (*Bootstra
 		options.Delegate == nil || options.Clock == nil {
 		return nil, lifecycleError("options")
 	}
-	if _, _, err := control.SealBootstrapEnvelopeV2(options.Envelope); err != nil {
+	// Verify the supplied seal rather than silently resealing caller edits.
+	// Parsing also detaches every mutable field retained by this adapter.
+	encoded, err := json.Marshal(options.Envelope)
+	if err != nil {
+		return nil, lifecycleError("envelope encoding")
+	}
+	envelope, err := control.ParseBootstrapEnvelopeV2(encoded)
+	if err != nil {
 		return nil, lifecycleError("envelope")
 	}
+	options.Envelope = envelope
 	plan, err := bootstrap.ParseCompiledPlan(options.Envelope.Plan)
 	if err != nil || !lifecycleConfigurationMatches(plan.DesiredState(), options.Configuration, options.Envelope.ApprovingHuman) {
 		return nil, lifecycleError("configuration")

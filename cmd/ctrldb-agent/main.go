@@ -1,0 +1,103 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+// ctrldb-agent enrolls the controller session into an already verified release.
+// The operator-approved IAP/OS Login invocation supplies the independent key
+// pin. This does not start a runner, accept arbitrary commands, or approve work.
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostfs"
+	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+)
+
+var releaseKeyBase64 string
+var releaseVersion string
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+func run(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer) int {
+	fail := func(message string) int { _, _ = fmt.Fprintln(diagnostics, message); return 1 }
+	if len(args) == 0 || args[0] != "enroll-session" {
+		return fail("expected enroll-session")
+	}
+	flags := flag.NewFlagSet("enroll-session", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	stack := flags.String("stack", "", "installed stack directory")
+	pin := flags.String("session-key-sha256", "", "independently reviewed session public key digest")
+	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || filepath.Dir(*stack) != "/opt" || !hostlayout.ValidStackName(filepath.Base(*stack)) || filepath.Clean(*stack) != *stack {
+		return fail("invalid enrollment arguments")
+	}
+	digest, err := hex.DecodeString(*pin)
+	if err != nil || len(digest) != 32 || hex.EncodeToString(digest) != *pin {
+		return fail("invalid session key pin")
+	}
+	releaseKey, err := base64.StdEncoding.Strict().DecodeString(releaseKeyBase64)
+	if err != nil || len(releaseKey) == 0 || releaseVersion == "" {
+		return fail("agent release trust is not configured")
+	}
+	if parent == nil || parent.Err() != nil || input == nil || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 {
+		return fail("enrollment requires an active root Linux AMD64 session")
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	finished := make(chan struct{})
+	defer close(finished)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = input.Close()
+		case <-finished:
+		}
+	}()
+	raw, err := io.ReadAll(io.LimitReader(input, (3<<20)+1))
+	if err != nil || len(raw) > 3<<20 || ctx.Err() != nil {
+		return fail("enrollment input unavailable or expired")
+	}
+	var request hostoperation.SessionEnrollmentInput
+	if json.Unmarshal(raw, &request) != nil {
+		return fail("enrollment input rejected")
+	}
+	operation, err := hostoperation.ParseRunnerInput(request.RunnerInput, time.Now().UTC())
+	if err != nil || operation.StackDirectory() != *stack {
+		return fail("enrollment target differs from manifest")
+	}
+	before, err := os.Lstat(*stack)
+	if err != nil || !before.IsDir() {
+		return fail("installed stack unavailable")
+	}
+	root, err := os.OpenRoot(*stack)
+	if err != nil {
+		return fail("installed stack unavailable")
+	}
+	defer func() { _ = root.Close() }()
+	after, err := root.Stat(".")
+	if err != nil || !os.SameFile(before, after) || after.Mode().Perm() != 0700 || !hostfs.RootOwnedByCurrentUser(root) {
+		return fail("installed stack identity rejected")
+	}
+	receipt, err := hostoperation.EnrollSession(ctx, root, raw, releaseKey, releaseVersion, *pin)
+	if err != nil {
+		return fail("enrollment refused or incomplete; preserve files and investigate")
+	}
+	if json.NewEncoder(output).Encode(receipt) != nil {
+		return fail("enrollment result output failed; inspect durable receipt")
+	}
+	return 0
+}

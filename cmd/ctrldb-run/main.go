@@ -7,26 +7,21 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"time"
 
-	"github.com/thelostorbital/ctrldb/internal/config"
-	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
@@ -36,13 +31,6 @@ import (
 
 var releaseKeyBase64 string
 var releaseVersion string
-
-type operationInput struct {
-	Schema           string                `json:"schema"`
-	Request          hostoperation.Request `json:"request"`
-	Manifest         json.RawMessage       `json:"manifest"`
-	RuntimeDirectory string                `json:"runtimeDirectory"`
-}
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -112,62 +100,15 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 	if err != nil {
 		return fail("operation input unavailable")
 	}
-	var input operationInput
-	if json.Unmarshal(raw, &input) != nil {
-		return fail("operation input rejected")
-	}
-	canonical, err := json.Marshal(input)
-	if err != nil || !bytes.Equal(raw, canonical) || input.Schema != "HostRunnerInputV1" {
-		return fail("operation input is not canonical")
-	}
-	document, err := config.DecodeManifest(input.Manifest)
-	if err != nil {
-		return fail("manifest rejected")
-	}
-	configuration, err := config.ProvisioningConfigurationFromManifest(document)
-	if err != nil || configuration.Revision() != input.Request.ManifestSHA256 || configuration.Project() != input.Request.Project || configuration.Zone() != input.Request.Zone {
-		return fail("manifest identity differs from requested operation")
-	}
-	if _, err := host.RenderProvisionedStack(configuration); err != nil {
-		return fail("unsupported host profile")
-	}
-	var projection struct {
-		Spec struct {
-			Host struct {
-				StackDir string `json:"stackDir"`
-				DataDisk struct {
-					Mount      string `json:"mount"`
-					DeviceName string `json:"deviceName"`
-				} `json:"dataDisk"`
-			} `json:"host"`
-			MongoDB struct {
-				ReplicaSet string `json:"replicaSet"`
-				TLS        struct {
-					ServerCertDays int `json:"serverCertDays"`
-				} `json:"tls"`
-			} `json:"mongodb"`
-		} `json:"spec"`
-	}
-	if json.Unmarshal(document.JSON(), &projection) != nil || projection.Spec.Host.StackDir != *stack || projection.Spec.Host.DataDisk.DeviceName != input.Request.DataDevice || input.Request.BootDevice != configuration.Instance()+"-boot" || projection.Spec.MongoDB.ReplicaSet != input.Request.ReplicaSet {
-		return fail("host layout differs from manifest")
-	}
-	layout, err := hostlayout.New(*stack, projection.Spec.Host.DataDisk.Mount)
-	if err != nil {
-		return fail("host layout rejected")
-	}
-	engine, err := host.RenderEngine(layout)
-	if err != nil {
-		return fail("host engine profile rejected")
-	}
-	address, err := netip.ParseAddr(configuration.PrivateAddress())
-	if err != nil {
-		return fail("private address rejected")
+	input, err := hostoperation.ParseRunnerInput(raw, time.Now().UTC())
+	if err != nil || input.StackDirectory() != *stack {
+		return fail("operation input or host profile rejected")
 	}
 	bundle, err := hostinstall.Inspect(ctx, root, releaseKey)
-	if err != nil || bundle.Version() != releaseVersion || bundle.Digest() != input.Request.BundleSHA256 {
+	if err != nil || bundle.Version() != releaseVersion || bundle.Digest() != input.BundleSHA256() {
 		return fail("installed release differs from admitted build")
 	}
-	prepared, err := hostoperation.PrepareInitialization(ctx, input.Request, engine, address, input.RuntimeDirectory, time.Now().UTC().Truncate(time.Second), 365*24*time.Hour, time.Duration(projection.Spec.MongoDB.TLS.ServerCertDays)*24*time.Hour)
+	prepared, err := input.Prepare(ctx, time.Now().UTC().Truncate(time.Second))
 	if err != nil {
 		return fail("host material preparation rejected")
 	}
@@ -182,7 +123,7 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 		return fail("initialization incomplete; preserve claim and investigate")
 	}
 	defer initialized.Close()
-	if channel.ServeProtection(initialized, configuration) != nil {
+	if channel.ServeProtection(initialized, input.Configuration()) != nil {
 		return fail("controller session ended without terminal closure; preserve claim and receipts")
 	}
 	return fail("terminal operation closure is not implemented; preserve claim and receipts")

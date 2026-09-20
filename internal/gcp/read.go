@@ -135,35 +135,9 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 	}
 
 	common := commandContext{account: request.Account, project: configuration.Project(), region: configuration.Region(), zone: configuration.Zone()}
-	versionOutput, err := client.run(ctx, schemaVersion, []string{"version", "--format=json"})
+	common, version, err := client.readIdentity(ctx, common)
 	if err != nil {
 		return observation.HarnessPreflight{}, err
-	}
-	version, err := parseVersion(versionOutput)
-	if err != nil || version != observation.SupportedGcloudVersion {
-		return observation.HarnessPreflight{}, &ReadError{kind: ReadFailureUnsupported, source: schemaVersion}
-	}
-
-	authOutput, err := client.run(ctx, schemaAuth, authArguments(common))
-	if err != nil {
-		return observation.HarnessPreflight{}, err
-	}
-	if err := verifyAuth(authOutput, request.Account); err != nil {
-		return observation.HarnessPreflight{}, &ReadError{kind: ReadFailureIdentity, source: schemaAuth}
-	}
-	configurationOutput, err := client.run(ctx, schemaConfiguration, configurationArguments(common))
-	if err != nil {
-		return observation.HarnessPreflight{}, err
-	}
-	if err := verifyConfiguration(configurationOutput, request.Account, configuration.Project()); err != nil {
-		return observation.HarnessPreflight{}, &ReadError{kind: ReadFailureIdentity, source: schemaConfiguration}
-	}
-	projectOutput, err := client.run(ctx, schemaProject, projectArguments(common))
-	if err != nil {
-		return observation.HarnessPreflight{}, err
-	}
-	if err := verifyProject(projectOutput, configuration.Project()); err != nil {
-		return observation.HarnessPreflight{}, &ReadError{kind: ReadFailureIdentity, source: schemaProject}
 	}
 
 	regions, err := client.readRegions(ctx, common)
@@ -220,6 +194,44 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 	return preflight, nil
 }
 
+func (client *ReadClient) readIdentity(ctx context.Context, common commandContext) (commandContext, string, error) {
+	versionOutput, err := client.run(ctx, schemaVersion, []string{"version", "--format=json"})
+	if err != nil {
+		return commandContext{}, "", err
+	}
+	version, err := parseVersion(versionOutput)
+	if err != nil || version != observation.SupportedGcloudVersion {
+		return commandContext{}, "", &ReadError{kind: ReadFailureUnsupported, source: schemaVersion}
+	}
+
+	authOutput, err := client.run(ctx, schemaAuth, authArguments(common))
+	if err != nil {
+		return commandContext{}, "", err
+	}
+	if err := verifyAuth(authOutput, common.account); err != nil {
+		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaAuth}
+	}
+	configurationOutput, err := client.run(ctx, schemaConfiguration, configurationArguments(common))
+	if err != nil {
+		return commandContext{}, "", err
+	}
+	if err := verifyConfiguration(configurationOutput, common.account, common.project); err != nil {
+		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaConfiguration}
+	}
+	projectOutput, err := client.run(ctx, schemaProject, projectArguments(common))
+	if err != nil {
+		return commandContext{}, "", err
+	}
+	projectNumber, err := verifiedProjectNumber(projectOutput, common.project)
+	if err != nil {
+		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaProject}
+	}
+
+	common.projectNumber = projectNumber
+
+	return common, version, nil
+}
+
 func (client *ReadClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {
 	result, err := client.boundary.Run(ctx, runner.Request{
 		Executable: client.executable, Arguments: append([]string(nil), arguments...),
@@ -235,7 +247,7 @@ func (client *ReadClient) run(ctx context.Context, source string, arguments []st
 	return append([]byte(nil), result.Stdout...), nil
 }
 
-type commandContext struct{ account, project, region, zone string }
+type commandContext struct{ account, project, projectNumber, region, zone string }
 
 func globalArguments(ctx commandContext, group ...string) []string {
 	args := append([]string(nil), group...)

@@ -435,6 +435,10 @@ func (client *ReadClient) readSecrets(ctx context.Context, command commandContex
 	if err != nil {
 		return nil, err
 	}
+	return parseSecrets(data, command)
+}
+
+func parseSecrets(data []byte, command commandContext) ([]observation.Resource, error) {
 	var wire []secretWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schemaSecrets, err)
@@ -442,10 +446,16 @@ func (client *ReadClient) readSecrets(ctx context.Context, command commandContex
 	result := make([]observation.Resource, 0, len(wire))
 	prefix := "projects/" + command.project + "/secrets/"
 	for _, item := range wire {
-		if !strings.HasPrefix(item.Name, prefix) {
+		name := strings.TrimPrefix(item.Name, prefix)
+		if name == item.Name && command.projectNumber != "" {
+			// Secret Manager returns a project number. The mapping was read
+			// and verified from this exact project's Resource Manager response.
+			name = strings.TrimPrefix(item.Name, "projects/"+command.projectNumber+"/secrets/")
+		}
+		if name == item.Name || name == "" || strings.Contains(name, "/") {
 			return nil, sourceError(schemaSecrets, errInvalidJSON)
 		}
-		result = append(result, resource(command.project, observation.ResourceSecret, strings.TrimPrefix(item.Name, prefix), "global", item.Name))
+		result = append(result, resource(command.project, observation.ResourceSecret, name, "global", prefix+name))
 	}
 	return result, nil
 }
@@ -599,12 +609,12 @@ func verifyConfiguration(data []byte, expectedAccount, expectedProject string) e
 	}
 	return nil
 }
-func verifyProject(data []byte, expected string) error {
+func verifiedProjectNumber(data []byte, expected string) (string, error) {
 	var value projectWire
-	if err := decodeStrictJSON(data, &value); err != nil || value.ProjectID != expected || value.ProjectNumber == "" || value.LifecycleState != "ACTIVE" {
-		return errInvalidJSON
+	if err := decodeStrictJSON(data, &value); err != nil || value.ProjectID != expected || !validNetworkID(value.ProjectNumber) || value.LifecycleState != "ACTIVE" {
+		return "", errInvalidJSON
 	}
-	return nil
+	return value.ProjectNumber, nil
 }
 
 func availability(status string, deprecated *deprecatedWire) (observation.Availability, bool) {

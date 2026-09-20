@@ -36,7 +36,8 @@ type networkT8ResourceObservation struct {
 	Location                string                 `json:"location"`
 	ProviderID              string                 `json:"providerId"`
 	DesiredStateFingerprint string                 `json:"desiredStateFingerprint"`
-	IncarnationID           string                 `json:"incarnationId"`
+	IncarnationID           string                 `json:"incarnationId,omitempty"`
+	ParentIncarnationID     string                 `json:"parentIncarnationId,omitempty"`
 }
 
 // verifyNetworkForT8 derives the expected T1-T4 resources from the plan in the
@@ -73,6 +74,7 @@ func (client *NetworkClient) verifyNetworkForT8(
 		byID[resource.ID] = resource
 	}
 	state := networkT8StatePayload{Schema: networkT8StateSchemaV1, Resources: []networkT8ResourceObservation{}}
+	parentIDs := make(map[string]string)
 	for _, intent := range plan.Intents() {
 		if _, supported := networkIntentSteps[intent.Kind]; !supported {
 			continue
@@ -93,19 +95,25 @@ func (client *NetworkClient) verifyNetworkForT8(
 			return networkT8Evidence{}, err
 		}
 		for _, resource := range expected {
+			if resource.resource.Kind == bootstrap.ResourceNAT {
+				resource.parentIncarnationID = parentIDs[resource.resource.ParentProviderID]
+			}
 			observed, err := client.observe(stepContext, resource, true)
 			if err != nil {
 				return networkT8Evidence{}, err
 			}
-			if !observed.present || observed.incarnationID == "" {
+			if !observed.present || (observed.incarnationID == "" && observed.parentIncarnationID == "") {
 				return networkT8Evidence{}, networkError(NetworkFailureDrift, resource.resource.ID+" is absent")
 			}
 			state.Resources = append(state.Resources, networkT8ResourceObservation{
 				ResourceID: resource.resource.ID, Kind: resource.resource.Kind, Name: resource.resource.Name,
 				Project: resource.resource.Project, Location: resource.resource.Location,
 				ProviderID:              resource.resource.ProviderID,
-				DesiredStateFingerprint: resource.resource.DesiredStateFingerprint, IncarnationID: observed.incarnationID,
+				DesiredStateFingerprint: resource.resource.DesiredStateFingerprint, IncarnationID: observed.incarnationID, ParentIncarnationID: observed.parentIncarnationID,
 			})
+			if resource.resource.Kind == bootstrap.ResourceRouter {
+				parentIDs[resource.resource.ProviderID] = observed.incarnationID
+			}
 		}
 	}
 	if len(state.Resources) != 6 {

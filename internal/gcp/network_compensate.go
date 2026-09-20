@@ -6,7 +6,6 @@ package gcp
 import (
 	"context"
 	"net/netip"
-	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
@@ -21,12 +20,11 @@ type compensableNetworkResource struct {
 	record   NetworkCreatedResource
 }
 
-func validIncarnationID(kind bootstrap.ResourceKind, value string) bool {
-	if kind != bootstrap.ResourceNAT {
-		return validNetworkID(value)
+func validCreatedNetworkIdentity(record NetworkCreatedResource) bool {
+	if record.Kind == bootstrap.ResourceNAT {
+		return record.IncarnationID == "" && validNetworkID(record.ParentIncarnationID) && record.CreationEvidence == nil
 	}
-	parts := strings.Split(value, ":")
-	return len(parts) == 2 && validNetworkID(parts[0]) && validRouterFingerprint(parts[1])
+	return validNetworkID(record.IncarnationID) && record.ParentIncarnationID == ""
 }
 
 // CompensateStep inspects recorded resources in reverse dependency order.
@@ -90,7 +88,7 @@ func admitCompensation(plan []expectedNetworkResource, authorization NetworkMuta
 		}
 		resource := expected.resource
 		if record.Kind != resource.Kind || record.Name != resource.Name || record.Project != resource.Project ||
-			record.Location != resource.Location || record.ProviderID != resource.ProviderID || !validIncarnationID(record.Kind, record.IncarnationID) {
+			record.Location != resource.Location || record.ProviderID != resource.ProviderID || !validCreatedNetworkIdentity(record) {
 			return nil, networkError(NetworkFailureTarget, "creation record identity")
 		}
 		if _, duplicate := selected[record.ResourceID]; duplicate {
@@ -113,6 +111,9 @@ func (client *NetworkClient) deleteResource(
 	authorizeMutation func() error,
 ) (NetworkResourceResult, error) {
 	expected := item.expected
+	if expected.resource.Kind == bootstrap.ResourceNAT {
+		expected.parentIncarnationID = item.record.ParentIncarnationID
+	}
 	result := NetworkResourceResult{
 		ResourceID: expected.resource.ID, Kind: expected.resource.Kind, Name: expected.resource.Name,
 		Project: expected.resource.Project, Location: expected.resource.Location, ProviderID: expected.resource.ProviderID,
@@ -126,7 +127,7 @@ func (client *NetworkClient) deleteResource(
 		result.Outcome = NetworkResourceAbsent
 		return result, nil
 	}
-	if observed.incarnationID != item.record.IncarnationID {
+	if observed.incarnationID != item.record.IncarnationID || observed.parentIncarnationID != item.record.ParentIncarnationID {
 		return NetworkResourceResult{}, expected.drift("incarnation changed")
 	}
 	if expected.resource.Kind == bootstrap.ResourceRouter {

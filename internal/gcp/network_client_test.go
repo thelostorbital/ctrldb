@@ -255,7 +255,7 @@ func TestNetworkClientRejectsMalformedProviderIncarnationsBeforeMutation(t *test
 		{name: "zero network id", kind: bootstrap.IntentNetwork, script: []networkFakeStep{ok(strings.Replace(presentNetwork, `"id":"`+networkIncarnation+`"`, `"id":"0"`, 1))}},
 		{name: "overflowing subnet id", kind: bootstrap.IntentSubnet, script: []networkFakeStep{ok(strings.Replace(presentSubnet, `"id":"`+subnetIncarnation+`"`, `"id":"18446744073709551616"`, 1))}},
 		{name: "nonnumeric router id", kind: bootstrap.IntentNAT, script: []networkFakeStep{ok(strings.Replace(presentRouter, `"id":"`+routerIncarnation+`"`, `"id":"router"`, 1))}},
-		{name: "malformed nat owner fingerprint", kind: bootstrap.IntentNAT, script: []networkFakeStep{ok(presentRouter), ok(presentNAT), ok(strings.Replace(presentNATOwner, natRouterFingerprint, "not+base64", 1))}},
+		{name: "foreign nat owner network", kind: bootstrap.IntentNAT, script: []networkFakeStep{ok(presentRouter), ok(presentNAT), ok(strings.Replace(presentNATOwner, "networks/ctrldb-test-vpc", "networks/foreign-vpc", 1))}},
 		{name: "missing firewall id", kind: bootstrap.IntentFirewall, script: []networkFakeStep{ok(strings.Replace(presentFirewall("test-iap-firewall"), `"id":"`+iapIncarnation+`",`, "", 1))}},
 	}
 	for _, test := range tests {

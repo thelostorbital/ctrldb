@@ -21,9 +21,9 @@ const (
 	subnetFormat    = "--format=json(id,name,selfLink,region,network,ipCidrRange,privateIpGoogleAccess,purpose,secondaryIpRanges.ipCidrRange,stackType,enableFlowLogs)"
 	routerFormat    = "--format=json(id,name,selfLink,region,network,nats[].name,interfaces[].name,bgpPeers[].name,encryptedInterconnectRouter)"
 	natFormat       = "--format=json(name,natIpAllocateOption,sourceSubnetworkIpRangesToNat,natIps,type)"
-	natOwnerFormat  = "--format=json(id,name,selfLink,region,fingerprint)"
+	natOwnerFormat  = "--format=json(id,name,selfLink,region,network,nats[].name,nats[].natIpAllocateOption,nats[].sourceSubnetworkIpRangesToNat,nats[].natIps,nats[].type)"
 	allSubnetFormat = "--format=json(name,region,ipCidrRange,secondaryIpRanges.ipCidrRange,selfLink)"
-	natStatusFmt    = "--format=json(result.network,result.natStatus.name,result.natStatus.minExtraNatIpsNeeded)"
+	natStatusFmt    = "--format=json(result.network,result.natStatus[].name,result.natStatus[].minExtraNatIpsNeeded)"
 	firewallFormat  = "--format=json(id,name,selfLink,network,direction,disabled,priority,description,sourceRanges,sourceTags,targetTags,destinationRanges,sourceServiceAccounts,targetServiceAccounts,allowed.IPProtocol,allowed.ports,denied.IPProtocol,denied.ports,logConfig.enable)"
 )
 
@@ -73,8 +73,8 @@ func natObserveArguments(command commandContext, router string) []string {
 	return globalArguments(command, "compute", "routers", "nats", "list", "--router="+router, "--region="+command.region, natFormat)
 }
 
-func natOwnerObserveArguments(command commandContext, router string) []string {
-	return globalArguments(command, "compute", "routers", "list", "--regions="+command.region, exactNameFilter(router), natOwnerFormat)
+func natOwnerObserveArguments(command commandContext, routerID string) []string {
+	return globalArguments(command, "compute", "routers", "list", "--regions="+command.region, "--filter=id="+routerID, natOwnerFormat)
 }
 
 func natStatusArguments(command commandContext, router string) []string {

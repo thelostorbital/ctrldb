@@ -178,7 +178,7 @@ func createdRecords(authorization NetworkMutationAuthorization, intent bootstrap
 		"test-network":           networkIncarnation,
 		"test-subnet":            subnetIncarnation,
 		"test-router":            routerIncarnation,
-		"test-nat":               routerIncarnation + ":" + natRouterFingerprint,
+		"test-nat":               "",
 		"test-iap-firewall":      iapIncarnation,
 		"test-internal-firewall": internalIncarnation,
 	}
@@ -188,6 +188,9 @@ func createdRecords(authorization NetworkMutationAuthorization, intent bootstrap
 		records = append(records, NetworkCreatedResource{OperationID: authorization.OperationID, StepID: intent.StepID, Attempt: authorization.Attempt,
 			ResourceID: id, Kind: golden.Kind, Name: golden.Name, Project: golden.Project, Location: golden.Location,
 			ProviderID: golden.ProviderID, IncarnationID: incarnations[id]})
+		if golden.Kind == bootstrap.ResourceNAT {
+			records[len(records)-1].ParentIncarnationID = routerIncarnation
+		}
 	}
 	return records
 }

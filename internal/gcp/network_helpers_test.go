@@ -23,18 +23,17 @@ import (
 )
 
 const (
-	networkTestAccount   = "operator@example.invalid"
-	networkTestProject   = "example-project"
-	networkTestRegion    = "us-central1"
-	networkTestZone      = "us-central1-a"
-	networkTestBinding   = "d31f90cdb0354b17c102e948ef5b8ec579f97ff876ce03334714b146a719af7d"
-	computeBase          = "https://www.googleapis.com/compute/v1/projects/example-project/"
-	networkIncarnation   = "1001"
-	subnetIncarnation    = "1002"
-	routerIncarnation    = "1003"
-	iapIncarnation       = "1004"
-	internalIncarnation  = "1005"
-	natRouterFingerprint = "ulgdg-dGCms="
+	networkTestAccount  = "operator@example.invalid"
+	networkTestProject  = "example-project"
+	networkTestRegion   = "us-central1"
+	networkTestZone     = "us-central1-a"
+	networkTestBinding  = "d31f90cdb0354b17c102e948ef5b8ec579f97ff876ce03334714b146a719af7d"
+	computeBase         = "https://www.googleapis.com/compute/v1/projects/example-project/"
+	networkIncarnation  = "1001"
+	subnetIncarnation   = "1002"
+	routerIncarnation   = "1003"
+	iapIncarnation      = "1004"
+	internalIncarnation = "1005"
 )
 
 // goldenNetworkResources are the exact desired resources the M1-04 compiler
@@ -187,7 +186,7 @@ const (
 	presentSubnet   = `[{"id":"` + subnetIncarnation + `","name":"ctrldb-test-subnet","selfLink":"` + computeBase + `regions/us-central1/subnetworks/ctrldb-test-subnet","region":"` + computeBase + `regions/us-central1","network":"` + computeBase + `global/networks/ctrldb-test-vpc","ipCidrRange":"10.40.0.0/24","privateIpGoogleAccess":true,"purpose":"PRIVATE","stackType":"IPV4_ONLY","enableFlowLogs":false}]`
 	presentRouter   = `[{"id":"` + routerIncarnation + `","name":"ctrldb-test-router","selfLink":"` + computeBase + `regions/us-central1/routers/ctrldb-test-router","region":"` + computeBase + `regions/us-central1","network":"` + computeBase + `global/networks/ctrldb-test-vpc"}]`
 	presentNAT      = `[{"name":"ctrldb-test-nat","natIpAllocateOption":"AUTO_ONLY","sourceSubnetworkIpRangesToNat":"ALL_SUBNETWORKS_ALL_IP_RANGES","type":"PUBLIC"}]`
-	presentNATOwner = `[{"id":"` + routerIncarnation + `","name":"ctrldb-test-router","selfLink":"` + computeBase + `regions/us-central1/routers/ctrldb-test-router","region":"` + computeBase + `regions/us-central1","fingerprint":"` + natRouterFingerprint + `"}]`
+	presentNATOwner = `[{"id":"` + routerIncarnation + `","name":"ctrldb-test-router","selfLink":"` + computeBase + `regions/us-central1/routers/ctrldb-test-router","region":"` + computeBase + `regions/us-central1","network":"` + computeBase + `global/networks/ctrldb-test-vpc","nats":` + presentNAT + `}]`
 	presentStatus   = `{"result":{"network":"` + computeBase + `global/networks/ctrldb-test-vpc","natStatus":[{"name":"ctrldb-test-nat","minExtraNatIpsNeeded":0}]}}`
 )
 

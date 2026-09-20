@@ -21,13 +21,14 @@ import (
 // validated harness configuration, bound to its fixed argv templates and its
 // strict observation parser.
 type expectedNetworkResource struct {
-	resource bootstrap.DesiredResource
-	command  commandContext
-	vpc      string
-	router   string
-	nat      string
-	cidr     string
-	firewall networkFirewallSpec
+	resource            bootstrap.DesiredResource
+	command             commandContext
+	vpc                 string
+	router              string
+	nat                 string
+	cidr                string
+	firewall            networkFirewallSpec
+	parentIncarnationID string
 }
 
 // networkStateV1 reproduces the M1-04 desired-state descriptor byte for byte
@@ -168,7 +169,7 @@ func (expected expectedNetworkResource) createArguments() []string {
 	case bootstrap.ResourceRouter:
 		return routerCreateArguments(expected.command, expected.resource.Name, expected.vpc)
 	case bootstrap.ResourceNAT:
-		return natCreateArguments(expected.command, expected.resource.Name, expected.router)
+		return natCreateArguments(expected.command, expected.resource.Name, expected.parentIncarnationID)
 	default:
 		return firewallCreateArguments(expected.command, expected.firewall)
 	}
@@ -183,14 +184,14 @@ func (expected expectedNetworkResource) observeArguments() []string {
 	case bootstrap.ResourceRouter:
 		return routerObserveArguments(expected.command, expected.resource.Name)
 	case bootstrap.ResourceNAT:
-		return natObserveArguments(expected.command, expected.router)
+		return natObserveArguments(expected.command, expected.parentIncarnationID)
 	default:
 		return firewallObserveArguments(expected.command, expected.resource.Name)
 	}
 }
 
 func (expected expectedNetworkResource) statusArguments() []string {
-	return natStatusArguments(expected.command, expected.router)
+	return natStatusArguments(expected.command, expected.parentIncarnationID)
 }
 
 // Wire projections. Pointer fields distinguish an absent provider value from
@@ -239,11 +240,12 @@ type routerListWire struct {
 	EncryptedInterconnectRouter bool `json:"encryptedInterconnectRouter"`
 }
 type natOwnerWire struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	SelfLink    string `json:"selfLink"`
-	Region      string `json:"region"`
-	Fingerprint string `json:"fingerprint"`
+	ID       string        `json:"id"`
+	Name     string        `json:"name"`
+	SelfLink string        `json:"selfLink"`
+	Region   string        `json:"region"`
+	Network  string        `json:"network"`
+	NATs     []natListWire `json:"nats"`
 }
 type natListWire struct {
 	Name                          string   `json:"name"`
@@ -284,8 +286,9 @@ type firewallListWire struct {
 }
 
 type networkObservation struct {
-	present       bool
-	incarnationID string
+	present             bool
+	incarnationID       string
+	parentIncarnationID string
 }
 
 // parseObservation reduces one exact-name read to presence. A present
@@ -483,7 +486,7 @@ func parseRouterObservation(expected expectedNetworkResource, data []byte) (netw
 
 func parseNATObservation(expected expectedNetworkResource, data []byte) (networkObservation, error) {
 	var wire []natListWire
-	if err := decodeNetworkProviderJSON(data, &wire); err != nil {
+	if err := decodeNetworkProviderJSON(data, &wire); err != nil || wire == nil {
 		return networkObservation{}, networkError(NetworkFailureSchema, expected.resource.ID+" observation")
 	}
 	var found *natListWire
@@ -520,11 +523,21 @@ func (expected expectedNetworkResource) parseNATOwner(data []byte) (string, erro
 	item := wire[0]
 	region, regionOK := normalizeComputeLocation(item.Region, expected.command.project, "regions")
 	if item.Name != expected.router || !computeSelfLinkMatches(item.SelfLink, expected.resource.ParentProviderID) ||
-		!regionOK || region != expected.command.region || !validNetworkID(item.ID) ||
-		!validRouterFingerprint(item.Fingerprint) {
+		!regionOK || region != expected.command.region || !validNetworkID(item.ID) || item.ID != expected.parentIncarnationID ||
+		!computeSelfLinkMatches(item.Network, networkProvider(expected.command.project, "global", "networks", expected.vpc)) {
 		return "", networkError(NetworkFailureSchema, expected.resource.ID+" owner")
 	}
-	return item.ID + ":" + item.Fingerprint, nil
+	// A NAT is router configuration, not an independently versioned resource.
+	// Verify it again in the same response that supplies the original parent ID.
+	encoded, err := json.Marshal(item.NATs)
+	if err != nil {
+		return "", networkError(NetworkFailureSchema, expected.resource.ID+" owner configuration")
+	}
+	observed, err := parseNATObservation(expected, encoded)
+	if err != nil || !observed.present {
+		return "", networkError(NetworkFailureDrift, expected.resource.ID+" owner configuration changed")
+	}
+	return item.ID, nil
 }
 
 // parseNATStatus proves the NAT is operational: the router status names

@@ -5,7 +5,6 @@ package gcp
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"regexp"
 	"strconv"
@@ -51,16 +50,6 @@ func validNetworkID(value string) bool {
 	}
 	_, err := strconv.ParseUint(value, 10, 64)
 	return err == nil
-}
-
-func validRouterFingerprint(value string) bool {
-	// Compute's bytes-format fingerprints are padded URL-safe base64. Decode
-	// the value instead of accepting an arbitrary string from provider output.
-	if len(value) == 0 || len(value) > 128 {
-		return false
-	}
-	decoded, err := base64.URLEncoding.DecodeString(value)
-	return err == nil && len(decoded) != 0
 }
 
 // NetworkFailureKind classifies a refusal or failure without exposing
@@ -268,25 +257,28 @@ type NetworkResourceResult struct {
 	Outcome                 NetworkResourceOutcome
 	DesiredStateFingerprint string
 	IncarnationID           string
+	ParentIncarnationID     string
 	CreationEvidence        *NetworkCreationEvidence
 }
 
 // NetworkCreatedResource records one resource created by exactly this
 // operation, step, and attempt, including the provider-issued immutable
-// incarnation observed after creation. Only such records can ever authorize
-// a compensating delete.
+// incarnation observed after creation. NAT has no independent incarnation;
+// its parent ID is observation evidence only. None of these exported records
+// confers deletion authority without a verified immutable cleanup claim.
 type NetworkCreatedResource struct {
-	OperationID      string
-	StepID           string
-	Attempt          uint32
-	ResourceID       string
-	Kind             bootstrap.ResourceKind
-	Name             string
-	Project          string
-	Location         string
-	ProviderID       string
-	IncarnationID    string
-	CreationEvidence *NetworkCreationEvidence
+	OperationID         string
+	StepID              string
+	Attempt             uint32
+	ResourceID          string
+	Kind                bootstrap.ResourceKind
+	Name                string
+	Project             string
+	Location            string
+	ProviderID          string
+	IncarnationID       string
+	ParentIncarnationID string
+	CreationEvidence    *NetworkCreationEvidence
 }
 
 // NetworkStepResult is the typed result of one T1-T4 apply or verify. On a
@@ -355,7 +347,11 @@ func (client *NetworkClient) execute(
 	defer cancel()
 
 	result := NetworkStepResult{OperationID: authorization.OperationID, StepID: intent.StepID, Attempt: authorization.Attempt, Kind: intent.Kind}
+	parentIDs := make(map[string]string)
 	for _, expected := range plan {
+		if expected.resource.Kind == bootstrap.ResourceNAT {
+			expected.parentIncarnationID = parentIDs[expected.resource.ParentProviderID]
+		}
 		outcome, applyErr := client.applyResource(stepContext, expected, mutate, func() error {
 			if expected.resource.Kind == bootstrap.ResourceSubnetwork {
 				if err := client.requireCurrentSubnetRanges(stepContext, expected, target.Preflight); err != nil {
@@ -369,7 +365,7 @@ func (client *NetworkClient) execute(
 				OperationID: authorization.OperationID, StepID: intent.StepID, Attempt: authorization.Attempt,
 				ResourceID: expected.resource.ID, Kind: expected.resource.Kind, Name: expected.resource.Name,
 				Project: expected.resource.Project, Location: expected.resource.Location, ProviderID: expected.resource.ProviderID,
-				IncarnationID: outcome.IncarnationID, CreationEvidence: outcome.CreationEvidence,
+				IncarnationID: outcome.IncarnationID, ParentIncarnationID: outcome.ParentIncarnationID, CreationEvidence: outcome.CreationEvidence,
 			})
 		}
 		if applyErr != nil {
@@ -382,6 +378,9 @@ func (client *NetworkClient) execute(
 			return result, applyErr
 		}
 		result.Resources = append(result.Resources, outcome)
+		if expected.resource.Kind == bootstrap.ResourceRouter {
+			parentIDs[expected.resource.ProviderID] = outcome.IncarnationID
+		}
 	}
 	return result, nil
 }
@@ -404,6 +403,7 @@ func (client *NetworkClient) applyResource(
 	}
 	if observed.present {
 		result.IncarnationID = observed.incarnationID
+		result.ParentIncarnationID = observed.parentIncarnationID
 		result.Outcome = NetworkResourceAlreadyPresent
 		return result, nil
 	}
@@ -426,6 +426,7 @@ func (client *NetworkClient) applyResource(
 	observed, err = client.observe(ctx, expected, true)
 	if creation == nil {
 		result.IncarnationID = observed.incarnationID
+		result.ParentIncarnationID = observed.parentIncarnationID
 	}
 	if err != nil {
 		var failure *NetworkError
@@ -446,6 +447,9 @@ func (client *NetworkClient) applyResource(
 // observe runs the exact-name read for one resource and reports exact
 // presence. A present resource which differs from the desired state is drift.
 func (client *NetworkClient) observe(ctx context.Context, expected expectedNetworkResource, requireOperational bool) (networkObservation, error) {
+	if expected.resource.Kind == bootstrap.ResourceNAT && !validNetworkID(expected.parentIncarnationID) {
+		return networkObservation{}, networkError(NetworkFailureTarget, "NAT parent identity missing")
+	}
 	data, err := client.run(ctx, expected.observeArguments(), expected.resource.ID+" observe")
 	if err != nil {
 		return networkObservation{}, err
@@ -458,7 +462,7 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 		return observed, nil
 	}
 	if expected.resource.Kind == bootstrap.ResourceNAT {
-		ownerData, ownerErr := client.run(ctx, natOwnerObserveArguments(expected.command, expected.router), expected.resource.ID+" owner")
+		ownerData, ownerErr := client.run(ctx, natOwnerObserveArguments(expected.command, expected.parentIncarnationID), expected.resource.ID+" owner")
 		if ownerErr != nil {
 			return networkObservation{}, ownerErr
 		}
@@ -466,7 +470,7 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 		if incarnationErr != nil {
 			return networkObservation{}, incarnationErr
 		}
-		observed.incarnationID = incarnation
+		observed.parentIncarnationID = incarnation
 		if !requireOperational {
 			return observed, nil
 		}

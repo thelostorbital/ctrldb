@@ -50,7 +50,7 @@ func TestNetworkT8ReobservesAllExactResourcesWithoutMutation(t *testing.T) {
 		t.Fatalf("T8 network evidence = %#v", evidence)
 	}
 	for _, resource := range evidence.resources {
-		if resource.Project != target.Configuration.Project() || resource.IncarnationID == "" ||
+		if resource.Project != target.Configuration.Project() || (resource.IncarnationID == "" && resource.ParentIncarnationID == "") ||
 			resource.DesiredStateFingerprint == "" {
 			t.Fatalf("T8 network resource = %#v", resource)
 		}

@@ -46,12 +46,13 @@ type BootstrapCoordinatorOptions struct {
 }
 
 type BootstrapRunResult struct {
-	Status        string
-	Lifecycle     []domain.BootstrapLifecycleState
-	AcquisitionID string
-	FinalLock     BootstrapLockHandleV2
-	ReleaseResult RecordRefV1
-	Ownership     *OwnershipManager
+	Status           string
+	Lifecycle        []domain.BootstrapLifecycleState
+	AcquisitionID    string
+	FinalLock        BootstrapLockHandleV2
+	ReleaseResult    RecordRefV1
+	CompletionRecord RecordRefV1
+	Ownership        *OwnershipManager
 }
 
 type BootstrapCoordinator struct {
@@ -467,7 +468,7 @@ func (coordinator *BootstrapCoordinator) runAfterAdoption(
 	if err := coordinator.options.LifecyclePort.Document(ctx, coordinator.options.Envelope, lock); err != nil {
 		return coordinator.failed(result, err)
 	}
-	if _, err := reconstructBootstrapV2(ctx, coordinator.options.AuditStore, coordinator.options.ControlStore, coordinator.options.Envelope, false); err != nil {
+	if _, err := documentVerifiedBootstrap(ctx, coordinator.options.Directory, coordinator.options.AuditStore, coordinator.options.ControlStore, coordinator.options.Envelope, false); err != nil {
 		return coordinator.failed(result, err)
 	}
 	quiescent, err := coordinator.options.LifecyclePort.ProviderQuiescent(ctx)
@@ -506,13 +507,18 @@ func (coordinator *BootstrapCoordinator) runAfterAdoption(
 	if err != nil || !quiescent {
 		return result, fmt.Errorf("%w: %v", ErrBootstrapReleasePending, providerQuiescenceError("final quiescence", quiescent, err))
 	}
-	terminal, err := ReconstructCleanBootstrapV2(ctx, coordinator.options.AuditStore, coordinator.options.ControlStore, coordinator.options.Envelope)
+	terminal, err := documentVerifiedBootstrap(ctx, coordinator.options.Directory, coordinator.options.AuditStore, coordinator.options.ControlStore, coordinator.options.Envelope, true)
 	if err != nil || !equalCanonicalValue(terminal.FinalLock, released) || terminal.ReleaseResult != releaseRef {
 		return result, fmt.Errorf("%w: terminal evidence verification", ErrBootstrapReleasePending)
 	}
 	if err := coordinator.options.LifecyclePort.Finalize(ctx, coordinator.options.Envelope, released, releaseRef); err != nil {
 		return result, fmt.Errorf("%w: final operation record: %v", ErrBootstrapReleasePending, err)
 	}
+	completion, err := coordinator.recordCompletion(ctx, terminal)
+	if err != nil {
+		return result, fmt.Errorf("%w: completion record: %v", ErrBootstrapReleasePending, err)
+	}
+	result.CompletionRecord = completion
 	result.Status = string(domain.OperationComplete)
 	result.FinalLock = released
 	result.ReleaseResult = releaseRef

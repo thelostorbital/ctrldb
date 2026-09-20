@@ -257,6 +257,7 @@ func reconstructBootstrapV2(ctx context.Context, store AuditEvidenceStore, contr
 		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction released lock")
 	}
 	reconstruction.Adoption = adoption
+	reconstruction.FinalLock = BootstrapLockHandleV2{Record: lockRecord, Bytes: append([]byte(nil), lockObject.Content...), SHA256: lockRecord.RecordSHA256, Descriptor: ProviderDescriptor(lockObject.Descriptor)}
 	if !released {
 		if lockRecord.State != LockStateHeld || lockRecord.Holder == nil || *lockRecord.Holder != owner.Holder ||
 			lockRecord.AcquisitionID != adoption.AcquisitionID || lockRecord.WorkflowID != envelope.WorkflowID ||
@@ -283,7 +284,6 @@ func reconstructBootstrapV2(ctx context.Context, store AuditEvidenceStore, contr
 		terminalResult.Resources[0].ProviderDescriptorSHA256 != releaseDescriptorHash {
 		return BootstrapReconstruction{}, invalidBootstrapRecord("clean reconstruction release evidence")
 	}
-	reconstruction.FinalLock = BootstrapLockHandleV2{Record: lockRecord, Bytes: append([]byte(nil), lockObject.Content...), SHA256: lockRecord.RecordSHA256, Descriptor: ProviderDescriptor(lockObject.Descriptor)}
 	return reconstruction, nil
 }
 

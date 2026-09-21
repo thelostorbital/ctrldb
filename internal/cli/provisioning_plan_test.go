@@ -61,10 +61,10 @@ func TestProvisioningPlanCreatesPrivateReviewAndNeverOverwrites(t *testing.T) {
 		t.Fatal("plan is not private", err)
 	}
 	var output map[string]any
-	if json.Unmarshal(data, &output) != nil || output["schema"] != "ProvisioningPlanV1" || output["mutationReady"] != false {
+	if json.Unmarshal(data, &output) != nil || output["schema"] != "ProvisioningPlanV2" || output["mutationReady"] != false {
 		t.Fatal("plan hides incomplete execution")
 	}
-	if output["bootImage"] == nil || output["expiresAt"] != fixedNow.Add(30*time.Second).Format(time.RFC3339) {
+	if output["bootImage"] == nil || output["evidenceExpiresAt"] != fixedNow.Add(30*time.Second).Format(time.RFC3339) {
 		t.Fatal("image identity or expiry missing")
 	}
 	if _, err := provision.Parse(data); err != nil {
@@ -221,10 +221,10 @@ func TestProvisioningPlanBindsPublicSourceAndShortestWindow(t *testing.T) {
 				t.Fatal("source-bound plan failed", result, readErr)
 			}
 			var wire struct {
-				PublicBootSource json.RawMessage `json:"publicBootSource"`
-				ExpiresAt        time.Time       `json:"expiresAt"`
+				PublicBootSource  json.RawMessage `json:"publicBootSource"`
+				EvidenceExpiresAt time.Time       `json:"evidenceExpiresAt"`
 			}
-			if json.Unmarshal(data, &wire) != nil || len(wire.PublicBootSource) == 0 || !wire.ExpiresAt.Equal(fixedNow.Add(15*time.Second)) {
+			if json.Unmarshal(data, &wire) != nil || len(wire.PublicBootSource) == 0 || !wire.EvidenceExpiresAt.Equal(fixedNow.Add(15*time.Second)) {
 				t.Fatal("source evidence or minimum expiry lost")
 			}
 			if _, err := provision.Parse(data); err != nil {

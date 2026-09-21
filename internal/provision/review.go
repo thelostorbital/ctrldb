@@ -29,8 +29,23 @@ func Parse(encoded []byte) (Plan, error) {
 		return Plan{}, rejected("review size")
 	}
 	var wire planWire
-	if json.Unmarshal(encoded, &wire) != nil || !reviewHash.MatchString(wire.InventoryRevision) || !reviewHash.MatchString(wire.DocumentSHA256) || !validReviewAccount(wire.Account) || wire.CreatedAt.IsZero() || wire.CreatedAt.Location() != time.UTC || wire.ExpiresAt.Location() != time.UTC || !wire.ExpiresAt.After(wire.CreatedAt) || wire.ExpiresAt.Sub(wire.CreatedAt) > observation.MaxEvidenceLifetime {
+	if json.Unmarshal(encoded, &wire) != nil || !reviewHash.MatchString(wire.InventoryRevision) || !reviewHash.MatchString(wire.DocumentSHA256) || !validReviewAccount(wire.Account) || wire.CreatedAt.IsZero() || wire.CreatedAt.Location() != time.UTC || wire.ExpiresAt.Location() != time.UTC || !wire.ExpiresAt.After(wire.CreatedAt) {
 		return Plan{}, rejected("review identity or validity window")
+	}
+	evidenceUntil := wire.ExpiresAt
+	legacy := wire.Schema == "ProvisioningPlanV1"
+	if legacy {
+		if wire.EvidenceExpiresAt != nil {
+			return Plan{}, rejected("legacy evidence window")
+		}
+	} else {
+		if wire.Schema != "ProvisioningPlanV2" || wire.EvidenceExpiresAt == nil {
+			return Plan{}, rejected("review schema or evidence window")
+		}
+		evidenceUntil = *wire.EvidenceExpiresAt
+	}
+	if evidenceUntil.Location() != time.UTC || !evidenceUntil.After(wire.CreatedAt) || evidenceUntil.Sub(wire.CreatedAt) > observation.MaxEvidenceLifetime {
+		return Plan{}, rejected("review evidence validity")
 	}
 	document, err := config.DecodeManifest(wire.Manifest)
 	if err != nil {
@@ -62,7 +77,7 @@ func Parse(encoded []byte) (Plan, error) {
 			return Plan{}, err
 		}
 		until, err := bootreview.InspectImage(wire.BootImage, request, wire.CreatedAt)
-		if err != nil || wire.ExpiresAt.After(until) {
+		if err != nil || evidenceUntil.After(until) {
 			return Plan{}, rejected("boot image review validity")
 		}
 	}
@@ -72,17 +87,17 @@ func Parse(encoded []byte) (Plan, error) {
 			return Plan{}, err
 		}
 		until, err := bootreview.InspectPublicSource(wire.PublicBootSource, request, wire.BootImage, wire.CreatedAt)
-		if err != nil || wire.ExpiresAt.After(until) {
+		if err != nil || evidenceUntil.After(until) {
 			return Plan{}, rejected("public boot source review validity")
 		}
 	}
 	if len(wire.BootMetadata) > 0 {
 		until, err := bootreview.InspectMetadata(wire.BootMetadata, wire.Account, c.Project(), c.Zone(), wire.CreatedAt)
-		if err != nil || wire.ExpiresAt.After(until) {
+		if err != nil || evidenceUntil.After(until) {
 			return Plan{}, rejected("boot metadata review validity")
 		}
 	}
-	expected, err := encodeReview(c, resources, wire.Account, wire.InventoryRevision, wire.CreatedAt, wire.ExpiresAt, wire.BootImage, wire.BootMetadata, wire.PublicBootSource)
+	expected, err := encodeReview(c, resources, wire.Account, wire.InventoryRevision, wire.CreatedAt, evidenceUntil, wire.BootImage, wire.BootMetadata, wire.PublicBootSource, legacy)
 	if err != nil || !bytes.Equal(encoded, expected.encoded) {
 		return Plan{}, rejected("review is noncanonical, corrupt or differs from supported workflow")
 	}
@@ -105,20 +120,23 @@ type BootImageReview struct {
 }
 
 type Review struct {
-	BootImage      *BootImageReview `json:"bootImage,omitempty"`
-	Schema         string           `json:"schema"`
-	InspectedAt    time.Time        `json:"inspectedAt"`
-	Validity       string           `json:"validity"`
-	ApprovalReady  bool             `json:"approvalReady"`
-	DocumentSHA256 string           `json:"documentSha256"`
-	Plan           json.RawMessage  `json:"plan"`
-	Account        string           `json:"account"`
-	Project        string           `json:"project"`
-	Environment    string           `json:"environment"`
-	ExpiresAt      time.Time        `json:"expiresAt"`
-	Resources      []Resource       `json:"resources"`
-	Steps          []Step           `json:"steps"`
-	Blockers       []string         `json:"blockers"`
+	CreatedAt         time.Time        `json:"createdAt"`
+	EvidenceExpiresAt time.Time        `json:"evidenceExpiresAt"`
+	EvidenceValidity  string           `json:"evidenceValidity"`
+	BootImage         *BootImageReview `json:"bootImage,omitempty"`
+	Schema            string           `json:"schema"`
+	InspectedAt       time.Time        `json:"inspectedAt"`
+	Validity          string           `json:"validity"`
+	ApprovalReady     bool             `json:"approvalReady"`
+	DocumentSHA256    string           `json:"documentSha256"`
+	Plan              json.RawMessage  `json:"plan"`
+	Account           string           `json:"account"`
+	Project           string           `json:"project"`
+	Environment       string           `json:"environment"`
+	ExpiresAt         time.Time        `json:"expiresAt"`
+	Resources         []Resource       `json:"resources"`
+	Steps             []Step           `json:"steps"`
+	Blockers          []string         `json:"blockers"`
 }
 
 func (p Plan) Review(now time.Time) (Review, error) {
@@ -135,6 +153,16 @@ func (p Plan) Review(now time.Time) (Review, error) {
 	} else if !now.Before(wire.ExpiresAt) {
 		validity = "expired"
 	}
+	evidenceUntil := wire.ExpiresAt
+	if wire.EvidenceExpiresAt != nil {
+		evidenceUntil = *wire.EvidenceExpiresAt
+	}
+	evidenceValidity := "current"
+	if now.Before(wire.CreatedAt) {
+		evidenceValidity = "not-yet-valid"
+	} else if !now.Before(evidenceUntil) {
+		evidenceValidity = "expired"
+	}
 	var image *BootImageReview
 	if len(wire.BootImage) > 0 {
 		image = &BootImageReview{}
@@ -142,7 +170,7 @@ func (p Plan) Review(now time.Time) (Review, error) {
 			return Review{}, rejected("image review")
 		}
 	}
-	return Review{BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
+	return Review{CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
 }
 
 // PublicSourceInputs exposes detached review inputs only while the original

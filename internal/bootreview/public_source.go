@@ -62,15 +62,16 @@ func InspectPublicSource(raw []byte, r ImageRequest, image []byte, at time.Time)
 	return d.ValidUntil, nil
 }
 
-// MatchPublicSource compares two current, canonical reviews while allowing new
+// MatchPublicSource compares a saved review at its original review time with a
+// current provider receipt, allowing new
 // observation timestamps. Every image field and the effective policy must
 // remain identical. This comparison alone cannot establish provider truth.
-func MatchPublicSource(saved, current []byte, r ImageRequest, at time.Time) error {
+func MatchPublicSource(saved, current []byte, r ImageRequest, reviewedAt, at time.Time) error {
 	var before, after PublicBootSourceDocument
 	if json.Unmarshal(saved, &before) != nil || json.Unmarshal(current, &after) != nil {
 		return ErrInvalid
 	}
-	if _, err := InspectPublicSource(saved, r, before.Image, at); err != nil {
+	if _, err := InspectPublicSource(saved, r, before.Image, reviewedAt); err != nil {
 		return err
 	}
 	if _, err := InspectPublicSource(current, r, after.Image, at); err != nil {

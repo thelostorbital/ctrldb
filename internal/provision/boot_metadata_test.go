@@ -38,7 +38,7 @@ func TestDeploymentPlanBindsInheritedMetadataAndShorterExpiry(t *testing.T) {
 	if err := json.Unmarshal(plan.JSON(), &wire); err != nil {
 		t.Fatal(err)
 	}
-	if !wire.ExpiresAt.Equal(until) || string(wire.BootMetadata) != string(request.BootMetadata) {
+	if wire.EvidenceExpiresAt == nil || !wire.EvidenceExpiresAt.Equal(until) || !wire.ExpiresAt.Equal(request.Now.Add(request.Configuration.PlanValidity())) || string(wire.BootMetadata) != string(request.BootMetadata) {
 		t.Fatal("metadata receipt/expiry lost")
 	}
 	if _, err := Parse(plan.JSON()); err != nil {

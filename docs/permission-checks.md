@@ -66,3 +66,21 @@ a name, establish creation ownership, replace operator approval, or bypass
 provider enforcement at insertion. A conflicting insertion must stop rather than
 adopt the conflicting resource. Permission to use a custom image is not inferred
 from this public-image path.
+
+## Review validity and observation freshness
+
+New provisioning plans use `ProvisioningPlanV2`. Their review deadline comes from
+`spec.policy.planValidity` and is fixed when the plan is compiled. The separate
+`evidenceExpiresAt` records the shortest lifetime of the original inventory,
+image, image-policy and boot-metadata observations. Compilation still requires
+all supplied observations to be fresh and scoped to the manifest.
+
+`provision show` reports both states. A current review with expired observations
+is not current provider evidence and does not authorize apply. Provider checks
+must obtain new observations, compare them against the exact reviewed identities
+and metadata, and use the shortest fresh proof deadline. Rereading provider state
+does not move the plan deadline or retain approval across a changed plan.
+
+Existing `ProvisioningPlanV1` artifacts retain their original bytes and expiry;
+they are not upgraded or granted extra lifetime when read. Neither plan version
+currently grants production mutation authority.

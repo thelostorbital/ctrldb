@@ -11,7 +11,7 @@ import (
 )
 
 func TestPlannedBootMetadataRevalidation(t *testing.T) {
-	for _, fault := range []string{"none", "project fingerprint", "zone fingerprint", "unsafe key", "missing review", "expired", "future", "canceled", "zero plan", "expires during reads", "clock rollback"} {
+	for _, fault := range []string{"none", "aged review", "project fingerprint", "zone fingerprint", "unsafe key", "missing review", "expired", "future", "canceled", "zero plan", "expires during reads", "clock rollback"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, r, _ := publicBootSourceClient(t)
 			c.evidenceTTL = 30 * time.Second
@@ -39,7 +39,7 @@ func TestPlannedBootMetadataRevalidation(t *testing.T) {
 			case "missing review":
 				plan = plannedSourceFixture(t, source)
 			case "expired":
-				c.clock = func() time.Time { return fixedClock().Add(30 * time.Second) }
+				c.clock = func() time.Time { return fixedClock().Add(time.Hour) }
 			case "future":
 				c.clock = func() time.Time { return fixedClock().Add(-time.Second) }
 			case "canceled":
@@ -56,18 +56,26 @@ func TestPlannedBootMetadataRevalidation(t *testing.T) {
 					if fault == "clock rollback" {
 						return fixedClock().Add(-time.Second)
 					}
-					return fixedClock().Add(30 * time.Second)
+					return fixedClock().Add(time.Hour)
 				}
+			case "aged review":
+				c.clock = func() time.Time { return fixedClock().Add(31 * time.Second) }
 			case "none":
 				c.clock = func() time.Time { return fixedClock().Add(time.Second) }
 			}
 			before := len(commandLog(t, sdk))
 			proof, err := c.RevalidatePlannedBootMetadata(ctx, plan)
+			if fault == "aged review" {
+				if err != nil || !proof.FreshFor(plan, fixedClock().Add(31*time.Second)) {
+					t.Fatal("fresh revalidation of aged review refused", err)
+				}
+				return
+			}
 			if fault == "none" {
 				if err != nil || !proof.FreshFor(plan, fixedClock().Add(time.Second)) {
 					t.Fatal("current metadata refused", err)
 				}
-				if proof.FreshFor(plan, fixedClock()) || proof.FreshFor(plan, fixedClock().Add(30*time.Second)) || proof.FreshFor(provision.Plan{}, fixedClock().Add(time.Second)) {
+				if proof.FreshFor(plan, fixedClock()) || proof.FreshFor(plan, proof.validUntil) || proof.FreshFor(provision.Plan{}, fixedClock().Add(time.Second)) {
 					t.Fatal("proof escaped plan/time")
 				}
 				original := string(proof.JSON())

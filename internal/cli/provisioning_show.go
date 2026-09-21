@@ -43,6 +43,7 @@ func (run *invocation) showProvisioning(args []string) int {
 	run.outputf("Account: %s", review.Account)
 	run.outputf("Document SHA-256: %s", review.DocumentSHA256)
 	run.outputf("Saved validity: %s; expires %s", review.Validity, review.ExpiresAt.Format(time.RFC3339))
+	run.outputf("Saved observations: %s; fresh provider revalidation required (observed evidence expires %s)", review.EvidenceValidity, review.EvidenceExpiresAt.Format(time.RFC3339))
 	if review.BootImage != nil {
 		run.outputf("Boot image: %s/%s (numeric ID %s)", review.BootImage.ImageProject, review.BootImage.Image.Name, review.BootImage.Image.ID)
 	}

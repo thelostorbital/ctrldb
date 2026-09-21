@@ -45,7 +45,7 @@ func TestPlannedDiskAbsence(t *testing.T) {
 				raw = "SYNTHETIC_SECRET"
 				code = 1
 			case "expired":
-				c.clock = func() time.Time { return fixedClock().Add(30 * time.Second) }
+				c.clock = func() time.Time { return fixedClock().Add(time.Hour) }
 			case "zero plan":
 				plan = provision.Plan{}
 			case "canceled":

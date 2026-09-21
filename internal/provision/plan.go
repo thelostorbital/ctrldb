@@ -44,6 +44,7 @@ type Step struct {
 }
 
 type planWire struct {
+	EvidenceExpiresAt      *time.Time               `json:"evidenceExpiresAt,omitempty"`
 	PublicBootSource       json.RawMessage          `json:"publicBootSource,omitempty"`
 	HostInstallation       json.RawMessage          `json:"hostInstallation,omitempty"`
 	HostInstallationSHA256 string                   `json:"hostInstallationSha256,omitempty"`
@@ -168,16 +169,20 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy bool) (Plan, error) {
+	planExpires := created.Add(c.PlanValidity())
+	if legacy {
+		planExpires = expires
+	}
 	wire := planWire{
 		PublicBootSource: append(json.RawMessage(nil), source...),
 		BootMetadata:     append(json.RawMessage(nil), metadata...),
 		BootImage:        append(json.RawMessage(nil), image...),
 		Schema:           "ProvisioningPlanV1", WorkflowID: domain.ProvisioningWorkflowID, Manifest: c.Manifest().JSON(), ManifestSHA256: c.Revision(), InventoryRevision: inventory,
-		Account: account, Project: c.Project(), Environment: c.Environment(), CreatedAt: created, ExpiresAt: expires,
+		Account: account, Project: c.Project(), Environment: c.Environment(), CreatedAt: created, ExpiresAt: planExpires,
 		Resources: resources, Steps: deploymentSteps(),
 		Blockers: []string{
 			"fresh exact creation and dispatch permission proofs are required",
@@ -188,6 +193,10 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			"safe creation custody and cleanup paths must cover every generated resource",
 			"deployment execution and end-to-end acceptance are not yet available",
 		},
+	}
+	if !legacy {
+		wire.Schema = "ProvisioningPlanV2"
+		wire.EvidenceExpiresAt = &expires
 	}
 	if len(metadata) == 0 {
 		wire.Blockers = append(wire.Blockers, "fresh inherited boot metadata review is required")

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"time"
 )
 
 var ErrInvalidProvisioningConfiguration = errors.New("invalid single-node provisioning configuration")
@@ -20,9 +21,10 @@ var ErrInvalidProvisioningConfiguration = errors.New("invalid single-node provis
 // its immutable infrastructure projection. It is input to discovery and planning,
 // not provider evidence or mutation authorization.
 type ProvisioningConfiguration struct {
-	document ManifestDocument
-	wire     provisioningManifestWire
-	revision string
+	document     ManifestDocument
+	wire         provisioningManifestWire
+	revision     string
+	planValidity time.Duration
 }
 
 type networkProvisioningWire struct {
@@ -33,6 +35,9 @@ type networkProvisioningWire struct {
 
 type provisioningManifestWire struct {
 	Spec struct {
+		Policy struct {
+			PlanValidity string `json:"planValidity"`
+		} `json:"policy"`
 		GCP struct {
 			Project      string                   `json:"project"`
 			Region       string                   `json:"region"`
@@ -112,9 +117,14 @@ func ProvisioningConfigurationFromManifest(document ManifestDocument) (Provision
 	if err := validateProvisioningShape(wire); err != nil {
 		return ProvisioningConfiguration{}, err
 	}
+	seconds, ok := durationSeconds(wire.Spec.Policy.PlanValidity)
+	if !ok || !seconds.IsInt64() || seconds.Sign() <= 0 || seconds.Int64() > int64(time.Duration(1<<63-1)/time.Second) {
+		return ProvisioningConfiguration{}, provisioningError("plan validity")
+	}
+	validity := time.Duration(seconds.Int64()) * time.Second
 	encoded := document.JSON()
 	sum := sha256.Sum256(encoded)
-	return ProvisioningConfiguration{document: ManifestDocument{identity: document.Identity(), normalizedJSON: encoded}, wire: wire, revision: hex.EncodeToString(sum[:])}, nil
+	return ProvisioningConfiguration{document: ManifestDocument{identity: document.Identity(), normalizedJSON: encoded}, wire: wire, revision: hex.EncodeToString(sum[:]), planValidity: validity}, nil
 }
 
 func validateProvisioningNames(identity ManifestIdentity, wire provisioningManifestWire) error {
@@ -251,3 +261,5 @@ func (c ProvisioningConfiguration) AddressName() string    { return c.wire.Spec.
 func (c ProvisioningConfiguration) HostServiceAccount() string {
 	return c.wire.Spec.Host.ServiceAccount
 }
+
+func (c ProvisioningConfiguration) PlanValidity() time.Duration { return c.planValidity }

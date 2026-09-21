@@ -51,7 +51,7 @@ func (c *ReadClient) RevalidatePlannedBootSource(ctx context.Context, plan provi
 		return PlannedBootSource{}, err
 	}
 	finished := c.clock().UTC()
-	if ctx.Err() != nil || finished.Before(started) || !finished.Before(review.ExpiresAt) || !source.FreshFor(request, finished) || bootreview.MatchPublicSource(saved, source.JSON(), request, finished) != nil {
+	if ctx.Err() != nil || finished.Before(started) || !finished.Before(review.ExpiresAt) || !source.FreshFor(request, finished) || bootreview.MatchPublicSource(saved, source.JSON(), request, review.CreatedAt, finished) != nil {
 		return fail()
 	}
 	until := source.validUntil

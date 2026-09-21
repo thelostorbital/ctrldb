@@ -28,12 +28,13 @@ func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
 		return observation.ProvisioningInventory{}, nil
 	})}
 	for _, test := range []struct {
-		at    time.Time
-		state string
-	}{{fixedNow, "current"}, {fixedNow.Add(time.Minute), "expired"}, {fixedNow.Add(-time.Second), "not-yet-valid"}} {
+		at       time.Time
+		state    string
+		evidence string
+	}{{fixedNow, "current", "current"}, {fixedNow.Add(time.Minute), "current", "expired"}, {fixedNow.Add(time.Hour), "expired", "expired"}, {fixedNow.Add(-time.Second), "not-yet-valid", "not-yet-valid"}} {
 		result = runCLI(t, offline, test.at, "provision", "show", "--plan", path, "--json")
 		var review provision.Review
-		if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &review) != nil || review.Validity != test.state || review.ApprovalReady || review.DocumentSHA256 == "" || review.BootImage == nil || review.BootImage.Image.ID != "12345" {
+		if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &review) != nil || review.Validity != test.state || review.EvidenceValidity != test.evidence || review.ApprovalReady || review.DocumentSHA256 == "" || review.BootImage == nil || review.BootImage.Image.ID != "12345" {
 			t.Fatal("incorrect review", result)
 		}
 	}

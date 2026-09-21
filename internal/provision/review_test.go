@@ -31,8 +31,8 @@ func TestSavedDeploymentReviewRoundTripAndExpiry(t *testing.T) {
 	}{
 		{request.Now.Add(-time.Nanosecond), "not-yet-valid"},
 		{request.Now, "current"},
-		{request.Inventory.ValidUntil().Add(-time.Nanosecond), "current"},
-		{request.Inventory.ValidUntil(), "expired"},
+		{request.Now.Add(request.Configuration.PlanValidity()).Add(-time.Nanosecond), "current"},
+		{request.Now.Add(request.Configuration.PlanValidity()), "expired"},
 	} {
 		review, err := parsed.Review(test.at)
 		if err != nil || review.Validity != test.state || review.ApprovalReady || !bytes.Equal(review.Plan, original.JSON()) {
@@ -83,7 +83,7 @@ func TestSavedDeploymentReviewRejectsRehashedUnsupportedChanges(t *testing.T) {
 			case "workflow":
 				w.WorkflowID = "WF-TEST-01"
 			case "schema":
-				w.Schema = "ProvisioningPlanV2"
+				w.Schema = "ProvisioningPlanV3"
 			case "project":
 				w.Project = "other-project"
 			case "environment":
@@ -111,7 +111,7 @@ func TestSavedDeploymentReviewRejectsRehashedUnsupportedChanges(t *testing.T) {
 			case "time reversed":
 				w.ExpiresAt = w.CreatedAt
 			case "long validity":
-				w.ExpiresAt = w.CreatedAt.Add(time.Hour)
+				w.ExpiresAt = w.CreatedAt.Add(2 * time.Hour)
 			case "zero creation":
 				w.CreatedAt = time.Time{}
 			}

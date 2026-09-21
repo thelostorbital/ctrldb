@@ -56,7 +56,7 @@ func plannedSourceFixture(t *testing.T, source PublicBootSource, metadata ...Boo
 }
 
 func TestPlannedBootSourceRevalidation(t *testing.T) {
-	for _, fault := range []string{"none", "replacement", "policy drift", "expired", "future", "canceled", "zero plan", "expires during reads"} {
+	for _, fault := range []string{"none", "aged review", "replacement", "policy drift", "expired", "future", "canceled", "zero plan", "expires during reads"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, r, fixture := publicBootSourceClient(t)
 			c.evidenceTTL = 30 * time.Second
@@ -76,7 +76,7 @@ func TestPlannedBootSourceRevalidation(t *testing.T) {
 			case "policy drift":
 				scriptResponse(t, sdk, trustedImagesCommand, `{"constraint":"constraints/compute.trustedImageProjects","listPolicy":{"allowedValues":["projects/ubuntu-os-cloud"]}}`, 0)
 			case "expired":
-				c.clock = func() time.Time { return fixedClock().Add(30 * time.Second) }
+				c.clock = func() time.Time { return fixedClock().Add(time.Hour) }
 			case "future":
 				c.clock = func() time.Time { return fixedClock().Add(-time.Second) }
 			case "canceled":
@@ -88,19 +88,27 @@ func TestPlannedBootSourceRevalidation(t *testing.T) {
 				c.clock = func() time.Time {
 					count++
 					if count > 1 {
-						return fixedClock().Add(30 * time.Second)
+						return fixedClock().Add(time.Hour)
 					}
 					return fixedClock()
 				}
+			case "aged review":
+				c.clock = func() time.Time { return fixedClock().Add(31 * time.Second) }
 			case "none":
 				c.clock = func() time.Time { return fixedClock().Add(time.Second) }
 			}
 			got, err := c.RevalidatePlannedBootSource(ctx, plan)
+			if fault == "aged review" {
+				if err != nil || !got.FreshFor(plan, fixedClock().Add(31*time.Second)) {
+					t.Fatal("fresh revalidation of aged review refused", err)
+				}
+				return
+			}
 			if fault == "none" {
 				if err != nil || !got.FreshFor(plan, fixedClock().Add(time.Second)) {
 					t.Fatal("fresh plan revalidation failed", err)
 				}
-				if got.FreshFor(plan, fixedClock().Add(30*time.Second)) || got.FreshFor(plan, fixedClock()) || got.FreshFor(provision.Plan{}, fixedClock().Add(time.Second)) {
+				if got.FreshFor(plan, got.validUntil) || got.FreshFor(plan, fixedClock()) || got.FreshFor(provision.Plan{}, fixedClock().Add(time.Second)) {
 					t.Fatal("evidence escaped original plan or time window")
 				}
 			} else if err == nil || got.FreshFor(plan, fixedClock()) {

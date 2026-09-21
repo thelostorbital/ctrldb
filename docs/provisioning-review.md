@@ -80,3 +80,18 @@ intervals. Component pricing currently supports predefined non-shared E2 shapes
 and zonal standard, balanced, or SSD Persistent Disk. Unsupported shapes,
 changed inventory, missing prices, cancellation, and expired observations fail
 without a partial successful estimate. No resources are created.
+
+## Initial private application path
+
+New reviews include a logged TCP 27017 firewall targeting the host service
+account. Application profiles must use `vpc-app`, explicit same-project client
+VM service accounts, and `read` or `readWrite` roles on named non-system
+databases. Up to ten distinct client service accounts can be combined across
+profiles. Empty sources, CIDR/tag selectors, cross-project identities, host
+identity reuse, system databases, and administrative application roles are
+rejected by this initial provisioning path.
+
+Before a grant can execute, the client identities and their attachment to the
+same VPC must be verified. A firewall request does not create database users,
+prove TLS connectivity, or authorize deployment. Older plans without the
+application firewall body must be regenerated before this grant can be used.

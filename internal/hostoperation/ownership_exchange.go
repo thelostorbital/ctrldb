@@ -35,12 +35,17 @@ type OwnershipExchangeAuthority interface {
 }
 
 type controllerContinuity struct {
-	mu        sync.Mutex
-	used      bool
-	stream    io.ReadWriteCloser
-	key       []byte
-	admission InitializationAdmission
-	claim     string
+	mu                  sync.Mutex
+	used                bool
+	stream              io.ReadWriteCloser
+	key                 []byte
+	admission           InitializationAdmission
+	claim               string
+	input               ValidatedRunnerInput
+	container           string
+	protectionReady     bool
+	protectionPending   string
+	protectionCompleted int
 }
 
 // MaintainOwnership starts immediately after ExchangeAdmission. Only its live,
@@ -95,6 +100,9 @@ func (out AdmissionExchangeOutcome) MaintainOwnership(parent context.Context, au
 			return errControllerOwnership
 		}
 		previous, until = proof.ObservedAt, proof.ValidUntil
+		if c.dispatchNextProtection(ctx, authority, until) != nil {
+			return errControllerOwnership
+		}
 		delay := time.Until(until) / 2
 		if delay > 10*time.Second {
 			delay = 10 * time.Second
@@ -112,7 +120,7 @@ func (out AdmissionExchangeOutcome) MaintainOwnership(parent context.Context, au
 			case <-timer.C:
 				waiting = false
 			case frame := <-frames:
-				if c.observe(ctx, authority, frame, until) != nil {
+				if c.observe(ctx, authority, frame, until) != nil || c.dispatchNextProtection(ctx, authority, until) != nil {
 					timer.Stop()
 					return errControllerOwnership
 				}
@@ -202,7 +210,15 @@ func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchan
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
 	defer stop()
-	if ctx.Err() != nil || a.ObserveHostFrame(ctx, frame) != nil || ctx.Err() != nil {
+	if ctx.Err() != nil || c.reviewProtectionEvent(frame) != nil {
+		return errControllerOwnership
+	}
+	detached := frame
+	detached.Document, detached.Signature = bytes.Clone(frame.Document), bytes.Clone(frame.Signature)
+	if a.ObserveHostFrame(ctx, detached) != nil || ctx.Err() != nil {
+		return errControllerOwnership
+	}
+	if c.acceptProtectionEvent(frame) != nil {
 		return errControllerOwnership
 	}
 	if !stop() || ctx.Err() != nil {

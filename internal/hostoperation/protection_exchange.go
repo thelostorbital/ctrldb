@@ -1,0 +1,169 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package hostoperation
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+)
+
+// ControllerProtectionAuthority extends the ownership authority with separately
+// approved escrow/storage issuance. BeforeProtection must revalidate current
+// protection/permissions/approval and persist exact intent. ObserveHostFrame
+// must validate and persist exact result receipts, including partial failures.
+// Callbacks never write the stream. No result authorizes retry or lock release.
+type ControllerProtectionAuthority interface {
+	OwnershipExchangeAuthority
+	IssueProtection(context.Context, string) ([]byte, []byte, error)
+	BeforeProtection(context.Context, string, []byte, []byte) error
+}
+
+type initializationEvent struct {
+	Schema                   string              `json:"schema"`
+	Heartbeat                PBMHeartbeatReceipt `json:"heartbeat"`
+	BackupProtectionVerified bool                `json:"backupProtectionVerified"`
+	ClaimReleased            bool                `json:"claimReleased"`
+}
+type protectionResultEvent struct {
+	Schema    string          `json:"schema"`
+	Kind      string          `json:"kind"`
+	Receipt   json.RawMessage `json:"receipt"`
+	Succeeded bool            `json:"succeeded"`
+	Terminal  bool            `json:"terminal"`
+}
+
+// Called only by the single protocol writer, after the current ownership proof
+// is acknowledged. A host operation may remain in flight across many refreshes.
+func (c *controllerContinuity) dispatchNextProtection(parent context.Context, authority OwnershipExchangeAuthority, until time.Time) error {
+	a, ok := authority.(ControllerProtectionAuthority)
+	if !ok || !c.protectionReady || c.protectionPending != "" || c.protectionCompleted == 2 {
+		return nil
+	}
+	if c.protectionCompleted < 0 || c.protectionCompleted > 2 {
+		return errControllerChannel
+	}
+	kind := []string{"escrow", "storage"}[c.protectionCompleted]
+	ctx, cancel := context.WithDeadline(parent, until)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
+	defer stop()
+	document, signature, err := a.IssueProtection(ctx, kind)
+	if err != nil || ctx.Err() != nil || len(document) > 4096 || len(signature) != 64 {
+		return errControllerChannel
+	}
+	document, signature = bytes.Clone(document), bytes.Clone(signature)
+	if c.verifyProtectionCommand(kind, document, signature, time.Now().UTC()) != nil {
+		return errControllerChannel
+	}
+	if a.BeforeProtection(ctx, kind, bytes.Clone(document), bytes.Clone(signature)) != nil || ctx.Err() != nil || c.verifyProtectionCommand(kind, document, signature, time.Now().UTC()) != nil {
+		return errControllerChannel
+	}
+	c.protectionPending = kind // Any partial write is uncertain; never dispatch again.
+	if writeSignedControllerFrame(c.stream, kind, document, signature) != nil || ctx.Err() != nil {
+		return errControllerChannel
+	}
+	if !stop() || ctx.Err() != nil {
+		return errControllerChannel
+	}
+	return nil
+}
+func (c *controllerContinuity) verifyProtectionCommand(kind string, document, signature []byte, now time.Time) error {
+	if len(c.input.data) == 0 || !hashPattern.MatchString(c.container) {
+		return errControllerChannel
+	}
+	request := c.admission.Request
+	switch kind {
+	case "escrow":
+		verified, err := VerifyEscrowPermit(c.key, document, signature, now)
+		if err != nil {
+			return errControllerChannel
+		}
+		desired, err := host.RenderProvisionedEscrow(c.input.configuration)
+		p := verified.permit
+		if err != nil || p.ClaimSHA256 != c.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(request.ExpiresAt) {
+			return errControllerChannel
+		}
+	case "storage":
+		verified, err := VerifyPBMStoragePermit(c.key, document, signature, now)
+		if err != nil {
+			return errControllerChannel
+		}
+		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+		expected := PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ExpiresAt: request.ExpiresAt}
+		if err != nil || verified.permit.Request != expected {
+			return errControllerChannel
+		}
+	default:
+		return errControllerChannel
+	}
+	return nil
+}
+
+func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) error {
+	now := time.Now().UTC()
+	switch frame.Kind {
+	case "initialized":
+		var p initializationEvent
+		if c.container != "" || json.Unmarshal(frame.Document, &p) != nil {
+			return errControllerChannel
+		}
+		canonical, err := json.Marshal(p)
+		h := p.Heartbeat
+		if err != nil || !bytes.Equal(canonical, frame.Document) || p.Schema != "HostControllerInitializationV1" || p.BackupProtectionVerified || p.ClaimReleased || h.Schema != "HostPBMHeartbeatV1" || h.ClaimSHA256 != c.claim || !hashPattern.MatchString(h.ContainerID) {
+			return errControllerChannel
+		}
+		if hostmongo.VerifyHeartbeatReport(h.First, h.Second, hostmongo.Identity{ReplicaSet: c.admission.Request.ReplicaSet, MemberDNS: c.admission.Request.MemberDNS}, c.admission.ObservedAt, h.VerifiedAt, now) != nil {
+			return errControllerChannel
+		}
+	case "protection-ready":
+		var p struct {
+			Schema      string `json:"schema"`
+			ClaimSHA256 string `json:"claimSHA256"`
+		}
+		if c.container == "" || c.protectionReady || json.Unmarshal(frame.Document, &p) != nil {
+			return errControllerChannel
+		}
+		canonical, err := json.Marshal(p)
+		if err != nil || !bytes.Equal(canonical, frame.Document) || p.Schema != "HostControllerProtectionReadyV1" || p.ClaimSHA256 != c.claim {
+			return errControllerChannel
+		}
+	case "protection-result":
+		var p protectionResultEvent
+		if c.protectionPending == "" || json.Unmarshal(frame.Document, &p) != nil {
+			return errControllerChannel
+		}
+		canonical, err := json.Marshal(p)
+		if err != nil || !bytes.Equal(canonical, frame.Document) || p.Schema != "HostControllerProtectionResultV1" || p.Kind != c.protectionPending || p.Terminal {
+			return errControllerChannel
+		}
+		// Receipt validation is mandatory in ObserveHostFrame before acceptance.
+	default:
+		return errControllerChannel
+	}
+	return nil
+}
+func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) error {
+	switch frame.Kind {
+	case "initialized":
+		var p initializationEvent
+		if json.Unmarshal(frame.Document, &p) != nil {
+			return errControllerChannel
+		}
+		c.container = p.Heartbeat.ContainerID
+	case "protection-ready":
+		c.protectionReady = true
+	case "protection-result":
+		var p protectionResultEvent
+		if json.Unmarshal(frame.Document, &p) != nil || !p.Succeeded {
+			return errControllerChannel
+		}
+		c.protectionPending = ""
+		c.protectionCompleted++
+	}
+	return nil
+}

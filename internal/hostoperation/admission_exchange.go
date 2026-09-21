@@ -114,7 +114,7 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 	if !stop() || ctx.Err() != nil {
 		return out, errControllerChannel
 	}
-	out.continuity = &controllerContinuity{stream: stream, key: key, admission: admission.admission, claim: acknowledgement.ClaimSHA256}
+	out.continuity = &controllerContinuity{stream: stream, key: key, admission: admission.admission, claim: acknowledgement.ClaimSHA256, input: v}
 	good = true
 	return out, nil
 }

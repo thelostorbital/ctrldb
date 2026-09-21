@@ -74,6 +74,20 @@ func (catalog PricingCatalog) Select(name string, category pricing.CatalogCatego
 	}
 	return PricingQuote{quote: quote, catalog: catalog}, nil
 }
+
+// SelectInfrastructure binds a supported compute/disk product to this live
+// catalog's region and original observation deadline.
+func (catalog PricingCatalog) SelectInfrastructure(product pricing.InfrastructureProduct, at time.Time) (PricingQuote, error) {
+	if !catalog.FreshAt(at) || catalog.request.Service != pricing.ComputeCatalogService {
+		return PricingQuote{}, catalogReadError(ReadFailureInvalid)
+	}
+	quote, err := catalog.catalog.SelectInfrastructure(product, catalog.request.Region, at)
+	if err != nil {
+		return PricingQuote{}, catalogReadError(ReadFailureSchema)
+	}
+	return PricingQuote{quote: quote, catalog: catalog}, nil
+}
+
 func (quote PricingQuote) FreshAt(at time.Time) bool {
 	return quote.quote.SKUName() != "" && quote.catalog.FreshAt(at)
 }

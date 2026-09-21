@@ -137,6 +137,12 @@ func TestPricingCatalogQuotesExpireAndKeepScope(t *testing.T) {
 	scope := PricingCatalogRequest{Account: "operator@example.invalid", Project: "example-project", Region: "us-central1", Service: "services/AAAA-BBBB-CCCC"}
 	catalog := PricingCatalog{catalog: parsed, request: scope, projectNumber: "123456789", observedAt: now, validUntil: now.Add(time.Minute)}
 	category := pricing.CatalogCategory{ServiceDisplayName: "Fictional", ResourceFamily: "Storage", ResourceGroup: "Disk", UsageType: "OnDemand"}
+	if _, err := catalog.SelectInfrastructure(pricing.E2Core, now); err == nil {
+		t.Fatal("foreign catalog accepted for compute rate")
+	}
+	if _, err := (PricingCatalog{}).SelectInfrastructure(pricing.E2Core, now); err == nil {
+		t.Fatal("zero catalog accepted for compute rate")
+	}
 	quote, err := catalog.Select("services/AAAA-BBBB-CCCC/skus/DDDD-EEEE-FFFF", category, now)
 	if err != nil {
 		t.Fatal(err)

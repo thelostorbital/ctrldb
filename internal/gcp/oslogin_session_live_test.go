@@ -196,8 +196,16 @@ func runLiveOSLoginCertificateIAP(t *testing.T, install bool) {
 			}
 			return c.boundary.startIAP(ctx, iapTarget{target.Account, target.Project, target.Zone, target.Name}, time.Now().UTC().Add(2*time.Minute))
 		}
+		// Installation, replay refusal, and both independent observations share
+		// the existing five-minute test bound. A separate two-minute request
+		// expiry can elapse during repeated provider identity reads even when
+		// installation succeeds, preventing the final read-only observation.
+		installDeadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("bounded installer context required")
+		}
 		runLiveBootstrapInstall(t, ctx, stream, connect, hosttransport.BootstrapRequest{
-			SSH:         hosttransport.Request{User: profile.Username(), Stack: "/opt/ctrldb-installer-test", HostKey: host, Signer: signer, ExpiresAt: time.Now().UTC().Add(2 * time.Minute).Truncate(time.Second)},
+			SSH:         hosttransport.Request{User: profile.Username(), Stack: "/opt/ctrldb-installer-test", HostKey: host, Signer: signer, ExpiresAt: installDeadline.UTC().Truncate(time.Second)},
 			OperationID: os.Getenv("CTRLDB_LIVE_BOOTSTRAP_OPERATION"), Project: target.Project, Zone: target.Zone, InstanceID: target.InstanceID,
 		}, artifacts, write)
 		return

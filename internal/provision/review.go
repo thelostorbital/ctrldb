@@ -144,3 +144,26 @@ func (p Plan) Review(now time.Time) (Review, error) {
 	}
 	return Review{BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
 }
+
+// PublicSourceInputs exposes detached review inputs only while the original
+// plan is current. It does not refresh evidence or authorize a mutation.
+func (p Plan) PublicSourceInputs(at time.Time) (bootreview.ImageRequest, []byte, error) {
+	review, err := p.Review(at)
+	if err != nil || review.Validity != "current" {
+		return bootreview.ImageRequest{}, nil, rejected("public source plan expired or unavailable")
+	}
+	var wire planWire
+	if json.Unmarshal(p.encoded, &wire) != nil || len(wire.PublicBootSource) == 0 {
+		return bootreview.ImageRequest{}, nil, rejected("public source review missing")
+	}
+	document, err := config.DecodeManifest(wire.Manifest)
+	if err != nil {
+		return bootreview.ImageRequest{}, nil, err
+	}
+	c, err := config.ProvisioningConfigurationFromManifest(document)
+	if err != nil {
+		return bootreview.ImageRequest{}, nil, err
+	}
+	request, err := BootImageRequest(c, wire.Account)
+	return request, bytes.Clone(wire.PublicBootSource), err
+}

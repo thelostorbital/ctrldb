@@ -61,3 +61,28 @@ func InspectPublicSource(raw []byte, r ImageRequest, image []byte, at time.Time)
 	}
 	return d.ValidUntil, nil
 }
+
+// MatchPublicSource compares two current, canonical reviews while allowing new
+// observation timestamps. Every image field and the effective policy must
+// remain identical. This comparison alone cannot establish provider truth.
+func MatchPublicSource(saved, current []byte, r ImageRequest, at time.Time) error {
+	var before, after PublicBootSourceDocument
+	if json.Unmarshal(saved, &before) != nil || json.Unmarshal(current, &after) != nil {
+		return ErrInvalid
+	}
+	if _, err := InspectPublicSource(saved, r, before.Image, at); err != nil {
+		return err
+	}
+	if _, err := InspectPublicSource(current, r, after.Image, at); err != nil {
+		return err
+	}
+	var oldImage, newImage ImageDocument
+	var oldPolicy, newPolicy TrustedImagePolicyDocument
+	if json.Unmarshal(before.Image, &oldImage) != nil || json.Unmarshal(after.Image, &newImage) != nil || json.Unmarshal(before.EffectivePolicy, &oldPolicy) != nil || json.Unmarshal(after.EffectivePolicy, &newPolicy) != nil {
+		return ErrInvalid
+	}
+	if !bytes.Equal(oldImage.Image, newImage.Image) || !bytes.Equal(oldPolicy.EffectivePolicy, newPolicy.EffectivePolicy) {
+		return ErrInvalid
+	}
+	return nil
+}

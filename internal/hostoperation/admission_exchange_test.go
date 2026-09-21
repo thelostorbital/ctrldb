@@ -152,6 +152,9 @@ func TestAdmissionExchangeBindsPreparedRequestAndPreservesAmbiguity(t *testing.T
 			if (err == nil) != (fault == "valid") {
 				t.Fatal("unexpected exchange result", err)
 			}
+			if (out.continuity != nil) != (fault == "valid") {
+				t.Fatal("continuity handle issued without successful admission")
+			}
 			dispatched := fault == "valid" || fault == "lost-claim" || fault == "wrong-claim" || fault == "duplicate-claim" || fault == "result-failed"
 			if out.DispatchAttempted != dispatched {
 				t.Fatal("dispatch ambiguity lost")

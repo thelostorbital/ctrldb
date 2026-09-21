@@ -1,0 +1,224 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package hostoperation
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"sync"
+	"time"
+)
+
+type ControllerOwnershipAcknowledgement struct {
+	Schema      string `json:"schema"`
+	ClaimSHA256 string `json:"claimSHA256"`
+	Sequence    uint64 `json:"sequence"`
+	ProofSHA256 string `json:"proofSHA256"`
+}
+
+// OwnershipExchangeAuthority must revalidate original approval, credentials,
+// permissions and the SAME uninterrupted cloud owner before issuing each proof.
+// BeforeOwnership durably records exact dispatch intent; RecordOwnership records
+// the bound acknowledgement. ObserveHostFrame must validate/persist public
+// milestones; accepting a milestone never releases ownership. All callbacks
+// must honor their context and must not write to the owned protocol stream.
+type OwnershipExchangeAuthority interface {
+	IssueOwnership(context.Context, string, string, uint64) ([]byte, []byte, error)
+	BeforeOwnership(context.Context, []byte, []byte) error
+	RecordOwnership(context.Context, ControllerOwnershipAcknowledgement) error
+	ObserveHostFrame(context.Context, ControllerFrame) error
+}
+
+type controllerContinuity struct {
+	mu        sync.Mutex
+	used      bool
+	stream    io.ReadWriteCloser
+	key       []byte
+	admission InitializationAdmission
+	claim     string
+}
+
+// MaintainOwnership starts immediately after ExchangeAdmission. Only its live,
+// successfully acknowledged handle can start this one-use loop; saved hashes
+// cannot reconstruct it. Failure/cancellation closes the stream and never retries
+// a proof, reconnects, clears claims or releases cloud ownership. This loop does
+// not certify completion; terminal quiescence/release remain separate gates.
+func (out AdmissionExchangeOutcome) MaintainOwnership(parent context.Context, authority OwnershipExchangeAuthority) error {
+	c := out.continuity
+	if c == nil {
+		return errControllerOwnership
+	}
+	c.mu.Lock()
+	if c.used {
+		c.mu.Unlock()
+		return errControllerOwnership
+	}
+	c.used = true
+	c.mu.Unlock()
+	defer func() { _ = c.stream.Close() }()
+	if parent == nil || parent.Err() != nil || authority == nil {
+		return errControllerOwnership
+	}
+	ctx, cancel := context.WithDeadline(parent, c.admission.Request.ExpiresAt)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
+	defer stop()
+	frames := make(chan ControllerFrame, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		for {
+			frame, err := readControllerFrame(c.stream)
+			if err != nil {
+				return
+			}
+			select {
+			case frames <- frame:
+			case <-ctx.Done():
+				return
+			default:
+				return
+			}
+		}
+	}()
+	defer func() { cancel(); _ = c.stream.Close(); <-done }()
+	previous, until := c.admission.ObservedAt, c.admission.ValidUntil
+	for sequence := uint64(1); sequence != 0; sequence++ {
+		proof, err := c.refresh(ctx, authority, frames, sequence, previous, until)
+		if err != nil {
+			return errControllerOwnership
+		}
+		previous, until = proof.ObservedAt, proof.ValidUntil
+		delay := time.Until(until) / 2
+		if delay > 10*time.Second {
+			delay = 10 * time.Second
+		}
+		if delay <= 0 {
+			return errControllerOwnership
+		}
+		timer := time.NewTimer(delay)
+		waiting := true
+		for waiting {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return errControllerOwnership
+			case <-timer.C:
+				waiting = false
+			case frame := <-frames:
+				if c.observe(ctx, authority, frame, until) != nil {
+					timer.Stop()
+					return errControllerOwnership
+				}
+			}
+		}
+	}
+	return errControllerOwnership
+}
+
+func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchangeAuthority, frames <-chan ControllerFrame, sequence uint64, previous, until time.Time) (ControllerOwnershipProof, error) {
+	fail := func() (ControllerOwnershipProof, error) { return ControllerOwnershipProof{}, errControllerOwnership }
+	ctx, cancel := context.WithDeadline(parent, until)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
+	defer stop()
+	if ctx.Err() != nil || time.Now().UTC().Before(previous) {
+		return fail()
+	}
+	document, signature, err := a.IssueOwnership(ctx, c.claim, c.admission.OwnershipSHA256, sequence)
+	if err != nil || len(document) > 4096 || len(signature) != ed25519.SignatureSize {
+		return fail()
+	}
+	document, signature = bytes.Clone(document), bytes.Clone(signature)
+	proof, err := c.verifyProof(document, signature, sequence, previous, time.Now().UTC())
+	if err != nil || ctx.Err() != nil {
+		return fail()
+	}
+	stopProof := func() bool { return true }
+	if proof.ValidUntil.Before(until) {
+		bounded, release := context.WithDeadline(ctx, proof.ValidUntil)
+		defer release()
+		stopProof = context.AfterFunc(bounded, func() { _ = c.stream.Close() })
+		defer stopProof()
+		ctx = bounded
+	}
+	if a.BeforeOwnership(ctx, bytes.Clone(document), bytes.Clone(signature)) != nil || ctx.Err() != nil {
+		return fail()
+	}
+	if _, err := c.verifyProof(document, signature, sequence, previous, time.Now().UTC()); err != nil {
+		return fail()
+	}
+	if writeSignedControllerFrame(c.stream, "ownership", document, signature) != nil {
+		return fail()
+	}
+	sum := sha256.Sum256(document)
+	expected := ControllerOwnershipAcknowledgement{"HostControllerOwnershipRecordedV1", c.claim, sequence, hex.EncodeToString(sum[:])}
+	for {
+		select {
+		case <-ctx.Done():
+			return fail()
+		case frame := <-frames:
+			if frame.Kind != "ownership-recorded" {
+				if c.observe(ctx, a, frame, until) != nil {
+					return fail()
+				}
+				continue
+			}
+			var ack ControllerOwnershipAcknowledgement
+			if len(frame.Signature) != 0 || json.Unmarshal(frame.Document, &ack) != nil {
+				return fail()
+			}
+			canonical, err := json.Marshal(ack)
+			if err != nil || !bytes.Equal(canonical, frame.Document) || ack != expected {
+				return fail()
+			}
+			if a.RecordOwnership(ctx, ack) != nil || ctx.Err() != nil || !time.Now().Before(proof.ValidUntil) {
+				return fail()
+			}
+			if !stopProof() || !stop() || ctx.Err() != nil {
+				return fail()
+			}
+			return proof, nil
+		}
+	}
+}
+
+func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchangeAuthority, frame ControllerFrame, until time.Time) error {
+	if len(frame.Signature) != 0 {
+		return errControllerOwnership
+	}
+	switch frame.Kind {
+	case "initialized", "protection-ready", "protection-result":
+	default:
+		return errControllerOwnership
+	}
+	ctx, cancel := context.WithDeadline(parent, until)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
+	defer stop()
+	if ctx.Err() != nil || a.ObserveHostFrame(ctx, frame) != nil || ctx.Err() != nil {
+		return errControllerOwnership
+	}
+	if !stop() || ctx.Err() != nil {
+		return errControllerOwnership
+	}
+	return nil
+}
+
+func (c *controllerContinuity) verifyProof(document, signature []byte, sequence uint64, previous, now time.Time) (ControllerOwnershipProof, error) {
+	var p ControllerOwnershipProof
+	if len(document) == 0 || len(document) > 4096 || len(signature) != ed25519.SignatureSize || !ed25519.Verify(ed25519.PublicKey(c.key), document, signature) || json.Unmarshal(document, &p) != nil {
+		return p, errControllerOwnership
+	}
+	canonical, err := json.Marshal(p)
+	if err != nil || !bytes.Equal(canonical, document) || p.Schema != "HostControllerOwnershipV1" || p.ClaimSHA256 != c.claim || p.AdmissionOwnershipSHA256 != c.admission.OwnershipSHA256 || !hashPattern.MatchString(p.OwnershipSHA256) || p.Sequence != sequence || sequence == 0 || p.ObservedAt.Location() != time.UTC || p.ValidUntil.Location() != time.UTC || p.ObservedAt.Before(previous) || now.Before(p.ObservedAt) || !now.Before(p.ValidUntil) || !p.ValidUntil.After(p.ObservedAt) || p.ValidUntil.After(p.ObservedAt.Add(30*time.Second)) || p.ValidUntil.After(c.admission.Request.ExpiresAt) {
+		return p, errControllerOwnership
+	}
+	return p, nil
+}

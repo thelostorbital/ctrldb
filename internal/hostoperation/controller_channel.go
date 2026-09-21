@@ -6,6 +6,9 @@ package hostoperation
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net"
 	"os"
 	"sync"
@@ -123,10 +126,12 @@ func (c *ControllerChannel) receiveRefreshes() {
 		if c.claim.RefreshControllerOwnership(c.ctx, frame.Document, frame.Signature, time.Now().UTC()) != nil {
 			return
 		}
-		if c.send("ownership-recorded", struct {
-			Schema      string `json:"schema"`
-			ClaimSHA256 string `json:"claimSHA256"`
-		}{"HostControllerOwnershipRecordedV1", c.claim.Digest()}) != nil {
+		var proof ControllerOwnershipProof
+		if json.Unmarshal(frame.Document, &proof) != nil {
+			return
+		}
+		sum := sha256.Sum256(frame.Document)
+		if c.send("ownership-recorded", ControllerOwnershipAcknowledgement{"HostControllerOwnershipRecordedV1", c.claim.Digest(), proof.Sequence, hex.EncodeToString(sum[:])}) != nil {
 			return
 		}
 	}

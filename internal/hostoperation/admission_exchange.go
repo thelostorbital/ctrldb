@@ -31,6 +31,7 @@ type ControllerClaimAcknowledgement struct {
 }
 
 type AdmissionExchangeOutcome struct {
+	continuity *controllerContinuity
 	// True means a native claim may exist, even when the acknowledgement is lost.
 	DispatchAttempted bool
 	// Acknowledgement is not independently verified claim custody or completion.
@@ -113,6 +114,7 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 	if !stop() || ctx.Err() != nil {
 		return out, errControllerChannel
 	}
+	out.continuity = &controllerContinuity{stream: stream, key: key, admission: admission.admission, claim: acknowledgement.ClaimSHA256}
 	good = true
 	return out, nil
 }

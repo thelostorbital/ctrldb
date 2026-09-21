@@ -92,3 +92,13 @@ func TestInfrastructureCostRefusesMissingProductsAndOverflow(t *testing.T) {
 		t.Fatal("sub-micro cost rounded down", got, err)
 	}
 }
+
+func TestPublicNATRequiresNetworkingCatalog(t *testing.T) {
+	catalog, now := componentCatalog(t)
+	if _, err := catalog.SelectPublicNAT(pricing.PublicNATGateway, now); err == nil {
+		t.Fatal("compute catalog accepted as Networking")
+	}
+	if _, err := (PricingCatalog{}).SelectPublicNAT(pricing.PublicNATIP, now); err == nil {
+		t.Fatal("zero catalog accepted")
+	}
+}

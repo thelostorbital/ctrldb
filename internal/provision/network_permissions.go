@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 package provision
 
-import "github.com/thelostorbital/ctrldb/internal/config"
+import (
+	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/config"
+)
 
 // NetworkPermissionRequirement is an insertion prerequisite for a saved
 // request, not evidence that the caller holds the permission. Referenced
 // network/subnet identities must exist and be revalidated before dispatch.
-// Absent address creation permissions need a creation-specific inherited
-// policy proof with the future address's condition context, never an existing
+// Absent resource creation permissions need a creation-specific inherited
+// policy proof with the correct provider condition context, never an existing
 // resource permission fallback. These rows do not include discovery, operation
 // polling, cleanup, identity-attachment or database-user permissions.
 type NetworkPermissionRequirement struct {
@@ -16,8 +19,9 @@ type NetworkPermissionRequirement struct {
 	Targets    []PermissionTarget `json:"targets"`
 }
 
-// REST networks/subnetworks/routers/firewalls.insert require project creation
-// rights plus updatePolicy on a referenced network. The addresses.insert
+// Creation rights and referenced-network updatePolicy are distinct checks.
+// Creation targets the future resource; project policy inheritance does
+// not change that authorization target into the project. The addresses.insert
 // profile is a new INTERNAL GCE_ENDPOINT reservation, not promotion of an
 // existing instance's IP, so compute.instances.update is not requested.
 // https://docs.cloud.google.com/compute/docs/reference/rest/v1/networks/insert
@@ -33,16 +37,29 @@ func networkPermissionRequirements(c config.ProvisioningConfiguration, requests 
 	result := make([]NetworkPermissionRequirement, 0, len(all))
 	network := PermissionTarget{"compute.networks.updatePolicy", "network", c.Project(), "global", c.Network(), "network"}
 	for _, request := range all {
+		var body struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(request.Body, &body) != nil || body.Name == "" {
+			return nil, rejected("network creation permission target missing")
+		}
+		location := request.Region
+		if location == "" {
+			location = "global"
+		}
+		create := func(permission, kind string) PermissionTarget {
+			return PermissionTarget{permission, request.ResourceID, c.Project(), location, body.Name, kind}
+		}
 		var targets []PermissionTarget
 		switch request.ResourceID {
 		case "network":
-			targets = []PermissionTarget{projectComputePermission(c, "compute.networks.create")}
+			targets = []PermissionTarget{create("compute.networks.create", "network")}
 		case "subnet", "restore-subnet":
-			targets = []PermissionTarget{projectComputePermission(c, "compute.subnetworks.create"), network}
+			targets = []PermissionTarget{create("compute.subnetworks.create", "subnetwork"), network}
 		case "router":
-			targets = []PermissionTarget{projectComputePermission(c, "compute.routers.create"), network}
+			targets = []PermissionTarget{create("compute.routers.create", "router"), network}
 		case "admin-firewall", "application-firewall":
-			targets = []PermissionTarget{projectComputePermission(c, "compute.firewalls.create"), network}
+			targets = []PermissionTarget{create("compute.firewalls.create", "firewall"), network}
 		case "address":
 			targets = []PermissionTarget{
 				{"compute.addresses.create", "address", c.Project(), c.Region(), c.AddressName(), "address"},

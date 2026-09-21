@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestNetworkPermissionReviewTargetsExactParentsAndFutureAddress(t *testing.T) {
+func TestNetworkPermissionReviewTargetsExactParentsAndFutureResources(t *testing.T) {
 	r, _ := requestFixture(t)
 	p, err := Compile(r)
 	if err != nil {
@@ -19,6 +19,30 @@ func TestNetworkPermissionReviewTargetsExactParentsAndFutureAddress(t *testing.T
 	}
 	if len(review.NetworkPermissions) != 7 || review.ApprovalReady {
 		t.Fatal("missing or authorized permission review")
+	}
+	requests, err := p.NetworkRequests(r.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application, err := p.ApplicationFirewallRequest(r.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests = append(requests, application)
+	namesByID := map[string]string{}
+	locationsByID := map[string]string{}
+	for _, request := range requests {
+		var body struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(request.Body, &body) != nil {
+			t.Fatal("fixture")
+		}
+		namesByID[request.ResourceID] = body.Name
+		locationsByID[request.ResourceID] = request.Region
+		if request.Region == "" {
+			locationsByID[request.ResourceID] = "global"
+		}
 	}
 	expected := map[string][]string{
 		"network":              {"compute.networks.create"},
@@ -33,6 +57,12 @@ func TestNetworkPermissionReviewTargetsExactParentsAndFutureAddress(t *testing.T
 		names := expected[row.ResourceID]
 		if len(names) != len(row.Targets) {
 			t.Fatal("wrong permission count", row)
+		}
+		if row.Targets[0].Kind == "project" || row.Targets[0].ResourceID != row.ResourceID {
+			t.Fatal("creation target substituted with parent project or sibling")
+		}
+		if row.Targets[0].Name != namesByID[row.ResourceID] || row.Targets[0].Location != locationsByID[row.ResourceID] {
+			t.Fatal("saved future name lost")
 		}
 		for i, target := range row.Targets {
 			if target.Permission != names[i] || target.Project != r.Configuration.Project() {
@@ -52,8 +82,12 @@ func TestNetworkPermissionReviewTargetsExactParentsAndFutureAddress(t *testing.T
 					t.Fatal("address scope changed")
 				}
 			case "subnetwork":
-				if target.Name != r.Configuration.Subnet() || target.Location != r.Configuration.Region() {
+				if target.Location != r.Configuration.Region() || target.Name == "" || (target.ResourceID != "restore-subnet" && target.Name != r.Configuration.Subnet()) {
 					t.Fatal("wrong referenced subnet")
+				}
+			case "router", "firewall":
+				if target.Name == "" || target.ResourceID != row.ResourceID {
+					t.Fatal("wrong future child")
 				}
 			default:
 				t.Fatal("unexpected identity permission", target)
@@ -91,7 +125,16 @@ func TestOlderPlansDoNotAcquireNetworkPermissionClaims(t *testing.T) {
 
 func TestNetworkPermissionReviewRefusesUnmappedRequests(t *testing.T) {
 	r, _ := requestFixture(t)
-	if _, err := networkPermissionRequirements(r.Configuration, []NetworkCreationRequest{{ResourceID: "foreign"}}, nil); err == nil {
+	if _, err := networkPermissionRequirements(r.Configuration, []NetworkCreationRequest{{ResourceID: "foreign", Body: json.RawMessage(`{"name":"foreign"}`)}}, nil); err == nil {
 		t.Fatal("unmapped request silently omitted")
+	}
+}
+
+func TestNetworkPermissionReviewRequiresSavedCreationName(t *testing.T) {
+	r, _ := requestFixture(t)
+	for _, body := range []json.RawMessage{nil, []byte(`null`), []byte(`{}`), []byte(`{"name":7}`)} {
+		if _, err := networkPermissionRequirements(r.Configuration, []NetworkCreationRequest{{ResourceID: "network", Body: body}}, nil); err == nil {
+			t.Fatal("missing or malformed creation name accepted")
+		}
 	}
 }

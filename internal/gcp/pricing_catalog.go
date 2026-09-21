@@ -1,0 +1,192 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/thelostorbital/ctrldb/internal/pricing"
+	"github.com/thelostorbital/ctrldb/internal/runner"
+)
+
+//go:embed pricing_catalog.py
+var sdkPricingCatalogProgram string
+
+var catalogServicePattern = regexp.MustCompile(`^services/[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$`)
+
+type sdkPricingCatalogTarget struct {
+	Account   string `json:"account"`
+	Project   string `json:"project"`
+	Service   string `json:"service"`
+	PageToken string `json:"pageToken"`
+}
+
+func (target sdkPricingCatalogTarget) valid() bool {
+	return accountPattern.MatchString(target.Account) && runProjectPattern.MatchString(target.Project) &&
+		catalogServicePattern.MatchString(target.Service) && len(target.PageToken) <= 4096 && strings.IndexFunc(target.PageToken, unicode.IsControl) < 0
+}
+
+// PricingCatalogRequest explicitly scopes the credentials, destination region
+// and public service catalog. It never selects a billing account or enables APIs.
+type PricingCatalogRequest struct {
+	Account string `json:"account"`
+	Project string `json:"project"`
+	Region  string `json:"region"`
+	Service string `json:"service"`
+}
+
+// PricingCatalog can only be constructed by a successful complete provider
+// observation. Select retains that observation's original expiry.
+type PricingCatalog struct {
+	catalog                pricing.Catalog
+	request                PricingCatalogRequest
+	projectNumber          string
+	observedAt, validUntil time.Time
+}
+
+func (catalog PricingCatalog) FreshAt(at time.Time) bool {
+	return catalog.projectNumber != "" && !at.IsZero() && !at.Before(catalog.observedAt) && at.Before(catalog.validUntil)
+}
+
+// PricingQuote carries the exact provider rate and its credential/region scope.
+// It is not a complete deployment forecast or mutation approval.
+type PricingQuote struct {
+	quote   pricing.CatalogQuote
+	catalog PricingCatalog
+}
+
+func (catalog PricingCatalog) Select(name string, category pricing.CatalogCategory, at time.Time) (PricingQuote, error) {
+	if !catalog.FreshAt(at) {
+		return PricingQuote{}, catalogReadError(ReadFailureInvalid)
+	}
+	quote, err := catalog.catalog.Select(name, catalog.request.Region, category, at)
+	if err != nil {
+		return PricingQuote{}, catalogReadError(ReadFailureSchema)
+	}
+	return PricingQuote{quote: quote, catalog: catalog}, nil
+}
+func (quote PricingQuote) FreshAt(at time.Time) bool {
+	return quote.quote.SKUName() != "" && quote.catalog.FreshAt(at)
+}
+func (quote PricingQuote) ConservativeMicros(quantity json.Number, unit string, at time.Time) (int64, error) {
+	if !quote.FreshAt(at) {
+		return 0, catalogReadError(ReadFailureInvalid)
+	}
+	return quote.quote.ConservativeMicros(quantity, unit)
+}
+func (quote PricingQuote) JSON() []byte {
+	if quote.quote.SKUName() == "" {
+		return nil
+	}
+	// Marshal RawMessage with the same escaping policy as the enclosing receipt.
+	// Compact alone would hash different bytes when a description contains < or &.
+	compact, err := json.Marshal(json.RawMessage(quote.quote.JSON()))
+	if err != nil {
+		return nil
+	}
+	hash := sha256.Sum256(compact)
+	data, _ := json.Marshal(struct {
+		Schema        string                `json:"schema"`
+		Scope         PricingCatalogRequest `json:"scope"`
+		ProjectNumber string                `json:"projectNumber"`
+		ObservedAt    time.Time             `json:"observedAt"`
+		ValidUntil    time.Time             `json:"validUntil"`
+		SKU           json.RawMessage       `json:"sku"`
+		SKURevision   string                `json:"skuRevision"`
+	}{"ctrldb.ctrlboard.dev/provider-pricing-quote/v1", quote.catalog.request, quote.catalog.projectNumber,
+		quote.catalog.observedAt, quote.catalog.validUntil, compact, hex.EncodeToString(hash[:])})
+	return data
+}
+
+// ObservePricingCatalog performs current credential checks, pinned SDK
+// discovery and complete latest-price USD pagination. Any warning, malformed
+// page, repeated token, expiry, cancellation or identity drift discards the
+// entire observation. No partial catalog or provider mutation is exposed.
+func (client *ReadClient) ObservePricingCatalog(ctx context.Context, request PricingCatalogRequest) (PricingCatalog, error) {
+	target := sdkPricingCatalogTarget{Account: request.Account, Project: request.Project, Service: request.Service}
+	if client == nil || ctx == nil || ctx.Err() != nil || !target.valid() || !runRegionPattern.MatchString(request.Region) {
+		return PricingCatalog{}, catalogReadError(ReadFailureInvalid)
+	}
+	started := client.clock().UTC()
+	until := started.Add(client.evidenceTTL)
+	if started.IsZero() {
+		return PricingCatalog{}, catalogReadError(ReadFailureInvalid)
+	}
+	common, _, err := client.readIdentity(ctx, commandContext{account: request.Account, project: request.Project, region: request.Region})
+	if err != nil {
+		return PricingCatalog{}, err
+	}
+	processRequest := runner.Request{Executable: client.executable, Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
+	runtime, err := discoverSDKRuntime(ctx, client.boundary, processRequest)
+	if err != nil {
+		return PricingCatalog{}, catalogReadError(ReadFailureProcess)
+	}
+	pages, err := client.readPricingPages(ctx, processRequest, runtime, target, started, until)
+	if err != nil {
+		return PricingCatalog{}, err
+	}
+	catalog, err := pricing.ParseCatalog(request.Service, pages)
+	if err != nil {
+		return PricingCatalog{}, catalogReadError(ReadFailureSchema)
+	}
+	final, _, err := client.readIdentity(ctx, common)
+	if err != nil {
+		return PricingCatalog{}, err
+	}
+	ended := client.clock().UTC()
+	if ctx.Err() != nil || ended.Before(pages[len(pages)-1].ObservedAt) || !ended.Before(until) || final.projectNumber != common.projectNumber {
+		return PricingCatalog{}, catalogReadError(ReadFailureIdentity)
+	}
+	return PricingCatalog{catalog: catalog, request: request, projectNumber: common.projectNumber, observedAt: ended, validUntil: until}, nil
+}
+
+func (client *ReadClient) readPricingPages(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkPricingCatalogTarget, started, until time.Time) ([]pricing.CatalogPage, error) {
+	pages := []pricing.CatalogPage{}
+	seen := map[string]bool{}
+	total := 0
+	previous := started
+	for range 128 {
+		at := client.clock().UTC()
+		if ctx.Err() != nil || at.Before(previous) || !at.Before(until) {
+			return nil, catalogReadError(ReadFailureInvalid)
+		}
+		previous = at
+		result, err := client.boundary.runSDKPricingCatalog(ctx, request, runtime, target)
+		if err != nil || result.Stderr.String() != "" {
+			return nil, catalogReadError(ReadFailureProcess)
+		}
+		total += len(result.Stdout)
+		if total > 128<<20 {
+			return nil, catalogReadError(ReadFailureSchema)
+		}
+		var wire struct {
+			SKUs json.RawMessage `json:"skus"`
+			Next string          `json:"nextPageToken"`
+		}
+		if decodeVersionJSON(result.Stdout, &wire) != nil {
+			return nil, catalogReadError(ReadFailureSchema)
+		}
+		pages = append(pages, pricing.CatalogPage{RequestedToken: target.PageToken, ObservedAt: at, Response: result.Stdout})
+		if wire.Next == "" {
+			return pages, nil
+		}
+		if seen[wire.Next] {
+			return nil, catalogReadError(ReadFailureSchema)
+		}
+		seen[wire.Next] = true
+		target.PageToken = wire.Next
+	}
+	return nil, catalogReadError(ReadFailureSchema)
+}
+func catalogReadError(kind ReadFailureKind) error {
+	return &ReadError{kind: kind, source: "pricing catalog"}
+}

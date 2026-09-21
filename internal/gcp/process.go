@@ -477,3 +477,20 @@ func (boundary *processBoundary) insertProvisionedDisk(ctx context.Context, runt
 	}
 	return append([]byte(nil), result.Stdout...), nil
 }
+
+// runSDKPricingCatalog admits one closed latest-price USD catalog GET only.
+func (boundary *processBoundary) runSDKPricingCatalog(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkPricingCatalogTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkPricingCatalogProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}

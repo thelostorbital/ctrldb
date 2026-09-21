@@ -47,6 +47,7 @@ type escrowReadinessReader interface {
 	ObserveEscrowAudit(context.Context, string, config.ProvisioningConfiguration) (EscrowAuditObservation, error)
 	ObserveEscrowSinks(context.Context, string, config.ProvisioningConfiguration, []EscrowSinkIdentity) (EscrowSinkObservation, error)
 	ObserveEscrowResourceIAM(context.Context, string, config.ProvisioningConfiguration, EscrowSinkObservation) (EscrowResourceIAMObservation, error)
+	observeEscrowWriteAccess(context.Context, string, config.ProvisioningConfiguration, []EscrowSinkIdentity, EscrowSinkObservation, EscrowResourceIAMObservation) (escrowWriteAccessObservation, error)
 	ObserveHostBackupIdentity(context.Context, HostDiskTarget, IAMServiceAccountObservation) (HostBackupIdentity, error)
 	ObserveHostDisks(context.Context, HostDiskTarget) (HostDiskBinding, error)
 }
@@ -130,6 +131,10 @@ func observeEscrowReadiness(ctx context.Context, reader escrowReadinessReader, c
 	if err != nil || !fresh() || !iam.Matches(account, desired, previous) {
 		return fail()
 	}
+	access, err := reader.observeEscrowWriteAccess(ctx, account, r.Configuration, r.Sinks, sinks, iam)
+	if err != nil || !fresh() || !access.matches(account, desired, previous) {
+		return fail()
+	}
 	identity, err := reader.ObserveHostBackupIdentity(ctx, r.Host, r.Writer)
 	if err != nil || !fresh() || identity.target != r.Host || !identity.MatchesHost(r.Request, r.Writer, previous) {
 		return fail()
@@ -140,16 +145,16 @@ func observeEscrowReadiness(ctx context.Context, reader escrowReadinessReader, c
 	}
 	// Recheck every source at consumption: later reads cannot refresh earlier
 	// observations or turn stale inherited policy evidence into write clearance.
-	if !inherited.NoReaderGrants(account, desired, previous) || !audit.Matches(account, desired, previous) || !sinks.Matches(account, desired, previous) || !iam.Matches(account, desired, previous) || !identity.MatchesHost(r.Request, r.Writer, previous) {
+	if !inherited.NoReaderGrants(account, desired, previous) || !audit.Matches(account, desired, previous) || !sinks.Matches(account, desired, previous) || !iam.Matches(account, desired, previous) || !identity.MatchesHost(r.Request, r.Writer, previous) || !access.matches(account, desired, previous) {
 		return fail()
 	}
 	observed := started
-	for _, at := range []time.Time{inherited.observedAt, audit.observedAt, sinks.observedAt, iam.observedAt, identity.ObservedAt(), disks.ObservedAt()} {
+	for _, at := range []time.Time{inherited.observedAt, audit.observedAt, sinks.observedAt, iam.observedAt, access.observedAt, identity.ObservedAt(), disks.ObservedAt()} {
 		if at.Before(observed) {
 			observed = at
 		}
 	}
-	for _, at := range []time.Time{inherited.validUntil, audit.validUntil, sinks.validUntil, iam.validUntil, identity.ValidUntil(), disks.ValidUntil(), observed.Add(5 * time.Minute)} {
+	for _, at := range []time.Time{inherited.validUntil, audit.validUntil, sinks.validUntil, iam.validUntil, access.validUntil, identity.ValidUntil(), disks.ValidUntil(), observed.Add(5 * time.Minute)} {
 		if at.Before(until) {
 			until = at
 		}
@@ -164,13 +169,13 @@ func observeEscrowReadiness(ctx context.Context, reader escrowReadinessReader, c
 	requestHash := backupHash(request)
 	data, err := json.Marshal(struct {
 		Schema, Account, ManifestSHA256, ConfigurationSHA256, RequestSHA256 string
-		Inheritance, Audit, Sinks, IAM                                      json.RawMessage
+		Inheritance, Audit, Sinks, IAM, WriteAccess                         json.RawMessage
 		Host                                                                HostDiskTarget
 		Writer                                                              IAMServiceAccountObservation
 		HostIdentitySHA256                                                  string
 		ObservedAt, ValidUntil                                              time.Time
 		MutationAuthorized, EffectivePermissionsVerified                    bool
-	}{"EscrowReadinessV1", account, r.Configuration.Revision(), desired.SHA256(), requestHash, inherited.JSON(), audit.JSON(), sinks.JSON(), iam.JSON(), r.Host, r.Writer, identity.SHA256(), observed, until, false, false})
+	}{"EscrowReadinessV1", account, r.Configuration.Revision(), desired.SHA256(), requestHash, inherited.JSON(), audit.JSON(), sinks.JSON(), iam.JSON(), bytes.Clone(access.data), r.Host, r.Writer, identity.SHA256(), observed, until, false, false})
 	if err != nil {
 		return fail()
 	}

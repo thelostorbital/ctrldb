@@ -23,6 +23,7 @@ type escrowReadinessFixture struct {
 	audit     EscrowAuditObservation
 	sinks     EscrowSinkObservation
 	iam       EscrowResourceIAMObservation
+	access    escrowWriteAccessObservation
 	identity  HostBackupIdentity
 	disks     HostDiskBinding
 	calls     []string
@@ -52,6 +53,9 @@ func (f *escrowReadinessFixture) ObserveEscrowSinks(ctx context.Context, _ strin
 func (f *escrowReadinessFixture) ObserveEscrowResourceIAM(ctx context.Context, _ string, _ config.ProvisioningConfiguration, _ EscrowSinkObservation) (EscrowResourceIAMObservation, error) {
 	return f.iam, f.step(ctx, "iam")
 }
+func (f *escrowReadinessFixture) observeEscrowWriteAccess(ctx context.Context, _ string, _ config.ProvisioningConfiguration, _ []EscrowSinkIdentity, _ EscrowSinkObservation, _ EscrowResourceIAMObservation) (escrowWriteAccessObservation, error) {
+	return f.access, f.step(ctx, "write-access")
+}
 func (f *escrowReadinessFixture) ObserveHostBackupIdentity(ctx context.Context, _ HostDiskTarget, _ IAMServiceAccountObservation) (HostBackupIdentity, error) {
 	return f.identity, f.step(ctx, "identity")
 }
@@ -80,6 +84,7 @@ func newEscrowReadinessFixture(t *testing.T) (EscrowReadinessRequest, *escrowRea
 		audit:     EscrowAuditObservation{data, digest, account, sha, now, until},
 		sinks:     EscrowSinkObservation{data, digest, account, sha, now, until},
 		iam:       EscrowResourceIAMObservation{data, digest, account, sha, now, until},
+		access:    escrowWriteAccessObservation{data, digest, account, sha, now, until},
 		identity:  HostBackupIdentity{target: target, writer: writer, observedAt: now, validUntil: until, digest: strings.Repeat("a", 64)},
 		disks:     HostDiskBinding{target: target, observedAt: now, validUntil: until},
 	}
@@ -102,7 +107,7 @@ func TestEscrowReadinessBindsRequestAndCapsLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(reader.calls, []string{"inheritance", "audit", "sinks", "iam", "identity", "disks"}) || got.ValidUntil() != now.Add(5*time.Second) || !got.MatchesHostRequest(r.Host.Account, original, desired, now) || got.MatchesHostRequest(r.Host.Account, r.Request, desired, now) {
+	if !reflect.DeepEqual(reader.calls, []string{"inheritance", "audit", "sinks", "iam", "write-access", "identity", "disks"}) || got.ValidUntil() != now.Add(5*time.Second) || !got.MatchesHostRequest(r.Host.Account, original, desired, now) || got.MatchesHostRequest(r.Host.Account, r.Request, desired, now) {
 		t.Fatal("binding, order or outer deadline lost")
 	}
 	raw := got.JSON()
@@ -115,7 +120,7 @@ func TestEscrowReadinessBindsRequestAndCapsLifetime(t *testing.T) {
 	}
 }
 func TestEscrowReadinessStopsAtFailureOrLostFreshness(t *testing.T) {
-	for _, stage := range []string{"inheritance", "audit", "sinks", "iam", "identity", "disks"} {
+	for _, stage := range []string{"inheritance", "audit", "sinks", "iam", "write-access", "identity", "disks"} {
 		for _, fault := range []string{"provider", "cancel", "expiry", "regression"} {
 			t.Run(stage+"/"+fault, func(t *testing.T) {
 				r, reader, now := newEscrowReadinessFixture(t)

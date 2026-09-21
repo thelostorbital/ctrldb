@@ -411,9 +411,13 @@ func parseDate(value string) (time.Time, bool) {
 }
 
 func rejectDuplicateKeys(encoded []byte) error {
+	return rejectDuplicateKeysForFields(encoded, allowedTableKey)
+}
+
+func rejectDuplicateKeysForFields(encoded []byte, fields map[string]struct{}) error {
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.UseNumber()
-	if err := consumeUniqueValue(decoder); err != nil {
+	if err := consumeUniqueValue(decoder, fields); err != nil {
 		return err
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
@@ -422,7 +426,7 @@ func rejectDuplicateKeys(encoded []byte) error {
 	return nil
 }
 
-func consumeUniqueValue(decoder *json.Decoder) error {
+func consumeUniqueValue(decoder *json.Decoder, fields map[string]struct{}) error {
 	token, err := decoder.Token()
 	if err != nil || token == nil {
 		return invalidTable("malformed or null JSON")
@@ -433,12 +437,12 @@ func consumeUniqueValue(decoder *json.Decoder) error {
 	}
 	switch delimiter {
 	case '{':
-		if err := consumeUniqueObject(decoder); err != nil {
+		if err := consumeUniqueObject(decoder, fields); err != nil {
 			return err
 		}
 	case '[':
 		for decoder.More() {
-			if err := consumeUniqueValue(decoder); err != nil {
+			if err := consumeUniqueValue(decoder, fields); err != nil {
 				return err
 			}
 		}
@@ -451,7 +455,7 @@ func consumeUniqueValue(decoder *json.Decoder) error {
 	return nil
 }
 
-func consumeUniqueObject(decoder *json.Decoder) error {
+func consumeUniqueObject(decoder *json.Decoder, fields map[string]struct{}) error {
 	seen := make(map[string]struct{})
 	for decoder.More() {
 		keyToken, err := decoder.Token()
@@ -459,14 +463,14 @@ func consumeUniqueObject(decoder *json.Decoder) error {
 		if err != nil || !ok {
 			return invalidTable("object key")
 		}
-		if _, allowed := allowedTableKey[key]; !allowed {
+		if _, allowed := fields[key]; !allowed {
 			return invalidTable("unknown or case-folded field")
 		}
 		if _, exists := seen[key]; exists {
 			return invalidTable("duplicate field")
 		}
 		seen[key] = struct{}{}
-		if err := consumeUniqueValue(decoder); err != nil {
+		if err := consumeUniqueValue(decoder, fields); err != nil {
 			return err
 		}
 	}

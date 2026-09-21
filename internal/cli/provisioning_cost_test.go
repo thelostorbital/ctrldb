@@ -139,7 +139,7 @@ func TestProvisioningStorageOutputPreservesComponentsAndLimits(t *testing.T) {
 	run := invocation{stdout: &out}
 	for _, n := range [][]byte{nil, nat} {
 		out.Reset()
-		if code := run.writeProvisioningStorageCost(compute, n, storage, 3600, true); code != ExitOK {
+		if code := run.writeProvisioningStorageCost(compute, n, storage, nil, 3600, true); code != ExitOK {
 			t.Fatal(code)
 		}
 		var receipt struct {
@@ -174,12 +174,49 @@ func TestProvisioningStorageOutputPreservesComponentsAndLimits(t *testing.T) {
 		`{}`, `{`,
 	} {
 		out.Reset()
-		if code := run.writeProvisioningStorageCost(compute, nat, []byte(bad), 3600, true); code != ExitError || out.Len() != 0 {
+		if code := run.writeProvisioningStorageCost(compute, nat, []byte(bad), nil, 3600, true); code != ExitError || out.Len() != 0 {
 			t.Fatal("partial output", code, out.String())
 		}
 	}
 	out.Reset()
-	if code := run.writeProvisioningStorageCost(compute, nil, storage, 3600, false); code != ExitOK || !strings.Contains(out.String(), "cannot authorize apply") {
+	if code := run.writeProvisioningStorageCost(compute, nil, storage, nil, 3600, false); code != ExitOK || !strings.Contains(out.String(), "cannot authorize apply") {
 		t.Fatal(code, out.String())
+	}
+}
+
+func TestProvisioningCopyRequiresExplicitNonnegativeBytesAndStorage(t *testing.T) {
+	base := []string{"provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "60"}
+	for _, flags := range [][]string{{"--dr-copy-bytes", "0"}, {"--storage-forecast", "/missing/forecast", "--dr-copy-bytes", "-1"}} {
+		args := append(append([]string{}, base...), flags...)
+		got := runCLI(t, Providers{}, fixedNow, args...)
+		if got.code != ExitUsage || got.stdout != "" {
+			t.Fatal(got)
+		}
+	}
+}
+func TestProvisioningCopyOutputAddsOnlyRequestedTransfer(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
+	storage := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z"}`)
+	copyCost := []byte(`{"planSha256":"same","subtotalMicros":20000,"validUntil":"2026-09-01T12:00:30Z"}`)
+	var out bytes.Buffer
+	run := invocation{stdout: &out}
+	if code := run.writeProvisioningStorageCost(compute, nil, storage, copyCost, 3600, true); code != ExitOK {
+		t.Fatal(code)
+	}
+	var receipt struct {
+		Subtotal int64           `json:"subtotalMicros"`
+		Until    string          `json:"validUntil"`
+		Copy     json.RawMessage `json:"backupCopy"`
+		NAT      json.RawMessage `json:"publicNAT"`
+		Complete bool            `json:"completeDeploymentEstimate"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &receipt); err != nil || receipt.Subtotal != 20300 || receipt.Until != "2026-09-01T12:00:30Z" || len(receipt.Copy) == 0 || len(receipt.NAT) != 0 || receipt.Complete {
+		t.Fatal(out.String(), err)
+	}
+	for _, bad := range []string{`{"planSha256":"other","subtotalMicros":1,"validUntil":"2026-09-01T12:00:30Z"}`, `{"planSha256":"same","subtotalMicros":9223372036854775807,"validUntil":"2026-09-01T12:00:30Z"}`} {
+		out.Reset()
+		if code := run.writeProvisioningStorageCost(compute, nil, storage, []byte(bad), 3600, true); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial copy output", code, out.String())
+		}
 	}
 }

@@ -164,6 +164,34 @@ logging, secrets and other services are excluded. It cannot authorize deployment
 or establish compliance with a monthly ceiling. Without `--storage-forecast`,
 the existing compute/disk and optional NAT output formats remain unchanged.
 
+## Add the home-to-DR copy forecast
+
+With `--storage-forecast`, add `--dr-copy-bytes 1073741824` to price an
+illustrative total of 1 GiB copied from the saved home backup bucket to its DR
+bucket during the same interval. The CLI derives both locations from the plan;
+there is no caller-selectable tariff area. The count is a total, not bytes per
+second. Explicit zero still requires a valid route and current price.
+
+Include copy rewrite, listing and metadata operation counts in the relevant
+bucket forecasts. This flag covers transferred bytes only and does not add those
+operations a second time. It does not prove that a copy ran, that the DR bucket
+is protected, or that data can be restored.
+
+Both endpoints must have current regional Standard capacity prices. Unknown
+locations, ambiguous tariff areas, contradictory provider geography and malformed
+SKUs are rejected. Mexico's tariff-area mapping remains unresolved. Some
+Africa-related routes are also refused because the provider catalog has missing
+or duplicate geographic coverage; those limitations must be resolved before
+claiming full regional support. The command never substitutes a guessed or free
+rate. Without the flag, DR transfer remains excluded from the subtotal.
+
+All requested components must remain fresh when the result is emitted. The
+combined estimate remains incomplete and cannot authorize deployment or prove
+compliance with a spending ceiling. See [Storage Transfer pricing](https://cloud.google.com/storage-transfer/pricing)
+and [Cloud Storage network pricing](https://cloud.google.com/storage/pricing#network-pricing)
+for the distinction between regional-bucket copies and internal dual-region
+replication charges.
+
 ## Initial private application path
 
 New reviews include a logged TCP 27017 firewall targeting the host service

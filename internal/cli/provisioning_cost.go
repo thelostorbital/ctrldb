@@ -24,6 +24,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	account := set.String("account", "", "explicit account matching the reviewed plan")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
 	seconds := set.Int64("seconds", 0, "explicit continuous charged duration, at least 60 seconds")
+	copyBytes := set.Int64("dr-copy-bytes", -1, "forecast total bytes copied from home backup to DR; requires --storage-forecast")
 	storagePath := set.String("storage-forecast", "", "explicit four-bucket forecast file bound to this plan and duration")
 	natVMs := set.Int64("nat-assigned-vms", -1, "forecast concurrent VMs using NAT; requires all four NAT inputs")
 	natIPs := set.Int64("nat-external-ips", -1, "forecast allocated NAT IP count")
@@ -35,7 +36,11 @@ func (run *invocation) provisioningCost(args []string) int {
 	}
 	natRequested := false
 	storageRequested := false
+	copyRequested := false
 	set.Visit(func(f *flag.Flag) {
+		if f.Name == "dr-copy-bytes" {
+			copyRequested = true
+		}
 		if f.Name == "storage-forecast" {
 			storageRequested = true
 		}
@@ -43,7 +48,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			natRequested = true
 		}
 	})
-	if storageRequested && *storagePath == "" {
+	if (storageRequested && *storagePath == "") || (copyRequested && (!storageRequested || *copyBytes < 0)) {
 		return ExitUsage
 	}
 	natUsage := pricing.PublicNATUsage{Seconds: *seconds, AssignedVMs: *natVMs, ExternalIPs: *natIPs, InboundBytes: *natInbound, OutboundBytes: *natOutbound}
@@ -127,7 +132,21 @@ func (run *invocation) provisioningCost(args []string) int {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
-		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), *seconds, *asJSON)
+		var copyReceipt []byte
+		if copyRequested {
+			copyCost, err := client.ObservePlannedStorageCopyCost(ctx, plan, *seconds, *copyBytes)
+			if err != nil {
+				run.errorf("DR copy cost observation failed: %v", err)
+				return ExitPreconditionFailed
+			}
+			final, err := run.costTime(checked)
+			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !storage.FreshFor(plan, forecast, *seconds, final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
+				run.errorf("component pricing expired before output")
+				return ExitStalePlan
+			}
+			copyReceipt = copyCost.JSON()
+		}
+		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), copyReceipt, *seconds, *asJSON)
 	}
 	if natRequested {
 		return run.writeProvisioningCombinedCost(cost.JSON(), nat.JSON(), *seconds, *asJSON)
@@ -198,7 +217,7 @@ func (run *invocation) writeProvisioningCombinedCost(compute, nat []byte, second
 }
 
 // Inputs are receipts from fresh opaque provider results, never imported files.
-func (run *invocation) writeProvisioningStorageCost(compute, nat, storage []byte, seconds int64, asJSON bool) int {
+func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyCost []byte, seconds int64, asJSON bool) int {
 	type component struct {
 		Plan     string    `json:"planSha256"`
 		Subtotal int64     `json:"subtotalMicros"`
@@ -212,17 +231,24 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage []byte
 		return ExitError
 	}
 	total, until := base.Subtotal, base.Until
-	parts := [][]byte{storage}
-	if len(nat) > 0 {
-		parts = append(parts, nat)
+	type part struct {
+		raw    []byte
+		nested bool
 	}
-	for i, raw := range parts {
+	parts := []part{{storage, false}}
+	if len(nat) > 0 {
+		parts = append(parts, part{nat, true})
+	}
+	if len(copyCost) > 0 {
+		parts = append(parts, part{copyCost, false})
+	}
+	for _, p := range parts {
 		var c component
-		if json.Unmarshal(raw, &c) != nil || c.Plan != base.Plan || c.Until.IsZero() {
+		if json.Unmarshal(p.raw, &c) != nil || c.Plan != base.Plan || c.Until.IsZero() {
 			return ExitError
 		}
 		amount := c.Subtotal
-		if i == 1 {
+		if p.nested {
 			amount = c.Cost.Subtotal
 		}
 		if amount < 0 || total > math.MaxInt64-amount {
@@ -232,6 +258,10 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage []byte
 		if c.Until.Before(until) {
 			until = c.Until
 		}
+	}
+	scope := "compute-disks-standard-storage-and-optional-public-nat"
+	if len(copyCost) > 0 {
+		scope += "-and-dr-copy"
 	}
 	if asJSON {
 		return run.writeJSON(struct {
@@ -246,9 +276,10 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage []byte
 			Compute  json.RawMessage `json:"computeAndDisks"`
 			NAT      json.RawMessage `json:"publicNAT,omitempty"`
 			Storage  json.RawMessage `json:"storage"`
-		}{"PlannedInfrastructureAndStorageCostV1", base.Plan, false, "compute-disks-standard-storage-and-optional-public-nat", "USD", seconds, total, until, compute, nat, storage})
+			Copy     json.RawMessage `json:"backupCopy,omitempty"`
+		}{"PlannedInfrastructureAndStorageCostV1", base.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost})
 	}
-	run.outputf("Compute, disk, Standard storage and any requested NAT subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
-	run.outputf("Storage and NAT quantities are explicit forecast assumptions, not observed usage. Incomplete deployment estimate: transfer, replication, other storage classes, logging, secrets and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
+	run.outputf("Compute, disk, Standard storage and requested NAT/DR copy subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
+	run.outputf("Storage, NAT and DR copy quantities are explicit forecast assumptions, not observed usage. Include copy/list/metadata operations in the bucket forecasts. Incomplete deployment estimate: other transfer routes, other storage classes, logging, secrets and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
 	return ExitOK
 }

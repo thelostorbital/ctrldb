@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/bootreview"
 	"time"
 )
 
@@ -82,11 +83,7 @@ func (c *ReadClient) ObservePublicBootSource(ctx context.Context, r BootImageReq
 	if ctx.Err() != nil || finished.Before(now) || !finished.Before(until) {
 		return fail()
 	}
-	document, err := json.Marshal(struct {
-		Schema, Account, Project, ImageProject, Family string
-		Image, EffectivePolicy                         json.RawMessage
-		ObservedAt, ValidUntil                         time.Time
-	}{"PublicBootSourceV1", r.Account, r.Project, r.ImageProject, r.Family, pin.JSON(), policy.JSON(), started, until})
+	document, err := json.Marshal(bootreview.PublicBootSourceDocument{Schema: "PublicBootSourceV1", Account: r.Account, Project: r.Project, ImageProject: r.ImageProject, Family: r.Family, Image: pin.JSON(), EffectivePolicy: policy.JSON(), ObservedAt: started, ValidUntil: until})
 	if err != nil {
 		return fail()
 	}

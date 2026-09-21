@@ -44,6 +44,7 @@ type Step struct {
 }
 
 type planWire struct {
+	PublicBootSource       json.RawMessage          `json:"publicBootSource,omitempty"`
 	HostInstallation       json.RawMessage          `json:"hostInstallation,omitempty"`
 	HostInstallationSHA256 string                   `json:"hostInstallationSha256,omitempty"`
 	BootMetadata           json.RawMessage          `json:"bootMetadata,omitempty"`
@@ -78,6 +79,8 @@ type Plan struct{ encoded []byte }
 func (p Plan) JSON() []byte { return append([]byte(nil), p.encoded...) }
 
 type Request struct {
+	// PublicBootSource is saved review data; apply must observe its exact bindings again.
+	PublicBootSource json.RawMessage
 	// BootMetadata is a saved review receipt, not reconstituted live evidence.
 	BootMetadata json.RawMessage
 	// BootImage is saved review data; only the CLI provider boundary proves live reads.
@@ -143,6 +146,19 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
+	if len(r.PublicBootSource) > 0 {
+		request, err := BootImageRequest(c, r.Account)
+		if err != nil {
+			return Plan{}, err
+		}
+		until, err := bootreview.InspectPublicSource(r.PublicBootSource, request, r.BootImage, r.Now.UTC())
+		if err != nil {
+			return Plan{}, rejected("public boot source review")
+		}
+		if until.Before(expires) {
+			expires = until
+		}
+	}
 	if len(r.BootMetadata) > 0 {
 		until, err := bootreview.InspectMetadata(r.BootMetadata, r.Account, c.Project(), c.Zone(), r.Now.UTC())
 		if err != nil {
@@ -152,14 +168,15 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata json.RawMessage) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage) (Plan, error) {
 	wire := planWire{
-		BootMetadata: append(json.RawMessage(nil), metadata...),
-		BootImage:    append(json.RawMessage(nil), image...),
-		Schema:       "ProvisioningPlanV1", WorkflowID: domain.ProvisioningWorkflowID, Manifest: c.Manifest().JSON(), ManifestSHA256: c.Revision(), InventoryRevision: inventory,
+		PublicBootSource: append(json.RawMessage(nil), source...),
+		BootMetadata:     append(json.RawMessage(nil), metadata...),
+		BootImage:        append(json.RawMessage(nil), image...),
+		Schema:           "ProvisioningPlanV1", WorkflowID: domain.ProvisioningWorkflowID, Manifest: c.Manifest().JSON(), ManifestSHA256: c.Revision(), InventoryRevision: inventory,
 		Account: account, Project: c.Project(), Environment: c.Environment(), CreatedAt: created, ExpiresAt: expires,
 		Resources: resources, Steps: deploymentSteps(),
 		Blockers: []string{

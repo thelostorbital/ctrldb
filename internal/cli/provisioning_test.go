@@ -30,7 +30,7 @@ func provisioningCLIManifest(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Replace(string(content), "    target: three-member", "    target: single-member", 1)
+	text := strings.Replace(strings.Replace(string(content), "ubuntu-2404-lts-amd64", "ubuntu-2204-lts", 1), "    target: three-member", "    target: single-member", 1)
 	text = strings.Replace(text, "    subnet: ctrldb-staging\n", "    subnet: ctrldb-staging\n    networkProvisioning: {cidr: 10.20.0.0/24, router: ctrldb-staging-router, nat: ctrldb-staging-nat}\n", 1)
 	path := filepath.Join(t.TempDir(), "manifest.yaml")
 	if err := os.WriteFile(path, []byte(text), 0600); err != nil {

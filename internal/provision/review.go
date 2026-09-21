@@ -66,13 +66,23 @@ func Parse(encoded []byte) (Plan, error) {
 			return Plan{}, rejected("boot image review validity")
 		}
 	}
+	if len(wire.PublicBootSource) > 0 {
+		request, err := BootImageRequest(c, wire.Account)
+		if err != nil {
+			return Plan{}, err
+		}
+		until, err := bootreview.InspectPublicSource(wire.PublicBootSource, request, wire.BootImage, wire.CreatedAt)
+		if err != nil || wire.ExpiresAt.After(until) {
+			return Plan{}, rejected("public boot source review validity")
+		}
+	}
 	if len(wire.BootMetadata) > 0 {
 		until, err := bootreview.InspectMetadata(wire.BootMetadata, wire.Account, c.Project(), c.Zone(), wire.CreatedAt)
 		if err != nil || wire.ExpiresAt.After(until) {
 			return Plan{}, rejected("boot metadata review validity")
 		}
 	}
-	expected, err := encodeReview(c, resources, wire.Account, wire.InventoryRevision, wire.CreatedAt, wire.ExpiresAt, wire.BootImage, wire.BootMetadata)
+	expected, err := encodeReview(c, resources, wire.Account, wire.InventoryRevision, wire.CreatedAt, wire.ExpiresAt, wire.BootImage, wire.BootMetadata, wire.PublicBootSource)
 	if err != nil || !bytes.Equal(encoded, expected.encoded) {
 		return Plan{}, rejected("review is noncanonical, corrupt or differs from supported workflow")
 	}

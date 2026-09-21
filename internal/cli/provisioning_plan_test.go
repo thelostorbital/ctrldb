@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/thelostorbital/ctrldb/internal/bootreview"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"os"
 	"path/filepath"
@@ -98,6 +99,11 @@ type planningImageEvidence struct {
 }
 
 func (e planningImageEvidence) JSON() []byte { return append([]byte(nil), e.document...) }
+func (e planningImageEvidence) SourceJSON() []byte {
+	policy, _ := json.Marshal(bootreview.TrustedImagePolicyDocument{Schema: "TrustedImagePolicyV1", Account: e.request.Account, Project: e.request.Project, Publisher: e.request.ImageProject, ObservedAt: fixedNow, ValidUntil: fixedNow.Add(30 * time.Second), EffectivePolicy: json.RawMessage(`{"constraint":"constraints/compute.trustedImageProjects","listPolicy":{"allValues":"ALLOW"}}`)})
+	source, _ := json.Marshal(bootreview.PublicBootSourceDocument{Schema: "PublicBootSourceV1", Account: e.request.Account, Project: e.request.Project, ImageProject: e.request.ImageProject, Family: e.request.Family, Image: e.JSON(), EffectivePolicy: policy, ObservedAt: fixedNow, ValidUntil: fixedNow.Add(30 * time.Second)})
+	return source
+}
 func (e planningImageEvidence) FreshFor(r gcp.BootImageRequest, now time.Time) bool {
 	return r == e.request && !now.Before(fixedNow) && now.Before(fixedNow.Add(30*time.Second))
 }
@@ -162,6 +168,67 @@ func TestProvisioningPlanRefusesUnverifiedBootImage(t *testing.T) {
 			}
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatal("failed image check wrote artifact")
+			}
+		})
+	}
+}
+
+type planningSourceEvidence struct {
+	planningImageEvidence
+	source []byte
+}
+
+func (e planningSourceEvidence) SourceJSON() []byte { return append([]byte(nil), e.source...) }
+func TestProvisioningPlanBindsPublicSourceAndShortestWindow(t *testing.T) {
+	for _, fault := range []string{"valid", "missing", "foreign policy", "denied", "long window"} {
+		t.Run(fault, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "plan.json")
+			observer := imageObserverFunc(func(ctx context.Context, r gcp.BootImageRequest) (BootImageEvidence, error) {
+				value, err := (planningImageObserver{}).ObserveBootImage(ctx, r)
+				if err != nil {
+					return nil, err
+				}
+				image := value.(planningImageEvidence)
+				var source bootreview.PublicBootSourceDocument
+				_ = json.Unmarshal(image.SourceJSON(), &source)
+				source.ValidUntil = fixedNow.Add(15 * time.Second)
+				var policy bootreview.TrustedImagePolicyDocument
+				_ = json.Unmarshal(source.EffectivePolicy, &policy)
+				switch fault {
+				case "foreign policy":
+					policy.Project = "other-project"
+				case "denied":
+					policy.EffectivePolicy = json.RawMessage(strings.Replace(string(policy.EffectivePolicy), "ALLOW", "DENY", 1))
+				case "long window":
+					source.ValidUntil = fixedNow.Add(time.Minute)
+				}
+				source.EffectivePolicy, _ = json.Marshal(policy)
+				raw, _ := json.Marshal(source)
+				if fault == "missing" {
+					raw = nil
+				}
+				return planningSourceEvidence{image, raw}, nil
+			})
+			result := runCLI(t, Providers{Provisioning: planningCLIObserver(t, false), BootImage: observer, BootMetadata: planningMetadataObserver{}}, fixedNow, "provision", "plan", "--manifest", provisioningCLIManifest(t), "--account", fixtureAccount, "--plan-out", path)
+			data, readErr := os.ReadFile(path)
+			if fault != "valid" {
+				if result.code == ExitOK || !os.IsNotExist(readErr) {
+					t.Fatal("invalid public source produced saved plan", result)
+				}
+				return
+			}
+			if result.code != ExitOK || readErr != nil {
+				t.Fatal("source-bound plan failed", result, readErr)
+			}
+			var wire struct {
+				PublicBootSource json.RawMessage `json:"publicBootSource"`
+				ExpiresAt        time.Time       `json:"expiresAt"`
+			}
+			if json.Unmarshal(data, &wire) != nil || len(wire.PublicBootSource) == 0 || !wire.ExpiresAt.Equal(fixedNow.Add(15*time.Second)) {
+				t.Fatal("source evidence or minimum expiry lost")
+			}
+			if _, err := provision.Parse(data); err != nil {
+				t.Fatal("saved source-bound plan does not parse", err)
 			}
 		})
 	}

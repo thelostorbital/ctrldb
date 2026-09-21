@@ -92,7 +92,7 @@ func (run *invocation) provisioning(args []string) int {
 			return ExitPreconditionFailed
 		}
 		imageAt, err := run.sampleTime(now)
-		if err != nil || ctx.Err() != nil || image == nil || !image.FreshFor(imageRequest, imageAt) || !observed.FreshAt(imageAt) {
+		if err != nil || ctx.Err() != nil || image == nil || len(image.SourceJSON()) == 0 || !image.FreshFor(imageRequest, imageAt) || !observed.FreshAt(imageAt) {
 			run.errorf("boot image or inventory expired before planning")
 			return ExitStalePlan
 		}
@@ -107,7 +107,7 @@ func (run *invocation) provisioning(args []string) int {
 			return ExitStalePlan
 		}
 		now = metadataAt
-		plan, err := provision.Compile(provision.Request{Configuration: target, Inventory: observed, Account: *account, Now: now, BootImage: image.JSON(), BootMetadata: metadata.JSON()})
+		plan, err := provision.Compile(provision.Request{Configuration: target, Inventory: observed, Account: *account, Now: now, BootImage: image.JSON(), BootMetadata: metadata.JSON(), PublicBootSource: image.SourceJSON()})
 		if err != nil {
 			run.errorf("deployment plan rejected: %v", err)
 			return ExitPreconditionFailed

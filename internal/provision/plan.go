@@ -44,6 +44,7 @@ type Step struct {
 }
 
 type planWire struct {
+	StorageProfiles        []BucketStorageProfile   `json:"storageProfiles,omitempty"`
 	ApplicationFirewall    *NetworkCreationRequest  `json:"applicationFirewall,omitempty"`
 	NetworkRequests        []NetworkCreationRequest `json:"networkRequests,omitempty"`
 	EvidenceExpiresAt      *time.Time               `json:"evidenceExpiresAt,omitempty"`
@@ -171,10 +172,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview bool) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview bool) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -202,6 +203,13 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 	}
 	if len(metadata) == 0 {
 		wire.Blockers = append(wire.Blockers, "fresh inherited boot metadata review is required")
+	}
+	if storageReview {
+		profiles, err := renderBucketStorageProfiles(resources)
+		if err != nil {
+			return Plan{}, err
+		}
+		wire.StorageProfiles = profiles
 	}
 	var identityInputs deploymentResourceWire
 	if json.Unmarshal(c.Manifest().JSON(), &identityInputs) != nil {

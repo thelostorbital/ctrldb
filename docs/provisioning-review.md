@@ -54,6 +54,19 @@ bytes; they do not establish security acceptance or successful installation.
 `mutationReady` and `approvalReady` remain false. There is no usable
 `provision apply` command in this build.
 
+## Reviewed storage pricing profiles
+
+New plans record the intended regional Standard, flat-namespace bucket shape
+for audit, control, backup, and the independent DR location. These profiles bind
+bucket names and locations to the plan; they do not attest deployed settings,
+retention protection, IAM, or safe cleanup. Older plans remain readable but must
+be regenerated before using profiles that they did not originally contain.
+
+A Standard storage profile does not price objects after an Archive transition.
+Cost forecasts must account separately for lifecycle changes, retained versions,
+soft-deleted data, retention tails, and independent copies. Storage costs are not
+yet included in `provision cost`.
+
 ## Review compute and disk costs
 
 ```sh

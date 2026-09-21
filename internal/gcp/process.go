@@ -511,3 +511,20 @@ func (boundary *processBoundary) runSDKProjectIAM(ctx context.Context, request r
 	request.Arguments = []string{"-I", "-S", "-c", sdkProjectIAMProgram, runtime.root, string(data)}
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
+
+// runSDKDiskLabelIAM admits only the closed future-disk label context.
+func (boundary *processBoundary) runSDKDiskLabelIAM(ctx context.Context, request runner.Request, runtime sdkRuntime, target diskLabelIAMTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkDiskLabelIAMProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}

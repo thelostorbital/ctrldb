@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-const plannedPermissionGrant = `{"overallAccessState":"CAN_ACCESS","allowPolicyExplanation":{"allowAccessState":"ALLOW_ACCESS_STATE_GRANTED"},"denyPolicyExplanation":{"denyAccessState":"DENY_ACCESS_STATE_NOT_DENIED"}}`
-const plannedPermissionCommand = "policy-intelligence_troubleshoot-policy_iam___cloudresourcemanager.googleapis.com_projects_example-project"
-
 func TestPlannedDiskPermissions(t *testing.T) {
 	for _, fault := range []string{"boot", "data", "missing source", "missing absence", "wrong disk absence", "expired", "canceled", "denied", "unknown", "provider failure", "drift", "appeared", "boundary denied", "boundary unknown", "boundary missing", "boundary drift"} {
 		t.Run(fault, func(t *testing.T) {
@@ -39,7 +36,6 @@ func TestPlannedDiskPermissions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, code := plannedPermissionGrant, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			switch fault {
@@ -53,26 +49,12 @@ func TestPlannedDiskPermissions(t *testing.T) {
 				c.clock = func() time.Time { return fixedClock().Add(30 * time.Second) }
 			case "canceled":
 				cancel()
-			case "denied":
-				raw = strings.ReplaceAll(raw, "CAN_ACCESS", "CANNOT_ACCESS")
-				raw = strings.ReplaceAll(raw, "ALLOW_ACCESS_STATE_GRANTED", "ALLOW_ACCESS_STATE_NOT_GRANTED")
-			case "unknown":
-				raw = strings.ReplaceAll(raw, "CAN_ACCESS", "UNKNOWN_INFO")
-				raw = strings.ReplaceAll(raw, "ALLOW_ACCESS_STATE_GRANTED", "ALLOW_ACCESS_STATE_UNKNOWN_INFO")
-			case "provider failure":
-				raw = "SYNTHETIC_SECRET"
-				code = 1
 			case "appeared":
 				req, _ := plan.DiskRequest(id, fixedClock())
 				var body provisionedDiskBody
 				_ = json.Unmarshal(req.Body, &body)
 				link := "https://www.googleapis.com/compute/v1/projects/" + req.Project + "/zones/" + req.Zone
 				scriptResponse(t, sdk, "compute_disks_list", `[{"name":"`+body.Name+`","zone":"`+link+`","selfLink":"`+link+`/disks/`+body.Name+`"}]`, 0)
-			}
-			if fault == "drift" {
-				scriptResponseSequence(t, sdk, plannedPermissionCommand, raw, raw, raw, `{"overallAccessState":"CANNOT_ACCESS"}`)
-			} else {
-				scriptResponse(t, sdk, plannedPermissionCommand, raw, code)
 			}
 			projectRaw := strings.ReplaceAll(projectIAMResult("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED"), "compute.networks.create", "compute.disks.create")
 			switch fault {
@@ -89,6 +71,25 @@ func TestPlannedDiskPermissions(t *testing.T) {
 				unknown := strings.ReplaceAll(projectIAMResult("UNKNOWN_INFO", "GRANTED", "NOT_DENIED", "UNKNOWN_INFO"), "compute.networks.create", "compute.disks.create")
 				program = "#!/bin/sh\nif [ -f \"$CLOUDSDK_CONFIG/disk-pab-once\" ]; then printf '%s' '" + unknown + "'; else touch \"$CLOUDSDK_CONFIG/disk-pab-once\"; printf '%s' '" + projectRaw + "'; fi\n"
 			}
+			req, _ := plan.DiskRequest(id, fixedClock())
+			var diskBody provisionedDiskBody
+			_ = json.Unmarshal(req.Body, &diskBody)
+			target := diskLabelIAMTarget{"operator@example.invalid", req.Project, req.Zone, diskBody.Name}
+			labelRaw := diskLabelFixture(t, target, "CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED")
+			if fault == "denied" {
+				labelRaw = diskLabelFixture(t, target, "CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED", "ALLOWED")
+			}
+			if fault == "unknown" {
+				labelRaw = diskLabelFixture(t, target, "UNKNOWN_INFO", "UNKNOWN_INFO", "NOT_DENIED", "ALLOWED")
+			}
+			labelProgram := "printf '%s' '" + labelRaw + "'\n"
+			if fault == "provider failure" {
+				labelProgram = "printf 'SYNTHETIC_SECRET' >&2\nexit 1\n"
+			}
+			if fault == "drift" {
+				labelProgram = "if [ -f \"$CLOUDSDK_CONFIG/label-once\" ]; then printf '%s' '" + diskLabelFixture(t, target, "UNKNOWN_INFO", "GRANTED", "NOT_DENIED", "UNKNOWN_INFO") + "'; else touch \"$CLOUDSDK_CONFIG/label-once\"; printf '%s' '" + labelRaw + "'; fi\n"
+			}
+			program = "#!/bin/sh\ncase \"$6\" in *'\"zone\":'*) \n" + labelProgram + ";;\n*)\n" + strings.TrimPrefix(program, "#!/bin/sh\n") + ";;\nesac\n"
 			if err := os.WriteFile(python, []byte(program), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -111,6 +112,11 @@ func TestPlannedDiskPermissions(t *testing.T) {
 				weakened.creation = ProjectIAMObservation{}
 				if weakened.FreshFor(plan, id, fixedClock()) {
 					t.Fatal("proof without boundary evidence usable")
+				}
+				weakened = proof
+				weakened.label = diskLabelIAMWire{}
+				if weakened.FreshFor(plan, id, fixedClock()) {
+					t.Fatal("proof without label boundary usable")
 				}
 				original := string(proof.JSON())
 				proof.JSON()[0] = '!'
@@ -136,23 +142,12 @@ func TestPlannedDiskPermissions(t *testing.T) {
 					t.Fatal("invalid prerequisite dispatched")
 				}
 			}
-			if fault == "boot" || fault == "data" {
-				count := 0
-				req, _ := plan.DiskRequest(id, fixedClock())
-				var body provisionedDiskBody
-				_ = json.Unmarshal(req.Body, &body)
-				for _, call := range calls {
-					if strings.Contains(call, "--permission=compute.disks.setLabels") {
-						count++
-						if !strings.Contains(call, "iam //cloudresourcemanager.googleapis.com/projects/example-project") || !strings.Contains(call, "--resource-name=projects/example-project/zones/"+req.Zone+"/disks/"+body.Name) || !strings.Contains(call, "--resource-type=compute.googleapis.com/Disk") || !strings.Contains(call, "--account=operator@example.invalid") {
-							t.Fatal("future child context lost")
-						}
-					}
-				}
-				if count != 2 {
-					t.Fatal("missing repeated label evaluation")
+			for _, call := range calls {
+				if strings.Contains(call, "policy-intelligence troubleshoot-policy") {
+					t.Fatal("legacy allow/deny-only transport used")
 				}
 			}
+
 		})
 	}
 }

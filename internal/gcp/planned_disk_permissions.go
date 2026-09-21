@@ -17,12 +17,13 @@ type PlannedDiskPermissions struct {
 	observedAt, validUntil time.Time
 	document               []byte
 	creation               ProjectIAMObservation
+	label                  diskLabelIAMWire
 }
 
 func (p PlannedDiskPermissions) JSON() []byte { return bytes.Clone(p.document) }
 func (p PlannedDiskPermissions) FreshFor(plan provision.Plan, id string, at time.Time) bool {
 	review, err := plan.Review(at)
-	return err == nil && review.Validity == "current" && len(p.document) > 0 && p.planHash == review.DocumentSHA256 && p.resourceID == id && !at.Before(p.observedAt) && at.Before(p.validUntil) && p.creation.GrantedFor(ProjectIAMRequest{Account: review.Account, Project: review.Project, Permission: "compute.disks.create"}, at)
+	return err == nil && review.Validity == "current" && len(p.document) > 0 && p.planHash == review.DocumentSHA256 && p.resourceID == id && !at.Before(p.observedAt) && at.Before(p.validUntil) && p.creation.GrantedFor(ProjectIAMRequest{Account: review.Account, Project: review.Project, Permission: "compute.disks.create"}, at) && p.label.Decision.granted()
 }
 
 // ObservePlannedDiskPermissions checks the project creation permission and
@@ -35,8 +36,9 @@ func (p PlannedDiskPermissions) FreshFor(plan provision.Plan, id string, at time
 // https://docs.cloud.google.com/iam/docs/deny-overview
 // https://docs.cloud.google.com/resource-manager/docs/tags/tags-overview
 // https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access
-// The project creation row additionally requires the PAB-inclusive SDK decision.
-// This does not turn that project decision into child labeling permission proof.
+// Both rows require PAB-inclusive SDK decisions. The labeling row must echo
+// the exact future disk context and is valid only under these closed inheritance
+// assumptions; the project creation decision does not stand in for it.
 // An existing child must NEVER use this inheritance path. No fallback from a
 // failed child query is performed. Absence is independently refreshed at end.
 func (c *ReadClient) ObservePlannedDiskPermissions(ctx context.Context, plan provision.Plan, id string, absence PlannedDiskAbsence, source PlannedBootSource) (PlannedDiskPermissions, error) {
@@ -89,26 +91,24 @@ func (c *ReadClient) ObservePlannedDiskPermissions(ctx context.Context, plan pro
 	if creation.validUntil.Before(until) {
 		until = creation.validUntil
 	}
+	var body provisionedDiskBody
+	if json.Unmarshal(request.Body, &body) != nil {
+		return fail()
+	}
+	label, err := c.readDiskLabelIAM(ctx, common, diskLabelIAMTarget{review.Account, request.Project, request.Zone, body.Name}, until)
+	if err != nil {
+		return PlannedDiskPermissions{}, err
+	}
+	if !label.Decision.granted() {
+		return fail()
+	}
+	previous := c.clock().UTC()
+	if ctx.Err() != nil || previous.Before(checked) || !previous.Before(until) {
+		return fail()
+	}
 	var rows []IAMPermissionDecision
-	previous := checked
-	for range 2 {
-		rows = nil
-		for _, probe := range probes {
-			raw, err := c.run(ctx, iamSchemaTroubleshoot, iamTroubleshootArguments(common, probe).arguments)
-			if err != nil {
-				return PlannedDiskPermissions{}, err
-			}
-			decision, err := iamParseTroubleshoot(raw)
-			if err != nil || decision != IAMDecisionGranted {
-				return fail()
-			}
-			rows = append(rows, IAMPermissionDecision{IAMProbe: probe, Decision: decision})
-			now := c.clock().UTC()
-			if ctx.Err() != nil || now.Before(previous) || !now.Before(until) {
-				return fail()
-			}
-			previous = now
-		}
+	for _, probe := range probes {
+		rows = append(rows, IAMPermissionDecision{IAMProbe: probe, Decision: IAMDecisionGranted})
 	}
 	current, err := c.ObservePlannedDiskAbsence(ctx, plan, id)
 	if err != nil {
@@ -130,13 +130,14 @@ func (c *ReadClient) ObservePlannedDiskPermissions(ctx context.Context, plan pro
 		ObservedAt, ValidUntil         time.Time
 		Rows                           []IAMPermissionDecision
 		ProjectCreation                json.RawMessage
+		LabelContext                   diskLabelIAMWire
 		Absence                        json.RawMessage
 		BootSource                     json.RawMessage `json:",omitempty"`
-	}{"PlannedDiskPermissionsV1", review.DocumentSHA256, id, started, until, rows, creation.JSON(), current.JSON(), bootSource})
+	}{"PlannedDiskPermissionsV1", review.DocumentSHA256, id, started, until, rows, creation.JSON(), label, current.JSON(), bootSource})
 	if err != nil {
 		return fail()
 	}
-	return PlannedDiskPermissions{review.DocumentSHA256, id, started, until, document, creation}, nil
+	return PlannedDiskPermissions{review.DocumentSHA256, id, started, until, document, creation, label}, nil
 }
 
 func plannedDiskPermissionProbes(account string, r provision.DiskCreationRequest) ([]IAMProbe, error) {

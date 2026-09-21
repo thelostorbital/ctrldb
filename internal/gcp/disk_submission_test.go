@@ -4,7 +4,10 @@ package gcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +112,74 @@ func TestDiskSubmissionRejectsAmbiguousOrForeignResponses(t *testing.T) {
 	}
 	if _, err := (diskSubmission{}).readbackAttempt(a.Request, a.Disk, fixedClock()); err == nil {
 		t.Fatal("zero submission accepted")
+	}
+}
+
+func TestSubmittedDiskReadbackUsesOnlyOriginalIdentity(t *testing.T) {
+	for _, fault := range []string{"none", "zero", "request", "replacement", "attached", "pending", "changed", "canceled", "expired"} {
+		t.Run(fault, func(t *testing.T) {
+			c, sdk := testReadClient(t, "valid", 30*time.Second)
+			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			a, op, disk := diskInsertionFixture(t)
+			raw := strings.Replace(op, `"id":"3001"`, `"kind":"compute#operation","id":"3001"`, 1)
+			target := sdkDiskInsertTarget{Account: a.Account, Project: a.Request.Project, Zone: a.Request.Zone, RequestID: a.RequestID, Body: a.Request.Body}
+			s, err := parseDiskSubmission([]byte(raw), target, a.DispatchedAt, fixedClock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			initial := disk
+			switch fault {
+			case "zero":
+				s = diskSubmission{}
+			case "request":
+				a.Request.Project = "foreign-project"
+			case "replacement":
+				initial = strings.Replace(initial, `"id":"2001"`, `"id":"2999"`, 1)
+			case "attached":
+				initial = strings.Replace(initial, `"id":"2001"`, `"users":["foreign-instance"],"id":"2001"`, 1)
+			case "pending":
+				op = strings.Replace(op, `"status":"DONE"`, `"status":"RUNNING"`, 1)
+			case "changed":
+				disk = strings.Replace(disk, `"https://www.googleapis.com/compute/v1/`, `"https://compute.googleapis.com/compute/v1/`, 1)
+			case "expired":
+				calls := 0
+				c.clock = func() time.Time {
+					calls++
+					if calls > 3 {
+						return fixedClock().Add(time.Hour)
+					}
+					return fixedClock()
+				}
+			}
+			scriptResponseSequence(t, sdk, "compute_disks_describe_2001", initial, disk, disk)
+			scriptResponse(t, sdk, "compute_operations_describe_operation-example", op, 0)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if fault == "canceled" {
+				cancel()
+			}
+			got, err := c.observeSubmittedDisk(ctx, s, a.Request)
+			if fault == "none" {
+				if err != nil || got.observedAt.IsZero() || !got.disk.Matches(a.Account, a.Request, a.Disk, fixedClock()) {
+					t.Fatal("missing completed original readback", err)
+				}
+			} else if err == nil || !got.observedAt.IsZero() {
+				t.Fatal("unsafe completion", fault)
+			}
+			log := commandLog(t, sdk)
+			if (fault == "zero" || fault == "request" || fault == "canceled") && len(log) != 0 {
+				t.Fatal("invalid input reached provider", log)
+			}
+			for _, line := range log {
+				if strings.Contains(line, "disks describe") && !strings.Contains(line, "disks describe 2001 ") {
+					t.Fatal("name fallback", line)
+				}
+				if strings.Contains(line, "operations list") || strings.Contains(line, " create ") || strings.Contains(line, " delete ") {
+					t.Fatal("unexpected search/mutation", line)
+				}
+			}
+		})
 	}
 }

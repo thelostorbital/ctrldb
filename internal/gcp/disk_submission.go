@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"time"
 
@@ -95,4 +96,77 @@ func (s diskSubmission) readbackAttempt(request provision.DiskCreationRequest, d
 		return diskInsertAttempt{}, errDiskInsert
 	}
 	return a, nil
+}
+
+// observeSubmittedDisk derives the creation timestamp only from a read of the
+// submitted numeric disk ID, then verifies the original completed operation and
+// repeated disk state. It never looks up an operation or disk by a guessed name.
+// Pending/ambiguous outcomes remain errors; the durable caller retains its
+// submission and decides when to observe that same original operation again.
+func (c *ReadClient) observeSubmittedDisk(ctx context.Context, s diskSubmission, request provision.DiskCreationRequest) (diskInsertionObservation, error) {
+	var result diskInsertionObservation
+	fail := func() (diskInsertionObservation, error) {
+		result.observedAt = time.Time{}
+		result.validUntil = time.Time{}
+		return result, &ReadError{kind: ReadFailureIdentity, source: "submitted disk readback"}
+	}
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || len(s.response) == 0 || request.Project != s.target.Project || request.Zone != s.target.Zone || !bytes.Equal(request.Body, s.target.Body) {
+		return fail()
+	}
+	request.Body = bytes.Clone(request.Body)
+	request.CreationPermissions = append([]provision.PermissionTarget(nil), request.CreationPermissions...)
+	if request.ExpectedImage != nil {
+		image := *request.ExpectedImage
+		request.ExpectedImage = &image
+	}
+	started := c.clock().UTC()
+	until := started.Add(c.evidenceTTL)
+	if started.Before(s.receivedAt) {
+		return fail()
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
+	defer cancel()
+	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, zone: s.target.Zone})
+	if err != nil {
+		return fail()
+	}
+	raw, err := c.run(ctx, "submitted disk identity", hostDiskArguments(common, "disks", s.diskID, provisionedDiskProjection))
+	if err != nil {
+		return fail()
+	}
+	var wire provisionedDiskWire
+	if decodeNetworkProviderJSON(raw, &wire) != nil {
+		return fail()
+	}
+	created, err := time.Parse(time.RFC3339Nano, wire.Created)
+	if err != nil {
+		return fail()
+	}
+	id := ComputeIdentity{ID: wire.ID, Name: wire.Name, CreatedAt: created}
+	attempt, err := s.readbackAttempt(request, id, c.clock().UTC())
+	if err != nil {
+		return fail()
+	}
+	_, body, err := provisionedDiskInputs(s.target.Account, request, id, c.clock().UTC())
+	if err != nil {
+		return fail()
+	}
+	before, err := matchProvisionedDisk(raw, request, id, body)
+	if err != nil {
+		return fail()
+	}
+	result, err = c.observeProvisionedDiskInsertion(ctx, attempt)
+	if err != nil {
+		return result, err
+	}
+	var observed struct{ Disk json.RawMessage }
+	finished := c.clock().UTC()
+	if json.Unmarshal(result.disk.JSON(), &observed) != nil || !bytes.Equal(before, observed.Disk) || ctx.Err() != nil || finished.Before(started) || !finished.Before(until) {
+		return fail()
+	}
+	result.observedAt = started
+	if until.Before(result.validUntil) {
+		result.validUntil = until
+	}
+	return result, nil
 }

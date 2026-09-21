@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -76,4 +77,54 @@ func (catalog PricingCatalog) PricePlannedPublicNAT(plan provision.Plan, usage p
 		return fail()
 	}
 	return PlannedPublicNATCost{review.DocumentSHA256, usage, cost, until, data}, nil
+}
+
+// ObservePlannedPublicNATCost reads a complete current Networking catalog for
+// the saved router region, within one deadline bounded by the original plan.
+func (client *ReadClient) ObservePlannedPublicNATCost(ctx context.Context, plan provision.Plan, usage pricing.PublicNATUsage) (PlannedPublicNATCost, error) {
+	if client == nil || client.clock == nil || client.boundary == nil || ctx == nil || ctx.Err() != nil || usage.Seconds < 60 || usage.AssignedVMs < 1 {
+		return PlannedPublicNATCost{}, catalogReadError(ReadFailureInvalid)
+	}
+	if _, _, err := usage.BaseQuantity(pricing.PublicNATGateway); err != nil {
+		return PlannedPublicNATCost{}, catalogReadError(ReadFailureInvalid)
+	}
+	started := client.clock().UTC()
+	review, err := plan.Review(started)
+	if err != nil || review.Validity != "current" {
+		return PlannedPublicNATCost{}, catalogReadError(ReadFailureInvalid)
+	}
+	requests, err := plan.NetworkRequests(started)
+	if err != nil {
+		return PlannedPublicNATCost{}, catalogReadError(ReadFailureInvalid)
+	}
+	region := ""
+	for _, r := range requests {
+		if r.ResourceID == "router" {
+			if region != "" || r.Collection != "routers" || r.Project != review.Project {
+				return PlannedPublicNATCost{}, catalogReadError(ReadFailureIdentity)
+			}
+			region = r.Region
+		}
+	}
+	if region == "" {
+		return PlannedPublicNATCost{}, catalogReadError(ReadFailureIdentity)
+	}
+	until := started.Add(client.evidenceTTL)
+	if review.ExpiresAt.Before(until) {
+		until = review.ExpiresAt
+	}
+	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
+	defer cancel()
+	catalog, err := client.ObservePricingCatalog(ctx, PricingCatalogRequest{Account: review.Account, Project: review.Project, Region: region, Service: pricing.NetworkingCatalogService})
+	if err != nil {
+		return PlannedPublicNATCost{}, err
+	}
+	finished := client.clock().UTC()
+	if ctx.Err() != nil || finished.Before(started) || !finished.Before(until) {
+		return PlannedPublicNATCost{}, catalogReadError(ReadFailureInvalid)
+	}
+	if until.Before(catalog.validUntil) {
+		catalog.validUntil = until
+	}
+	return catalog.PricePlannedPublicNAT(plan, usage, finished)
 }

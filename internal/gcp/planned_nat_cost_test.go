@@ -4,6 +4,7 @@
 package gcp
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -107,5 +108,20 @@ func TestPlannedNATCostRefusesForeignCatalogOrInvalidUsage(t *testing.T) {
 	}
 	if _, err := catalog.PricePlannedPublicNAT(provision.Plan{}, usage, at); err == nil {
 		t.Fatal("missing plan accepted")
+	}
+}
+
+func TestPlannedNATObserverRejectsBeforeDispatch(t *testing.T) {
+	usage := pricing.PublicNATUsage{Seconds: 60, AssignedVMs: 1, ExternalIPs: 1}
+	if _, err := (*ReadClient)(nil).ObservePlannedPublicNATCost(context.Background(), provision.Plan{}, usage); err == nil {
+		t.Fatal("nil client accepted")
+	}
+	client, _, _ := pricingBridgeFixture(t, "exit 91\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, c := range []context.Context{nil, ctx, context.Background()} {
+		if _, err := client.ObservePlannedPublicNATCost(c, provision.Plan{}, usage); err == nil {
+			t.Fatal("canceled or missing plan accepted")
+		}
 	}
 }

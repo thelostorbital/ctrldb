@@ -7,6 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
+	"github.com/thelostorbital/ctrldb/internal/pricing"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/observation"
@@ -19,9 +23,25 @@ func (run *invocation) provisioningCost(args []string) int {
 	account := set.String("account", "", "explicit account matching the reviewed plan")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
 	seconds := set.Int64("seconds", 0, "explicit continuous charged duration, at least 60 seconds")
-	asJSON := set.Bool("json", false, "emit incomplete compute and disk cost receipt")
+	natVMs := set.Int64("nat-assigned-vms", -1, "forecast concurrent VMs using NAT; requires all four NAT inputs")
+	natIPs := set.Int64("nat-external-ips", -1, "forecast allocated NAT IP count")
+	natInbound := set.Int64("nat-inbound-bytes", -1, "forecast inbound NAT-processed bytes")
+	natOutbound := set.Int64("nat-outbound-bytes", -1, "forecast outbound NAT-processed bytes")
+	asJSON := set.Bool("json", false, "emit incomplete component cost receipt")
 	if err := set.Parse(args); err != nil || set.NArg() != 0 || *path == "" || *account == "" || *executable == "" || *seconds < 60 {
 		return ExitUsage
+	}
+	natRequested := false
+	set.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "nat-") {
+			natRequested = true
+		}
+	})
+	natUsage := pricing.PublicNATUsage{Seconds: *seconds, AssignedVMs: *natVMs, ExternalIPs: *natIPs, InboundBytes: *natInbound, OutboundBytes: *natOutbound}
+	if natRequested {
+		if _, _, err := natUsage.BaseQuantity(pricing.PublicNATGateway); err != nil || *natVMs < 1 {
+			return ExitUsage
+		}
 	}
 	raw, err := readLocalArtifact(*path, provision.MaxPlanBytes)
 	if err != nil {
@@ -60,6 +80,19 @@ func (run *invocation) provisioningCost(args []string) int {
 		run.errorf("infrastructure pricing expired before output")
 		return ExitStalePlan
 	}
+	if natRequested {
+		nat, err := client.ObservePlannedPublicNATCost(ctx, plan, natUsage)
+		if err != nil {
+			run.errorf("NAT cost observation failed: %v", err)
+			return ExitPreconditionFailed
+		}
+		checked, err := run.costTime(finished)
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !nat.FreshFor(plan, natUsage, checked) {
+			run.errorf("component pricing expired before output")
+			return ExitStalePlan
+		}
+		return run.writeProvisioningCombinedCost(cost.JSON(), nat.JSON(), *seconds, *asJSON)
+	}
 	if *asJSON {
 		return run.writeJSON(json.RawMessage(cost.JSON()))
 	}
@@ -83,4 +116,44 @@ func (run *invocation) costTime(notBefore time.Time) (time.Time, error) {
 		return time.Time{}, errors.New("pricing clock unavailable or moved backward")
 	}
 	return now, nil
+}
+
+func (run *invocation) writeProvisioningCombinedCost(compute, nat []byte, seconds int64, asJSON bool) int {
+	var first struct {
+		Subtotal int64     `json:"subtotalMicros"`
+		Until    time.Time `json:"validUntil"`
+		Plan     string    `json:"planSha256"`
+	}
+	var second struct {
+		Cost struct {
+			Subtotal int64 `json:"subtotalMicros"`
+		} `json:"cost"`
+		Until time.Time `json:"validUntil"`
+		Plan  string    `json:"planSha256"`
+	}
+	if json.Unmarshal(compute, &first) != nil || json.Unmarshal(nat, &second) != nil || first.Plan == "" || first.Plan != second.Plan || first.Subtotal < 0 || second.Cost.Subtotal < 0 || first.Subtotal > math.MaxInt64-second.Cost.Subtotal {
+		return ExitError
+	}
+	total := first.Subtotal + second.Cost.Subtotal
+	until := first.Until
+	if second.Until.Before(until) {
+		until = second.Until
+	}
+	if asJSON {
+		return run.writeJSON(struct {
+			Schema   string          `json:"schema"`
+			Plan     string          `json:"planSha256"`
+			Complete bool            `json:"completeDeploymentEstimate"`
+			Scope    string          `json:"scope"`
+			Currency string          `json:"currency"`
+			Seconds  int64           `json:"seconds"`
+			Subtotal int64           `json:"subtotalMicros"`
+			Until    time.Time       `json:"validUntil"`
+			Compute  json.RawMessage `json:"computeAndDisks"`
+			NAT      json.RawMessage `json:"publicNAT"`
+		}{"PlannedComputeAndNATCostV1", first.Plan, false, "compute-disks-and-public-nat-only", "USD", seconds, total, until, compute, nat})
+	}
+	run.outputf("Compute, disk and public NAT subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
+	run.outputf("NAT quantities are explicit forecast assumptions, not observed allocation. Incomplete deployment estimate: outbound transfer, backup storage, replication, logging, secrets and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
+	return ExitOK
 }

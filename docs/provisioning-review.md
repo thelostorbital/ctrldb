@@ -81,6 +81,34 @@ and zonal standard, balanced, or SSD Persistent Disk. Unsupported shapes,
 changed inventory, missing prices, cancellation, and expired observations fail
 without a partial successful estimate. No resources are created.
 
+## Add an explicit NAT forecast
+
+Supply all four NAT inputs to include public NAT in the same subtotal:
+
+```sh
+ctrldb provision cost --plan deployment-review.json \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud \
+  --seconds 2678400 --nat-assigned-vms 1 --nat-external-ips 1 \
+  --nat-inbound-bytes 1073741824 --nat-outbound-bytes 1073741824 --json
+```
+
+These numbers are an illustrative forecast, not defaults or observed allocations.
+Choose the VM and allocated external-IP counts and traffic in each direction for
+one continuous interval. Both traffic directions incur NAT processing charges.
+The current profile supports 1–32 assigned VMs; changing counts over time
+requires separate intervals. An automatically allocated NAT does not guarantee
+that it will use the forecast IP count.
+
+The command reads the public Networking catalog and binds the result to the
+saved router request and all four assumptions. Compute, disk and NAT evidence
+must all remain fresh when the result is emitted; a failed or stale component
+produces no successful partial output. Without the four flags, the command
+retains its compute-and-disk-only output.
+
+The combined result is still incomplete: outbound network transfer, backup and
+DR storage, replication, logging, secrets and other services remain unpriced.
+It cannot authorize deployment or prove compliance with the monthly ceiling.
+
 ## Initial private application path
 
 New reviews include a logged TCP 27017 firewall targeting the host service

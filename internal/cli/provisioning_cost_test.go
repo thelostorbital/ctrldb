@@ -3,7 +3,10 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,5 +50,61 @@ func TestPricingClockPreservesAcquisitionPrecision(t *testing.T) {
 	run.environment.Now = func() time.Time { return time.Time{} }
 	if _, err := run.costTime(time.Time{}); err == nil {
 		t.Fatal("zero clock accepted")
+	}
+}
+
+func TestProvisioningCostRejectsPartialNATAssumptionsBeforeProvider(t *testing.T) {
+	base := []string{"provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/nonexistent/gcloud", "--seconds", "60"}
+	for _, flags := range [][]string{
+		{"--nat-assigned-vms", "1"},
+		{"--nat-external-ips", "-1"},
+		{"--nat-assigned-vms", "1", "--nat-external-ips", "1", "--nat-inbound-bytes", "0"},
+		{"--nat-assigned-vms", "0", "--nat-external-ips", "1", "--nat-inbound-bytes", "0", "--nat-outbound-bytes", "0"},
+		{"--nat-assigned-vms", "33", "--nat-external-ips", "1", "--nat-inbound-bytes", "0", "--nat-outbound-bytes", "0"},
+		{"--nat-assigned-vms", "1", "--nat-external-ips", "0", "--nat-inbound-bytes", "0", "--nat-outbound-bytes", "0"},
+	} {
+		args := append(append([]string{}, base...), flags...)
+		got := runCLI(t, Providers{}, fixedNow, args...)
+		if got.code != ExitUsage || got.stdout != "" {
+			t.Fatal(got)
+		}
+	}
+}
+func TestProvisioningCombinedCostPreservesLimitsAndRefusesOverflow(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":1000000,"validUntil":"2026-09-01T12:02:00Z"}`)
+	nat := []byte(`{"planSha256":"same","cost":{"subtotalMicros":96400},"validUntil":"2026-09-01T12:01:00Z"}`)
+	var out bytes.Buffer
+	run := invocation{stdout: &out}
+	if code := run.writeProvisioningCombinedCost(compute, nat, 3600, true); code != ExitOK {
+		t.Fatal(code)
+	}
+	var wire struct {
+		Subtotal int64  `json:"subtotalMicros"`
+		Until    string `json:"validUntil"`
+		Complete bool   `json:"completeDeploymentEstimate"`
+		Scope    string
+		Compute  json.RawMessage `json:"computeAndDisks"`
+		NAT      json.RawMessage `json:"publicNAT"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire.Subtotal != 1096400 || wire.Until != "2026-09-01T12:01:00Z" || wire.Complete || wire.Scope != "compute-disks-and-public-nat-only" || len(wire.Compute) == 0 || len(wire.NAT) == 0 {
+		t.Fatal("lost subtotal/evidence/deadline", out.String())
+	}
+	out.Reset()
+	if code := run.writeProvisioningCombinedCost(compute, nat, 3600, false); code != ExitOK || !strings.Contains(out.String(), "cannot authorize apply") || !strings.Contains(out.String(), "forecast assumptions") {
+		t.Fatal(code, out.String())
+	}
+	for _, bad := range []string{
+		`{"planSha256":"other","cost":{"subtotalMicros":1}}`,
+		`{"planSha256":"same","cost":{"subtotalMicros":9223372036854775807}}`,
+		`{"planSha256":"same","cost":{"subtotalMicros":-1}}`,
+		`{`,
+	} {
+		out.Reset()
+		if code := run.writeProvisioningCombinedCost(compute, []byte(bad), 3600, true); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial output", code, out.String())
+		}
 	}
 }

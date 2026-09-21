@@ -1,0 +1,158 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+type diskStepProvider struct {
+	clock             *coordinatorClock
+	directory         string
+	operation         string
+	fault             string
+	inserts, verifies int
+	cancel            context.CancelFunc
+}
+
+func (p *diskStepProvider) RevalidateDisk(_ context.Context, _ DeploymentOwnershipScope, r provision.DiskCreationRequest, e OwnershipEvidence) error {
+	if !e.FreshAt(p.clock.Now()) {
+		return errors.New("stale")
+	}
+	r.Body[0] = '!' // Must not change stored intent.
+	if p.fault == "denied" {
+		return errors.New("denied")
+	}
+	if p.fault == "expired-before" {
+		p.clock.Advance(time.Hour)
+	}
+	return nil
+}
+func (p *diskStepProvider) InsertDisk(_ context.Context, r provision.DiskCreationRequest, id string) ([]byte, error) {
+	p.inserts++
+	path := filepath.Join(p.directory, "deployment-disk-"+p.operation+"-data-disk.intent.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var intent struct {
+		RequestID string
+		Request   provision.DiskCreationRequest
+	}
+	if json.Unmarshal(raw, &intent) != nil || intent.RequestID != id || !json.Valid(intent.Request.Body) || !json.Valid(r.Body) {
+		return nil, errors.New("intent missing before dispatch")
+	}
+	p.clock.Advance(time.Second)
+	if p.fault == "canceled" {
+		p.cancel()
+	}
+	if p.fault == "expired-after" {
+		p.clock.Advance(time.Hour)
+	}
+	if p.fault == "intent-replaced" {
+		if err := os.Rename(path, path+".old"); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			return nil, err
+		}
+	}
+	if p.fault == "transport" {
+		return []byte(`{"id":"12345"}`), errors.New("SYNTHETIC_SECRET_PROVIDER_ERROR")
+	}
+	return []byte(`{"id":"12345"}`), nil
+}
+func (p *diskStepProvider) VerifyDisk(_ context.Context, _ provision.DiskCreationRequest, _ string, raw []byte, _ time.Time) ([]byte, error) {
+	p.verifies++
+	if string(raw) != `{"id":"12345"}` {
+		return nil, errors.New("response changed")
+	}
+	raw[0] = '!'
+	if p.fault == "verification" {
+		return nil, errors.New("verification failed")
+	}
+	if p.fault == "expired-verification" {
+		p.clock.Advance(time.Hour)
+	}
+	if p.fault == "backward-verification" {
+		p.clock.Advance(-time.Second)
+	}
+	return []byte(`{"originalDiskId":"12345","verified":true}`), nil
+}
+func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
+	for _, fault := range []string{"none", "denied", "expired-before", "existing-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
+		t.Run(fault, func(t *testing.T) {
+			o, _, clock := deploymentOptions(t)
+			manager, err := acquireDeploymentOwnership(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { stopDeploymentManager(t, manager) })
+			owner, err := bindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record), clock.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(time.Second)
+			directory := fixtureStateDirectory(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			provider := &diskStepProvider{clock: clock, directory: directory.path, operation: o.Record.OperationID, fault: fault, cancel: cancel}
+			request := provision.DiskCreationRequest{ResourceID: "data-disk", Project: o.Record.Project, Zone: "us-central1-a", Body: json.RawMessage(`{"name":"example-disk"}`)}
+			step, err := newDeploymentDiskStep(owner, request, directory, provider, clock.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix := filepath.Join(directory.path, "deployment-disk-"+o.Record.OperationID+"-data-disk.")
+			if fault == "existing-intent" {
+				if err := os.WriteFile(prefix+"intent.json", []byte("existing"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			response, err := step.Execute(ctx)
+			if fault == "none" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(prefix + "verified.json"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil {
+				t.Fatal("failed step completed")
+			}
+			before := fault == "denied" || fault == "expired-before" || fault == "existing-intent"
+			expected := 1
+			if before {
+				expected = 0
+			}
+			if provider.inserts != expected {
+				t.Fatal("unexpected insertion count", provider.inserts)
+			}
+			if !before && string(response) != `{"id":"12345"}` {
+				t.Fatal("partial response lost")
+			}
+			if !before && fault != "intent-replaced" {
+				raw, err := os.ReadFile(prefix + "result.json")
+				if err != nil || strings.Contains(string(raw), "SYNTHETIC_SECRET") {
+					t.Fatal("original result not safely saved", err)
+				}
+			}
+			if fault != "none" {
+				if _, err := os.Stat(prefix + "verified.json"); !os.IsNotExist(err) {
+					t.Fatal("failure marked verified")
+				}
+			}
+			if _, err := step.Execute(context.Background()); err == nil || provider.inserts != expected {
+				t.Fatal("step resent")
+			}
+		})
+	}
+}

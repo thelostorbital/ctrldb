@@ -13,11 +13,12 @@ import (
 // execution authority. Dependencies must resolve to original creation receipts
 // and be freshly revalidated; matching names alone never admit attachment.
 type InstanceCreationRequest struct {
-	Project               string          `json:"project"`
-	Zone                  string          `json:"zone"`
-	DependsOn             []string        `json:"dependsOn"`
-	RequiredRevalidations []string        `json:"requiredRevalidations"`
-	Body                  json.RawMessage `json:"body"`
+	CreationPermissions   []PermissionTarget `json:"creationPermissions"`
+	Project               string             `json:"project"`
+	Zone                  string             `json:"zone"`
+	DependsOn             []string           `json:"dependsOn"`
+	RequiredRevalidations []string           `json:"requiredRevalidations"`
+	Body                  json.RawMessage    `json:"body"`
 }
 type instanceDisk struct {
 	Source     string `json:"source"`
@@ -137,5 +138,5 @@ func renderInstanceRequest(c config.ProvisioningConfiguration, disks []DiskCreat
 	if err != nil {
 		return nil, rejected("instance request encoding")
 	}
-	return &InstanceCreationRequest{Project: c.Project(), Zone: c.Zone(), DependsOn: []string{"boot-disk", "data-disk", "network", "subnet", "address", "host-identity", "admin-firewall"}, RequiredRevalidations: []string{"original dependency incarnations and unused disk attachments", "reserved private address ownership and subnet binding", "host identity incarnation and least-privilege IAM", "project metadata contains no startup or shutdown scripts", "machine, image, Shielded VM and SCSI compatibility", "creation permissions, cost approval and uninterrupted ownership"}, Body: encoded}, nil
+	return &InstanceCreationRequest{CreationPermissions: instanceCreationPermissions(c), Project: c.Project(), Zone: c.Zone(), DependsOn: []string{"boot-disk", "data-disk", "network", "subnet", "address", "host-identity", "admin-firewall"}, RequiredRevalidations: []string{"original dependency incarnations and unused disk attachments", "reserved private address ownership and subnet binding", "host identity incarnation and least-privilege IAM", "project metadata contains no startup or shutdown scripts", "machine, image, Shielded VM and SCSI compatibility", "creation permissions, cost approval and uninterrupted ownership"}, Body: encoded}, nil
 }

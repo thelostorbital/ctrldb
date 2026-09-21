@@ -17,11 +17,12 @@ import (
 // absence/permissions/ownership, retain insert-operation identity and read back
 // the original disk incarnation before using it or deriving cleanup custody.
 type DiskCreationRequest struct {
-	ResourceID    string                `json:"resourceId"`
-	Project       string                `json:"project"`
-	Zone          string                `json:"zone"`
-	Body          json.RawMessage       `json:"body"`
-	ExpectedImage *DiskImageExpectation `json:"expectedImage,omitempty"`
+	CreationPermissions []PermissionTarget    `json:"creationPermissions"`
+	ResourceID          string                `json:"resourceId"`
+	Project             string                `json:"project"`
+	Zone                string                `json:"zone"`
+	Body                json.RawMessage       `json:"body"`
+	ExpectedImage       *DiskImageExpectation `json:"expectedImage,omitempty"`
 }
 
 // The API's sourceImageId is output-only. Therefore the exact source incarnation
@@ -102,6 +103,10 @@ func renderDiskRequests(c config.ProvisioningConfiguration, account string, imag
 		item := DiskCreationRequest{ResourceID: disk.id, Project: c.Project(), Zone: c.Zone(), Body: body}
 		if disk.source != "" {
 			item.ExpectedImage = &DiskImageExpectation{source, pin.Image.ID, pin.Image.CreatedAt}
+		}
+		item.CreationPermissions = diskCreationPermissions(c, disk.id, item.ExpectedImage)
+		if len(item.CreationPermissions) == 0 {
+			return nil, rejected("disk permission scope")
 		}
 		result = append(result, item)
 	}

@@ -41,11 +41,6 @@ func (a *protectionExchangeAuthority) ObserveHostFrame(_ context.Context, f Cont
 		if json.Unmarshal(f.Document, &p) != nil {
 			return errControllerChannel
 		}
-		// Synthetic receipt is intentionally test-only; production must validate
-		// original escrow/storage receipt identities and permission evidence.
-		if string(p.Receipt) != "{}" {
-			return errControllerChannel
-		}
 		a.results = append(a.results, p.Kind)
 	}
 	f.Document[0] ^= 1 // controller must retain its own immutable event bytes
@@ -108,6 +103,7 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 	defer func() { _ = server.Close() }()
 	_ = server.SetDeadline(time.Now().Add(8 * time.Second))
 	initialized, pending := false, false
+	var escrowReceipt json.RawMessage
 	for {
 		frame, err := readControllerFrame(server)
 		if err != nil {
@@ -150,17 +146,39 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 				if fault == "wrong-result" {
 					kind = "storage"
 				}
-				result := protectionResultEvent{"HostControllerProtectionResultV1", kind, json.RawMessage(`{}`), fault != "failed-result", false}
+				result := protectionResultEvent{"HostControllerProtectionResultV1", kind, escrowReceipt, fault != "failed-result", false}
 				if writeControllerFrame(server, "protection-result", result) != nil {
 					return
 				}
 			}
 		case "escrow":
 			commands <- frame.Kind
+			var permit EscrowProtectionPermit
+			if json.Unmarshal(frame.Document, &permit) != nil {
+				return
+			}
+			desired, err := host.RenderProvisionedEscrow(c.input.configuration)
+			if err != nil {
+				return
+			}
+			receipt := testEscrowReceipt(permit, desired, time.Now().UTC())
+			if fault == "foreign-receipt" {
+				receipt.ClaimSHA256 = strings.Repeat("0", 64)
+			}
+			if fault == "failed-result" {
+				receipt.Complete = false
+				receipt.Versions = receipt.Versions[:1]
+			}
+			escrowReceipt, _ = json.Marshal(receipt)
 			pending = true
 		case "storage":
 			commands <- frame.Kind
-			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "storage", json.RawMessage(`{}`), true, false}) != nil {
+			var permit PBMStorageProtectionPermit
+			if json.Unmarshal(frame.Document, &permit) != nil {
+				return
+			}
+			receipt, _ := json.Marshal(testStorageReceipt(permit, time.Now().UTC()))
+			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "storage", receipt, true, false}) != nil {
 				return
 			}
 		default:
@@ -168,7 +186,8 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 		}
 	}
 }
-func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
+func protectionInputFixture(t *testing.T) (ValidatedRunnerInput, RunnerInput, ed25519.PublicKey, ed25519.PrivateKey) {
+	t.Helper()
 	_, raw, _, _, _ := enrollmentFixture(t)
 	var outer SessionEnrollmentInput
 	var runner RunnerInput
@@ -211,7 +230,12 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"valid", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result"} {
+	return input, runner, public, key
+}
+
+func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
+	input, runner, public, key := protectionInputFixture(t)
+	for _, fault := range []string{"valid", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
 			commands := make(chan string, 4)
@@ -238,9 +262,12 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				if !slices.Equal(sent, []string{"escrow", "storage"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 2 {
 					t.Fatalf("missing sequential dispatch or continued ownership: %v %v %d %d", sent, a.results, a.recorded, c.protectionCompleted)
 				}
-			} else if fault == "wrong-result" || fault == "failed-result" {
+			} else if fault == "wrong-result" || fault == "failed-result" || fault == "foreign-receipt" {
 				if !slices.Equal(sent, []string{"escrow"}) || a.recorded < 2 {
 					t.Fatal("failed escrow retried or ownership stalled", sent, a.recorded)
+				}
+				if fault == "foreign-receipt" && len(a.results) != 0 {
+					t.Fatal("foreign receipt reached persistence")
 				}
 				if fault == "failed-result" && !slices.Equal(a.results, []string{"escrow"}) {
 					t.Fatal("partial failure evidence lost")

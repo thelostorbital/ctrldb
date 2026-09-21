@@ -63,6 +63,14 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 	if a.BeforeProtection(ctx, kind, bytes.Clone(document), bytes.Clone(signature)) != nil || ctx.Err() != nil || c.verifyProtectionCommand(kind, document, signature, time.Now().UTC()) != nil {
 		return errControllerChannel
 	}
+	if kind == "escrow" {
+		c.protectionEscrow, err = VerifyEscrowPermit(c.key, document, signature, time.Now().UTC())
+	} else {
+		c.protectionStorage, err = VerifyPBMStoragePermit(c.key, document, signature, time.Now().UTC())
+	}
+	if err != nil {
+		return errControllerChannel
+	}
 	c.protectionPending = kind // Any partial write is uncertain; never dispatch again.
 	if writeSignedControllerFrame(c.stream, kind, document, signature) != nil || ctx.Err() != nil {
 		return errControllerChannel
@@ -141,7 +149,19 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 		if err != nil || !bytes.Equal(canonical, frame.Document) || p.Schema != "HostControllerProtectionResultV1" || p.Kind != c.protectionPending || p.Terminal {
 			return errControllerChannel
 		}
-		// Receipt validation is mandatory in ObserveHostFrame before acceptance.
+		if p.Kind == "escrow" {
+			desired, err := host.RenderProvisionedEscrow(c.input.configuration)
+			if err != nil || c.protectionEscrow.ValidateEscrowReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
+				return errControllerChannel
+			}
+		} else {
+			desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+			if err != nil || c.protectionStorage.ValidateStorageReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
+				return errControllerChannel
+			}
+		}
+		// Independent protection verification and persistence remain mandatory
+		// in ObserveHostFrame before acceptance.
 	default:
 		return errControllerChannel
 	}

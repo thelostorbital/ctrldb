@@ -115,3 +115,22 @@ func renderDiskRequests(c config.ProvisioningConfiguration, account string, imag
 	}
 	return result, nil
 }
+
+// DiskRequest returns a detached exact request from a current review. It grants
+// no approval, provider permission, absence evidence or creation custody.
+func (p Plan) DiskRequest(id string, at time.Time) (DiskCreationRequest, error) {
+	review, err := p.Review(at)
+	if err != nil || review.Validity != "current" || (id != "boot-disk" && id != "data-disk") {
+		return DiskCreationRequest{}, rejected("disk review unavailable or expired")
+	}
+	var wire planWire
+	if json.Unmarshal(p.encoded, &wire) != nil {
+		return DiskCreationRequest{}, rejected("disk review document")
+	}
+	for _, request := range wire.DiskRequests {
+		if request.ResourceID == id {
+			return request, nil
+		}
+	}
+	return DiskCreationRequest{}, rejected("disk review missing")
+}

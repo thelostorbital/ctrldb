@@ -236,6 +236,13 @@ func catalogRegionMatches(sku catalogSKUWire, region string) bool {
 	if !uniqueCatalogLocations(sku.Regions) || !uniqueCatalogLocations(geo.Regions) {
 		return false
 	}
+	// Live Cloud Storage inter-region transfer tariffs omit geoTaxonomy while
+	// explicitly declaring serviceRegions=["global"]. Accept only this exact
+	// product shape; route applicability is checked by the transfer selector.
+	if geo.Type == "" && len(geo.Regions) == 0 && len(sku.Regions) == 1 && sku.Regions[0] == "global" &&
+		sku.Category == (CatalogCategory{ServiceDisplayName: "Cloud Storage", ResourceFamily: "Network", ResourceGroup: "InterregionEgress", UsageType: "OnDemand"}) {
+		return true
+	}
 	if geo.Type == "GLOBAL" {
 		// Live global SKUs may enumerate specific locations as well as "global".
 		// Respect an explicit availability list rather than inferring region aliases.
@@ -247,7 +254,8 @@ func catalogRegionMatches(sku catalogSKUWire, region string) bool {
 	if geo.Type == "REGIONAL" && len(geo.Regions) != 1 {
 		return false
 	}
-	return slices.Contains(geo.Regions, region) && slices.Contains(sku.Regions, region)
+	globalTransfer := len(sku.Regions) == 1 && sku.Regions[0] == "global" && sku.Category == (CatalogCategory{ServiceDisplayName: "Cloud Storage", ResourceFamily: "Network", ResourceGroup: "InterregionEgress", UsageType: "OnDemand"})
+	return slices.Contains(geo.Regions, region) && (slices.Contains(sku.Regions, region) || globalTransfer)
 }
 
 func uniqueCatalogLocations(locations []string) bool {

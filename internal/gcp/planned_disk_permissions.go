@@ -16,12 +16,13 @@ type PlannedDiskPermissions struct {
 	planHash, resourceID   string
 	observedAt, validUntil time.Time
 	document               []byte
+	creation               ProjectIAMObservation
 }
 
 func (p PlannedDiskPermissions) JSON() []byte { return bytes.Clone(p.document) }
 func (p PlannedDiskPermissions) FreshFor(plan provision.Plan, id string, at time.Time) bool {
 	review, err := plan.Review(at)
-	return err == nil && review.Validity == "current" && len(p.document) > 0 && p.planHash == review.DocumentSHA256 && p.resourceID == id && !at.Before(p.observedAt) && at.Before(p.validUntil)
+	return err == nil && review.Validity == "current" && len(p.document) > 0 && p.planHash == review.DocumentSHA256 && p.resourceID == id && !at.Before(p.observedAt) && at.Before(p.validUntil) && p.creation.GrantedFor(ProjectIAMRequest{Account: review.Account, Project: review.Project, Permission: "compute.disks.create"}, at)
 }
 
 // ObservePlannedDiskPermissions checks the project creation permission and
@@ -34,6 +35,8 @@ func (p PlannedDiskPermissions) FreshFor(plan provision.Plan, id string, at time
 // https://docs.cloud.google.com/iam/docs/deny-overview
 // https://docs.cloud.google.com/resource-manager/docs/tags/tags-overview
 // https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access
+// The project creation row additionally requires the PAB-inclusive SDK decision.
+// This does not turn that project decision into child labeling permission proof.
 // An existing child must NEVER use this inheritance path. No fallback from a
 // failed child query is performed. Absence is independently refreshed at end.
 func (c *ReadClient) ObservePlannedDiskPermissions(ctx context.Context, plan provision.Plan, id string, absence PlannedDiskAbsence, source PlannedBootSource) (PlannedDiskPermissions, error) {
@@ -74,8 +77,20 @@ func (c *ReadClient) ObservePlannedDiskPermissions(ctx context.Context, plan pro
 	if err != nil {
 		return PlannedDiskPermissions{}, err
 	}
+	creationRequest := ProjectIAMRequest{Account: review.Account, Project: request.Project, Permission: "compute.disks.create"}
+	creation, err := c.ObserveProjectIAM(ctx, creationRequest)
+	if err != nil {
+		return PlannedDiskPermissions{}, err
+	}
+	checked := c.clock().UTC()
+	if ctx.Err() != nil || checked.Before(started) || !checked.Before(until) || creation.projectNumber != common.projectNumber || !creation.GrantedFor(creationRequest, checked) {
+		return fail()
+	}
+	if creation.validUntil.Before(until) {
+		until = creation.validUntil
+	}
 	var rows []IAMPermissionDecision
-	previous := started
+	previous := checked
 	for range 2 {
 		rows = nil
 		for _, probe := range probes {
@@ -100,7 +115,7 @@ func (c *ReadClient) ObservePlannedDiskPermissions(ctx context.Context, plan pro
 		return PlannedDiskPermissions{}, err
 	}
 	finished := c.clock().UTC()
-	if ctx.Err() != nil || finished.Before(previous) || !finished.Before(until) || !current.FreshFor(plan, id, finished) || (request.ExpectedImage != nil && !source.FreshFor(plan, finished)) {
+	if ctx.Err() != nil || finished.Before(previous) || !finished.Before(until) || !current.FreshFor(plan, id, finished) || !creation.GrantedFor(creationRequest, finished) || (request.ExpectedImage != nil && !source.FreshFor(plan, finished)) {
 		return fail()
 	}
 	if current.validUntil.Before(until) {
@@ -114,13 +129,14 @@ func (c *ReadClient) ObservePlannedDiskPermissions(ctx context.Context, plan pro
 		Schema, PlanSHA256, ResourceID string
 		ObservedAt, ValidUntil         time.Time
 		Rows                           []IAMPermissionDecision
+		ProjectCreation                json.RawMessage
 		Absence                        json.RawMessage
 		BootSource                     json.RawMessage `json:",omitempty"`
-	}{"PlannedDiskPermissionsV1", review.DocumentSHA256, id, started, until, rows, current.JSON(), bootSource})
+	}{"PlannedDiskPermissionsV1", review.DocumentSHA256, id, started, until, rows, creation.JSON(), current.JSON(), bootSource})
 	if err != nil {
 		return fail()
 	}
-	return PlannedDiskPermissions{review.DocumentSHA256, id, started, until, document}, nil
+	return PlannedDiskPermissions{review.DocumentSHA256, id, started, until, document, creation}, nil
 }
 
 func plannedDiskPermissionProbes(account string, r provision.DiskCreationRequest) ([]IAMProbe, error) {

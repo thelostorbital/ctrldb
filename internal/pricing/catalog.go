@@ -16,16 +16,21 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 var ErrInvalidCatalog = errors.New("invalid or incomplete pricing catalog")
+var catalogLocationPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 var catalogIDPattern = regexp.MustCompile(`^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$`)
 
 // CatalogPage records the token actually sent and the corresponding response.
-// The provider reader must supply every page, without filtering or truncation.
+// ObservedAt is the UTC acquisition time supplied by the provider reader.
+// That reader must supply every page, without filtering or truncation.
 // Parsing supplied bytes alone does not attest that any provider read occurred.
 type CatalogPage struct {
 	RequestedToken string
+	ObservedAt     time.Time
 	Response       []byte
 }
 
@@ -65,13 +70,17 @@ type catalogPricingWire struct {
 }
 
 type catalogEntry struct {
-	wire    catalogSKUWire
-	encoded []byte
+	wire       catalogSKUWire
+	encoded    []byte
+	observedAt time.Time
 }
 
 // Catalog is a detached, structurally validated complete set of catalog pages
 // for one service. Select additionally validates the chosen SKU's semantics.
-type Catalog struct{ entries map[string]catalogEntry }
+type Catalog struct {
+	entries                         map[string]catalogEntry
+	firstObservedAt, lastObservedAt time.Time
+}
 
 // CatalogQuote binds the calculation to the exact selected SKU bytes and time.
 // It is not an executable approval or a provider observation. The provider
@@ -133,7 +142,19 @@ func ParseCatalog(service string, pages []CatalogPage) (Catalog, error) {
 	tokens := map[string]bool{}
 	next := ""
 	total := 0
+	var firstObservedAt, lastObservedAt time.Time
 	for index, page := range pages {
+		_, offset := page.ObservedAt.Zone()
+		if page.ObservedAt.IsZero() || offset != 0 || page.ObservedAt.Before(lastObservedAt) {
+			return Catalog{}, ErrInvalidCatalog
+		}
+		if index == 0 {
+			firstObservedAt = page.ObservedAt
+		}
+		lastObservedAt = page.ObservedAt
+		if !lastObservedAt.Before(firstObservedAt.Add(observation.MaxEvidenceLifetime)) {
+			return Catalog{}, ErrInvalidCatalog
+		}
 		total += len(page.Response)
 		if total > 128<<20 || page.RequestedToken != next || tokens[page.RequestedToken] || (index > 0 && next == "") {
 			return Catalog{}, ErrInvalidCatalog
@@ -148,13 +169,13 @@ func ParseCatalog(service string, pages []CatalogPage) (Catalog, error) {
 		}
 		for _, raw := range wire.SKUs {
 			var sku catalogSKUWire
-			if decodeCatalog(raw, &sku) != nil || !catalogIDPattern.MatchString(sku.ID) || sku.Name != service+"/skus/"+sku.ID || sku.Provider != "Google" {
+			if decodeCatalog(raw, &sku) != nil || !catalogIDPattern.MatchString(sku.ID) || sku.Name != service+"/skus/"+sku.ID || sku.Provider == "" || len(sku.Provider) > 256 || sku.Provider != strings.TrimSpace(sku.Provider) || strings.IndexFunc(sku.Provider, unicode.IsControl) >= 0 {
 				return Catalog{}, ErrInvalidCatalog
 			}
 			if _, exists := entries[sku.Name]; exists {
 				return Catalog{}, ErrInvalidCatalog
 			}
-			entries[sku.Name] = catalogEntry{wire: sku, encoded: bytes.Clone(raw)}
+			entries[sku.Name] = catalogEntry{wire: sku, encoded: bytes.Clone(raw), observedAt: page.ObservedAt}
 			if len(entries) > 200000 {
 				return Catalog{}, ErrInvalidCatalog
 			}
@@ -164,20 +185,22 @@ func ParseCatalog(service string, pages []CatalogPage) (Catalog, error) {
 	if next != "" {
 		return Catalog{}, ErrInvalidCatalog
 	}
-	return Catalog{entries: entries}, nil
+	return Catalog{entries: entries, firstObservedAt: firstObservedAt, lastObservedAt: lastObservedAt}, nil
 }
 
 // Select requires an exact SKU identity, region and category. It refuses stale
-// or future prices and historical timelines instead of choosing a convenient
-// version. The catalog API documents latest effectiveTime within 12 hours.
+// observations, future-effective prices, and historical timelines. Freshness
+// belongs to the actual latest-price read, not to effectiveTime: live catalog
+// responses can retain an older effectiveTime for an unchanged price. The
+// provider reader must attest to an unfiltered request without a time range.
 func (catalog Catalog) Select(name, region string, category CatalogCategory, at time.Time) (CatalogQuote, error) {
 	entry, ok := catalog.entries[name]
-	if !ok || at.IsZero() || !regionPattern.MatchString(region) || !validCatalogCategory(category) || entry.wire.Category != category || !catalogRegionMatches(entry.wire, region) || len(entry.wire.Pricing) != 1 {
+	if !ok || entry.wire.Provider != "Google" || at.IsZero() || at.Before(catalog.lastObservedAt) || !at.Before(catalog.firstObservedAt.Add(observation.MaxEvidenceLifetime)) || !regionPattern.MatchString(region) || !validCatalogCategory(category) || entry.wire.Category != category || !catalogRegionMatches(entry.wire, region) || len(entry.wire.Pricing) != 1 {
 		return CatalogQuote{}, ErrInvalidCatalog
 	}
 	price := entry.wire.Pricing[0]
 	effective, err := time.Parse(time.RFC3339Nano, price.Effective)
-	if err != nil || !strings.HasSuffix(price.Effective, "Z") || effective.After(at) || at.Sub(effective) > 12*time.Hour {
+	if err != nil || !strings.HasSuffix(price.Effective, "Z") || effective.After(entry.observedAt) {
 		return CatalogQuote{}, ErrInvalidCatalog
 	}
 	// USD prices must not carry an unexplained currency conversion. Omission
@@ -210,8 +233,13 @@ func validCatalogCategory(category CatalogCategory) bool {
 
 func catalogRegionMatches(sku catalogSKUWire, region string) bool {
 	geo := sku.Geography
+	if !uniqueCatalogLocations(sku.Regions) || !uniqueCatalogLocations(geo.Regions) {
+		return false
+	}
 	if geo.Type == "GLOBAL" {
-		return len(geo.Regions) == 0 && (len(sku.Regions) == 0 || (len(sku.Regions) == 1 && sku.Regions[0] == "global"))
+		// Live global SKUs may enumerate specific locations as well as "global".
+		// Respect an explicit availability list rather than inferring region aliases.
+		return len(geo.Regions) == 0 && (len(sku.Regions) == 0 || slices.Contains(sku.Regions, "global") || slices.Contains(sku.Regions, region))
 	}
 	if geo.Type != "REGIONAL" && geo.Type != "MULTI_REGIONAL" {
 		return false
@@ -219,17 +247,16 @@ func catalogRegionMatches(sku catalogSKUWire, region string) bool {
 	if geo.Type == "REGIONAL" && len(geo.Regions) != 1 {
 		return false
 	}
-	for _, regions := range [][]string{geo.Regions, sku.Regions} {
-		seen := map[string]bool{}
-		for _, value := range regions {
-			if !regionPattern.MatchString(value) || seen[value] {
-				return false
-			}
-			seen[value] = true
-		}
-		if !slices.Contains(regions, region) {
+	return slices.Contains(geo.Regions, region) && slices.Contains(sku.Regions, region)
+}
+
+func uniqueCatalogLocations(locations []string) bool {
+	seen := map[string]bool{}
+	for _, location := range locations {
+		if !catalogLocationPattern.MatchString(location) || seen[location] {
 			return false
 		}
+		seen[location] = true
 	}
 	return true
 }

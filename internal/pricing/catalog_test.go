@@ -44,7 +44,7 @@ func fictionalPage(t *testing.T, token, next string, skus ...any) CatalogPage {
 	if skus == nil {
 		skus = []any{}
 	}
-	return CatalogPage{RequestedToken: token, Response: catalogEncoded(t, map[string]any{"skus": skus, "nextPageToken": next})}
+	return CatalogPage{RequestedToken: token, ObservedAt: catalogNow, Response: catalogEncoded(t, map[string]any{"skus": skus, "nextPageToken": next})}
 }
 func catalogFromSKU(t *testing.T, sku map[string]any) Catalog {
 	t.Helper()
@@ -113,6 +113,11 @@ func TestCatalogRejectsIncompleteOrAmbiguousPages(t *testing.T) {
 		"control token":   {fictionalPage(t, "", "next\n")},
 	}
 	for name, pages := range cases {
+		for index := range pages {
+			if pages[index].ObservedAt.IsZero() {
+				pages[index].ObservedAt = catalogNow
+			}
+		}
 		t.Run(name, func(t *testing.T) {
 			if _, err := ParseCatalog(fictionalService, pages); !errors.Is(err, ErrInvalidCatalog) {
 				t.Fatalf("got %v", err)
@@ -124,7 +129,7 @@ func TestCatalogRejectsIncompleteOrAmbiguousPages(t *testing.T) {
 	}
 	for _, field := range []string{"name", "skuId", "serviceProviderName"} {
 		sku := fictionalSKU(t, "DDDD-EEEE-FFFF")
-		sku[field] = "incorrect"
+		sku[field] = ""
 		if _, err := ParseCatalog(fictionalService, []CatalogPage{fictionalPage(t, "", "", sku)}); !errors.Is(err, ErrInvalidCatalog) {
 			t.Fatalf("%s: %v", field, err)
 		}
@@ -133,6 +138,7 @@ func TestCatalogRejectsIncompleteOrAmbiguousPages(t *testing.T) {
 
 func TestCatalogRejectsUnusableSelectedSKU(t *testing.T) {
 	cases := map[string]func(map[string]any, map[string]any){
+		"third-party selected": func(s, p map[string]any) { s["serviceProviderName"] = "Fictional Publisher" },
 		"unknown geography":    func(s, p map[string]any) { s["geoTaxonomy"] = map[string]any{"type": "TYPE_UNSPECIFIED"} },
 		"wrong service region": func(s, p map[string]any) { s["serviceRegions"] = []string{"us-east1"} },
 		"wrong taxonomy region": func(s, p map[string]any) {
@@ -155,9 +161,7 @@ func TestCatalogRejectsUnusableSelectedSKU(t *testing.T) {
 		"future": func(s, p map[string]any) {
 			p["effectiveTime"] = catalogNow.Add(time.Nanosecond).Format(time.RFC3339Nano)
 		},
-		"stale": func(s, p map[string]any) {
-			p["effectiveTime"] = catalogNow.Add(-12*time.Hour - time.Nanosecond).Format(time.RFC3339Nano)
-		},
+
 		"missing time":        func(s, p map[string]any) { delete(p, "effectiveTime") },
 		"bad expression":      func(s, p map[string]any) { p["pricingExpression"] = map[string]any{} },
 		"no price":            func(s, p map[string]any) { s["pricingInfo"] = []any{} },
@@ -198,7 +202,7 @@ func TestCatalogSelectionConstraintsAndBoundaries(t *testing.T) {
 	if _, err := catalog.Select(fictionalSKUName, "us-central1", category, catalogNow); !errors.Is(err, ErrInvalidCatalog) {
 		t.Fatal(err)
 	}
-	for _, age := range []time.Duration{0, 12 * time.Hour} {
+	for _, age := range []time.Duration{0, 12 * time.Hour, 48 * time.Hour} {
 		sku := fictionalSKU(t, "DDDD-EEEE-FFFF")
 		price := sku["pricingInfo"].([]any)[0].(map[string]any)
 		price["effectiveTime"] = catalogNow.Add(-age).Format(time.RFC3339Nano)
@@ -231,5 +235,73 @@ func TestCatalogGlobalAndMultiRegionSelection(t *testing.T) {
 	}
 	if _, err := (CatalogQuote{}).ConservativeMicros("1", "h"); !errors.Is(err, ErrInvalidCatalogExpression) {
 		t.Fatal(err)
+	}
+}
+
+func TestCatalogObservationFreshness(t *testing.T) {
+	page := fictionalPage(t, "", "", fictionalSKU(t, "DDDD-EEEE-FFFF"))
+	catalog, err := ParseCatalog(fictionalService, []CatalogPage{page})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Time{catalogNow.Add(-time.Nanosecond), catalogNow.Add(5 * time.Minute)} {
+		if _, err := catalog.Select(fictionalSKUName, "us-central1", fictionalCategory, at); !errors.Is(err, ErrInvalidCatalog) {
+			t.Fatal(err)
+		}
+	}
+	if _, err := catalog.Select(fictionalSKUName, "us-central1", fictionalCategory, catalogNow.Add(5*time.Minute-time.Nanosecond)); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Time{time.Time{}, catalogNow.In(time.FixedZone("non-UTC", 3600))} {
+		changed := page
+		changed.ObservedAt = at
+		if _, err := ParseCatalog(fictionalService, []CatalogPage{changed}); !errors.Is(err, ErrInvalidCatalog) {
+			t.Fatal(err)
+		}
+	}
+	first := fictionalPage(t, "", "next")
+	second := fictionalPage(t, "next", "", fictionalSKU(t, "DDDD-EEEE-FFFF"))
+	for _, at := range []time.Time{catalogNow.Add(-time.Nanosecond), catalogNow.Add(5 * time.Minute)} {
+		second.ObservedAt = at
+		if _, err := ParseCatalog(fictionalService, []CatalogPage{first, second}); !errors.Is(err, ErrInvalidCatalog) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCatalogGlobalExplicitLocations(t *testing.T) {
+	for _, tc := range []struct {
+		locations []string
+		want      bool
+	}{
+		{[]string{"us-central1", "us-east1", "us", "eu"}, true},
+		{[]string{"us-east1", "global", "us"}, true},
+		{[]string{"us-east1", "us"}, false},
+		{[]string{"us-central1", "us-central1"}, false},
+		{[]string{"us-central1", "INVALID"}, false},
+	} {
+		sku := fictionalSKU(t, "DDDD-EEEE-FFFF")
+		sku["serviceRegions"] = tc.locations
+		sku["geoTaxonomy"] = map[string]any{"type": "GLOBAL"}
+		_, err := catalogFromSKU(t, sku).Select(fictionalSKUName, "us-central1", fictionalCategory, catalogNow)
+		if (err == nil) != tc.want {
+			t.Fatalf("locations %v: %v", tc.locations, err)
+		}
+	}
+}
+
+func TestCatalogPreservesUnselectedPublisherSKUs(t *testing.T) {
+	thirdParty := fictionalSKU(t, "1111-2222-3333")
+	thirdParty["serviceProviderName"] = "Fictional Publisher"
+	google := fictionalSKU(t, "DDDD-EEEE-FFFF")
+	catalog, err := ParseCatalog(fictionalService, []CatalogPage{fictionalPage(t, "", "", thirdParty, google)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Select(fictionalSKUName, "us-central1", fictionalCategory, catalogNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Select(fictionalService+"/skus/1111-2222-3333", "us-central1", fictionalCategory, catalogNow); !errors.Is(err, ErrInvalidCatalog) {
+		t.Fatal("third-party infrastructure rate accepted")
 	}
 }

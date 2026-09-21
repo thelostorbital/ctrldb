@@ -99,8 +99,15 @@ func (s *StartedPBM) ConfigureStorage(ctx context.Context, desired host.PBMStora
 		return PBMStorageReceipt{}, errEngineInstall
 	}
 	observed, err := hostmongo.CreatePBMStorage(ctx, hostmongo.Identity{ReplicaSet: c.record.Request.ReplicaSet, MemberDNS: c.record.Request.MemberDNS}, ca, s.inputs.password, desired, j)
-	if err != nil || observed != j.receipt.Observed || j.receipt.Schema == "" || j.check(ctx) != nil {
-		return PBMStorageReceipt{}, errEngineInstall
+	return j.finish(ctx, observed, err)
+}
+
+// A recorded receipt remains investigation evidence if a later check fails.
+// Returning it with an error never converts uncertain completion into success,
+// reauthorizes an insert, or releases the original claim.
+func (j *pbmStorageAuthority) finish(ctx context.Context, observed hostmongo.PBMStorageSnapshot, executionErr error) (PBMStorageReceipt, error) {
+	if executionErr != nil || observed != j.receipt.Observed || j.receipt.Schema == "" || j.check(ctx) != nil {
+		return j.receipt, errEngineInstall
 	}
 	return j.receipt, nil
 }

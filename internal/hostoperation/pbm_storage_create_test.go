@@ -5,9 +5,12 @@ package hostoperation
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
@@ -78,6 +81,63 @@ func TestStorageEvidenceCannotBeChanged(t *testing.T) {
 			}
 			if a.verifyRecordsLocked() == nil {
 				t.Fatal("storage receipt drift accepted")
+			}
+		})
+	}
+}
+
+// Exercises the production completion boundary with real durable file custody.
+// It does not simulate a successful native database insert or prove live PBM.
+func TestStorageCompletionPreservesRecordedEvidenceOnFailure(t *testing.T) {
+	for _, fault := range []string{"cancelled", "lost-process", "readback-drift", "execution-failed", "no-receipt"} {
+		t.Run(fault, func(t *testing.T) {
+			a, _ := pbmReceiptFixture(t)
+			c := a.inputs.inputs.claim
+			a.storageAttempted = true
+			a.job = &engineJob{}
+			a.running = &hostdocker.ServiceRunningReceipt{PID: 4242}
+			service := &StartedPBM{inputs: a.inputs, authority: a}
+			_, _, permit, _ := storagePermitFixture(t)
+			receipt := testStorageReceipt(permit, time.Now().UTC())
+			receipt.ClaimSHA256 = c.Digest()
+			var err error
+			a.storageEvidence, err = pbmWrite(c, "pbm.storage.result.json", receipt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			j := &pbmStorageAuthority{service: service, receipt: receipt}
+			observed := receipt.Observed
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var executionErr error
+			switch fault {
+			case "cancelled":
+				cancel()
+			case "readback-drift":
+				observed.ConfigID = strings.Repeat("f", 24)
+			case "execution-failed":
+				executionErr = errors.New("synthetic late failure")
+			case "no-receipt":
+				j.receipt = PBMStorageReceipt{}
+			}
+			got, err := j.finish(ctx, observed, executionErr)
+			if err == nil {
+				t.Fatal("failed completion reported success")
+			}
+			if got != j.receipt {
+				t.Fatal("original receipt discarded or replaced with drifted readback")
+			}
+			if fault != "no-receipt" {
+				raw, err := json.Marshal(got)
+				if err != nil || string(raw) != string(a.storageEvidence.data) {
+					t.Fatal("receipt differs from durable evidence")
+				}
+			}
+			if !a.storageAttempted || c.active != "mdb-pbm-init" {
+				t.Fatal("failure reset attempt or released original claim")
+			}
+			if err := verifyEngineRecord(c.root, a.storageEvidence.name, a.storageEvidence.data, a.storageEvidence.identity); err != nil {
+				t.Fatal("failure changed durable evidence", err)
 			}
 		})
 	}

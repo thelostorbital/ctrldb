@@ -457,3 +457,23 @@ func (boundary *processBoundary) signOSLoginCertificate(ctx context.Context, run
 	}
 	return parseOSLoginCertificate(result.Stdout)
 }
+
+// insertProvisionedDisk is a closed single-dispatch SDK transport. No read-only
+// adapter exposes it. The caller must durably admit and record the attempt
+// before invoking it, then retain the returned operation and independently
+// verify completion and original disk identity. An error never permits retry.
+func (boundary *processBoundary) insertProvisionedDisk(ctx context.Context, runtime sdkRuntime, target sdkDiskInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", diskInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return nil, errDiskInsert
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}

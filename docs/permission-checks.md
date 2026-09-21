@@ -38,3 +38,31 @@ evaluation, it checks cancellation, resource-evidence expiry and current
 ownership again before recording the claim. Dispatch uses the shortest applicable
 evidence deadline. Maintaining the environment lock does not renew permission to
 mutate resources or extend the reviewed approval.
+
+## New disk creation
+
+The provisioning provider adapter has a separate creation-specific permission
+check. It is not exposed as an apply command yet. It requires a current saved
+plan, fresh evidence that the exact disk name is absent, and (for a boot disk)
+fresh evidence for the reviewed public image and destination image policy.
+
+It evaluates `compute.disks.create` on the destination project. For
+`compute.disks.setLabels`, it evaluates the inherited project policy using the
+exact future disk's name, service and type as the condition context. Both checks
+must explicitly allow access without a deny, twice. It then refreshes disk
+absence. Unknown, inconsistent, denied or expired results produce no proof.
+
+This creation-specific inference relies on the supported insert body containing
+no child IAM policy or Resource Manager tags: the new disk inherits its project's
+policies and tags. Labels are not Resource Manager tags. Principal Access Boundary
+rules select Resource Manager resources and their descendants. See Google's
+[IAM inheritance](https://docs.cloud.google.com/iam/docs/resource-hierarchy-access-control),
+[tag inheritance](https://docs.cloud.google.com/resource-manager/docs/tags/tags-overview),
+and [Policy Troubleshooter](https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access)
+documentation. The original plan's expiry still bounds the proof.
+
+This path cannot authorize changes to an existing disk. It also cannot reserve
+a name, establish creation ownership, replace operator approval, or bypass
+provider enforcement at insertion. A conflicting insertion must stop rather than
+adopt the conflicting resource. Permission to use a custom image is not inferred
+from this public-image path.

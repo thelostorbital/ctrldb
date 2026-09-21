@@ -10,7 +10,9 @@ import (
 // PermissionTarget identifies the resource whose effective permission must be
 // freshly proved. It is review data, not a grant or deletion/creation custody.
 // The provider adapter must resolve original numeric identities where required;
-// project permissions never substitute for the separately listed child checks.
+// project decisions never substitute for existing-child checks. Creation of an
+// absent child needs a separate inheritance proof with its exact condition
+// context and no direct child policy or Resource Manager tag inputs.
 type PermissionTarget struct {
 	Permission string `json:"permission"`
 	ResourceID string `json:"resourceId"`

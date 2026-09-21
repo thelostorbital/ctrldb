@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func plannedSourceFixture(t *testing.T, source PublicBootSource) provision.Plan {
+func plannedSourceFixture(t *testing.T, source PublicBootSource, metadata ...BootMetadataEvidence) provision.Plan {
 	t.Helper()
 	content, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
 	if err != nil {
@@ -44,7 +44,11 @@ func plannedSourceFixture(t *testing.T, source PublicBootSource) provision.Plan 
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := provision.Compile(provision.Request{Configuration: target, Inventory: inventory, Account: seed.Account, Now: now, BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()})
+	request := provision.Request{Configuration: target, Inventory: inventory, Account: seed.Account, Now: now, BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()}
+	if len(metadata) > 0 {
+		request.BootMetadata = metadata[0].JSON()
+	}
+	plan, err := provision.Compile(request)
 	if err != nil {
 		t.Fatal(err)
 	}

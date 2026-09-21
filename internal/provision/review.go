@@ -167,3 +167,21 @@ func (p Plan) PublicSourceInputs(at time.Time) (bootreview.ImageRequest, []byte,
 	request, err := BootImageRequest(c, wire.Account)
 	return request, bytes.Clone(wire.PublicBootSource), err
 }
+
+// BootMetadataInputs returns the exact reviewed inheritance scope and digest
+// while the plan is current. The receipt is review data, not provider evidence.
+func (p Plan) BootMetadataInputs(at time.Time) (bootreview.MetadataDocument, error) {
+	review, err := p.Review(at)
+	if err != nil || review.Validity != "current" {
+		return bootreview.MetadataDocument{}, rejected("metadata plan expired or unavailable")
+	}
+	var wire planWire
+	if json.Unmarshal(p.encoded, &wire) != nil || len(wire.BootMetadata) == 0 {
+		return bootreview.MetadataDocument{}, rejected("metadata review missing")
+	}
+	var metadata bootreview.MetadataDocument
+	if json.Unmarshal(wire.BootMetadata, &metadata) != nil {
+		return bootreview.MetadataDocument{}, rejected("metadata review invalid")
+	}
+	return metadata, nil
+}

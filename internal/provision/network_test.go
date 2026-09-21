@@ -1,0 +1,118 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package provision
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+func TestNetworkReviewPrivateScopeAndExactDependencies(t *testing.T) {
+	r, _ := requestFixture(t)
+	p, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err := p.NetworkRequests(r.Now)
+	if err != nil || len(requests) != 6 {
+		t.Fatal(err)
+	}
+	byID := map[string]NetworkCreationRequest{}
+	for _, request := range requests {
+		byID[request.ResourceID] = request
+		if request.Project != r.Configuration.Project() {
+			t.Fatal("project changed")
+		}
+	}
+	var network networkInsertBody
+	if json.Unmarshal(byID["network"].Body, &network) != nil || network.AutoCreateSubnetworks || network.RoutingConfig.RoutingMode != "REGIONAL" {
+		t.Fatal("network defaults widened")
+	}
+	for _, id := range []string{"subnet", "restore-subnet"} {
+		var subnet subnetInsertBody
+		if json.Unmarshal(byID[id].Body, &subnet) != nil || !subnet.PrivateGoogleAccess || subnet.StackType != "IPV4_ONLY" || subnet.Purpose != "PRIVATE" || subnet.EnableFlowLogs {
+			t.Fatal("unexpected subnet")
+		}
+	}
+	var router routerInsertBody
+	if err := json.Unmarshal(byID["router"].Body, &router); err != nil {
+		t.Fatal(err)
+	}
+	if len(router.NATs) != 1 || len(router.NATs[0].Subnetworks) != 2 || router.NATs[0].SourceRanges != "LIST_OF_SUBNETWORKS" || router.NATs[0].Allocation != "AUTO_ONLY" || router.NATs[0].Type != "PUBLIC" || router.NATs[0].MinPorts != 64 || router.NATs[0].DynamicPorts {
+		t.Fatal("NAT scope widened")
+	}
+	for _, subnet := range router.NATs[0].Subnetworks {
+		if len(subnet.SourceIPRangesToNAT) != 1 || subnet.SourceIPRangesToNAT[0] != "PRIMARY_IP_RANGE" {
+			t.Fatal("secondary NAT ranges admitted")
+		}
+	}
+	var firewall iapFirewallBody
+	if err := json.Unmarshal(byID["admin-firewall"].Body, &firewall); err != nil {
+		t.Fatal(err)
+	}
+	if firewall.Direction != "INGRESS" || firewall.Disabled || len(firewall.SourceRanges) != 1 || firewall.SourceRanges[0] != "35.235.240.0/20" || len(firewall.TargetServiceAccounts) != 1 || firewall.TargetServiceAccounts[0] != r.Configuration.HostServiceAccount() || len(firewall.Allowed) != 1 || firewall.Allowed[0].Protocol != "tcp" || len(firewall.Allowed[0].Ports) != 1 || firewall.Allowed[0].Ports[0] != "22" || !firewall.LogConfig.Enable {
+		t.Fatal("IAP firewall widened")
+	}
+	var address privateAddressBody
+	if json.Unmarshal(byID["address"].Body, &address) != nil || address.AddressType != "INTERNAL" || address.Address != r.Configuration.PrivateAddress() {
+		t.Fatal("address not private")
+	}
+	if len(byID["router"].IndirectResources) != 2 || len(byID["network"].IndirectResources) == 0 || len(byID["subnet"].IndirectResources) == 0 {
+		t.Fatal("indirect resources omitted")
+	}
+	requests[0].Body[0] = 0
+	requests[0].DependsOn = append(requests[0].DependsOn, "foreign")
+	again, err := p.NetworkRequests(r.Now)
+	if err != nil || !json.Valid(again[0].Body) || len(again[0].DependsOn) != 0 {
+		t.Fatal("aliased review")
+	}
+	if _, err := p.NetworkRequests(r.Now.Add(time.Hour)); err == nil {
+		t.Fatal("expired review accepted")
+	}
+}
+
+func rehashNetworkPlan(t *testing.T, wire planWire) []byte {
+	t.Helper()
+	wire.DocumentSHA256 = ""
+	raw, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256(raw)
+	wire.DocumentSHA256 = hex.EncodeToString(hash[:])
+	raw, err = json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+func TestNetworkReviewRejectsRehashedChangesAndPreservesOlderPlans(t *testing.T) {
+	r, _ := requestFixture(t)
+	p, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire planWire
+	if err := json.Unmarshal(p.JSON(), &wire); err != nil {
+		t.Fatal(err)
+	}
+	wire.NetworkRequests[0].Body = json.RawMessage(`{"name":"foreign","autoCreateSubnetworks":true}`)
+	if _, err := Parse(rehashNetworkPlan(t, wire)); err == nil {
+		t.Fatal("rehashed network change accepted")
+	}
+	if err := json.Unmarshal(p.JSON(), &wire); err != nil {
+		t.Fatal(err)
+	}
+	wire.NetworkRequests = nil
+	old := rehashNetworkPlan(t, wire)
+	parsed, err := Parse(old)
+	if err != nil || string(parsed.JSON()) != string(old) {
+		t.Fatal("old plan bytes changed", err)
+	}
+	if _, err := parsed.NetworkRequests(r.Now); err == nil {
+		t.Fatal("old plan gained unreviewed requests")
+	}
+}

@@ -44,6 +44,7 @@ type Step struct {
 }
 
 type planWire struct {
+	NetworkRequests        []NetworkCreationRequest `json:"networkRequests,omitempty"`
 	EvidenceExpiresAt      *time.Time               `json:"evidenceExpiresAt,omitempty"`
 	PublicBootSource       json.RawMessage          `json:"publicBootSource,omitempty"`
 	HostInstallation       json.RawMessage          `json:"hostInstallation,omitempty"`
@@ -169,10 +170,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy bool) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview bool) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -267,6 +268,13 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 				}
 			}
 		}
+	}
+	if networkReview {
+		requests, err := renderNetworkRequests(c)
+		if err != nil {
+			return Plan{}, err
+		}
+		wire.NetworkRequests = requests
 	}
 	encoded, err := json.Marshal(wire)
 	if err != nil {

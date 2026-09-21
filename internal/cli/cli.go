@@ -141,6 +141,7 @@ func (run *invocation) usage() {
 		"  ctrldb validate --manifest <path> [--provisioning] [--json]\n" +
 		"  ctrldb provision plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>\n" +
 		"  ctrldb provision show --plan <path> [--json]\n" +
+		"  ctrldb provision cost --plan <path> --account <account> --gcloud <path> --seconds <duration> [--json]\n" +
 		"  ctrldb provision escrow-readers --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness activity --manifest <path> --account <account> --gcloud <path> [--json]\n" +

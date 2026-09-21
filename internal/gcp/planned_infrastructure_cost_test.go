@@ -1,0 +1,140 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/pricing"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+func plannedCostFixture(t *testing.T) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
+	t.Helper()
+	client, _, request, _ := publicBootSourceClient(t)
+	source, err := client.ObservePublicBootSource(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := plannedSourceFixture(t, source)
+	var saved struct {
+		Manifest map[string]any `json:"manifest"`
+	}
+	if err := json.Unmarshal(original.JSON(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	saved.Manifest["spec"].(map[string]any)["host"].(map[string]any)["machineType"] = "e2-standard-2"
+	raw, err := json.Marshal(saved.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := config.DecodeManifest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ProvisioningConfigurationFromManifest(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := func(path string) string { return "projects/" + cfg.Project() + "/" + path }
+	seed := observation.Seed{Account: request.Account, Project: cfg.Project(), Region: cfg.Region(), Zone: cfg.Zone(), GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy, ObservedAt: fixedClock(), ValidUntil: fixedClock().Add(5 * time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
+		Regions:      []observation.Region{{Name: cfg.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("regions/" + cfg.Region())}},
+		Zones:        []observation.Zone{{Name: cfg.Zone(), Region: cfg.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("zones/" + cfg.Zone())}},
+		MachineTypes: []observation.MachineType{{Name: cfg.MachineType(), Zone: cfg.Zone(), GuestCPUs: 2, MemoryMiB: 8192, ProviderID: provider("zones/" + cfg.Zone() + "/machineTypes/" + cfg.MachineType())}}}
+	for _, name := range observation.ProvisioningInventoryAPIs() {
+		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
+	}
+	inventory, err := observation.NewProvisioningInventory(seed, cfg.Revision())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := provision.Compile(provision.Request{Configuration: cfg, Inventory: inventory, Account: request.Account, Now: fixedClock(), BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, baseAt := componentCatalog(t)
+	quote, err := base.SelectInfrastructure(pricing.ZonalBalancedDisk, baseAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skus := []any{}
+	for i, profile := range []struct {
+		description, family, group, unit, base string
+		factor                                 int64
+	}{
+		{"E2 Instance Core running in Fictional Location", "Compute", "CPU", "h", "s", 3600},
+		{"E2 Instance Ram running in Fictional Location", "Compute", "RAM", "GiBy.h", "By.s", 3600 * (1 << 30)},
+		{"Balanced PD Capacity", "Storage", "SSD", "GiBy.mo", "By.s", 2783138807808000},
+	} {
+		var sku map[string]any
+		if err := json.Unmarshal(quote.quote.JSON(), &sku); err != nil {
+			t.Fatal(err)
+		}
+		ids := []string{"AAAA-AAAA-AAAA", "BBBB-BBBB-BBBB", "CCCC-CCCC-CCCC"}
+		sku["name"] = pricing.ComputeCatalogService + "/skus/" + ids[i]
+		sku["skuId"] = ids[i]
+		sku["description"] = profile.description
+		sku["category"] = pricing.CatalogCategory{ServiceDisplayName: "Compute Engine", ResourceFamily: profile.family, ResourceGroup: profile.group, UsageType: "OnDemand"}
+		expression := sku["pricingInfo"].([]any)[0].(map[string]any)["pricingExpression"].(map[string]any)
+		expression["usageUnit"] = profile.unit
+		expression["baseUnit"] = profile.base
+		expression["baseUnitConversionFactor"] = profile.factor
+		skus = append(skus, sku)
+	}
+	page, err := json.Marshal(map[string]any{"skus": skus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := pricing.ParseCatalog(pricing.ComputeCatalogService, []pricing.CatalogPage{{ObservedAt: fixedClock(), Response: page}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := PricingCatalog{catalog: parsed, request: PricingCatalogRequest{Account: request.Account, Project: cfg.Project(), Region: cfg.Region(), Service: pricing.ComputeCatalogService}, projectNumber: "123456789", observedAt: fixedClock(), validUntil: fixedClock().Add(time.Minute)}
+	return plan, inventory, catalog
+}
+
+func TestPlannedInfrastructureCostScopeExpiryAndSubtotal(t *testing.T) {
+	plan, inventory, catalog := plannedCostFixture(t)
+	at := fixedClock()
+	cost, err := bindPlannedInfrastructureCost(plan, inventory, catalog, 3600, at, at.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cost.FreshFor(plan, at) || cost.FreshFor(plan, at.Add(time.Minute)) || cost.FreshFor(provision.Plan{}, at) {
+		t.Fatal("cost escaped plan or quote deadline")
+	}
+	var receipt struct {
+		Complete   bool              `json:"completeDeploymentEstimate"`
+		Scope      string            `json:"scope"`
+		Total      int64             `json:"subtotalMicros"`
+		Components []json.RawMessage `json:"components"`
+	}
+	if err := json.Unmarshal(cost.JSON(), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	// Synthetic rates: 2 CPU*$0.10 +8 GiB*$0.10 +120 GiB*$0.10/720h,
+	// with boot and data disk charges independently rounded upward.
+	if receipt.Complete || receipt.Scope != "compute-and-disks-only" || receipt.Total != 1016667 || len(receipt.Components) != 4 {
+		t.Fatal("incorrect subtotal", receipt)
+	}
+	copy := cost.JSON()
+	copy[0] = 0
+	if !json.Valid(cost.JSON()) {
+		t.Fatal("mutable receipt")
+	}
+	for _, mutate := range []func(*PricingCatalog){
+		func(c *PricingCatalog) { c.request.Account = "other@example.invalid" }, func(c *PricingCatalog) { c.request.Project = "other-project" }, func(c *PricingCatalog) { c.request.Region = "us-east1" }, func(c *PricingCatalog) { c.validUntil = at },
+	} {
+		changed := catalog
+		mutate(&changed)
+		result, err := bindPlannedInfrastructureCost(plan, inventory, changed, 3600, at, at.Add(time.Minute))
+		if err == nil || result.JSON() != nil {
+			t.Fatal("foreign or stale quote accepted")
+		}
+	}
+}

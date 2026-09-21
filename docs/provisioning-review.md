@@ -53,3 +53,30 @@ The plan lists outstanding execution blockers. Software pins identify candidate
 bytes; they do not establish security acceptance or successful installation.
 `mutationReady` and `approvalReady` remain false. There is no usable
 `provision apply` command in this build.
+
+## Review compute and disk costs
+
+```sh
+ctrldb provision cost --plan deployment-review.json \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud \
+  --seconds 2678400 --json
+```
+
+This read-only command refreshes the deployment inventory and public USD Compute
+pricing catalog. The inventory must match the saved plan; prices remain valid
+only until their original observation deadline. It requires the Cloud Billing
+API to be enabled and does not enable it automatically.
+
+The result is a **compute and disk subtotal**, not a complete deployment estimate
+or approval. Networking, backup storage, replication, logging, secrets, and other
+charges are not included. The subtotal cannot establish compliance with the
+manifest's monthly cost ceiling.
+
+`--seconds` explicitly describes one continuous charged interval (at least 60
+seconds); the example is 31 days. No month length, shared free allowance, or
+committed-use discount is assumed. Disk quantities use allocated capacity, not
+filesystem usage. Repeated starts and temporary restore workloads need separate
+intervals. Component pricing currently supports predefined non-shared E2 shapes
+and zonal standard, balanced, or SSD Persistent Disk. Unsupported shapes,
+changed inventory, missing prices, cancellation, and expired observations fail
+without a partial successful estimate. No resources are created.

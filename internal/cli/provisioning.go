@@ -19,6 +19,9 @@ type ProvisioningObserver interface {
 }
 
 func (run *invocation) provisioning(args []string) int {
+	if len(args) > 0 && args[0] == "cost" {
+		return run.provisioningCost(args[1:])
+	}
 	if len(args) > 0 && args[0] == "escrow-readers" {
 		return run.escrowReaders(args[1:])
 	}

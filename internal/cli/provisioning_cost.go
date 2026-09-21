@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 	"math"
 	"strings"
@@ -23,6 +24,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	account := set.String("account", "", "explicit account matching the reviewed plan")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
 	seconds := set.Int64("seconds", 0, "explicit continuous charged duration, at least 60 seconds")
+	storagePath := set.String("storage-forecast", "", "explicit four-bucket forecast file bound to this plan and duration")
 	natVMs := set.Int64("nat-assigned-vms", -1, "forecast concurrent VMs using NAT; requires all four NAT inputs")
 	natIPs := set.Int64("nat-external-ips", -1, "forecast allocated NAT IP count")
 	natInbound := set.Int64("nat-inbound-bytes", -1, "forecast inbound NAT-processed bytes")
@@ -32,11 +34,18 @@ func (run *invocation) provisioningCost(args []string) int {
 		return ExitUsage
 	}
 	natRequested := false
+	storageRequested := false
 	set.Visit(func(f *flag.Flag) {
+		if f.Name == "storage-forecast" {
+			storageRequested = true
+		}
 		if strings.HasPrefix(f.Name, "nat-") {
 			natRequested = true
 		}
 	})
+	if storageRequested && *storagePath == "" {
+		return ExitUsage
+	}
 	natUsage := pricing.PublicNATUsage{Seconds: *seconds, AssignedVMs: *natVMs, ExternalIPs: *natIPs, InboundBytes: *natInbound, OutboundBytes: *natOutbound}
 	if natRequested {
 		if _, _, err := natUsage.BaseQuantity(pricing.PublicNATGateway); err != nil || *natVMs < 1 {
@@ -63,6 +72,19 @@ func (run *invocation) provisioningCost(args []string) int {
 		run.errorf("cost requires a current plan for the explicit account")
 		return ExitPreconditionFailed
 	}
+	var forecast provision.StorageForecast
+	if storageRequested {
+		forecastRaw, err := readLocalArtifact(*storagePath, provision.MaxStorageForecastBytes)
+		if err != nil {
+			run.errorf("read storage forecast: %v", err)
+			return ExitPreconditionFailed
+		}
+		forecast, err = provision.ParseStorageForecast(forecastRaw, plan, now)
+		if err != nil || !forecast.ForPlan(plan, *seconds, now) {
+			run.errorf("storage forecast must contain all four buckets for this plan and duration")
+			return ExitPreconditionFailed
+		}
+	}
 	client, err := run.readClient(*executable)
 	if err != nil {
 		run.errorf("cost reader unavailable: %v", err)
@@ -80,8 +102,9 @@ func (run *invocation) provisioningCost(args []string) int {
 		run.errorf("infrastructure pricing expired before output")
 		return ExitStalePlan
 	}
+	var nat gcp.PlannedPublicNATCost
 	if natRequested {
-		nat, err := client.ObservePlannedPublicNATCost(ctx, plan, natUsage)
+		nat, err = client.ObservePlannedPublicNATCost(ctx, plan, natUsage)
 		if err != nil {
 			run.errorf("NAT cost observation failed: %v", err)
 			return ExitPreconditionFailed
@@ -91,6 +114,22 @@ func (run *invocation) provisioningCost(args []string) int {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
+		finished = checked
+	}
+	if storageRequested {
+		storage, err := client.ObserveStorageForecastCost(ctx, plan, forecast, *seconds)
+		if err != nil {
+			run.errorf("storage cost observation failed: %v", err)
+			return ExitPreconditionFailed
+		}
+		checked, err := run.costTime(finished)
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !storage.FreshFor(plan, forecast, *seconds, checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
+			run.errorf("component pricing expired before output")
+			return ExitStalePlan
+		}
+		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), *seconds, *asJSON)
+	}
+	if natRequested {
 		return run.writeProvisioningCombinedCost(cost.JSON(), nat.JSON(), *seconds, *asJSON)
 	}
 	if *asJSON {
@@ -155,5 +194,61 @@ func (run *invocation) writeProvisioningCombinedCost(compute, nat []byte, second
 	}
 	run.outputf("Compute, disk and public NAT subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
 	run.outputf("NAT quantities are explicit forecast assumptions, not observed allocation. Incomplete deployment estimate: outbound transfer, backup storage, replication, logging, secrets and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
+	return ExitOK
+}
+
+// Inputs are receipts from fresh opaque provider results, never imported files.
+func (run *invocation) writeProvisioningStorageCost(compute, nat, storage []byte, seconds int64, asJSON bool) int {
+	type component struct {
+		Plan     string    `json:"planSha256"`
+		Subtotal int64     `json:"subtotalMicros"`
+		Until    time.Time `json:"validUntil"`
+		Cost     struct {
+			Subtotal int64 `json:"subtotalMicros"`
+		} `json:"cost"`
+	}
+	var base component
+	if json.Unmarshal(compute, &base) != nil || base.Plan == "" || base.Subtotal < 0 || base.Until.IsZero() {
+		return ExitError
+	}
+	total, until := base.Subtotal, base.Until
+	parts := [][]byte{storage}
+	if len(nat) > 0 {
+		parts = append(parts, nat)
+	}
+	for i, raw := range parts {
+		var c component
+		if json.Unmarshal(raw, &c) != nil || c.Plan != base.Plan || c.Until.IsZero() {
+			return ExitError
+		}
+		amount := c.Subtotal
+		if i == 1 {
+			amount = c.Cost.Subtotal
+		}
+		if amount < 0 || total > math.MaxInt64-amount {
+			return ExitError
+		}
+		total += amount
+		if c.Until.Before(until) {
+			until = c.Until
+		}
+	}
+	if asJSON {
+		return run.writeJSON(struct {
+			Schema   string          `json:"schema"`
+			Plan     string          `json:"planSha256"`
+			Complete bool            `json:"completeDeploymentEstimate"`
+			Scope    string          `json:"scope"`
+			Currency string          `json:"currency"`
+			Seconds  int64           `json:"seconds"`
+			Subtotal int64           `json:"subtotalMicros"`
+			Until    time.Time       `json:"validUntil"`
+			Compute  json.RawMessage `json:"computeAndDisks"`
+			NAT      json.RawMessage `json:"publicNAT,omitempty"`
+			Storage  json.RawMessage `json:"storage"`
+		}{"PlannedInfrastructureAndStorageCostV1", base.Plan, false, "compute-disks-standard-storage-and-optional-public-nat", "USD", seconds, total, until, compute, nat, storage})
+	}
+	run.outputf("Compute, disk, Standard storage and any requested NAT subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
+	run.outputf("Storage and NAT quantities are explicit forecast assumptions, not observed usage. Incomplete deployment estimate: transfer, replication, other storage classes, logging, secrets and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
 	return ExitOK
 }

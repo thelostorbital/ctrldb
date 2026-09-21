@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -106,5 +107,79 @@ func TestProvisioningCombinedCostPreservesLimitsAndRefusesOverflow(t *testing.T)
 		if code := run.writeProvisioningCombinedCost(compute, []byte(bad), 3600, true); code != ExitError || out.Len() != 0 {
 			t.Fatal("partial output", code, out.String())
 		}
+	}
+}
+
+func TestProvisioningCostRejectsStorageForecastBeforeProvider(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	result := runCLI(t, Providers{Provisioning: planningCLIObserver(t, false), BootImage: planningImageObserver{}, BootMetadata: planningMetadataObserver{}}, fixedNow, "provision", "plan", "--manifest", provisioningCLIManifest(t), "--account", fixtureAccount, "--plan-out", path)
+	if result.code != ExitOK {
+		t.Fatal(result)
+	}
+	for _, raw := range []string{`{}`, `{"schema":"StorageForecastV1","seconds":60,"buckets":[]}`, `{"unknown":true}`} {
+		forecastPath := filepath.Join(t.TempDir(), "forecast.json")
+		if err := os.WriteFile(forecastPath, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got := runCLI(t, Providers{}, fixedNow, "provision", "cost", "--plan", path, "--account", fixtureAccount, "--gcloud", "/nonexistent/gcloud", "--seconds", "60", "--storage-forecast", forecastPath, "--json")
+		if got.code != ExitPreconditionFailed || got.stdout != "" || !strings.Contains(got.stderr, "storage forecast must contain") {
+			t.Fatal(got)
+		}
+	}
+	got := runCLI(t, Providers{}, fixedNow, "provision", "cost", "--plan", path, "--account", fixtureAccount, "--gcloud", "/nonexistent/gcloud", "--seconds", "60", "--storage-forecast", "")
+	if got.code != ExitUsage || got.stdout != "" {
+		t.Fatal(got)
+	}
+}
+func TestProvisioningStorageOutputPreservesComponentsAndLimits(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":1000000,"validUntil":"2026-09-01T12:02:00Z"}`)
+	storage := []byte(`{"planSha256":"same","subtotalMicros":123,"validUntil":"2026-09-01T12:00:30Z"}`)
+	nat := []byte(`{"planSha256":"same","cost":{"subtotalMicros":96400},"validUntil":"2026-09-01T12:01:00Z"}`)
+	var out bytes.Buffer
+	run := invocation{stdout: &out}
+	for _, n := range [][]byte{nil, nat} {
+		out.Reset()
+		if code := run.writeProvisioningStorageCost(compute, n, storage, 3600, true); code != ExitOK {
+			t.Fatal(code)
+		}
+		var receipt struct {
+			Subtotal int64           `json:"subtotalMicros"`
+			Until    string          `json:"validUntil"`
+			Complete bool            `json:"completeDeploymentEstimate"`
+			Storage  json.RawMessage `json:"storage"`
+			NAT      json.RawMessage `json:"publicNAT"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
+			t.Fatal(err)
+		}
+		want := int64(1000123)
+		if len(n) > 0 {
+			want += 96400
+		}
+		var nested struct {
+			Subtotal int64  `json:"subtotalMicros"`
+			Plan     string `json:"planSha256"`
+		}
+		if err := json.Unmarshal(receipt.Storage, &nested); err != nil {
+			t.Fatal(err)
+		}
+		if receipt.Subtotal != want || receipt.Until != "2026-09-01T12:00:30Z" || receipt.Complete || (nested.Subtotal != 123 || nested.Plan != "same") || (len(receipt.NAT) > 0) != (len(n) > 0) {
+			t.Fatal(out.String())
+		}
+	}
+	for _, bad := range []string{
+		`{"planSha256":"other","subtotalMicros":1,"validUntil":"2026-09-01T12:01:00Z"}`,
+		`{"planSha256":"same","subtotalMicros":9223372036854775807,"validUntil":"2026-09-01T12:01:00Z"}`,
+		`{"planSha256":"same","subtotalMicros":-1,"validUntil":"2026-09-01T12:01:00Z"}`,
+		`{}`, `{`,
+	} {
+		out.Reset()
+		if code := run.writeProvisioningStorageCost(compute, nat, []byte(bad), 3600, true); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial output", code, out.String())
+		}
+	}
+	out.Reset()
+	if code := run.writeProvisioningStorageCost(compute, nil, storage, 3600, false); code != ExitOK || !strings.Contains(out.String(), "cannot authorize apply") {
+		t.Fatal(code, out.String())
 	}
 }

@@ -64,8 +64,9 @@ be regenerated before using profiles that they did not originally contain.
 
 A Standard storage profile does not price objects after an Archive transition.
 Cost forecasts must account separately for lifecycle changes, retained versions,
-soft-deleted data, retention tails, and independent copies. Storage costs are not
-yet included in `provision cost`.
+soft-deleted data, retention tails, and independent copies. Use the explicit
+forecast below to include regional Standard capacity and
+operation costs in `provision cost`.
 
 ## Review compute and disk costs
 
@@ -118,9 +119,50 @@ must all remain fresh when the result is emitted; a failed or stale component
 produces no successful partial output. Without the four flags, the command
 retains its compute-and-disk-only output.
 
-The combined result is still incomplete: outbound network transfer, backup and
-DR storage, replication, logging, secrets and other services remain unpriced.
+Without a storage forecast, the combined result still excludes backup and DR
+storage. Outbound network transfer, replication, logging, secrets and other
+services also remain unpriced.
 It cannot authorize deployment or prove compliance with the monthly ceiling.
+
+## Add an explicit storage forecast
+
+Add `--storage-forecast storage-forecast.json` to `provision cost`, with or without
+the NAT flags. The file must contain exactly the four saved bucket IDs and the
+exact `planSha256` from the private saved plan. Its `seconds` must match the CLI
+interval. All five counts are required for every bucket, including explicit zeros:
+
+```json
+{
+  "schema": "StorageForecastV1",
+  "planSha256": "REPLACE_WITH_THE_SAVED_PLAN_SHA256",
+  "seconds": 2678400,
+  "buckets": [
+    {"resourceId":"audit","liveBytes":1048576,"noncurrentBytes":0,"softDeletedBytes":0,"classAOperations":1000,"classBOperations":100},
+    {"resourceId":"control","liveBytes":1048576,"noncurrentBytes":1048576,"softDeletedBytes":0,"classAOperations":1000,"classBOperations":1000},
+    {"resourceId":"backup","liveBytes":1073741824,"noncurrentBytes":1073741824,"softDeletedBytes":0,"classAOperations":1000,"classBOperations":1000},
+    {"resourceId":"dr-backup","liveBytes":1073741824,"noncurrentBytes":1073741824,"softDeletedBytes":0,"classAOperations":1000,"classBOperations":1000}
+  ]
+}
+```
+
+These illustrative numbers are not recommended workloads or defaults. Bytes
+represent disjoint billable live, noncurrent and soft-deleted states held for the
+whole interval; operation counts are totals for that interval. Include retained
+versions, holds, cleanup tails and the independent DR copy. Use separate intervals
+when quantities or storage classes change. This forecast does not observe usage,
+enforce retention or bound future storage growth.
+
+The command reads the Cloud Storage catalog for each distinct saved region.
+It requires prices for all four buckets even when usage is zero. Missing fields,
+duplicates, unknown keys, foreign plans and mismatched durations fail before
+provider calls. A missing price, stale component, cancellation or sum overflow
+produces no successful partial result. The combined receipt preserves the
+forecast and each bucket's regional quotes with their original expiry.
+
+This remains an incomplete subtotal: transfer, replication, other storage classes,
+logging, secrets and other services are excluded. It cannot authorize deployment
+or establish compliance with a monthly ceiling. Without `--storage-forecast`,
+the existing compute/disk and optional NAT output formats remain unchanged.
 
 ## Initial private application path
 

@@ -42,6 +42,10 @@ type deploymentHostAdmission struct {
 	prepared, document, signature      []byte
 	issuedEvidence                     OwnershipEvidence
 	until                              time.Time
+	expires                            time.Time
+	claim                              string
+	sequence                           uint64
+	refresh                            *deploymentHostRefresh
 	operation                          string
 	issued, dispatched, recorded, lost bool
 	records                            map[string]deploymentAdmissionFile
@@ -83,7 +87,7 @@ func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key ed25
 		return fail()
 	}
 	private := bytes.Clone(key)
-	return &deploymentHostAdmission{owner: owner, input: input, directory: directory, directoryIdentity: identity, gate: gate, clock: clock, public: public, sign: func(data []byte) []byte { return ed25519.Sign(ed25519.PrivateKey(private), data) }, operation: request.OperationID, records: map[string]deploymentAdmissionFile{}}, nil
+	return &deploymentHostAdmission{owner: owner, input: input, directory: directory, directoryIdentity: identity, gate: gate, clock: clock, public: public, sign: func(data []byte) []byte { return ed25519.Sign(ed25519.PrivateKey(private), data) }, operation: request.OperationID, expires: request.ExpiresAt, records: map[string]deploymentAdmissionFile{}}, nil
 }
 func (a *deploymentHostAdmission) fail() error {
 	a.lost = true
@@ -226,6 +230,7 @@ func (a *deploymentHostAdmission) RecordClaim(ctx context.Context, ack hostopera
 	if a.write("result", record) != nil || ctx.Err() != nil || !a.clock().UTC().Before(a.until) {
 		return a.fail()
 	}
+	a.claim = ack.ClaimSHA256
 	return nil
 }
 

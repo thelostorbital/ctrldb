@@ -1,0 +1,94 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package control
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+)
+
+// ObserveHostFrame persists ordered public milestones from the authenticated
+// stream. Neither initialized nor protection-ready means protected backups,
+// quiescence, completion or permission to release the original environment lock.
+// Protection results without a corresponding issued command are refused.
+func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame hostoperation.ControllerFrame) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lost || !a.recorded || a.claim == "" || ctx == nil || ctx.Err() != nil || len(frame.Signature) != 0 || len(frame.Document) == 0 || len(frame.Document) > 16<<10 || !a.milestoneCurrent() || a.checkRecords() != nil {
+		return a.fail()
+	}
+	// Freeze public evidence before decoding and writing; never persist unknown
+	// payloads or arbitrary host diagnostics that could contain private material.
+	frame.Document = bytes.Clone(frame.Document)
+	switch frame.Kind {
+	case "initialized":
+		if a.initialized || a.protectionReady || !a.validInitializationReport(frame.Document) {
+			return a.fail()
+		}
+	case "protection-ready":
+		var report struct {
+			Schema      string `json:"schema"`
+			ClaimSHA256 string `json:"claimSHA256"`
+		}
+		if !a.initialized || a.protectionReady || json.Unmarshal(frame.Document, &report) != nil || report.Schema != "HostControllerProtectionReadyV1" || report.ClaimSHA256 != a.claim {
+			return a.fail()
+		}
+		canonical, err := json.Marshal(report)
+		if err != nil || !bytes.Equal(canonical, frame.Document) {
+			return a.fail()
+		}
+	default:
+		return a.fail()
+	}
+	record := struct {
+		Schema string                        `json:"schema"`
+		Frame  hostoperation.ControllerFrame `json:"frame"`
+	}{"DeploymentHostMilestoneV1", frame}
+	if a.write(frame.Kind, record) != nil || ctx.Err() != nil || !a.milestoneCurrent() {
+		return a.fail()
+	}
+	if frame.Kind == "initialized" {
+		a.initialized = true
+	} else {
+		a.protectionReady = true
+	}
+	return nil
+}
+func (a *deploymentHostAdmission) milestoneCurrent() bool {
+	now := a.clock().UTC()
+	a.owner.mu.Lock()
+	current := !a.owner.lost && a.owner.last.FreshAt(now)
+	a.owner.mu.Unlock()
+	return current && !now.Before(a.issuedEvidence.ObservedAt()) && now.Before(a.until) && (a.refresh == nil || now.Before(a.refresh.proof.ValidUntil))
+}
+func (a *deploymentHostAdmission) validInitializationReport(document []byte) bool {
+	var report struct {
+		Schema                   string                            `json:"schema"`
+		Heartbeat                hostoperation.PBMHeartbeatReceipt `json:"heartbeat"`
+		BackupProtectionVerified bool                              `json:"backupProtectionVerified"`
+		ClaimReleased            bool                              `json:"claimReleased"`
+	}
+	if json.Unmarshal(document, &report) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(report)
+	if err != nil || !bytes.Equal(canonical, document) || report.Schema != "HostControllerInitializationV1" || report.BackupProtectionVerified || report.ClaimReleased {
+		return false
+	}
+	heartbeat := report.Heartbeat
+	if heartbeat.Schema != "HostPBMHeartbeatV1" || heartbeat.ClaimSHA256 != a.claim || !sha256Pattern.MatchString(heartbeat.ContainerID) {
+		return false
+	}
+	var admission hostoperation.InitializationAdmission
+	if json.Unmarshal(a.document, &admission) != nil {
+		return false
+	}
+	id := hostmongo.Identity{ReplicaSet: admission.Request.ReplicaSet, MemberDNS: admission.Request.MemberDNS}
+	return hostmongo.VerifyHeartbeatReport(heartbeat.First, heartbeat.Second, id, admission.ObservedAt, heartbeat.VerifiedAt, a.clock().UTC()) == nil
+}
+
+var _ hostoperation.OwnershipExchangeAuthority = (*deploymentHostAdmission)(nil)

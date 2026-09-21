@@ -49,6 +49,7 @@ type deploymentHostAdmission struct {
 	operation                          string
 	issued, dispatched, recorded, lost bool
 	records                            map[string]deploymentAdmissionFile
+	initialized, protectionReady       bool
 }
 
 func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key ed25519.PrivateKey, directory StateDirectory, gate deploymentHostRevalidator, clock func() time.Time) (*deploymentHostAdmission, error) {

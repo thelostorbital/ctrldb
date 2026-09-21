@@ -52,6 +52,11 @@ func (run *invocation) showProvisioning(args []string) int {
 	for _, resource := range review.Resources {
 		run.outputf("Resource %s: %s %s (%s)", resource.ID, resource.Kind, resource.Name, resource.Location)
 	}
+	for _, requirement := range review.NetworkPermissions {
+		for _, target := range requirement.Targets {
+			run.outputf("Required for %s: %s on %s %s (%s); not verified", requirement.ResourceID, target.Permission, target.Kind, target.Name, target.Location)
+		}
+	}
 	for _, step := range review.Steps {
 		run.outputf("Step %s: %s; verify %s", step.ID, step.Action, step.Verification)
 	}

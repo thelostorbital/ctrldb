@@ -120,25 +120,26 @@ type BootImageReview struct {
 }
 
 type Review struct {
-	MonthlyCostCeilingMicros int64            `json:"monthlyCostCeilingMicros"`
-	EnforceCostCeiling       bool             `json:"enforceCostCeiling"`
-	CreatedAt                time.Time        `json:"createdAt"`
-	EvidenceExpiresAt        time.Time        `json:"evidenceExpiresAt"`
-	EvidenceValidity         string           `json:"evidenceValidity"`
-	BootImage                *BootImageReview `json:"bootImage,omitempty"`
-	Schema                   string           `json:"schema"`
-	InspectedAt              time.Time        `json:"inspectedAt"`
-	Validity                 string           `json:"validity"`
-	ApprovalReady            bool             `json:"approvalReady"`
-	DocumentSHA256           string           `json:"documentSha256"`
-	Plan                     json.RawMessage  `json:"plan"`
-	Account                  string           `json:"account"`
-	Project                  string           `json:"project"`
-	Environment              string           `json:"environment"`
-	ExpiresAt                time.Time        `json:"expiresAt"`
-	Resources                []Resource       `json:"resources"`
-	Steps                    []Step           `json:"steps"`
-	Blockers                 []string         `json:"blockers"`
+	NetworkPermissions       []NetworkPermissionRequirement `json:"networkCreationPermissions,omitempty"`
+	MonthlyCostCeilingMicros int64                          `json:"monthlyCostCeilingMicros"`
+	EnforceCostCeiling       bool                           `json:"enforceCostCeiling"`
+	CreatedAt                time.Time                      `json:"createdAt"`
+	EvidenceExpiresAt        time.Time                      `json:"evidenceExpiresAt"`
+	EvidenceValidity         string                         `json:"evidenceValidity"`
+	BootImage                *BootImageReview               `json:"bootImage,omitempty"`
+	Schema                   string                         `json:"schema"`
+	InspectedAt              time.Time                      `json:"inspectedAt"`
+	Validity                 string                         `json:"validity"`
+	ApprovalReady            bool                           `json:"approvalReady"`
+	DocumentSHA256           string                         `json:"documentSha256"`
+	Plan                     json.RawMessage                `json:"plan"`
+	Account                  string                         `json:"account"`
+	Project                  string                         `json:"project"`
+	Environment              string                         `json:"environment"`
+	ExpiresAt                time.Time                      `json:"expiresAt"`
+	Resources                []Resource                     `json:"resources"`
+	Steps                    []Step                         `json:"steps"`
+	Blockers                 []string                       `json:"blockers"`
 }
 
 func (p Plan) Review(now time.Time) (Review, error) {
@@ -180,7 +181,11 @@ func (p Plan) Review(now time.Time) (Review, error) {
 			return Review{}, rejected("image review")
 		}
 	}
-	return Review{MonthlyCostCeilingMicros: configuration.MonthlyCostCeilingMicros(), EnforceCostCeiling: configuration.EnforceCostCeiling(), CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
+	permissions, err := networkPermissionRequirements(configuration, wire.NetworkRequests, wire.ApplicationFirewall)
+	if err != nil {
+		return Review{}, err
+	}
+	return Review{NetworkPermissions: permissions, MonthlyCostCeilingMicros: configuration.MonthlyCostCeilingMicros(), EnforceCostCeiling: configuration.EnforceCostCeiling(), CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
 }
 
 // PublicSourceInputs exposes detached review inputs only while the original

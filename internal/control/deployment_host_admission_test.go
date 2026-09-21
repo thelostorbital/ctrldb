@@ -76,6 +76,8 @@ func deploymentAdmissionFixture(t *testing.T) (*deploymentHostAdmission, []byte,
 	spec["topology"].(map[string]any)["target"] = "single-member"
 	spec["mongodb"].(map[string]any)["imageDigest"] = strings.SplitN(host.MongoImage, "@", 2)[1]
 	spec["pbm"].(map[string]any)["imageDigest"] = strings.SplitN(host.PBMImage, "@", 2)[1]
+	spec["host"].(map[string]any)["secretsEscrow"].(map[string]any)["secretPrefix"] = "ctrldb-" + o.Record.Environment + "-escrow-"
+	spec["pbm"].(map[string]any)["backup"].(map[string]any)["parallelCollections"] = 1
 	raw, _ = json.Marshal(wire)
 	doc, err = config.DecodeManifest(raw)
 	if err != nil {

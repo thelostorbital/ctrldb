@@ -25,6 +25,8 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 	// payloads or arbitrary host diagnostics that could contain private material.
 	frame.Document = bytes.Clone(frame.Document)
 	switch frame.Kind {
+	case "protection-result":
+		return a.recordProtectionResult(ctx, frame)
 	case "initialized":
 		if a.initialized || a.protectionReady || !a.validInitializationReport(frame.Document) {
 			return a.fail()
@@ -53,6 +55,13 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 	}
 	if frame.Kind == "initialized" {
 		a.initialized = true
+		var report struct {
+			Heartbeat hostoperation.PBMHeartbeatReceipt `json:"heartbeat"`
+		}
+		if json.Unmarshal(frame.Document, &report) != nil {
+			return a.fail()
+		}
+		a.container = report.Heartbeat.ContainerID
 	} else {
 		a.protectionReady = true
 	}

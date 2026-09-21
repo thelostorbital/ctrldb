@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/netip"
 	"strings"
 	"time"
@@ -21,10 +22,11 @@ var ErrInvalidProvisioningConfiguration = errors.New("invalid single-node provis
 // its immutable infrastructure projection. It is input to discovery and planning,
 // not provider evidence or mutation authorization.
 type ProvisioningConfiguration struct {
-	document     ManifestDocument
-	wire         provisioningManifestWire
-	revision     string
-	planValidity time.Duration
+	document          ManifestDocument
+	wire              provisioningManifestWire
+	revision          string
+	planValidity      time.Duration
+	monthlyCostMicros int64
 }
 
 type networkProvisioningWire struct {
@@ -36,7 +38,9 @@ type networkProvisioningWire struct {
 type provisioningManifestWire struct {
 	Spec struct {
 		Policy struct {
-			PlanValidity string `json:"planValidity"`
+			PlanValidity string      `json:"planValidity"`
+			MonthlyCost  json.Number `json:"costCeilingUSDPerMonth"`
+			EnforceCost  bool        `json:"enforceCostCeiling"`
 		} `json:"policy"`
 		GCP struct {
 			Project      string                   `json:"project"`
@@ -122,9 +126,13 @@ func ProvisioningConfigurationFromManifest(document ManifestDocument) (Provision
 		return ProvisioningConfiguration{}, provisioningError("plan validity")
 	}
 	validity := time.Duration(seconds.Int64()) * time.Second
+	cost, err := deploymentCostCeilingMicros(wire.Spec.Policy.MonthlyCost)
+	if err != nil {
+		return ProvisioningConfiguration{}, err
+	}
 	encoded := document.JSON()
 	sum := sha256.Sum256(encoded)
-	return ProvisioningConfiguration{document: ManifestDocument{identity: document.Identity(), normalizedJSON: encoded}, wire: wire, revision: hex.EncodeToString(sum[:]), planValidity: validity}, nil
+	return ProvisioningConfiguration{document: ManifestDocument{identity: document.Identity(), normalizedJSON: encoded}, wire: wire, revision: hex.EncodeToString(sum[:]), planValidity: validity, monthlyCostMicros: cost}, nil
 }
 
 func validateProvisioningNames(identity ManifestIdentity, wire provisioningManifestWire) error {
@@ -263,3 +271,33 @@ func (c ProvisioningConfiguration) HostServiceAccount() string {
 }
 
 func (c ProvisioningConfiguration) PlanValidity() time.Duration { return c.planValidity }
+
+// MonthlyCostCeilingMicros returns a conservative integral micro-USD ceiling.
+// Fractional micro-USD is rounded down so projection never increases a limit.
+// It is a policy value, not an estimate, reservation or provider budget control.
+func (c ProvisioningConfiguration) MonthlyCostCeilingMicros() int64 { return c.monthlyCostMicros }
+func (c ProvisioningConfiguration) EnforceCostCeiling() bool        { return c.wire.Spec.Policy.EnforceCost }
+func deploymentCostCeilingMicros(value json.Number) (int64, error) {
+	text := value.String()
+	// Bound exponent expansion before big.Rat parsing. Input already comes from
+	// schema-validated JSON; this bound prevents oversized numeric work here.
+	if len(text) == 0 || len(text) > 64 || !json.Valid([]byte(text)) {
+		return 0, provisioningError("monthly cost ceiling")
+	}
+	if index := strings.IndexAny(text, "eE"); index >= 0 {
+		exponent, ok := new(big.Int).SetString(text[index+1:], 10)
+		if !ok || !exponent.IsInt64() || exponent.Int64() < -64 || exponent.Int64() > 64 {
+			return 0, provisioningError("monthly cost exponent")
+		}
+	}
+	amount, ok := new(big.Rat).SetString(text)
+	if !ok || amount.Sign() < 0 {
+		return 0, provisioningError("monthly cost ceiling")
+	}
+	amount.Mul(amount, big.NewRat(1_000_000, 1))
+	micros := new(big.Int).Quo(amount.Num(), amount.Denom())
+	if !micros.IsInt64() {
+		return 0, provisioningError("monthly cost ceiling exceeds supported precision")
+	}
+	return micros.Int64(), nil
+}

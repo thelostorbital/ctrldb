@@ -47,6 +47,7 @@ func (run *invocation) showProvisioning(args []string) int {
 	if review.BootImage != nil {
 		run.outputf("Boot image: %s/%s (numeric ID %s)", review.BootImage.ImageProject, review.BootImage.Image.Name, review.BootImage.Image.ID)
 	}
+	run.outputf("Monthly cost policy: ceiling USD %d.%06d/month; enforce=%t; deployment estimate unavailable", review.MonthlyCostCeilingMicros/1_000_000, review.MonthlyCostCeilingMicros%1_000_000, review.EnforceCostCeiling)
 	run.outputf("Execution unavailable; this inspection does not authorize apply")
 	for _, resource := range review.Resources {
 		run.outputf("Resource %s: %s %s (%s)", resource.ID, resource.Kind, resource.Name, resource.Location)

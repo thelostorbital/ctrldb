@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,7 +48,7 @@ func newDeploymentNetworkStep(owner *DeploymentOwnership, request provision.Netw
 	fail := func() (*deploymentNetworkStep, error) {
 		return nil, invalidBootstrapRecord("deployment network admission")
 	}
-	if owner == nil || provider == nil || clock == nil || (request.ResourceID != "network" || request.Collection != "networks" || request.Region != "" || len(request.DependsOn) != 0) || len(request.Body) == 0 || len(request.Body) > 16<<10 || !json.Valid(request.Body) {
+	if owner == nil || provider == nil || clock == nil || (request.ResourceID != "network" || request.Collection != "networks" || request.Region != "" || len(request.DependsOn) != 0 || len(request.IndirectResources) != 1 || request.IndirectResources[0] != "provider-created default routes") || len(request.Body) == 0 || len(request.Body) > 16<<10 || !json.Valid(request.Body) {
 		return fail()
 	}
 	owner.mu.Lock()
@@ -116,6 +117,18 @@ func (s *deploymentNetworkStep) write(kind string, value any) ([]byte, error) {
 	return raw, nil
 }
 
+// Refuse leftover result or verified records before dispatch. A late conflict
+// would prevent durable recording of an already submitted provider operation.
+func (s *deploymentNetworkStep) journalVacant(kinds ...string) bool {
+	for _, kind := range kinds {
+		path := filepath.Join(s.directory.path, "deployment-network-"+s.scope.OperationID+"-"+s.request.ResourceID+"."+kind+".json")
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
 // Execute consumes the local handle before validation. Any failure requires
 // investigation; no retry, compensation, lock release or second insertion is
 // hidden here. Partial provider bytes are returned even if persistence fails.
@@ -132,7 +145,7 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		return fail(nil)
 	}
 	s.consumed = true
-	if ctx == nil || ctx.Err() != nil || s.checkDirectory() != nil {
+	if ctx == nil || ctx.Err() != nil || s.checkDirectory() != nil || !s.journalVacant("intent", "result", "verified") {
 		return fail(nil)
 	}
 	started := s.clock().UTC()
@@ -155,6 +168,9 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 	if err != nil || authorizedUntil.IsZero() || ctx.Err() != nil || validatedAt.Before(started) || !validatedAt.Before(authorizedUntil) || !ownership.FreshAt(validatedAt) {
 		return fail(nil)
 	}
+	if approvalUntil.Before(authorizedUntil) {
+		authorizedUntil = *approvalUntil
+	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return fail(nil)
@@ -176,7 +192,7 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		Ownership       json.RawMessage
 	}{"DeploymentNetworkIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON()})
 	now := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
+	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verified") {
 		return fail(nil)
 	}
 	dispatchUntil := authorizedUntil
@@ -202,20 +218,19 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 	if err != nil || insertErr != nil || insertCanceled || len(response) == 0 || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
 		return fail(response)
 	}
-	current, err := s.owner.Observe(ctx)
-	if err != nil {
-		return fail(response)
-	}
 	verificationStarted := s.clock().UTC()
-	if verificationStarted.Before(now) || !current.FreshAt(verificationStarted) {
+	if verificationStarted.Before(now) || !verificationStarted.Before(authorizedUntil) || !ownership.FreshAt(verificationStarted) {
 		return fail(response)
 	}
-	verifyCtx, stopVerification := context.WithTimeout(ctx, current.ValidUntil().Sub(verificationStarted))
-	proof, err := s.provider.VerifyNetwork(verifyCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(response), dispatchedAt)
-	verificationCanceled := verifyCtx.Err() != nil
-	stopVerification()
+	var proof []byte
+	current, err := s.owner.duringWork(ctx, authorizedUntil, func(verifyCtx context.Context) error {
+		var verifyErr error
+		proof, verifyErr = s.provider.VerifyNetwork(verifyCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(response), dispatchedAt)
+		proof = bytes.Clone(proof)
+		return verifyErr
+	})
 	now = s.clock().UTC()
-	if err != nil || len(proof) == 0 || len(proof) > 128<<10 || !json.Valid(proof) || verificationCanceled || ctx.Err() != nil || now.Before(verificationStarted) || !current.FreshAt(now) {
+	if err != nil || len(proof) == 0 || len(proof) > 128<<10 || !json.Valid(proof) || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
 		return fail(response)
 	}
 	_, err = s.write("verified", struct {
@@ -224,7 +239,7 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		Ownership         json.RawMessage
 	}{"DeploymentNetworkVerifiedV1", requestID, proof, current.JSON()})
 	finished := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !current.FreshAt(finished) {
+	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(authorizedUntil) || !current.FreshAt(finished) {
 		return fail(response)
 	}
 	return bytes.Clone(response), nil

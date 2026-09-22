@@ -105,7 +105,7 @@ func (p *diskStepProvider) VerifyDisk(_ context.Context, _ provision.DiskCreatio
 	return []byte(`{"originalDiskId":"12345","verified":true}`), nil
 }
 func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
-	for _, fault := range []string{"none", "denied", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
+	for _, fault := range []string{"none", "denied", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "existing-result", "existing-verified", "result-after-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
 		t.Run(fault, func(t *testing.T) {
 			o, _, clock := deploymentOptions(t)
 			manager, err := acquireDeploymentOwnership(o)
@@ -124,13 +124,20 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 			provider := &diskStepProvider{clock: clock, directory: directory.path, operation: o.Record.OperationID, fault: fault, cancel: cancel}
 			request := provision.DiskCreationRequest{ResourceID: "data-disk", Project: o.Record.Project, Zone: "us-central1-a", Body: json.RawMessage(`{"name":"example-disk"}`)}
 			stepClock := clock.Now
-			if fault == "authorization-during-journal" {
+			if fault == "authorization-during-journal" || fault == "result-after-intent" {
 				advanced := false
 				stepClock = func() time.Time {
 					intent := filepath.Join(directory.path, "deployment-disk-"+o.Record.OperationID+"-data-disk.intent.json")
 					if _, err := os.Stat(intent); err == nil && !advanced {
 						advanced = true
-						clock.Advance(time.Second)
+						if fault == "authorization-during-journal" {
+							clock.Advance(time.Second)
+						} else {
+							path := filepath.Join(directory.path, "deployment-disk-"+o.Record.OperationID+"-data-disk.result.json")
+							if err := os.WriteFile(path, []byte("existing"), 0600); err != nil {
+								t.Fatal(err)
+							}
+						}
 					}
 					return clock.Now()
 				}
@@ -140,8 +147,9 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 				t.Fatal(err)
 			}
 			prefix := filepath.Join(directory.path, "deployment-disk-"+o.Record.OperationID+"-data-disk.")
-			if fault == "existing-intent" {
-				if err := os.WriteFile(prefix+"intent.json", []byte("existing"), 0600); err != nil {
+			if strings.HasPrefix(fault, "existing-") {
+				kind := strings.TrimPrefix(fault, "existing-")
+				if err := os.WriteFile(prefix+kind+".json", []byte("existing"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -156,7 +164,7 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("failed step completed")
 			}
-			before := fault == "authorization-during-journal" || fault == "denied" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent"
+			before := fault == "authorization-during-journal" || fault == "denied" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent" || fault == "existing-result" || fault == "existing-verified" || fault == "result-after-intent"
 			expected := 1
 			if before {
 				expected = 0
@@ -173,7 +181,7 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 					t.Fatal("original result not safely saved", err)
 				}
 			}
-			if fault != "none" {
+			if fault != "none" && fault != "existing-verified" {
 				if _, err := os.Stat(prefix + "verified.json"); !os.IsNotExist(err) {
 					t.Fatal("failure marked verified")
 				}

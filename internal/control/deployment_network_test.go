@@ -3,11 +3,13 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -22,35 +24,57 @@ type networkStepProvider struct {
 	fault             string
 	inserts, verifies int
 	cancel            context.CancelFunc
+	requestID         string
+	prepared          []byte
 }
 
-func (p *networkStepProvider) RevalidateNetwork(_ context.Context, _ DeploymentOwnershipScope, r provision.NetworkCreationRequest, e OwnershipEvidence) (time.Time, error) {
+var networkStepUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func (p *networkStepProvider) RevalidateNetwork(_ context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence) ([]byte, time.Time, error) {
 	if !e.FreshAt(p.clock.Now()) {
-		return time.Time{}, errors.New("stale")
+		return nil, time.Time{}, errors.New("stale")
 	}
+	if scope.Project != r.Project || !networkStepUUID.MatchString(id) {
+		return nil, time.Time{}, errors.New("wrong preparation scope")
+	}
+	p.requestID = id
+	prepared := []byte(`{"requestId":"` + id + `","project":"` + scope.Project + `"}`)
+	if p.fault == "empty-preparation" {
+		prepared = nil
+	}
+	if p.fault == "bad-preparation" {
+		prepared = []byte(`{`)
+	}
+	if p.fault == "large-preparation" {
+		prepared = []byte(`{"padding":"` + strings.Repeat("a", 128<<10) + `"}`)
+	}
+	p.prepared = bytes.Clone(prepared)
 	r.Body[0] = '!' // Must not change stored intent.
 	if len(r.IndirectResources) != 0 {
 		r.IndirectResources[0] = "foreign"
 	}
 	if p.fault == "denied" {
-		return time.Time{}, errors.New("denied")
+		return nil, time.Time{}, errors.New("denied")
 	}
 	if p.fault == "expired-before" {
 		p.clock.Advance(time.Hour)
 	}
 	if p.fault == "authorization-missing" {
-		return time.Time{}, nil
+		return prepared, time.Time{}, nil
 	}
 	if p.fault == "authorization-expired" {
-		return p.clock.Now(), nil
+		return prepared, p.clock.Now(), nil
 	}
 	if p.fault == "authorization-short" || p.fault == "authorization-during-journal" {
-		return p.clock.Now().Add(500 * time.Millisecond), nil
+		return prepared, p.clock.Now().Add(500 * time.Millisecond), nil
 	}
-	return p.clock.Now().Add(time.Minute), nil
+	return prepared, p.clock.Now().Add(time.Minute), nil
 }
-func (p *networkStepProvider) InsertNetwork(ctx context.Context, r provision.NetworkCreationRequest, id string) ([]byte, error) {
+func (p *networkStepProvider) InsertNetwork(ctx context.Context, r provision.NetworkCreationRequest, id string, preparation []byte) ([]byte, error) {
 	p.inserts++
+	if id != p.requestID || !bytes.Equal(preparation, p.prepared) {
+		return nil, errors.New("preparation changed")
+	}
 	deadline, ok := ctx.Deadline()
 	if !ok || time.Until(deadline) > time.Minute {
 		return nil, errors.New("unbounded authorization")
@@ -64,12 +88,14 @@ func (p *networkStepProvider) InsertNetwork(ctx context.Context, r provision.Net
 		return nil, err
 	}
 	var intent struct {
-		RequestID string
-		Request   provision.NetworkCreationRequest
+		RequestID   string
+		Request     provision.NetworkCreationRequest
+		Preparation []byte
 	}
-	if json.Unmarshal(raw, &intent) != nil || intent.RequestID != id || !json.Valid(intent.Request.Body) || !json.Valid(r.Body) || len(intent.Request.IndirectResources) != 1 || intent.Request.IndirectResources[0] != "provider-created default routes" {
+	if json.Unmarshal(raw, &intent) != nil || intent.RequestID != id || !bytes.Equal(intent.Preparation, p.prepared) || !json.Valid(intent.Request.Body) || !json.Valid(r.Body) || len(intent.Request.IndirectResources) != 1 || intent.Request.IndirectResources[0] != "provider-created default routes" {
 		return nil, errors.New("intent missing before dispatch")
 	}
+	preparation[0] = '!'
 	p.clock.Advance(time.Second)
 	if p.fault == "canceled" {
 		p.cancel()
@@ -90,11 +116,22 @@ func (p *networkStepProvider) InsertNetwork(ctx context.Context, r provision.Net
 	}
 	return []byte(`{"id":"12345"}`), nil
 }
-func (p *networkStepProvider) VerifyNetwork(_ context.Context, _ provision.NetworkCreationRequest, _ string, raw []byte, _ time.Time) ([]byte, error) {
+func (p *networkStepProvider) VerifyNetwork(_ context.Context, _ provision.NetworkCreationRequest, id string, preparation, raw []byte, sent, received time.Time) ([]byte, error) {
 	p.verifies++
-	if string(raw) != `{"id":"12345"}` {
+	if id != p.requestID || !bytes.Equal(preparation, p.prepared) || string(raw) != `{"id":"12345"}` || received.Before(sent) {
 		return nil, errors.New("response changed")
 	}
+	var result struct {
+		RequestID          string
+		Response           []byte
+		ReceivedAt         time.Time
+		TransportSucceeded bool
+	}
+	journal, err := os.ReadFile(filepath.Join(p.directory, "deployment-network-"+p.operation+"-network.result.json"))
+	if err != nil || json.Unmarshal(journal, &result) != nil || result.RequestID != id || !bytes.Equal(result.Response, raw) || !result.ReceivedAt.Equal(received) || !result.TransportSucceeded {
+		return nil, errors.New("original result not journaled")
+	}
+	preparation[0] = '!'
 	raw[0] = '!'
 	if p.fault == "verification" {
 		return nil, errors.New("verification failed")
@@ -108,7 +145,7 @@ func (p *networkStepProvider) VerifyNetwork(_ context.Context, _ provision.Netwo
 	return []byte(`{"originalNetworkId":"12345","verified":true}`), nil
 }
 func TestDeploymentNetworkPersistsOriginalAttemptAndNeverResends(t *testing.T) {
-	for _, fault := range []string{"none", "denied", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "existing-result", "existing-verified", "result-after-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
+	for _, fault := range []string{"none", "denied", "empty-preparation", "bad-preparation", "large-preparation", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "existing-result", "existing-verified", "result-after-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
 		t.Run(fault, func(t *testing.T) {
 			o, _, clock := deploymentOptions(t)
 			manager, err := acquireDeploymentOwnership(o)
@@ -167,7 +204,7 @@ func TestDeploymentNetworkPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("failed step completed")
 			}
-			before := fault == "authorization-during-journal" || fault == "denied" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent" || fault == "existing-result" || fault == "existing-verified" || fault == "result-after-intent"
+			before := fault == "authorization-during-journal" || fault == "denied" || fault == "empty-preparation" || fault == "bad-preparation" || fault == "large-preparation" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent" || fault == "existing-result" || fault == "existing-verified" || fault == "result-after-intent"
 			expected := 1
 			if before {
 				expected = 0

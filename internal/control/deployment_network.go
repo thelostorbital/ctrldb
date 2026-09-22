@@ -26,9 +26,9 @@ import (
 // provider evidence; it must never be extended by journaling or lease renewal.
 // Insert sends exactly once; Verify uses its original response, never a listing.
 type deploymentNetworkProvider interface {
-	RevalidateNetwork(context.Context, DeploymentOwnershipScope, provision.NetworkCreationRequest, OwnershipEvidence) (time.Time, error)
-	InsertNetwork(context.Context, provision.NetworkCreationRequest, string) ([]byte, error)
-	VerifyNetwork(context.Context, provision.NetworkCreationRequest, string, []byte, time.Time) ([]byte, error)
+	RevalidateNetwork(context.Context, DeploymentOwnershipScope, provision.NetworkCreationRequest, string, OwnershipEvidence) ([]byte, time.Time, error)
+	InsertNetwork(context.Context, provision.NetworkCreationRequest, string, []byte) ([]byte, error)
+	VerifyNetwork(context.Context, provision.NetworkCreationRequest, string, []byte, []byte, time.Time, time.Time) ([]byte, error)
 }
 
 type deploymentNetworkStep struct {
@@ -157,20 +157,6 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 	if approvalUntil == nil {
 		return fail(nil)
 	}
-	initialOwnership := ownership
-	var authorizedUntil time.Time
-	ownership, err = s.owner.duringWork(ctx, *approvalUntil, func(workCtx context.Context) error {
-		var revalidationErr error
-		authorizedUntil, revalidationErr = s.provider.RevalidateNetwork(workCtx, s.scope, detachNetworkRequest(s.request), initialOwnership)
-		return revalidationErr
-	})
-	validatedAt := s.clock().UTC()
-	if err != nil || authorizedUntil.IsZero() || ctx.Err() != nil || validatedAt.Before(started) || !validatedAt.Before(authorizedUntil) || !ownership.FreshAt(validatedAt) {
-		return fail(nil)
-	}
-	if approvalUntil.Before(authorizedUntil) {
-		authorizedUntil = *approvalUntil
-	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return fail(nil)
@@ -178,6 +164,22 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 	nonce[6] = (nonce[6] & 15) | 64
 	nonce[8] = (nonce[8] & 63) | 128
 	requestID := fmt.Sprintf("%x-%x-%x-%x-%x", nonce[0:4], nonce[4:6], nonce[6:8], nonce[8:10], nonce[10:16])
+	initialOwnership := ownership
+	var authorizedUntil time.Time
+	var preparation []byte
+	ownership, err = s.owner.duringWork(ctx, *approvalUntil, func(workCtx context.Context) error {
+		var revalidationErr error
+		preparation, authorizedUntil, revalidationErr = s.provider.RevalidateNetwork(workCtx, s.scope, detachNetworkRequest(s.request), requestID, initialOwnership)
+		preparation = bytes.Clone(preparation)
+		return revalidationErr
+	})
+	validatedAt := s.clock().UTC()
+	if err != nil || len(preparation) == 0 || len(preparation) > 128<<10 || !json.Valid(preparation) || authorizedUntil.IsZero() || ctx.Err() != nil || validatedAt.Before(started) || !validatedAt.Before(authorizedUntil) || !ownership.FreshAt(validatedAt) {
+		return fail(nil)
+	}
+	if approvalUntil.Before(authorizedUntil) {
+		authorizedUntil = *approvalUntil
+	}
 	dispatchedAt := s.clock().UTC()
 	if dispatchedAt.Before(validatedAt) || !dispatchedAt.Before(authorizedUntil) || !ownership.FreshAt(dispatchedAt) {
 		return fail(nil)
@@ -190,7 +192,8 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		DispatchedAt    time.Time
 		AuthorizedUntil time.Time
 		Ownership       json.RawMessage
-	}{"DeploymentNetworkIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON()})
+		Preparation     []byte
+	}{"DeploymentNetworkIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation})
 	now := s.clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verified") {
 		return fail(nil)
@@ -200,10 +203,11 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		dispatchUntil = ownership.ValidUntil()
 	}
 	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(now))
-	response, insertErr := s.provider.InsertNetwork(callCtx, detachNetworkRequest(s.request), requestID)
+	response, insertErr := s.provider.InsertNetwork(callCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(preparation))
 	insertCanceled := callCtx.Err() != nil
 	cancel()
 	response = bytes.Clone(response)
+	receivedAt := s.clock().UTC()
 	// Persist bounded original bytes even on cancellation or an ambiguous provider
 	// error. Never serialize raw provider error text into operational records.
 	if len(response) > 128<<10 {
@@ -213,9 +217,10 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		Schema, RequestID  string
 		Response           []byte
 		TransportSucceeded bool
-	}{"DeploymentNetworkResultV1", requestID, response, insertErr == nil})
+		ReceivedAt         time.Time
+	}{"DeploymentNetworkResultV1", requestID, response, insertErr == nil, receivedAt})
 	now = s.clock().UTC()
-	if err != nil || insertErr != nil || insertCanceled || len(response) == 0 || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
+	if err != nil || receivedAt.Before(dispatchedAt) || insertErr != nil || insertCanceled || len(response) == 0 || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
 		return fail(response)
 	}
 	verificationStarted := s.clock().UTC()
@@ -225,7 +230,7 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 	var proof []byte
 	current, err := s.owner.duringWork(ctx, authorizedUntil, func(verifyCtx context.Context) error {
 		var verifyErr error
-		proof, verifyErr = s.provider.VerifyNetwork(verifyCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(response), dispatchedAt)
+		proof, verifyErr = s.provider.VerifyNetwork(verifyCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(preparation), bytes.Clone(response), dispatchedAt, receivedAt)
 		proof = bytes.Clone(proof)
 		return verifyErr
 	})

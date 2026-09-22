@@ -77,7 +77,7 @@ func TestPlannedNetworkPermissions(t *testing.T) {
 			before := len(commandLog(t, sdk))
 			proof, err := c.ObservePlannedNetworkPermissions(ctx, plan)
 			if fault == "none" {
-				if err != nil || !proof.FreshFor(plan, fixedClock()) {
+				if err != nil || !proof.FreshFor(plan, fixedClock()) || proof.ProjectNumber() != "123456789" {
 					t.Fatal(err)
 				}
 				if proof.FreshFor(provision.Plan{}, fixedClock()) || proof.FreshFor(plan, fixedClock().Add(30*time.Second)) || proof.FreshFor(plan, fixedClock().Add(-time.Second)) {

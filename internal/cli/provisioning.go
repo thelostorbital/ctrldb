@@ -19,6 +19,9 @@ type ProvisioningObserver interface {
 }
 
 func (run *invocation) provisioning(args []string) int {
+	if len(args) > 0 && args[0] == "check-network" {
+		return run.provisioningNetwork(args[1:])
+	}
 	if len(args) > 0 && args[0] == "check-disks" {
 		return run.provisioningDisks(args[1:])
 	}
@@ -32,7 +35,7 @@ func (run *invocation) provisioning(args []string) int {
 		return run.showProvisioning(args[1:])
 	}
 	if len(args) == 0 || (args[0] != "preflight" && args[0] != "plan") {
-		run.errorf("usage: ctrldb provision <preflight|plan|escrow-readers> --manifest <path> --account <account> --gcloud <path> [--plan-out <path>] [--json]; ctrldb provision show --plan <path> [--json]; ctrldb provision check-disks --plan <path> --account <account> --gcloud <path> [--json]")
+		run.errorf("usage: ctrldb provision <preflight|plan|show|cost|check-network|check-disks|escrow-readers>; run ctrldb help for flags")
 		return ExitUsage
 	}
 	set := newFlagSet("provision "+args[0], run.stderr)

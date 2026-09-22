@@ -87,14 +87,15 @@ type HarnessObserver interface {
 // nil entries to sealed read-only production providers and never defaults a
 // project, account, executable, or price table.
 type Providers struct {
-	DiskReadiness DiskReadinessObserver
-	EscrowReaders EscrowReadersObserver
-	BootImage     BootImageObserver
-	BootMetadata  BootMetadataObserver
-	Pricing       PricingProvider
-	Permissions   PermissionProvider
-	Observer      HarnessObserver
-	Provisioning  ProvisioningObserver
+	DiskReadiness    DiskReadinessObserver
+	NetworkReadiness NetworkReadinessObserver
+	EscrowReaders    EscrowReadersObserver
+	BootImage        BootImageObserver
+	BootMetadata     BootMetadataObserver
+	Pricing          PricingProvider
+	Permissions      PermissionProvider
+	Observer         HarnessObserver
+	Provisioning     ProvisioningObserver
 }
 
 type invocation struct {
@@ -143,6 +144,7 @@ func (run *invocation) usage() {
 		"  ctrldb provision plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>\n" +
 		"  ctrldb provision show --plan <path> [--json]\n" +
 		"  ctrldb provision cost --plan <path> --account <account> --gcloud <path> --seconds <duration> [--json]\n" +
+		"  ctrldb provision check-network --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision escrow-readers --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness activity --manifest <path> --account <account> --gcloud <path> [--json]\n" +

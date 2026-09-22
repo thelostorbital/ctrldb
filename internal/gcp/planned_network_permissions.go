@@ -22,6 +22,7 @@ type PlannedNetworkPermissions struct {
 
 func (p PlannedNetworkPermissions) JSON() []byte          { return bytes.Clone(p.document) }
 func (p PlannedNetworkPermissions) ValidUntil() time.Time { return p.validUntil }
+func (p PlannedNetworkPermissions) ProjectNumber() string { return p.projectNumber }
 func (p PlannedNetworkPermissions) FreshFor(plan provision.Plan, at time.Time) bool {
 	r, err := plan.Review(at)
 	return err == nil && r.Validity == "current" && r.DocumentSHA256 == p.planHash && p.projectNumber != "" && len(p.document) != 0 && !at.Before(p.observedAt) && at.Before(p.validUntil) && p.decision.Decision.granted()

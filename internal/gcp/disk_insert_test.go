@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func diskInsertTargetFixture(t *testing.T) sdkDiskInsertTarget {
@@ -114,5 +115,86 @@ func TestDiskInsertBridgePinsProgramAndNeverRetries(t *testing.T) {
 	actual, _ = os.ReadFile(calls)
 	if string(actual) != expected+"x" {
 		t.Fatal("insert retried")
+	}
+}
+
+// Once dispatch has happened, even an incomplete original operation response
+// must survive a later process error. It is evidence, never proof of success.
+func TestDiskInsertRetainsAmbiguousOriginalResponse(t *testing.T) {
+	for _, mode := range []string{"stderr", "stderr overflow", "nonzero", "cancel", "overflow"} {
+		t.Run(mode, func(t *testing.T) {
+			boundary := mustProcessBoundary(t, helperExecutable(t))
+			dir := t.TempDir()
+			python := filepath.Join(dir, "python")
+			marker := filepath.Join(dir, "dispatched")
+			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+			original := `{"id":"3001","name":"operation-example"}`
+			program := "#!/bin/sh\nprintf '%s' '" + original + "'\nprintf x >> " + quote(marker) + "\n"
+			switch mode {
+			case "stderr":
+				program += "printf 'SYNTHETIC_SECRET' >&2\n"
+			case "stderr overflow":
+				program += "head -c 1025 /dev/zero >&2\n"
+			case "nonzero":
+				program += "exit 23\n"
+			case "cancel":
+				program += "while :; do sleep 1; done\n"
+			case "overflow":
+				program += "head -c 131073 /dev/zero\n"
+			}
+			if err := os.WriteFile(python, []byte(program), 0700); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(python)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(boundary.resolvedExecutable)), python: python, pythonInfo: info}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			type outcome struct {
+				raw []byte
+				err error
+			}
+			done := make(chan outcome, 1)
+			target := diskInsertTargetFixture(t)
+			go func() { raw, err := boundary.insertProvisionedDisk(ctx, runtime, target); done <- outcome{raw, err} }()
+			if mode == "cancel" {
+				deadline := time.Now().Add(5 * time.Second)
+				for {
+					if _, err := os.Stat(marker); err == nil {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("insert did not dispatch")
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+				cancel()
+			}
+			var got outcome
+			select {
+			case got = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("transport did not finish")
+			}
+			if got.err != errDiskInsert {
+				t.Fatal("ambiguous insert accepted", got.err)
+			}
+			if mode == "overflow" {
+				if len(got.raw) != 0 {
+					t.Fatal("truncated output retained as original")
+				}
+			} else if string(got.raw) != original {
+				t.Fatal("original evidence lost", string(got.raw))
+			}
+			calls, err := os.ReadFile(marker)
+			if err != nil || string(calls) != "x" {
+				t.Fatal("insert retried", err)
+			}
+			if strings.Contains(got.err.Error(), "SYNTHETIC_SECRET") {
+				t.Fatal("stderr leaked")
+			}
+		})
 	}
 }

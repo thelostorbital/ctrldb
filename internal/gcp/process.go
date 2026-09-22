@@ -138,6 +138,12 @@ func (boundary *processBoundary) Run(ctx context.Context, request runner.Request
 
 // Only the sealed gcloud boundary and fixed embedded SDK bridges call this.
 func runPinnedProcess(ctx context.Context, request runner.Request, executable string, environment []string) (runner.Result, error) {
+	return runPinnedProcessCapture(ctx, request, executable, environment, false)
+}
+
+// Only fixed insertion transports retain bounded stdout after an ambiguous
+// process failure. Read-only and generic commands keep discarding failure output.
+func runPinnedProcessCapture(ctx context.Context, request runner.Request, executable string, environment []string, retainInsertionOutput bool) (runner.Result, error) {
 	stdout := newBoundedCapture(request.StdoutLimitBytes)
 	stderr := newBoundedCapture(request.StderrLimitBytes)
 	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
@@ -168,21 +174,29 @@ func runPinnedProcess(ctx context.Context, request runner.Request, executable st
 	endedAt := time.Now().UTC()
 	result := processResult(command, stdout, stderr, startedAt, endedAt, runErr)
 
+	failure := func() runner.Result {
+		if retainInsertionOutput && !stdout.exceeded {
+			result.Stderr = redact.Sanitize("")
+			return result
+		}
+		return failureResult(result)
+	}
 	if kind := processContextFailure(runErr, parentContextErr, runContextErr); kind != 0 {
-		return failureResult(result), &processFailure{kind: kind}
+		return failure(), &processFailure{kind: kind}
 	}
 	if stdout.exceeded {
-		return failureResult(result), &processFailure{kind: processFailureStdoutLimit}
+		return failure(), &processFailure{kind: processFailureStdoutLimit}
 	}
 	if stderr.exceeded {
-		return stderrOverflowResult(result), &processFailure{kind: processFailureStderrLimit}
+		result.Stderr = redact.Sanitize("")
+		return failure(), &processFailure{kind: processFailureStderrLimit}
 	}
 	if runErr != nil {
 		var exitError *exec.ExitError
 		if errors.As(runErr, &exitError) {
-			return failureResult(result), &processFailure{kind: processFailureExit, exitCode: exitError.ExitCode()}
+			return failure(), &processFailure{kind: processFailureExit, exitCode: exitError.ExitCode()}
 		}
-		return failureResult(result), &processFailure{kind: processFailureStart}
+		return failure(), &processFailure{kind: processFailureStart}
 	}
 
 	return result, nil
@@ -248,12 +262,6 @@ func processResult(
 
 func failureResult(result runner.Result) runner.Result {
 	result.Stdout = nil
-	return result
-}
-
-func stderrOverflowResult(result runner.Result) runner.Result {
-	result = failureResult(result)
-	result.Stderr = redact.Sanitize("")
 	return result
 }
 
@@ -471,9 +479,9 @@ func (boundary *processBoundary) insertProvisionedDisk(ctx context.Context, runt
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", diskInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
-		return nil, errDiskInsert
+		return append([]byte(nil), result.Stdout...), errDiskInsert
 	}
 	return append([]byte(nil), result.Stdout...), nil
 }

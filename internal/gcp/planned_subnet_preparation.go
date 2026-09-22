@@ -74,6 +74,9 @@ func (c *ReadClient) observePlannedSubnetPreparation(ctx context.Context, plan p
 		until = planUntil
 	}
 	if len(children) == 1 {
+		if requestID == children[0].submission.target.RequestID {
+			return fail()
+		}
 		expected, _, err := subnetTargetFromPlan(plan, "subnet", parent, children[0].submission.target.RequestID, started)
 		if err != nil || subnetRouteTargetDigest(expected) != subnetRouteTargetDigest(children[0].submission.target) {
 			return fail()

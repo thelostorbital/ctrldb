@@ -229,3 +229,21 @@ complete.
 
 Both disk receipts must identify the same numeric GCP project identity. A changed
 project identity stops the command without emitting a partial result.
+
+## Check network prerequisites
+
+Run this read-only check with a current saved plan and the account named in it:
+
+```sh
+ctrldb provision check-network --plan deployment-review.json \
+  --account operator@example.invalid \
+  --gcloud /absolute/path/to/gcloud --json
+```
+
+The command checks the reviewed network's absence on both sides of an effective
+creation-permission decision, then confirms the numeric project identity again.
+Missing permission, a name collision, changed identity, stale evidence, or an
+interrupted read fails without a success receipt. The JSON result binds the
+plan hash, account, project number, permission evidence, and expiry. Its
+`mutationAuthorized` field is always `false`: this observation does not reserve
+the name, grant approval or custody, or enable `provision apply`.

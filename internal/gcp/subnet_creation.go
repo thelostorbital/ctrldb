@@ -4,8 +4,9 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
-	"reflect"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -56,7 +57,7 @@ func parseCreatedSubnetRoutes(data []byte, expected expectedNetworkResource, cre
 	for i := range routes {
 		route := &routes[i]
 		if route.ID == baseline[0].ID {
-			if preserved || !reflect.DeepEqual(*route, baseline[0]) {
+			if preserved || !sameSubnetBaselineRoute(*route, baseline[0]) {
 				return fail()
 			}
 			preserved = true
@@ -87,4 +88,12 @@ func verifySubnetRoute(route networkRouteWire, expected expectedNetworkResource,
 		return NetworkRouteEvidence{}, networkError(NetworkFailureUnverified, "subnet automatic route identity")
 	}
 	return NetworkRouteEvidence{IncarnationID: route.ID, Name: route.Name, ProviderID: providerID, CreationTime: route.CreationTimestamp.UTC()}, nil
+}
+
+// Compare the complete provider projection, retaining nil versus empty fields.
+// Canonical encoding avoids runtime reflection at the production boundary.
+func sameSubnetBaselineRoute(a, b networkRouteWire) bool {
+	left, leftErr := json.Marshal(a)
+	right, rightErr := json.Marshal(b)
+	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
 }

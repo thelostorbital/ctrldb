@@ -70,6 +70,21 @@ func TestSubnetCreationRejectsWrongRegionAndUnprovenRoute(t *testing.T) {
 		"baseline changed": func(s []networkFakeStep) {
 			s[7] = ok(strings.Replace(subnetRoutesFixture(), `"id":"3001"`, `"id":"3999"`, 1))
 		},
+		"baseline priority changed": func(s []networkFakeStep) {
+			var routes []networkRouteWire
+			_ = json.Unmarshal([]byte(subnetRoutesFixture()), &routes)
+			priority := *routes[0].Priority + 1
+			routes[0].Priority = &priority
+			raw, _ := json.Marshal(routes)
+			s[7] = ok(string(raw))
+		},
+		"baseline tags changed": func(s []networkFakeStep) {
+			var routes []networkRouteWire
+			_ = json.Unmarshal([]byte(subnetRoutesFixture()), &routes)
+			routes[0].Tags = []string{"foreign-tag"}
+			raw, _ := json.Marshal(routes)
+			s[7] = ok(string(raw))
+		},
 		"route predates insertion": func(s []networkFakeStep) {
 			wire := subnetRoutesFixture()
 			at := fixedClock().Format(time.RFC3339Nano)

@@ -151,7 +151,7 @@ func (p *subnetStepProvider) VerifySubnet(ctx context.Context, r provision.Netwo
 }
 
 func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
-	for _, fault := range []string{"none", "restore-none", "long-deadline", "denied", "expired-before", "expired-preparation", "missing-deadline", "journal-expiry", "empty-preparation", "bad-preparation", "large-preparation", "existing-intent", "transport", "cancel", "expired-after", "replace-intent", "verify", "bad-proof", "expired-verify", "backward-verify"} {
+	for _, fault := range []string{"none", "restore-none", "long-deadline", "denied", "expired-before", "expired-preparation", "missing-deadline", "journal-expiry", "empty-preparation", "bad-preparation", "large-preparation", "existing-intent", "existing-result", "existing-verified", "result-after-intent", "intent-replaced-before", "transport", "cancel", "expired-after", "replace-intent", "verify", "bad-proof", "expired-verify", "backward-verify"} {
 		t.Run(fault, func(t *testing.T) {
 			o, _, clock := deploymentOptions(t)
 			manager, err := acquireDeploymentOwnership(o)
@@ -174,13 +174,31 @@ func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
 			p := &subnetStepProvider{clock: clock, directory: directory.path, operation: o.Record.OperationID, resource: resource, fault: fault, cancel: cancel, approvalUntil: *owner.original.Record.AuthorizationValidUntil}
 			request := provision.NetworkCreationRequest{ResourceID: resource, Collection: "subnetworks", Project: o.Record.Project, Region: "us-central1", DependsOn: []string{"network"}, IndirectResources: []string{"provider-created subnet routes"}, Body: json.RawMessage(`{"name":"example-subnet"}`)}
 			stepClock := clock.Now
-			if fault == "journal-expiry" {
+			if fault == "journal-expiry" || fault == "result-after-intent" || fault == "intent-replaced-before" {
 				advanced := false
 				stepClock = func() time.Time {
-					path := filepath.Join(directory.path, "deployment-subnet-"+o.Record.OperationID+"-subnet.intent.json")
+					path := filepath.Join(directory.path, "deployment-subnet-"+o.Record.OperationID+"-"+resource+".intent.json")
 					if _, err := os.Stat(path); err == nil && !advanced {
 						advanced = true
-						clock.Advance(time.Second)
+						switch fault {
+						case "journal-expiry":
+							clock.Advance(time.Second)
+						case "result-after-intent":
+							if err := os.WriteFile(filepath.Join(directory.path, "deployment-subnet-"+o.Record.OperationID+"-"+resource+".result.json"), []byte("existing"), 0600); err != nil {
+								t.Fatal(err)
+							}
+						case "intent-replaced-before":
+							raw, err := os.ReadFile(path)
+							if err != nil {
+								t.Fatal(err)
+							}
+							if err := os.Rename(path, path+".old"); err != nil {
+								t.Fatal(err)
+							}
+							if err := os.WriteFile(path, raw, 0600); err != nil {
+								t.Fatal(err)
+							}
+						}
 					}
 					return clock.Now()
 				}
@@ -192,19 +210,26 @@ func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
 			request.Body[0] = '!'
 			request.DependsOn[0] = "foreign" // Caller cannot change captured request.
 			prefix := filepath.Join(directory.path, "deployment-subnet-"+o.Record.OperationID+"-"+resource+".")
-			if fault == "existing-intent" {
-				if err := os.WriteFile(prefix+"intent.json", []byte("existing"), 0600); err != nil {
+			if strings.HasPrefix(fault, "existing-") {
+				kind := strings.TrimPrefix(fault, "existing-")
+				if err := os.WriteFile(prefix+kind+".json", []byte("existing"), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			response, err := step.Execute(ctx)
-			before := map[string]bool{"denied": true, "expired-before": true, "expired-preparation": true, "missing-deadline": true, "journal-expiry": true, "empty-preparation": true, "bad-preparation": true, "large-preparation": true, "existing-intent": true}[fault]
+			before := map[string]bool{"denied": true, "expired-before": true, "expired-preparation": true, "missing-deadline": true, "journal-expiry": true, "empty-preparation": true, "bad-preparation": true, "large-preparation": true, "existing-intent": true, "existing-result": true, "existing-verified": true, "result-after-intent": true, "intent-replaced-before": true}[fault]
 			want := 1
 			if before {
 				want = 0
 			}
 			if p.inserts != want {
 				t.Fatalf("insert count %d, want %d", p.inserts, want)
+			}
+			if strings.HasPrefix(fault, "existing-") && p.prepares != 0 {
+				t.Fatal("existing journal reached provider preparation")
+			}
+			if err != nil && strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
+				t.Fatal("provider diagnostic leaked")
 			}
 			if fault == "none" || fault == "restore-none" || fault == "long-deadline" {
 				if err != nil {
@@ -225,7 +250,7 @@ func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
 					t.Fatal("original result not safely recorded", readErr)
 				}
 			}
-			if fault != "none" && fault != "restore-none" && fault != "long-deadline" {
+			if fault != "none" && fault != "restore-none" && fault != "long-deadline" && fault != "existing-verified" {
 				if _, err := os.Stat(prefix + "verified.json"); !os.IsNotExist(err) {
 					t.Fatal("failure marked verified")
 				}

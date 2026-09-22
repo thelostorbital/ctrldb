@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -108,6 +109,19 @@ func (s *deploymentSubnetStep) write(kind string, value any) ([]byte, error) {
 	return raw, nil
 }
 
+// A prior result or verified record means this operation needs investigation.
+// Refuse it before dispatch, since discovering a conflict only while saving the
+// provider response would leave an unjournaled creation attempt.
+func (s *deploymentSubnetStep) journalVacant(kinds ...string) bool {
+	for _, kind := range kinds {
+		path := filepath.Join(s.directory.path, "deployment-subnet-"+s.scope.OperationID+"-"+s.request.ResourceID+"."+kind+".json")
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
 // Execute consumes the local handle before validation. Any failure requires
 // investigation; no retry, compensation, lock release or second insertion is
 // hidden here. Partial provider bytes are returned even if persistence fails.
@@ -124,7 +138,7 @@ func (s *deploymentSubnetStep) Execute(ctx context.Context) ([]byte, error) {
 		return fail(nil)
 	}
 	s.consumed = true
-	if ctx == nil || ctx.Err() != nil || s.checkDirectory() != nil {
+	if ctx == nil || ctx.Err() != nil || s.checkDirectory() != nil || !s.journalVacant("intent", "result", "verified") {
 		return fail(nil)
 	}
 	started := s.clock().UTC()
@@ -174,7 +188,7 @@ func (s *deploymentSubnetStep) Execute(ctx context.Context) ([]byte, error) {
 		Preparation     []byte
 	}{"DeploymentSubnetIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation})
 	now := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
+	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verified") {
 		return fail(nil)
 	}
 	dispatchUntil := authorizedUntil

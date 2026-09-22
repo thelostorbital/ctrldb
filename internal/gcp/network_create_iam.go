@@ -1,0 +1,93 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/runner"
+	"time"
+)
+
+//go:embed network_create_iam.py
+var sdkNetworkCreateIAMProgram string
+
+type networkCreateIAMTarget struct {
+	Account string `json:"account"`
+	Project string `json:"project"`
+	Name    string `json:"name"`
+}
+
+func (t networkCreateIAMTarget) valid() bool {
+	return accountPattern.MatchString(t.Account) && runProjectPattern.MatchString(t.Project) && networkNamePattern.MatchString(t.Name)
+}
+
+func parseNetworkCreateIAM(raw []byte, target networkCreateIAMTarget) (diskLabelIAMWire, error) {
+	fail := func() (diskLabelIAMWire, error) { return diskLabelIAMWire{}, projectIAMError(ReadFailureSchema) }
+	var wire diskLabelIAMWire
+	if !target.valid() || decodeProviderJSON(raw, &wire, false) != nil || !backupAuditExactJSON(raw, "conditionContext resource name service type decision accessTuple principal fullResourceName permission overall allow deny boundary") {
+		return fail()
+	}
+	resource := wire.Context.Resource
+	if resource.Name != "projects/"+target.Project+"/global/networks/"+target.Name || resource.Service != "compute" || resource.Type != "compute.networks" {
+		return fail()
+	}
+	decision, err := json.Marshal(wire.Decision)
+	if err != nil {
+		return fail()
+	}
+	if _, err := parseProjectIAM(decision, ProjectIAMRequest{Account: target.Account, Project: target.Project, Permission: "compute.networks.create"}); err != nil {
+		return fail()
+	}
+	return wire, nil
+}
+
+// readNetworkCreateIAM evaluates only the exact declared future-network context under
+// the parent project. Its caller owns the absence/insertion-profile proof; this
+// helper is never a generic child-resource fallback or standalone authorization.
+func (c *ReadClient) readNetworkCreateIAM(ctx context.Context, common commandContext, target networkCreateIAMTarget, until time.Time) (diskLabelIAMWire, error) {
+	fail := func() (diskLabelIAMWire, error) { return diskLabelIAMWire{}, projectIAMError(ReadFailureInvalid) }
+	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || !target.valid() || target.Account != common.account || target.Project != common.project {
+		return fail()
+	}
+	started := c.clock().UTC()
+	if started.IsZero() || !started.Before(until) {
+		return fail()
+	}
+	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
+	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	if err != nil {
+		return diskLabelIAMWire{}, projectIAMError(ReadFailureProcess)
+	}
+	var result diskLabelIAMWire
+	previous := started
+	for i := 0; i < 2; i++ {
+		now := c.clock().UTC()
+		if ctx.Err() != nil || now.Before(previous) || !now.Before(until) {
+			return fail()
+		}
+		previous = now
+		raw, err := c.boundary.runSDKNetworkCreateIAM(ctx, request, runtime, target)
+		if err != nil || raw.Stderr.String() != "" {
+			return diskLabelIAMWire{}, projectIAMError(ReadFailureProcess)
+		}
+		got, err := parseNetworkCreateIAM(raw.Stdout, target)
+		if err != nil {
+			return diskLabelIAMWire{}, err
+		}
+		if i > 0 && got != result {
+			return fail()
+		}
+		result = got
+	}
+	final, _, err := c.readIdentity(ctx, common)
+	if err != nil {
+		return diskLabelIAMWire{}, err
+	}
+	now := c.clock().UTC()
+	if ctx.Err() != nil || now.Before(previous) || !now.Before(until) || final != common {
+		return fail()
+	}
+	return result, nil
+}

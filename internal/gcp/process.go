@@ -529,6 +529,23 @@ func (boundary *processBoundary) runSDKDiskLabelIAM(ctx context.Context, request
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+// runSDKNetworkCreateIAM admits only the closed future-network creation context.
+func (boundary *processBoundary) runSDKNetworkCreateIAM(ctx context.Context, request runner.Request, runtime sdkRuntime, target networkCreateIAMTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkNetworkCreateIAMProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 // runSDKIAMContext executes the fixed read-only, boundary-aware permission program.
 func (boundary *processBoundary) runSDKIAMContext(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkIAMContextTarget) (runner.Result, error) {
 	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {

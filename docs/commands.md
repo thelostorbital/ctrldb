@@ -1,0 +1,396 @@
+# CLI reference
+
+The current development build provides local manifest checks and read-only
+harness discovery. Live apply remains disabled.
+
+## Validate a manifest
+
+```sh
+ctrldb validate --manifest environment.yaml --json
+```
+
+Validation checks the complete manifest schema and local policy rules. It rejects
+unknown and duplicate fields, multiple documents, embedded credentials, and
+files larger than 1 MiB. Success does not establish provider readiness or mean
+that every capability described by the manifest is implemented.
+
+### Validate new single-node provisioning inputs
+
+```sh
+ctrldb validate --manifest environment.yaml --provisioning --json
+```
+
+New deployments require explicit network creation inputs alongside the existing
+`spec.gcp.network` and `spec.gcp.subnet` names:
+
+```yaml
+# Fragment of spec.gcp, not a complete manifest.
+networkProvisioning:
+  cidr: 10.20.0.0/24
+  router: ctrldb-staging-router
+  nat: ctrldb-staging-nat
+```
+
+The projection requires one replica-set member, matching region/zone selections,
+a zonal XFS data disk, and a same-project host identity. New resource names must
+use the appropriate CtrlDB namespace; disposable deployments require
+`ctrldb-test-` names. Shared VPC and multi-member provisioning are rejected.
+
+Whenever `networkProvisioning` is present, ordinary manifest validation also
+checks its private canonical IPv4 range, a usable host address, and separation
+from declared restore and test networks. GCP reserves the first two and final
+two addresses of a primary IPv4 range; see [GCP subnet addressing](https://docs.cloud.google.com/vpc/docs/subnets).
+Existing cloud ranges, resource collisions, permissions, prices, and available
+machine/software versions require later provider checks.
+
+JSON uses `ProvisioningValidationV1`, includes the complete manifest hash, and
+reports `providerVerified: false`. This command does not generate an executable
+plan or enable provisioning. The existing manifest validator remains available
+without `--provisioning` for discovery and compatibility checks.
+
+## Inspect a deployment before provisioning
+
+```sh
+ctrldb provision preflight --manifest environment.yaml \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud --json
+```
+
+This read-only command accepts the single-node provisioning configuration above.
+It verifies the selected SDK/account/project, observes region and zone availability
+and machine types, and inventories networks, subnets, routers/NAT, firewalls,
+instances, disks, addresses, service accounts, buckets, and secret metadata.
+It does not read secret payloads. SDK authentication and configuration safeguards
+are the same as for harness discovery; global account/project settings are not
+changed.
+
+The `ProvisioningInventoryV1` output explicitly lists its resource-kind scope
+and binds its revision to the complete manifest hash. Every required source must
+succeed; partial reads, expired observations, and foreign target evidence fail
+without a successful inventory. The reader does not query deferred Run/Scheduler,
+snapshot or resource-policy inventories. It includes project custom roles,
+including soft-deleted roles, to detect escrow-writer name collisions. API states
+cover inventory services, not the full deployment API enablement plan.
+
+This evidence does not establish software compatibility, creation permission,
+database health, safe deletion ownership, or global bucket-name availability.
+An empty project bucket list cannot prove a bucket name is available. Keep real
+inventory output private. Ctrl-C cancels provider reads; live apply remains disabled.
+
+## Review a deployment plan
+
+```sh
+ctrldb provision plan --manifest environment.yaml \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud \
+  --plan-out deployment-plan.json
+```
+
+This performs fresh scoped discovery and writes a create-only, mode-0600
+`ProvisioningPlanV2` review artifact. It binds the complete manifest, inventory
+revision, account, expiry, root resource identities and their relationships,
+and the ordered deployment sequence. Existing targets require separate adoption;
+they are never silently reused or listed for cleanup. An unavailable or deprecated
+machine type, stale evidence, or conflicting resource identity blocks the plan.
+
+Planning also resolves the manifest's boot-image family, reads the exact numeric
+image ID, and checks that the family still points to that image. The saved image
+identity is included in the plan hash. The review and its initial inventory/image
+evidence have separate expiry times; later checks must obtain fresh provider
+evidence within the review window. Image changes, deprecation, an unsupported
+architecture, or a source image larger than the requested boot disk stop planning.
+Discovery alone does not establish that the image's kernel and runtime have
+passed release acceptance. The image's numeric ID is shown during plan inspection.
+
+Planning also reads both project and zonal inherited metadata twice. Unknown
+keys, startup hooks, changed fingerprints, denied reads, or stale observations
+stop planning. Only keys disabled or overridden by the explicit instance profile
+are accepted. The SDK outputs key names/counts and fingerprints to CtrlDB, not
+metadata values. These checks must still be fresh when the plan is written.
+They are transient planning checks, not a provider fence or execution authority;
+execution must repeat them immediately before creating the VM. Saved review
+artifacts do not preserve live metadata clearance.
+
+Image-pinned plans include separate boot/data `disks.insert` request bodies,
+with explicit project, zone, size, type, and ownership labels. The boot request
+also records the expected source-image ID and creation time; the data request
+has no source image. Rendering supports zonal `pd-balanced`, `pd-ssd`, and
+`pd-standard` disks. Other disk profiles are rejected. These are review inputs,
+not evidence that creation or cleanup has been verified. Before execution,
+the source image must be rechecked, and the created boot disk must report the
+approved `sourceImageId`. VM attachment must keep both disks non-auto-deleting.
+
+The VM review request attaches those two disks explicitly and includes one
+private IPv4 interface, OS Login, blocked project SSH keys, disabled serial-port
+access, Shielded VM settings, deletion protection, and the selected host service
+account. It does not allocate an external address or consume a reservation.
+Its dependency list requires original creation receipts and revalidation of
+network, disk, address, and service-account identities. Inherited project
+startup/shutdown scripts must be checked before execution. These prerequisites
+are listed for the pending executor; a rendered request does not prove them.
+
+Inspect the saved artifact without contacting GCP:
+
+```sh
+ctrldb provision show --plan deployment-plan.json
+ctrldb provision show --plan deployment-plan.json --json
+```
+
+Inspection checks the canonical document hash and reconstructs the resource
+list, steps, blockers, and PBM settings from the manifest. Inconsistent or unsupported
+artifacts are rejected, including rehashed edits to derived fields. The output
+reports whether the saved review and initial evidence windows are current, expired,
+or not yet valid.
+Expired artifacts remain inspectable. Inspection does not refresh inventory,
+verify live permissions, or record operator approval; `approvalReady` remains
+false while deployment execution is unavailable. JSON output is a sanitized
+inspection view; retain the original plan file for its exact hashed bytes.
+
+For the supported pinned host profile, the review includes the exact keyless
+PBM storage document and its SHA-256 hash. The initial storage profile uses `s2`
+compression and one parallel collection worker. Bucket and prefix come from the
+manifest, as do PITR enablement and its interval. Prefixes must be canonical
+relative paths of at most 512 ASCII bytes, using letters, digits, `/`, `_`, `-`,
+and `.`; empty, `.` and `..` path segments are rejected. Unsupported host or
+storage settings appear as an explicit blocker. Rendering this document does
+not configure PBM or establish backup protection.
+
+The current artifact is **not executable**. Its hash includes `mutationReady:
+false` and explicit blockers for permission proof, software pins, cost, indirect
+resources, cleanup custody, and execution acceptance. Temporary restore resources
+and other indirect objects still need exact identities before execution can be
+enabled. The artifact's longer review window does not renew its initial inventory
+evidence or authorize apply. `--json` also prints the saved review. Keep files
+containing real infrastructure identifiers private.
+
+Read-only `provision check-network` and `provision check-disks` refresh the
+planned network and disk prerequisites for the explicit account. They verify
+effective creation permissions, target absence, numeric project identity, and
+the boot image where applicable. Their short-lived receipts set
+`mutationAuthorized: false`; neither command reserves names or enables apply.
+See [provisioning review](provisioning-review.md) for their flags and limits.
+
+## Inspect a disposable harness
+
+```sh
+ctrldb test-harness preflight --manifest environment.yaml \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud --json
+```
+
+This command requires a disposable harness manifest. It uses the same sealed
+read-only provider client as planning, independently of pricing evidence. The
+client currently requires Google Cloud SDK 560.0.0 and existing authentication.
+It does not select or change the global account or project. The project, region,
+and zone come from the manifest; the account is explicit.
+
+JSON output identifies its schema as `HarnessPreflightV1` and includes the
+resource inventory, required API states, evidence revision, and expiry. A
+successful read is an inventory observation, not permission to mutate or proof
+of database health. Disabled APIs remain visible in the inventory. Failed,
+stale, or mismatched evidence returns exit code 3 without a success document.
+Keep real inventory output private. Ctrl-C cancels active provider reads and
+terminates the SDK process group through the process boundary.
+
+Bucket inventory includes the provider generation as an exact decimal
+`immutableId`. A same-name bucket with a different generation changes the
+observation revision and requires a new plan. Missing or malformed generations
+fail discovery. This identity evidence does not authorize bucket deletion;
+bucket cleanup remains blocked.
+
+## Inspect provider activity
+
+```sh
+ctrldb test-harness activity --manifest environment.yaml \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud --json
+```
+
+This read-only command performs fresh harness discovery, then checks pending
+Compute operations in the global, manifest-region, and manifest-zone scopes,
+and executions of the configured wipe job. It emits `BootstrapProviderActivityV1`
+with an expiring `quiescent` observation. Exit code 0 means the observation
+succeeded; inspect `quiescent` to distinguish idle from active or uncertain
+execution states. A failed, malformed, or expired read returns exit code 3
+without a success document. This observation does not establish ownership,
+authorize lock release, or prove that a database deployment is healthy.
+
+## Cleanup and interrupted operations
+
+Live apply and automatic wipe remain blocked. The internal network cleanup
+adapter requires a durable claim tied to this operation’s original creation
+evidence, rechecks dependencies, and deletes by numeric provider identity.
+Plain resource records and names do not grant deletion authority. This adapter
+is not yet exposed as a CLI cleanup command.
+
+Service-account creation evidence preserves the original provider ID. IAM
+rollback selects that numeric ID and verifies its absence, so reusing an email
+cannot redirect deletion to a replacement account. After a successful delete,
+verification polls complete inventory within a bounded timeout to allow for
+delayed provider visibility. It never repeats deletion; failed reads,
+cancellation, or expiry leave cleanup unverified. This safeguard does not
+enable the complete IAM rollback or live apply workflow.
+
+If an operation is interrupted, preserve its approval, operation records,
+provider operation IDs, resource incarnation IDs, and lock evidence. Inspect
+provider operations and resource dependencies using explicit account/project
+selection. Do not delete a lock to force progress, adopt old test resources as
+cleanup targets, or issue name-only deletion. An unknown outcome is unresolved
+until authoritative provider evidence establishes what occurred. This build
+has no automated recovery/closure command; preserve blocked state for manual
+investigation.
+
+IAM role mutation records preserve the original provider revision. A concurrent
+revision change stops verification and prevents rollback from claiming that
+revision. The internal conditional custom-role deletion path still requires
+exact creation custody and does not enable full IAM rollback or live apply.
+
+## Disposable harness namespaces
+
+A harness can use an explicit session prefix, such as `ctrldb-test-abcdef12-`.
+The optional suffix contains 8–16 lowercase hexadecimal characters. Set its
+network names consistently in the manifest:
+
+```yaml
+# Fragment of spec.testIsolation; retain the other required manifest fields.
+namePrefix: ctrldb-test-abcdef12-
+network:
+  vpc: ctrldb-test-abcdef12-vpc
+  subnet: ctrldb-test-abcdef12-subnet
+  cidr: 10.40.0.0/24
+  nat: ctrldb-test-abcdef12-nat
+```
+
+Plans derive the router, permanent firewall names, node tag, and custom role IDs
+from this prefix. Service-account names, buckets, and job names remain explicit
+manifest fields. Changing the namespace requires new permission evidence and a
+new plan. The original `ctrldb-test-` prefix remains readable. Names alone do
+not establish resource ownership. Live CLI apply remains disabled in this
+build.
+
+## Bootstrap evidence files
+
+The internal coordinator writes private inventory and recovery runbook snapshots
+for the held and released lock boundaries. Filenames begin with
+`bootstrap-<operation-id>-held-` or `bootstrap-<operation-id>-released-` in the
+explicit state directory. These immutable snapshots describe historical remote
+evidence; neither claims operation completion. A conflicting file blocks
+completion and is preserved.
+
+After terminal provider checks, the coordinator creates and reads back the final
+`operations/<environment>/<operation-id>.json` audit record. It binds the exact
+released lock, release result, step-result hashes, and generated document hashes.
+A failed or ambiguous final write remains release-pending. These safeguards do
+not enable live CLI apply in this development build.
+
+### Read-only permission verification
+
+```sh
+ctrldb test-harness permissions --manifest <path> --account <account> \
+  --gcloud <absolute-path> [--initial-permissions] [--json]
+```
+
+Runs fresh provider discovery and the planner's complete Policy Troubleshooter
+permission catalogue without requiring a price table. The API must already be
+enabled. Failed, denied, unknown, malformed, or expired evidence returns a
+precondition failure with no success JSON. Successful JSON is the complete
+`PermissionEvidenceV2` record, bound to the explicit account and configuration.
+This short-lived proof does not authorize apply or replace dispatch-time checks.
+
+Permission evaluation uses the SDK's GA
+`policy-intelligence troubleshoot-policy iam` command and its combined allow/deny
+result. CtrlDB rejects contradictory or
+incomplete responses. With `--initial-permissions`, it verifies only the exact
+project-scoped requirements and emits `PermissionEvidenceV3`, which lists all
+remaining resource tuples as deferred. The same flag on `test-harness plan`
+produces a V7 plan whose deferred permissions are explicitly unverified. Plan
+review displays `deferred`; compensation requirements without positive evidence
+are displayed as `requires-proof`. V6 plans retain their complete V2 evidence.
+
+Initial planning evidence cannot authorize a step. Before execution, every exact
+resource permission must be positively verified and bound into its durable claim.
+For staged plans, confirmation must occur within the initial evidence window.
+Once started, the coordinator renews observations and step permission evidence
+without extending the reviewed plan expiry or changing approval. Permission
+refresh verifies the SDK, selected account, effective configuration, project and
+permission API separately from resource inventory. This narrow evidence never
+replaces the lifecycle’s resource-state observations. Each observation
+and permission window remains bounded to five minutes; the continuous lock's
+authorization is capped by approval and plan expiry. Expired or missing evidence
+still prevents dispatch. Legacy plans retain their original evidence deadlines.
+Staged control-bucket creation has its own project-scoped claim. Configuration
+waits for a separate bucket-scoped proof and must match the original insertion's
+generation and creation time. A configuration claim cannot recreate a missing
+bucket; interrupted or ambiguous creation requires investigation.
+Audit-bucket configuration also checks the original creation identity before
+configuration and between versioning and lifecycle updates. Retention locking
+also refuses a bucket generation that differs from fresh discovery or changes
+during retention configuration. Retention configuration requires an empty policy
+and an atomic metadata-version precondition; a concurrent change stops the step
+without overwriting the policy or proceeding to its irreversible lock. These
+conditional retention requests use the pinned SDK’s typed Storage API; its bucket
+update CLI does not expose the required precondition flag.
+A parent-project decision never substitutes for that proof. Live apply remains
+disabled while staged execution and creation boundaries are being connected.
+
+### Interrupted identity provisioning
+
+Bootstrap phase results preserve the numeric IDs of service accounts whose
+creation succeeded, including when a later verification fails or the operation
+is interrupted. These IDs remain attached to a recovery-required result; they
+do not authorize deletion or turn a failed operation into a successful one.
+A same-email replacement is a different account. Investigation must use the
+recorded numeric ID and fresh provider evidence before any cleanup. Older
+results without creation evidence cannot establish ownership of an account.
+
+Bucket provisioning uses a fixed Cloud SDK 560 insert adapter to capture the
+original bucket generation and creation time. Authentication stays inside the
+SDK; insert retries are disabled. A later same-name lookup cannot establish
+creation ownership. The adapter writes a private creation intent before dispatch
+and an exclusive receipt before any subsequent provider action. Preserve these
+files in the configured work directory during interruption recovery; they are
+durable evidence, not temporary upload files. An existing intent prevents blind
+redispatch. The preclaim audit step creates only the bucket; configuration follows
+under its durable claim. Live apply remains disabled pending full acceptance.
+
+Remote record storage retains the original bucket generation and creation time
+from the durable insertion receipt for the lifetime of its storage client.
+Audit and control object operations check that identity before and after I/O.
+Missing creation evidence, disappearance, or replacement stops the operation;
+a new client cannot adopt an existing bucket simply by observing its name.
+A detected change after dispatch requires investigation because the object
+request may already have completed. These checks are separate from object
+generation preconditions and do not make bucket checks atomic with object I/O.
+
+The provider audit and control stores renew exact record permission proofs
+within the original plan and approval deadlines. Audit writes are append-only
+and restricted to the approved plan and operation. Control writes accept only
+the approved environment’s record names; replacement requires the current
+object generation. A canceled request stops waiting even when another request
+is refreshing permissions. Runtime composition and live bootstrap acceptance
+are still incomplete.
+
+Record metadata reads use an exact current-object SDK request; typed audit
+listings use a recursive prefix with noncurrent versions excluded. Pagination
+continues through empty pages with a continuation token. Repeated tokens or the
+bounded page limit fail without claiming complete evidence. This avoids object-list
+CLI behavior that includes older generations or stops at a directory level.
+
+For staged control-object proofs, IAM policy lookup uses the object's exact
+bucket while the condition context retains the exact object name, type and
+service. A grant for another bucket or a project cannot satisfy that proof.
+Lock replacement requires `storage.objects.create` and `storage.objects.delete`,
+as required by the [Cloud Storage insertion API](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/insert).
+The adapter still exposes only generation-conditioned replacement; it has no
+object deletion command. Metadata-update permission alone cannot renew a lock.
+
+### Host-secret escrow review
+
+A provisioning review includes the four escrow secret parents and the custom
+writer role when `host.secretsEscrow.enabled` is true and `secretPrefix` is exactly
+`ctrldb-<environment>-escrow-`. The configured replication regions are preserved.
+The role contains only `secretmanager.versions.add`, with separate grants on each
+secret and no standing readers. Unsupported settings remain explicit plan blockers;
+the planner does not enable escrow or rewrite the prefix. Disposable harnesses do
+not support escrow.
+
+The review contains host file paths and destination names, never secret values.
+An existing target, including a soft-deleted custom role, requires explicit
+remediation or adoption. A saved plan does not prove IAM protection, authorize
+escrow writes, or demonstrate recovery after host loss.

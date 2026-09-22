@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# Copyright 2026 CtrlBoard.dev
+# SPDX-License-Identifier: Apache-2.0
+"""Build a local, reproducible release bundle. Never sign or publish remotely."""
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import zlib
+from urllib.parse import quote
+import tarfile
+import tempfile
+
+TARGETS = ("darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64")
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def command(argv, cwd=ROOT, env=None):
+    result = subprocess.run(argv, cwd=cwd, env=env, check=True, capture_output=True, timeout=900)
+    return result.stdout
+
+
+def archive(entries, epoch):
+    output = io.BytesIO()
+    with gzip.GzipFile(fileobj=output, mode="wb", filename="", mtime=0) as zipped:
+        with tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            for name, data, mode in sorted(entries):
+                info = tarfile.TarInfo(name)
+                info.size, info.mode, info.mtime = len(data), mode, epoch
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                tar.addfile(info, io.BytesIO(data))
+    return output.getvalue()
+
+
+def snapshot():
+    # Never put untracked checkout files into an archive, even for a local
+    # development build. They can contain credentials or private test evidence.
+    names = command(["git", "ls-files", "-z", "--cached"])
+    entries = []
+    for raw in sorted(set(names.split(b"\0")) - {b""}):
+        name = raw.decode("utf-8")
+        path = ROOT / name
+        if not path.exists() and not path.is_symlink():
+            continue  # A tracked deletion belongs to the current source snapshot.
+        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != ROOT and ROOT in parent.parents) or not path.is_file() or Path(name).is_absolute() or any(part in (".", "..") for part in Path(name).parts):
+            raise ValueError("source snapshot requires regular, repository-relative files")
+        entries.append((name, path.read_bytes(), 0o755 if path.stat().st_mode & 0o111 else 0o644))
+    return entries
+
+
+def module_sbom(raw, version, toolchain, source_sha):
+    decoder = json.JSONDecoder()
+    modules = []
+    remaining = raw.decode().strip()
+    while remaining:
+        module, end = decoder.raw_decode(remaining)
+        if module.get("Replace"):
+            raise ValueError("module replacements require a separately reviewed SBOM path")
+        modules.append(module)
+        remaining = remaining[end:].lstrip()
+    mains = [module for module in modules if module.get("Main")]
+    if len(mains) != 1:
+        raise ValueError("expected exactly one main module")
+    def component(module, kind, component_version):
+        name = module["Path"]
+        purl = "pkg:golang/" + quote(name, safe="/") + "@" + quote(component_version, safe="")
+        result = {"type": kind, "name": name, "version": component_version, "purl": purl, "bom-ref": purl}
+        if module.get("Sum"):
+            result["properties"] = [{"name": "go:module:sum", "value": module["Sum"]}]
+        return result
+    components = [component(module, "library", module["Version"]) for module in modules if not module.get("Main")]
+    components.append({"type": "framework", "name": "Go standard library", "version": toolchain.removeprefix("go"),
+                       "bom-ref": "golang-stdlib-" + toolchain})
+    return {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+            "metadata": {"component": component(mains[0], "application", version),
+                         "properties": [{"name": "ctrldb:inventory-scope", "value": "resolved Go modules and standard library; not a binary reachability assessment"},
+                                        {"name": "ctrldb:source-archive-sha256", "value": source_sha}]},
+            "components": sorted(components, key=lambda item: item["bom-ref"])}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", required=True, help="exact version reported by the source binary")
+    parser.add_argument("--output", required=True, type=Path, help="new output directory; existing paths are refused")
+    parser.add_argument("--development", action="store_true", help="allow an explicitly -dev build; never a release candidate")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-dev)?", args.version):
+        parser.error("version must be numeric major.minor.patch with optional -dev")
+    if args.development != args.version.endswith("-dev"):
+        parser.error("development bundles require both --development and a -dev version")
+    output = args.output.resolve()
+    if output.exists():
+        parser.error("output already exists; choose a new directory")
+    revision = command(["git", "rev-parse", "HEAD"]).decode().strip()
+    dirty = bool(command(["git", "status", "--porcelain", "--untracked-files=all"]))
+    if dirty and not args.development:
+        parser.error("release candidates require a clean, committed source tree")
+    epoch = int(command(["git", "show", "-s", "--format=%ct", "HEAD"]))
+    entries = snapshot()
+    if not args.development:
+        committed = []
+        with tarfile.open(fileobj=io.BytesIO(command(["git", "archive", "--format=tar", revision])), mode="r:") as tree_archive:
+            for member in tree_archive:
+                if member.isdir():
+                    continue
+                if not member.isfile():
+                    parser.error("release source contains a non-regular file")
+                with tree_archive.extractfile(member) as content:
+                    committed.append((member.name, content.read(), 0o755 if member.mode & 0o111 else 0o644))
+        if sorted(entries) != sorted(committed):
+            parser.error("source changed after the clean-tree check")
+    source = archive(entries, epoch)
+    source_sha = hashlib.sha256(source).hexdigest()
+    environment = dict(os.environ, CGO_ENABLED="0", GOWORK="off", GOTOOLCHAIN="local", GOENV="off", GOMAXPROCS="2", SOURCE_DATE_EPOCH=str(epoch))
+    for key in ("GOFLAGS", "GOOS", "GOARCH", "GOEXPERIMENT", "GOAMD64", "GOARM64", "GOARM", "GO386", "GOFIPS140", "GODEBUG"):
+        environment.pop(key, None)
+    expected_go = re.search(r"^go ([0-9.]+)$", next(data.decode() for name, data, _ in entries if name == "go.mod"), re.MULTILINE).group(1)
+    actual_go = command(["go", "env", "GOVERSION"], env=environment).decode().strip()
+    if actual_go != "go" + expected_go:
+        parser.error("the exact go.mod toolchain is required")
+    artifacts = {}
+    with tempfile.TemporaryDirectory(prefix="ctrldb-package-") as temporary:
+        tree = Path(temporary) / "source"
+        tree.mkdir()
+        for name, data, mode in entries:
+            path = tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            path.chmod(mode)
+        command(["go", "mod", "verify"], cwd=tree, env=environment)
+        sbom = module_sbom(command(["go", "list", "-m", "-json", "all"], cwd=tree, env=environment), args.version, actual_go, source_sha)
+        version = json.loads(command(["go", "run", "./cmd/ctrldb", "version", "--json"], cwd=tree, env=environment))
+        if version.get("schema") != "VersionV1" or version.get("version") != args.version:
+            parser.error("requested version does not match the source binary")
+        if not args.development and version.get("liveApply") is not True:
+            parser.error("live apply is disabled; this source cannot be packaged as a release candidate")
+        for target in TARGETS:
+            goos, goarch = target.split("/")
+            binary = Path(temporary) / ("ctrldb-" + goos + "-" + goarch)
+            command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", str(binary), "./cmd/ctrldb"],
+                    cwd=tree, env=dict(environment, GOOS=goos, GOARCH=goarch))
+            members = [("ctrldb", binary.read_bytes(), 0o755)]
+            for name in ("LICENSE", "README.md", "docs/commands.md", "docs/distribution.md"):
+                members.append((name, (tree / name).read_bytes(), 0o644))
+            artifacts[f"ctrldb_{args.version}_{goos}_{goarch}.tar.gz"] = archive(members, epoch)
+    artifacts[f"ctrldb_{args.version}_source.tar.gz"] = source
+    artifacts["sbom.cdx.json"] = (json.dumps(sbom, sort_keys=True, indent=2) + "\n").encode()
+    manifest = {"schema": "LocalBuildManifestV1", "version": args.version,
+                "classification": "development-only" if args.development else "unsigned-release-candidate",
+                "sourceRevision": revision, "sourceModified": dirty, "sourceArchiveSHA256": source_sha,
+                "sourceIncludesUntracked": False,
+                "goVersion": actual_go, "pythonVersion": sys.version.split()[0], "zlibVersion": zlib.ZLIB_VERSION, "sourceDateEpoch": epoch, "targets": list(TARGETS),
+                "buildFlags": ["-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-buildid="],
+                "cgoEnabled": False, "signatures": "not-created", "provenance": "local-build-metadata-only",
+                "publication": "not-authorized-by-this-tool", "liveAcceptance": "not-established-by-packaging"}
+    artifacts["build-manifest.json"] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
+    checksums = "".join(hashlib.sha256(data).hexdigest() + "  " + name + "\n" for name, data in sorted(artifacts.items()))
+    output.mkdir(parents=True, exist_ok=False)
+    for name, data in artifacts.items():
+        with (output / name).open("xb") as handle:
+            handle.write(data)
+    with (output / "SHA256SUMS").open("x") as handle:
+        handle.write(checksums)
+    print(f"Prepared {manifest['classification']} bundle at {output}; unsigned and unpublished.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,65 @@
+# Local distribution builds
+
+The packaging tool builds macOS and Linux archives for `amd64` and `arm64`.
+It does not sign, upload, tag, push, or publish a release. Packaging does not
+establish live database acceptance.
+
+## Development bundle
+
+Use the exact Go version declared in `go.mod`, Python 3, and Git:
+
+```sh
+python3 scripts/package-release.py --version 0.1.0-dev --development \
+  --output dist/development
+```
+
+The output directory must not already exist. The tool snapshots the repository,
+verifies module-cache contents, and builds from the snapshot with CGO disabled,
+trimmed source paths, and no embedded local VCS paths. It includes:
+
+- Four platform archives containing the binary, license, and command documentation.
+- The exact source archive used to build those binaries.
+- `build-manifest.json`, recording source, toolchain, targets, and build flags.
+- `sbom.cdx.json`, a software bill of materials using
+  [CycloneDX 1.6](https://cyclonedx.org/specification/overview/). It lists resolved
+  Go modules and the standard library, not binary reachability.
+- `SHA256SUMS`, covering the archives, software bill of materials, and build manifest.
+
+Development bundles are marked `development-only`. They expose only the commands
+implemented in that source revision. They are not v0.1.1 release candidates.
+
+## Check and install a local build
+
+Inside the output directory:
+
+```sh
+shasum -a 256 -c SHA256SUMS
+```
+
+Checksums detect changed bytes; they do not authenticate the publisher. These
+local bundles are unsigned. Inspect `build-manifest.json` before installation.
+Extract the archive matching your operating system and architecture into a new
+directory, then install its binary:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 755 ctrldb "$HOME/.local/bin/ctrldb"
+"$HOME/.local/bin/ctrldb" version --json
+```
+
+Keep the previous binary when replacing an installation. Do not use a binary
+rollback to bypass an operation lock or a record-schema compatibility check.
+For interrupted operations, follow [the recovery precautions](commands.md#cleanup-and-interrupted-operations).
+
+## Release candidates
+
+Without `--development`, packaging requires a clean committed source tree, an
+exact match between the requested version and the binary's reported version,
+and enabled live apply. The captured source must match that commit. Those
+checks deliberately reject the current development implementation as a release
+candidate.
+
+A successful candidate build is still unsigned and unpublished. A public release
+also requires completed acceptance checks, authenticated signatures, independently
+verifiable provenance, and publication approval. Local build metadata is not a
+Sigstore signature or a SLSA attestation.

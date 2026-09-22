@@ -5,6 +5,8 @@ Google Cloud, starting with MongoDB.
 
 The project is in early development and is not ready for production use.
 
+See the [roadmap](ROADMAP.md) for the planned direction.
+
 ## Direction
 
 CtrlDB is being designed to make routine database operations observable,
@@ -19,8 +21,10 @@ repeatable, and difficult to perform unsafely. The initial scope includes:
 The command-line interface will support both an interactive terminal UI and
 scriptable, non-interactive commands.
 
-The current CLI supports read-only harness planning and [local preparation and
-envelope confirmation](docs/bootstrap-preparation.md). Cloud apply remains disabled.
+The current CLI supports [manifest validation and read-only inventory](docs/commands.md),
+harness planning, and [local preparation and envelope confirmation](docs/bootstrap-preparation.md).
+Cloud apply remains disabled. See [local distribution builds](docs/distribution.md)
+for development archives, checksums, and installation instructions.
 
 ## Development
 

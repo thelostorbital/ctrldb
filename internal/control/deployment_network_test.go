@@ -136,6 +136,9 @@ func (p *networkStepProvider) VerifyNetwork(_ context.Context, _ provision.Netwo
 	if p.fault == "verification" {
 		return nil, errors.New("verification failed")
 	}
+	if p.fault == "verification-partial" {
+		return []byte(`{"schema":"DeploymentNetworkOperationObservedV1","operationId":"9001"}`), errors.New("SYNTHETIC_SECRET_PROVIDER_ERROR")
+	}
 	if p.fault == "expired-verification" {
 		p.clock.Advance(time.Hour)
 	}
@@ -145,7 +148,7 @@ func (p *networkStepProvider) VerifyNetwork(_ context.Context, _ provision.Netwo
 	return []byte(`{"originalNetworkId":"12345","verified":true}`), nil
 }
 func TestDeploymentNetworkPersistsOriginalAttemptAndNeverResends(t *testing.T) {
-	for _, fault := range []string{"none", "denied", "empty-preparation", "bad-preparation", "large-preparation", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "existing-result", "existing-verified", "result-after-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
+	for _, fault := range []string{"none", "denied", "empty-preparation", "bad-preparation", "large-preparation", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "existing-result", "existing-verification", "existing-verified", "result-after-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "verification-partial", "expired-verification", "backward-verification"} {
 		t.Run(fault, func(t *testing.T) {
 			o, _, clock := deploymentOptions(t)
 			manager, err := acquireDeploymentOwnership(o)
@@ -204,7 +207,7 @@ func TestDeploymentNetworkPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("failed step completed")
 			}
-			before := fault == "authorization-during-journal" || fault == "denied" || fault == "empty-preparation" || fault == "bad-preparation" || fault == "large-preparation" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent" || fault == "existing-result" || fault == "existing-verified" || fault == "result-after-intent"
+			before := fault == "authorization-during-journal" || fault == "denied" || fault == "empty-preparation" || fault == "bad-preparation" || fault == "large-preparation" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent" || fault == "existing-result" || fault == "existing-verification" || fault == "existing-verified" || fault == "result-after-intent"
 			expected := 1
 			if before {
 				expected = 0
@@ -219,6 +222,16 @@ func TestDeploymentNetworkPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 				raw, err := os.ReadFile(prefix + "result.json")
 				if err != nil || strings.Contains(string(raw), "SYNTHETIC_SECRET") {
 					t.Fatal("original result not safely saved", err)
+				}
+			}
+			if fault == "verification-partial" {
+				var attempt struct {
+					Evidence  []byte
+					Succeeded bool
+				}
+				raw, readErr := os.ReadFile(prefix + "verification.json")
+				if readErr != nil || json.Unmarshal(raw, &attempt) != nil || attempt.Succeeded || !bytes.Contains(attempt.Evidence, []byte(`"operationId":"9001"`)) || strings.Contains(string(raw), "SYNTHETIC_SECRET") {
+					t.Fatal("partial original operation evidence not safely journaled", readErr)
 				}
 			}
 			if fault != "none" && fault != "existing-verified" {

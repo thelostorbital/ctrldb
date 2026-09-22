@@ -117,7 +117,7 @@ func (s *deploymentNetworkStep) write(kind string, value any) ([]byte, error) {
 	return raw, nil
 }
 
-// Refuse leftover result or verified records before dispatch. A late conflict
+// Refuse leftover result or verification records before dispatch. A late conflict
 // would prevent durable recording of an already submitted provider operation.
 func (s *deploymentNetworkStep) journalVacant(kinds ...string) bool {
 	for _, kind := range kinds {
@@ -145,7 +145,7 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		return fail(nil)
 	}
 	s.consumed = true
-	if ctx == nil || ctx.Err() != nil || s.checkDirectory() != nil || !s.journalVacant("intent", "result", "verified") {
+	if ctx == nil || ctx.Err() != nil || s.checkDirectory() != nil || !s.journalVacant("intent", "result", "verification", "verified") {
 		return fail(nil)
 	}
 	started := s.clock().UTC()
@@ -195,7 +195,7 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		Preparation     []byte
 	}{"DeploymentNetworkIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation})
 	now := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verified") {
+	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verification", "verified") {
 		return fail(nil)
 	}
 	dispatchUntil := authorizedUntil
@@ -235,7 +235,19 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		return verifyErr
 	})
 	now = s.clock().UTC()
-	if err != nil || len(proof) == 0 || len(proof) > 128<<10 || !json.Valid(proof) || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
+	if len(proof) > 128<<10 || (len(proof) != 0 && !json.Valid(proof)) {
+		return fail(response)
+	}
+	// A DONE operation can be observed before a later route read fails. Keep
+	// bounded partial evidence even when verification fails; it cannot mark the
+	// step verified or authorize cleanup.
+	_, journalErr := s.write("verification", struct {
+		Schema, RequestID string
+		Evidence          []byte
+		Succeeded         bool
+		ObservedAt        time.Time
+	}{"DeploymentNetworkVerificationAttemptV1", requestID, proof, err == nil, now})
+	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
 		return fail(response)
 	}
 	_, err = s.write("verified", struct {

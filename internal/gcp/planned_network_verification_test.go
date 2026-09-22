@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +74,23 @@ func TestPlannedNetworkVerificationBindsOriginalOperationAndRoute(t *testing.T) 
 	}
 	if operationReads != 4 {
 		t.Fatal("did not wait on only the original operation", operationReads)
+	}
+	// A route readback failure must return the completed original operation for
+	// the control journal, without treating the network as verified.
+	operationKey := "compute_operations_describe_" + operationName
+	if err := os.WriteFile(filepath.Join(sdk, "responses", operationKey+".count"), []byte("0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scriptResponse(t, sdk, operationKey+".1", string(completed), 0)
+	scriptResponse(t, sdk, operationKey+".2", string(completed), 0)
+	scriptResponse(t, sdk, "compute_routes_list", "[]", 0)
+	partial, err := c.verifyPlannedNetworkSubmission(context.Background(), plan, prepared, response, dispatched, received)
+	var observed struct {
+		Schema, OperationID, NetworkID string
+		Operation                      struct{ Status string }
+	}
+	if err == nil || json.Unmarshal(partial, &observed) != nil || observed.Schema != "DeploymentNetworkOperationObservedV1" || observed.OperationID != "3001" || observed.NetworkID != "2001" || observed.Operation.Status != "DONE" {
+		t.Fatal("completed original operation was lost on route failure", err)
 	}
 	before := len(commandLog(t, sdk))
 	for _, bad := range []struct {

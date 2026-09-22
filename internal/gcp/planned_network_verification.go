@@ -21,8 +21,10 @@ func networkReceiptSHA(raw []byte) string {
 // Poll only the original global operation by its returned name and numeric ID.
 // A RUNNING insert is normal; no list, rediscovery or second insert can replace
 // this operation. The caller's original preparation deadline bounds every read.
-func (c *ReadClient) waitOriginalNetworkOperation(ctx context.Context, submission networkSubmission, projectNumber string, until time.Time, interval time.Duration) error {
-	fail := func() error { return &ReadError{kind: ReadFailureIdentity, source: "original network operation"} }
+func (c *ReadClient) waitOriginalNetworkOperation(ctx context.Context, submission networkSubmission, projectNumber string, until time.Time, interval time.Duration) ([]byte, error) {
+	fail := func() ([]byte, error) {
+		return nil, &ReadError{kind: ReadFailureIdentity, source: "original network operation"}
+	}
 	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || interval <= 0 || interval > time.Second || projectNumber == "" {
 		return fail()
 	}
@@ -61,7 +63,10 @@ func (c *ReadClient) waitOriginalNetworkOperation(ctx context.Context, submissio
 		}
 		previous = now
 		if wire.Status == "DONE" {
-			return nil
+			if len(raw) == 0 || len(raw) > 128<<10 {
+				return fail()
+			}
+			return bytes.Clone(raw), nil
 		}
 		if wire.Status != "PENDING" && wire.Status != "RUNNING" {
 			return fail()
@@ -105,20 +110,40 @@ func (c *ReadClient) verifyPlannedNetworkSubmission(ctx context.Context, plan pr
 	}
 	workCtx, cancel := context.WithTimeout(ctx, prepared.validUntil.Sub(started))
 	defer cancel()
-	if c.waitOriginalNetworkOperation(workCtx, submission, prepared.permissions.projectNumber, prepared.validUntil, time.Second) != nil {
+	completed, err := c.waitOriginalNetworkOperation(workCtx, submission, prepared.permissions.projectNumber, prepared.validUntil, time.Second)
+	if err != nil {
 		return fail("operation")
+	}
+	// Preserve a completed original operation even when a later network or
+	// automatic-route read fails. This forensic record grants no approval,
+	// creation custody, cleanup authority or permission to resend the insert.
+	partial, encodeErr := json.Marshal(struct {
+		Schema         string          `json:"schema"`
+		PlanSHA256     string          `json:"planSha256"`
+		RequestID      string          `json:"requestId"`
+		ResponseSHA256 string          `json:"responseSha256"`
+		ProjectNumber  string          `json:"projectNumber"`
+		OperationID    string          `json:"operationId"`
+		NetworkID      string          `json:"networkId"`
+		Operation      json.RawMessage `json:"operation"`
+	}{"DeploymentNetworkOperationObservedV1", receipt.PlanSHA256, prepared.target.RequestID, networkReceiptSHA(response), prepared.permissions.projectNumber, submission.operationID, submission.networkID, completed})
+	if encodeErr != nil || len(partial) == 0 || len(partial) > 128<<10 {
+		return fail("operation evidence")
 	}
 	readback, err := c.observeSubmittedNetwork(workCtx, submission)
 	if err != nil || workCtx.Err() != nil || readback.projectNumber != prepared.permissions.projectNumber || readback.observedAt.Before(receivedAt) || len(readback.routes) != 1 || readback.routes[0].IncarnationID == "" {
-		return fail("readback")
+		_, failure := fail("readback")
+		return partial, failure
 	}
 	finished := c.clock().UTC()
 	if finished.Before(started) || !finished.Before(prepared.validUntil) || !finished.Before(readback.validUntil) || !validNetworkPreparationReceipt(prepared.document, plan, prepared.target, prepared.permissions, finished) {
-		return fail("deadline")
+		_, failure := fail("deadline")
+		return partial, failure
 	}
 	review, err := plan.Review(finished)
 	if err != nil || review.Validity != "current" {
-		return fail("review")
+		_, failure := fail("review")
+		return partial, failure
 	}
 	until := prepared.validUntil
 	if readback.validUntil.Before(until) {
@@ -143,7 +168,8 @@ func (c *ReadClient) verifyPlannedNetworkSubmission(ctx context.Context, plan pr
 	}{"DeploymentNetworkVerifiedV1", review.DocumentSHA256, prepared.target.RequestID, networkReceiptSHA(prepared.document), networkReceiptSHA(response), readback.projectNumber, submission.operationID, submission.networkID, readback.routes[0], bytes.Clone(readback.operation), bytes.Clone(readback.network), dispatchedAt, receivedAt, readback.observedAt, until}
 	raw, err := json.Marshal(proof)
 	if err != nil || len(raw) == 0 || len(raw) > 128<<10 {
-		return fail("encoding")
+		_, failure := fail("encoding")
+		return partial, failure
 	}
 	return raw, nil
 }

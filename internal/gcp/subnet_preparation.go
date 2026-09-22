@@ -64,11 +64,16 @@ func subnetPreparationInventory(raw []byte, target sdkSubnetInsertTarget) ([]byt
 				return nil, errSubnetInsert
 			}
 		}
+		if item.SecondaryIPRanges == nil {
+			item.SecondaryIPRanges = []struct {
+				IPCIDRRange string `json:"ipCidrRange"`
+			}{}
+		}
 		sort.Slice(item.SecondaryIPRanges, func(a, b int) bool {
 			return item.SecondaryIPRanges[a].IPCIDRRange < item.SecondaryIPRanges[b].IPCIDRRange
 		})
-		item.Region = "projects/" + target.Project + "/regions/" + region
-		item.SelfLink = path
+		item.Region = "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/regions/" + region
+		item.SelfLink = "https://www.googleapis.com/compute/v1/" + path
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].SelfLink < items[j].SelfLink })
 	return json.Marshal(items)

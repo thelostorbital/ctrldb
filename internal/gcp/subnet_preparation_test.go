@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -16,8 +17,22 @@ func TestSubnetPreparationInventory(t *testing.T) {
 	target := subnetInsertTargetFixture(t)
 	item := `{"name":"other","region":"projects/example-project/regions/us-east1","selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-east1/subnetworks/other","ipCidrRange":"10.41.0.0/24","secondaryIpRanges":[{"ipCidrRange":"10.42.0.0/24"},{"ipCidrRange":"10.43.0.0/24"}]}`
 	raw := "[" + item + "]"
-	if _, err := subnetPreparationInventory([]byte(raw), target); err != nil {
+	canonical, err := subnetPreparationInventory([]byte(raw), target)
+	if err != nil {
 		t.Fatal(err)
+	}
+	again, err := subnetPreparationInventory(canonical, target)
+	if err != nil || !bytes.Equal(again, canonical) {
+		t.Fatal("non-idempotent inventory", err)
+	}
+	withoutSecondary := strings.Replace(raw, `,"secondaryIpRanges":[{"ipCidrRange":"10.42.0.0/24"},{"ipCidrRange":"10.43.0.0/24"}]`, "", 1)
+	canonical, err = subnetPreparationInventory([]byte(withoutSecondary), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err = subnetPreparationInventory(canonical, target)
+	if err != nil || !bytes.Equal(again, canonical) {
+		t.Fatal("non-idempotent empty secondary ranges", err)
 	}
 	if _, err := subnetPreparationInventory([]byte("[]"), target); err != nil {
 		t.Fatal(err)

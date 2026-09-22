@@ -140,7 +140,17 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return fail(nil)
 	}
-	authorizedUntil, err := s.provider.RevalidateNetwork(ctx, s.scope, detachNetworkRequest(s.request), ownership)
+	approvalUntil := ownership.Record().AuthorizationValidUntil
+	if approvalUntil == nil {
+		return fail(nil)
+	}
+	initialOwnership := ownership
+	var authorizedUntil time.Time
+	ownership, err = s.owner.duringWork(ctx, *approvalUntil, func(workCtx context.Context) error {
+		var revalidationErr error
+		authorizedUntil, revalidationErr = s.provider.RevalidateNetwork(workCtx, s.scope, detachNetworkRequest(s.request), initialOwnership)
+		return revalidationErr
+	})
 	validatedAt := s.clock().UTC()
 	if err != nil || authorizedUntil.IsZero() || ctx.Err() != nil || validatedAt.Before(started) || !validatedAt.Before(authorizedUntil) || !ownership.FreshAt(validatedAt) {
 		return fail(nil)

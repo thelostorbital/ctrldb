@@ -1,0 +1,260 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package control
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type ownedWorkResult struct {
+	e   OwnershipEvidence
+	err error
+}
+
+func TestDeploymentOwnedWorkMaintainsOneAcquisitionAcrossLongPreparation(t *testing.T) {
+	o, store, clock := deploymentOptions(t)
+	manager, err := acquireDeploymentOwnership(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopDeploymentManager(t, manager) })
+	owner, err := bindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record), clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Second)
+	ticker := &controllableTicker{ticks: make(chan time.Time, 1), stopped: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	result := make(chan ownedWorkResult, 1)
+	var calls atomic.Int32
+	until := clock.Now().Add(2 * time.Minute)
+	go func() {
+		e, err := owner.duringWorkWithTicker(ctx, until, func(workCtx context.Context) error {
+			calls.Add(1)
+			close(started)
+			defer close(exited)
+			select {
+			case <-release:
+				return nil
+			case <-workCtx.Done():
+				return workCtx.Err()
+			}
+		}, ticker)
+		result <- ownedWorkResult{e, err}
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("work not started")
+	}
+	owner.mu.Lock()
+	acquisition := owner.original.Record.AcquisitionID
+	owner.mu.Unlock()
+	for range 9 {
+		at := clock.Advance(10 * time.Second)
+		ticker.ticks <- at
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			owner.mu.Lock()
+			observed, lost := owner.last.ObservedAt(), owner.lost
+			owner.mu.Unlock()
+			if lost {
+				t.Fatal("ownership lost during timely refresh")
+			}
+			if !observed.Before(at) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("refresh did not finish")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	close(release)
+	var got ownedWorkResult
+	select {
+	case got = <-result:
+	case <-time.After(2 * time.Second):
+		t.Fatal("work did not stop")
+	}
+	if got.err != nil || !got.e.FreshAt(clock.Now()) || got.e.Record().AcquisitionID != acquisition || calls.Load() != 1 || store.creates != 1 {
+		t.Fatal("ownership continuity failed", got.err)
+	}
+	select {
+	case <-exited:
+	default:
+		t.Fatal("returned before work stopped")
+	}
+	select {
+	case <-ticker.stopped:
+	default:
+		t.Fatal("ticker leaked")
+	}
+	current, err := store.ReadExact(context.Background())
+	if err != nil || current.Record.State != LockStateHeld {
+		t.Fatal("work released lock", err)
+	}
+}
+
+func TestDeploymentOwnedWorkCancelsAndJoinsOnVerificationFailure(t *testing.T) {
+	for _, fault := range []string{"gap", "backward", "renewal failure", "approval expiry", "closed ticker", "caller cancellation", "wall deadline", "work failure"} {
+		t.Run(fault, func(t *testing.T) {
+			o, store, clock := deploymentOptions(t)
+			var deny atomic.Bool
+			store.afterWrite = func(*BootstrapLockHandleV2) error {
+				if deny.Load() {
+					return errors.New("SYNTHETIC_SECRET")
+				}
+				return nil
+			}
+			manager, err := acquireDeploymentOwnership(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { stopDeploymentManager(t, manager) })
+			owner, err := bindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record), clock.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(time.Second)
+			ticker := &controllableTicker{ticks: make(chan time.Time, 1), stopped: make(chan struct{})}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			until := clock.Now().Add(time.Minute)
+			if fault == "wall deadline" {
+				until = clock.Now().Add(100 * time.Millisecond)
+			}
+			started, exited := make(chan struct{}), make(chan struct{})
+			result := make(chan ownedWorkResult, 1)
+			go func() {
+				e, err := owner.duringWorkWithTicker(ctx, until, func(workCtx context.Context) error {
+					close(started)
+					defer close(exited)
+					if fault == "work failure" {
+						return errors.New("SYNTHETIC_SECRET")
+					}
+					<-workCtx.Done()
+					return workCtx.Err()
+				}, ticker)
+				result <- ownedWorkResult{e, err}
+			}()
+			select {
+			case <-started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("work not started")
+			}
+			switch fault {
+			case "gap":
+				ticker.ticks <- clock.Advance(31 * time.Second)
+			case "backward":
+				ticker.ticks <- clock.Advance(-time.Second)
+			case "renewal failure":
+				deny.Store(true)
+				ticker.ticks <- clock.Advance(time.Second)
+			case "approval expiry":
+				ticker.ticks <- clock.Advance(time.Minute)
+			case "closed ticker":
+				close(ticker.ticks)
+			case "caller cancellation":
+				cancel()
+			}
+			var got ownedWorkResult
+			select {
+			case got = <-result:
+			case <-time.After(2 * time.Second):
+				t.Fatal("failed work not joined")
+			}
+			if got.err == nil || got.e.SHA256() != "" || strings.Contains(got.err.Error(), "SYNTHETIC_SECRET") {
+				t.Fatal("failure promoted or leaked", got.err)
+			}
+			select {
+			case <-exited:
+			default:
+				t.Fatal("work still active")
+			}
+			if store.creates != 1 {
+				t.Fatal("ownership reacquired")
+			}
+		})
+	}
+}
+
+func TestDeploymentOwnedWorkInvalidAdmissionDoesNotStartWork(t *testing.T) {
+	var owner *DeploymentOwnership
+	called := false
+	if _, err := owner.duringWork(context.Background(), time.Now().Add(time.Second), func(context.Context) error { called = true; return nil }); err == nil || called {
+		t.Fatal("invalid owner admitted")
+	}
+}
+
+func TestDeploymentOwnedWorkCancelsWhileRenewalIsBlocked(t *testing.T) {
+	o, store, clock := deploymentOptions(t)
+	var block atomic.Bool
+	entered, release := make(chan struct{}), make(chan struct{})
+	store.afterWrite = func(*BootstrapLockHandleV2) error {
+		if block.Swap(false) {
+			close(entered)
+			<-release
+		}
+		return nil
+	}
+	manager, err := acquireDeploymentOwnership(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopDeploymentManager(t, manager) })
+	owner, err := bindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record), clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer close(release)
+	ticker := &controllableTicker{ticks: make(chan time.Time, 1), stopped: make(chan struct{})}
+	started, exited := make(chan struct{}), make(chan struct{})
+	result := make(chan ownedWorkResult, 1)
+	go func() {
+		e, err := owner.duringWorkWithTicker(ctx, clock.Now().Add(2*time.Minute), func(workCtx context.Context) error {
+			close(started)
+			<-workCtx.Done()
+			close(exited)
+			return workCtx.Err()
+		}, ticker)
+		result <- ownedWorkResult{e, err}
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("work not started")
+	}
+	block.Store(true)
+	ticker.ticks <- clock.Advance(time.Second)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("renewal not blocked")
+	}
+	// The provider ignores cancellation here. Work must still stop within the
+	// OLD 30-second proof window, well before the two-minute approval deadline.
+	select {
+	case <-exited:
+	case <-time.After(35 * time.Second):
+		t.Fatal("blocked renewal extended ownership")
+	}
+	select {
+	case got := <-result:
+		if got.err == nil || got.e.SHA256() != "" {
+			t.Fatal("blocked renewal admitted work")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("work not joined")
+	}
+}

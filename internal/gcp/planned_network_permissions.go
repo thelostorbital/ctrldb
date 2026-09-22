@@ -58,14 +58,15 @@ func (c *ReadClient) ObservePlannedNetworkPermissions(ctx context.Context, plan 
 			continue
 		}
 		var body struct {
-			Name    string `json:"name"`
-			Auto    bool   `json:"autoCreateSubnetworks"`
-			Routing struct {
+			Name        string `json:"name"`
+			Description string `json:"description,omitempty"`
+			Auto        bool   `json:"autoCreateSubnetworks"`
+			Routing     struct {
 				Mode string `json:"routingMode"`
 			} `json:"routingConfig"`
 			MTU int `json:"mtu"`
 		}
-		if target.Name != "" || r.Collection != "networks" || r.Project != review.Project || r.Region != "" || decodeProviderJSON(r.Body, &body, false) != nil || !backupAuditExactJSON(r.Body, "name autoCreateSubnetworks routingConfig routingMode mtu") || body.Auto || body.Routing.Mode != "REGIONAL" || body.MTU != 1460 {
+		if target.Name != "" || r.Collection != "networks" || r.Project != review.Project || r.Region != "" || decodeProviderJSON(r.Body, &body, false) != nil || !backupAuditExactJSON(r.Body, "name description autoCreateSubnetworks routingConfig routingMode mtu") || body.Auto || body.Routing.Mode != "REGIONAL" || body.MTU != 1460 {
 			return fail()
 		}
 		target = networkCreateIAMTarget{review.Account, r.Project, body.Name}

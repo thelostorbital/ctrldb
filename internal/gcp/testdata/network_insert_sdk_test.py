@@ -75,6 +75,10 @@ class NetworkInsertSDKTest(unittest.TestCase):
         self.assertFalse(properties.VALUES.auth.disable_ssl_validation.GetBool())
         self.assertFalse(properties.VALUES.auth.impersonate_service_account.Get())
 
+    def test_review_description_is_sent_unchanged(self):
+        with mock.patch.dict(TARGET["body"], description="ctrldb-provision/v1 review=" + "a" * 64):
+            self.run_bridge(200)
+
     def test_no_retry_on_denied_throttled_or_server_error(self):
         for status in (403, 409, 429, 500, 503):
             with self.subTest(status=status):

@@ -10,7 +10,7 @@ import (
 )
 
 const submittedNetworkOperationFields = "id,name,selfLink,targetId,targetLink,operationType,status,user,insertTime,endTime,error,clientOperationId,httpErrorStatusCode,httpErrorMessage,kind,progress,startTime"
-const submittedNetworkFields = "id,name,selfLink,creationTimestamp,autoCreateSubnetworks,routingConfig.routingMode,mtu,subnetworks,peerings,IPv4Range,firewallPolicy"
+const submittedNetworkFields = "id,name,selfLink,description,creationTimestamp,autoCreateSubnetworks,routingConfig.routingMode,mtu,subnetworks,peerings,IPv4Range,firewallPolicy"
 
 type networkSubmissionReadback struct {
 	operation, network     []byte
@@ -19,12 +19,13 @@ type networkSubmissionReadback struct {
 	observedAt, validUntil time.Time
 }
 type submittedNetworkWire struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	SelfLink string    `json:"selfLink"`
-	Created  time.Time `json:"creationTimestamp"`
-	Auto     *bool     `json:"autoCreateSubnetworks"`
-	Routing  struct {
+	Description string    `json:"description,omitempty"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	SelfLink    string    `json:"selfLink"`
+	Created     time.Time `json:"creationTimestamp"`
+	Auto        *bool     `json:"autoCreateSubnetworks"`
+	Routing     struct {
 		Mode string `json:"routingMode"`
 	} `json:"routingConfig"`
 	MTU            *int              `json:"mtu,omitempty"`
@@ -35,8 +36,12 @@ type submittedNetworkWire struct {
 }
 
 func matchSubmittedNetwork(raw []byte, s networkSubmission, op networkSubmissionWire) ([]byte, error) {
+	var expected provisionedNetworkBody
+	if json.Unmarshal(s.target.Body, &expected) != nil {
+		return nil, errNetworkInsert
+	}
 	var w submittedNetworkWire
-	if decodeNetworkProviderJSON(raw, &w) != nil || !backupAuditExactJSON(raw, "id name selfLink creationTimestamp autoCreateSubnetworks routingConfig routingMode mtu subnetworks peerings IPv4Range firewallPolicy") {
+	if decodeNetworkProviderJSON(raw, &w) != nil || !backupAuditExactJSON(raw, "id name selfLink description creationTimestamp autoCreateSubnetworks routingConfig routingMode mtu subnetworks peerings IPv4Range firewallPolicy") {
 		return nil, errNetworkInsert
 	}
 	var fields map[string]json.RawMessage
@@ -48,7 +53,7 @@ func matchSubmittedNetwork(raw []byte, s networkSubmission, op networkSubmission
 			return nil, errNetworkInsert
 		}
 	}
-	if w.ID != s.networkID || w.Name != s.networkName || !computeSelfLinkMatches(w.SelfLink, "projects/"+s.target.Project+"/global/networks/"+s.networkName) || w.Created.IsZero() || w.Created.Before(op.InsertTime) || w.Created.After(op.EndTime) || w.Auto == nil || *w.Auto || w.Routing.Mode != "REGIONAL" || len(w.Subnets) != 0 || len(w.Peerings) != 0 || w.IPv4Range != "" || w.FirewallPolicy != "" {
+	if w.Description != expected.Description || w.ID != s.networkID || w.Name != s.networkName || !computeSelfLinkMatches(w.SelfLink, "projects/"+s.target.Project+"/global/networks/"+s.networkName) || w.Created.IsZero() || w.Created.Before(op.InsertTime) || w.Created.After(op.EndTime) || w.Auto == nil || *w.Auto || w.Routing.Mode != "REGIONAL" || len(w.Subnets) != 0 || len(w.Peerings) != 0 || w.IPv4Range != "" || w.FirewallPolicy != "" {
 		return nil, errNetworkInsert
 	}
 	// The API documents 1460 when MTU is omitted. Preserve omission in the

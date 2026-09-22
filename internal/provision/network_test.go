@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -107,6 +108,7 @@ func TestNetworkReviewRejectsRehashedChangesAndPreservesOlderPlans(t *testing.T)
 		t.Fatal(err)
 	}
 	wire.NetworkRequests = nil
+	wire.NetworkOwnership = ""
 	old := rehashNetworkPlan(t, wire)
 	parsed, err := Parse(old)
 	if err != nil || string(parsed.JSON()) != string(old) {
@@ -114,5 +116,46 @@ func TestNetworkReviewRejectsRehashedChangesAndPreservesOlderPlans(t *testing.T)
 	}
 	if _, err := parsed.NetworkRequests(r.Now); err == nil {
 		t.Fatal("old plan gained unreviewed requests")
+	}
+}
+
+func TestNetworkReviewOwnershipIsBoundAndLegacyReadable(t *testing.T) {
+	r, _ := requestFixture(t)
+	p, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire planWire
+	if json.Unmarshal(p.JSON(), &wire) != nil {
+		t.Fatal("fixture")
+	}
+	var body networkInsertBody
+	if json.Unmarshal(wire.NetworkRequests[0].Body, &body) != nil || body.Description == "" || body.Description != wire.NetworkOwnership {
+		t.Fatal("ownership not in exact body")
+	}
+	if _, err := Parse(p.JSON()); err != nil {
+		t.Fatal(err)
+	}
+	original := wire.NetworkOwnership
+	wire.NetworkOwnership = "ctrldb-provision/v1 review=" + strings.Repeat("a", 64)
+	body.Description = wire.NetworkOwnership
+	wire.NetworkRequests[0].Body, _ = json.Marshal(body)
+	if _, err := Parse(rehashNetworkPlan(t, wire)); err == nil {
+		t.Fatal("rehashed foreign ownership admitted")
+	}
+	wire.NetworkOwnership = ""
+	body.Description = ""
+	wire.NetworkRequests[0].Body, _ = json.Marshal(body)
+	old := rehashNetworkPlan(t, wire)
+	if parsed, err := Parse(old); err != nil || string(parsed.JSON()) != string(old) {
+		t.Fatal("legacy review changed", err)
+	}
+	r.Now = r.Now.Add(time.Second)
+	next, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal(next.JSON(), &wire) != nil || wire.NetworkOwnership == original {
+		t.Fatal("distinct review reused ownership marker")
 	}
 }

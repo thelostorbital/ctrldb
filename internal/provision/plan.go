@@ -44,6 +44,7 @@ type Step struct {
 }
 
 type planWire struct {
+	NetworkOwnership       string                   `json:"networkOwnership,omitempty"`
 	StorageProfiles        []BucketStorageProfile   `json:"storageProfiles,omitempty"`
 	ApplicationFirewall    *NetworkCreationRequest  `json:"applicationFirewall,omitempty"`
 	NetworkRequests        []NetworkCreationRequest `json:"networkRequests,omitempty"`
@@ -172,10 +173,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview bool) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership bool) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -279,7 +280,20 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 		}
 	}
 	if networkReview {
-		requests, err := renderNetworkRequests(c)
+		// This correlation marker binds creation metadata to the review context.
+		// It is not creation custody, session exclusivity, or deletion authority.
+		if networkOwnership {
+			context, err := json.Marshal(struct {
+				Manifest, Account, Inventory string
+				Created                      time.Time
+			}{c.Revision(), account, inventory, created})
+			if err != nil {
+				return Plan{}, rejected("network ownership context")
+			}
+			digest := sha256.Sum256(context)
+			wire.NetworkOwnership = "ctrldb-provision/v1 review=" + hex.EncodeToString(digest[:])
+		}
+		requests, err := renderNetworkRequests(c, wire.NetworkOwnership)
 		if err != nil {
 			return Plan{}, err
 		}

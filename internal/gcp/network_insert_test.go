@@ -111,3 +111,41 @@ func TestNetworkInsertBridgePinsProgramAndNeverRetries(t *testing.T) {
 		t.Fatal("insert retried")
 	}
 }
+
+func TestNetworkInsertDescriptionIsClosedAndReadBack(t *testing.T) {
+	target := networkInsertTargetFixture(t)
+	var body provisionedNetworkBody
+	if json.Unmarshal(target.Body, &body) != nil {
+		t.Fatal("fixture")
+	}
+	body.Description = "ctrldb-provision/v1 review=" + strings.Repeat("a", 64)
+	target.Body, _ = json.Marshal(body)
+	if !target.valid() {
+		t.Fatal("review marker refused")
+	}
+	s, op, raw := submittedNetworkFixture(t)
+	s.target = target
+	var wire networkSubmissionWire
+	if json.Unmarshal([]byte(op), &wire) != nil {
+		t.Fatal("fixture")
+	}
+	var object map[string]any
+	if json.Unmarshal([]byte(raw), &object) != nil {
+		t.Fatal("fixture")
+	}
+	for _, description := range []string{"", body.Description, "foreign"} {
+		object["description"] = description
+		encoded, _ := json.Marshal(object)
+		_, err := matchSubmittedNetwork(encoded, s, wire)
+		if (err == nil) != (description == body.Description) {
+			t.Fatal("description mismatch accepted or exact marker refused", err)
+		}
+	}
+	for _, invalid := range []string{"foreign", body.Description + " extra", "ctrldb-provision/v1 review=" + strings.Repeat("A", 64)} {
+		body.Description = invalid
+		target.Body, _ = json.Marshal(body)
+		if target.valid() {
+			t.Fatal("arbitrary description admitted")
+		}
+	}
+}

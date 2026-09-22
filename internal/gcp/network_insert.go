@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"regexp"
 )
 
 //go:embed network_insert.py
@@ -23,7 +24,11 @@ type sdkNetworkInsertTarget struct {
 	RequestID string          `json:"requestId"`
 	Body      json.RawMessage `json:"body"`
 }
+
+var provisionedNetworkDescription = regexp.MustCompile(`^ctrldb-provision/v1 review=[a-f0-9]{64}$`)
+
 type provisionedNetworkBody struct {
+	Description           string `json:"description,omitempty"`
 	Name                  string `json:"name"`
 	AutoCreateSubnetworks bool   `json:"autoCreateSubnetworks"`
 	RoutingConfig         struct {
@@ -41,5 +46,5 @@ func (t sdkNetworkInsertTarget) valid() bool {
 		return false
 	}
 	encoded, err := json.Marshal(body)
-	return err == nil && bytes.Equal(encoded, t.Body) && networkNamePattern.MatchString(body.Name) && !body.AutoCreateSubnetworks && body.RoutingConfig.RoutingMode == "REGIONAL" && body.MTU == 1460
+	return err == nil && (body.Description == "" || provisionedNetworkDescription.MatchString(body.Description)) && bytes.Equal(encoded, t.Body) && networkNamePattern.MatchString(body.Name) && !body.AutoCreateSubnetworks && body.RoutingConfig.RoutingMode == "REGIONAL" && body.MTU == 1460
 }

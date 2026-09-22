@@ -111,6 +111,7 @@ func TestOlderPlansDoNotAcquireNetworkPermissionClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire.NetworkRequests = nil
+	wire.NetworkOwnership = ""
 	wire.ApplicationFirewall = nil
 	encoded := rehashNetworkPlan(t, wire)
 	old, err := Parse(encoded)

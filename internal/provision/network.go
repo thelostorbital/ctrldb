@@ -25,6 +25,7 @@ type NetworkCreationRequest struct {
 }
 
 type networkInsertBody struct {
+	Description           string `json:"description,omitempty"`
 	Name                  string `json:"name"`
 	AutoCreateSubnetworks bool   `json:"autoCreateSubnetworks"`
 	RoutingConfig         struct {
@@ -83,7 +84,7 @@ type iapFirewallBody struct {
 	} `json:"logConfig"`
 }
 
-func renderNetworkRequests(c config.ProvisioningConfiguration) ([]NetworkCreationRequest, error) {
+func renderNetworkRequests(c config.ProvisioningConfiguration, ownership string) ([]NetworkCreationRequest, error) {
 	if c.Revision() == "" {
 		return nil, rejected("network manifest required")
 	}
@@ -105,7 +106,7 @@ func renderNetworkRequests(c config.ProvisioningConfiguration) ([]NetworkCreatio
 	restore := manifest.Spec.PBM.Verification.Network
 	network := "projects/" + c.Project() + "/global/networks/" + c.Network()
 	subnetPrefix := "projects/" + c.Project() + "/regions/" + c.Region() + "/subnetworks/"
-	body := networkInsertBody{Name: c.Network(), MTU: 1460}
+	body := networkInsertBody{Name: c.Network(), Description: ownership, MTU: 1460}
 	body.RoutingConfig.RoutingMode = "REGIONAL"
 	firewall := iapFirewallBody{Name: c.Instance() + "-iap", Network: network, Direction: "INGRESS", Priority: 1000, SourceRanges: []string{"35.235.240.0/20"}, TargetServiceAccounts: []string{c.HostServiceAccount()}}
 	firewall.Allowed = append(firewall.Allowed, struct {

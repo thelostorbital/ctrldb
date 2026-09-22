@@ -111,3 +111,10 @@ does not move the plan deadline or retain approval across a changed plan.
 Existing `ProvisioningPlanV1` artifacts retain their original bytes and expiry;
 they are not upgraded or granted extra lifetime when read. Neither plan version
 currently grants production mutation authority.
+
+New network reviews include a description marker derived from the manifest,
+account, inventory revision, and review time. The exact description is included
+in the reviewed insertion body and checked during network readback. It helps
+correlate a resource with its creation intent; it does not prove ownership or
+authorize deletion. Older saved plans remain readable without gaining this
+metadata automatically.

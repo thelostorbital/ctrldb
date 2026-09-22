@@ -206,3 +206,26 @@ Before a grant can execute, the client identities and their attachment to the
 same VPC must be verified. A firewall request does not create database users,
 prove TLS connectivity, or authorize deployment. Older plans without the
 application firewall body must be regenerated before this grant can be used.
+
+## Check disk prerequisites
+
+Run the command with a current saved plan:
+
+```sh
+ctrldb provision check-disks --plan plan.json \
+  --account operator@example.invalid \
+  --gcloud /absolute/path/to/gcloud --json
+```
+
+The command checks both planned disks for absence, complete effective
+creation/label permissions, and the pinned boot image. It rereads the boot image
+and checks project identity across each sequence. Both receipts must remain
+fresh before output; a failure produces no partial success document.
+
+The result is read-only evidence with a shared expiry. It does not approve
+insertion, reserve names, establish creation custody, or authorize cleanup.
+`provision apply` remains unavailable until its execution prerequisites are
+complete.
+
+Both disk receipts must identify the same numeric GCP project identity. A changed
+project identity stops the command without emitting a partial result.

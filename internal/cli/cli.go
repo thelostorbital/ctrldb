@@ -87,6 +87,7 @@ type HarnessObserver interface {
 // nil entries to sealed read-only production providers and never defaults a
 // project, account, executable, or price table.
 type Providers struct {
+	DiskReadiness DiskReadinessObserver
 	EscrowReaders EscrowReadersObserver
 	BootImage     BootImageObserver
 	BootMetadata  BootMetadataObserver

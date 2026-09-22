@@ -20,6 +20,7 @@ type PlannedDiskReadiness struct {
 	document               []byte
 }
 
+func (r PlannedDiskReadiness) ProjectNumber() string { return r.permissions.creation.projectNumber }
 func (r PlannedDiskReadiness) JSON() []byte          { return bytes.Clone(r.document) }
 func (r PlannedDiskReadiness) ValidUntil() time.Time { return r.validUntil }
 func (r PlannedDiskReadiness) FreshFor(plan provision.Plan, id string, at time.Time) bool {

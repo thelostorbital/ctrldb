@@ -138,7 +138,7 @@ func (s *deploymentSubnetStep) Execute(ctx context.Context) ([]byte, error) {
 		return fail(nil)
 	}
 	s.consumed = true
-	if ctx == nil || ctx.Err() != nil || s.checkDirectory() != nil || !s.journalVacant("intent", "result", "verified") {
+	if ctx == nil || ctx.Err() != nil || s.checkDirectory() != nil || !s.journalVacant("intent", "result", "verification", "verified") {
 		return fail(nil)
 	}
 	started := s.clock().UTC()
@@ -188,7 +188,7 @@ func (s *deploymentSubnetStep) Execute(ctx context.Context) ([]byte, error) {
 		Preparation     []byte
 	}{"DeploymentSubnetIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation})
 	now := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verified") {
+	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verification", "verified") {
 		return fail(nil)
 	}
 	dispatchUntil := authorizedUntil
@@ -228,7 +228,18 @@ func (s *deploymentSubnetStep) Execute(ctx context.Context) ([]byte, error) {
 		return verifyErr
 	})
 	now = s.clock().UTC()
-	if err != nil || len(proof) == 0 || len(proof) > 128<<10 || !json.Valid(proof) || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
+	if len(proof) > 128<<10 || (len(proof) != 0 && !json.Valid(proof)) {
+		return fail(response)
+	}
+	// Preserve a completed original operation even if attachment readback fails.
+	// This attempt record cannot mark verification or authorize cleanup.
+	_, journalErr := s.write("verification", struct {
+		Schema, RequestID string
+		Evidence          []byte
+		Succeeded         bool
+		ObservedAt        time.Time
+	}{"DeploymentSubnetVerificationAttemptV1", requestID, proof, err == nil, now})
+	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
 		return fail(response)
 	}
 	_, err = s.write("verified", struct {

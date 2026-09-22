@@ -138,6 +138,9 @@ func (p *subnetStepProvider) VerifySubnet(ctx context.Context, r provision.Netwo
 	if p.fault == "verify" {
 		return nil, errors.New("SYNTHETIC_SECRET_VERIFY_ERROR")
 	}
+	if p.fault == "verify-partial" {
+		return []byte(`{"schema":"DeploymentSubnetOperationObservedV1","operationId":"3001"}`), errors.New("SYNTHETIC_SECRET_VERIFY_ERROR")
+	}
 	if p.fault == "bad-proof" {
 		return []byte(`{`), nil
 	}
@@ -151,7 +154,7 @@ func (p *subnetStepProvider) VerifySubnet(ctx context.Context, r provision.Netwo
 }
 
 func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
-	for _, fault := range []string{"none", "restore-none", "long-deadline", "denied", "expired-before", "expired-preparation", "missing-deadline", "journal-expiry", "empty-preparation", "bad-preparation", "large-preparation", "existing-intent", "existing-result", "existing-verified", "result-after-intent", "intent-replaced-before", "transport", "cancel", "expired-after", "replace-intent", "verify", "bad-proof", "expired-verify", "backward-verify"} {
+	for _, fault := range []string{"none", "restore-none", "long-deadline", "denied", "expired-before", "expired-preparation", "missing-deadline", "journal-expiry", "empty-preparation", "bad-preparation", "large-preparation", "existing-intent", "existing-result", "existing-verification", "existing-verified", "result-after-intent", "intent-replaced-before", "transport", "cancel", "expired-after", "replace-intent", "verify", "verify-partial", "bad-proof", "expired-verify", "backward-verify"} {
 		t.Run(fault, func(t *testing.T) {
 			o, _, clock := deploymentOptions(t)
 			manager, err := acquireDeploymentOwnership(o)
@@ -217,7 +220,7 @@ func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
 				}
 			}
 			response, err := step.Execute(ctx)
-			before := map[string]bool{"denied": true, "expired-before": true, "expired-preparation": true, "missing-deadline": true, "journal-expiry": true, "empty-preparation": true, "bad-preparation": true, "large-preparation": true, "existing-intent": true, "existing-result": true, "existing-verified": true, "result-after-intent": true, "intent-replaced-before": true}[fault]
+			before := map[string]bool{"denied": true, "expired-before": true, "expired-preparation": true, "missing-deadline": true, "journal-expiry": true, "empty-preparation": true, "bad-preparation": true, "large-preparation": true, "existing-intent": true, "existing-result": true, "existing-verification": true, "existing-verified": true, "result-after-intent": true, "intent-replaced-before": true}[fault]
 			want := 1
 			if before {
 				want = 0
@@ -248,6 +251,16 @@ func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
 				raw, readErr := os.ReadFile(prefix + "result.json")
 				if readErr != nil || strings.Contains(string(raw), "SYNTHETIC_SECRET") {
 					t.Fatal("original result not safely recorded", readErr)
+				}
+			}
+			if fault == "verify-partial" {
+				var attempt struct {
+					Evidence  []byte
+					Succeeded bool
+				}
+				raw, readErr := os.ReadFile(prefix + "verification.json")
+				if readErr != nil || json.Unmarshal(raw, &attempt) != nil || attempt.Succeeded || !bytes.Contains(attempt.Evidence, []byte(`"operationId":"3001"`)) || strings.Contains(string(raw), "SYNTHETIC_SECRET") {
+					t.Fatal("partial subnet operation evidence not safely journaled", readErr)
 				}
 			}
 			if fault != "none" && fault != "restore-none" && fault != "long-deadline" && fault != "existing-verified" {

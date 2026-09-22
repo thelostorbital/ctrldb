@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,8 +50,14 @@ func TestPlannedSubnetVerificationBindsOriginalInsertAndRoute(t *testing.T) {
 			op["clientOperationId"] = target.RequestID
 			op["user"] = target.Account
 			op["insertTime"] = dispatched.Add(250 * time.Millisecond)
-			op["endTime"] = received.Add(-250 * time.Millisecond)
+			op["status"] = "RUNNING"
+			op["progress"] = 0
+			delete(op, "endTime")
 			response, _ := json.Marshal(op)
+			op["status"] = "DONE"
+			op["progress"] = 100
+			op["endTime"] = received.Add(500 * time.Millisecond)
+			completed, _ := json.Marshal(op)
 			parentURL := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/global/networks/" + f.parent.networkName
 			subnet, _ := json.Marshal(map[string]any{"id": "5003", "name": body.Name, "selfLink": link, "region": "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/regions/" + target.Region, "network": parentURL, "creationTimestamp": dispatched.Add(500 * time.Millisecond), "description": body.Description, "ipCidrRange": body.CIDR, "privateIpGoogleAccess": true, "purpose": "PRIVATE", "stackType": "IPV4_ONLY"})
 			var prior []networkRouteWire
@@ -59,7 +67,8 @@ func TestPlannedSubnetVerificationBindsOriginalInsertAndRoute(t *testing.T) {
 			zero := uint64(0)
 			added := networkRouteWire{ID: "7003", Name: "default-route-child", SelfLink: "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/global/routes/default-route-child", Network: parentURL, CreationTimestamp: dispatched.Add(500 * time.Millisecond), Destination: body.CIDR, NextHopNetwork: parentURL, Priority: &zero}
 			routes := string(routeDeltaJSON(t, append(prior, added)))
-			scriptResponse(t, f.sdk, "compute_operations_describe_"+operationName, string(response), 0)
+			operationKey := "compute_operations_describe_" + operationName
+			scriptResponseSequence(t, f.sdk, operationKey, string(response), string(completed), string(completed), string(completed))
 			scriptResponse(t, f.sdk, "compute_networks_subnets_describe_5003", string(subnet), 0)
 			for i := 13; i <= 15; i++ {
 				scriptResponse(t, f.sdk, "compute_networks_describe_2001."+strconv.Itoa(i), string(prepared.baseline.parent), 0)
@@ -77,6 +86,33 @@ func TestPlannedSubnetVerificationBindsOriginalInsertAndRoute(t *testing.T) {
 			}
 			if json.Unmarshal(proof, &result) != nil || result.Schema != "DeploymentSubnetVerifiedV1" || result.ResourceID != resource || result.RequestID != target.RequestID || result.PreparationSHA256 != subnetReceiptSHA(preparation) || result.ResponseSHA256 != subnetReceiptSHA(response) || result.SubnetID != "5003" || result.Route.IncarnationID != "7003" {
 				t.Fatal("verification omitted original identities")
+			}
+			operationReads := 0
+			for _, call := range commandLog(t, f.sdk) {
+				if strings.Contains(call, "compute operations describe "+operationName+" ") {
+					operationReads++
+				}
+				if strings.Contains(call, " operations list") || strings.Contains(call, " create ") || strings.Contains(call, " delete ") {
+					t.Fatal("subnet verification rediscovered or mutated provider")
+				}
+			}
+			if operationReads != 4 {
+				t.Fatal("did not wait on original regional operation", operationReads)
+			}
+			// The completed operation is still evidence if a later parent/route
+			// read fails. Reset the scripted operation and let its next parent
+			// read fail; verification must remain unsuccessful.
+			if err := os.WriteFile(filepath.Join(f.sdk, "responses", operationKey+".count"), []byte("0"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			scriptResponse(t, f.sdk, operationKey+".1", string(completed), 0)
+			partial, err := f.client.verifyPlannedSubnetSubmission(context.Background(), f.plan, resource, f.parent, f.children, target, preparation, response, dispatched, received)
+			var observed struct {
+				Schema, OperationID, SubnetID string
+				Operation                     struct{ Status string }
+			}
+			if err == nil || json.Unmarshal(partial, &observed) != nil || observed.Schema != "DeploymentSubnetOperationObservedV1" || observed.OperationID == "" || observed.SubnetID != "5003" || observed.Operation.Status != "DONE" {
+				t.Fatal("completed original subnet operation lost on readback failure", err)
 			}
 			before := len(commandLog(t, f.sdk))
 			for _, bad := range []struct {

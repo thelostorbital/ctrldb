@@ -52,7 +52,11 @@ func (t sdkSubnetInsertTarget) valid() bool {
 	if err != nil || !bytes.Equal(encoded, t.Body) || !networkNamePattern.MatchString(body.Name) || !networkNamePattern.MatchString(parent) || parent == body.Network || !body.PrivateGoogleAccess || body.Purpose != "PRIVATE" || body.StackType != "IPV4_ONLY" || body.EnableFlowLogs || (body.Description != "" && !provisionedNetworkDescription.MatchString(body.Description)) {
 		return false
 	}
-	prefix, err := netip.ParsePrefix(body.CIDR)
+	return provisionedPrivateIPv4Prefix(body.CIDR)
+}
+
+func provisionedPrivateIPv4Prefix(value string) bool {
+	prefix, err := netip.ParsePrefix(value)
 	if err != nil || !prefix.Addr().Is4() || prefix != prefix.Masked() || prefix.Bits() >= 32 {
 		return false
 	}

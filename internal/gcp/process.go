@@ -486,6 +486,26 @@ func (boundary *processBoundary) insertProvisionedDisk(ctx context.Context, runt
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// insertProvisionedNetwork is a closed single-dispatch SDK transport. No read-only
+// adapter exposes it. The caller must durably admit and record the attempt
+// before invoking it, then retain the returned operation and independently
+// verify completion and original network identity. An error never permits retry.
+func (boundary *processBoundary) insertProvisionedNetwork(ctx context.Context, runtime sdkRuntime, target sdkNetworkInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", networkInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errNetworkInsert
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // runSDKPricingCatalog admits one closed latest-price USD catalog GET only.
 func (boundary *processBoundary) runSDKPricingCatalog(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkPricingCatalogTarget) (runner.Result, error) {
 	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {

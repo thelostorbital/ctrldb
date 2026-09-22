@@ -173,10 +173,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership bool) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership bool) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -293,7 +293,14 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			digest := sha256.Sum256(context)
 			wire.NetworkOwnership = "ctrldb-provision/v1 review=" + hex.EncodeToString(digest[:])
 		}
-		requests, err := renderNetworkRequests(c, wire.NetworkOwnership)
+		subnetMarker := ""
+		if subnetOwnership {
+			if wire.NetworkOwnership == "" {
+				return Plan{}, rejected("subnet ownership requires reviewed network context")
+			}
+			subnetMarker = wire.NetworkOwnership
+		}
+		requests, err := renderNetworkRequests(c, wire.NetworkOwnership, subnetMarker)
 		if err != nil {
 			return Plan{}, err
 		}

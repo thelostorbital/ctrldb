@@ -34,6 +34,7 @@ type networkInsertBody struct {
 	MTU int `json:"mtu"`
 }
 type subnetInsertBody struct {
+	Description         string `json:"description,omitempty"`
 	Name                string `json:"name"`
 	Network             string `json:"network"`
 	CIDR                string `json:"ipCidrRange"`
@@ -84,7 +85,7 @@ type iapFirewallBody struct {
 	} `json:"logConfig"`
 }
 
-func renderNetworkRequests(c config.ProvisioningConfiguration, ownership string) ([]NetworkCreationRequest, error) {
+func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership string) ([]NetworkCreationRequest, error) {
 	if c.Revision() == "" {
 		return nil, rejected("network manifest required")
 	}
@@ -121,8 +122,8 @@ func renderNetworkRequests(c config.ProvisioningConfiguration, ownership string)
 		body                   any
 	}{
 		{"network", "networks", "", []string{}, []string{"provider-created default routes"}, body},
-		{"subnet", "subnetworks", c.Region(), []string{"network"}, []string{"provider-created subnet routes"}, subnetInsertBody{c.Subnet(), network, c.NetworkCIDR(), true, "PRIVATE", "IPV4_ONLY", false}},
-		{"restore-subnet", "subnetworks", c.Region(), []string{"network"}, []string{"provider-created subnet routes"}, subnetInsertBody{restore.Subnet, network, restore.CIDR, true, "PRIVATE", "IPV4_ONLY", false}},
+		{"subnet", "subnetworks", c.Region(), []string{"network"}, []string{"provider-created subnet routes"}, subnetInsertBody{Description: subnetOwnership, Name: c.Subnet(), Network: network, CIDR: c.NetworkCIDR(), PrivateGoogleAccess: true, Purpose: "PRIVATE", StackType: "IPV4_ONLY"}},
+		{"restore-subnet", "subnetworks", c.Region(), []string{"network"}, []string{"provider-created subnet routes"}, subnetInsertBody{Description: subnetOwnership, Name: restore.Subnet, Network: network, CIDR: restore.CIDR, PrivateGoogleAccess: true, Purpose: "PRIVATE", StackType: "IPV4_ONLY"}},
 		{"router", "routers", c.Region(), []string{"network", "subnet", "restore-subnet"}, []string{"nat", "provider-allocated NAT external addresses"}, router},
 		{"address", "addresses", c.Region(), []string{"subnet"}, nil, privateAddressBody{c.AddressName(), c.PrivateAddress(), "INTERNAL", subnetPrefix + c.Subnet(), "GCE_ENDPOINT"}},
 		{"admin-firewall", "firewalls", "", []string{"network", "host-identity"}, nil, firewall},
@@ -150,4 +151,23 @@ func (p Plan) NetworkRequests(at time.Time) ([]NetworkCreationRequest, error) {
 		return nil, rejected("network review missing")
 	}
 	return wire.NetworkRequests, nil
+}
+
+// Older canonical reviews omit subnet descriptions. Reconstruct the exact
+// profile they saved; adding metadata must never silently change their bytes.
+// Presence on either subnet selects the current profile, so partial removal or
+// a foreign marker is rejected by complete canonical reconstruction in Parse.
+func reviewIncludesSubnetOwnership(requests []NetworkCreationRequest) bool {
+	for _, request := range requests {
+		if request.ResourceID != "subnet" && request.ResourceID != "restore-subnet" {
+			continue
+		}
+		var body struct {
+			Description string `json:"description"`
+		}
+		if json.Unmarshal(request.Body, &body) == nil && body.Description != "" {
+			return true
+		}
+	}
+	return false
 }

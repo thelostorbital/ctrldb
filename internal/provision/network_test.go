@@ -34,7 +34,7 @@ func TestNetworkReviewPrivateScopeAndExactDependencies(t *testing.T) {
 	}
 	for _, id := range []string{"subnet", "restore-subnet"} {
 		var subnet subnetInsertBody
-		if json.Unmarshal(byID[id].Body, &subnet) != nil || !subnet.PrivateGoogleAccess || subnet.StackType != "IPV4_ONLY" || subnet.Purpose != "PRIVATE" || subnet.EnableFlowLogs {
+		if json.Unmarshal(byID[id].Body, &subnet) != nil || subnet.Description == "" || subnet.Description != network.Description || !subnet.PrivateGoogleAccess || subnet.StackType != "IPV4_ONLY" || subnet.Purpose != "PRIVATE" || subnet.EnableFlowLogs {
 			t.Fatal("unexpected subnet")
 		}
 	}
@@ -144,6 +144,16 @@ func TestNetworkReviewOwnershipIsBoundAndLegacyReadable(t *testing.T) {
 		t.Fatal("rehashed foreign ownership admitted")
 	}
 	wire.NetworkOwnership = ""
+	for i := range wire.NetworkRequests {
+		if wire.NetworkRequests[i].Collection == "subnetworks" {
+			var subnet subnetInsertBody
+			if err := json.Unmarshal(wire.NetworkRequests[i].Body, &subnet); err != nil {
+				t.Fatal(err)
+			}
+			subnet.Description = ""
+			wire.NetworkRequests[i].Body, _ = json.Marshal(subnet)
+		}
+	}
 	body.Description = ""
 	wire.NetworkRequests[0].Body, _ = json.Marshal(body)
 	old := rehashNetworkPlan(t, wire)
@@ -157,5 +167,86 @@ func TestNetworkReviewOwnershipIsBoundAndLegacyReadable(t *testing.T) {
 	}
 	if json.Unmarshal(next.JSON(), &wire) != nil || wire.NetworkOwnership == original {
 		t.Fatal("distinct review reused ownership marker")
+	}
+}
+
+func TestSubnetReviewOwnershipRejectsRehashedDriftAndPreservesPreviousProfile(t *testing.T) {
+	r, _ := requestFixture(t)
+	plan, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"main removed", "restore removed", "foreign marker", "foreign markers with network", "network marker missing"} {
+		t.Run(fault, func(t *testing.T) {
+			var wire planWire
+			if json.Unmarshal(plan.JSON(), &wire) != nil {
+				t.Fatal("fixture")
+			}
+			for i := range wire.NetworkRequests {
+				request := &wire.NetworkRequests[i]
+				if request.Collection != "subnetworks" {
+					continue
+				}
+				var subnet subnetInsertBody
+				if json.Unmarshal(request.Body, &subnet) != nil {
+					t.Fatal("subnet fixture")
+				}
+				switch fault {
+				case "main removed":
+					if request.ResourceID == "subnet" {
+						subnet.Description = ""
+					}
+				case "restore removed":
+					if request.ResourceID == "restore-subnet" {
+						subnet.Description = ""
+					}
+				case "foreign marker", "foreign markers with network":
+					subnet.Description = "ctrldb-provision/v1 review=" + strings.Repeat("a", 64)
+				}
+				request.Body, _ = json.Marshal(subnet)
+			}
+			if fault == "network marker missing" {
+				wire.NetworkOwnership = ""
+			}
+			if fault == "foreign markers with network" {
+				wire.NetworkOwnership = "ctrldb-provision/v1 review=" + strings.Repeat("a", 64)
+				var network networkInsertBody
+				if json.Unmarshal(wire.NetworkRequests[0].Body, &network) != nil {
+					t.Fatal("network fixture")
+				}
+				network.Description = wire.NetworkOwnership
+				wire.NetworkRequests[0].Body, _ = json.Marshal(network)
+			}
+			if _, err := Parse(rehashNetworkPlan(t, wire)); err == nil {
+				t.Fatal("rehashed subnet metadata drift accepted")
+			}
+		})
+	}
+	var wire planWire
+	if json.Unmarshal(plan.JSON(), &wire) != nil {
+		t.Fatal("fixture")
+	}
+	for i := range wire.NetworkRequests {
+		if wire.NetworkRequests[i].Collection != "subnetworks" {
+			continue
+		}
+		var body subnetInsertBody
+		if json.Unmarshal(wire.NetworkRequests[i].Body, &body) != nil {
+			t.Fatal("subnet fixture")
+		}
+		body.Description = ""
+		wire.NetworkRequests[i].Body, _ = json.Marshal(body)
+	}
+	old := rehashNetworkPlan(t, wire)
+	parsed, err := Parse(old)
+	if err != nil || string(parsed.JSON()) != string(old) {
+		t.Fatal("previous network-only marker profile changed", err)
+	}
+	requests, err := parsed.NetworkRequests(r.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reviewIncludesSubnetOwnership(requests) {
+		t.Fatal("old review gained unreviewed subnet descriptions")
 	}
 }

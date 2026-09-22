@@ -60,6 +60,11 @@ project-number mapping. Metadata checks before and after the permission matrix
 must agree, within the original evidence deadline. These checks do not read
 payloads, prove a backup is restorable, or authorize mutations.
 
+Replication control checks require the same complete decisions for transfer-job
+permissions and service-account delegation. They let the provider resolve
+condition attributes, repeat the exact permission matrix, and reject changed
+results. They do not mint tokens, run transfers, or prove delivery.
+
 ## New disk creation
 
 The provisioning provider adapter has a separate creation-specific permission

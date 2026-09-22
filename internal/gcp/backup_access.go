@@ -26,31 +26,6 @@ type backupAccessDecision struct {
 	Evaluation                     diskLabelIAMWire
 }
 
-// A missing allow is not deny enforcement. Unknown partial explanations cannot
-// satisfy either expectation, even if another explanation decides the outcome.
-func parseLegacyBackupAccessDecision(raw []byte, expected backupAccessExpectation) (backupAccessDecision, error) {
-	var wire iamTroubleshootWire
-	if decodeNetworkProviderJSON(raw, &wire) != nil || !backupAuditExactJSON(raw, "overallAccessState allowPolicyExplanation allowAccessState denyPolicyExplanation denyAccessState") {
-		return backupAccessDecision{}, errBackupDeny
-	}
-	got := backupAccessDecision{Overall: wire.Overall, Allow: wire.Allow.State, Deny: wire.Deny.State}
-	switch expected {
-	case backupAccessGranted:
-		if got.Overall == "CAN_ACCESS" && got.Allow == "ALLOW_ACCESS_STATE_GRANTED" && got.Deny == "DENY_ACCESS_STATE_NOT_DENIED" {
-			return got, nil
-		}
-	case backupAccessNoGrant:
-		if got.Overall == "CANNOT_ACCESS" && got.Allow == "ALLOW_ACCESS_STATE_NOT_GRANTED" && (got.Deny == "DENY_ACCESS_STATE_NOT_DENIED" || got.Deny == "DENY_ACCESS_STATE_DENIED") {
-			return got, nil
-		}
-	case backupAccessDenied:
-		if got.Overall == "CANNOT_ACCESS" && (got.Allow == "ALLOW_ACCESS_STATE_GRANTED" || got.Allow == "ALLOW_ACCESS_STATE_NOT_GRANTED") && got.Deny == "DENY_ACCESS_STATE_DENIED" {
-			return got, nil
-		}
-	}
-	return backupAccessDecision{}, errBackupDeny
-}
-
 type backupAccessProbe struct {
 	Probe       IAMProbe
 	Expectation backupAccessExpectation
@@ -185,26 +160,29 @@ func parseBackupAccessDecision(raw []byte, target sdkIAMContextTarget, expected 
 	if err != nil {
 		return backupAccessDecision{}, errBackupDeny
 	}
+	if !backupAccessMatches(wire.Decision, expected) {
+		return backupAccessDecision{}, errBackupDeny
+	}
 	d := wire.Decision
+	return backupAccessDecision{d.Overall, d.Allow, d.Deny, d.Boundary, wire}, nil
+}
+
+func backupAccessMatches(d projectIAMDecision, expected backupAccessExpectation) bool {
 	knownAllow := d.Allow == "ALLOW_ACCESS_STATE_GRANTED" || d.Allow == "ALLOW_ACCESS_STATE_NOT_GRANTED"
 	knownDeny := d.Deny == "DENY_ACCESS_STATE_DENIED" || d.Deny == "DENY_ACCESS_STATE_NOT_DENIED"
 	knownBoundary := d.Boundary == "PAB_ACCESS_STATE_ALLOWED" || d.Boundary == "PAB_ACCESS_STATE_NOT_ALLOWED" || d.Boundary == "PAB_ACCESS_STATE_NOT_ENFORCED"
 	if !knownAllow || !knownDeny || !knownBoundary {
-		return backupAccessDecision{}, errBackupDeny
+		return false
 	}
-	matched := false
 	switch expected {
 	case backupAccessGranted:
-		matched = d.granted()
+		return d.granted()
 	case backupAccessDenied:
-		matched = d.Overall == "CANNOT_ACCESS" && d.Deny == "DENY_ACCESS_STATE_DENIED"
+		return d.Overall == "CANNOT_ACCESS" && d.Deny == "DENY_ACCESS_STATE_DENIED"
 	case backupAccessNoGrant:
-		matched = d.Overall == "CANNOT_ACCESS" && d.Allow == "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		return d.Overall == "CANNOT_ACCESS" && d.Allow == "ALLOW_ACCESS_STATE_NOT_GRANTED"
 	}
-	if !matched {
-		return backupAccessDecision{}, errBackupDeny
-	}
-	return backupAccessDecision{d.Overall, d.Allow, d.Deny, d.Boundary, wire}, nil
+	return false
 }
 
 // BackupAccessObservation binds evaluated decisions to unchanged configuration.

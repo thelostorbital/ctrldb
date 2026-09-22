@@ -30,8 +30,6 @@ const (
 	IAMPermissionMatrixSchemaV1 = "ctrldb.ctrlboard.dev/permission-matrix/v1"
 	IAMTroubleshooterAPI        = "policytroubleshooter.googleapis.com"
 	IAMProbeResourceName        = "ctrldb-test-probe"
-	iamSchemaTroubleshoot       = "gcloud-560/policy-intelligence-iam-v3"
-	iamTroubleshootFields       = "--format=json(overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState)"
 
 	iamResourceTypeInstance       = "compute.googleapis.com/Instance"
 	iamResourceTypeDisk           = "compute.googleapis.com/Disk"
@@ -156,60 +154,6 @@ func iamValidateProbes(probes []IAMProbe, project string) error {
 		seen[key] = struct{}{}
 	}
 	return nil
-}
-
-func iamTroubleshootArguments(ctx commandContext, probe IAMProbe) iamCommand {
-	return iamCommand{iamSchemaTroubleshoot, globalArguments(ctx, "policy-intelligence", "troubleshoot-policy", "iam", probe.FullResourceName,
-		"--principal-email="+probe.Principal, "--permission="+probe.Permission, "--resource-name="+probe.ResourceName,
-		"--resource-type="+probe.ResourceType, "--resource-service="+probe.ResourceService, iamTroubleshootFields)}
-}
-
-type iamTroubleshootWire struct {
-	Overall string `json:"overallAccessState"`
-	Allow   struct {
-		State string `json:"allowAccessState"`
-	} `json:"allowPolicyExplanation"`
-	Deny struct {
-		State string `json:"denyAccessState"`
-	} `json:"denyPolicyExplanation"`
-}
-
-// iamParseTroubleshoot consumes the GA v3 combined allow/deny decision.
-// A grant requires both explicit allow and explicit absence of a deny. Missing,
-// unknown, contradictory, or legacy allow-only responses cannot prove access.
-func iamParseTroubleshoot(data []byte) (IAMDecision, error) {
-	var wire iamTroubleshootWire
-	if err := decodeProviderJSON(data, &wire, false); err != nil {
-		return "", errIAMParse
-	}
-	switch wire.Allow.State {
-	case "ALLOW_ACCESS_STATE_GRANTED", "ALLOW_ACCESS_STATE_NOT_GRANTED", "ALLOW_ACCESS_STATE_UNKNOWN_CONDITIONAL", "ALLOW_ACCESS_STATE_UNKNOWN_INFO":
-	default:
-		return "", errIAMParse
-	}
-	switch wire.Deny.State {
-	case "DENY_ACCESS_STATE_DENIED", "DENY_ACCESS_STATE_NOT_DENIED", "DENY_ACCESS_STATE_UNKNOWN_CONDITIONAL", "DENY_ACCESS_STATE_UNKNOWN_INFO":
-	default:
-		return "", errIAMParse
-	}
-	switch wire.Overall {
-	case "CAN_ACCESS":
-		if wire.Allow.State != "ALLOW_ACCESS_STATE_GRANTED" || wire.Deny.State != "DENY_ACCESS_STATE_NOT_DENIED" {
-			return "", errIAMParse
-		}
-		return IAMDecisionGranted, nil
-	case "CANNOT_ACCESS":
-		if wire.Allow.State != "ALLOW_ACCESS_STATE_NOT_GRANTED" && wire.Deny.State != "DENY_ACCESS_STATE_DENIED" {
-			return "", errIAMParse
-		}
-		return IAMDecisionNotGranted, nil
-	case "UNKNOWN_CONDITIONAL":
-		return IAMDecisionUnknownConditional, nil
-	case "UNKNOWN_INFO":
-		return IAMDecisionUnknownInfoDenied, nil
-	default:
-		return "", errIAMParse
-	}
 }
 
 // ProvePermissions evaluates every probe exactly once and returns the

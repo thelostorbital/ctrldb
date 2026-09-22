@@ -78,14 +78,9 @@ func (t sdkIAMContextTarget) valid() bool {
 }
 
 func iamContextArguments(common commandContext, probe IAMProbe) iamCommand {
-	command := iamTroubleshootArguments(common, probe)
-	command.schema = iamContextSchema
-	for i, arg := range command.arguments {
-		if arg == iamTroubleshootFields {
-			command.arguments[i] = iamContextFields
-		}
-	}
-	return command
+	return iamCommand{iamContextSchema, globalArguments(common, "policy-intelligence", "troubleshoot-policy", "iam", probe.FullResourceName,
+		"--principal-email="+probe.Principal, "--permission="+probe.Permission, "--resource-name="+probe.ResourceName,
+		"--resource-type="+probe.ResourceType, "--resource-service="+probe.ResourceService, iamContextFields)}
 }
 
 func isSDKIAMContext(args []string) bool {

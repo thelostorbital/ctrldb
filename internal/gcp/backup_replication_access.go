@@ -39,22 +39,21 @@ func backupReplicationProbes(r BackupConfigurationRequest, operator string, runE
 	return result, nil
 }
 
-func (client *ReadClient) readBackupReplicationAccess(ctx context.Context, common commandContext, r BackupConfigurationRequest, expected backupReplicationExpectation) (string, error) {
+func (reader backupAccessReader) readBackupReplicationAccess(ctx context.Context, r BackupConfigurationRequest, expected backupReplicationExpectation) (string, error) {
+	if reader.common.project != r.Home.Configuration.Project() || reader.common.projectNumber != r.Home.ProjectNumber {
+		return "", errBackupDeny
+	}
 	probes, err := backupReplicationProbes(r, expected.operator, expected.runGrant)
 	if err != nil {
 		return "", err
 	}
 	type row struct {
 		Probe    backupReplicationProbe
-		Decision backupAccessDecision
+		Decision projectIAMDecision
 	}
 	rows := make([]row, 0, len(probes))
 	for _, probe := range probes {
-		raw, err := client.run(ctx, "BackupReplicationAccess", globalArguments(common, "policy-intelligence", "troubleshoot-policy", "iam", probe.Resource, "--principal-email="+probe.Principal, "--permission="+probe.Permission, iamTroubleshootFields))
-		if err != nil {
-			return "", errBackupDeny
-		}
-		decision, err := parseLegacyBackupAccessDecision(raw, probe.Expected)
+		decision, err := reader.readReplicationDecision(ctx, probe)
 		if err != nil {
 			return "", err
 		}

@@ -168,3 +168,14 @@ func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
 		})
 	}
 }
+
+// Legacy fixture input only; no production reader accepts this projection.
+type iamTroubleshootWire struct {
+	Overall string `json:"overallAccessState"`
+	Allow   struct {
+		State string `json:"allowAccessState"`
+	} `json:"allowPolicyExplanation"`
+	Deny struct {
+		State string `json:"denyAccessState"`
+	} `json:"denyPolicyExplanation"`
+}

@@ -88,6 +88,13 @@ func (client *ReadClient) observeBackupTransfer(ctx context.Context, account str
 		return BackupTransferObservation{}, err
 	}
 	common := commandContext{account: account, project: r.Home.Configuration.Project(), projectNumber: r.Home.ProjectNumber}
+	var accessReader backupAccessReader
+	if scheduler != nil {
+		accessReader, err = client.prepareBackupAccessReader(ctx, common)
+		if err != nil {
+			return BackupTransferObservation{}, err
+		}
+	}
 	var previous BackupTransferJobObservation
 	var previousScheduler BackupSchedulerObservation
 	var previousRole BackupRunRoleObservation
@@ -144,7 +151,7 @@ func (client *ReadClient) observeBackupTransfer(ctx context.Context, account str
 				return BackupTransferObservation{}, errBackupDeny
 			}
 
-			access, err := client.readBackupReplicationAccess(ctx, common, r, *scheduler)
+			access, err := accessReader.readBackupReplicationAccess(ctx, r, *scheduler)
 			if err != nil {
 				return BackupTransferObservation{}, err
 			}

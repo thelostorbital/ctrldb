@@ -87,7 +87,7 @@ func TestIAMContextTargetRejectsRewriteAndLegacyTransport(t *testing.T) {
 			t.Fatal("unknown admitted", index)
 		}
 	}
-	legacy := iamTroubleshootArguments(commandContext{account: target.Account, project: target.Project}, target.Probe).arguments
+	legacy := legacyIAMContextArguments(target)
 	if _, err := parseSDKIAMContext(legacy); err == nil {
 		t.Fatal("legacy transport admitted")
 	}
@@ -130,7 +130,7 @@ func TestIAMContextProductionBridgeAndInterpreterPin(t *testing.T) {
 		t.Fatal("canceled dispatch admitted")
 	}
 	legacy := request
-	legacy.Arguments = iamTroubleshootArguments(commandContext{account: target.Account, project: target.Project}, target.Probe).arguments
+	legacy.Arguments = legacyIAMContextArguments(target)
 	if _, err := bridge.Run(context.Background(), legacy); err == nil {
 		t.Fatal("legacy request fell through to gcloud")
 	}
@@ -209,4 +209,14 @@ func TestIAMContextReportsSafeProcessFailureCategory(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "timed out") || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
 		t.Fatal("unsafe or missing process diagnostic", err)
 	}
+}
+
+func legacyIAMContextArguments(target sdkIAMContextTarget) []string {
+	args := iamContextArguments(commandContext{account: target.Account, project: target.Project}, target.Probe).arguments
+	for i, value := range args {
+		if value == iamContextFields {
+			args[i] = "--format=json(overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState)"
+		}
+	}
+	return args
 }

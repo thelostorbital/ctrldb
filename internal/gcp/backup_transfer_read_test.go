@@ -15,7 +15,7 @@ import (
 )
 
 func TestBackupTransferConnectedObservation(t *testing.T) {
-	for _, fault := range []string{"none", "replacement", "job drift", "storage drift", "permission denied", "cancelled", "expired", "scheduler valid", "scheduler drift", "scheduler permission", "scheduler unavailable", "scheduler role drift", "scheduler delegation drift", "scheduler delegation denied", "scheduler grant drift", "scheduler grant missing", "scheduler token denied", "scheduler unexpected create", "scheduler unexpected delete"} {
+	for _, fault := range []string{"none", "replacement", "job drift", "storage drift", "permission denied", "cancelled", "expired", "scheduler valid", "scheduler drift", "scheduler permission", "scheduler unavailable", "scheduler role drift", "scheduler delegation drift", "scheduler delegation denied", "scheduler grant drift", "scheduler grant missing", "scheduler token denied", "scheduler unexpected create", "scheduler unexpected delete", "scheduler boundary unknown", "scheduler boundary missing", "scheduler boundary drift", "scheduler tuple mismatch"} {
 		t.Run(fault, func(t *testing.T) {
 			// This suite checks provider evidence; allow loaded-host fixture startup.
 			// Dedicated process and expired-evidence tests retain their short deadlines.
@@ -96,13 +96,26 @@ func TestBackupTransferConnectedObservation(t *testing.T) {
 						if (fault == "scheduler unexpected create" && probe.Permission == "storagetransfer.jobs.create") || (fault == "scheduler unexpected delete" && probe.Permission == "storagetransfer.jobs.delete") {
 							value = backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED")
 						}
-						key := "policy-intelligence_troubleshoot-policy_iam_" + strings.ReplaceAll(probe.Resource, "/", "_")
-						decisions[key] = append(decisions[key], value)
+						target := sdkReplicationIAMTarget{"operator@example.invalid", r.Home.Configuration.Project(), probe.Principal, probe.Permission, probe.Resource}
+						key, _ := json.Marshal(target)
+						boundary := "PAB_ACCESS_STATE_NOT_ENFORCED"
+						if fault == "scheduler boundary unknown" {
+							boundary = "PAB_ACCESS_STATE_UNKNOWN_INFO"
+						}
+						if fault == "scheduler boundary missing" {
+							boundary = ""
+						}
+						if fault == "scheduler boundary drift" && round == 1 {
+							boundary = "PAB_ACCESS_STATE_ALLOWED"
+						}
+						value = replicationIAMFixture(t, target, value, boundary)
+						if fault == "scheduler tuple mismatch" {
+							value = strings.Replace(value, probe.Principal, "foreign@example.invalid", 1)
+						}
+						decisions[string(key)] = append(decisions[string(key)], value)
 					}
 				}
-				for key, values := range decisions {
-					scriptResponseSequence(t, sdk, key, values...)
-				}
+				installReplicationIAMSDK(t, client, sdk, decisions)
 				grant := map[string]any{"version": 1, "etag": "run-policy-etag", "bindings": []map[string]any{{"role": "projects/example-project/roles/ctrldbTransferRunner", "members": []string{"serviceAccount:" + r.DR.Writer.Email}}}}
 				ga := string(backupBucketJSON(t, grant))
 				gb := ga
@@ -212,6 +225,12 @@ func TestBackupTransferConnectedObservation(t *testing.T) {
 				t.Fatal(readErr)
 			}
 			log := string(commands)
+			if strings.Contains(log, "policy-intelligence troubleshoot-policy") {
+				t.Fatal("legacy transport dispatched")
+			}
+			if fault == "scheduler valid" && strings.Count(log, "sdk-replication-iam") != 16 {
+				t.Fatal("incomplete repeated permission matrix")
+			}
 			for _, verb := range []string{" create ", " update ", " delete ", " run ", " set-iam-policy "} {
 				if strings.Contains(log, verb) {
 					t.Fatal("observer mutated provider")

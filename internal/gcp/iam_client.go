@@ -1481,7 +1481,14 @@ func (client *IAMClient) run(ctx context.Context, command iamCommand, strictStde
 		Timeout:     client.commandTimeout, StdoutLimitBytes: iamStdoutLimit, StderrLimitBytes: iamStderrLimit,
 	})
 	if err != nil {
-		return nil, iamError(IAMFailureProcess, command.schema)
+		source := command.schema
+		var failure *processFailure
+		if command.schema == iamContextSchema && errors.As(err, &failure) {
+			// This error contains only our closed process classification and exit
+			// status, never provider output, policy data, or credentials.
+			source += " " + failure.Error()
+		}
+		return nil, iamError(IAMFailureProcess, source)
 	}
 	if strictStderr && result.Stderr.String() != "" {
 		return nil, iamError(IAMFailureProcess, command.schema)

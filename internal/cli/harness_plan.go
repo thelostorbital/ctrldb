@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	readCommandTimeout     = 30 * time.Second
-	readEvidenceTTL        = observation.MaxEvidenceLifetime
-	maximumPriceTableBytes = 8 << 20
+	readCommandTimeout       = 30 * time.Second
+	permissionCommandTimeout = 60 * time.Second
+	readEvidenceTTL          = observation.MaxEvidenceLifetime
+	maximumPriceTableBytes   = 8 << 20
 )
 
 type planFlags struct {
@@ -233,7 +234,9 @@ func (run *invocation) proveBootstrapPermissions(ctx context.Context, gcloudPath
 	}
 	client, clientErr := gcp.NewIAMClient(gcp.IAMClientOptions{
 		GcloudPath: gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
-		Locale: "C.UTF-8", CommandTimeout: readCommandTimeout, ScratchDirectory: scratch,
+		// Permission Troubleshooter can spend most of 30 seconds evaluating PAB.
+		// Include SDK/auth overhead without extending the outer evidence deadline.
+		Locale: "C.UTF-8", CommandTimeout: permissionCommandTimeout, ScratchDirectory: scratch,
 		Clock: func() time.Time { return run.environment.Now().UTC().Truncate(time.Second) },
 	})
 	if clientErr != nil {

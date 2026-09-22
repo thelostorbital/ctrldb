@@ -238,7 +238,7 @@ func TestProvePermissionsProducesValidatingMatrixWithExactArgv(t *testing.T) {
 	first := matrix.Rows[0].IAMProbe
 	want := "policy-intelligence troubleshoot-policy iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
 		" --resource-name=" + first.ResourceName + " --resource-type=" + first.ResourceType + " --resource-service=" + first.ResourceService +
-		" --format=json(overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState) --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
+		" " + iamContextFields + " --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
 	if simulator.calls[0] != want {
 		t.Fatalf("call[0] = %q\nwant      %q", simulator.calls[0], want)
 	}
@@ -293,7 +293,7 @@ func TestProveBootstrapPermissionsProducesExactCompilerOwnedEvidence(t *testing.
 	first := probes[0]
 	want := "policy-intelligence troubleshoot-policy iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
 		" --resource-name=" + first.ResourceName + " --resource-type=" + first.ResourceType + " --resource-service=" + first.ResourceService +
-		" --format=json(overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState) --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
+		" " + iamContextFields + " --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
 	if simulator.calls[0] != want || simulator.mutations != 0 {
 		t.Fatalf("first call/mutations = %q/%d", simulator.calls[0], simulator.mutations)
 	}

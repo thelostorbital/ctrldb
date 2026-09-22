@@ -469,13 +469,13 @@ func (client *IAMClient) evaluateProbes(
 		if !iamValidUTC(now) || now.Before(notBefore) || !now.Before(deadline) {
 			return nil, iamError(IAMFailureAuthorization, "proof authorization expired or clock regressed")
 		}
-		output, err := client.run(ctx, iamTroubleshootArguments(command, probe), true)
+		output, err := client.run(ctx, iamContextArguments(command, probe), true)
 		if err != nil {
 			return nil, fmt.Errorf("permission probe %s %s: %w", probe.StepID, probe.Permission, err)
 		}
-		decision, parseErr := iamParseTroubleshoot(output)
+		decision, parseErr := parseIAMContext(output, sdkIAMContextTarget{Account: command.account, Project: command.project, Probe: probe})
 		if parseErr != nil {
-			return nil, fmt.Errorf("permission probe %s %s: %w", probe.StepID, probe.Permission, iamError(IAMFailureSchema, iamSchemaTroubleshoot))
+			return nil, fmt.Errorf("permission probe %s %s: %w", probe.StepID, probe.Permission, iamError(IAMFailureSchema, iamContextSchema))
 		}
 		rows = append(rows, IAMPermissionDecision{IAMProbe: probe, Decision: decision})
 	}

@@ -22,9 +22,15 @@ deferred requirement. Execution still requires fresh step-specific evidence and
 independent approval, state and ownership checks. Live apply remains disabled.
 
 Checks use explicit account and project arguments and refresh credential, SDK and
-API observations. Permission queries use Google's combined allow/deny result;
-missing, inconsistent or unknown grants stop proof generation. See the
-[Policy Troubleshooter v3 response reference](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3/iam/troubleshoot).
+API observations. Bootstrap and harness permission queries use the pinned SDK's
+combined allow, deny and principal access boundary evaluation. The returned
+principal, permission, resource and condition context must match the requested
+tuple. Missing,
+inconsistent or unknown grants stop proof generation; failed queries never count
+as negative permission proof. Each permission subprocess has a 60-second limit;
+the original five-minute evidence deadline still bounds the whole CLI check.
+There is no automatic retry. See the
+[Policy Troubleshooter v3beta response reference](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot).
 
 These commands do not enable APIs, grant permissions, create resources or acquire
 locks. Denied access, expired observations, a changed identity, cancellation or
@@ -49,7 +55,8 @@ fresh evidence for the reviewed public image and destination image policy.
 It evaluates `compute.disks.create` on the destination project. For
 `compute.disks.setLabels`, it evaluates the inherited project policy using the
 exact future disk's name, service and type as the condition context. Both checks
-must explicitly allow access without a deny, twice. It then refreshes disk
+must explicitly allow access without a deny and with a principal access boundary
+result of allowed or not enforced, twice. It then refreshes disk
 absence. Unknown, inconsistent, denied or expired results produce no proof.
 
 This creation-specific inference relies on the supported insert body containing

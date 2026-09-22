@@ -156,7 +156,11 @@ func (simulator *iamSimulator) dispatch(key string, arguments []string) (string,
 		case "UNKNOWN_INFO_DENIED":
 			overall, allow = "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_UNKNOWN_INFO"
 		}
-		return fmt.Sprintf(`{"overallAccessState":%q,"allowPolicyExplanation":{"allowAccessState":%q},"denyPolicyExplanation":{"denyAccessState":%q}}`, overall, allow, deny), nil
+		target, err := parseSDKIAMContext(arguments)
+		if err != nil {
+			return "", err
+		}
+		return iamContextFixture(simulator.t, target, overall, allow, deny, "PAB_ACCESS_STATE_NOT_ENFORCED"), nil
 
 	case "iam service-accounts list":
 		items := make([]string, 0, len(simulator.accounts))

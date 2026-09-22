@@ -55,13 +55,26 @@ func parseSDKRoleDelete(args []string) (sdkIAMRoleDeleteTarget, error) {
 }
 
 // Reuse the pinned interpreter discovery already used by the storage adapter;
-// only the fixed role-delete program is admitted by this IAM boundary.
+// only fixed typed programs are admitted by this IAM boundary.
 type iamSDKBoundary struct{ runtime storageSDKBoundary }
 
 func (b *iamSDKBoundary) prepareRoleDeletion(ctx context.Context) error {
 	return b.runtime.prepareBucketCreation(ctx)
 }
 func (b *iamSDKBoundary) Run(ctx context.Context, request runner.Request) (runner.Result, error) {
+	if isSDKIAMContext(request.Arguments) {
+		target, err := parseSDKIAMContext(request.Arguments)
+		if err != nil {
+			return runner.Result{}, err
+		}
+		if err := b.prepareIAMContext(ctx); err != nil {
+			return runner.Result{}, err
+		}
+		b.runtime.mutex.Lock()
+		runtime := b.runtime.runtime
+		b.runtime.mutex.Unlock()
+		return b.runtime.process.runSDKIAMContext(ctx, request, runtime, target)
+	}
 	if !isSDKRoleDelete(request.Arguments) {
 		return b.runtime.process.Run(ctx, request)
 	}

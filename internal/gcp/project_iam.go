@@ -41,9 +41,18 @@ func (d projectIAMDecision) granted() bool {
 	return d.Overall == "CAN_ACCESS" && d.Allow == "ALLOW_ACCESS_STATE_GRANTED" && d.Deny == "DENY_ACCESS_STATE_NOT_DENIED" && (d.Boundary == "PAB_ACCESS_STATE_ALLOWED" || d.Boundary == "PAB_ACCESS_STATE_NOT_ENFORCED")
 }
 func parseProjectIAM(raw []byte, r ProjectIAMRequest) (projectIAMDecision, error) {
+	if !r.valid() {
+		return projectIAMDecision{}, projectIAMError(ReadFailureSchema)
+	}
+	return parseIAMDecision(raw, r.Account, "//cloudresourcemanager.googleapis.com/projects/"+r.Project, r.Permission)
+}
+
+// parseIAMDecision requires the authoritative tuple and consistent allow, deny,
+// and principal access boundary decisions. Callers validate the target profile.
+func parseIAMDecision(raw []byte, principal, resource, permission string) (projectIAMDecision, error) {
 	var d projectIAMDecision
 	fail := func() (projectIAMDecision, error) { return projectIAMDecision{}, projectIAMError(ReadFailureSchema) }
-	if !r.valid() || decodeProviderJSON(raw, &d, false) != nil || !backupAuditExactJSON(raw, "accessTuple principal fullResourceName permission overall allow deny boundary") || d.Tuple.Principal != r.Account || d.Tuple.Resource != "//cloudresourcemanager.googleapis.com/projects/"+r.Project || d.Tuple.Permission != r.Permission {
+	if decodeProviderJSON(raw, &d, false) != nil || !backupAuditExactJSON(raw, "accessTuple principal fullResourceName permission overall allow deny boundary") || d.Tuple.Principal != principal || d.Tuple.Resource != resource || d.Tuple.Permission != permission {
 		return fail()
 	}
 	switch d.Allow {

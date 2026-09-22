@@ -52,7 +52,7 @@ func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind stri
 	if err != nil {
 		return nil, nil, err
 	}
-	evidence, err := a.observe(ctx, a.prepared)
+	evidence, authorizedUntil, err := a.observe(ctx, a.prepared)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -63,7 +63,7 @@ func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind stri
 	document = bytes.Clone(document)
 	signature := a.sign(document)
 	until, err := a.validateProtection(kind, document, signature, a.clock().UTC())
-	if err != nil || ctx.Err() != nil || !a.protectionAvailable(kind) {
+	if err != nil || until.After(authorizedUntil) || ctx.Err() != nil || !a.protectionAvailable(kind) {
 		return nil, nil, a.fail()
 	}
 	a.protection = &deploymentHostProtection{kind: kind, document: document, signature: signature, evidence: evidence, until: until}
@@ -114,7 +114,7 @@ func (a *deploymentHostAdmission) BeforeProtection(ctx context.Context, kind str
 	if !ok || ctx == nil || ctx.Err() != nil || !a.protectionAvailable(kind) || p == nil || p.kind != kind || p.dispatched || !bytes.Equal(document, p.document) || !bytes.Equal(signature, p.signature) || !a.clock().UTC().Before(p.until) {
 		return a.fail()
 	}
-	evidence, err := a.observe(ctx, a.prepared)
+	evidence, authorizedUntil, err := a.observe(ctx, a.prepared)
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (a *deploymentHostAdmission) BeforeProtection(ctx context.Context, kind str
 	if err != nil {
 		return err
 	}
-	if gate.RevalidateHostProtection(ctx, kind, request, evidence, bytes.Clone(p.document)) != nil || ctx.Err() != nil || !evidence.FreshAt(a.clock().UTC()) || !a.protectionAvailable(kind) {
+	if p.until.After(authorizedUntil) || gate.RevalidateHostProtection(ctx, kind, request, evidence, bytes.Clone(p.document)) != nil || ctx.Err() != nil || !evidence.FreshAt(a.clock().UTC()) || !a.protectionAvailable(kind) {
 		return a.fail()
 	}
 	if _, err := a.validateProtection(kind, p.document, p.signature, a.clock().UTC()); err != nil {
@@ -199,7 +199,7 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	if !result.Succeeded || ctx.Err() != nil || !a.milestoneCurrent() {
 		return a.fail()
 	}
-	evidence, err := a.observe(ctx, a.prepared)
+	evidence, authorizedUntil, err := a.observe(ctx, a.prepared)
 	if err != nil {
 		return err
 	}
@@ -207,13 +207,13 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	if err != nil {
 		return err
 	}
-	if gate.VerifyHostProtectionResult(ctx, p.kind, request, evidence, bytes.Clone(p.document), bytes.Clone(result.Receipt)) != nil || ctx.Err() != nil || !a.milestoneCurrent() || !evidence.FreshAt(a.clock().UTC()) {
+	if !a.clock().UTC().Before(authorizedUntil) || gate.VerifyHostProtectionResult(ctx, p.kind, request, evidence, bytes.Clone(p.document), bytes.Clone(result.Receipt)) != nil || ctx.Err() != nil || !a.milestoneCurrent() || !evidence.FreshAt(a.clock().UTC()) || !a.clock().UTC().Before(authorizedUntil) {
 		return a.fail()
 	}
 	if a.write("protection."+p.kind+".verified", struct {
 		Schema    string
 		Ownership json.RawMessage
-	}{"DeploymentHostProtectionVerifiedV1", evidence.JSON()}) != nil || ctx.Err() != nil || !a.milestoneCurrent() {
+	}{"DeploymentHostProtectionVerifiedV1", evidence.JSON()}) != nil || ctx.Err() != nil || !a.milestoneCurrent() || !a.clock().UTC().Before(authorizedUntil) {
 		return a.fail()
 	}
 	a.protectionCompleted++

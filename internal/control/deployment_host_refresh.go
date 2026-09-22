@@ -29,7 +29,7 @@ func (a *deploymentHostAdmission) IssueOwnership(ctx context.Context, claim, ori
 	if a.lost || !a.recorded || a.claim == "" || claim != a.claim || origin != a.issuedEvidence.SHA256() || a.refresh != nil || sequence == 0 || sequence != a.sequence+1 || !a.clock().UTC().Before(a.until) {
 		return nil, nil, a.fail()
 	}
-	evidence, err := a.observe(ctx, a.prepared)
+	evidence, authorizedUntil, err := a.observe(ctx, a.prepared)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -38,6 +38,9 @@ func (a *deploymentHostAdmission) IssueOwnership(ctx context.Context, claim, ori
 		return nil, nil, a.fail()
 	}
 	until := evidence.ValidUntil()
+	if authorizedUntil.Before(until) {
+		until = authorizedUntil
+	}
 	if a.expires.Before(until) {
 		until = a.expires
 	}
@@ -47,7 +50,7 @@ func (a *deploymentHostAdmission) IssueOwnership(ctx context.Context, claim, ori
 		return nil, nil, a.fail()
 	}
 	signature := a.sign(document)
-	if ctx.Err() != nil || !evidence.FreshAt(a.clock().UTC()) || !a.clock().UTC().Before(a.until) {
+	if ctx.Err() != nil || !evidence.FreshAt(a.clock().UTC()) || !a.clock().UTC().Before(until) || !a.clock().UTC().Before(a.until) {
 		return nil, nil, a.fail()
 	}
 	a.refresh = &deploymentHostRefresh{proof: proof, document: document, signature: signature, evidence: evidence}
@@ -65,11 +68,11 @@ func (a *deploymentHostAdmission) BeforeOwnership(ctx context.Context, document,
 	if !a.refreshCurrent() || a.refresh.dispatched || !bytes.Equal(document, a.refresh.document) || !bytes.Equal(signature, a.refresh.signature) {
 		return a.fail()
 	}
-	evidence, err := a.observe(ctx, a.prepared)
+	evidence, authorizedUntil, err := a.observe(ctx, a.prepared)
 	if err != nil {
 		return err
 	}
-	if !a.refreshCurrent() {
+	if a.refresh.proof.ValidUntil.After(authorizedUntil) || !a.refreshCurrent() {
 		return a.fail()
 	}
 	a.refresh.dispatched = true

@@ -25,24 +25,28 @@ import (
 )
 
 type hostAdmissionGate struct {
-	calls int
-	deny  bool
-	hook  func()
+	calls    int
+	deny     bool
+	hook     func()
+	deadline *time.Time
 }
 
-func (g *hostAdmissionGate) RevalidateHostAdmission(_ context.Context, p []byte, e OwnershipEvidence) error {
+func (g *hostAdmissionGate) RevalidateHostAdmission(_ context.Context, p []byte, e OwnershipEvidence) (time.Time, error) {
 	g.calls++
 	if len(p) == 0 || e.SHA256() == "" {
-		return errors.New("missing evidence")
+		return time.Time{}, errors.New("missing evidence")
 	}
 	if g.hook != nil {
 		g.hook()
 	}
 	if g.deny {
-		return errors.New("current authority denied")
+		return time.Time{}, errors.New("current authority denied")
 	}
 	p[0] ^= 1 // caller must retain an independent copy
-	return nil
+	if g.deadline != nil {
+		return *g.deadline, nil
+	}
+	return e.ObservedAt().Add(time.Minute), nil
 }
 func deploymentAdmissionFixture(t *testing.T) (*deploymentHostAdmission, []byte, ed25519.PrivateKey, *hostAdmissionGate, *coordinatorClock) {
 	t.Helper()

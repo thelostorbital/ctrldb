@@ -20,9 +20,10 @@ import (
 // Kept private until the production approval/provider boundary implements all
 // checks. It must freshly verify approval, credentials, exact permissions,
 // original VM custody, installed release and independent enrollment readback.
+// The returned deadline bounds approval and all required provider evidence.
 // Matching request hashes and cloud ownership alone are never authorization.
 type deploymentHostRevalidator interface {
-	RevalidateHostAdmission(context.Context, []byte, OwnershipEvidence) error
+	RevalidateHostAdmission(context.Context, []byte, OwnershipEvidence) (time.Time, error)
 }
 
 type deploymentAdmissionFile struct {
@@ -119,18 +120,20 @@ func (a *deploymentHostAdmission) checkRecords() error {
 	}
 	return nil
 }
-func (a *deploymentHostAdmission) observe(ctx context.Context, prepared []byte) (OwnershipEvidence, error) {
+func (a *deploymentHostAdmission) observe(ctx context.Context, prepared []byte) (OwnershipEvidence, time.Time, error) {
 	if ctx == nil || ctx.Err() != nil || a.lost || a.checkRecords() != nil {
-		return OwnershipEvidence{}, a.fail()
+		return OwnershipEvidence{}, time.Time{}, a.fail()
 	}
 	evidence, err := a.owner.Observe(ctx)
 	if err != nil {
-		return OwnershipEvidence{}, a.fail()
+		return OwnershipEvidence{}, time.Time{}, a.fail()
 	}
-	if a.gate.RevalidateHostAdmission(ctx, bytes.Clone(prepared), evidence) != nil || ctx.Err() != nil || !evidence.FreshAt(a.clock().UTC()) || a.checkRecords() != nil {
-		return OwnershipEvidence{}, a.fail()
+	until, err := a.gate.RevalidateHostAdmission(ctx, bytes.Clone(prepared), evidence)
+	now := a.clock().UTC()
+	if err != nil || until.IsZero() || !now.Before(until) || ctx.Err() != nil || !evidence.FreshAt(now) || a.checkRecords() != nil {
+		return OwnershipEvidence{}, time.Time{}, a.fail()
 	}
-	return evidence, nil
+	return evidence, until, nil
 }
 func (a *deploymentHostAdmission) IssueAdmission(ctx context.Context, prepared []byte) ([]byte, []byte, error) {
 	a.mu.Lock()
@@ -143,11 +146,14 @@ func (a *deploymentHostAdmission) IssueAdmission(ctx context.Context, prepared [
 	if err != nil {
 		return nil, nil, a.fail()
 	}
-	evidence, err := a.observe(ctx, prepared)
+	evidence, authorizedUntil, err := a.observe(ctx, prepared)
 	if err != nil {
 		return nil, nil, err
 	}
 	until := evidence.ValidUntil()
+	if authorizedUntil.Before(until) {
+		until = authorizedUntil
+	}
 	if p.Request.ExpiresAt.Before(until) {
 		until = p.Request.ExpiresAt
 	}
@@ -197,11 +203,11 @@ func (a *deploymentHostAdmission) BeforeDispatch(ctx context.Context, prepared, 
 	if a.lost || !a.issued || a.dispatched || !bytes.Equal(prepared, a.prepared) || !bytes.Equal(document, a.document) || !bytes.Equal(signature, a.signature) || !a.clock().UTC().Before(a.until) {
 		return a.fail()
 	}
-	evidence, err := a.observe(ctx, prepared)
+	evidence, authorizedUntil, err := a.observe(ctx, prepared)
 	if err != nil {
 		return err
 	}
-	if !a.clock().UTC().Before(a.until) {
+	if a.until.After(authorizedUntil) || !a.clock().UTC().Before(a.until) {
 		return a.fail()
 	}
 	a.dispatched = true

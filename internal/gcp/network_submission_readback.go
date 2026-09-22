@@ -14,6 +14,7 @@ const submittedNetworkFields = "id,name,selfLink,creationTimestamp,autoCreateSub
 
 type networkSubmissionReadback struct {
 	operation, network     []byte
+	routes                 []NetworkRouteEvidence
 	projectNumber          string
 	observedAt, validUntil time.Time
 }
@@ -61,8 +62,8 @@ func matchSubmittedNetwork(raw []byte, s networkSubmission, op networkSubmission
 
 // observeSubmittedNetwork reads only the original operation and numeric network
 // identity, never reconstructing a submission from listings. It verifies the
-// reviewed base network fields before dependencies are created. Routes, IAM,
-// tags and other dependent resources still require separate custody/cleanup
+// reviewed base network fields and repeated automatic-route identities before
+// dependencies are created. Routes, IAM and tags require separate custody/cleanup
 // proof; this result grants no deletion, approval or mutation authority.
 // Original completed-operation evidence survives a later observation failure.
 func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmission) (networkSubmissionReadback, error) {
@@ -127,7 +128,8 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 	}
 	result.operation = bytes.Clone(op)
 	networkArgs := globalArguments(common, "compute", "networks", "describe", s.networkID, "--format=json("+submittedNetworkFields+")")
-	for i := 0; i < 2; i++ {
+	routeArgs := globalArguments(common, "compute", "routes", "list", "--filter=network=https://www.googleapis.com/compute/v1/projects/"+s.target.Project+"/global/networks/"+s.networkName, networkRoutesFormat)
+	for i := 0; i < 3; i++ {
 		raw, err := c.run(ctx, "submitted network identity", networkArgs)
 		if err != nil || !fresh() {
 			return fail()
@@ -140,6 +142,18 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 			return fail()
 		}
 		result.network = bytes.Clone(network)
+		if i == 2 {
+			break
+		}
+		rawRoutes, err := c.run(ctx, "submitted network routes", routeArgs)
+		if err != nil || !fresh() {
+			return fail()
+		}
+		routes, err := parseAutomaticNetworkRoutes(rawRoutes, s.target.Project, "projects/"+s.target.Project+"/global/networks/"+s.networkName, wire.InsertTime, wire.EndTime)
+		if err != nil || (i > 0 && routes[0] != result.routes[0]) {
+			return fail()
+		}
+		result.routes = routes
 	}
 	after, _, err := readOperation()
 	if err != nil || !bytes.Equal(after, op) {

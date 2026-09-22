@@ -26,7 +26,7 @@ func submittedNetworkFixture(t *testing.T) (networkSubmission, string, string) {
 	return s, string(op), string(raw)
 }
 func TestSubmittedNetworkReadbackBindsOriginalIdentity(t *testing.T) {
-	for _, fault := range []string{"none", "zero", "changed submission", "replacement", "subnet", "peering", "firewall", "pending", "operation drift", "network drift", "denied", "project drift", "expired", "canceled"} {
+	for _, fault := range []string{"none", "zero", "changed submission", "replacement", "subnet", "peering", "firewall", "pending", "operation drift", "network drift", "denied", "project drift", "expired", "canceled", "route replacement", "route missing", "route foreign", "route denied", "final network replacement"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = 30 * time.Second
@@ -35,7 +35,18 @@ func TestSubmittedNetworkReadbackBindsOriginalIdentity(t *testing.T) {
 			}
 			s, op, network := submittedNetworkFixture(t)
 			afterOp, afterNetwork := op, network
+			routes := strings.ReplaceAll(networkRoutesFixture(), "ctrldb-test-vpc", s.networkName)
+			routes = strings.ReplaceAll(routes, fixedClock().Format(time.RFC3339Nano), s.receivedAt.Add(-time.Second).Format(time.RFC3339Nano))
+			afterRoutes, finalNetwork := routes, network
 			switch fault {
+			case "route replacement":
+				afterRoutes = strings.Replace(routes, `"id":"3001"`, `"id":"3999"`, 1)
+			case "route missing":
+				routes = "[]"
+			case "route foreign":
+				routes = strings.Replace(routes, s.networkName, "foreign-network", 1)
+			case "final network replacement":
+				finalNetwork = strings.Replace(network, `"id":"2001"`, `"id":"2999"`, 1)
 			case "zero":
 				s = networkSubmission{}
 			case "changed submission":
@@ -68,7 +79,12 @@ func TestSubmittedNetworkReadbackBindsOriginalIdentity(t *testing.T) {
 			if fault == "denied" {
 				scriptResponse(t, sdk, "compute_networks_describe_2001", "SYNTHETIC_SECRET", 1)
 			} else {
-				scriptResponseSequence(t, sdk, "compute_networks_describe_2001", network, afterNetwork)
+				scriptResponseSequence(t, sdk, "compute_networks_describe_2001", network, afterNetwork, finalNetwork)
+			}
+			if fault == "route denied" {
+				scriptResponse(t, sdk, "compute_routes_list", "SYNTHETIC_SECRET", 1)
+			} else {
+				scriptResponseSequence(t, sdk, "compute_routes_list", routes, afterRoutes)
 			}
 			if fault == "project drift" {
 				scriptResponseSequence(t, sdk, "projects_describe_example-project", `{"projectId":"example-project","projectNumber":"123456789","lifecycleState":"ACTIVE"}`, `{"projectId":"example-project","projectNumber":"987654321","lifecycleState":"ACTIVE"}`)
@@ -80,7 +96,7 @@ func TestSubmittedNetworkReadbackBindsOriginalIdentity(t *testing.T) {
 			}
 			got, err := c.observeSubmittedNetwork(ctx, s)
 			if fault == "none" {
-				if err != nil || got.observedAt.IsZero() || len(got.operation) == 0 || len(got.network) == 0 || got.projectNumber != "123456789" || !got.validUntil.Equal(fixedClock().Add(30*time.Second)) {
+				if err != nil || got.observedAt.IsZero() || len(got.operation) == 0 || len(got.network) == 0 || len(got.routes) != 1 || got.routes[0].IncarnationID != "3001" || got.projectNumber != "123456789" || !got.validUntil.Equal(fixedClock().Add(30*time.Second)) {
 					t.Fatal("original readback missing", err)
 				}
 			} else if err == nil || !got.observedAt.IsZero() || !got.validUntil.IsZero() {
@@ -92,11 +108,24 @@ func TestSubmittedNetworkReadbackBindsOriginalIdentity(t *testing.T) {
 			if (fault == "replacement" || fault == "subnet" || fault == "peering" || fault == "firewall" || fault == "network drift" || fault == "operation drift") && len(got.operation) == 0 {
 				t.Fatal("completed operation evidence lost")
 			}
+			if (fault == "route replacement" || fault == "final network replacement") && (len(got.routes) != 1 || got.routes[0].IncarnationID != "3001") {
+				t.Fatal("original route evidence lost or replaced")
+			}
 			calls := commandLog(t, sdk)
 			if (fault == "zero" || fault == "changed submission" || fault == "canceled") && len(calls) != 0 {
 				t.Fatal("invalid submission dispatched", calls)
 			}
+			routeReads, networkReads := 0, 0
 			for _, call := range calls {
+				if strings.Contains(call, "routes list") {
+					routeReads++
+					if !strings.Contains(call, "--filter=network=https://www.googleapis.com/compute/v1/projects/example-project/global/networks/ctrldb-example-network") || strings.Contains(call, "--limit") {
+						t.Fatal("unscoped or truncated routes", call)
+					}
+				}
+				if strings.Contains(call, "networks describe") {
+					networkReads++
+				}
 				if strings.Contains(call, "networks describe") && !strings.Contains(call, "networks describe 2001 ") {
 					t.Fatal("name fallback", call)
 				}
@@ -106,6 +135,9 @@ func TestSubmittedNetworkReadbackBindsOriginalIdentity(t *testing.T) {
 				if strings.Contains(call, "operations list") || strings.Contains(call, " create ") || strings.Contains(call, " delete ") {
 					t.Fatal("search or mutation", call)
 				}
+			}
+			if fault == "none" && (routeReads != 2 || networkReads != 3) {
+				t.Fatal("route inventories not bracketed by original network reads", calls)
 			}
 		})
 	}

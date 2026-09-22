@@ -48,20 +48,30 @@ func (client *NetworkClient) observeCreatedNetworkRoutes(ctx context.Context, ex
 }
 
 func parseCreatedNetworkRoutes(data []byte, expected expectedNetworkResource, creation NetworkCreationEvidence) ([]NetworkRouteEvidence, error) {
+	routes, err := parseAutomaticNetworkRoutes(data, expected.command.project, expected.resource.ProviderID, creation.InsertTime, creation.EndTime)
+	if err != nil {
+		return nil, networkError(NetworkFailureUnverified, expected.resource.ID+" automatic route inventory")
+	}
+	return routes, nil
+}
+
+// parseAutomaticNetworkRoutes validates observations, not ownership or deletion
+// authority. Callers must separately prove custody of the original network.
+func parseAutomaticNetworkRoutes(data []byte, project, network string, insertTime, endTime time.Time) ([]NetworkRouteEvidence, error) {
 	var routes []networkRouteWire
 	// The supported custom IPv4 network creates exactly one default route.
 	// Additional routes, missing routes, and ambiguous shapes require review.
 	if err := decodeNetworkProviderJSON(data, &routes); err != nil || len(routes) != 1 {
-		return nil, networkError(NetworkFailureUnverified, expected.resource.ID+" route inventory")
+		return nil, errNetworkInsert
 	}
 	route := routes[0]
-	providerID := networkProvider(expected.command.project, "global", "routes", route.Name)
+	providerID := networkProvider(project, "global", "routes", route.Name)
 	if !validNetworkID(route.ID) || !networkNamePattern.MatchString(route.Name) || !strings.HasPrefix(route.Name, "default-route-") ||
-		!computeSelfLinkMatches(route.SelfLink, providerID) || !computeSelfLinkMatches(route.Network, expected.resource.ProviderID) ||
-		!computeSelfLinkMatches(route.Gateway, networkProvider(expected.command.project, "global", "gateways", "default-internet-gateway")) ||
+		!computeSelfLinkMatches(route.SelfLink, providerID) || !computeSelfLinkMatches(route.Network, network) ||
+		!computeSelfLinkMatches(route.Gateway, networkProvider(project, "global", "gateways", "default-internet-gateway")) ||
 		route.NextHopNetwork != "" || route.Destination != "0.0.0.0/0" || route.Priority == nil || *route.Priority != 1000 || len(route.Tags) != 0 ||
-		route.CreationTimestamp.Before(creation.InsertTime) || route.CreationTimestamp.After(creation.EndTime) {
-		return nil, networkError(NetworkFailureUnverified, expected.resource.ID+" automatic route identity")
+		route.CreationTimestamp.IsZero() || route.CreationTimestamp.Before(insertTime) || route.CreationTimestamp.After(endTime) {
+		return nil, errNetworkInsert
 	}
 	return []NetworkRouteEvidence{{IncarnationID: route.ID, Name: route.Name, ProviderID: providerID, CreationTime: route.CreationTimestamp.UTC()}}, nil
 }

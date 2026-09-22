@@ -20,6 +20,7 @@ import tempfile
 
 TARGETS = ("darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64")
 ROOT = Path(__file__).resolve().parent.parent
+PRIVATE_ROOTS = frozenset((".codex", ".agents", "dist"))
 
 
 def command(argv, cwd=ROOT, env=None):
@@ -47,10 +48,13 @@ def snapshot():
     entries = []
     for raw in sorted(set(names.split(b"\0")) - {b""}):
         name = raw.decode("utf-8")
+        relative = Path(name)
+        if relative.parts and relative.parts[0].casefold() in PRIVATE_ROOTS:
+            raise ValueError("private workspace files cannot enter a source archive")
         path = ROOT / name
         if not path.exists() and not path.is_symlink():
             continue  # A tracked deletion belongs to the current source snapshot.
-        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != ROOT and ROOT in parent.parents) or not path.is_file() or Path(name).is_absolute() or any(part in (".", "..") for part in Path(name).parts):
+        if path.is_symlink() or any(parent.is_symlink() for parent in path.parents if parent != ROOT and ROOT in parent.parents) or not path.is_file() or relative.is_absolute() or any(part in (".", "..") for part in relative.parts):
             raise ValueError("source snapshot requires regular, repository-relative files")
         entries.append((name, path.read_bytes(), 0o755 if path.stat().st_mode & 0o111 else 0o644))
     return entries

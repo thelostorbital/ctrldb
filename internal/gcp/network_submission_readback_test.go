@@ -169,3 +169,25 @@ func TestSubmittedNetworkBodyRejectsAmbiguousState(t *testing.T) {
 		}
 	}
 }
+
+func TestSubmittedNetworkCreationCanPrecedeOperationTimestamp(t *testing.T) {
+	s, op, raw := submittedNetworkFixture(t)
+	var wire networkSubmissionWire
+	if json.Unmarshal([]byte(op), &wire) != nil {
+		t.Fatal("fixture")
+	}
+	wire.InsertTime = s.dispatchedAt.Add(time.Second)
+	var network map[string]any
+	if json.Unmarshal([]byte(raw), &network) != nil {
+		t.Fatal("fixture")
+	}
+	for _, created := range []time.Time{s.dispatchedAt.Add(500 * time.Millisecond), s.dispatchedAt.Add(-time.Nanosecond), wire.EndTime.Add(time.Nanosecond)} {
+		network["creationTimestamp"] = created
+		data, _ := json.Marshal(network)
+		_, err := matchSubmittedNetwork(data, s, wire)
+		want := !created.Before(s.dispatchedAt) && !created.After(wire.EndTime)
+		if (err == nil) != want {
+			t.Fatal("dispatch creation window", created, err)
+		}
+	}
+}

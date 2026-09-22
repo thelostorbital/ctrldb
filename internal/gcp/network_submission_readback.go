@@ -53,7 +53,9 @@ func matchSubmittedNetwork(raw []byte, s networkSubmission, op networkSubmission
 			return nil, errNetworkInsert
 		}
 	}
-	if w.Description != expected.Description || w.ID != s.networkID || w.Name != s.networkName || !computeSelfLinkMatches(w.SelfLink, "projects/"+s.target.Project+"/global/networks/"+s.networkName) || w.Created.IsZero() || w.Created.Before(op.InsertTime) || w.Created.After(op.EndTime) || w.Auto == nil || *w.Auto || w.Routing.Mode != "REGIONAL" || len(w.Subnets) != 0 || len(w.Peerings) != 0 || w.IPv4Range != "" || w.FirewallPolicy != "" {
+	// GCP can stamp the resource before operation.insertTime. The original
+	// dispatch bounds creation; UUID, operation and target IDs still bind it.
+	if w.Description != expected.Description || w.ID != s.networkID || w.Name != s.networkName || !computeSelfLinkMatches(w.SelfLink, "projects/"+s.target.Project+"/global/networks/"+s.networkName) || w.Created.IsZero() || w.Created.Before(s.dispatchedAt) || w.Created.After(op.EndTime) || w.Auto == nil || *w.Auto || w.Routing.Mode != "REGIONAL" || len(w.Subnets) != 0 || len(w.Peerings) != 0 || w.IPv4Range != "" || w.FirewallPolicy != "" {
 		return nil, errNetworkInsert
 	}
 	// The API documents 1460 when MTU is omitted. Preserve omission in the
@@ -154,7 +156,7 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 		if err != nil || !fresh() {
 			return fail()
 		}
-		routes, err := parseAutomaticNetworkRoutes(rawRoutes, s.target.Project, "projects/"+s.target.Project+"/global/networks/"+s.networkName, wire.InsertTime, wire.EndTime)
+		routes, err := parseAutomaticNetworkRoutes(rawRoutes, s.target.Project, "projects/"+s.target.Project+"/global/networks/"+s.networkName, s.dispatchedAt, wire.EndTime)
 		if err != nil || (i > 0 && routes[0] != result.routes[0]) {
 			return fail()
 		}

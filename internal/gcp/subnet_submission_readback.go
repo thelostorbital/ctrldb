@@ -15,6 +15,7 @@ const submittedSubnetParentFields = "id,name,selfLink,creationTimestamp"
 
 type subnetSubmissionReadback struct {
 	operation, subnet, parent []byte
+	route                     NetworkRouteEvidence
 	projectNumber             string
 	observedAt, validUntil    time.Time
 }
@@ -58,6 +59,10 @@ func matchSubmittedSubnet(raw []byte, s subnetSubmission, op subnetSubmissionWir
 	return json.Marshal(w)
 }
 func matchSubmittedSubnetParent(raw []byte, s subnetSubmission) ([]byte, error) {
+	return matchSubnetParent(raw, s.target, s.dispatchedAt)
+}
+
+func matchSubnetParent(raw []byte, target sdkSubnetInsertTarget, before time.Time) ([]byte, error) {
 	var expected provisionedSubnetBody
 	var w struct {
 		ID       string    `json:"id"`
@@ -65,11 +70,11 @@ func matchSubmittedSubnetParent(raw []byte, s subnetSubmission) ([]byte, error) 
 		SelfLink string    `json:"selfLink"`
 		Created  time.Time `json:"creationTimestamp"`
 	}
-	if json.Unmarshal(s.target.Body, &expected) != nil || decodeNetworkProviderJSON(raw, &w) != nil || !backupAuditExactJSON(raw, "id name selfLink creationTimestamp") {
+	if json.Unmarshal(target.Body, &expected) != nil || decodeNetworkProviderJSON(raw, &w) != nil || !backupAuditExactJSON(raw, "id name selfLink creationTimestamp") {
 		return nil, errSubnetInsert
 	}
-	name := strings.TrimPrefix(expected.Network, "projects/"+s.target.Project+"/global/networks/")
-	if w.ID != s.target.NetworkID || w.Name != name || !computeSelfLinkMatches(w.SelfLink, expected.Network) || w.Created.IsZero() || w.Created.After(s.dispatchedAt) {
+	name := strings.TrimPrefix(expected.Network, "projects/"+target.Project+"/global/networks/")
+	if w.ID != target.NetworkID || w.Name != name || !computeSelfLinkMatches(w.SelfLink, expected.Network) || w.Created.IsZero() || w.Created.After(before) {
 		return nil, errSubnetInsert
 	}
 	return json.Marshal(w)
@@ -77,9 +82,10 @@ func matchSubmittedSubnetParent(raw []byte, s subnetSubmission) ([]byte, error) 
 
 // observeSubmittedSubnet verifies only original operation completion, declared
 // subnet fields and attachment to the numeric parent used by insertion. Parent
-// policy, route custody, ownership and cleanup remain separate requirements.
+// policy, ownership and cleanup remain separate requirements. Routes must preserve
+// the independently captured pre-dispatch baseline; this is not creation custody.
 // It does not search for a replacement operation, poll, retry or mutate.
-func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmission) (subnetSubmissionReadback, error) {
+func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmission, baseline submittedSubnetRouteBaseline) (subnetSubmissionReadback, error) {
 	var result subnetSubmissionReadback
 	fail := func() (subnetSubmissionReadback, error) {
 		result.observedAt = time.Time{}
@@ -94,6 +100,9 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 		return fail()
 	}
 	s = original
+	if !baseline.validFor(s) {
+		return fail()
+	}
 	var originalWire subnetSubmissionWire
 	if json.Unmarshal(s.response, &originalWire) != nil {
 		return fail()
@@ -115,7 +124,7 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 		return true
 	}
 	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
-	if err != nil || !fresh() {
+	if err != nil || common.projectNumber != baseline.projectNumber || !fresh() {
 		return fail()
 	}
 	operationArgs := globalArguments(common, "compute", "operations", "describe", s.operationName, "--region="+s.target.Region, "--format=json("+submittedNetworkOperationFields+",region)")
@@ -148,7 +157,7 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 			return fail()
 		}
 		parent, err := matchSubmittedSubnetParent(raw, s)
-		if err != nil || (i > 0 && !bytes.Equal(parent, result.parent)) {
+		if err != nil || !bytes.Equal(parent, baseline.parent) || (i > 0 && !bytes.Equal(parent, result.parent)) {
 			return fail()
 		}
 		result.parent = bytes.Clone(parent)
@@ -164,6 +173,15 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 			return fail()
 		}
 		result.subnet = bytes.Clone(subnet)
+		raw, err = c.run(ctx, "submitted subnet routes", submittedSubnetRouteArguments(common, s.target))
+		if err != nil || !fresh() {
+			return fail()
+		}
+		route, err := parseSubnetRouteDelta(raw, baseline.routes, s.target, s.dispatchedAt, wire.EndTime)
+		if err != nil || (i > 0 && route != result.route) {
+			return fail()
+		}
+		result.route = route
 	}
 	after, _, err := readOperation()
 	if err != nil || !bytes.Equal(after, op) {

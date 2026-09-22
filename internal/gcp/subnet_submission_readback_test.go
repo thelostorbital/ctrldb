@@ -25,7 +25,7 @@ func submittedSubnetFixture(t *testing.T) (subnetSubmission, string, string, str
 	return s, string(raw), string(subnet), string(parent)
 }
 func TestSubmittedSubnetReadbackBindsOriginalParent(t *testing.T) {
-	for _, fault := range []string{"none", "zero", "tampered", "parent replacement", "subnet replacement", "parent drift", "subnet drift", "operation drift", "pending", "denied", "expired", "canceled", "project drift"} {
+	for _, fault := range []string{"none", "zero", "tampered", "parent replacement", "subnet replacement", "parent drift", "subnet drift", "operation drift", "pending", "denied", "expired", "canceled", "project drift", "route drift", "route denied", "stale baseline", "wrong baseline request"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = 30 * time.Second
@@ -34,7 +34,19 @@ func TestSubmittedSubnetReadbackBindsOriginalParent(t *testing.T) {
 			}
 			s, op, subnet, parent := submittedSubnetFixture(t)
 			afterOp, afterSubnet, afterParent := op, subnet, parent
+			_, prior, added := subnetRouteDeltaFixture(t, true)
+			baseline := submittedSubnetRouteBaseline{targetDigest: subnetRouteTargetDigest(s.target), parent: []byte(parent), routes: routeDeltaJSON(t, prior), projectNumber: "123456789", observedAt: s.dispatchedAt.Add(-time.Second), validUntil: s.dispatchedAt.Add(time.Second)}
+			// Store the same canonical parent projection as the real observer.
+			baseline.parent, _ = matchSubnetParent(baseline.parent, s.target, baseline.observedAt)
+			routes := string(routeDeltaJSON(t, append(prior, added)))
+			afterRoutes := routes
 			switch fault {
+			case "route drift":
+				afterRoutes = strings.Replace(routes, `"id":"7003"`, `"id":"7999"`, 1)
+			case "stale baseline":
+				baseline.validUntil = s.dispatchedAt
+			case "wrong baseline request":
+				baseline.targetDigest = [32]byte{}
 			case "zero":
 				s = subnetSubmission{}
 			case "tampered":
@@ -71,14 +83,19 @@ func TestSubmittedSubnetReadbackBindsOriginalParent(t *testing.T) {
 			if fault == "project drift" {
 				scriptResponseSequence(t, sdk, "projects_describe_example-project", `{"projectId":"example-project","projectNumber":"123456789","lifecycleState":"ACTIVE"}`, `{"projectId":"example-project","projectNumber":"987654321","lifecycleState":"ACTIVE"}`)
 			}
+			if fault == "route denied" {
+				scriptResponse(t, sdk, "compute_routes_list", "SYNTHETIC_SECRET", 1)
+			} else {
+				scriptResponseSequence(t, sdk, "compute_routes_list", routes, afterRoutes)
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "canceled" {
 				cancel()
 			}
-			got, err := c.observeSubmittedSubnet(ctx, s)
+			got, err := c.observeSubmittedSubnet(ctx, s, baseline)
 			if fault == "none" {
-				if err != nil || len(got.subnet) == 0 || len(got.parent) == 0 || got.projectNumber != "123456789" || !got.validUntil.Equal(fixedClock().Add(30*time.Second)) {
+				if err != nil || len(got.subnet) == 0 || len(got.parent) == 0 || got.route.IncarnationID != "7003" || got.projectNumber != "123456789" || !got.validUntil.Equal(fixedClock().Add(30*time.Second)) {
 					t.Fatal("missing original attachment evidence", err)
 				}
 			} else if err == nil || !got.observedAt.IsZero() || !got.validUntil.IsZero() {
@@ -91,7 +108,7 @@ func TestSubmittedSubnetReadbackBindsOriginalParent(t *testing.T) {
 				t.Fatal("original completed operation lost")
 			}
 			calls := commandLog(t, sdk)
-			if (fault == "zero" || fault == "tampered" || fault == "canceled") && len(calls) != 0 {
+			if (fault == "zero" || fault == "tampered" || fault == "canceled" || fault == "stale baseline" || fault == "wrong baseline request") && len(calls) != 0 {
 				t.Fatal("invalid input dispatched")
 			}
 			parents, subnets := 0, 0

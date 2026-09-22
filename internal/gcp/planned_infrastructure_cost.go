@@ -82,7 +82,7 @@ func (client *ReadClient) ObservePlannedInfrastructureCost(ctx context.Context, 
 		return PlannedInfrastructureCost{}, catalogReadError(ReadFailureInvalid)
 	}
 	if _, err := plan.InfrastructureUsage(inventory, seconds, checked); err != nil {
-		return PlannedInfrastructureCost{}, catalogReadError(ReadFailureIdentity)
+		return PlannedInfrastructureCost{}, &ReadError{kind: ReadFailureIdentity, source: "planned infrastructure inventory or usage"}
 	}
 	catalog, err := client.ObservePricingCatalog(ctx, PricingCatalogRequest{Account: review.Account, Project: configuration.Project(), Region: configuration.Region(), Service: pricing.ComputeCatalogService})
 	if err != nil {

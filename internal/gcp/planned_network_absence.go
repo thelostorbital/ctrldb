@@ -13,15 +13,15 @@ import (
 // PlannedNetworkAbsence is a bounded observation, not a reservation or custody.
 // A subsequent conflicting insert must fail; never adopt the conflicting network.
 type PlannedNetworkAbsence struct {
-	planHash               string
-	observedAt, validUntil time.Time
-	document               []byte
+	planHash, projectNumber string
+	observedAt, validUntil  time.Time
+	document                []byte
 }
 
 func (p PlannedNetworkAbsence) JSON() []byte { return bytes.Clone(p.document) }
 func (p PlannedNetworkAbsence) FreshFor(plan provision.Plan, at time.Time) bool {
 	review, err := plan.Review(at)
-	return err == nil && review.Validity == "current" && len(p.document) > 0 && p.planHash == review.DocumentSHA256 && !at.Before(p.observedAt) && at.Before(p.validUntil)
+	return err == nil && review.Validity == "current" && len(p.document) > 0 && p.planHash == review.DocumentSHA256 && p.projectNumber != "" && !at.Before(p.observedAt) && at.Before(p.validUntil)
 }
 
 // ObservePlannedNetworkAbsence reads the complete unfiltered project network list
@@ -95,7 +95,7 @@ func (c *ReadClient) ObservePlannedNetworkAbsence(ctx context.Context, plan prov
 	if err != nil {
 		return fail()
 	}
-	return PlannedNetworkAbsence{review.DocumentSHA256, started, until, document}, nil
+	return PlannedNetworkAbsence{review.DocumentSHA256, common.projectNumber, started, until, document}, nil
 }
 
 func plannedNetworkAbsent(raw []byte, project, name string) bool {

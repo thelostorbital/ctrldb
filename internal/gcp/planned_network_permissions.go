@@ -97,7 +97,7 @@ func (c *ReadClient) ObservePlannedNetworkPermissions(ctx context.Context, plan 
 		return fail()
 	}
 	absence, err := c.ObservePlannedNetworkAbsence(ctx, plan)
-	if err != nil || !accept(absence.validUntil) {
+	if err != nil || absence.projectNumber != common.projectNumber || !accept(absence.validUntil) {
 		return fail()
 	}
 	decision, err := c.readNetworkCreateIAM(ctx, common, target, until)
@@ -105,7 +105,7 @@ func (c *ReadClient) ObservePlannedNetworkPermissions(ctx context.Context, plan 
 		return fail()
 	}
 	current, err := c.ObservePlannedNetworkAbsence(ctx, plan)
-	if err != nil || !accept(current.validUntil) {
+	if err != nil || current.projectNumber != common.projectNumber || !accept(current.validUntil) {
 		return fail()
 	}
 	identity, _, err := c.readIdentity(ctx, common)
@@ -116,8 +116,9 @@ func (c *ReadClient) ObservePlannedNetworkPermissions(ctx context.Context, plan 
 		Schema, PlanSHA256, ProjectNumber string
 		ObservedAt, ValidUntil            time.Time
 		CreationContext                   diskLabelIAMWire
-		Absence                           json.RawMessage
-	}{"PlannedNetworkPermissionsV1", review.DocumentSHA256, common.projectNumber, started, until, decision, current.JSON()})
+		FirstAbsence                      json.RawMessage
+		FinalAbsence                      json.RawMessage
+	}{"PlannedNetworkPermissionsV2", review.DocumentSHA256, common.projectNumber, started, until, decision, absence.JSON(), current.JSON()})
 	if err != nil || !accept(until) {
 		return fail()
 	}

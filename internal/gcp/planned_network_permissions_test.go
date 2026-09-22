@@ -14,7 +14,7 @@ import (
 )
 
 func TestPlannedNetworkPermissions(t *testing.T) {
-	for _, fault := range []string{"none", "denied", "boundary unknown", "boundary missing", "context drift", "appeared", "expired", "canceled", "provider failure"} {
+	for _, fault := range []string{"none", "denied", "boundary unknown", "boundary missing", "context drift", "project identity drift", "appeared", "expired", "canceled", "provider failure"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, request, _ := publicBootSourceClient(t)
 			c.evidenceTTL = 30 * time.Second
@@ -48,6 +48,9 @@ func TestPlannedNetworkPermissions(t *testing.T) {
 			if fault == "appeared" {
 				collision := `[{"name":"` + target.Name + `","selfLink":"https://www.googleapis.com/compute/v1/projects/` + target.Project + `/global/networks/` + target.Name + `"}]`
 				scriptResponseSequence(t, sdk, "compute_networks_list", "[]", "[]", collision)
+			}
+			if fault == "project identity drift" {
+				scriptResponseSequence(t, sdk, "projects_describe_example-project", `{"projectId":"example-project","projectNumber":"123456789","lifecycleState":"ACTIVE"}`, `{"projectId":"example-project","projectNumber":"987654321","lifecycleState":"ACTIVE"}`)
 			}
 			python := filepath.Join(t.TempDir(), "python")
 			program := "#!/bin/sh\nprintf '%s' '" + raw + "'\n"

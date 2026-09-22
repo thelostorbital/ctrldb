@@ -7,6 +7,10 @@ coverage.out
 *.prof
 *.test
 
+# Python interpreter output
+__pycache__/
+*.py[cod]
+
 # Local CtrlDB state
 .ctrldb/
 

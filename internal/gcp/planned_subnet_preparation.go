@@ -58,11 +58,11 @@ func subnetTargetFromPlan(plan provision.Plan, resourceID string, parent network
 // Connect saved-plan selection to the concrete provider preparation reader.
 // The plan cannot extend the caller's deadline. Legacy reviews lacking subnet
 // ownership metadata remain readable but cannot enter this path.
-func (c *ReadClient) observePlannedSubnetPreparation(ctx context.Context, plan provision.Plan, resourceID string, parent networkSubmission, requestID string, until time.Time) (sdkSubnetInsertTarget, subnetPreparation, error) {
+func (c *ReadClient) observePlannedSubnetPreparation(ctx context.Context, plan provision.Plan, resourceID string, parent networkSubmission, children []subnetParentAttachment, requestID string, until time.Time) (sdkSubnetInsertTarget, subnetPreparation, error) {
 	fail := func() (sdkSubnetInsertTarget, subnetPreparation, error) {
 		return sdkSubnetInsertTarget{}, subnetPreparation{}, &ReadError{kind: ReadFailureIdentity, source: "planned subnet preparation"}
 	}
-	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil {
+	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || (resourceID == "subnet" && len(children) != 0) || (resourceID == "restore-subnet" && len(children) != 1) {
 		return fail()
 	}
 	started := c.clock().UTC()
@@ -73,8 +73,25 @@ func (c *ReadClient) observePlannedSubnetPreparation(ctx context.Context, plan p
 	if planUntil.Before(until) {
 		until = planUntil
 	}
+	if len(children) == 1 {
+		expected, _, err := subnetTargetFromPlan(plan, "subnet", parent, children[0].submission.target.RequestID, started)
+		if err != nil || subnetRouteTargetDigest(expected) != subnetRouteTargetDigest(children[0].submission.target) {
+			return fail()
+		}
+	}
+	before, err := c.observeSubnetParent(ctx, parent, children, until)
+	if err != nil {
+		return fail()
+	}
+	if before.validUntil.Before(until) {
+		until = before.validUntil
+	}
 	prepared, err := c.observeSubnetPreparation(ctx, target, until)
 	if err != nil {
+		return fail()
+	}
+	after, err := c.observeSubnetParent(ctx, parent, children, until)
+	if err != nil || after.projectNumber != before.projectNumber || after.projectNumber != prepared.baseline.projectNumber || !bytes.Equal(after.network, before.network) || !bytes.Equal(after.operation, before.operation) || !bytes.Equal(after.subnet, before.subnet) {
 		return fail()
 	}
 	finished := c.clock().UTC()

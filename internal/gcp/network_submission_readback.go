@@ -36,6 +36,11 @@ type submittedNetworkWire struct {
 }
 
 func matchSubmittedNetwork(raw []byte, s networkSubmission, op networkSubmissionWire) ([]byte, error) {
+	return matchSubmittedNetworkAttachments(raw, s, op, nil)
+}
+
+// Expected attachment paths must come from verified original child receipts.
+func matchSubmittedNetworkAttachments(raw []byte, s networkSubmission, op networkSubmissionWire, attachments []string) ([]byte, error) {
 	var expected provisionedNetworkBody
 	if json.Unmarshal(s.target.Body, &expected) != nil {
 		return nil, errNetworkInsert
@@ -55,8 +60,13 @@ func matchSubmittedNetwork(raw []byte, s networkSubmission, op networkSubmission
 	}
 	// GCP can stamp the resource before operation.insertTime. The original
 	// dispatch bounds creation; UUID, operation and target IDs still bind it.
-	if w.Description != expected.Description || w.ID != s.networkID || w.Name != s.networkName || !computeSelfLinkMatches(w.SelfLink, "projects/"+s.target.Project+"/global/networks/"+s.networkName) || w.Created.IsZero() || w.Created.Before(s.dispatchedAt) || w.Created.After(op.EndTime) || w.Auto == nil || *w.Auto || w.Routing.Mode != "REGIONAL" || len(w.Subnets) != 0 || len(w.Peerings) != 0 || w.IPv4Range != "" || w.FirewallPolicy != "" {
+	if w.Description != expected.Description || w.ID != s.networkID || w.Name != s.networkName || !computeSelfLinkMatches(w.SelfLink, "projects/"+s.target.Project+"/global/networks/"+s.networkName) || w.Created.IsZero() || w.Created.Before(s.dispatchedAt) || w.Created.After(op.EndTime) || w.Auto == nil || *w.Auto || w.Routing.Mode != "REGIONAL" || len(w.Subnets) != len(attachments) || len(w.Peerings) != 0 || w.IPv4Range != "" || w.FirewallPolicy != "" {
 		return nil, errNetworkInsert
+	}
+	for i, path := range attachments {
+		if !computeSelfLinkMatches(w.Subnets[i], path) {
+			return nil, errNetworkInsert
+		}
 	}
 	// The API documents 1460 when MTU is omitted. Preserve omission in the
 	// receipt so subsequent readback must reproduce the same representation.

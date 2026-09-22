@@ -129,7 +129,7 @@ func TestPlannedSubnetTargetRejectsForeignOrCorruptLineage(t *testing.T) {
 
 func TestPlannedSubnetPreparationRejectsInvalidBindingBeforeProviderReads(t *testing.T) {
 	c, sdk := testReadClient(t, "valid", 30*time.Second)
-	_, _, err := c.observePlannedSubnetPreparation(context.Background(), provision.Plan{}, "subnet", networkSubmission{}, "invalid", fixedClock().Add(time.Second))
+	_, _, err := c.observePlannedSubnetPreparation(context.Background(), provision.Plan{}, "subnet", networkSubmission{}, nil, "invalid", fixedClock().Add(time.Second))
 	if err == nil || len(commandLog(t, sdk)) != 0 {
 		t.Fatal("invalid plan dispatched")
 	}

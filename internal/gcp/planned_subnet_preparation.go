@@ -101,5 +101,7 @@ func (c *ReadClient) observePlannedSubnetPreparation(ctx context.Context, plan p
 	if finished.Before(started) || ctx.Err() != nil || !prepared.validFor(target, finished) {
 		return fail()
 	}
+	prepared.parentBefore = before
+	prepared.parentAfter = after
 	return target, prepared, nil
 }

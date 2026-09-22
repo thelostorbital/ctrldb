@@ -16,22 +16,76 @@ import (
 // an approval, creation claim or reusable mutation token. The caller must keep
 // the original in-memory preparation and ownership, and admit exactly one insert
 // under its original fixed deadline. A saved copy only helps investigate an
-// interrupted or ambiguous operation. The caller must separately retain the
-// full parent before/after proof and cleanup custody before enabling dispatch.
+// interrupted or ambiguous operation. Cleanup custody and approval remain
+// separate requirements before dispatch.
 type subnetPreparationReceipt struct {
-	Schema               string                `json:"schema"`
-	PlanSHA256           string                `json:"planSha256"`
-	ResourceID           string                `json:"resourceId"`
-	Target               sdkSubnetInsertTarget `json:"target"`
-	ParentResponseSHA256 string                `json:"parentResponseSha256"`
-	MainResponseSHA256   string                `json:"mainResponseSha256,omitempty"`
-	ProjectNumber        string                `json:"projectNumber"`
-	Parent               json.RawMessage       `json:"parent"`
-	Routes               json.RawMessage       `json:"routes"`
-	Permissions          json.RawMessage       `json:"permissions"`
-	Inventory            json.RawMessage       `json:"inventory"`
-	ObservedAt           time.Time             `json:"observedAt"`
-	ValidUntil           time.Time             `json:"validUntil"`
+	Schema               string                   `json:"schema"`
+	PlanSHA256           string                   `json:"planSha256"`
+	ResourceID           string                   `json:"resourceId"`
+	Target               sdkSubnetInsertTarget    `json:"target"`
+	ParentResponseSHA256 string                   `json:"parentResponseSha256"`
+	MainResponseSHA256   string                   `json:"mainResponseSha256,omitempty"`
+	ProjectNumber        string                   `json:"projectNumber"`
+	Parent               json.RawMessage          `json:"parent"`
+	Routes               json.RawMessage          `json:"routes"`
+	Permissions          json.RawMessage          `json:"permissions"`
+	Inventory            json.RawMessage          `json:"inventory"`
+	ParentBefore         subnetParentProofReceipt `json:"parentBefore"`
+	ParentAfter          subnetParentProofReceipt `json:"parentAfter"`
+	ObservedAt           time.Time                `json:"observedAt"`
+	ValidUntil           time.Time                `json:"validUntil"`
+}
+
+// The complete numeric parent profile and original operation are preserved on
+// both sides of route, inventory and permission preparation.
+type subnetParentProofReceipt struct {
+	Operation     json.RawMessage `json:"operation"`
+	Network       json.RawMessage `json:"network"`
+	Subnet        json.RawMessage `json:"subnet,omitempty"`
+	ProjectNumber string          `json:"projectNumber"`
+	ObservedAt    time.Time       `json:"observedAt"`
+	ValidUntil    time.Time       `json:"validUntil"`
+}
+
+func subnetParentProofCopy(p subnetParentReadback) subnetParentProofReceipt {
+	return subnetParentProofReceipt{Operation: bytes.Clone(p.operation), Network: bytes.Clone(p.network), Subnet: bytes.Clone(p.subnet), ProjectNumber: p.projectNumber, ObservedAt: p.observedAt, ValidUntil: p.validUntil}
+}
+
+func validateSubnetParentProof(p subnetParentProofReceipt, parent networkSubmission, children []subnetParentAttachment, projectNumber string, at, until time.Time) bool {
+	if p.ProjectNumber != projectNumber || p.ObservedAt.IsZero() || at.Before(p.ObservedAt) || !at.Before(p.ValidUntil) || p.ValidUntil.Before(until) {
+		return false
+	}
+	var canonicalOp networkSubmissionWire
+	if decodeNetworkProviderJSON(p.Operation, &canonicalOp) != nil || !bytes.Equal(canonicalOp.Error, []byte("null")) {
+		return false
+	}
+	canonical, err := json.Marshal(canonicalOp)
+	if err != nil || !bytes.Equal(canonical, p.Operation) {
+		return false
+	}
+	providerShape := bytes.Replace(canonical, []byte(`"error":null,`), nil, 1)
+	if bytes.Equal(providerShape, canonical) {
+		return false
+	}
+	op, err := completedParentOperation(providerShape, parent, p.ObservedAt)
+	if err != nil || op.Status != "DONE" {
+		return false
+	}
+	var attachments []string
+	if len(children) == 1 {
+		path, childOp, err := subnetParentAttachmentPath(children[0], parent, at)
+		if err != nil || !bytes.Equal(p.Subnet, children[0].proof.subnet) {
+			return false
+		}
+		if matched, err := matchSubmittedSubnet(p.Subnet, children[0].submission, childOp); err != nil || !bytes.Equal(matched, p.Subnet) {
+			return false
+		}
+		attachments = []string{path}
+	} else if len(p.Subnet) != 0 {
+		return false
+	}
+	matched, err := matchSubmittedNetworkAttachments(p.Network, parent, op, attachments)
+	return err == nil && bytes.Equal(matched, p.Network)
 }
 
 func subnetReceiptSHA(raw []byte) string {
@@ -87,7 +141,7 @@ func encodeSubnetPreparationReceipt(plan provision.Plan, resourceID string, targ
 	if err != nil {
 		return nil, errSubnetInsert
 	}
-	receipt := subnetPreparationReceipt{Schema: "DeploymentSubnetPreparationV1", PlanSHA256: planHash, ResourceID: resourceID, Target: target, ParentResponseSHA256: parentHash, MainResponseSHA256: mainHash, ProjectNumber: prepared.baseline.projectNumber, Parent: bytes.Clone(prepared.baseline.parent), Routes: bytes.Clone(prepared.baseline.routes), Permissions: permission, Inventory: bytes.Clone(prepared.inventory), ObservedAt: prepared.baseline.observedAt, ValidUntil: prepared.baseline.validUntil}
+	receipt := subnetPreparationReceipt{Schema: "DeploymentSubnetPreparationV1", PlanSHA256: planHash, ResourceID: resourceID, Target: target, ParentResponseSHA256: parentHash, MainResponseSHA256: mainHash, ProjectNumber: prepared.baseline.projectNumber, Parent: bytes.Clone(prepared.baseline.parent), Routes: bytes.Clone(prepared.baseline.routes), Permissions: permission, Inventory: bytes.Clone(prepared.inventory), ParentBefore: subnetParentProofCopy(prepared.parentBefore), ParentAfter: subnetParentProofCopy(prepared.parentAfter), ObservedAt: prepared.baseline.observedAt, ValidUntil: prepared.baseline.validUntil}
 	raw, err := json.Marshal(receipt)
 	if err != nil || len(raw) == 0 || len(raw) > 128<<10 {
 		return nil, errSubnetInsert
@@ -132,6 +186,9 @@ func parseSubnetPreparationReceipt(raw []byte, plan provision.Plan, resourceID s
 		return fail()
 	}
 	baseline := submittedSubnetRouteBaseline{targetDigest: subnetRouteTargetDigest(target), parent: bytes.Clone(receipt.Parent), routes: bytes.Clone(receipt.Routes), projectNumber: receipt.ProjectNumber, observedAt: receipt.ObservedAt, validUntil: receipt.ValidUntil}
+	if !validateSubnetParentProof(receipt.ParentBefore, parent, children, receipt.ProjectNumber, at, receipt.ValidUntil) || !validateSubnetParentProof(receipt.ParentAfter, parent, children, receipt.ProjectNumber, at, receipt.ValidUntil) || !bytes.Equal(receipt.ParentBefore.Operation, receipt.ParentAfter.Operation) || !bytes.Equal(receipt.ParentBefore.Network, receipt.ParentAfter.Network) || !bytes.Equal(receipt.ParentBefore.Subnet, receipt.ParentAfter.Subnet) || receipt.ParentAfter.ObservedAt.Before(receipt.ParentBefore.ObservedAt) || receipt.ParentBefore.ObservedAt.After(receipt.ObservedAt) || receipt.ParentAfter.ObservedAt.Before(receipt.ObservedAt) {
+		return fail()
+	}
 	prepared := subnetPreparation{baseline: baseline, permissions: permissions, inventory: inventory}
 	review, reviewErr := plan.Review(at)
 	if reviewErr != nil || !prepared.validFor(target, at) || prepared.baseline.validUntil.After(review.ExpiresAt) || (len(children) == 1 && (children[0].proof.projectNumber != prepared.baseline.projectNumber || prepared.baseline.validUntil.After(children[0].proof.validUntil))) {

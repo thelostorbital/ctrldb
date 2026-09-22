@@ -33,7 +33,7 @@ func TestPreparedSubnetReceiptBindsLivePlannedEvidence(t *testing.T) {
 				t.Fatal("live preparation not preserved", err)
 			}
 			var receipt subnetPreparationReceipt
-			if json.Unmarshal(raw, &receipt) != nil || receipt.Schema != "DeploymentSubnetPreparationV1" || receipt.PlanSHA256 == "" || receipt.ParentResponseSHA256 == "" || receipt.ProjectNumber == "" || receipt.ValidUntil.IsZero() || (restore && receipt.MainResponseSHA256 == "") || (!restore && receipt.MainResponseSHA256 != "") {
+			if json.Unmarshal(raw, &receipt) != nil || receipt.Schema != "DeploymentSubnetPreparationV1" || receipt.PlanSHA256 == "" || receipt.ParentResponseSHA256 == "" || receipt.ProjectNumber == "" || receipt.ValidUntil.IsZero() || len(receipt.ParentBefore.Operation) == 0 || len(receipt.ParentAfter.Network) == 0 || !bytes.Equal(receipt.ParentBefore.Network, receipt.ParentAfter.Network) || (restore && len(receipt.ParentBefore.Subnet) == 0) || (!restore && len(receipt.ParentBefore.Subnet) != 0) || (restore && receipt.MainResponseSHA256 == "") || (!restore && receipt.MainResponseSHA256 != "") {
 				t.Fatal("forensic fields absent")
 			}
 			if _, err := parseSubnetPreparationReceipt(append(bytes.Clone(raw), '\n'), f.plan, resource, target, f.parent, f.children, f.at); err == nil {
@@ -66,6 +66,12 @@ func TestPreparedSubnetReceiptBindsLivePlannedEvidence(t *testing.T) {
 				{"permission", func(r *subnetPreparationReceipt) { r.Permissions = json.RawMessage(`{"create":{},"parent":{}}`) }},
 				{"deadline", func(r *subnetPreparationReceipt) { r.ValidUntil = r.ObservedAt }},
 				{"extended deadline", func(r *subnetPreparationReceipt) { r.ValidUntil = f.at.Add(24 * time.Hour) }},
+				{"parent before operation", func(r *subnetPreparationReceipt) { r.ParentBefore.Operation = json.RawMessage(`{}`) }},
+				{"parent before network", func(r *subnetPreparationReceipt) { r.ParentBefore.Network = json.RawMessage(`{}`) }},
+				{"parent after network", func(r *subnetPreparationReceipt) { r.ParentAfter.Network = json.RawMessage(`{}`) }},
+				{"parent project", func(r *subnetPreparationReceipt) { r.ParentBefore.ProjectNumber = "9001" }},
+				{"parent deadline", func(r *subnetPreparationReceipt) { r.ParentBefore.ValidUntil = r.ParentBefore.ObservedAt }},
+				{"parent order", func(r *subnetPreparationReceipt) { r.ParentAfter.ObservedAt = r.ObservedAt.Add(-time.Second) }},
 				{"schema", func(r *subnetPreparationReceipt) { r.Schema = "OtherV1" }},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -100,6 +106,11 @@ func TestPreparedSubnetReceiptBindsLivePlannedEvidence(t *testing.T) {
 				}
 			}
 			damaged := prepared
+			damaged.parentBefore.network = nil
+			if _, err := encodeSubnetPreparationReceipt(f.plan, resource, target, f.parent, f.children, damaged, f.at); err == nil {
+				t.Fatal("missing full parent proof encoded")
+			}
+			damaged = prepared
 			damaged.baseline.routes = []byte(`[]`)
 			if _, err := encodeSubnetPreparationReceipt(f.plan, resource, target, f.parent, f.children, damaged, f.at); err == nil {
 				t.Fatal("damaged live preparation encoded")

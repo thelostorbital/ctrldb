@@ -14,9 +14,10 @@ import (
 // Read observations only. The executor must separately establish reviewed-plan
 // approval, original parent custody, and continuous deployment ownership.
 type subnetPreparation struct {
-	baseline    submittedSubnetRouteBaseline
-	permissions subnetPermissionsWire
-	inventory   []byte
+	baseline                  submittedSubnetRouteBaseline
+	permissions               subnetPermissionsWire
+	inventory                 []byte
+	parentBefore, parentAfter subnetParentReadback
 }
 
 func (p subnetPreparation) validFor(target sdkSubnetInsertTarget, at time.Time) bool {
@@ -137,5 +138,5 @@ func (c *ReadClient) observeSubnetPreparation(ctx context.Context, target sdkSub
 	}
 	baseline.observedAt = previous
 	baseline.validUntil = until
-	return subnetPreparation{baseline, permissions, inventory}, nil
+	return subnetPreparation{baseline: baseline, permissions: permissions, inventory: inventory}, nil
 }

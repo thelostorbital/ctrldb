@@ -45,6 +45,21 @@ ownership again before recording the claim. Dispatch uses the shortest applicabl
 evidence deadline. Maintaining the environment lock does not renew permission to
 mutate resources or extend the reviewed approval.
 
+## Backup and escrow policy checks
+
+Backup storage and escrow access checks also require complete allow, deny and
+principal access boundary decisions for each exact principal and resource.
+An unknown component stops the check. An explicit IAM deny is required where
+backup protection depends on a deny rule; a missing allow or a boundary
+restriction does not substitute for that protection. Escrow exclusion checks
+separately require that the writer has no allow grant for the excluded action.
+
+Bucket policies are evaluated with exact object condition context where needed.
+Secret policies retain exact numeric secret-version context and the verified
+project-number mapping. Metadata checks before and after the permission matrix
+must agree, within the original evidence deadline. These checks do not read
+payloads, prove a backup is restorable, or authorize mutations.
+
 ## New disk creation
 
 The provisioning provider adapter has a separate creation-specific permission

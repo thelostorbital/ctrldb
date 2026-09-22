@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 type backupAccessExpectation string
@@ -19,16 +21,19 @@ const (
 	backupAccessNoGrant backupAccessExpectation = "no-allow-grant"
 )
 
-type backupAccessDecision struct{ Overall, Allow, Deny string }
+type backupAccessDecision struct {
+	Overall, Allow, Deny, Boundary string
+	Evaluation                     diskLabelIAMWire
+}
 
 // A missing allow is not deny enforcement. Unknown partial explanations cannot
 // satisfy either expectation, even if another explanation decides the outcome.
-func parseBackupAccessDecision(raw []byte, expected backupAccessExpectation) (backupAccessDecision, error) {
+func parseLegacyBackupAccessDecision(raw []byte, expected backupAccessExpectation) (backupAccessDecision, error) {
 	var wire iamTroubleshootWire
 	if decodeNetworkProviderJSON(raw, &wire) != nil || !backupAuditExactJSON(raw, "overallAccessState allowPolicyExplanation allowAccessState denyPolicyExplanation denyAccessState") {
 		return backupAccessDecision{}, errBackupDeny
 	}
-	got := backupAccessDecision{wire.Overall, wire.Allow.State, wire.Deny.State}
+	got := backupAccessDecision{Overall: wire.Overall, Allow: wire.Allow.State, Deny: wire.Deny.State}
 	switch expected {
 	case backupAccessGranted:
 		if got.Overall == "CAN_ACCESS" && got.Allow == "ALLOW_ACCESS_STATE_GRANTED" && got.Deny == "DENY_ACCESS_STATE_NOT_DENIED" {
@@ -139,15 +144,67 @@ func backupAccessProbes(account string, r BackupConfigurationRequest) ([]backupA
 	return probes, nil
 }
 
-// readBackupAccessDecision uses the production process boundary. HTTP errors,
-// unavailable permissions and incomplete evaluations never become deny proof.
-func (client *ReadClient) readBackupAccessDecision(ctx context.Context, common commandContext, probe backupAccessProbe) (backupAccessDecision, error) {
-	command := iamTroubleshootArguments(common, probe.Probe)
-	raw, err := client.run(ctx, command.schema, command.arguments)
+// The shared reader pins one SDK runtime for the whole closed permission matrix.
+// Callers bracket it with fresh identity/configuration reads and their original
+// deadline. It does not create resources or read secret/object payloads.
+type backupAccessReader struct {
+	client  *ReadClient
+	common  commandContext
+	runtime sdkRuntime
+	request runner.Request
+}
+
+func (c *ReadClient) prepareBackupAccessReader(ctx context.Context, common commandContext) (backupAccessReader, error) {
+	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || !iamHumanAccountPattern.MatchString(common.account) || !runProjectPattern.MatchString(common.project) || !iamUniqueIDPattern.MatchString(common.projectNumber) {
+		return backupAccessReader{}, errBackupDeny
+	}
+	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
+	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	if err != nil {
+		return backupAccessReader{}, errBackupDeny
+	}
+	return backupAccessReader{c, common, runtime, request}, nil
+}
+func (r backupAccessReader) readDecision(ctx context.Context, probe backupAccessProbe) (backupAccessDecision, error) {
+	if r.client == nil || ctx == nil || ctx.Err() != nil {
+		return backupAccessDecision{}, errBackupDeny
+	}
+	target := sdkIAMContextTarget{Account: r.common.account, Project: r.common.project, ProjectNumber: r.common.projectNumber, Probe: probe.Probe}
+	raw, err := r.client.boundary.runSDKIAMContext(ctx, r.request, r.runtime, target)
+	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
+		return backupAccessDecision{}, errBackupDeny
+	}
+	return parseBackupAccessDecision(raw.Stdout, target, probe.Expectation)
+}
+
+// PAB restriction is not an IAM deny rule and cannot prove backup protection.
+// Likewise, a deny/PAB restriction cannot substitute for an absent allow grant.
+// Every component must be known, even when another component decides access.
+func parseBackupAccessDecision(raw []byte, target sdkIAMContextTarget, expected backupAccessExpectation) (backupAccessDecision, error) {
+	wire, err := parseIAMContextWire(raw, target)
 	if err != nil {
 		return backupAccessDecision{}, errBackupDeny
 	}
-	return parseBackupAccessDecision(raw, probe.Expectation)
+	d := wire.Decision
+	knownAllow := d.Allow == "ALLOW_ACCESS_STATE_GRANTED" || d.Allow == "ALLOW_ACCESS_STATE_NOT_GRANTED"
+	knownDeny := d.Deny == "DENY_ACCESS_STATE_DENIED" || d.Deny == "DENY_ACCESS_STATE_NOT_DENIED"
+	knownBoundary := d.Boundary == "PAB_ACCESS_STATE_ALLOWED" || d.Boundary == "PAB_ACCESS_STATE_NOT_ALLOWED" || d.Boundary == "PAB_ACCESS_STATE_NOT_ENFORCED"
+	if !knownAllow || !knownDeny || !knownBoundary {
+		return backupAccessDecision{}, errBackupDeny
+	}
+	matched := false
+	switch expected {
+	case backupAccessGranted:
+		matched = d.granted()
+	case backupAccessDenied:
+		matched = d.Overall == "CANNOT_ACCESS" && d.Deny == "DENY_ACCESS_STATE_DENIED"
+	case backupAccessNoGrant:
+		matched = d.Overall == "CANNOT_ACCESS" && d.Allow == "ALLOW_ACCESS_STATE_NOT_GRANTED"
+	}
+	if !matched {
+		return backupAccessDecision{}, errBackupDeny
+	}
+	return backupAccessDecision{d.Overall, d.Allow, d.Deny, d.Boundary, wire}, nil
 }
 
 // BackupAccessObservation binds evaluated decisions to unchanged configuration.
@@ -206,8 +263,12 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 	}
 	rows := make([]row, 0, len(probes))
 	common := commandContext{account: account, project: r.Home.Configuration.Project(), projectNumber: r.Home.ProjectNumber}
+	access, err := client.prepareBackupAccessReader(ctx, common)
+	if err != nil {
+		return BackupAccessObservation{}, err
+	}
 	for _, probe := range probes {
-		decision, err := client.readBackupAccessDecision(ctx, common, probe)
+		decision, err := access.readDecision(ctx, probe)
 		if err != nil {
 			return BackupAccessObservation{}, err
 		}

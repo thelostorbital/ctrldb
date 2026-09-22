@@ -91,11 +91,15 @@ func (c *ReadClient) observeEscrowWriteAccess(ctx context.Context, account strin
 		Decision backupAccessDecision
 	}
 	rows := make([]row, 0, len(probes))
+	access, err := c.prepareBackupAccessReader(ctx, common)
+	if err != nil {
+		return fail()
+	}
 	for _, probe := range probes {
 		if ctx.Err() != nil {
 			return fail()
 		}
-		decision, err := c.readBackupAccessDecision(ctx, common, probe)
+		decision, err := access.readDecision(ctx, probe)
 		if err != nil {
 			return fail()
 		}

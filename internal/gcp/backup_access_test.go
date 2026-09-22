@@ -36,7 +36,8 @@ func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
 		{"CAN_ACCESS", "GRANTED", "DENIED", backupAccessGranted, false},
 		{"UNKNOWN_INFO", "GRANTED", "DENIED", backupAccessDenied, false},
 	} {
-		got, err := parseBackupAccessDecision([]byte(backupAccessWire(test.overall, test.allow, test.deny)), test.expect)
+		target := testIAMContextTarget()
+		got, err := parseBackupAccessDecision([]byte(backupContextFixture(t, target, backupAccessWire(test.overall, test.allow, test.deny))), target, test.expect)
 		if (err == nil) != test.pass {
 			t.Fatal("wrong enforcement decision", test, err)
 		}
@@ -45,14 +46,14 @@ func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{"null", `{"overallAccessState":"CANNOT_ACCESS"}`, strings.Replace(backupAccessWire("CANNOT_ACCESS", "GRANTED", "DENIED"), "denyAccessState", "DenyAccessState", 1), backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED") + " {}"} {
-		if _, err := parseBackupAccessDecision([]byte(raw), backupAccessDenied); err == nil {
+		if _, err := parseBackupAccessDecision([]byte(raw), testIAMContextTarget(), backupAccessDenied); err == nil {
 			t.Fatal("malformed result accepted")
 		}
 	}
 }
 
 func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
-	for _, fault := range []string{"none", "only missing allow"} {
+	for _, fault := range []string{"none", "only missing allow", "unknown boundary", "missing boundary", "wrong context"} {
 		t.Run(fault, func(t *testing.T) {
 			client, sdk := testReadClient(t, "valid", 5*time.Second)
 			client.evidenceTTL = 5 * time.Minute
@@ -69,7 +70,8 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			if len(probes) != 56 {
 				t.Fatal("matrix omitted or duplicated identity/permission", len(probes))
 			}
-			responses := map[string][]string{}
+			responses := []backupAccessSDKFixture{}
+			common := commandContext{account: "operator@example.invalid", project: r.Home.Configuration.Project(), projectNumber: r.Home.ProjectNumber}
 			for _, probe := range probes {
 				wire := backupAccessWire("CANNOT_ACCESS", "GRANTED", "DENIED")
 				if probe.Expectation == backupAccessGranted {
@@ -77,15 +79,21 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 				} else if probe.Expectation == backupAccessNoGrant || fault == "only missing allow" {
 					wire = backupAccessWire("CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED")
 				}
-				key := "policy-intelligence_troubleshoot-policy_iam_" + strings.ReplaceAll(probe.Probe.FullResourceName, "/", "_")
-				responses[key] = append(responses[key], wire)
+				row := backupAccessSDKRow(t, common, probe.Probe, wire)
+				switch fault {
+				case "unknown boundary":
+					row.Response = strings.Replace(row.Response, "PAB_ACCESS_STATE_NOT_ENFORCED", "PAB_ACCESS_STATE_UNKNOWN_INFO", 1)
+				case "missing boundary":
+					row.Response = strings.Replace(row.Response, `"boundary":"PAB_ACCESS_STATE_NOT_ENFORCED"`, `"boundary":""`, 1)
+				case "wrong context":
+					row.Response = strings.Replace(row.Response, `"name":`, `"name":"foreign","ignored":`, 1)
+				}
+				responses = append(responses, row)
 				if probe.Probe.Permission == "storage.objects.delete" && (probe.Probe.ResourceType != "storage.googleapis.com/Object" || !strings.HasSuffix(probe.Probe.ResourceName, "/staging/ctrldb-permission-probe")) {
 					t.Fatal("object context lost")
 				}
 			}
-			for key, values := range responses {
-				scriptResponseSequence(t, sdk, key, values...)
-			}
+			installBackupAccessSDK(t, client, sdk, responses)
 			var bindings []string
 			for i := 0; i < 4; i++ {
 				for _, request := range []BackupDenyRequest{r.Home, r.DR} {
@@ -132,7 +140,7 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 					t.Fatal("permission evaluation mutated cloud")
 				}
 			}
-			if fault == "none" && (strings.Count(text, "policy-intelligence troubleshoot-policy iam ") != 56 || got.SHA256() != backupHash(got.JSON())) {
+			if fault == "none" && (strings.Count(text, "sdk-context") != 56 || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
 				t.Fatal("incomplete matrix")
 			}
 		})

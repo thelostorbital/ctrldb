@@ -97,7 +97,8 @@ func TestEscrowHostAccessConnectedEvaluation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			responses := map[string][]string{}
+			responses := []backupAccessSDKFixture{}
+			common := commandContext{account: "operator@example.invalid", project: "example-project", projectNumber: "123456789"}
 			for _, p := range probes {
 				response := backupAccessWire("CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED")
 				if p.Expectation == backupAccessGranted {
@@ -111,12 +112,9 @@ func TestEscrowHostAccessConnectedEvaluation(t *testing.T) {
 						response = backupAccessWire("CANNOT_ACCESS", "UNKNOWN_INFO", "NOT_DENIED")
 					}
 				}
-				key := "policy-intelligence_troubleshoot-policy_iam_" + strings.ReplaceAll(p.Probe.FullResourceName, "/", "_")
-				responses[key] = append(responses[key], response)
+				responses = append(responses, backupAccessSDKRow(t, common, p.Probe, response))
 			}
-			for key, values := range responses {
-				scriptResponseSequence(t, sdk, key, values...)
-			}
+			installBackupAccessSDK(t, c, sdk, responses)
 			before, err := os.ReadFile(filepath.Join(sdk, "commands.log"))
 			if err != nil {
 				t.Fatal(err)
@@ -142,7 +140,7 @@ func TestEscrowHostAccessConnectedEvaluation(t *testing.T) {
 			if fault == "canceled" && delta != "" {
 				t.Fatal("canceled evaluation dispatched")
 			}
-			if fault == "none" && strings.Count(delta, "policy-intelligence troubleshoot-policy iam ") != 36 {
+			if fault == "none" && strings.Count(delta, "sdk-context") != 36 {
 				t.Fatal("incomplete matrix dispatched")
 			}
 			for _, verb := range []string{"versions access", "versions add", "versions destroy", "set-iam-policy"} {

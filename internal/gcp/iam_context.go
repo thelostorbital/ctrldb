@@ -18,13 +18,17 @@ const iamContextFields = "--format=json(accessTuple,overallAccessState,allowPoli
 const iamContextSchema = "gcloud-560/policytroubleshooter-iam-v3beta"
 
 type sdkIAMContextTarget struct {
-	Account string   `json:"account"`
-	Project string   `json:"project"`
-	Probe   IAMProbe `json:"probe"`
+	Account       string   `json:"account"`
+	Project       string   `json:"project"`
+	Probe         IAMProbe `json:"probe"`
+	ProjectNumber string   `json:"projectNumber,omitempty"`
 }
 
 func (t sdkIAMContextTarget) valid() bool {
 	p := t.Probe
+	if t.ProjectNumber != "" && !iamUniqueIDPattern.MatchString(t.ProjectNumber) {
+		return false
+	}
 	if !iamHumanAccountPattern.MatchString(t.Account) || !runProjectPattern.MatchString(t.Project) ||
 		(!iamHumanAccountPattern.MatchString(p.Principal) && !iamServiceAccountEmailPattern.MatchString(p.Principal)) ||
 		!iamPermissionPattern.MatchString(p.Permission) || !servicePattern.MatchString(p.ResourceService) ||
@@ -38,6 +42,10 @@ func (t sdkIAMContextTarget) valid() bool {
 	}
 	root := "projects/" + t.Project
 	scoped := p.ResourceName == root || strings.HasPrefix(p.ResourceName, root+"/")
+	if t.ProjectNumber != "" {
+		numeric := "projects/" + t.ProjectNumber
+		scoped = scoped || p.ResourceName == numeric || strings.HasPrefix(p.ResourceName, numeric+"/")
+	}
 	// Bucket names are globally unique. Their project custody is established by
 	// the calling configuration/inventory gate, not inferred from this name.
 	if p.ResourceService == "storage.googleapis.com" && strings.HasPrefix(p.ResourceName, "projects/_/buckets/") {
@@ -45,10 +53,28 @@ func (t sdkIAMContextTarget) valid() bool {
 		bucket, _, _ := strings.Cut(path, "/")
 		scoped = storageBucketNamePattern.MatchString(bucket)
 	}
-	return scoped && bootstrap.PermissionResourceContextMatches(bootstrap.PermissionRequirement{
+	if !scoped {
+		return false
+	}
+	if bootstrap.PermissionResourceContextMatches(bootstrap.PermissionRequirement{
 		Permission: p.Permission, FullResourceName: p.FullResourceName, ResourceName: p.ResourceName,
 		ResourceType: p.ResourceType, ResourceService: p.ResourceService,
-	})
+	}) {
+		return true
+	}
+	// Secret Manager stores IAM on the Secret; the condition context identifies
+	// an exact numeric version. This is a closed lookup relation, not a fallback.
+	if p.ResourceService != "secretmanager.googleapis.com" || p.ResourceType != "secretmanager.googleapis.com/SecretVersion" {
+		return false
+	}
+	switch p.Permission {
+	case "secretmanager.versions.access", "secretmanager.versions.destroy", "secretmanager.versions.disable", "secretmanager.versions.enable":
+	default:
+		return false
+	}
+	parent, _, found := strings.Cut(p.ResourceName, "/versions/")
+	_, canonical, ok := escrowVersionIdentity(p.ResourceName, parent, t.ProjectNumber)
+	return found && ok && canonical == p.ResourceName && p.FullResourceName == "//secretmanager.googleapis.com/"+parent
 }
 
 func iamContextArguments(common commandContext, probe IAMProbe) iamCommand {
@@ -98,8 +124,8 @@ func parseSDKIAMContext(args []string) (sdkIAMContextTarget, error) {
 	return target, nil
 }
 
-func parseIAMContext(raw []byte, target sdkIAMContextTarget) (IAMDecision, error) {
-	fail := func() (IAMDecision, error) { return "", errIAMParse }
+func parseIAMContextWire(raw []byte, target sdkIAMContextTarget) (diskLabelIAMWire, error) {
+	fail := func() (diskLabelIAMWire, error) { return diskLabelIAMWire{}, errIAMParse }
 	var wire diskLabelIAMWire
 	if !target.valid() || decodeProviderJSON(raw, &wire, false) != nil || !backupAuditExactJSON(raw, "conditionContext resource name service type decision accessTuple principal fullResourceName permission overall allow deny boundary") {
 		return fail()
@@ -112,10 +138,19 @@ func parseIAMContext(raw []byte, target sdkIAMContextTarget) (IAMDecision, error
 	if err != nil {
 		return fail()
 	}
-	decision, err := parseIAMDecision(data, p.Principal, p.FullResourceName, p.Permission)
+	_, err = parseIAMDecision(data, p.Principal, p.FullResourceName, p.Permission)
 	if err != nil {
 		return fail()
 	}
+	return wire, nil
+}
+
+func parseIAMContext(raw []byte, target sdkIAMContextTarget) (IAMDecision, error) {
+	wire, err := parseIAMContextWire(raw, target)
+	if err != nil {
+		return "", err
+	}
+	decision := wire.Decision
 	switch decision.Overall {
 	case "CAN_ACCESS":
 		return IAMDecisionGranted, nil
@@ -126,7 +161,7 @@ func parseIAMContext(raw []byte, target sdkIAMContextTarget) (IAMDecision, error
 	case "UNKNOWN_INFO":
 		return IAMDecisionUnknownInfoDenied, nil
 	}
-	return fail()
+	return "", errIAMParse
 }
 
 // Keep the first interpreter identity throughout a permission proof. A changed

@@ -115,11 +115,15 @@ func (c *ReadClient) ObserveEscrowHostAccess(ctx context.Context, account string
 	}
 	rows := make([]row, 0, len(probes))
 	common := commandContext{account: account, project: r.Configuration.Project(), projectNumber: number}
+	access, err := c.prepareBackupAccessReader(ctx, common)
+	if err != nil {
+		return EscrowHostAccessObservation{}, errEscrowAccess
+	}
 	for _, probe := range probes {
 		if ctx.Err() != nil {
 			return EscrowHostAccessObservation{}, errEscrowAccess
 		}
-		decision, err := c.readBackupAccessDecision(ctx, common, probe)
+		decision, err := access.readDecision(ctx, probe)
 		if err != nil {
 			return EscrowHostAccessObservation{}, errEscrowAccess
 		}

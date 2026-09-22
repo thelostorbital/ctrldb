@@ -54,7 +54,7 @@ func (client *ReadClient) readBackupReplicationAccess(ctx context.Context, commo
 		if err != nil {
 			return "", errBackupDeny
 		}
-		decision, err := parseBackupAccessDecision(raw, probe.Expected)
+		decision, err := parseLegacyBackupAccessDecision(raw, probe.Expected)
 		if err != nil {
 			return "", err
 		}

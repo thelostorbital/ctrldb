@@ -20,9 +20,11 @@ import (
 // Revalidate must independently bind the request to the approved production
 // plan and prove current credentials, exact permissions, absence, image identity
 // and cleanup custody prerequisites. Ownership alone is never authorization.
+// The returned deadline is the earliest expiry of approval and all required
+// provider evidence; it must never be extended by journaling or lease renewal.
 // Insert sends exactly once; Verify uses its original response, never a listing.
 type deploymentDiskProvider interface {
-	RevalidateDisk(context.Context, DeploymentOwnershipScope, provision.DiskCreationRequest, OwnershipEvidence) error
+	RevalidateDisk(context.Context, DeploymentOwnershipScope, provision.DiskCreationRequest, OwnershipEvidence) (time.Time, error)
 	InsertDisk(context.Context, provision.DiskCreationRequest, string) ([]byte, error)
 	VerifyDisk(context.Context, provision.DiskCreationRequest, string, []byte, time.Time) ([]byte, error)
 }
@@ -138,7 +140,9 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return fail(nil)
 	}
-	if s.provider.RevalidateDisk(ctx, s.scope, detachDiskRequest(s.request), ownership) != nil || ctx.Err() != nil || s.clock().UTC().Before(started) || !ownership.FreshAt(s.clock().UTC()) {
+	authorizedUntil, err := s.provider.RevalidateDisk(ctx, s.scope, detachDiskRequest(s.request), ownership)
+	validatedAt := s.clock().UTC()
+	if err != nil || authorizedUntil.IsZero() || ctx.Err() != nil || validatedAt.Before(started) || !validatedAt.Before(authorizedUntil) || !ownership.FreshAt(validatedAt) {
 		return fail(nil)
 	}
 	var nonce [16]byte
@@ -149,22 +153,27 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 	nonce[8] = (nonce[8] & 63) | 128
 	requestID := fmt.Sprintf("%x-%x-%x-%x-%x", nonce[0:4], nonce[4:6], nonce[6:8], nonce[8:10], nonce[10:16])
 	dispatchedAt := s.clock().UTC()
-	if dispatchedAt.Before(started) || !ownership.FreshAt(dispatchedAt) {
+	if dispatchedAt.Before(validatedAt) || !dispatchedAt.Before(authorizedUntil) || !ownership.FreshAt(dispatchedAt) {
 		return fail(nil)
 	}
 	_, err = s.write("intent", struct {
-		Schema       string
-		Scope        DeploymentOwnershipScope
-		Request      provision.DiskCreationRequest
-		RequestID    string
-		DispatchedAt time.Time
-		Ownership    json.RawMessage
-	}{"DeploymentDiskIntentV1", s.scope, s.request, requestID, dispatchedAt, ownership.JSON()})
+		Schema          string
+		Scope           DeploymentOwnershipScope
+		Request         provision.DiskCreationRequest
+		RequestID       string
+		DispatchedAt    time.Time
+		AuthorizedUntil time.Time
+		Ownership       json.RawMessage
+	}{"DeploymentDiskIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON()})
 	now := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !ownership.FreshAt(now) {
+	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
 		return fail(nil)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, ownership.ValidUntil().Sub(now))
+	dispatchUntil := authorizedUntil
+	if ownership.ValidUntil().Before(dispatchUntil) {
+		dispatchUntil = ownership.ValidUntil()
+	}
+	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(now))
 	response, insertErr := s.provider.InsertDisk(callCtx, detachDiskRequest(s.request), requestID)
 	insertCanceled := callCtx.Err() != nil
 	cancel()
@@ -180,7 +189,7 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 		TransportSucceeded bool
 	}{"DeploymentDiskResultV1", requestID, response, insertErr == nil})
 	now = s.clock().UTC()
-	if err != nil || insertErr != nil || insertCanceled || len(response) == 0 || ctx.Err() != nil || now.Before(dispatchedAt) || !ownership.FreshAt(now) {
+	if err != nil || insertErr != nil || insertCanceled || len(response) == 0 || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
 		return fail(response)
 	}
 	current, err := s.owner.Observe(ctx)

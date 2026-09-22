@@ -24,21 +24,37 @@ type diskStepProvider struct {
 	cancel            context.CancelFunc
 }
 
-func (p *diskStepProvider) RevalidateDisk(_ context.Context, _ DeploymentOwnershipScope, r provision.DiskCreationRequest, e OwnershipEvidence) error {
+func (p *diskStepProvider) RevalidateDisk(_ context.Context, _ DeploymentOwnershipScope, r provision.DiskCreationRequest, e OwnershipEvidence) (time.Time, error) {
 	if !e.FreshAt(p.clock.Now()) {
-		return errors.New("stale")
+		return time.Time{}, errors.New("stale")
 	}
 	r.Body[0] = '!' // Must not change stored intent.
 	if p.fault == "denied" {
-		return errors.New("denied")
+		return time.Time{}, errors.New("denied")
 	}
 	if p.fault == "expired-before" {
 		p.clock.Advance(time.Hour)
 	}
-	return nil
+	if p.fault == "authorization-missing" {
+		return time.Time{}, nil
+	}
+	if p.fault == "authorization-expired" {
+		return p.clock.Now(), nil
+	}
+	if p.fault == "authorization-short" || p.fault == "authorization-during-journal" {
+		return p.clock.Now().Add(500 * time.Millisecond), nil
+	}
+	return p.clock.Now().Add(time.Minute), nil
 }
-func (p *diskStepProvider) InsertDisk(_ context.Context, r provision.DiskCreationRequest, id string) ([]byte, error) {
+func (p *diskStepProvider) InsertDisk(ctx context.Context, r provision.DiskCreationRequest, id string) ([]byte, error) {
 	p.inserts++
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) > time.Minute {
+		return nil, errors.New("unbounded authorization")
+	}
+	if p.fault == "authorization-short" && time.Until(deadline) > 500*time.Millisecond {
+		return nil, errors.New("authorization deadline extended")
+	}
 	path := filepath.Join(p.directory, "deployment-disk-"+p.operation+"-data-disk.intent.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -89,7 +105,7 @@ func (p *diskStepProvider) VerifyDisk(_ context.Context, _ provision.DiskCreatio
 	return []byte(`{"originalDiskId":"12345","verified":true}`), nil
 }
 func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
-	for _, fault := range []string{"none", "denied", "expired-before", "existing-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
+	for _, fault := range []string{"none", "denied", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
 		t.Run(fault, func(t *testing.T) {
 			o, _, clock := deploymentOptions(t)
 			manager, err := acquireDeploymentOwnership(o)
@@ -107,7 +123,19 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 			defer cancel()
 			provider := &diskStepProvider{clock: clock, directory: directory.path, operation: o.Record.OperationID, fault: fault, cancel: cancel}
 			request := provision.DiskCreationRequest{ResourceID: "data-disk", Project: o.Record.Project, Zone: "us-central1-a", Body: json.RawMessage(`{"name":"example-disk"}`)}
-			step, err := newDeploymentDiskStep(owner, request, directory, provider, clock.Now)
+			stepClock := clock.Now
+			if fault == "authorization-during-journal" {
+				advanced := false
+				stepClock = func() time.Time {
+					intent := filepath.Join(directory.path, "deployment-disk-"+o.Record.OperationID+"-data-disk.intent.json")
+					if _, err := os.Stat(intent); err == nil && !advanced {
+						advanced = true
+						clock.Advance(time.Second)
+					}
+					return clock.Now()
+				}
+			}
+			step, err := newDeploymentDiskStep(owner, request, directory, provider, stepClock)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +156,7 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("failed step completed")
 			}
-			before := fault == "denied" || fault == "expired-before" || fault == "existing-intent"
+			before := fault == "authorization-during-journal" || fault == "denied" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent"
 			expected := 1
 			if before {
 				expected = 0

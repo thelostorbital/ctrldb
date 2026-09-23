@@ -63,7 +63,7 @@ func deploymentApprovalFixture(t *testing.T) (provision.Plan, DeploymentApproval
 func TestDeploymentApprovalPreservesExactConsentWithoutReadiness(t *testing.T) {
 	plan, approval, clock := deploymentApprovalFixture(t)
 	parsed, err := ParseDeploymentApproval(approval.JSON())
-	if err != nil || !parsed.validAt(clock.Now()) {
+	if err != nil || !parsed.ValidAt(clock.Now()) {
 		t.Fatal("approval round trip", err)
 	}
 	review, _ := plan.Review(clock.Now())
@@ -72,7 +72,7 @@ func TestDeploymentApprovalPreservesExactConsentWithoutReadiness(t *testing.T) {
 	}
 	raw := parsed.JSON()
 	raw[0] = '!'
-	if !parsed.validAt(clock.Now()) {
+	if !parsed.ValidAt(clock.Now()) {
 		t.Fatal("caller changed consent")
 	}
 	for _, fault := range []string{"account", "project", "hash", "operation", "expired evidence", "future", "zero"} {
@@ -126,7 +126,7 @@ func TestDeploymentApprovalPreservesExactConsentWithoutReadiness(t *testing.T) {
 			}
 		})
 	}
-	if approval.validAt(approval.ValidUntil()) || approval.validAt(clock.Now().Add(-time.Second)) {
+	if approval.ValidAt(approval.ValidUntil()) || approval.ValidAt(clock.Now().Add(-time.Second)) {
 		t.Fatal("approval accepted outside fixed window")
 	}
 	if _, err := ParseDeploymentApproval(approval.JSON()); err != nil {
@@ -142,7 +142,7 @@ type deploymentAdmissionProbe struct {
 
 func (p *deploymentAdmissionProbe) RevalidateDeploymentOwnership(ctx context.Context, a DeploymentApproval) ([]byte, time.Time, error) {
 	p.calls++
-	if ctx.Err() != nil || !a.validAt(p.clock.Now()) {
+	if ctx.Err() != nil || !a.ValidAt(p.clock.Now()) {
 		return nil, time.Time{}, errors.New("invalid context")
 	}
 	if p.fault == "denied" {

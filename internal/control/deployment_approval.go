@@ -104,7 +104,9 @@ func (a DeploymentApproval) Scope() DeploymentOwnershipScope {
 	return DeploymentOwnershipScope{Account: r.Account, Project: r.Project, Environment: r.Environment, OperationID: r.OperationID, PlanSHA256: r.PlanDocumentSHA256, EnvelopeSHA256: r.ApprovalSHA256}
 }
 func (a DeploymentApproval) ValidUntil() time.Time { return a.record.ValidUntil }
-func (a DeploymentApproval) validAt(at time.Time) bool {
+
+// ValidAt validates exact consent and its fixed lifetime without asserting readiness.
+func (a DeploymentApproval) ValidAt(at time.Time) bool {
 	parsed, err := ParseDeploymentApproval(a.document)
 	return err == nil && equalCanonicalValue(parsed.record, a.record) && validUTC(at) && !at.Before(a.record.ApprovedAt) && at.Before(a.record.ValidUntil)
 }

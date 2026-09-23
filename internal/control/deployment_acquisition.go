@@ -48,7 +48,7 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 		return fail()
 	}
 	at := clock().UTC()
-	if !o.Approval.validAt(at) || o.Holder.Account != o.Approval.record.Account {
+	if !o.Approval.ValidAt(at) || o.Holder.Account != o.Approval.record.Account {
 		return fail()
 	}
 	// Detach all approval bytes before invoking a provider port.
@@ -68,7 +68,7 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 	receipt, until, err := o.Revalidator.RevalidateDeploymentOwnership(ctx, approval)
 	receipt = bytes.Clone(receipt)
 	now := clock().UTC()
-	if err != nil || ctx.Err() != nil || now.Before(at) || !approval.validAt(now) || !now.Before(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+	if err != nil || ctx.Err() != nil || now.Before(at) || !approval.ValidAt(now) || !now.Before(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
 		return fail()
 	}
 	if approval.ValidUntil().Before(until) {
@@ -118,7 +118,7 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 		return true
 	}
 	started := clock().UTC()
-	if ctx.Err() != nil || started.Before(now) || !approval.validAt(started) || !started.Before(until) || !unchanged() {
+	if ctx.Err() != nil || started.Before(now) || !approval.ValidAt(started) || !started.Before(until) || !unchanged() {
 		return fail()
 	}
 	r := approval.record
@@ -136,7 +136,7 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 		return fail()
 	}
 	finished := clock().UTC()
-	if ctx.Err() != nil || finished.Before(started) || !approval.validAt(finished) || !finished.Before(until) || !unchanged() {
+	if ctx.Err() != nil || finished.Before(started) || !approval.ValidAt(finished) || !finished.Before(until) || !unchanged() {
 		// Stop local renewal only. Preserve remote ownership on any ambiguity.
 		_ = manager.Stop(context.Background())
 		return fail()

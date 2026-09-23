@@ -6,8 +6,10 @@ package control
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -17,12 +19,15 @@ import (
 
 const networkCleanupSchema = "ctrldb.ctrlboard.dev/bootstrap-network-cleanup/v1"
 
+var cleanupRequestIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
 // BootstrapNetworkCleanupV1 is a create-only deletion intent. Its original
 // claim/result references and exact network/route incarnations are read from
 // immutable provider storage, never inferred from labels or current names.
 type BootstrapNetworkCleanupV1 struct {
 	CompensationEvidence bootstrap.PermissionEvidence `json:"compensationEvidence"`
 	Schema               string                       `json:"schema"`
+	RequestID            string                       `json:"requestId,omitempty"`
 	Authorization        BootstrapPhaseClaimV1        `json:"authorization"`
 	CreationClaim        RecordRefV1                  `json:"creationClaim"`
 	CreationResult       RecordRefV1                  `json:"creationResult"`
@@ -49,7 +54,7 @@ func (value *BootstrapNetworkCleanupV1) validateCore() error {
 	if _, err := ParseBootstrapPhaseClaimV1(encoded); err != nil {
 		return err
 	}
-	if value.Schema != networkCleanupSchema || auth.Authority.Kind != AuthorityLockV2 ||
+	if value.Schema != networkCleanupSchema || (value.RequestID != "" && (auth.Phase != bootstrap.IntentNetwork || !cleanupRequestIDPattern.MatchString(value.RequestID))) || auth.Authority.Kind != AuthorityLockV2 ||
 		!cleanupResourceMatches(auth, value.Resource) ||
 		!validNetworkCreation(value.Resource, auth.Project, auth.ClaimedAt) ||
 		!validDescriptor(value.CreationClaim.Descriptor) || !validDescriptor(value.CreationResult.Descriptor) ||
@@ -124,12 +129,15 @@ func networkCleanupObjectName(environment, operationID, resourceID string, resul
 // Its one-use dispatch guard and create-only remote intent prevent blind replay.
 // It grants no right to release an environment lock or resume a bootstrap.
 type NetworkCleanupClaim struct {
-	mutex      sync.Mutex
-	store      *AuditProtocolStore
-	encoded    []byte
-	ref        RecordRefV1
-	dispatched bool
-	completed  bool
+	mutex         sync.Mutex
+	store         *AuditProtocolStore
+	encoded       []byte
+	ref           RecordRefV1
+	submissionRef RecordRefV1
+	submission    *BootstrapNetworkCleanupSubmissionV1
+	dispatched    bool
+	submitted     bool
+	completed     bool
 }
 
 func (claim *NetworkCleanupClaim) Record() (BootstrapNetworkCleanupV1, error) {
@@ -227,6 +235,14 @@ func (store *AuditProtocolStore) claimNetworkResourceCleanup(ctx context.Context
 	record := BootstrapNetworkCleanupV1{CompensationEvidence: compensation, Schema: networkCleanupSchema, Authorization: auth, CreationClaim: claimRef,
 		CreationResult: RecordRefV1{Name: resultName.String(), Descriptor: ProviderDescriptor(resultObject.Descriptor), RecordSHA256: result.RecordSHA256},
 		Resource:       *selected}
+	if auth.Phase == bootstrap.IntentNetwork {
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return nil, invalidBootstrapRecord("cleanup request identity")
+		}
+		nonce[6], nonce[8] = (nonce[6]&15)|64, (nonce[8]&63)|128
+		record.RequestID = fmt.Sprintf("%x-%x-%x-%x-%x", nonce[0:4], nonce[4:6], nonce[6:8], nonce[8:10], nonce[10:16])
+	}
 	encoded, err := sealBootstrapRecord(&record)
 	if err != nil {
 		return nil, err
@@ -306,6 +322,7 @@ type NetworkCleanupOutcome struct {
 type BootstrapNetworkCleanupResultV1 struct {
 	Schema        string                `json:"schema"`
 	Claim         RecordRefV1           `json:"claim"`
+	Submission    *RecordRefV1          `json:"submission,omitempty"`
 	IncarnationID string                `json:"incarnationId"`
 	Outcome       NetworkCleanupOutcome `json:"outcome"`
 	RecordedAt    time.Time             `json:"recordedAt"`
@@ -320,6 +337,10 @@ func (value *BootstrapNetworkCleanupResultV1) validateCore() error {
 		!sha256Pattern.MatchString(value.Claim.RecordSHA256) || !validListedAuditName(value.Claim.Name) ||
 		!validComputeIncarnation(value.IncarnationID) || !validUTC(value.RecordedAt) || value.RecordedAt.Before(value.Claim.Descriptor.TimeCreated) {
 		return invalidBootstrapRecord("cleanup result")
+	}
+	if value.Submission != nil && (!validDescriptor(value.Submission.Descriptor) || !validListedAuditName(value.Submission.Name) ||
+		!sha256Pattern.MatchString(value.Submission.RecordSHA256) || value.RecordedAt.Before(value.Submission.Descriptor.TimeCreated)) {
+		return invalidBootstrapRecord("cleanup submission reference")
 	}
 	outcome := value.Outcome
 	hasOperation := outcome.OperationID != "" || outcome.OperationName != "" || outcome.InsertTime != nil || outcome.EndTime != nil
@@ -357,8 +378,33 @@ func (claim *NetworkCleanupClaim) RecordOutcome(ctx context.Context, outcome Net
 	if err != nil {
 		return RecordRefV1{}, err
 	}
+	if record.RequestID != "" && claim.submissionRef.Descriptor.Generation == 0 {
+		return RecordRefV1{}, invalidBootstrapRecord("cleanup submission not verified")
+	}
+	if record.RequestID != "" {
+		if claim.submission == nil || claim.submission.RequestID != record.RequestID || claim.submission.IncarnationID != record.Resource.NetworkCreation.IncarnationID {
+			return RecordRefV1{}, invalidBootstrapRecord("cleanup submission binding")
+		}
+		s := claim.submission.Submission
+		if s.OperationID == "" {
+			if outcome.VerifiedAbsent || outcome.OperationID != "" || outcome.OperationName != "" || outcome.InsertTime != nil || outcome.EndTime != nil {
+				return RecordRefV1{}, invalidBootstrapRecord("cleanup unobserved operation")
+			}
+		} else {
+			hasOutcomeOperation := outcome.OperationID != "" || outcome.OperationName != "" || outcome.InsertTime != nil || outcome.EndTime != nil
+			if outcome.VerifiedAbsent && !s.TransportSucceeded ||
+				(hasOutcomeOperation && (outcome.OperationID != s.OperationID || outcome.OperationName != s.OperationName || outcome.InsertTime == nil || !outcome.InsertTime.Equal(*s.InsertTime) || outcome.EndTime == nil || (s.EndTime != nil && !outcome.EndTime.Equal(*s.EndTime)))) ||
+				(!hasOutcomeOperation && outcome.VerifiedAbsent) {
+				return RecordRefV1{}, invalidBootstrapRecord("cleanup original operation changed")
+			}
+		}
+	}
 	result := BootstrapNetworkCleanupResultV1{Schema: networkCleanupSchema + "/result", Claim: claim.ref,
 		IncarnationID: record.Resource.NetworkCreation.IncarnationID, Outcome: outcome, RecordedAt: now}
+	if record.RequestID != "" {
+		ref := claim.submissionRef
+		result.Submission = &ref
+	}
 	encoded, err := sealBootstrapRecord(&result)
 	if err != nil {
 		return RecordRefV1{}, err

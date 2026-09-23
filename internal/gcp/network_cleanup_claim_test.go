@@ -5,7 +5,10 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -183,57 +186,132 @@ func durableCleanupKindFixture(t *testing.T, kind bootstrap.IntentKind) (*contro
 }
 
 func TestNetworkCleanupClaimConnectsImmutableIntentToNumericDeletion(t *testing.T) {
-	for _, canceled := range []bool{false, true} {
-		t.Run(map[bool]string{false: "success", true: "canceled"}[canceled], func(t *testing.T) {
+	for _, ambiguous := range []bool{false, true} {
+		t.Run(map[bool]string{false: "success", true: "ambiguous transport"}[ambiguous], func(t *testing.T) {
 			claim, target, now, audit := durableNetworkCleanupFixture(t)
-			script := networkDeleteScript()
-			for i := range script {
-				script[i].stdout = strings.ReplaceAll(script[i].stdout, fixedClock().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
-			}
-			if canceled {
-				script[7] = networkFakeStep{err: context.Canceled}
-			}
-			client, fake := testNetworkClient(t, script...)
-			client.clock = func() time.Time { return now }
+			client, sdkConfig, calls := networkCleanupProcessFixture(t, claim, now, ambiguous)
 			result, err := client.CompensateNetworkClaim(context.Background(), claim, target)
-			if canceled {
+			if ambiguous {
 				if err == nil || result.VerifiedAbsent || result.Deletion != nil {
-					t.Fatalf("cancellation promoted: %#v %v", result, err)
+					t.Fatalf("ambiguous response promoted: %#v %v", result, err)
 				}
 			} else if err != nil || !result.VerifiedAbsent || result.Deletion == nil {
 				t.Fatalf("cleanup: %#v %v", result, err)
 			}
-			if result.ResultRef.Descriptor.Generation == 0 {
-				t.Fatal("no durable outcome")
+			if result.SubmissionRef.Descriptor.Generation == 0 || result.ResultRef.Descriptor.Generation == 0 {
+				t.Fatal("no durable submission or outcome")
 			}
-			found := false
+			found := map[string]bool{}
 			for _, name := range audit.Names() {
-				if name == result.ResultRef.Name {
-					found = true
+				found[name] = true
+			}
+			if !found[result.SubmissionRef.Name] || !found[result.ResultRef.Name] {
+				t.Fatal("submission or outcome absent from immutable storage")
+			}
+			first, readErr := os.ReadFile(calls)
+			if readErr != nil || strings.Count(string(first), `"networkId":"1001"`) != 1 ||
+				strings.Count(string(first), `"requestId":"`+mustCleanupRequestID(t, claim)+`"`) != 1 {
+				t.Fatalf("numeric SDK dispatch missing or repeated: %v", readErr)
+			}
+			for _, call := range commandLog(t, sdkConfig) {
+				if strings.Contains(call, " compute networks delete ") {
+					t.Fatal("name-based gcloud deletion dispatched")
 				}
 			}
-			if !found {
-				t.Fatal("outcome reference not in immutable storage")
-			}
-			deletes := 0
-			for _, call := range fake.calls {
-				if len(call) > 3 && call[2] == "delete" {
-					deletes++
-					if call[3] != networkIncarnation {
-						t.Fatal("name-only delete")
-					}
-				}
-			}
-			if deletes != 1 {
-				t.Fatalf("delete count %d", deletes)
-			}
-			before := len(fake.calls)
 			_, retryErr := client.CompensateNetworkClaim(context.Background(), claim, target)
-			if retryErr == nil || len(fake.calls) > before+7 {
+			after, readErr := os.ReadFile(calls)
+			if retryErr == nil || readErr != nil || string(after) != string(first) {
 				t.Fatal("consumed capability retried mutation")
 			}
 		})
 	}
+}
+
+func TestNetworkCleanupClaimRejectsReplacementDuringAbsenceReadback(t *testing.T) {
+	claim, target, now, _ := durableNetworkCleanupFixture(t)
+	client, sdkConfig, calls := networkCleanupProcessFixture(t, claim, now, false)
+	scriptResponse(t, sdkConfig, "compute_networks_list.2", `[{"id":"9999","name":"ctrldb-test-vpc"}]`, 0)
+	result, err := client.CompensateNetworkClaim(context.Background(), claim, target)
+	if err == nil || result.VerifiedAbsent || result.Deletion == nil || result.Deletion.OperationID != "4001" ||
+		result.SubmissionRef.Descriptor.Generation == 0 || result.ResultRef.Descriptor.Generation == 0 {
+		t.Fatalf("replacement was promoted or original operation lost: %#v %v", result, err)
+	}
+	first, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CompensateNetworkClaim(context.Background(), claim, target); err == nil {
+		t.Fatal("replacement permitted retry")
+	}
+	after, err := os.ReadFile(calls)
+	if err != nil || string(first) != string(after) {
+		t.Fatal("replacement caused a second delete")
+	}
+}
+
+func mustCleanupRequestID(t *testing.T, claim *control.NetworkCleanupClaim) string {
+	t.Helper()
+	record, err := claim.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record.RequestID
+}
+
+func networkCleanupProcessFixture(t *testing.T, claim *control.NetworkCleanupClaim, now time.Time, ambiguous bool) (*NetworkClient, string, string) {
+	t.Helper()
+	reader, sdkConfig := testReadClient(t, "supported-version-586.0.0", 30*time.Second)
+	if err := os.Mkdir(filepath.Join(sdkConfig, "responses"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	boundary := reader.boundary
+	python := filepath.Join(t.TempDir(), "python")
+	calls := filepath.Join(t.TempDir(), "numeric-delete-calls")
+	requestID := mustCleanupRequestID(t, claim)
+	op := map[string]any{
+		"kind": "compute#operation", "id": "4001", "name": "operation-deletion",
+		"selfLink": computeBase + "global/operations/operation-deletion",
+		"targetId": networkIncarnation, "targetLink": computeBase + "global/networks/" + networkIncarnation,
+		"clientOperationId": requestID, "operationType": "delete", "user": networkTestAccount,
+		"status": "DONE", "progress": 100, "insertTime": now, "startTime": now, "endTime": now,
+	}
+	operation, err := json.Marshal(op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	script := "#!/bin/sh\n[ \"$1\" = -I ] || exit 10\n[ \"$2\" = -S ] || exit 10\n[ \"$3\" = -c ] || exit 10\nprintf '%s\\n' \"$4\" \"$5\" \"$6\" >> " + quote(calls) + "\n"
+	if !ambiguous {
+		script += "printf %s " + quote(string(operation)) + "\n"
+	} else {
+		script += "exit 23\n"
+	}
+	if err := os.WriteFile(python, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	info := map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"},
+		"installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(boundary.resolvedExecutable))}}
+	infoJSON, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptResponse(t, sdkConfig, "info", string(infoJSON), 0)
+	issued := strings.ReplaceAll(networkInsertionFixture(), fixedClock().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	routes := strings.ReplaceAll(networkRoutesFixture(), fixedClock().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	network := strings.ReplaceAll(presentNetwork, fixedClock().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	scriptResponseSequence(t, sdkConfig, "compute_operations_list", issued, "[]")
+	scriptResponseSequence(t, sdkConfig, "compute_routes_list", routes, "[]", "[]")
+	scriptResponseSequence(t, sdkConfig, "compute_networks_list", network, "[]", "[]")
+	for _, key := range []string{"compute_networks_subnets_list", "compute_routers_list", "compute_firewall-rules_list"} {
+		scriptResponse(t, sdkConfig, key, "[]", 0)
+	}
+	scriptResponse(t, sdkConfig, "compute_operations_describe_operation-deletion", string(operation), 0)
+	client, err := NewNetworkClient(NetworkClientOptions{GcloudPath: reader.executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(),
+		CloudSDKConfig: sdkConfig, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client, sdkConfig, calls
 }
 
 func TestNetworkCleanupClaimRejectsZeroCapabilityWithoutProvider(t *testing.T) {

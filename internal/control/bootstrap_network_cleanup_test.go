@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -85,6 +86,21 @@ func cleanupResourceStoreFixture(t *testing.T, step string, staged ...bool) (*Au
 	return store, audit, state, authorization, coordinator.options.Clock
 }
 
+func recordCleanupSubmissionFixture(t *testing.T, claim *NetworkCleanupClaim, now time.Time, completed bool) RecordRefV1 {
+	t.Helper()
+	submission := NetworkCleanupSubmission{DispatchedAt: now, ReceivedAt: now, TransportSucceeded: completed}
+	if completed {
+		submission.OperationID, submission.OperationName, submission.OperationStatus = "4001", "operation-deletion", "DONE"
+		submission.InsertTime, submission.EndTime = &now, &now
+		submission.ResponseSHA256 = strings.Repeat("a", 64)
+	}
+	ref, err := claim.RecordSubmission(context.Background(), submission, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ref
+}
+
 func TestNetworkCleanupIntentIsDurableBoundAndSingleUse(t *testing.T) {
 	store, audit, state, auth, clock := cleanupStoreFixture(t)
 	claim, err := store.ClaimNetworkCleanup(context.Background(), auth, cleanupPermissionFixture(t, store, auth))
@@ -126,6 +142,13 @@ func TestNetworkCleanupIntentIsDurableBoundAndSingleUse(t *testing.T) {
 		t.Fatalf("%d dispatch capabilities", successes)
 	}
 	at := clock()
+	if _, err := claim.RecordOutcome(context.Background(), NetworkCleanupOutcome{}, at); err == nil {
+		t.Fatal("outcome without durable original submission")
+	}
+	submissionRef := recordCleanupSubmissionFixture(t, claim, at, true)
+	if _, err := claim.RecordSubmission(context.Background(), NetworkCleanupSubmission{}, at); err == nil {
+		t.Fatal("original submission overwritten")
+	}
 	ref, err := claim.RecordOutcome(context.Background(), NetworkCleanupOutcome{VerifiedAbsent: true, OperationID: "4001",
 		OperationName: "operation-deletion", InsertTime: &at, EndTime: &at}, clock())
 	if err != nil {
@@ -140,7 +163,7 @@ func TestNetworkCleanupIntentIsDurableBoundAndSingleUse(t *testing.T) {
 		t.Fatalf("result durability: %v", err)
 	}
 	result, err := ParseBootstrapNetworkCleanupResultV1(object.Content)
-	if err != nil || !result.Outcome.VerifiedAbsent || result.IncarnationID != "1001" {
+	if err != nil || !result.Outcome.VerifiedAbsent || result.IncarnationID != "1001" || result.Submission == nil || *result.Submission != submissionRef {
 		t.Fatalf("result: %#v %v", result, err)
 	}
 	if _, err := claim.RecordOutcome(context.Background(), NetworkCleanupOutcome{}, clock()); err == nil {
@@ -195,6 +218,7 @@ func TestNetworkCleanupKeepsUnknownOutcomeAfterCancellation(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	recordCleanupSubmissionFixture(t, claim, clock(), false)
 	ref, err := claim.RecordOutcome(context.WithoutCancel(canceled), NetworkCleanupOutcome{}, clock())
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +237,40 @@ func TestNetworkCleanupKeepsUnknownOutcomeAfterCancellation(t *testing.T) {
 	}
 	if err := claim.BeginDispatch(context.Background(), clock()); err == nil {
 		t.Fatal("unknown deletion retried")
+	}
+}
+
+func TestNetworkCleanupSubmissionBindsFinalOperation(t *testing.T) {
+	store, _, _, auth, clock := cleanupStoreFixture(t)
+	claim, err := store.ClaimNetworkCleanup(context.Background(), auth, cleanupPermissionFixture(t, store, auth))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claim.BeginDispatch(context.Background(), clock()); err != nil {
+		t.Fatal(err)
+	}
+	at := clock()
+	wrong := NetworkCleanupSubmission{DispatchedAt: at, ReceivedAt: at, ResponseSHA256: strings.Repeat("a", 64),
+		OperationID: "4001", OperationName: "operation-deletion", OperationStatus: "DONE", InsertTime: &at, EndTime: &at,
+		TransportSucceeded: true}
+	wrong.InsertTime = new(time.Time)
+	*wrong.InsertTime = at.Add(time.Second)
+	if _, err := claim.RecordSubmission(context.Background(), wrong, at); err == nil {
+		t.Fatal("future provider operation accepted")
+	}
+	recordCleanupSubmissionFixture(t, claim, at, true)
+	for _, changed := range []NetworkCleanupOutcome{
+		{VerifiedAbsent: true, OperationID: "4002", OperationName: "operation-deletion", InsertTime: &at, EndTime: &at},
+		{VerifiedAbsent: true, OperationID: "4001", OperationName: "replacement-operation", InsertTime: &at, EndTime: &at},
+		{VerifiedAbsent: true, OperationID: "4001", OperationName: "operation-deletion", InsertTime: &at},
+	} {
+		if _, err := claim.RecordOutcome(context.Background(), changed, clock()); err == nil {
+			t.Fatal("foreign or incomplete operation promoted")
+		}
+	}
+	if _, err := claim.RecordOutcome(context.Background(), NetworkCleanupOutcome{VerifiedAbsent: true,
+		OperationID: "4001", OperationName: "operation-deletion", InsertTime: &at, EndTime: &at}, clock()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -289,7 +347,7 @@ func TestNetworkCleanupRefusesOriginalEvidenceOutsideOwnership(t *testing.T) {
 
 type cleanupAmbiguousAudit struct {
 	*MemoryAuditStore
-	failResult bool
+	failResult, failSubmission bool
 }
 
 func (store *cleanupAmbiguousAudit) Create(ctx context.Context, name AuditObjectName, content []byte) (ObjectDescriptor, error) {
@@ -297,11 +355,38 @@ func (store *cleanupAmbiguousAudit) Create(ctx context.Context, name AuditObject
 	suffix := "-claim.json"
 	if store.failResult {
 		suffix = "-result.json"
+	} else if store.failSubmission {
+		suffix = "-submission.json"
 	}
 	if err == nil && bytes.Contains([]byte(name.String()), []byte("/cleanup/")) && bytes.HasSuffix([]byte(name.String()), []byte(suffix)) {
 		return ObjectDescriptor{}, errors.New("ambiguous synthetic upload")
 	}
 	return descriptor, err
+}
+
+func TestNetworkCleanupNeverAdoptsAmbiguousSubmission(t *testing.T) {
+	store, audit, _, auth, clock := cleanupStoreFixture(t)
+	store.audit = &cleanupAmbiguousAudit{MemoryAuditStore: audit, failSubmission: true}
+	claim, err := store.ClaimNetworkCleanup(context.Background(), auth, cleanupPermissionFixture(t, store, auth))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claim.BeginDispatch(context.Background(), clock()); err != nil {
+		t.Fatal(err)
+	}
+	unknown := NetworkCleanupSubmission{DispatchedAt: clock(), ReceivedAt: clock()}
+	if _, err := claim.RecordSubmission(context.Background(), unknown, clock()); err == nil {
+		t.Fatal("ambiguous submission reported durable")
+	}
+	if _, err := claim.RecordSubmission(context.Background(), unknown, clock()); err == nil {
+		t.Fatal("ambiguous submission retried")
+	}
+	if _, err := claim.RecordOutcome(context.Background(), NetworkCleanupOutcome{}, clock()); err == nil {
+		t.Fatal("unverified submission promoted to result")
+	}
+	if err := claim.BeginDispatch(context.Background(), clock()); err == nil {
+		t.Fatal("deletion retried after ambiguous submission")
+	}
 }
 
 func TestNetworkCleanupNeverAdoptsAmbiguousJournalWrite(t *testing.T) {

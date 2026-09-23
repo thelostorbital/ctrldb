@@ -19,6 +19,7 @@ type NetworkCleanupResult struct {
 	ProviderID     string
 	IncarnationID  string
 	Deletion       *NetworkDeletionEvidence
+	SubmissionRef  control.RecordRefV1
 	ResultRef      control.RecordRefV1
 	VerifiedAbsent bool
 }
@@ -93,7 +94,7 @@ func (client *NetworkClient) CompensateNetworkClaim(ctx context.Context, claim *
 	stepContext, cancel := context.WithTimeout(ctx, stepTimeout(intent))
 	defer cancel()
 	dispatched := false
-	receipt, deleteErr := client.deleteRecordedNetwork(stepContext, item, func() error {
+	authorize := func() error {
 		if err := client.validateNetworkAuthorization(authorization, intent, target.Preflight); err != nil {
 			return err
 		}
@@ -106,8 +107,22 @@ func (client *NetworkClient) CompensateNetworkClaim(ctx context.Context, claim *
 			return err
 		}
 		return nil
-	})
-	result := NetworkCleanupResult{ProviderID: resource.ProviderID, IncarnationID: proof.IncarnationID, Deletion: receipt}
+	}
+	var receipt *NetworkDeletionEvidence
+	var deleteErr error
+	var submissionRef control.RecordRefV1
+	if resource.Kind == bootstrap.ResourceNetwork {
+		receipt, deleteErr = client.deleteClaimedNetworkByID(stepContext, item, record.RequestID, authorize, func(submission control.NetworkCleanupSubmission) error {
+			evidenceContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			var err error
+			submissionRef, err = claim.RecordSubmission(evidenceContext, submission, client.clock().UTC())
+			return err
+		})
+	} else {
+		receipt, deleteErr = client.deleteRecordedNetwork(stepContext, item, authorize)
+	}
+	result := NetworkCleanupResult{ProviderID: resource.ProviderID, IncarnationID: proof.IncarnationID, Deletion: receipt, SubmissionRef: submissionRef}
 	if !dispatched {
 		return result, deleteErr
 	}

@@ -80,3 +80,12 @@ clock rollback, changed local evidence, or a competing generation rejects the
 observation. A durable readback record is saved before returning the handle.
 This verifies the object only: bucket custody, complete deployment admission,
 and continuous ownership still require their own checks.
+
+Current-lock discovery requires fresh control-access evidence and the reviewed
+original bucket. It verifies unchanged bucket identity/settings around the lock
+reads, and unchanged account/project identity around the whole observation.
+Absence must be observed twice; present records use a generation-pinned read
+between matching current-generation observations. Foreign records, bucket
+replacement, changed metadata, malformed evidence and expiry are refused. A held
+record remains held even when its lease has expired; discovery never converts
+expiry into release or takeover permission.

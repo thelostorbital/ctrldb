@@ -1,0 +1,210 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRuntime, control.DeploymentApproval, deploymentControlAccess, string) {
+	t.Helper()
+	c, sdk, a, original, bucket := deploymentControlAccessFixture(t)
+	now := fixedClock()
+	profile, _, err := deploymentControlTarget(a, original, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := provision.Parse(a.PlanJSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := plan.ControlBucketRequest(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucketRaw := backupBucketJSON(t, bucket)
+	settings, err := compareDeploymentControlBucket(bucketRaw, profile, original, request, "123456789", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := json.Marshal(map[string]string{"BucketSettingsSHA256": settings})
+	// Synthetic access observation; the separate access-reader tests exercise
+	// credential and allow/deny/PAB verification. This test covers its consumer.
+	access := deploymentControlAccess{scope: a.Scope(), original: original, projectNumber: "123456789", observedAt: now, validUntil: now.Add(time.Minute), document: doc}
+	key := "storage_buckets_describe_gs:__" + original.Identity.Name
+	scriptResponse(t, sdk, key, string(bucketRaw), 0)
+	target := deploymentLockInsertTargetFixture(t)
+	r, err := control.ParseLockRecordV2(target.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Project = a.Scope().Project
+	r.Environment = a.Scope().Environment
+	if mode == "held-expired" {
+		acquired, heartbeat, lease, authorized := now.Add(-time.Hour), now.Add(-59*time.Minute), now.Add(-54*time.Minute), now.Add(time.Hour)
+		r.AcquiredAt, r.HeartbeatAt, r.LeaseUntil, r.AuthorizationValidUntil = &acquired, &heartbeat, &lease, &authorized
+		r.Client.HeartbeatSequence = 2
+	} else {
+		r, err = control.ReleasedLockRecordV2(r, "0.1.1-dev")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mode == "foreign-environment" {
+		r.Environment = "foreign"
+	}
+	_, content, err := control.SealLockRecordV2(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := control.LockObjectName(a.Scope().Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor := control.DescribeContent(content)
+	var sum [4]byte
+	binary.BigEndian.PutUint32(sum[:], descriptor.CRC32C)
+	metadata := map[string]any{"bucket": original.Identity.Name, "name": name.String(), "generation": "124", "metageneration": "1", "size": strconv.Itoa(len(content)), "crc32c_hash": base64.StdEncoding.EncodeToString(sum[:]), "timeCreated": now.Add(-time.Second).Format(time.RFC3339Nano)}
+	encode := func() string {
+		raw, err := json.Marshal([]map[string]any{metadata})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	switch mode {
+	case "metadata-alias":
+		metadata["Generation"] = metadata["generation"]
+		delete(metadata, "generation")
+	case "metadata-null":
+		metadata["size"] = nil
+	case "future-object":
+		metadata["timeCreated"] = now.Add(time.Second).Format(time.RFC3339Nano)
+	case "object-before-bucket":
+		metadata["timeCreated"] = original.TimeCreated.Add(-time.Second).Format(time.RFC3339Nano)
+	}
+	before, after := encode(), encode()
+	switch mode {
+	case "absent":
+		before, after = "[]", "[]"
+	case "appeared":
+		before = "[]"
+	case "disappeared":
+		after = "[]"
+	case "replaced":
+		metadata["generation"] = "125"
+		after = encode()
+	case "bucket-replaced":
+		bucket["generation"] = "1234567890123457"
+		scriptResponseSequence(t, sdk, key, string(bucketRaw), string(backupBucketJSON(t, bucket)))
+	case "bucket-settings":
+		bucket["metageneration"] = "7"
+		scriptResponseSequence(t, sdk, key, string(bucketRaw), string(backupBucketJSON(t, bucket)))
+	case "foreign-project":
+		access.projectNumber = "987654321"
+	case "expired-access":
+		access.validUntil = now
+	}
+	python := filepath.Join(t.TempDir(), "python")
+	count := python + ".once"
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	script := "#!/bin/sh\nif [ -e " + quote(count) + " ]; then printf '%s' " + quote(after) + "; else printf x > " + quote(count) + "; printf '%s' " + quote(before) + "; fi\n"
+	if mode == "denied" {
+		script += "exit 23\n"
+	}
+	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(python)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
+	pinned := objectURL(original.Identity.Name, name.String()) + "#124"
+	if mode == "corrupt" {
+		content = append(content, ' ')
+	}
+	scriptResponse(t, sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(content), 0)
+	return c, runtime, a, access, sdk
+}
+
+func TestCurrentDeploymentLockDistinguishesAbsentReleasedAndExpiredHeld(t *testing.T) {
+	for _, mode := range []string{"absent", "released", "held-expired"} {
+		t.Run(mode, func(t *testing.T) {
+			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			result, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
+			if err != nil || !result.freshFor(a, access.original, fixedClock()) || result.validUntil != access.validUntil {
+				t.Fatal("observation", err)
+			}
+			if result.exists != (mode != "absent") {
+				t.Fatal("wrong existence")
+			}
+			if mode == "held-expired" && (result.handle.Record.State != control.LockStateHeld || !result.handle.Record.LeaseUntil.Before(fixedClock())) {
+				t.Fatal("expired owner inferred released")
+			}
+			if mode == "released" && result.handle.Record.State != control.LockStateReleased {
+				t.Fatal("released state lost")
+			}
+			cats := 0
+			for _, line := range commandLog(t, sdk) {
+				if strings.HasPrefix(line, "storage cat ") {
+					cats++
+					if !strings.Contains(line, "#124") {
+						t.Fatal("unpinned read")
+					}
+				}
+			}
+			if (mode == "absent" && cats != 0) || (mode != "absent" && cats != 1) {
+				t.Fatal("media read count", cats)
+			}
+			if result.freshFor(a, access.original, result.validUntil) {
+				t.Fatal("expiry extended")
+			}
+		})
+	}
+}
+
+func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
+	for _, mode := range []string{"appeared", "disappeared", "replaced", "bucket-replaced", "bucket-settings", "foreign-project", "expired-access", "foreign-environment", "metadata-alias", "metadata-null", "future-object", "object-before-bucket", "corrupt", "denied", "rollback", "expires-during-read", "canceled", "missing-approval", "missing-access"} {
+		t.Run(mode, func(t *testing.T) {
+			c, runtime, a, access, _ := currentDeploymentLockFixture(t, mode)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch mode {
+			case "rollback":
+				c.clock = func() time.Time { return fixedClock().Add(-time.Second) }
+			case "expires-during-read":
+				calls := 0
+				c.clock = func() time.Time {
+					calls++
+					if calls > 4 {
+						return fixedClock().Add(time.Minute)
+					}
+					return fixedClock()
+				}
+			case "canceled":
+				cancel()
+			case "missing-approval":
+				a = control.DeploymentApproval{}
+			case "missing-access":
+				access = deploymentControlAccess{}
+			}
+			result, err := c.observeDeploymentLock(ctx, runtime, a, access)
+			if err == nil || result.exists || len(result.document) != 0 || len(result.handle.Bytes) != 0 {
+				t.Fatal("ambiguous baseline accepted", err)
+			}
+		})
+	}
+}

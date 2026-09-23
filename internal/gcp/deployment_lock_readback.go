@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 // verifyReadback accepts only a successful in-process journal, never imported
@@ -59,17 +58,11 @@ func (j *deploymentLockWriteJournal) verifyReadback(ctx context.Context, c *Read
 		return fail()
 	}
 	readMetadata := func() ([]byte, error) {
-		request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 16 << 10, StderrLimitBytes: 1024}
-		result, err := c.boundary.runSDKRecordRead(ctx, request, j.writeRuntime, sdkRecordReadTarget{Account: target.Account, Project: target.Project, Bucket: target.Bucket, Object: target.Object, Mode: "get"})
-		if err != nil || result.Stderr.String() != "" || !fresh() {
+		raw, observed, exists, err := c.readDeploymentLockMetadata(ctx, j.writeRuntime, sdkRecordReadTarget{Account: target.Account, Project: target.Project, Bucket: target.Bucket, Object: target.Object, Mode: "get"})
+		if err != nil || !fresh() || !exists || observed != *j.submitted {
 			return nil, errDeploymentLockInsert
 		}
-		observed, exists, err := parseObjectDescriptor(result.Stdout, target.Bucket, target.Object)
-		var metadata []objectWireV560
-		if err != nil || !exists || observed != *j.submitted || decodeVersionJSON(result.Stdout, &metadata) != nil || len(metadata) != 1 || string(metadata[0].Metageneration) != "1" || metadata[0].Generation != strconv.FormatUint(uint64(j.submitted.Generation), 10) {
-			return nil, errDeploymentLockInsert
-		}
-		return bytes.Clone(result.Stdout), nil
+		return raw, nil
 	}
 	before, err := readMetadata()
 	if err != nil {

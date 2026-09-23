@@ -163,7 +163,8 @@ func TestProcessBoundaryRejectsExecutableReplacementBeforeRun(t *testing.T) {
 }
 
 func TestProcessBoundaryClassifiesCancellationAndTimeout(t *testing.T) {
-	t.Parallel()
+	// Process launch can be delayed substantially by parallel provider fixtures.
+	// Keep this timing assertion serial and well below the helper's five-second sleep.
 
 	executable := helperExecutable(t)
 	boundary := mustProcessBoundary(t, executable)
@@ -178,14 +179,14 @@ func TestProcessBoundaryClassifiesCancellationAndTimeout(t *testing.T) {
 
 	request = validProcessRequest(executable)
 	request.Arguments = helperArguments("sleep")
-	request.Timeout = 50 * time.Millisecond
+	request.Timeout = 500 * time.Millisecond
 	result, err = boundary.Run(context.Background(), request)
 	assertProcessFailure(t, err, processFailureTimeout)
 	assertFailureResultHasNoStdout(t, result)
 
 	request = validProcessRequest(executable)
 	request.Arguments = helperArguments("overflow-stderr-sleep")
-	request.Timeout = 50 * time.Millisecond
+	request.Timeout = 500 * time.Millisecond
 	request.StderrLimitBytes = 32
 	result, err = boundary.Run(context.Background(), request)
 	assertProcessFailure(t, err, processFailureTimeout)
@@ -194,7 +195,7 @@ func TestProcessBoundaryClassifiesCancellationAndTimeout(t *testing.T) {
 		t.Fatalf("timeout overflow stderr = %q, want discarded diagnostics", result.Stderr.String())
 	}
 
-	deadline, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	deadline, stop := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer stop()
 	request = validProcessRequest(executable)
 	request.Arguments = helperArguments("sleep")

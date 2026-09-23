@@ -5,12 +5,73 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestProvisioningBackupGrowthRejectsUndercoverageBeforeProvider(t *testing.T) {
+	dir := t.TempDir()
+	planPath := filepath.Join(dir, "plan.json")
+	result := runCLI(t, Providers{Provisioning: planningCLIObserver(t, false), BootImage: planningImageObserver{}, BootMetadata: planningMetadataObserver{}}, fixedNow, "provision", "plan", "--manifest", provisioningCLIManifest(t), "--account", fixtureAccount, "--plan-out", planPath)
+	if result.code != ExitOK {
+		t.Fatal(result)
+	}
+	raw, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan struct {
+		DocumentSHA256 string `json:"documentSha256"`
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil || plan.DocumentSHA256 == "" {
+		t.Fatal("plan fixture", err)
+	}
+	for _, fault := range []string{"home-capacity", "dr-capacity", "home-writes", "dr-writes", "copy", "interval", "plan"} {
+		t.Run(fault, func(t *testing.T) {
+			buckets := []map[string]any{}
+			for _, id := range []string{"audit", "control", "backup", "dr-backup"} {
+				capacity, writes := 100, 4
+				if (fault == "home-capacity" && id == "backup") || (fault == "dr-capacity" && id == "dr-backup") {
+					capacity = 39
+				}
+				if (fault == "home-writes" && id == "backup") || (fault == "dr-writes" && id == "dr-backup") {
+					writes = 3
+				}
+				buckets = append(buckets, map[string]any{"resourceId": id, "liveBytes": capacity, "noncurrentBytes": 0, "softDeletedBytes": 0, "classAOperations": writes, "classBOperations": 0})
+			}
+			storage, err := json.Marshal(map[string]any{"schema": "StorageForecastV1", "planSha256": plan.DocumentSHA256, "seconds": 60, "buckets": buckets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			hash, seconds, copyBytes := plan.DocumentSHA256, 60, "40"
+			if fault == "plan" {
+				hash = strings.Repeat("f", 64)
+			}
+			if fault == "interval" {
+				seconds = 61
+			}
+			if fault == "copy" {
+				copyBytes = "39"
+			}
+			growth := fmt.Sprintf(`{"schema":"BackupGrowthForecastV1","planSha256":%q,"seconds":%d,"startingHomeBytes":10,"startingDRBytes":20,"baseBackupCount":2,"bytesPerBaseBackup":15,"pitrBytes":7,"otherNewBytes":3}`, hash, seconds)
+			storagePath, growthPath := filepath.Join(dir, "storage.json"), filepath.Join(dir, "growth.json")
+			if err := os.WriteFile(storagePath, storage, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(growthPath, []byte(growth), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got := runCLI(t, Providers{}, fixedNow, "provision", "cost", "--plan", planPath, "--account", fixtureAccount, "--gcloud", "/nonexistent/gcloud", "--seconds", "60", "--storage-forecast", storagePath, "--backup-growth-forecast", growthPath, "--dr-copy-bytes", copyBytes, "--json")
+			if got.code != ExitPreconditionFailed || got.stdout != "" || !strings.Contains(got.stderr, "backup growth forecast requires matching") {
+				t.Fatal(got)
+			}
+		})
+	}
+}
 
 func TestProvisioningCostRejectsInvalidInputsBeforeProvider(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "plan.json")
@@ -561,6 +622,16 @@ func TestProvisioningRestoreOutputRetainsUsageAndEarliestExpiry(t *testing.T) {
 		out.Reset()
 		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, nil, nil, []byte(bad)); code != ExitError || out.Len() != 0 {
 			t.Fatal("partial output", code)
+		}
+	}
+}
+
+func TestProvisioningBackupGrowthRequiresStorageAndCopyForecasts(t *testing.T) {
+	base := []string{"provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "3600"}
+	for _, flags := range [][]string{{"--backup-growth-forecast", ""}, {"--backup-growth-forecast", "/missing/growth"}, {"--backup-growth-forecast", "/missing/growth", "--storage-forecast", "/missing/storage"}} {
+		got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), flags...)...)
+		if got.code != ExitUsage || got.stdout != "" {
+			t.Fatal(got)
 		}
 	}
 }

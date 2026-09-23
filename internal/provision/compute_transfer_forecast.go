@@ -60,7 +60,7 @@ func ParseComputeTransferForecast(raw []byte, p Plan, at time.Time) (ComputeTran
 	if len(raw) == 0 || len(raw) > MaxComputeTransferForecastBytes || !utf8.Valid(raw) || !json.Valid(raw) {
 		return fail()
 	}
-	fields, ok := transferForecastObject(raw, "schema", "planSha256", "seconds", "interzoneBytes", "routes")
+	fields, ok := exactForecastObject(raw, "schema", "planSha256", "seconds", "interzoneBytes", "routes")
 	if !ok {
 		return fail()
 	}
@@ -69,7 +69,7 @@ func ParseComputeTransferForecast(raw []byte, p Plan, at time.Time) (ComputeTran
 		return fail()
 	}
 	for _, route := range routes {
-		if _, ok := transferForecastObject(route, "sourceRegion", "destinationRegion", "bytes"); !ok {
+		if _, ok := exactForecastObject(route, "sourceRegion", "destinationRegion", "bytes"); !ok {
 			return fail()
 		}
 	}
@@ -120,7 +120,7 @@ func ParseComputeTransferForecast(raw []byte, p Plan, at time.Time) (ComputeTran
 }
 
 // Inspect each object before typed decoding can accept duplicates or case aliases.
-func transferForecastObject(raw []byte, names ...string) (map[string]json.RawMessage, bool) {
+func exactForecastObject(raw []byte, names ...string) (map[string]json.RawMessage, bool) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	start, err := d.Token()
 	if err != nil || start != json.Delim('{') {

@@ -18,12 +18,14 @@ import (
 // It excludes transfer, replication, other classes and other service charges.
 // It cannot authorize deployment or establish a spending cap.
 type StorageForecastCost struct {
-	forecast   []byte
-	seconds    int64
-	costs      []PlannedStorageCost
-	subtotal   int64
-	validUntil time.Time
-	document   []byte
+	growth          []byte
+	growthCopyBytes int64
+	forecast        []byte
+	seconds         int64
+	costs           []PlannedStorageCost
+	subtotal        int64
+	validUntil      time.Time
+	document        []byte
 }
 
 func (value StorageForecastCost) JSON() []byte { return bytes.Clone(value.document) }
@@ -154,4 +156,28 @@ func (client *ReadClient) ObserveStorageForecastCost(ctx context.Context, plan p
 		return fail()
 	}
 	return priceStorageForecast(plan, forecast, seconds, catalogs, finished)
+}
+
+// WithBackupGrowth attaches validated workload assumptions without changing
+// rates or extending evidence. It can only annotate this fresh opaque result.
+func (value StorageForecastCost) WithBackupGrowth(plan provision.Plan, forecast provision.StorageForecast, growth provision.BackupGrowthForecast, seconds, copyBytes int64, at time.Time) (StorageForecastCost, error) {
+	if len(value.growth) != 0 || !value.FreshFor(plan, forecast, seconds, at) || !growth.CoveredBy(plan, forecast, seconds, copyBytes, at) {
+		return StorageForecastCost{}, catalogReadError(ReadFailureInvalid)
+	}
+	var wire map[string]json.RawMessage
+	if json.Unmarshal(value.document, &wire) != nil || wire == nil {
+		return StorageForecastCost{}, catalogReadError(ReadFailureSchema)
+	}
+	value.growth = growth.JSON()
+	value.growthCopyBytes = copyBytes
+	wire["backupGrowthForecast"] = value.growth
+	raw, err := json.Marshal(wire)
+	if err != nil {
+		return StorageForecastCost{}, catalogReadError(ReadFailureSchema)
+	}
+	value.document = raw
+	return value, nil
+}
+func (value StorageForecastCost) FreshForBackupGrowth(plan provision.Plan, forecast provision.StorageForecast, growth provision.BackupGrowthForecast, seconds, copyBytes int64, at time.Time) bool {
+	return value.FreshFor(plan, forecast, seconds, at) && growth.CoveredBy(plan, forecast, seconds, copyBytes, at) && bytes.Equal(value.growth, growth.JSON()) && value.growthCopyBytes == copyBytes
 }

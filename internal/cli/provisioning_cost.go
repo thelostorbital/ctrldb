@@ -34,6 +34,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	copyBytes := set.Int64("dr-copy-bytes", -1, "forecast total bytes copied from home backup to DR; requires --storage-forecast")
 	transferPath := set.String("compute-transfer-forecast", "", "explicit directed private VM traffic bound to this plan and duration")
 	archivePath := set.String("audit-archive-forecast", "", "explicit audit Archive usage file bound to this plan and duration")
+	growthPath := set.String("backup-growth-forecast", "", "retained backup/PITR growth assumptions; requires storage forecast and DR copy bytes")
 	storagePath := set.String("storage-forecast", "", "explicit four-bucket forecast file bound to this plan and duration")
 	natVMs := set.Int64("nat-assigned-vms", -1, "forecast concurrent VMs using NAT; requires all four NAT inputs")
 	natIPs := set.Int64("nat-external-ips", -1, "forecast allocated NAT IP count")
@@ -50,6 +51,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	if err := set.Parse(args); err != nil || set.NArg() != 0 || *path == "" || *account == "" || *executable == "" || *seconds < 60 {
 		return ExitUsage
 	}
+	growthRequested := false
 	restoreRequested := false
 	transferRequested := false
 	networkLogsRequested := false
@@ -61,6 +63,9 @@ func (run *invocation) provisioningCost(args []string) int {
 	monitoringRequested := false
 	archiveRequested := false
 	set.Visit(func(f *flag.Flag) {
+		if f.Name == "backup-growth-forecast" {
+			growthRequested = true
+		}
 		if strings.HasPrefix(f.Name, "restore-") {
 			restoreRequested = true
 		}
@@ -92,7 +97,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			natRequested = true
 		}
 	})
-	if (transferRequested && *transferPath == "") || (internetRequested && *internetBytes < 0) || (archiveRequested && *archivePath == "") || (storageRequested && *storagePath == "") || (copyRequested && (!storageRequested || *copyBytes < 0)) {
+	if (growthRequested && (*growthPath == "" || !storageRequested || !copyRequested)) || (transferRequested && *transferPath == "") || (internetRequested && *internetBytes < 0) || (archiveRequested && *archivePath == "") || (storageRequested && *storagePath == "") || (copyRequested && (!storageRequested || *copyBytes < 0)) {
 		return ExitUsage
 	}
 	restoreUsage := gcp.RestoreComputeUsage{Runs: *restoreRuns, ComputeSecondsPerRun: *restoreCompute, DiskSecondsPerRun: *restoreDisk}
@@ -179,6 +184,19 @@ func (run *invocation) provisioningCost(args []string) int {
 		transferForecast, err = provision.ParseComputeTransferForecast(raw, plan, now)
 		if err != nil || !transferForecast.ForPlan(plan, *seconds, now) {
 			run.errorf("Compute transfer forecast must match this plan and duration")
+			return ExitPreconditionFailed
+		}
+	}
+	var growthForecast provision.BackupGrowthForecast
+	if growthRequested {
+		raw, err := readLocalArtifact(*growthPath, provision.MaxBackupGrowthForecastBytes)
+		if err != nil {
+			run.errorf("read backup growth forecast: %v", err)
+			return ExitPreconditionFailed
+		}
+		growthForecast, err = provision.ParseBackupGrowthForecast(raw, plan, now)
+		if err != nil || !growthForecast.CoveredBy(plan, forecast, *seconds, *copyBytes, now) {
+			run.errorf("backup growth forecast requires matching plan, interval, retained capacity, write operations and DR copy bytes")
 			return ExitPreconditionFailed
 		}
 	}
@@ -340,7 +358,21 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) || !storage.FreshFor(plan, forecast, *seconds, checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
+		if err != nil || ctx.Err() != nil {
+			run.errorf("component pricing expired before output")
+			return ExitStalePlan
+		}
+		if growthRequested {
+			storage, err = storage.WithBackupGrowth(plan, forecast, growthForecast, *seconds, *copyBytes, checked)
+			if err != nil {
+				run.errorf("backup growth forecast no longer matches storage pricing")
+				return ExitPreconditionFailed
+			}
+		}
+		storageFresh := func(at time.Time) bool {
+			return storage.FreshFor(plan, forecast, *seconds, at) && (!growthRequested || storage.FreshForBackupGrowth(plan, forecast, growthForecast, *seconds, *copyBytes, at))
+		}
+		if ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) || !storageFresh(checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -352,7 +384,7 @@ func (run *invocation) provisioningCost(args []string) int {
 				return ExitPreconditionFailed
 			}
 			final, err := run.costTime(checked)
-			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !restoreFresh(final) || !transferFresh(final) || !internetFresh(final) || !networkLogsFresh(final) || !servicesFresh(final) || !monitoringFresh(final) || !archiveFresh(final) || !storage.FreshFor(plan, forecast, *seconds, final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
+			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !restoreFresh(final) || !transferFresh(final) || !internetFresh(final) || !networkLogsFresh(final) || !servicesFresh(final) || !monitoringFresh(final) || !archiveFresh(final) || !storageFresh(final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
 				run.errorf("component pricing expired before output")
 				return ExitStalePlan
 			}

@@ -120,6 +120,7 @@ type BootImageReview struct {
 }
 
 type Review struct {
+	PolicySHA256             string                         `json:"policySha256"`
 	NetworkPermissions       []NetworkPermissionRequirement `json:"networkCreationPermissions,omitempty"`
 	MonthlyCostCeilingMicros int64                          `json:"monthlyCostCeilingMicros"`
 	EnforceCostCeiling       bool                           `json:"enforceCostCeiling"`
@@ -158,6 +159,10 @@ func (p Plan) Review(now time.Time) (Review, error) {
 	if err != nil {
 		return Review{}, rejected("review cost policy")
 	}
+	policy, err := config.BuildPolicySnapshot(document)
+	if err != nil {
+		return Review{}, rejected("review approval policy")
+	}
 	validity := "current"
 	if now.Before(wire.CreatedAt) {
 		validity = "not-yet-valid"
@@ -185,7 +190,7 @@ func (p Plan) Review(now time.Time) (Review, error) {
 	if err != nil {
 		return Review{}, err
 	}
-	return Review{NetworkPermissions: permissions, MonthlyCostCeilingMicros: configuration.MonthlyCostCeilingMicros(), EnforceCostCeiling: configuration.EnforceCostCeiling(), CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
+	return Review{PolicySHA256: policy.SHA256(), NetworkPermissions: permissions, MonthlyCostCeilingMicros: configuration.MonthlyCostCeilingMicros(), EnforceCostCeiling: configuration.EnforceCostCeiling(), CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
 }
 
 // PublicSourceInputs exposes detached review inputs only while the original

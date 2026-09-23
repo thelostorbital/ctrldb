@@ -49,6 +49,12 @@ refresh observations or approvals. Create a new plan after expiry or a manifest
 change. Keep the original private artifact: JSON output is a redacted display
 and is not a substitute for the saved hashed document.
 
+The review also reports `policySha256`, using the existing canonical policy
+snapshot over `spec.policy`, `spec.capacity`, `spec.access`, and
+`spec.gcp.identity`. This is the proposed policy fingerprint for comparison with
+stored approval. It does not establish that approval. The full document hash
+continues to bind infrastructure and every other saved-plan input.
+
 The plan lists outstanding execution blockers. Software pins identify candidate
 bytes; they do not establish security acceptance or successful installation.
 `mutationReady` and `approvalReady` remain false. There is no usable

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -22,6 +23,24 @@ func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
 	result := runCLI(t, Providers{Provisioning: planningCLIObserver(t, false), BootImage: planningImageObserver{}, BootMetadata: planningMetadataObserver{}}, fixedNow, "provision", "plan", "--manifest", provisioningCLIManifest(t), "--account", fixtureAccount, "--plan-out", path)
 	if result.code != ExitOK {
 		t.Fatal(result)
+	}
+	planBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		Manifest json.RawMessage `json:"manifest"`
+	}
+	if json.Unmarshal(planBytes, &saved) != nil {
+		t.Fatal("saved plan")
+	}
+	document, err := config.DecodeManifest(saved.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := config.BuildPolicySnapshot(document)
+	if err != nil {
+		t.Fatal(err)
 	}
 	offline := Providers{Provisioning: provisioningObserverFunc(func(context.Context, gcp.ProvisioningReadRequest) (observation.ProvisioningInventory, error) {
 		t.Fatal("inspection contacted provider")
@@ -34,12 +53,12 @@ func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
 	}{{fixedNow, "current", "current"}, {fixedNow.Add(time.Minute), "current", "expired"}, {fixedNow.Add(time.Hour), "expired", "expired"}, {fixedNow.Add(-time.Second), "not-yet-valid", "not-yet-valid"}} {
 		result = runCLI(t, offline, test.at, "provision", "show", "--plan", path, "--json")
 		var review provision.Review
-		if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &review) != nil || review.Validity != test.state || review.EvidenceValidity != test.evidence || review.ApprovalReady || review.MonthlyCostCeilingMicros != 300000000 || !review.EnforceCostCeiling || review.DocumentSHA256 == "" || review.BootImage == nil || review.BootImage.Image.ID != "12345" {
+		if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &review) != nil || review.Validity != test.state || review.EvidenceValidity != test.evidence || review.ApprovalReady || review.MonthlyCostCeilingMicros != 300000000 || !review.EnforceCostCeiling || review.DocumentSHA256 == "" || review.PolicySHA256 != policy.SHA256() || review.BootImage == nil || review.BootImage.Image.ID != "12345" {
 			t.Fatal("incorrect review", result)
 		}
 	}
 	result = runCLI(t, offline, fixedNow, "provision", "show", "--plan", path)
-	if result.code != ExitOK || !strings.Contains(result.stdout, "numeric ID 12345") || !strings.Contains(result.stdout, "ceiling USD 300.000000/month; enforce=true; deployment estimate unavailable") || !strings.Contains(result.stdout, "Execution unavailable") || !strings.Contains(result.stdout, "Resource instance:") || !strings.Contains(result.stdout, "Step backup-and-pitr:") || !strings.Contains(result.stdout, "Blocked:") {
+	if result.code != ExitOK || !strings.Contains(result.stdout, "Proposed policy SHA-256: "+policy.SHA256()+"; stored approval not verified") || !strings.Contains(result.stdout, "numeric ID 12345") || !strings.Contains(result.stdout, "ceiling USD 300.000000/month; enforce=true; deployment estimate unavailable") || !strings.Contains(result.stdout, "Execution unavailable") || !strings.Contains(result.stdout, "Resource instance:") || !strings.Contains(result.stdout, "Step backup-and-pitr:") || !strings.Contains(result.stdout, "Blocked:") {
 		t.Fatal(result)
 	}
 	result = runCLI(t, offline, time.Time{}, "provision", "show", "--plan", path)

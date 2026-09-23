@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func TestSavedDeploymentReviewRoundTripAndExpiry(t *testing.T) {
@@ -143,5 +146,79 @@ func TestSavedDeploymentReviewRejectsAmbiguousOrCorruptEncoding(t *testing.T) {
 		if got, err := Parse(malformed); err == nil || len(got.JSON()) != 0 {
 			t.Fatal("ambiguous or corrupt plan accepted")
 		}
+	}
+}
+
+func TestDeploymentReviewUsesCanonicalPolicySnapshot(t *testing.T) {
+	request, seed := requestFixture(t)
+	original := request.Configuration.Manifest()
+	snapshot, err := config.BuildPolicySnapshot(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"unchanged", "policy", "capacity", "access", "identity", "machine"} {
+		t.Run(field, func(t *testing.T) {
+			var manifest map[string]any
+			if json.Unmarshal(original.JSON(), &manifest) != nil {
+				t.Fatal("fixture")
+			}
+			spec := manifest["spec"].(map[string]any)
+			switch field {
+			case "policy":
+				spec["policy"].(map[string]any)["costCeilingUSDPerMonth"] = 301
+			case "capacity":
+				spec["capacity"].(map[string]any)["maxDataDiskGiB"] = 501
+			case "access":
+				spec["access"].(map[string]any)["defaultLeaseHours"] = 7
+			case "identity":
+				spec["gcp"].(map[string]any)["identity"].(map[string]any)["operatorServiceAccount"] = "other@example-project.iam.gserviceaccount.com"
+			case "machine":
+				spec["host"].(map[string]any)["machineType"] = "e2-standard-4"
+			}
+			raw, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			document, err := config.DecodeManifest(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			configuration, err := config.ProvisioningConfigurationFromManifest(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := request
+			changed.Configuration = configuration
+			currentSeed := seed
+			currentSeed.MachineTypes = append([]observation.MachineType(nil), seed.MachineTypes...)
+			if field == "machine" {
+				currentSeed.MachineTypes[0].Name = configuration.MachineType()
+				currentSeed.MachineTypes[0].ProviderID = "projects/" + configuration.Project() + "/zones/" + configuration.Zone() + "/machineTypes/" + configuration.MachineType()
+				currentSeed.MachineTypes[0].GuestCPUs = 4
+				currentSeed.MachineTypes[0].MemoryMiB = 16384
+			}
+			changed.Inventory, err = observation.NewProvisioningInventory(currentSeed, configuration.Revision())
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := Compile(changed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected, err := config.BuildPolicySnapshot(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, at := range []time.Time{request.Now, request.Now.Add(24 * time.Hour)} {
+				review, err := plan.Review(at)
+				if err != nil || review.PolicySHA256 != expected.SHA256() || review.ApprovalReady {
+					t.Fatal("policy review mismatch", err)
+				}
+				same := field == "unchanged" || field == "machine"
+				if (review.PolicySHA256 == snapshot.SHA256()) != same {
+					t.Fatal("wrong policy scope")
+				}
+			}
+		})
 	}
 }

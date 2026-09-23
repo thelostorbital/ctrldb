@@ -25,6 +25,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
 	seconds := set.Int64("seconds", 0, "explicit continuous charged duration, at least 60 seconds")
 	copyBytes := set.Int64("dr-copy-bytes", -1, "forecast total bytes copied from home backup to DR; requires --storage-forecast")
+	archivePath := set.String("audit-archive-forecast", "", "explicit audit Archive usage file bound to this plan and duration")
 	storagePath := set.String("storage-forecast", "", "explicit four-bucket forecast file bound to this plan and duration")
 	natVMs := set.Int64("nat-assigned-vms", -1, "forecast concurrent VMs using NAT; requires all four NAT inputs")
 	natIPs := set.Int64("nat-external-ips", -1, "forecast allocated NAT IP count")
@@ -46,7 +47,11 @@ func (run *invocation) provisioningCost(args []string) int {
 	copyRequested := false
 	servicesRequested := false
 	monitoringRequested := false
+	archiveRequested := false
 	set.Visit(func(f *flag.Flag) {
+		if f.Name == "audit-archive-forecast" {
+			archiveRequested = true
+		}
 		if strings.HasPrefix(f.Name, "monitoring-") {
 			monitoringRequested = true
 		}
@@ -63,7 +68,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			natRequested = true
 		}
 	})
-	if (storageRequested && *storagePath == "") || (copyRequested && (!storageRequested || *copyBytes < 0)) {
+	if (archiveRequested && *archivePath == "") || (storageRequested && *storagePath == "") || (copyRequested && (!storageRequested || *copyBytes < 0)) {
 		return ExitUsage
 	}
 	serviceUsage := pricing.ProtectionServiceUsage{Seconds: *seconds, LogIngestedBytes: *logBytes, LogAdditionalRetentionBytes: *logRetained, ActiveVersionReplicas: *secretReplicas, SecretAccessOperations: *secretAccess, SecretRotationNotifications: *secretRotations}
@@ -117,6 +122,19 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 	}
+	var archiveForecast provision.AuditArchiveForecast
+	if archiveRequested {
+		raw, err := readLocalArtifact(*archivePath, provision.MaxArchiveForecastBytes)
+		if err != nil {
+			run.errorf("read audit Archive forecast: %v", err)
+			return ExitPreconditionFailed
+		}
+		archiveForecast, err = provision.ParseAuditArchiveForecast(raw, plan, now)
+		if err != nil || !archiveForecast.ForPlan(plan, *seconds, now) {
+			run.errorf("audit Archive forecast must match this plan and duration")
+			return ExitPreconditionFailed
+		}
+	}
 	client, err := run.readClient(*executable)
 	if err != nil {
 		run.errorf("cost reader unavailable: %v", err)
@@ -164,6 +182,23 @@ func (run *invocation) provisioningCost(args []string) int {
 		}
 		finished = checked
 	}
+	var archive gcp.PlannedAuditArchiveCost
+	archiveFresh := func(at time.Time) bool {
+		return !archiveRequested || archive.FreshFor(plan, archiveForecast.Usage(), at)
+	}
+	if archiveRequested {
+		archive, err = client.ObservePlannedAuditArchiveCost(ctx, plan, archiveForecast.Usage())
+		if err != nil {
+			run.errorf("audit Archive cost observation failed: %v", err)
+			return ExitPreconditionFailed
+		}
+		checked, err := run.costTime(finished)
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) {
+			run.errorf("component pricing expired before output")
+			return ExitStalePlan
+		}
+		finished = checked
+	}
 	var nat gcp.PlannedPublicNATCost
 	if natRequested {
 		nat, err = client.ObservePlannedPublicNATCost(ctx, plan, natUsage)
@@ -172,7 +207,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !nat.FreshFor(plan, natUsage, checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) || !nat.FreshFor(plan, natUsage, checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -185,7 +220,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !storage.FreshFor(plan, forecast, *seconds, checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) || !storage.FreshFor(plan, forecast, *seconds, checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -197,16 +232,16 @@ func (run *invocation) provisioningCost(args []string) int {
 				return ExitPreconditionFailed
 			}
 			final, err := run.costTime(checked)
-			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !servicesFresh(final) || !monitoringFresh(final) || !storage.FreshFor(plan, forecast, *seconds, final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
+			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !servicesFresh(final) || !monitoringFresh(final) || !archiveFresh(final) || !storage.FreshFor(plan, forecast, *seconds, final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
 				run.errorf("component pricing expired before output")
 				return ExitStalePlan
 			}
 			copyReceipt = copyCost.JSON()
 		}
-		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), copyReceipt, *seconds, *asJSON, services.JSON(), monitoring.JSON())
+		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), copyReceipt, *seconds, *asJSON, services.JSON(), monitoring.JSON(), archive.JSON())
 	}
-	if servicesRequested || monitoringRequested {
-		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), nil, nil, *seconds, *asJSON, services.JSON(), monitoring.JSON())
+	if servicesRequested || monitoringRequested || archiveRequested {
+		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), nil, nil, *seconds, *asJSON, services.JSON(), monitoring.JSON(), archive.JSON())
 	}
 	if natRequested {
 		return run.writeProvisioningCombinedCost(cost.JSON(), nat.JSON(), *seconds, *asJSON)
@@ -278,17 +313,20 @@ func (run *invocation) writeProvisioningCombinedCost(compute, nat []byte, second
 
 // Inputs are receipts from fresh opaque provider results, never imported files.
 func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyCost []byte, seconds int64, asJSON bool, optionalServices ...[]byte) int {
-	if len(optionalServices) > 2 {
+	if len(optionalServices) > 3 {
 		return ExitError
 	}
-	var services, monitoring []byte
+	var services, monitoring, archive []byte
 	if len(optionalServices) >= 1 {
 		services = optionalServices[0]
 	}
-	if len(optionalServices) == 2 {
+	if len(optionalServices) >= 2 {
 		monitoring = optionalServices[1]
 	}
-	if len(storage) == 0 && len(services) == 0 && len(monitoring) == 0 {
+	if len(optionalServices) == 3 {
+		archive = optionalServices[2]
+	}
+	if len(storage) == 0 && len(services) == 0 && len(monitoring) == 0 && len(archive) == 0 {
 		return ExitError
 	}
 
@@ -318,6 +356,9 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 	}
 	if len(monitoring) > 0 {
 		parts = append(parts, part{monitoring, false})
+	}
+	if len(archive) > 0 {
+		parts = append(parts, part{archive, false})
 	}
 	if len(nat) > 0 {
 		parts = append(parts, part{nat, true})
@@ -355,6 +396,10 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 		schema = "PlannedInfrastructureAndServicesCostV1"
 		scope += "-and-monitoring-bytes-queries"
 	}
+	if len(archive) > 0 {
+		schema = "PlannedInfrastructureAndServicesCostV1"
+		scope += "-and-audit-archive"
+	}
 	if len(copyCost) > 0 {
 		scope += "-and-dr-copy"
 	}
@@ -374,10 +419,14 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 			Copy       json.RawMessage `json:"backupCopy,omitempty"`
 			Services   json.RawMessage `json:"protectionServices,omitempty"`
 			Monitoring json.RawMessage `json:"monitoring,omitempty"`
-		}{schema, base.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost, services, monitoring})
+			Archive    json.RawMessage `json:"auditArchive,omitempty"`
+		}{schema, base.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost, services, monitoring, archive})
 	}
 	run.outputf("Compute, disk and requested service subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
 	run.outputf("Workload quantities are explicit forecast assumptions, not observed usage. Include copy/list/metadata operations in bucket forecasts. Incomplete deployment estimate: other transfer routes, other storage classes and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
+	if len(archive) > 0 {
+		run.outputf("Audit Archive quantities are a separate interval/cohort forecast; lifecycle timing and automatic deletion are not assumed. Do not count the same bytes as both Standard and Archive for the same time.")
+	}
 	if len(monitoring) == 0 {
 		run.outputf("Monitoring charges are also excluded.")
 	} else {

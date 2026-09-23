@@ -341,3 +341,51 @@ func TestProvisioningMonitoringOutputKeepsCountsAndEarliestDeadline(t *testing.T
 		}
 	}
 }
+
+func TestProvisioningCostRejectsArchiveForecastBeforeProvider(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	result := runCLI(t, Providers{Provisioning: planningCLIObserver(t, false), BootImage: planningImageObserver{}, BootMetadata: planningMetadataObserver{}}, fixedNow, "provision", "plan", "--manifest", provisioningCLIManifest(t), "--account", fixtureAccount, "--plan-out", path)
+	if result.code != ExitOK {
+		t.Fatal(result)
+	}
+	base := []string{"provision", "cost", "--plan", path, "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "60", "--audit-archive-forecast"}
+	if got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), "")...); got.code != ExitUsage || got.stdout != "" {
+		t.Fatal(got)
+	}
+	file := filepath.Join(t.TempDir(), "forecast.json")
+	if err := os.WriteFile(file, []byte(`{"schema":"AuditArchiveForecastV1","seconds":60}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := runCLI(t, Providers{}, fixedNow, append(base, file)...)
+	if got.code != ExitPreconditionFailed || got.stdout != "" || !strings.Contains(got.stderr, "audit Archive forecast must match") {
+		t.Fatal(got)
+	}
+}
+func TestProvisioningArchiveOutputPreservesScopeUsageAndEarliestDeadline(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
+	archive := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"earlyDeletedBytes":100,"earlyDeleteRemainingSeconds":86400}}`)
+	var out bytes.Buffer
+	run := invocation{stdout: &out}
+	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 60, true, nil, nil, archive); code != ExitOK {
+		t.Fatal(code)
+	}
+	var w struct {
+		Schema   string
+		Subtotal int64  `json:"subtotalMicros"`
+		Until    string `json:"validUntil"`
+		Complete bool   `json:"completeDeploymentEstimate"`
+		Archive  struct {
+			Subtotal int64 `json:"subtotalMicros"`
+			Usage    struct{ EarlyDeletedBytes, EarlyDeleteRemainingSeconds int64 }
+		} `json:"auditArchive"`
+	}
+	if json.Unmarshal(out.Bytes(), &w) != nil || w.Schema != "PlannedInfrastructureAndServicesCostV1" || w.Complete || w.Subtotal != 300 || w.Until != "2026-09-01T12:01:00Z" || w.Archive.Subtotal != 200 || w.Archive.Usage.EarlyDeletedBytes != 100 || w.Archive.Usage.EarlyDeleteRemainingSeconds != 86400 {
+		t.Fatal(out.String())
+	}
+	for _, bad := range []string{`{}`, `{"planSha256":"other","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z"}`, `{"planSha256":"same","subtotalMicros":9223372036854775807,"validUntil":"2026-09-01T12:01:00Z"}`, `{"planSha256":"same","subtotalMicros":-1,"validUntil":"2026-09-01T12:01:00Z"}`} {
+		out.Reset()
+		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 60, true, nil, nil, []byte(bad)); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial output", code)
+		}
+	}
+}

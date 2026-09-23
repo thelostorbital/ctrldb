@@ -316,3 +316,45 @@ selected components must remain current before output. Missing rates are errors,
 even for zero usage. Sample-based ingestion, uptime/synthetic checks and
 alert-policy charges are excluded. This remains an incomplete forecast, not a
 spending cap, delivered-alert verification or authorization to apply.
+
+### Audit Archive forecast
+
+Use `--audit-archive-forecast audit-archive.json` with `provision cost` to price
+Archive data under the saved audit bucket's lifecycle policy. The file must name
+that plan's document SHA-256 and the same `--seconds` interval. Every field is
+required, including explicit zero counts:
+
+```json
+{
+  "schema": "AuditArchiveForecastV1",
+  "planSha256": "<documentSha256 from provision show>",
+  "seconds": 3600,
+  "liveBytes": 1048576,
+  "noncurrentBytes": 0,
+  "softDeletedBytes": 0,
+  "classAOperations": 10,
+  "classBOperations": 10,
+  "retrievalBytes": 1048576,
+  "earlyDeletedBytes": 0,
+  "earlyDeleteRemainingSeconds": 0
+}
+```
+
+Live, noncurrent and soft-deleted bytes describe separate, constant billed
+capacities for this interval. Include billed metadata. Forecast Standard bytes
+before transition separately; do not count the same bytes as both Standard and
+Archive during the same time. This command does not predict lifecycle timing.
+Operation counts include applicable transitions and reads; retrieval and network
+transfer are separate charges.
+
+The two early-deletion fields describe one hypothetical cohort with the same
+remaining billable minimum duration, after any soft-delete retention credit.
+The remaining duration is explicit and bounded to 365 days. Use separate
+forecasts for cohorts with different ages. These assumptions do not authorize
+deletion or imply automatic cleanup. See Google's
+[minimum storage duration rules](https://cloud.google.com/storage/pricing#minimum-storage-duration).
+
+The `auditArchive` receipt preserves all five catalog quotes and the input
+assumptions. Missing rates fail even for zero usage. The combined subtotal uses
+the earliest selected quote expiry and remains an incomplete deployment
+estimate; it cannot authorize apply or establish compliance with the cost cap.

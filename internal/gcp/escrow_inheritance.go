@@ -27,6 +27,17 @@ type escrowInheritanceSnapshot struct {
 	Ancestors    []backupAuditAncestor
 	PolicySHA256 []string
 	Roles        []escrowInheritedRole
+	readerGrants []escrowInheritedGrant `json:"-"`
+}
+
+type escrowInheritedGrant struct {
+	Scope, Role, Member string
+	Conditional         bool
+}
+
+type escrowScopedBinding struct {
+	scope   string
+	binding iamPolicyBinding
 }
 
 // EscrowInheritanceObservation detects inherited allow grants for secret payload
@@ -39,12 +50,33 @@ type EscrowInheritanceObservation struct {
 	digest, account, configurationSHA256 string
 	observedAt, validUntil               time.Time
 	noReaderGrants                       bool
+	readerGrants                         []escrowInheritedGrant
 }
 
 func (o EscrowInheritanceObservation) JSON() []byte   { return bytes.Clone(o.data) }
 func (o EscrowInheritanceObservation) SHA256() string { return o.digest }
 func (o EscrowInheritanceObservation) NoReaderGrants(account string, desired host.EscrowConfiguration, now time.Time) bool {
 	return o.noReaderGrants && o.Matches(account, desired, now)
+}
+
+// TrustedReadersCovered requires an exact match between every inherited
+// payload-reader grant and the manifest's explicit project-level trust list.
+// Conditional and ancestor grants never qualify. This is not effective-access
+// proof or permission to transmit a secret.
+func (o EscrowInheritanceObservation) TrustedReadersCovered(account string, desired host.EscrowConfiguration, now time.Time) bool {
+	return o.Matches(account, desired, now) && o.noReaderGrants == (len(o.readerGrants) == 0) && trustedReaderGrantsCovered(o.readerGrants, desired.TrustedProjectReaders())
+}
+
+func trustedReaderGrantsCovered(observed []escrowInheritedGrant, expected []host.TrustedProjectReader) bool {
+	if len(expected) != len(observed) {
+		return false
+	}
+	for i, grant := range observed {
+		if grant.Scope != "project" || grant.Conditional || grant.Role != expected[i].Role || grant.Member != expected[i].Member {
+			return false
+		}
+	}
+	return true
 }
 
 // BlockingRoles names the inherited roles with secret payload read access.
@@ -89,6 +121,7 @@ func (c *ReadClient) readEscrowInheritance(ctx context.Context, common commandCo
 	}
 	snapshot := escrowInheritanceSnapshot{Ancestors: before, PolicySHA256: []string{}, Roles: []escrowInheritedRole{}}
 	roleNames := map[string]bool{}
+	bindings := make([]escrowScopedBinding, 0)
 	organization := ""
 	for _, a := range before {
 		args := []string{"projects", "get-iam-policy", common.project}
@@ -123,6 +156,7 @@ func (c *ReadClient) readEscrowInheritance(ctx context.Context, common commandCo
 		snapshot.PolicySHA256 = append(snapshot.PolicySHA256, backupHash(canonical))
 		for _, binding := range policy.Bindings {
 			roleNames[binding.Role] = true
+			bindings = append(bindings, escrowScopedBinding{a.Type, binding})
 		}
 	}
 	if len(roleNames) > 512 {
@@ -137,6 +171,31 @@ func (c *ReadClient) readEscrowInheritance(ctx context.Context, common commandCo
 	if err != nil {
 		return invalid, err
 	}
+	readerRoles := map[string]bool{}
+	for _, role := range snapshot.Roles {
+		readerRoles[role.Name] = role.Reader
+	}
+	for _, scoped := range bindings {
+		if !readerRoles[scoped.binding.Role] {
+			continue
+		}
+		for _, member := range scoped.binding.Members {
+			snapshot.readerGrants = append(snapshot.readerGrants, escrowInheritedGrant{scoped.scope, scoped.binding.Role, member, scoped.binding.Condition != nil})
+		}
+	}
+	sort.Slice(snapshot.readerGrants, func(i, j int) bool {
+		a, b := snapshot.readerGrants[i], snapshot.readerGrants[j]
+		if a.Scope != b.Scope {
+			return a.Scope < b.Scope
+		}
+		if a.Role != b.Role {
+			return a.Role < b.Role
+		}
+		if a.Member != b.Member {
+			return a.Member < b.Member
+		}
+		return !a.Conditional && b.Conditional
+	})
 
 	after, err := ancestry()
 	if err != nil || !slices.Equal(before, after) {
@@ -184,22 +243,19 @@ func (c *ReadClient) ObserveEscrowInheritance(ctx context.Context, account strin
 	if ctx.Err() != nil || now.Before(started) || !now.Before(until) {
 		return EscrowInheritanceObservation{}, errEscrowInheritance
 	}
-	noReaders := true
-	for _, role := range snapshot.Roles {
-		if role.Reader {
-			noReaders = false
-		}
-	}
+	noReaders := len(snapshot.readerGrants) == 0
+	covered := trustedReaderGrantsCovered(snapshot.readerGrants, desired.TrustedProjectReaders())
 	data, err := json.Marshal(struct {
-		Schema, Account, ConfigurationSHA256                                 string
-		Snapshot                                                             escrowInheritanceSnapshot
-		ObservedAt, ValidUntil                                               time.Time
-		NoInheritedReaderGrants, EffectiveDenialVerified, MutationAuthorized bool
-	}{"EscrowInheritanceV1", account, desired.SHA256(), snapshot, started, until, noReaders, false, false})
+		Schema, Account, ConfigurationSHA256                  string
+		Snapshot                                              escrowInheritanceSnapshot
+		ObservedAt, ValidUntil                                time.Time
+		NoInheritedReaderGrants, TrustedProjectReadersCovered bool
+		EffectiveDenialVerified, MutationAuthorized           bool
+	}{"EscrowInheritanceV2", account, desired.SHA256(), snapshot, started, until, noReaders, covered, false, false})
 	if err != nil {
 		return EscrowInheritanceObservation{}, errEscrowInheritance
 	}
-	return EscrowInheritanceObservation{data: data, digest: backupHash(data), account: account, configurationSHA256: desired.SHA256(), observedAt: started, validUntil: until, noReaderGrants: noReaders}, nil
+	return EscrowInheritanceObservation{data: data, digest: backupHash(data), account: account, configurationSHA256: desired.SHA256(), observedAt: started, validUntil: until, noReaderGrants: noReaders, readerGrants: append([]escrowInheritedGrant(nil), snapshot.readerGrants...)}, nil
 }
 
 // At most three SDK processes run concurrently. Output order follows the sorted

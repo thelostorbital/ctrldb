@@ -80,7 +80,7 @@ func newEscrowReadinessFixture(t *testing.T) (EscrowReadinessRequest, *escrowRea
 	digest := backupHash(data)
 	account, sha, until := target.Account, desired.SHA256(), now.Add(50*time.Second)
 	reader := &escrowReadinessFixture{
-		inherited: EscrowInheritanceObservation{data, digest, account, sha, now, until, true},
+		inherited: EscrowInheritanceObservation{data: data, digest: digest, account: account, configurationSHA256: sha, observedAt: now, validUntil: until, noReaderGrants: true},
 		audit:     EscrowAuditObservation{data, digest, account, sha, now, until},
 		sinks:     EscrowSinkObservation{data, digest, account, sha, now, until},
 		iam:       EscrowResourceIAMObservation{data, digest, account, sha, now, until},
@@ -175,6 +175,34 @@ func TestEscrowReadinessRejectsInheritedReadersAndStaleEarlierEvidence(t *testin
 			got, err := observeEscrowReadiness(context.Background(), reader, func() time.Time { return at }, time.Minute, r.Host.Account, r)
 			if err == nil || len(got.JSON()) != 0 {
 				t.Fatal("unsafe escrow evidence admitted")
+			}
+		})
+	}
+}
+
+func TestEscrowReadinessRequiresExactTrustedReaderCoverage(t *testing.T) {
+	for _, fault := range []string{"exact", "extra"} {
+		t.Run(fault, func(t *testing.T) {
+			r, reader, now := newEscrowReadinessFixture(t)
+			configuration, desired := trustedEscrowFixture(t)
+			r.Configuration = configuration
+			r.Request.ManifestSHA256 = configuration.Revision()
+			for _, field := range []*string{&reader.inherited.configurationSHA256, &reader.audit.configurationSHA256, &reader.sinks.configurationSHA256, &reader.iam.configurationSHA256, &reader.access.configurationSHA256} {
+				*field = desired.SHA256()
+			}
+			reader.inherited.noReaderGrants = false
+			for _, trusted := range desired.TrustedProjectReaders() {
+				reader.inherited.readerGrants = append(reader.inherited.readerGrants, escrowInheritedGrant{"project", trusted.Role, trusted.Member, false})
+			}
+			if fault == "extra" {
+				reader.inherited.readerGrants = append(reader.inherited.readerGrants, escrowInheritedGrant{"project", "roles/secretmanager.secretAccessor", "group:other@example.invalid", false})
+			}
+			got, err := observeEscrowReadiness(context.Background(), reader, func() time.Time { return now }, time.Minute, r.Host.Account, r)
+			if fault == "exact" && (err != nil || !got.MatchesHostRequest(r.Host.Account, r.Request, desired, now)) {
+				t.Fatal("exact trusted-reader composition rejected", err)
+			}
+			if fault == "extra" && (err == nil || len(got.JSON()) != 0 || len(reader.calls) != 1) {
+				t.Fatal("extra reader reached later escrow steps")
 			}
 		})
 	}

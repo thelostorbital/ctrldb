@@ -6,13 +6,102 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/host"
 )
+
+func trustedEscrowFixture(t *testing.T) (config.ProvisioningConfiguration, host.EscrowConfiguration) {
+	t.Helper()
+	r, _ := escrowMetadataFixture(t)
+	var manifest map[string]any
+	if json.Unmarshal(r.Configuration.Manifest().JSON(), &manifest) != nil {
+		t.Fatal("manifest fixture")
+	}
+	escrow := manifest["spec"].(map[string]any)["host"].(map[string]any)["secretsEscrow"].(map[string]any)
+	escrow["trustedProjectReaders"] = []any{
+		map[string]any{"role": "roles/owner", "member": "user:owner@example.invalid"},
+		map[string]any{"role": "roles/secretmanager.secretAccessor", "member": "serviceAccount:app@example-project.iam.gserviceaccount.com"},
+		map[string]any{"role": "roles/secretmanager.secretAccessor", "member": "serviceAccount:worker@example-project.iam.gserviceaccount.com"},
+	}
+	document, err := config.DecodeManifest(escrowTestJSON(t, manifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.ProvisioningConfigurationFromManifest(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired, err := host.RenderProvisionedEscrow(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, desired
+}
+
+func TestEscrowInheritanceCoversOnlyExactTrustedProjectReaders(t *testing.T) {
+	for _, fault := range []string{"exact", "extra", "missing", "conditional", "ancestor"} {
+		t.Run(fault, func(t *testing.T) {
+			c, desired := trustedEscrowFixture(t)
+			reader, sdk := testReadClient(t, "valid", 30*time.Second)
+			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			ancestry := `[{"id":"example-project","type":"project"},{"id":"456","type":"organization"}]`
+			scriptResponse(t, sdk, "projects_get-ancestors_example-project", ancestry, 0)
+			owner := map[string]any{"role": "roles/owner", "members": []string{"user:owner@example.invalid"}}
+			accessors := map[string]any{"role": "roles/secretmanager.secretAccessor", "members": []string{"serviceAccount:app@example-project.iam.gserviceaccount.com", "serviceAccount:worker@example-project.iam.gserviceaccount.com"}}
+			switch fault {
+			case "extra":
+				accessors["members"] = append(accessors["members"].([]string), "group:other@example.invalid")
+			case "missing":
+				accessors["members"] = accessors["members"].([]string)[:1]
+			case "conditional":
+				accessors["condition"] = map[string]string{"title": "limited", "expression": "false"}
+			}
+			version := 1
+			if fault == "conditional" {
+				version = 3
+			}
+			project := map[string]any{"version": version, "etag": "c3ludGhldGlj", "bindings": []any{owner, accessors}}
+			scriptResponse(t, sdk, "projects_get-iam-policy_example-project", string(escrowTestJSON(t, project)), 0)
+			organization := map[string]any{"version": 1, "etag": "c3ludGhldGlj", "bindings": []any{}}
+			if fault == "ancestor" {
+				organization["bindings"] = []any{map[string]any{"role": "roles/secretmanager.secretAccessor", "members": []string{"serviceAccount:worker@example-project.iam.gserviceaccount.com"}}}
+			}
+			scriptResponse(t, sdk, "organizations_get-iam-policy_456", string(escrowTestJSON(t, organization)), 0)
+			for _, role := range []string{"owner", "secretmanager.secretAccessor"} {
+				definition := map[string]any{"name": "roles/" + role, "stage": "GA", "etag": "c3ludGhldGlj", "includedPermissions": []string{"secretmanager.versions.access"}}
+				scriptResponse(t, sdk, "iam_roles_describe_roles_"+role, string(escrowTestJSON(t, definition)), 0)
+			}
+			got, err := reader.ObserveEscrowInheritance(context.Background(), "operator@example.invalid", c)
+			if err != nil || got.NoReaderGrants("operator@example.invalid", desired, fixedClock()) || got.TrustedReadersCovered("operator@example.invalid", desired, fixedClock()) != (fault == "exact") {
+				t.Fatal("incorrect trusted-reader coverage", fault, err)
+			}
+			if bytes.Contains(got.JSON(), []byte("owner@example.invalid")) || bytes.Contains(got.JSON(), []byte("app@example-project")) {
+				t.Fatal("reader identity leaked in diagnostic evidence")
+			}
+			var document struct {
+				Schema                       string
+				TrustedProjectReadersCovered bool
+				MutationAuthorized           bool
+			}
+			if json.Unmarshal(got.JSON(), &document) != nil || document.Schema != "EscrowInheritanceV2" || document.TrustedProjectReadersCovered != (fault == "exact") || document.MutationAuthorized {
+				t.Fatal("durable trusted-reader assessment missing or overstated")
+			}
+			if got.TrustedReadersCovered("foreign@example.invalid", desired, fixedClock()) || got.TrustedReadersCovered("operator@example.invalid", desired, fixedClock().Add(time.Minute)) {
+				t.Fatal("foreign or stale trusted-reader coverage")
+			}
+		})
+	}
+}
 
 func TestEscrowInheritanceReadsEveryScopeAndRejectsUncertainty(t *testing.T) {
 	for _, fault := range []string{"none", "reader", "conditional-reader", "policy-drift", "role-drift", "ancestry-drift", "parent-denied", "role-denied", "malformed-policy", "canceled", "expired"} {

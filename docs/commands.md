@@ -395,9 +395,14 @@ A provisioning review includes the four escrow secret parents and the custom
 writer role when `host.secretsEscrow.enabled` is true and `secretPrefix` is exactly
 `ctrldb-<environment>-escrow-`. The configured replication regions are preserved.
 The role contains only `secretmanager.versions.add`, with separate grants on each
-secret and no standing readers. Unsupported settings remain explicit plan blockers;
-the planner does not enable escrow or rewrite the prefix. Disposable harnesses do
-not support escrow.
+secret and no new reader grants. `trustedProjectReaders` can declare exact,
+existing project-level Owner or Secret Accessor role/member pairs that the
+operator accepts as payload readers. The review hashes that list; it never
+grants those roles. An undeclared reader, an ancestor or conditional reader
+grant, or a group cannot satisfy the exception. This manifest declaration does
+not replace the later exposure approval. Unsupported settings remain explicit
+plan blockers; the planner does not enable escrow or rewrite the prefix.
+Disposable harnesses do not support escrow.
 
 The review contains host file paths and destination names, never secret values.
 An existing target, including a soft-deleted custom role, requires explicit

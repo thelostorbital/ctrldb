@@ -5,8 +5,11 @@ reviewed credential destinations and the exact original host request. It reads
 inherited IAM roles, audit settings, destination metadata, direct IAM policies,
 then the original VM service account and disk attachments.
 
-A reader grant inherited from the project or its ancestors blocks this
-observation, including conditional reader grants. Incomplete ancestry, missing
+A reader grant inherited from an ancestor above the project blocks this
+observation. Project-level readers are accepted only when every payload-reading
+grant exactly matches an explicit, unconditional `trustedProjectReaders` role and
+principal in the reviewed manifest. Groups and conditional grants still block.
+Incomplete ancestry, missing
 permissions, changed identities, unexpected destination settings, cancellation
 or expired evidence also block it. Every earlier observation is checked again
 for freshness after the final host read. The result binds the full request and
@@ -40,11 +43,13 @@ ctrldb provision escrow-readers --manifest deployment.yaml \
 
 This reads the project ancestry, IAM policies and referenced roles twice. It
 requires permission to inspect every ancestor and role. It does not access
-secret payloads or change IAM. Conditional reader grants count as blockers.
-JSON uses `EscrowReaderDiagnosticV1`; `noInheritedReaderGrants: false` returns
-a failed-precondition exit status and lists the blocking role names without
-principal identities. Missing permissions, drift, stale or wrongly
-scoped evidence also fail. Successful output proves only the absence of
-inherited reader allow bindings during that observation. It does not establish
+secret payloads or change IAM. JSON uses `EscrowReaderDiagnosticV2`.
+`noInheritedReaderGrants` reports literal absence; `trustedProjectReadersCovered`
+reports whether all observed inherited readers exactly match the manifest's
+trusted project list. Uncovered readers return a failed-precondition exit status
+and list blocking role names without principal identities. Missing permissions,
+drift, stale or wrongly scoped evidence also fail. Successful output proves only
+the observed absence or exact declared coverage of inherited reader grants.
+It does not establish
 effective denial, direct-policy safety, audit coverage, recoverability or upload
 authority. Recheck before an approved operation; saved output is not a permit.

@@ -116,7 +116,7 @@ func observeEscrowReadiness(ctx context.Context, reader escrowReadinessReader, c
 		return ok
 	}
 	inherited, err := reader.ObserveEscrowInheritance(ctx, account, r.Configuration)
-	if err != nil || !fresh() || !inherited.NoReaderGrants(account, desired, previous) {
+	if err != nil || !fresh() || !inherited.TrustedReadersCovered(account, desired, previous) {
 		return fail()
 	}
 	audit, err := reader.ObserveEscrowAudit(ctx, account, r.Configuration)
@@ -145,7 +145,7 @@ func observeEscrowReadiness(ctx context.Context, reader escrowReadinessReader, c
 	}
 	// Recheck every source at consumption: later reads cannot refresh earlier
 	// observations or turn stale inherited policy evidence into write clearance.
-	if !inherited.NoReaderGrants(account, desired, previous) || !audit.Matches(account, desired, previous) || !sinks.Matches(account, desired, previous) || !iam.Matches(account, desired, previous) || !identity.MatchesHost(r.Request, r.Writer, previous) || !access.matches(account, desired, previous) {
+	if !inherited.TrustedReadersCovered(account, desired, previous) || !audit.Matches(account, desired, previous) || !sinks.Matches(account, desired, previous) || !iam.Matches(account, desired, previous) || !identity.MatchesHost(r.Request, r.Writer, previous) || !access.matches(account, desired, previous) {
 		return fail()
 	}
 	observed := started

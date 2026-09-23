@@ -25,6 +25,7 @@ func (f escrowReaderFunc) ObserveEscrowReaders(ctx context.Context, a string, c 
 type escrowReaderFixture struct {
 	account, digest string
 	clear           bool
+	covered         bool
 	roles           []string
 	until           time.Time
 }
@@ -36,6 +37,9 @@ func (e escrowReaderFixture) Matches(a string, c host.EscrowConfiguration, now t
 func (e escrowReaderFixture) NoReaderGrants(a string, c host.EscrowConfiguration, now time.Time) bool {
 	return e.clear && e.Matches(a, c, now)
 }
+func (e escrowReaderFixture) TrustedReadersCovered(a string, c host.EscrowConfiguration, now time.Time) bool {
+	return (e.clear || e.covered) && e.Matches(a, c, now)
+}
 func (e escrowReaderFixture) BlockingRoles(a string, c host.EscrowConfiguration, now time.Time) []string {
 	if !e.Matches(a, c, now) {
 		return nil
@@ -44,7 +48,7 @@ func (e escrowReaderFixture) BlockingRoles(a string, c host.EscrowConfiguration,
 }
 
 func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing.T) {
-	for _, fault := range []string{"clear", "reader grants", "inconsistent", "expired", "wrong account", "wrong configuration", "provider error", "nil evidence"} {
+	for _, fault := range []string{"clear", "trusted reader grants", "reader grants", "inconsistent", "expired", "wrong account", "wrong configuration", "provider error", "nil evidence"} {
 		t.Run(fault, func(t *testing.T) {
 			calls := 0
 			observer := escrowReaderFunc(func(_ context.Context, a string, c config.ProvisioningConfiguration) (EscrowReadersEvidence, error) {
@@ -57,6 +61,10 @@ func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing
 				switch fault {
 				case "reader grants":
 					e.clear = false
+					e.roles = []string{"roles/secretmanager.secretAccessor"}
+				case "trusted reader grants":
+					e.clear = false
+					e.covered = true
 					e.roles = []string{"roles/secretmanager.secretAccessor"}
 				case "inconsistent":
 					e.roles = []string{"roles/secretmanager.secretAccessor"}
@@ -73,9 +81,13 @@ func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing
 				}
 				return e, nil
 			})
-			result := runCLI(t, Providers{EscrowReaders: observer}, fixedNow, "provision", "escrow-readers", "--manifest", escrowCLIManifest(t), "--account", fixtureAccount, "--json")
+			manifestPath := escrowCLIManifest(t)
+			if fault == "trusted reader grants" {
+				manifestPath = trustedEscrowCLIManifest(t, manifestPath)
+			}
+			result := runCLI(t, Providers{EscrowReaders: observer}, fixedNow, "provision", "escrow-readers", "--manifest", manifestPath, "--account", fixtureAccount, "--json")
 			expected := ExitStalePlan
-			if fault == "clear" {
+			if fault == "clear" || fault == "trusted reader grants" {
 				expected = ExitOK
 			}
 			if fault == "reader grants" || fault == "inconsistent" || fault == "provider error" {
@@ -84,9 +96,9 @@ func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing
 			if calls != 1 || result.code != expected {
 				t.Fatal(calls, result)
 			}
-			if fault == "clear" || fault == "reader grants" {
+			if fault == "clear" || fault == "trusted reader grants" || fault == "reader grants" {
 				var out map[string]any
-				if json.Unmarshal([]byte(result.stdout), &out) != nil || out["schema"] != "EscrowReaderDiagnosticV1" || out["mutationAuthorized"] != false || out["effectiveDenialVerified"] != false || out["noInheritedReaderGrants"] != (fault == "clear") {
+				if json.Unmarshal([]byte(result.stdout), &out) != nil || out["schema"] != "EscrowReaderDiagnosticV2" || out["mutationAuthorized"] != false || out["effectiveDenialVerified"] != false || out["noInheritedReaderGrants"] != (fault == "clear") || out["trustedProjectReadersCovered"] != (fault != "reader grants") {
 					t.Fatal(result)
 				}
 				if fault == "reader grants" {
@@ -97,11 +109,48 @@ func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing
 				} else if _, ok := out["blockingRoles"]; ok {
 					t.Fatal("clear diagnostic listed blocking roles", result)
 				}
+				if fault == "trusted reader grants" {
+					roles, ok := out["observedReaderRoles"].([]any)
+					if !ok || len(roles) != 1 || roles[0] != "roles/secretmanager.secretAccessor" {
+						t.Fatal("trusted reader role omitted", result)
+					}
+				}
 			} else if result.stdout != "" {
 				t.Fatal("failed observation emitted evidence", result)
 			}
 		})
 	}
+}
+
+func trustedEscrowCLIManifest(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := config.DecodeManifest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]any
+	if json.Unmarshal(document.JSON(), &manifest) != nil {
+		t.Fatal("manifest fixture")
+	}
+	escrow := manifest["spec"].(map[string]any)["host"].(map[string]any)["secretsEscrow"].(map[string]any)
+	escrow["trustedProjectReaders"] = []any{map[string]any{"role": "roles/secretmanager.secretAccessor", "member": "serviceAccount:app@example-project.iam.gserviceaccount.com"}}
+	if err := os.WriteFile(path, escrowCLIJSON(t, manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func escrowCLIJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func TestEscrowReadersDiagnosticRequiresExplicitInputs(t *testing.T) {

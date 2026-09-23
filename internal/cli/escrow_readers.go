@@ -18,6 +18,7 @@ type EscrowReadersEvidence interface {
 	SHA256() string
 	Matches(string, host.EscrowConfiguration, time.Time) bool
 	NoReaderGrants(string, host.EscrowConfiguration, time.Time) bool
+	TrustedReadersCovered(string, host.EscrowConfiguration, time.Time) bool
 	BlockingRoles(string, host.EscrowConfiguration, time.Time) []string
 }
 
@@ -78,31 +79,40 @@ func (run *invocation) escrowReaders(args []string) int {
 		return ExitStalePlan
 	}
 	clear := evidence.NoReaderGrants(*account, desired, now)
+	covered := evidence.TrustedReadersCovered(*account, desired, now)
 	blockingRoles := evidence.BlockingRoles(*account, desired, now)
-	if clear != (len(blockingRoles) == 0) {
+	if clear != (len(blockingRoles) == 0) || (covered && !clear && len(desired.TrustedProjectReaders()) == 0) {
 		run.errorf("inherited escrow reader evidence is inconsistent")
 		return ExitPreconditionFailed
 	}
+	observedRoles := append([]string(nil), blockingRoles...)
+	if covered {
+		blockingRoles = nil
+	}
 	if *asJSON {
 		code := run.writeJSON(struct {
-			Schema                  string   `json:"schema"`
-			Project                 string   `json:"project"`
-			ManifestSHA256          string   `json:"manifestSha256"`
-			EvidenceSHA256          string   `json:"evidenceSha256"`
-			NoInheritedReaderGrants bool     `json:"noInheritedReaderGrants"`
-			EffectiveDenialVerified bool     `json:"effectiveDenialVerified"`
-			MutationAuthorized      bool     `json:"mutationAuthorized"`
-			BlockingRoles           []string `json:"blockingRoles,omitempty"`
-		}{"EscrowReaderDiagnosticV1", c.Project(), c.Revision(), evidence.SHA256(), clear, false, false, blockingRoles})
+			Schema                       string   `json:"schema"`
+			Project                      string   `json:"project"`
+			ManifestSHA256               string   `json:"manifestSha256"`
+			EvidenceSHA256               string   `json:"evidenceSha256"`
+			NoInheritedReaderGrants      bool     `json:"noInheritedReaderGrants"`
+			TrustedProjectReadersCovered bool     `json:"trustedProjectReadersCovered"`
+			EffectiveDenialVerified      bool     `json:"effectiveDenialVerified"`
+			MutationAuthorized           bool     `json:"mutationAuthorized"`
+			ObservedReaderRoles          []string `json:"observedReaderRoles,omitempty"`
+			BlockingRoles                []string `json:"blockingRoles,omitempty"`
+		}{"EscrowReaderDiagnosticV2", c.Project(), c.Revision(), evidence.SHA256(), clear, covered, false, false, observedRoles, blockingRoles})
 		if code != ExitOK {
 			return code
 		}
 	} else if clear {
 		run.outputf("no inherited secret-reader grants observed; direct IAM, effective denial and escrow readiness remain unverified")
+	} else if covered {
+		run.outputf("exact trusted project secret-reader grants matched in roles %s; direct IAM and escrow readiness remain unverified", strings.Join(observedRoles, ", "))
 	} else {
 		run.outputf("inherited secret-reader grants found in roles %s; escrow readiness is blocked; no IAM changes made", strings.Join(blockingRoles, ", "))
 	}
-	if !clear {
+	if !covered {
 		return ExitPreconditionFailed
 	}
 	return ExitOK

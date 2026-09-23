@@ -410,3 +410,10 @@ The review contains host file paths and destination names, never secret values.
 An existing target, including a soft-deleted custom role, requires explicit
 remediation or adoption. A saved plan does not prove IAM protection, authorize
 escrow writes, or demonstrate recovery after host loss.
+
+Use `ctrldb provision escrow-audit` with the manifest, explicit account and
+absolute gcloud path to verify Secret Manager read and write audit configuration
+before creating escrow sinks.
+It checks the project and ancestor policies twice and fails on incomplete
+coverage or drift. The diagnostic does not prove log delivery or retention and
+never authorizes a secret write.

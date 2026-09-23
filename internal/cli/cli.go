@@ -90,6 +90,7 @@ type Providers struct {
 	DiskReadiness    DiskReadinessObserver
 	NetworkReadiness NetworkReadinessObserver
 	EscrowReaders    EscrowReadersObserver
+	EscrowAudit      EscrowAuditObserver
 	BootImage        BootImageObserver
 	BootMetadata     BootMetadataObserver
 	Pricing          PricingProvider
@@ -147,6 +148,7 @@ func (run *invocation) usage() {
 		"  ctrldb provision check-network --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision check-disks --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision escrow-readers --manifest <path> --account <account> --gcloud <path> [--json]\n" +
+		"  ctrldb provision escrow-audit --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision preflight --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness activity --manifest <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb test-harness permissions --manifest <path> --account <account> --gcloud <path> [--initial-permissions] [--json]\n" +

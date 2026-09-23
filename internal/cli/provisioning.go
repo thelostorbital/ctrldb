@@ -31,11 +31,14 @@ func (run *invocation) provisioning(args []string) int {
 	if len(args) > 0 && args[0] == "escrow-readers" {
 		return run.escrowReaders(args[1:])
 	}
+	if len(args) > 0 && args[0] == "escrow-audit" {
+		return run.escrowAudit(args[1:])
+	}
 	if len(args) > 0 && args[0] == "show" {
 		return run.showProvisioning(args[1:])
 	}
 	if len(args) == 0 || (args[0] != "preflight" && args[0] != "plan") {
-		run.errorf("usage: ctrldb provision <preflight|plan|show|cost|check-network|check-disks|escrow-readers>; run ctrldb help for flags")
+		run.errorf("usage: ctrldb provision <preflight|plan|show|cost|check-network|check-disks|escrow-readers|escrow-audit>; run ctrldb help for flags")
 		return ExitUsage
 	}
 	set := newFlagSet("provision "+args[0], run.stderr)

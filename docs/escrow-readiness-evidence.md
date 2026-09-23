@@ -9,8 +9,8 @@ A reader grant inherited from an ancestor above the project blocks this
 observation. Project-level readers are accepted only when every payload-reading
 grant exactly matches an explicit, unconditional `trustedProjectReaders` role and
 principal in the reviewed manifest. Groups and conditional grants still block.
-Incomplete ancestry, missing
-permissions, changed identities, unexpected destination settings, cancellation
+Incomplete ancestry, missing permissions, changed identities, unexpected
+destination settings, cancellation
 or expired evidence also block it. Every earlier observation is checked again
 for freshness after the final host read. The result binds the full request and
 manifest and cannot outlive the original request or any source observation.
@@ -50,6 +50,20 @@ trusted project list. Uncovered readers return a failed-precondition exit status
 and list blocking role names without principal identities. Missing permissions,
 drift, stale or wrongly scoped evidence also fail. Successful output proves only
 the observed absence or exact declared coverage of inherited reader grants.
-It does not establish
-effective denial, direct-policy safety, audit coverage, recoverability or upload
-authority. Recheck before an approved operation; saved output is not a permit.
+It does not establish effective denial, direct-policy safety, audit coverage,
+recoverability or upload authority. Recheck before an approved operation; saved
+output is not a permit.
+
+## Read-only escrow audit preflight
+
+```sh
+ctrldb provision escrow-audit --manifest deployment.yaml \
+  --account operator@example.invalid --gcloud /opt/google-cloud-sdk/bin/gcloud --json
+```
+
+This reads the project's audit configuration and every ancestor policy twice.
+It requires Secret Manager `DATA_READ` and `DATA_WRITE` logging with no reader
+exemption. Denied reads, drift, missing coverage or expired evidence fail closed.
+`EscrowAuditDiagnosticV1` reports configuration coverage only, with
+`deliveryVerified`, `retentionVerified` and `mutationAuthorized` all false.
+Successful output does not prove that logs reach the protected destination.

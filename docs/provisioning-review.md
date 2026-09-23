@@ -286,3 +286,33 @@ output formats remain unchanged when these flags are absent. The total is still
 incomplete: monitoring, other transfer routes, other storage classes and other
 services need separate pricing. It does not authorize deployment or prove that
 the monthly ceiling will be met.
+
+### Monitoring forecast
+
+Add both `--monitoring-metric-bytes` and `--monitoring-query-units` to
+`provision cost` to include byte-metered metric ingestion and eligible external
+read queries over the requested `--seconds` interval. Both are explicit totals,
+including zero; the interval does not multiply either quantity. For example:
+
+```sh
+ctrldb provision cost --plan deployment.plan.json \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud \
+  --seconds 3600 \
+  --monitoring-metric-bytes 800 --monitoring-query-units 10 --json
+```
+
+Metric bytes mean billable metric volume, not network payload bytes. Query units
+are the sum of `max(1, time series returned)` for each billable external query;
+free console queries, writes and reads that cannot return time series are
+excluded. See Google's
+[Monitoring billing rules](https://cloud.google.com/products/observability/pricing).
+The reader selects the current `Metric Volume` and `Time series billed count`
+catalog rates, never the obsolete unpriced `Monitoring API Requests` entry.
+Shared free allowances are not deducted, and each component rounds upward.
+
+The combined `PlannedInfrastructureAndServicesCostV1` output includes a
+`monitoring` receipt containing the assumptions and both source quotes. All
+selected components must remain current before output. Missing rates are errors,
+even for zero usage. Sample-based ingestion, uptime/synthetic checks and
+alert-policy charges are excluded. This remains an incomplete forecast, not a
+spending cap, delivered-alert verification or authorization to apply.

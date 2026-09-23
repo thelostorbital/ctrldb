@@ -288,3 +288,56 @@ func TestProvisioningServiceOutputIncludesOnlySelectedComponents(t *testing.T) {
 		}
 	}
 }
+
+func TestProvisioningCostRequiresBothMonitoringAssumptions(t *testing.T) {
+	base := []string{"provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "60"}
+	for _, flags := range [][]string{{"--monitoring-metric-bytes", "0"}, {"--monitoring-query-units", "0"}, {"--monitoring-metric-bytes", "-1", "--monitoring-query-units", "0"}, {"--monitoring-metric-bytes", "0", "--monitoring-query-units", "-1"}} {
+		got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), flags...)...)
+		if got.code != ExitUsage || got.stdout != "" {
+			t.Fatal(got)
+		}
+	}
+	got := runCLI(t, Providers{}, fixedNow, append(base, "--monitoring-metric-bytes", "0", "--monitoring-query-units", "0")...)
+	if got.code != ExitPreconditionFailed {
+		t.Fatal("explicit zero rejected before plan", got)
+	}
+}
+func TestProvisioningMonitoringOutputKeepsCountsAndEarliestDeadline(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
+	monitoring := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"metricBytes":800,"queryUnits":10}}`)
+	services := []byte(`{"planSha256":"same","subtotalMicros":300,"validUntil":"2026-09-01T12:00:30Z"}`)
+	for _, svc := range [][]byte{nil, services} {
+		var out bytes.Buffer
+		run := invocation{stdout: &out}
+		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 60, true, svc, monitoring); code != ExitOK {
+			t.Fatal(code)
+		}
+		var w struct {
+			Schema     string
+			Subtotal   int64  `json:"subtotalMicros"`
+			Until      string `json:"validUntil"`
+			Complete   bool   `json:"completeDeploymentEstimate"`
+			Monitoring struct {
+				Subtotal int64 `json:"subtotalMicros"`
+				Usage    struct{ MetricBytes, QueryUnits int64 }
+			}
+		}
+		if json.Unmarshal(out.Bytes(), &w) != nil || w.Schema != "PlannedInfrastructureAndServicesCostV1" || w.Complete || w.Monitoring.Subtotal != 200 || w.Monitoring.Usage.MetricBytes != 800 || w.Monitoring.Usage.QueryUnits != 10 {
+			t.Fatal(out.String())
+		}
+		want, until := int64(300), "2026-09-01T12:01:00Z"
+		if svc != nil {
+			want, until = 600, "2026-09-01T12:00:30Z"
+		}
+		if w.Subtotal != want || w.Until != until {
+			t.Fatal("lost sum/deadline", out.String())
+		}
+	}
+	for _, bad := range []string{`{}`, `{"planSha256":"other","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z"}`, `{"planSha256":"same","subtotalMicros":9223372036854775807,"validUntil":"2026-09-01T12:01:00Z"}`, `{"planSha256":"same","subtotalMicros":-1,"validUntil":"2026-09-01T12:01:00Z"}`} {
+		var out bytes.Buffer
+		run := invocation{stdout: &out}
+		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 60, true, nil, []byte(bad)); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial output", code, out.String())
+		}
+	}
+}

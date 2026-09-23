@@ -35,6 +35,8 @@ func (run *invocation) provisioningCost(args []string) int {
 	secretReplicas := set.Int64("secret-active-version-replicas", -1, "forecast enabled and disabled secret versions across billed locations")
 	secretAccess := set.Int64("secret-access-operations", -1, "forecast total access-secret-version operations")
 	secretRotations := set.Int64("secret-rotation-notifications", -1, "forecast Secret Manager rotation notifications, excluding Pub/Sub delivery charges")
+	metricBytes := set.Int64("monitoring-metric-bytes", -1, "forecast total billable byte-metered metric ingestion; requires both monitoring inputs")
+	queryUnits := set.Int64("monitoring-query-units", -1, "sum max(1, time series returned) for each billable external query")
 	asJSON := set.Bool("json", false, "emit incomplete component cost receipt")
 	if err := set.Parse(args); err != nil || set.NArg() != 0 || *path == "" || *account == "" || *executable == "" || *seconds < 60 {
 		return ExitUsage
@@ -43,7 +45,11 @@ func (run *invocation) provisioningCost(args []string) int {
 	storageRequested := false
 	copyRequested := false
 	servicesRequested := false
+	monitoringRequested := false
 	set.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "monitoring-") {
+			monitoringRequested = true
+		}
 		if strings.HasPrefix(f.Name, "log-") || strings.HasPrefix(f.Name, "secret-") {
 			servicesRequested = true
 		}
@@ -63,6 +69,12 @@ func (run *invocation) provisioningCost(args []string) int {
 	serviceUsage := pricing.ProtectionServiceUsage{Seconds: *seconds, LogIngestedBytes: *logBytes, LogAdditionalRetentionBytes: *logRetained, ActiveVersionReplicas: *secretReplicas, SecretAccessOperations: *secretAccess, SecretRotationNotifications: *secretRotations}
 	if servicesRequested {
 		if _, _, err := serviceUsage.BaseQuantity(pricing.LoggingIngestion); err != nil {
+			return ExitUsage
+		}
+	}
+	monitoringUsage := pricing.MonitoringUsage{Seconds: *seconds, MetricBytes: *metricBytes, QueryUnits: *queryUnits}
+	if monitoringRequested {
+		if _, _, err := monitoringUsage.BaseQuantity(pricing.MonitoringMetricVolume); err != nil {
 			return ExitUsage
 		}
 	}
@@ -137,6 +149,21 @@ func (run *invocation) provisioningCost(args []string) int {
 		}
 		finished = checked
 	}
+	var monitoring gcp.PlannedMonitoringCost
+	monitoringFresh := func(at time.Time) bool { return !monitoringRequested || monitoring.FreshFor(plan, monitoringUsage, at) }
+	if monitoringRequested {
+		monitoring, err = client.ObservePlannedMonitoringCost(ctx, plan, monitoringUsage)
+		if err != nil {
+			run.errorf("monitoring cost observation failed: %v", err)
+			return ExitPreconditionFailed
+		}
+		checked, err := run.costTime(finished)
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !monitoringFresh(checked) {
+			run.errorf("component pricing expired before output")
+			return ExitStalePlan
+		}
+		finished = checked
+	}
 	var nat gcp.PlannedPublicNATCost
 	if natRequested {
 		nat, err = client.ObservePlannedPublicNATCost(ctx, plan, natUsage)
@@ -145,7 +172,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !nat.FreshFor(plan, natUsage, checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !nat.FreshFor(plan, natUsage, checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -158,7 +185,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !storage.FreshFor(plan, forecast, *seconds, checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !storage.FreshFor(plan, forecast, *seconds, checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -170,16 +197,16 @@ func (run *invocation) provisioningCost(args []string) int {
 				return ExitPreconditionFailed
 			}
 			final, err := run.costTime(checked)
-			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !servicesFresh(final) || !storage.FreshFor(plan, forecast, *seconds, final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
+			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !servicesFresh(final) || !monitoringFresh(final) || !storage.FreshFor(plan, forecast, *seconds, final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
 				run.errorf("component pricing expired before output")
 				return ExitStalePlan
 			}
 			copyReceipt = copyCost.JSON()
 		}
-		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), copyReceipt, *seconds, *asJSON, services.JSON())
+		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), copyReceipt, *seconds, *asJSON, services.JSON(), monitoring.JSON())
 	}
-	if servicesRequested {
-		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), nil, nil, *seconds, *asJSON, services.JSON())
+	if servicesRequested || monitoringRequested {
+		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), nil, nil, *seconds, *asJSON, services.JSON(), monitoring.JSON())
 	}
 	if natRequested {
 		return run.writeProvisioningCombinedCost(cost.JSON(), nat.JSON(), *seconds, *asJSON)
@@ -251,14 +278,17 @@ func (run *invocation) writeProvisioningCombinedCost(compute, nat []byte, second
 
 // Inputs are receipts from fresh opaque provider results, never imported files.
 func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyCost []byte, seconds int64, asJSON bool, optionalServices ...[]byte) int {
-	if len(optionalServices) > 1 {
+	if len(optionalServices) > 2 {
 		return ExitError
 	}
-	var services []byte
-	if len(optionalServices) == 1 {
+	var services, monitoring []byte
+	if len(optionalServices) >= 1 {
 		services = optionalServices[0]
 	}
-	if len(storage) == 0 && len(services) == 0 {
+	if len(optionalServices) == 2 {
+		monitoring = optionalServices[1]
+	}
+	if len(storage) == 0 && len(services) == 0 && len(monitoring) == 0 {
 		return ExitError
 	}
 
@@ -285,6 +315,9 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 	}
 	if len(services) > 0 {
 		parts = append(parts, part{services, false})
+	}
+	if len(monitoring) > 0 {
+		parts = append(parts, part{monitoring, false})
 	}
 	if len(nat) > 0 {
 		parts = append(parts, part{nat, true})
@@ -318,28 +351,38 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 		schema = "PlannedInfrastructureAndServicesCostV1"
 		scope += "-and-logging-secret-manager"
 	}
+	if len(monitoring) > 0 {
+		schema = "PlannedInfrastructureAndServicesCostV1"
+		scope += "-and-monitoring-bytes-queries"
+	}
 	if len(copyCost) > 0 {
 		scope += "-and-dr-copy"
 	}
 	if asJSON {
 		return run.writeJSON(struct {
-			Schema   string          `json:"schema"`
-			Plan     string          `json:"planSha256"`
-			Complete bool            `json:"completeDeploymentEstimate"`
-			Scope    string          `json:"scope"`
-			Currency string          `json:"currency"`
-			Seconds  int64           `json:"seconds"`
-			Subtotal int64           `json:"subtotalMicros"`
-			Until    time.Time       `json:"validUntil"`
-			Compute  json.RawMessage `json:"computeAndDisks"`
-			NAT      json.RawMessage `json:"publicNAT,omitempty"`
-			Storage  json.RawMessage `json:"storage,omitempty"`
-			Copy     json.RawMessage `json:"backupCopy,omitempty"`
-			Services json.RawMessage `json:"protectionServices,omitempty"`
-		}{schema, base.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost, services})
+			Schema     string          `json:"schema"`
+			Plan       string          `json:"planSha256"`
+			Complete   bool            `json:"completeDeploymentEstimate"`
+			Scope      string          `json:"scope"`
+			Currency   string          `json:"currency"`
+			Seconds    int64           `json:"seconds"`
+			Subtotal   int64           `json:"subtotalMicros"`
+			Until      time.Time       `json:"validUntil"`
+			Compute    json.RawMessage `json:"computeAndDisks"`
+			NAT        json.RawMessage `json:"publicNAT,omitempty"`
+			Storage    json.RawMessage `json:"storage,omitempty"`
+			Copy       json.RawMessage `json:"backupCopy,omitempty"`
+			Services   json.RawMessage `json:"protectionServices,omitempty"`
+			Monitoring json.RawMessage `json:"monitoring,omitempty"`
+		}{schema, base.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost, services, monitoring})
 	}
 	run.outputf("Compute, disk and requested service subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
-	run.outputf("Workload quantities are explicit forecast assumptions, not observed usage. Include copy/list/metadata operations in bucket forecasts. Incomplete deployment estimate: monitoring, other transfer routes, other storage classes and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
+	run.outputf("Workload quantities are explicit forecast assumptions, not observed usage. Include copy/list/metadata operations in bucket forecasts. Incomplete deployment estimate: other transfer routes, other storage classes and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
+	if len(monitoring) == 0 {
+		run.outputf("Monitoring charges are also excluded.")
+	} else {
+		run.outputf("Monitoring covers byte-metered ingestion and query units only; sample ingestion, uptime/synthetic checks and alert-policy charges are excluded.")
+	}
 	if len(services) == 0 {
 		run.outputf("Logging and Secret Manager charges are also excluded.")
 	}

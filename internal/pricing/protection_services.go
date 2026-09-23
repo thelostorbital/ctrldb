@@ -62,10 +62,16 @@ func (c Catalog) SelectProtectionService(p ProtectionServiceProduct, region stri
 		category.ServiceDisplayName = "Secret Manager"
 		category.ResourceGroup = "SecretManager"
 	}
+	return c.selectGlobalServiceRate(p.Service(), description, category, region, unit, base, at)
+}
+
+// selectGlobalServiceRate is used only by closed product mappings. Global
+// forecasts must not silently accept a new regional tariff or fuzzy SKU match.
+func (c Catalog) selectGlobalServiceRate(service, description string, category CatalogCategory, region, unit, base string, at time.Time) (CatalogQuote, error) {
 	selected := ""
 	for name, entry := range c.entries {
 		s := entry.wire
-		if !strings.HasPrefix(name, p.Service()+"/skus/") || s.Provider != "Google" || s.Category != category || s.Description != description {
+		if !strings.HasPrefix(name, service+"/skus/") || s.Provider != "Google" || s.Category != category || s.Description != description {
 			continue
 		}
 		// These forecasts aggregate replicas/copies using the verified global

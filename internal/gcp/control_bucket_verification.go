@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+type controlBucketCreationVerification struct {
+	Schema                                           string
+	Target                                           sdkControlBucketInsertTarget
+	ProjectNumber, SettingsSHA256                    string
+	DispatchedAt, ReceivedAt, ObservedAt, ValidUntil time.Time
+	OriginalResponse                                 []byte
+	Observations                                     [][]byte
+}
+
 // verifySubmittedControlBucket re-reads only the original request's named
 // bucket and compares its incarnation and full profile with the direct insert
 // response. It never turns a matching later resource into creation evidence.
@@ -56,14 +65,7 @@ func (c *ReadClient) verifySubmittedControlBucket(ctx context.Context, s control
 	if err != nil || identity != common || !fresh() {
 		return fail()
 	}
-	result, err := json.Marshal(struct {
-		Schema                                           string
-		Target                                           sdkControlBucketInsertTarget
-		ProjectNumber, SettingsSHA256                    string
-		DispatchedAt, ReceivedAt, ObservedAt, ValidUntil time.Time
-		OriginalResponse                                 []byte
-		Observations                                     [][]byte
-	}{"ControlBucketCreationVerificationV1", s.target, s.projectNumber, s.settingsSHA256, s.dispatchedAt, s.receivedAt, started, until, s.response, observations})
+	result, err := json.Marshal(controlBucketCreationVerification{"ControlBucketCreationVerificationV1", s.target, s.projectNumber, s.settingsSHA256, s.dispatchedAt, s.receivedAt, started, until, s.response, observations})
 	if err != nil || !fresh() {
 		return fail()
 	}

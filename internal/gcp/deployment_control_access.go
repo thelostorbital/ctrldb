@@ -20,6 +20,7 @@ import (
 type deploymentControlAccess struct {
 	scope                  control.DeploymentOwnershipScope
 	original               control.BucketDescriptor
+	projectNumber          string
 	observedAt, validUntil time.Time
 	document               []byte
 }
@@ -240,5 +241,5 @@ func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a contr
 	if err != nil || !fresh() {
 		return fail()
 	}
-	return deploymentControlAccess{a.Scope(), original, started, until, raw}, nil
+	return deploymentControlAccess{a.Scope(), original, common.projectNumber, started, until, raw}, nil
 }

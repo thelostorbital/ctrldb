@@ -47,6 +47,27 @@ func (o EscrowInheritanceObservation) NoReaderGrants(account string, desired hos
 	return o.noReaderGrants && o.Matches(account, desired, now)
 }
 
+// BlockingRoles names the inherited roles with secret payload read access.
+// It exposes no principal names and grants no authority to change IAM.
+func (o EscrowInheritanceObservation) BlockingRoles(account string, desired host.EscrowConfiguration, now time.Time) []string {
+	if !o.Matches(account, desired, now) {
+		return nil
+	}
+	var document struct {
+		Snapshot escrowInheritanceSnapshot
+	}
+	if json.Unmarshal(o.data, &document) != nil {
+		return nil
+	}
+	roles := make([]string, 0)
+	for _, role := range document.Snapshot.Roles {
+		if role.Reader {
+			roles = append(roles, role.Name)
+		}
+	}
+	return roles
+}
+
 // Matches checks diagnostic scope and freshness even when reader grants exist.
 // Matching diagnostics never imply reader exclusion or mutation authority.
 func (o EscrowInheritanceObservation) Matches(account string, desired host.EscrowConfiguration, now time.Time) bool {
@@ -178,7 +199,7 @@ func (c *ReadClient) ObserveEscrowInheritance(ctx context.Context, account strin
 	if err != nil {
 		return EscrowInheritanceObservation{}, errEscrowInheritance
 	}
-	return EscrowInheritanceObservation{data, backupHash(data), account, desired.SHA256(), started, until, noReaders}, nil
+	return EscrowInheritanceObservation{data: data, digest: backupHash(data), account: account, configurationSHA256: desired.SHA256(), observedAt: started, validUntil: until, noReaderGrants: noReaders}, nil
 }
 
 // At most three SDK processes run concurrently. Output order follows the sorted

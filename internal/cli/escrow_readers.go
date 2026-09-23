@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
@@ -17,6 +18,7 @@ type EscrowReadersEvidence interface {
 	SHA256() string
 	Matches(string, host.EscrowConfiguration, time.Time) bool
 	NoReaderGrants(string, host.EscrowConfiguration, time.Time) bool
+	BlockingRoles(string, host.EscrowConfiguration, time.Time) []string
 }
 
 type EscrowReadersObserver interface {
@@ -76,23 +78,29 @@ func (run *invocation) escrowReaders(args []string) int {
 		return ExitStalePlan
 	}
 	clear := evidence.NoReaderGrants(*account, desired, now)
+	blockingRoles := evidence.BlockingRoles(*account, desired, now)
+	if clear != (len(blockingRoles) == 0) {
+		run.errorf("inherited escrow reader evidence is inconsistent")
+		return ExitPreconditionFailed
+	}
 	if *asJSON {
 		code := run.writeJSON(struct {
-			Schema                  string `json:"schema"`
-			Project                 string `json:"project"`
-			ManifestSHA256          string `json:"manifestSha256"`
-			EvidenceSHA256          string `json:"evidenceSha256"`
-			NoInheritedReaderGrants bool   `json:"noInheritedReaderGrants"`
-			EffectiveDenialVerified bool   `json:"effectiveDenialVerified"`
-			MutationAuthorized      bool   `json:"mutationAuthorized"`
-		}{"EscrowReaderDiagnosticV1", c.Project(), c.Revision(), evidence.SHA256(), clear, false, false})
+			Schema                  string   `json:"schema"`
+			Project                 string   `json:"project"`
+			ManifestSHA256          string   `json:"manifestSha256"`
+			EvidenceSHA256          string   `json:"evidenceSha256"`
+			NoInheritedReaderGrants bool     `json:"noInheritedReaderGrants"`
+			EffectiveDenialVerified bool     `json:"effectiveDenialVerified"`
+			MutationAuthorized      bool     `json:"mutationAuthorized"`
+			BlockingRoles           []string `json:"blockingRoles,omitempty"`
+		}{"EscrowReaderDiagnosticV1", c.Project(), c.Revision(), evidence.SHA256(), clear, false, false, blockingRoles})
 		if code != ExitOK {
 			return code
 		}
 	} else if clear {
 		run.outputf("no inherited secret-reader grants observed; direct IAM, effective denial and escrow readiness remain unverified")
 	} else {
-		run.outputf("inherited secret-reader grants found; escrow readiness is blocked; no IAM changes made")
+		run.outputf("inherited secret-reader grants found in roles %s; escrow readiness is blocked; no IAM changes made", strings.Join(blockingRoles, ", "))
 	}
 	if !clear {
 		return ExitPreconditionFailed

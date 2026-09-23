@@ -42,7 +42,8 @@ This reads the project ancestry, IAM policies and referenced roles twice. It
 requires permission to inspect every ancestor and role. It does not access
 secret payloads or change IAM. Conditional reader grants count as blockers.
 JSON uses `EscrowReaderDiagnosticV1`; `noInheritedReaderGrants: false` returns
-a failed-precondition exit status. Missing permissions, drift, stale or wrongly
+a failed-precondition exit status and lists the blocking role names without
+principal identities. Missing permissions, drift, stale or wrongly
 scoped evidence also fail. Successful output proves only the absence of
 inherited reader allow bindings during that observation. It does not establish
 effective denial, direct-policy safety, audit coverage, recoverability or upload

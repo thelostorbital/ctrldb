@@ -87,6 +87,19 @@ func TestEscrowInheritanceReadsEveryScopeAndRejectsUncertainty(t *testing.T) {
 				if got.NoReaderGrants("operator@example.invalid", desired, fixedClock()) != (fault == "none") {
 					t.Fatal("reader grant misclassified")
 				}
+				blocking := got.BlockingRoles("operator@example.invalid", desired, fixedClock())
+				if fault == "none" && len(blocking) != 0 || fault != "none" && (len(blocking) != 1 || blocking[0] != "roles/viewer") {
+					t.Fatal("blocking roles misclassified", blocking)
+				}
+				if len(blocking) != 0 {
+					blocking[0] = "changed"
+					if got.BlockingRoles("operator@example.invalid", desired, fixedClock())[0] != "roles/viewer" {
+						t.Fatal("blocking roles share mutable storage")
+					}
+				}
+				if len(got.BlockingRoles("foreign@example.invalid", desired, fixedClock())) != 0 || len(got.BlockingRoles("operator@example.invalid", desired, fixedClock().Add(time.Hour))) != 0 {
+					t.Fatal("foreign or expired blocking-role diagnostic")
+				}
 				if got.NoReaderGrants("foreign@example.invalid", desired, fixedClock()) || got.NoReaderGrants("operator@example.invalid", desired, fixedClock().Add(time.Minute)) {
 					t.Fatal("foreign/expired clearance")
 				}

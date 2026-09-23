@@ -25,6 +25,7 @@ func (f escrowReaderFunc) ObserveEscrowReaders(ctx context.Context, a string, c 
 type escrowReaderFixture struct {
 	account, digest string
 	clear           bool
+	roles           []string
 	until           time.Time
 }
 
@@ -35,9 +36,15 @@ func (e escrowReaderFixture) Matches(a string, c host.EscrowConfiguration, now t
 func (e escrowReaderFixture) NoReaderGrants(a string, c host.EscrowConfiguration, now time.Time) bool {
 	return e.clear && e.Matches(a, c, now)
 }
+func (e escrowReaderFixture) BlockingRoles(a string, c host.EscrowConfiguration, now time.Time) []string {
+	if !e.Matches(a, c, now) {
+		return nil
+	}
+	return append([]string(nil), e.roles...)
+}
 
 func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing.T) {
-	for _, fault := range []string{"clear", "reader grants", "expired", "wrong account", "wrong configuration", "provider error", "nil evidence"} {
+	for _, fault := range []string{"clear", "reader grants", "inconsistent", "expired", "wrong account", "wrong configuration", "provider error", "nil evidence"} {
 		t.Run(fault, func(t *testing.T) {
 			calls := 0
 			observer := escrowReaderFunc(func(_ context.Context, a string, c config.ProvisioningConfiguration) (EscrowReadersEvidence, error) {
@@ -46,10 +53,13 @@ func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing
 				if err != nil {
 					t.Fatal(err)
 				}
-				e := escrowReaderFixture{a, desired.SHA256(), true, fixedNow.Add(time.Minute)}
+				e := escrowReaderFixture{account: a, digest: desired.SHA256(), clear: true, until: fixedNow.Add(time.Minute)}
 				switch fault {
 				case "reader grants":
 					e.clear = false
+					e.roles = []string{"roles/secretmanager.secretAccessor"}
+				case "inconsistent":
+					e.roles = []string{"roles/secretmanager.secretAccessor"}
 				case "expired":
 					e.until = fixedNow
 				case "wrong account":
@@ -68,7 +78,7 @@ func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing
 			if fault == "clear" {
 				expected = ExitOK
 			}
-			if fault == "reader grants" || fault == "provider error" {
+			if fault == "reader grants" || fault == "inconsistent" || fault == "provider error" {
 				expected = ExitPreconditionFailed
 			}
 			if calls != 1 || result.code != expected {
@@ -78,6 +88,14 @@ func TestEscrowReadersDiagnosticRejectsIncompleteOrMismatchedEvidence(t *testing
 				var out map[string]any
 				if json.Unmarshal([]byte(result.stdout), &out) != nil || out["schema"] != "EscrowReaderDiagnosticV1" || out["mutationAuthorized"] != false || out["effectiveDenialVerified"] != false || out["noInheritedReaderGrants"] != (fault == "clear") {
 					t.Fatal(result)
+				}
+				if fault == "reader grants" {
+					roles, ok := out["blockingRoles"].([]any)
+					if !ok || len(roles) != 1 || roles[0] != "roles/secretmanager.secretAccessor" {
+						t.Fatal("blocking role omitted", result)
+					}
+				} else if _, ok := out["blockingRoles"]; ok {
+					t.Fatal("clear diagnostic listed blocking roles", result)
 				}
 			} else if result.stdout != "" {
 				t.Fatal("failed observation emitted evidence", result)

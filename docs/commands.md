@@ -153,6 +153,15 @@ and `.`; empty, `.` and `..` path segments are rejected. Unsupported host or
 storage settings appear as an explicit blocker. Rendering this document does
 not configure PBM or establish backup protection.
 
+The current host candidate requires an `ubuntu-os-cloud` image from the
+`ubuntu-2204-lts` family on `amd64`, MongoDB major line `8.0`, and PBM
+`2.15.0`. The manifest's MongoDB and PBM image digests must match the binary's
+compiled pins. MongoDB must require TLS with a private CA; client certificates
+may be optional or disabled, server certificates may last at most 90 days, and
+ACME renewal is outside this profile. A plan containing these settings is a
+review of candidate inputs, not a tested host installation or a supported
+running deployment.
+
 The current artifact is **not executable**. Its hash includes `mutationReady:
 false` and explicit blockers for permission proof, software pins, cost, indirect
 resources, cleanup custody, and execution acceptance. Temporary restore resources

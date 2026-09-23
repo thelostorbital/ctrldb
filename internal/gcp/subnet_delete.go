@@ -6,69 +6,7 @@ package gcp
 import (
 	"context"
 	"strings"
-
-	"github.com/thelostorbital/ctrldb/internal/domain"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-func (client *NetworkClient) deleteRecordedSubnet(ctx context.Context, item compensableNetworkResource, authorize func() error) (*NetworkDeletionEvidence, error) {
-	expected := item.expected
-	proof := item.record.CreationEvidence
-	if proof == nil || proof.IncarnationID != item.record.IncarnationID || !validNetworkID(proof.IncarnationID) || !validNetworkID(proof.OperationID) || !networkNamePattern.MatchString(proof.OperationName) || len(proof.Routes) != 1 || proof.InsertTime.IsZero() || proof.CreationTime.IsZero() || proof.EndTime.Before(proof.CreationTime) || proof.EndTime.After(client.clock().UTC()) {
-		return nil, networkError(NetworkFailureUnsupported, "subnet cleanup requires original creation evidence")
-	}
-	if err := client.verifyOriginalNetworkInsertion(ctx, expected, proof); err != nil {
-		return nil, err
-	}
-	if err := client.requireOriginalSubnetRoute(ctx, expected, *proof); err != nil {
-		return nil, err
-	}
-	if err := client.requireNoSubnetDependents(ctx, expected); err != nil {
-		return nil, err
-	}
-	pending := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected), "--filter=targetId="+proof.IncarnationID+" AND status!=DONE", "--format=json(id)")
-	data, err := client.run(ctx, pending, "subnet pending operations")
-	if err != nil {
-		return nil, err
-	}
-	if !emptyNetworkInventory(data) {
-		return nil, expected.drift("subnet operation remains active")
-	}
-	observed, err := client.observe(ctx, expected, false)
-	if err != nil {
-		return nil, err
-	}
-	if !observed.present || observed.incarnationID != proof.IncarnationID {
-		return nil, expected.drift("subnet changed before deletion")
-	}
-	if err := authorize(); err != nil {
-		return nil, err
-	}
-	started := client.clock().UTC()
-	result, err := client.boundary.Run(ctx, runner.Request{Executable: client.executable, Arguments: globalArguments(expected.command, "compute", "networks", "subnets", "delete", proof.IncarnationID, "--region="+expected.command.region, "--format=json"), Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit})
-	if err != nil || result.ExitCode != 0 {
-		return nil, networkMutationError(NetworkFailureProcess, "subnet delete outcome requires investigation", domain.MutationUnknown)
-	}
-	args := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected), "--filter=targetId="+proof.IncarnationID+" AND operationType=delete", networkInsertionFormat)
-	data, err = client.run(ctx, args, "subnet deletion operation")
-	if err != nil {
-		return nil, networkMutationError(NetworkFailureUnverified, "subnet deletion operation", domain.MutationUnknown)
-	}
-	deletion, err := verifyNetworkDeletion(data, expected, proof.IncarnationID, started, client.clock().UTC())
-	if err != nil {
-		return nil, err
-	}
-	for _, query := range [][]string{
-		globalArguments(expected.command, "compute", "networks", "subnets", "list", "--regions="+expected.command.region, "--filter=id="+proof.IncarnationID, "--format=json(id)"),
-		globalArguments(expected.command, "compute", "routes", "list", "--filter=id="+proof.Routes[0].IncarnationID, "--format=json(id)"),
-	} {
-		data, err := client.run(ctx, query, "subnet deletion inventory")
-		if err != nil || !emptyNetworkInventory(data) {
-			return deletion, networkMutationError(NetworkFailureUnverified, "subnet deletion inventory", domain.MutationOccurred)
-		}
-	}
-	return deletion, nil
-}
 
 func (client *NetworkClient) requireOriginalSubnetRoute(ctx context.Context, expected expectedNetworkResource, proof NetworkCreationEvidence) error {
 	original := proof.Routes[0]

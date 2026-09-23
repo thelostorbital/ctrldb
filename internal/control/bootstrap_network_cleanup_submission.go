@@ -111,7 +111,7 @@ func (claim *NetworkCleanupClaim) RecordSubmission(ctx context.Context, submissi
 		return RecordRefV1{}, invalidBootstrapRecord("cleanup submission dispatch")
 	}
 	record, err := claim.Record()
-	if err != nil || record.RequestID == "" || record.Authorization.Phase != bootstrap.IntentNetwork {
+	if err != nil || record.RequestID == "" || (record.Authorization.Phase != bootstrap.IntentNetwork && record.Authorization.Phase != bootstrap.IntentSubnet) {
 		return RecordRefV1{}, invalidBootstrapRecord("cleanup submission claim")
 	}
 	result := BootstrapNetworkCleanupSubmissionV1{Schema: networkCleanupSchema + "/submission", Claim: claim.ref,

@@ -111,14 +111,19 @@ func (client *NetworkClient) CompensateNetworkClaim(ctx context.Context, claim *
 	var receipt *NetworkDeletionEvidence
 	var deleteErr error
 	var submissionRef control.RecordRefV1
-	if resource.Kind == bootstrap.ResourceNetwork {
-		receipt, deleteErr = client.deleteClaimedNetworkByID(stepContext, item, record.RequestID, authorize, func(submission control.NetworkCleanupSubmission) error {
+	if resource.Kind == bootstrap.ResourceNetwork || resource.Kind == bootstrap.ResourceSubnetwork {
+		recordSubmission := func(submission control.NetworkCleanupSubmission) error {
 			evidenceContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 			defer cancel()
 			var err error
 			submissionRef, err = claim.RecordSubmission(evidenceContext, submission, client.clock().UTC())
 			return err
-		})
+		}
+		if resource.Kind == bootstrap.ResourceNetwork {
+			receipt, deleteErr = client.deleteClaimedNetworkByID(stepContext, item, record.RequestID, authorize, recordSubmission)
+		} else {
+			receipt, deleteErr = client.deleteClaimedSubnetByID(stepContext, item, record.RequestID, authorize, recordSubmission)
+		}
 	} else {
 		receipt, deleteErr = client.deleteRecordedNetwork(stepContext, item, authorize)
 	}

@@ -9,12 +9,13 @@ import (
 )
 
 // subnetDeletionReadback preserves the original completed operation and two
-// complete project subnet inventories. It is not custody, cleanup authority,
-// or proof that an indirectly created route has been removed.
+// complete project subnet inventories. A claimed cleanup also requires two
+// complete route inventories. This evidence is not custody or cleanup authority.
 type subnetDeletionReadback struct {
-	operation  []byte
-	inventory  [2][]byte
-	observedAt time.Time
+	operation      []byte
+	inventory      [2][]byte
+	routeInventory [2][]byte
+	observedAt     time.Time
 }
 
 // observeOriginalSubnetDeletion requires the original insertion identity and
@@ -32,6 +33,22 @@ func (c *ReadClient) observeOriginalSubnetDeletion(ctx context.Context, deletion
 		original.subnetID != deletion.target.SubnetID || original.subnetName != deletion.target.SubnetName ||
 		original.target.Account != deletion.target.Account || original.target.Project != deletion.target.Project ||
 		original.target.Region != deletion.target.Region || deletion.dispatchedAt.Before(creation.receivedAt) {
+		return fail(subnetDeletionReadback{})
+	}
+	return c.observeNumericSubnetDeletion(ctx, deletion, projectNumber, nil, until, interval)
+}
+
+// observeNumericSubnetDeletion is the common read-only proof for the newer
+// insertion submission and the older immutable cleanup claim. For the latter,
+// the caller must first verify original creation custody and the route against
+// the recorded insertion. A supplied route must also be absent twice.
+func (c *ReadClient) observeNumericSubnetDeletion(ctx context.Context, deletion subnetDeletionSubmission, projectNumber string, route *NetworkRouteEvidence, until time.Time, interval time.Duration) (subnetDeletionReadback, error) {
+	fail := func(partial subnetDeletionReadback) (subnetDeletionReadback, error) {
+		return partial, &ReadError{kind: ReadFailureIdentity, source: "numeric subnet deletion readback"}
+	}
+	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || !validNetworkID(projectNumber) || interval <= 0 || interval > time.Second ||
+		(route != nil && (!validNetworkID(route.IncarnationID) || !networkNamePattern.MatchString(route.Name) ||
+			!computeSelfLinkMatches(route.ProviderID, "projects/"+deletion.target.Project+"/global/routes/"+route.Name) || route.CreationTime.IsZero())) {
 		return fail(subnetDeletionReadback{})
 	}
 	completed, err := c.waitOriginalSubnetDeletionOperation(ctx, deletion, projectNumber, until, interval)
@@ -54,6 +71,14 @@ func (c *ReadClient) observeOriginalSubnetDeletion(ctx context.Context, deletion
 			return fail(result)
 		}
 		result.inventory[pass] = bytes.Clone(raw)
+		if route != nil {
+			raw, err = c.run(ctx, "numeric subnet deletion project route inventory", globalArguments(common,
+				"compute", "routes", "list", "--format=json(id,name)"))
+			if err != nil || ctx.Err() != nil || !absentFromCompleteNetworkInventory(raw, route.IncarnationID, route.Name) {
+				return fail(result)
+			}
+			result.routeInventory[pass] = bytes.Clone(raw)
+		}
 		now := c.clock().UTC()
 		if now.Before(previous) || !now.Before(until) {
 			return fail(result)

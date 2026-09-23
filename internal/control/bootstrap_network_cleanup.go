@@ -54,7 +54,7 @@ func (value *BootstrapNetworkCleanupV1) validateCore() error {
 	if _, err := ParseBootstrapPhaseClaimV1(encoded); err != nil {
 		return err
 	}
-	if value.Schema != networkCleanupSchema || (value.RequestID != "" && (auth.Phase != bootstrap.IntentNetwork || !cleanupRequestIDPattern.MatchString(value.RequestID))) || auth.Authority.Kind != AuthorityLockV2 ||
+	if value.Schema != networkCleanupSchema || (value.RequestID != "" && ((auth.Phase != bootstrap.IntentNetwork && auth.Phase != bootstrap.IntentSubnet) || !cleanupRequestIDPattern.MatchString(value.RequestID))) || auth.Authority.Kind != AuthorityLockV2 ||
 		!cleanupResourceMatches(auth, value.Resource) ||
 		!validNetworkCreation(value.Resource, auth.Project, auth.ClaimedAt) ||
 		!validDescriptor(value.CreationClaim.Descriptor) || !validDescriptor(value.CreationResult.Descriptor) ||
@@ -235,7 +235,7 @@ func (store *AuditProtocolStore) claimNetworkResourceCleanup(ctx context.Context
 	record := BootstrapNetworkCleanupV1{CompensationEvidence: compensation, Schema: networkCleanupSchema, Authorization: auth, CreationClaim: claimRef,
 		CreationResult: RecordRefV1{Name: resultName.String(), Descriptor: ProviderDescriptor(resultObject.Descriptor), RecordSHA256: result.RecordSHA256},
 		Resource:       *selected}
-	if auth.Phase == bootstrap.IntentNetwork {
+	if auth.Phase == bootstrap.IntentNetwork || auth.Phase == bootstrap.IntentSubnet {
 		var nonce [16]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return nil, invalidBootstrapRecord("cleanup request identity")

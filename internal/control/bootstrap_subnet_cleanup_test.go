@@ -29,7 +29,7 @@ func TestSubnetCleanupRequiresOriginalClaimAndSingleDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, err := claim.Record()
-	if err != nil || record.Resource.ProviderID != auth.Resources[0].ProviderID || len(record.Resource.NetworkCreation.Routes) != 1 {
+	if err != nil || record.Resource.ProviderID != auth.Resources[0].ProviderID || len(record.Resource.NetworkCreation.Routes) != 1 || !cleanupRequestIDPattern.MatchString(record.RequestID) {
 		t.Fatalf("lost original subnet custody: %#v %v", record, err)
 	}
 	if _, err := store.ClaimSubnetCleanup(ctx, auth, permissions); err == nil {
@@ -38,6 +38,10 @@ func TestSubnetCleanupRequiresOriginalClaimAndSingleDispatch(t *testing.T) {
 	if err := claim.BeginDispatch(ctx, clock()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := claim.RecordOutcome(ctx, NetworkCleanupOutcome{}, clock()); err == nil {
+		t.Fatal("subnet outcome without durable direct submission")
+	}
+	recordCleanupSubmissionFixture(t, claim, clock(), false)
 	if err := claim.BeginDispatch(ctx, clock()); err == nil {
 		t.Fatal("duplicate dispatch")
 	}

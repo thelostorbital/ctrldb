@@ -30,9 +30,6 @@ type NetworkDeletionEvidence struct {
 // concurrent attachment causes network deletion to fail, not an automatic
 // cascade. Firewall cleanup also requires an empty workload inventory.
 func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item compensableNetworkResource, authorize func() error) (*NetworkDeletionEvidence, error) {
-	if item.expected.resource.Kind == bootstrap.ResourceSubnetwork {
-		return client.deleteRecordedSubnet(ctx, item, authorize)
-	}
 	expected := item.expected
 	proof := item.record.CreationEvidence
 	firewall := expected.resource.Kind == bootstrap.ResourceFirewall

@@ -110,3 +110,44 @@ func TestNumericSubnetAbsenceRejectsPartialAndReplacementInventories(t *testing.
 		t.Fatal("complete absence or independent same-name subnet in another region refused")
 	}
 }
+
+func TestClaimedSubnetDeletionAlsoProvesRecordedRouteAbsence(t *testing.T) {
+	for _, fault := range []string{"absent", "route replacement", "route read denied", "invalid route proof"} {
+		t.Run(fault, func(t *testing.T) {
+			_, deletion, completed, received := subnetDeletionReadbackFixture(t)
+			client, sdk := testReadClient(t, "valid", 30*time.Second)
+			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			client.clock = func() time.Time { return received.Add(3 * time.Second) }
+			scriptResponse(t, sdk, "compute_operations_describe_operation-delete-example", string(completed), 0)
+			scriptResponse(t, sdk, "compute_networks_subnets_list", `[]`, 0)
+			route := NetworkRouteEvidence{IncarnationID: "7001", Name: "default-route-example",
+				ProviderID: "https://www.googleapis.com/compute/v1/projects/example-project/global/routes/default-route-example", CreationTime: received.Add(-time.Minute)}
+			switch fault {
+			case "absent", "invalid route proof":
+				scriptResponse(t, sdk, "compute_routes_list", `[]`, 0)
+			case "route replacement":
+				scriptResponseSequence(t, sdk, "compute_routes_list", `[]`, `[{"id":"7002","name":"default-route-example"}]`)
+			case "route read denied":
+				scriptResponse(t, sdk, "compute_routes_list", "SYNTHETIC_SECRET", 1)
+			}
+			if fault == "invalid route proof" {
+				route.ProviderID = "https://www.googleapis.com/compute/v1/projects/foreign-project/global/routes/default-route-example"
+			}
+			proof, err := client.observeNumericSubnetDeletion(context.Background(), deletion, "123456789", &route,
+				received.Add(20*time.Second), time.Millisecond)
+			if fault == "absent" {
+				if err != nil || len(proof.operation) == 0 || len(proof.inventory[0]) == 0 ||
+					len(proof.routeInventory[0]) == 0 || len(proof.routeInventory[1]) == 0 || proof.observedAt.IsZero() {
+					t.Fatal("recorded route absence not proven twice", err)
+				}
+			} else if err == nil || strings.Contains(err.Error(), "SYNTHETIC_SECRET") || !proof.observedAt.IsZero() {
+				t.Fatal("uncertain route deletion accepted or leaked provider output", fault, err)
+			}
+			if fault == "route replacement" && (len(proof.routeInventory[0]) == 0 || len(proof.routeInventory[1]) != 0) {
+				t.Fatal("partial route proof lost or overclaimed")
+			}
+		})
+	}
+}

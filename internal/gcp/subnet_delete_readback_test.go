@@ -123,7 +123,7 @@ func TestClaimedSubnetDeletionAlsoProvesRecordedRouteAbsence(t *testing.T) {
 			scriptResponse(t, sdk, "compute_operations_describe_operation-delete-example", string(completed), 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", `[]`, 0)
 			route := NetworkRouteEvidence{IncarnationID: "7001", Name: "default-route-example",
-				ProviderID: "https://www.googleapis.com/compute/v1/projects/example-project/global/routes/default-route-example", CreationTime: received.Add(-time.Minute)}
+				ProviderID: "projects/example-project/global/routes/default-route-example", CreationTime: received.Add(-time.Minute)}
 			switch fault {
 			case "absent", "invalid route proof":
 				scriptResponse(t, sdk, "compute_routes_list", `[]`, 0)
@@ -133,7 +133,7 @@ func TestClaimedSubnetDeletionAlsoProvesRecordedRouteAbsence(t *testing.T) {
 				scriptResponse(t, sdk, "compute_routes_list", "SYNTHETIC_SECRET", 1)
 			}
 			if fault == "invalid route proof" {
-				route.ProviderID = "https://www.googleapis.com/compute/v1/projects/foreign-project/global/routes/default-route-example"
+				route.ProviderID = "projects/foreign-project/global/routes/default-route-example"
 			}
 			proof, err := client.observeNumericSubnetDeletion(context.Background(), deletion, "123456789", &route,
 				received.Add(20*time.Second), time.Millisecond)

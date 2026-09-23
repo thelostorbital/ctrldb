@@ -48,7 +48,7 @@ func (c *ReadClient) observeNumericSubnetDeletion(ctx context.Context, deletion 
 	}
 	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || !validNetworkID(projectNumber) || interval <= 0 || interval > time.Second ||
 		(route != nil && (!validNetworkID(route.IncarnationID) || !networkNamePattern.MatchString(route.Name) ||
-			!computeSelfLinkMatches(route.ProviderID, "projects/"+deletion.target.Project+"/global/routes/"+route.Name) || route.CreationTime.IsZero())) {
+			route.ProviderID != "projects/"+deletion.target.Project+"/global/routes/"+route.Name || route.CreationTime.IsZero())) {
 		return fail(subnetDeletionReadback{})
 	}
 	completed, err := c.waitOriginalSubnetDeletionOperation(ctx, deletion, projectNumber, until, interval)

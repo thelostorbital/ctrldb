@@ -227,6 +227,135 @@ func TestNetworkCleanupClaimConnectsImmutableIntentToNumericDeletion(t *testing.
 	}
 }
 
+func TestSubnetCleanupClaimConnectsImmutableIntentToNumericDeletion(t *testing.T) {
+	for _, fault := range []string{"success", "ambiguous transport", "replacement during readback"} {
+		t.Run(fault, func(t *testing.T) {
+			claim, target, now, audit := durableCleanupKindFixture(t, bootstrap.IntentSubnet)
+			client, sdkConfig, calls := subnetCleanupProcessFixture(t, claim, now, fault)
+			result, err := client.CompensateNetworkClaim(context.Background(), claim, target)
+			if fault == "success" {
+				if err != nil || !result.VerifiedAbsent || result.Deletion == nil || result.Deletion.IncarnationID != subnetIncarnation {
+					t.Fatalf("subnet cleanup: %#v %v; commands: %v", result, err, commandLog(t, sdkConfig))
+				}
+			} else if err == nil || result.VerifiedAbsent || (fault == "ambiguous transport" && result.Deletion != nil) ||
+				(fault == "replacement during readback" && (result.Deletion == nil || result.Deletion.OperationID != "4001")) {
+				t.Fatalf("uncertain subnet cleanup promoted: %#v %v; commands: %v", result, err, commandLog(t, sdkConfig))
+			}
+			if result.SubmissionRef.Descriptor.Generation == 0 || result.ResultRef.Descriptor.Generation == 0 {
+				t.Fatal("subnet submission or outcome not durable")
+			}
+			found := map[string]bool{}
+			for _, name := range audit.Names() {
+				found[name] = true
+			}
+			if !found[result.SubmissionRef.Name] || !found[result.ResultRef.Name] {
+				t.Fatal("subnet submission or outcome absent from immutable storage")
+			}
+			first, readErr := os.ReadFile(calls)
+			if readErr != nil || strings.Count(string(first), `"subnetId":"`+subnetIncarnation+`"`) != 1 ||
+				strings.Count(string(first), `"requestId":"`+mustCleanupRequestID(t, claim)+`"`) != 1 ||
+				!strings.Contains(string(first), subnetDeleteIDProgram) {
+				t.Fatalf("numeric SDK subnet dispatch missing or repeated: %v", readErr)
+			}
+			for _, call := range commandLog(t, sdkConfig) {
+				if strings.Contains(call, " compute networks subnets delete ") ||
+					(strings.Contains(call, " compute networks subnets list ") &&
+						!strings.Contains(call, "--format=json(id,name,region)")) {
+					t.Fatal("subnet deletion used name or partial inventory", call)
+				}
+			}
+			_, retryErr := client.CompensateNetworkClaim(context.Background(), claim, target)
+			after, readErr := os.ReadFile(calls)
+			if retryErr == nil || readErr != nil || string(after) != string(first) {
+				t.Fatal("consumed subnet cleanup claim retried mutation")
+			}
+		})
+	}
+}
+
+func TestSubnetCleanupClaimRejectsChangedRouteBeforeDispatch(t *testing.T) {
+	claim, target, now, _ := durableCleanupKindFixture(t, bootstrap.IntentSubnet)
+	client, sdkConfig, calls := subnetCleanupProcessFixture(t, claim, now, "success")
+	scriptResponse(t, sdkConfig, "compute_routes_list.1", `[{"id":"3999","name":"default-route-r-example"}]`, 0)
+	result, err := client.CompensateNetworkClaim(context.Background(), claim, target)
+	if err == nil || result.VerifiedAbsent || result.Deletion != nil || result.SubmissionRef.Name != "" || result.ResultRef.Name != "" {
+		t.Fatalf("changed route permitted cleanup: %#v %v", result, err)
+	}
+	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("changed route reached numeric provider dispatch", err)
+	}
+}
+
+func subnetCleanupProcessFixture(t *testing.T, claim *control.NetworkCleanupClaim, now time.Time, fault string) (*NetworkClient, string, string) {
+	t.Helper()
+	reader, sdkConfig := testReadClient(t, "supported-version-586.0.0", 30*time.Second)
+	if err := os.Mkdir(filepath.Join(sdkConfig, "responses"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	boundary := reader.boundary
+	python := filepath.Join(t.TempDir(), "python")
+	calls := filepath.Join(t.TempDir(), "numeric-subnet-delete-calls")
+	requestID := mustCleanupRequestID(t, claim)
+	region := computeBase + "regions/us-central1"
+	op := map[string]any{
+		"kind": "compute#operation", "id": "4001", "name": "operation-deletion",
+		"selfLink": region + "/operations/operation-deletion", "region": region,
+		"targetId": subnetIncarnation, "targetLink": region + "/subnetworks/" + subnetIncarnation,
+		"clientOperationId": requestID, "operationType": "delete", "user": networkTestAccount,
+		"status": "DONE", "progress": 100, "insertTime": now, "startTime": now, "endTime": now,
+	}
+	operation, err := json.Marshal(op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	script := "#!/bin/sh\n[ \"$1\" = -I ] || exit 10\n[ \"$2\" = -S ] || exit 10\n[ \"$3\" = -c ] || exit 10\nprintf '%s\\n' \"$4\" \"$5\" \"$6\" >> " + quote(calls) + "\n"
+	if fault != "ambiguous transport" {
+		script += "printf %s " + quote(string(operation)) + "\n"
+	} else {
+		script += "exit 23\n"
+	}
+	if err := os.WriteFile(python, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	info := map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"},
+		"installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(boundary.resolvedExecutable))}}
+	infoJSON, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptResponse(t, sdkConfig, "info", string(infoJSON), 0)
+	at := fixedClock().Format(time.RFC3339Nano)
+	issued := strings.ReplaceAll(subnetInsertionFixture(), at, now.Format(time.RFC3339Nano))
+	scriptResponseSequence(t, sdkConfig, "compute_operations_list", issued, "[]")
+	var routes []networkRouteWire
+	if err := json.Unmarshal([]byte(subnetRoutesFixture()), &routes); err != nil || len(routes) != 2 {
+		t.Fatal("subnet route fixture", err)
+	}
+	routes[1].CreationTimestamp = now
+	originalRoute, err := json.Marshal(routes[1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptResponseSequence(t, sdkConfig, "compute_routes_list", string(originalRoute), "[]", "[]")
+	replacement := `[{"id":"9999","name":"ctrldb-test-subnet","region":"` + region + `"}]`
+	if fault == "replacement during readback" {
+		scriptResponseSequence(t, sdkConfig, "compute_networks_subnets_list", presentSubnet, "[]", replacement)
+	} else {
+		scriptResponseSequence(t, sdkConfig, "compute_networks_subnets_list", presentSubnet, "[]", "[]")
+	}
+	for _, key := range []string{"compute_instances_list", "compute_addresses_list", "compute_forwarding-rules_list", "compute_routers_list"} {
+		scriptResponse(t, sdkConfig, key, "[]", 0)
+	}
+	scriptResponse(t, sdkConfig, "compute_operations_describe_operation-deletion", string(operation), 0)
+	client, err := NewNetworkClient(NetworkClientOptions{GcloudPath: reader.executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(),
+		CloudSDKConfig: sdkConfig, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client, sdkConfig, calls
+}
+
 func TestNetworkCleanupClaimRejectsReplacementDuringAbsenceReadback(t *testing.T) {
 	claim, target, now, _ := durableNetworkCleanupFixture(t)
 	client, sdkConfig, calls := networkCleanupProcessFixture(t, claim, now, false)

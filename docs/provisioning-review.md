@@ -414,3 +414,46 @@ such as Cloud Storage or Pub/Sub have separate charges. See
 [Network telemetry pricing](https://cloud.google.com/vpc/network-pricing#network-telemetry)
 and [Logging pricing](https://cloud.google.com/products/observability/pricing).
 This remains a partial estimate, not observed consumption or a spending cap.
+
+## Private VM transfer forecast
+
+Add `--compute-transfer-forecast compute-transfer.json` to `provision cost`:
+
+```json
+{
+  "schema": "ComputeTransferForecastV1",
+  "planSha256": "<documentSha256 from this saved plan>",
+  "seconds": 3600,
+  "interzoneBytes": 1048576,
+  "routes": [
+    {"sourceRegion": "us-central1", "destinationRegion": "us-east1", "bytes": 2097152},
+    {"sourceRegion": "us-east1", "destinationRegion": "us-central1", "bytes": 1048576}
+  ]
+}
+```
+
+These illustrative routes assume the saved deployment's home region is
+`us-central1`. Every route must connect that reviewed region to a different
+region. Supply total bytes for the interval, separately for each direction;
+bytes are not multiplied by seconds. Up to 32 distinct directed routes are
+accepted. `interzoneBytes` totals charged VM traffic in both directions between
+zones of the home region. Include application, bootstrap and restore traffic
+where applicable. All keys and zero quantities are required; `routes: []`
+explicitly forecasts no regional traffic. Negative, fractional, duplicate,
+unknown, missing or foreign-plan inputs are refused.
+
+The forecast covers private VM traffic within the deployment project and VPC.
+Each regional route retains both the outgoing and incoming tariff, selected
+from current directional catalog metadata. Missing or ambiguous rates refuse
+output even for zero bytes. The receipt sums both endpoint charges; it does not
+assume an incoming rate of zero. Same-region routes are refused: use the explicit
+interzone total instead. The forecast does not establish that a route exists or
+that traffic qualifies for free same-zone transfer. See Google's
+[VPC network pricing](https://cloud.google.com/vpc/pricing).
+
+Storage-to-VM downloads, DR bucket copies, Premium internet, NAT, VPN, peering,
+traffic between two peer regions and interzone traffic outside the home region
+are outside this component. Keep them separate; do not count the same transfer
+twice. The combined receipt includes `computeTransfer`, preserves the earliest
+quote expiry, and remains `completeDeploymentEstimate: false`. It cannot
+authorize deployment or enforce a spending cap.

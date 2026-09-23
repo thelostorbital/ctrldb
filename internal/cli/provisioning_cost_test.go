@@ -470,3 +470,56 @@ func TestProvisioningNetworkLogOutputPreservesExclusionAndCopies(t *testing.T) {
 		}
 	}
 }
+
+func TestProvisioningCostRejectsComputeTransferForecastBeforeProvider(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	result := runCLI(t, Providers{Provisioning: planningCLIObserver(t, false), BootImage: planningImageObserver{}, BootMetadata: planningMetadataObserver{}}, fixedNow, "provision", "plan", "--manifest", provisioningCLIManifest(t), "--account", fixtureAccount, "--plan-out", path)
+	if result.code != ExitOK {
+		t.Fatal(result)
+	}
+	base := []string{"provision", "cost", "--plan", path, "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "60", "--compute-transfer-forecast"}
+	if got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), "")...); got.code != ExitUsage || got.stdout != "" {
+		t.Fatal(got)
+	}
+	file := filepath.Join(t.TempDir(), "forecast.json")
+	if err := os.WriteFile(file, []byte(`{"schema":"ComputeTransferForecastV1","seconds":60}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got := runCLI(t, Providers{}, fixedNow, append(base, file)...)
+	if got.code != ExitPreconditionFailed || got.stdout != "" || !strings.Contains(got.stderr, "Compute transfer forecast must match") {
+		t.Fatal(got)
+	}
+}
+
+func TestProvisioningComputeTransferOutputIncludesScopeAndEarliestDeadline(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
+	transfer := []byte(`{"planSha256":"same","subtotalMicros":230000,"forecast":{"seconds":3600,"interzoneBytes":1073741824,"routes":[{"sourceRegion":"us-central1","destinationRegion":"us-east1","bytes":1024}]},"validUntil":"2026-09-01T12:01:00Z"}`)
+	var out bytes.Buffer
+	run := invocation{stdout: &out}
+	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, nil, transfer); code != ExitOK {
+		t.Fatal(code)
+	}
+	var w struct {
+		Subtotal int64  `json:"subtotalMicros"`
+		Until    string `json:"validUntil"`
+		Complete bool   `json:"completeDeploymentEstimate"`
+		Transfer struct {
+			Forecast struct {
+				Seconds, InterzoneBytes int64
+				Routes                  []struct {
+					SourceRegion, DestinationRegion string
+					Bytes                           int64
+				}
+			}
+		} `json:"computeTransfer"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &w); err != nil || w.Complete || w.Subtotal != 230100 || w.Until != "2026-09-01T12:01:00Z" || w.Transfer.Forecast.Seconds != 3600 || w.Transfer.Forecast.InterzoneBytes != 1073741824 || len(w.Transfer.Forecast.Routes) != 1 || w.Transfer.Forecast.Routes[0].Bytes != 1024 {
+		t.Fatal("lost transfer assumptions", err)
+	}
+	for _, bad := range []string{strings.Replace(string(transfer), "same", "other", 1), strings.Replace(string(transfer), "230000", "9223372036854775807", 1)} {
+		out.Reset()
+		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, nil, []byte(bad)); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial output", code)
+		}
+	}
+}

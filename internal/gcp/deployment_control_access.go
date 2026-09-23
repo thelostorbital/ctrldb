@@ -89,6 +89,12 @@ func deploymentControlTarget(a control.DeploymentApproval, original control.Buck
 // Compare raw bucket metadata, including the authoritative owning project.
 // A matching name or settings alone never establishes original incarnation.
 func compareDeploymentControlBucket(raw []byte, profile provision.BucketStorageProfile, original control.BucketDescriptor, request provision.ControlBucketCreationRequest, projectNumber string, at time.Time) (string, error) {
+	return compareReviewedInitialBucket(raw, profile, original, request.Body, projectNumber, at, "2592000")
+}
+
+// The initial audit/control profiles differ only in their reviewed soft-delete
+// period. An absent policy is not silently interpreted as a disabled one.
+func compareReviewedInitialBucket(raw []byte, profile provision.BucketStorageProfile, original control.BucketDescriptor, requestBody json.RawMessage, projectNumber string, at time.Time, softDeleteSeconds string) (string, error) {
 	fail := func() (string, error) { return "", storageError(StorageFailureIdentity, "deployment control bucket") }
 	var w struct {
 		backupBucketWire
@@ -97,7 +103,7 @@ func compareDeploymentControlBucket(raw []byte, profile provision.BucketStorageP
 	var wanted struct {
 		Labels map[string]string `json:"labels"`
 	}
-	if len(raw) > 64<<10 || !iamUniqueIDPattern.MatchString(projectNumber) || decodeNetworkProviderJSON(raw, &w) != nil || json.Unmarshal(request.Body, &wanted) != nil {
+	if (softDeleteSeconds != "0" && softDeleteSeconds != "2592000") || len(raw) > 64<<10 || !iamUniqueIDPattern.MatchString(projectNumber) || decodeNetworkProviderJSON(raw, &w) != nil || json.Unmarshal(requestBody, &wanted) != nil {
 		return fail()
 	}
 	var metadata map[string]json.RawMessage
@@ -118,7 +124,7 @@ func compareDeploymentControlBucket(raw []byte, profile provision.BucketStorageP
 	if err != nil || metaErr != nil || meta <= 0 || strconv.FormatInt(meta, 10) != string(w.Metageneration) || strconv.FormatInt(gen, 10) != string(w.Generation) || gen != original.Generation || createdErr != nil || !created.Equal(original.TimeCreated) || updatedErr != nil || updated.Before(created) || updated.After(at) || w.Name != profile.Name || string(w.ProjectNumber) != projectNumber || strings.ToLower(w.Location) != profile.Location || w.LocationType != "region" || w.StorageClass != "STANDARD" || !iamEtagPattern.MatchString(w.Etag) {
 		return fail()
 	}
-	if !w.IAM.Uniform.Enabled || w.IAM.PublicAccessPrevention != "enforced" || (w.IAM.LegacyUniform != nil && *w.IAM.LegacyUniform != w.IAM.Uniform) || !w.Versioning.Enabled || w.DefaultHold || w.Hierarchical.Enabled || w.Autoclass.Enabled || w.Billing.RequesterPays || w.SoftDeleteTime != "" || w.HardDeleteTime != "" || w.Retention.Locked || (w.Retention.Period != "" && w.Retention.Period != "0") || len(w.Lifecycle.Rules) != 0 || string(w.SoftDelete.Seconds) != strconv.FormatInt(controlSoftDeleteSeconds, 10) {
+	if !w.IAM.Uniform.Enabled || w.IAM.PublicAccessPrevention != "enforced" || (w.IAM.LegacyUniform != nil && *w.IAM.LegacyUniform != w.IAM.Uniform) || !w.Versioning.Enabled || w.DefaultHold || w.Hierarchical.Enabled || w.Autoclass.Enabled || w.Billing.RequesterPays || w.SoftDeleteTime != "" || w.HardDeleteTime != "" || w.Retention.Locked || (w.Retention.Period != "" && w.Retention.Period != "0") || len(w.Lifecycle.Rules) != 0 || string(w.SoftDelete.Seconds) != softDeleteSeconds {
 		return fail()
 	}
 	if w.SoftDelete.EffectiveTime != "" {

@@ -615,6 +615,25 @@ func (boundary *processBoundary) insertReviewedBucket(ctx context.Context, runti
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// insertDeploymentLock returns the original upload response, including partial
+// evidence on process failure. No retries or follow-up reads can substitute for
+// that response. The production controller must persist it before interpreting.
+func (boundary *processBoundary) insertDeploymentLock(ctx context.Context, runtime sdkRuntime, target sdkDeploymentLockInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := target.requestJSON()
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", deploymentLockInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errDeploymentLockInsert
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // deleteProvisionedNetworkByID is a single-dispatch transport, never a cleanup
 // admission decision. Its selector is the original numeric incarnation; it
 // returns the direct provider operation even if the process outcome is unknown.

@@ -44,3 +44,19 @@ not a successful result or permission to delete resources.
 These adapters do not enable live CLI apply or automatic cleanup. Metadata-reader
 verification establishes read behavior only; it does not prove creation,
 conditional writes, retention locking or end-to-end bootstrap acceptance.
+
+The private production-lock transport accepts only canonical V2 lock records for
+one exact environment slot. It sends one non-resumable multipart upload with an
+explicit `ifGenerationMatch` value and CRC32C, disables automatic retries, and
+preserves the direct response even when the process fails. Its response validator
+requires matching bucket, object, content checksum, new generation and creation
+time within the dispatch interval. A subsequent lookup cannot replace missing
+original evidence. The [Cloud Storage insert API](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/insert)
+provides the object-generation precondition; it does not condition the upload on
+a bucket incarnation.
+
+This transport is not connected to live deployment apply. The production
+controller still must establish approval, original bucket custody and protection
+against replacement, current permissions, spending and cleanup admission, durable
+intent, and independent readback before it can use the transport for ownership.
+Offline SDK request tests are not proof of live lock acquisition or renewal.

@@ -166,6 +166,7 @@ jobs:
             internal/gcp/testdata/planned_iam_sdk_test.py \
             internal/gcp/testdata/disk_insert_sdk_test.py \
             internal/gcp/testdata/instance_insert_sdk_test.py \
+            internal/gcp/testdata/instance_delete_id_sdk_test.py \
             internal/gcp/testdata/oslogin_certificate_sdk_test.py \
             internal/gcp/testdata/storage_sdk_shape_test.py; do
             "$sdk_python" -I -S "$check" "$sdk_root"

@@ -38,7 +38,8 @@ class HTTP:
     def request(self, uri, method="GET", body=None, headers=None, **kwargs):
         self.calls.append((uri, method, body))
         result = ({"id": "3001", "name": "operation-example", "status": "RUNNING",
-                   "targetId": TARGET["networkId"], "operationType": "delete"}
+                   "targetId": TARGET["networkId"], "operationType": "delete",
+                   "clientOperationId": TARGET["requestId"], "user": TARGET["account"]}
                   if self.status == 200 else
                   {"error": {"code": self.status, "message": "synthetic failure"}})
         return httplib2.Response({"status": str(self.status), "content-type": "application/json"}), json.dumps(result).encode()
@@ -55,6 +56,8 @@ class NetworkDeleteIDSDKTest(unittest.TestCase):
                 result = json.loads(bridge.delete(ROOT, TARGET))
                 self.assertEqual(result["targetId"], TARGET["networkId"])
                 self.assertEqual(result["operationType"], "delete")
+                self.assertEqual(result["clientOperationId"], TARGET["requestId"])
+                self.assertEqual(result["user"], TARGET["account"])
             else:
                 with self.assertRaises(Exception):
                     bridge.delete(ROOT, TARGET)

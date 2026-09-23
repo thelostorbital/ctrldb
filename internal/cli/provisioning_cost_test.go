@@ -431,3 +431,42 @@ func TestProvisioningInternetCannotExceedCombinedNATOutboundForecast(t *testing.
 		t.Fatal(got)
 	}
 }
+
+func TestProvisioningCostRequiresAllNetworkLogAssumptions(t *testing.T) {
+	base := []string{"provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/nonexistent/gcloud", "--seconds", "60"}
+	for _, flags := range [][]string{{"--network-log-generated-bytes", "1"}, {"--network-log-generated-bytes", "1", "--network-log-stored-bytes", "0"}, {"--network-log-generated-bytes", "1", "--network-log-stored-bytes", "0", "--network-log-additional-retention-bytes", "-1"}} {
+		args := append(append([]string{}, base...), flags...)
+		got := runCLI(t, Providers{}, fixedNow, args...)
+		if got.code != ExitUsage || got.stdout != "" {
+			t.Fatal(got)
+		}
+	}
+}
+func TestProvisioningNetworkLogOutputPreservesExclusionAndCopies(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
+	logs := []byte(`{"planSha256":"same","subtotalMicros":734,"usage":{"seconds":3600,"generatedBytes":1048576,"storedBytes":2097152,"additionalRetentionBytes":0},"validUntil":"2026-09-01T12:01:00Z"}`)
+	var out bytes.Buffer
+	run := invocation{stdout: &out}
+	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, logs); code != ExitOK {
+		t.Fatal(code)
+	}
+	var w struct {
+		Subtotal int64  `json:"subtotalMicros"`
+		Until    string `json:"validUntil"`
+		Logs     struct {
+			Usage struct {
+				Generated int64 `json:"generatedBytes"`
+				Stored    int64 `json:"storedBytes"`
+			}
+		} `json:"networkLogs"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &w); err != nil || w.Subtotal != 834 || w.Until != "2026-09-01T12:01:00Z" || w.Logs.Usage.Generated != 1048576 || w.Logs.Usage.Stored != 2097152 {
+		t.Fatal("lost network usage", err)
+	}
+	for _, bad := range []string{strings.Replace(string(logs), "same", "other", 1), strings.Replace(string(logs), "734", "9223372036854775807", 1)} {
+		out.Reset()
+		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, []byte(bad)); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial output", code)
+		}
+	}
+}

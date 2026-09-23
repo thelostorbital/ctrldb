@@ -386,3 +386,31 @@ NAT processing, private/inter-region traffic, network-log generation and storage
 and other service charges remain separate. It does not price Standard Tier,
 VPN, CDN or peering routes and does not authorize deployment. See
 [Google's network pricing](https://cloud.google.com/vpc/network-pricing).
+
+## Network log costs
+
+The reviewed administrative firewall enables logging. Include its charges with
+all three explicit inputs (including zeros):
+
+```sh
+--network-log-generated-bytes 1048576 \
+--network-log-stored-bytes 2097152 \
+--network-log-additional-retention-bytes 0
+```
+
+Generation counts network log records before exclusions. Excluding a record
+from Logging does not remove its generation charge. Storage counts every
+chargeable Logging bucket copy; two copies can therefore cost more than the
+original generated volume. Additional retention is the constant stored capacity
+billed beyond the included retention, including records from earlier intervals.
+Only that capacity is multiplied by `--seconds`; generation and storage inputs
+are total bytes for the interval, not per-second rates.
+
+The `networkLogs` receipt contains all three current tariffs and their usage
+quantities, and requires both Networking and Logging catalogs even for zero
+usage. Keep these bytes out of ordinary `--log-ingested-bytes` and
+`--log-additional-retention-bytes` to avoid double counting. Export destinations
+such as Cloud Storage or Pub/Sub have separate charges. See
+[Network telemetry pricing](https://cloud.google.com/vpc/network-pricing#network-telemetry)
+and [Logging pricing](https://cloud.google.com/products/observability/pricing).
+This remains a partial estimate, not observed consumption or a spending cap.

@@ -1,6 +1,6 @@
 # Copyright 2026 CtrlBoard.dev
 # SPDX-License-Identifier: Apache-2.0
-"""Fixed single-dispatch control-bucket insert; caller owns admission and durable intent."""
+"""Fixed single-dispatch reviewed bucket insert; caller owns admission and durable intent."""
 import json
 import sys
 
@@ -44,7 +44,7 @@ def main():
         root, text = sys.argv[1:]
         print(insert(root, json.loads(text)))
     except Exception:
-        sys.stderr.write("control-bucket insertion outcome unknown; investigate before retrying\n")
+        sys.stderr.write("bucket insertion outcome unknown; investigate before retrying\n")
         sys.exit(1)
 
 

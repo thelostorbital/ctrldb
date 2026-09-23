@@ -588,7 +588,19 @@ func (boundary *processBoundary) insertProvisionedNetwork(ctx context.Context, r
 // partial output after cancellation, for the caller's durable outcome record.
 // It grants no admission, retry, custody or cleanup authority.
 func (boundary *processBoundary) insertProvisionedControlBucket(ctx context.Context, runtime sdkRuntime, target sdkControlBucketInsertTarget) ([]byte, error) {
-	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+	return boundary.insertReviewedBucket(ctx, runtime, target, "2592000")
+}
+
+func (boundary *processBoundary) insertProvisionedAuditBucket(ctx context.Context, runtime sdkRuntime, target sdkAuditBucketInsertTarget) ([]byte, error) {
+	raw, err := boundary.insertReviewedBucket(ctx, runtime, sdkControlBucketInsertTarget(target), "0")
+	if err == errControlBucketInsert {
+		return raw, errAuditBucketInsert
+	}
+	return raw, err
+}
+
+func (boundary *processBoundary) insertReviewedBucket(ctx context.Context, runtime sdkRuntime, target sdkControlBucketInsertTarget, softDeleteSeconds string) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.validSoftDelete(softDeleteSeconds) {
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	data, err := json.Marshal(target)

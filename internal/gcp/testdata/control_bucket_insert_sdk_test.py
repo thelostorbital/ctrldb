@@ -7,6 +7,7 @@ Usage: python3 -I -S this_file.py /path/to/google-cloud-sdk
 No credentials are loaded and no network calls are made.
 """
 import contextlib
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -37,40 +38,41 @@ RESPONSE = dict(name="example-control", projectNumber="123456789", generation="1
 
 
 class HTTP:
-    def __init__(self, status):
+    def __init__(self, status, target):
         self.calls = []
         self.status = status
+        self.response = dict(RESPONSE, name=target["body"]["name"], labels=target["body"]["labels"])
 
     def request(self, uri, method="GET", body=None, headers=None, **kwargs):
         self.calls.append((uri, method, json.loads(body)))
         return httplib2.Response({"status": str(self.status), "content-type": "application/json"}), json.dumps(
-            RESPONSE if self.status == 200 else
+            self.response if self.status == 200 else
             {"error": {"code": self.status, "message": "synthetic failure"}}).encode()
 
 
 class ControlBucketInsertSDKTest(unittest.TestCase):
-    def run_bridge(self, status):
-        http = HTTP(status)
+    def run_bridge(self, status, target=TARGET):
+        http = HTTP(status, target)
         client = storage_v1_client.StorageV1(get_credentials=False, http=http)
         with mock.patch.object(apis, "GetClientInstance", return_value=client) as get, mock.patch.object(
             creds_context_managers, "CredentialProvidersManager", return_value=contextlib.nullcontext()
         ):
             if status == 200:
-                expected = dict(RESPONSE, timeCreated="2026-09-01T00:00:00+00:00")
-                self.assertEqual(json.loads(bridge.insert(ROOT, TARGET)), expected)
+                expected = dict(http.response, timeCreated="2026-09-01T00:00:00+00:00")
+                self.assertEqual(json.loads(bridge.insert(ROOT, target)), expected)
             else:
                 with self.assertRaises(Exception):
-                    bridge.insert(ROOT, TARGET)
+                    bridge.insert(ROOT, target)
             get.assert_called_once_with("storage", "v1", http_timeout_sec=20, skip_activation_prompt=True)
         self.assertEqual(client.num_retries, 0)
         self.assertEqual(len(http.calls), 1)
         uri, method, body = http.calls[0]
         self.assertEqual(uri.split("?")[0], "https://storage.googleapis.com/storage/v1/b")
         self.assertEqual(method, "POST")
-        self.assertEqual(body, TARGET["body"])
+        self.assertEqual(body, target["body"])
         from urllib.parse import parse_qs, urlsplit
         query = parse_qs(urlsplit(uri).query)
-        self.assertEqual(query["project"], [TARGET["project"]])
+        self.assertEqual(query["project"], [target["project"]])
         self.assertEqual(set(query), {"project", "fields", "alt", "enableObjectRetention"})
         self.assertEqual(query["enableObjectRetention"], ["False"])
         self.assertIn("generation", query["fields"][0].split(","))
@@ -90,6 +92,15 @@ class ControlBucketInsertSDKTest(unittest.TestCase):
         for status in (403, 409, 429, 500, 503):
             with self.subTest(status=status):
                 self.run_bridge(status)
+
+    def test_audit_profile_preserves_explicit_zero_and_never_locks_retention(self):
+        target = copy.deepcopy(TARGET)
+        target["body"]["name"] = "example-audit"
+        target["body"]["softDeletePolicy"]["retentionDurationSeconds"] = "0"
+        for status in (200, 403, 409, 429, 500, 503):
+            with self.subTest(status=status):
+                self.run_bridge(status, target)
+
 
 
 if __name__ == "__main__":

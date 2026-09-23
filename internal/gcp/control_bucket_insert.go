@@ -45,7 +45,13 @@ type provisionedControlBucketBody struct {
 
 var controlBucketReviewLabel = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-func (t sdkControlBucketInsertTarget) valid() bool {
+func (t sdkControlBucketInsertTarget) valid() bool { return t.validSoftDelete("2592000") }
+
+// Only the two separately reviewed initial profiles may use this transport.
+func (t sdkControlBucketInsertTarget) validSoftDelete(seconds string) bool {
+	if seconds != "0" && seconds != "2592000" {
+		return false
+	}
 	if !accountPattern.MatchString(t.Account) || !iamProjectIDPattern.MatchString(t.Project) || len(t.Body) > 16<<10 {
 		return false
 	}
@@ -54,7 +60,7 @@ func (t sdkControlBucketInsertTarget) valid() bool {
 		return false
 	}
 	canonical, err := json.Marshal(b)
-	if err != nil || !bytes.Equal(canonical, t.Body) || !storageBucketNamePattern.MatchString(b.Name) || !runRegionPattern.MatchString(b.Location) || b.StorageClass != "STANDARD" || !b.IAMConfiguration.UniformBucketLevelAccess.Enabled || b.IAMConfiguration.PublicAccessPrevention != "enforced" || !b.Versioning.Enabled || b.SoftDeletePolicy.RetentionDurationSeconds != "2592000" || b.Labels["managed-by"] != "ctrldb" || !networkNamePattern.MatchString(b.Labels["environment"]) || !controlBucketReviewLabel.MatchString(b.Labels["ctrldb-review"]) {
+	if err != nil || !bytes.Equal(canonical, t.Body) || !storageBucketNamePattern.MatchString(b.Name) || !runRegionPattern.MatchString(b.Location) || b.StorageClass != "STANDARD" || !b.IAMConfiguration.UniformBucketLevelAccess.Enabled || b.IAMConfiguration.PublicAccessPrevention != "enforced" || !b.Versioning.Enabled || b.SoftDeletePolicy.RetentionDurationSeconds != seconds || b.Labels["managed-by"] != "ctrldb" || !networkNamePattern.MatchString(b.Labels["environment"]) || !controlBucketReviewLabel.MatchString(b.Labels["ctrldb-review"]) {
 		return false
 	}
 	if len(b.Labels) == 3 {

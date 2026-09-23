@@ -117,3 +117,13 @@ failed. Callers must retrieve that evidence explicitly; normal and debug error
 formatting remain sanitized, and error unwrapping exposes only the safe control
 failure. Returned evidence is detached from mutable provider buffers. This does
 not make an ambiguous acquisition successful or permit retry or lock release.
+
+A private deployment policy reader checks both `manifest-approved.json` and
+`cost-ceiling.json` in the original control bucket. It reads both current
+generations, verifies generation-pinned content and checks both generations
+again inside unchanged bucket and identity observations. Missing or malformed
+records, mismatched policy fingerprints or ceilings, replacement, denial and
+expiry prevent a successful observation. The fingerprint uses the canonical
+approved-policy subtrees rather than the whole manifest. Matching contents do
+not prove AP-2 approval history, complete spending admission or cleanup safety;
+those remain prerequisites of the production execution gate.

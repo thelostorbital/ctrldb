@@ -175,10 +175,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview bool) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier bool) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -316,7 +316,7 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			}
 			subnetMarker = wire.NetworkOwnership
 		}
-		requests, err := renderNetworkRequests(c, wire.NetworkOwnership, subnetMarker)
+		requests, err := renderNetworkRequests(c, wire.NetworkOwnership, subnetMarker, premiumTier)
 		if err != nil {
 			return Plan{}, err
 		}

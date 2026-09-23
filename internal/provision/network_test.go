@@ -250,3 +250,54 @@ func TestSubnetReviewOwnershipRejectsRehashedDriftAndPreservesPreviousProfile(t 
 		t.Fatal("old review gained unreviewed subnet descriptions")
 	}
 }
+
+func TestNetworkReviewPinsPremiumTierAndPreservesLegacyInspection(t *testing.T) {
+	r, _ := requestFixture(t)
+	p, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire planWire
+	if err = json.Unmarshal(p.JSON(), &wire); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for i, request := range wire.NetworkRequests {
+		if request.ResourceID != "router" {
+			continue
+		}
+		found = true
+		var body routerInsertBody
+		if err = json.Unmarshal(request.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.NATs) != 1 || body.NATs[0].Tier != "PREMIUM" {
+			t.Fatal("new plan depends on project tier")
+		}
+		body.NATs[0].Tier = "STANDARD"
+		wire.NetworkRequests[i].Body, err = json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = Parse(rehashNetworkPlan(t, wire)); err == nil {
+			t.Fatal("rehashed tier drift accepted")
+		}
+		body.NATs[0].Tier = ""
+		wire.NetworkRequests[i].Body, err = json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !found {
+		t.Fatal("missing router")
+	}
+	legacy := rehashNetworkPlan(t, wire)
+	parsed, err := Parse(legacy)
+	if err != nil || string(parsed.JSON()) != string(legacy) {
+		t.Fatal("legacy review cannot be inspected unchanged", err)
+	}
+	requests, err := parsed.NetworkRequests(r.Now)
+	if err != nil || reviewIncludesNATTier(requests) {
+		t.Fatal("legacy review gained tier", err)
+	}
+}

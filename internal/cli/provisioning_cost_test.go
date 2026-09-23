@@ -389,3 +389,45 @@ func TestProvisioningArchiveOutputPreservesScopeUsageAndEarliestDeadline(t *test
 		}
 	}
 }
+
+func TestProvisioningInternetCostRejectsInvalidBytesBeforeProvider(t *testing.T) {
+	for _, value := range []string{"-1", "9223372036854775808", "1.5"} {
+		got := runCLI(t, Providers{}, fixedNow, "provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/nonexistent/gcloud", "--seconds", "60", "--internet-outbound-bytes", value)
+		if got.code != ExitUsage || got.stdout != "" {
+			t.Fatal(got)
+		}
+	}
+}
+func TestProvisioningInternetOutputIncludesMaximumAndEarliestDeadline(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
+	internet := []byte(`{"planSha256":"same","subtotalMicros":230000,"outboundBytes":1073741824,"validUntil":"2026-09-01T12:01:00Z","estimateBasis":"maximum-destination-charge-for-total-bytes"}`)
+	var out bytes.Buffer
+	run := invocation{stdout: &out}
+	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, internet); code != ExitOK {
+		t.Fatal(code)
+	}
+	var w struct {
+		Subtotal int64  `json:"subtotalMicros"`
+		Until    string `json:"validUntil"`
+		Internet struct {
+			Bytes int64  `json:"outboundBytes"`
+			Basis string `json:"estimateBasis"`
+		} `json:"premiumInternet"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &w); err != nil || w.Subtotal != 230100 || w.Until != "2026-09-01T12:01:00Z" || w.Internet.Bytes != 1073741824 || w.Internet.Basis != "maximum-destination-charge-for-total-bytes" {
+		t.Fatal("lost transfer assumptions", err)
+	}
+	for _, bad := range []string{strings.Replace(string(internet), "same", "other", 1), strings.Replace(string(internet), "230000", "9223372036854775807", 1)} {
+		out.Reset()
+		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, []byte(bad)); code != ExitError || out.Len() != 0 {
+			t.Fatal("invalid transfer yielded partial output", code)
+		}
+	}
+}
+
+func TestProvisioningInternetCannotExceedCombinedNATOutboundForecast(t *testing.T) {
+	got := runCLI(t, Providers{}, fixedNow, "provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/nonexistent/gcloud", "--seconds", "60", "--internet-outbound-bytes", "2", "--nat-assigned-vms", "1", "--nat-external-ips", "1", "--nat-inbound-bytes", "0", "--nat-outbound-bytes", "1")
+	if got.code != ExitUsage || got.stdout != "" {
+		t.Fatal(got)
+	}
+}

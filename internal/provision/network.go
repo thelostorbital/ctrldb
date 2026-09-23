@@ -50,6 +50,7 @@ type natSubnet struct {
 type routerNAT struct {
 	Name         string      `json:"name"`
 	Type         string      `json:"type"`
+	Tier         string      `json:"autoNetworkTier,omitempty"`
 	Allocation   string      `json:"natIpAllocateOption"`
 	SourceRanges string      `json:"sourceSubnetworkIpRangesToNat"`
 	Subnetworks  []natSubnet `json:"subnetworks"`
@@ -85,7 +86,7 @@ type iapFirewallBody struct {
 	} `json:"logConfig"`
 }
 
-func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership string) ([]NetworkCreationRequest, error) {
+func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
 	if c.Revision() == "" {
 		return nil, rejected("network manifest required")
 	}
@@ -116,6 +117,9 @@ func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnet
 	}{"tcp", []string{"22"}})
 	firewall.LogConfig.Enable = true
 	router := routerInsertBody{Name: c.Router(), Network: network, NATs: []routerNAT{{Name: c.NAT(), Type: "PUBLIC", Allocation: "AUTO_ONLY", SourceRanges: "LIST_OF_SUBNETWORKS", Subnetworks: []natSubnet{{subnetPrefix + c.Subnet(), []string{"PRIMARY_IP_RANGE"}}, {subnetPrefix + restore.Subnet, []string{"PRIMARY_IP_RANGE"}}}, MinPorts: 64}}}
+	if premiumTier {
+		router.NATs[0].Tier = "PREMIUM"
+	}
 	specs := []struct {
 		id, collection, region string
 		deps, indirect         []string
@@ -167,6 +171,25 @@ func reviewIncludesSubnetOwnership(requests []NetworkCreationRequest) bool {
 		}
 		if json.Unmarshal(request.Body, &body) == nil && body.Description != "" {
 			return true
+		}
+	}
+	return false
+}
+
+// Preserve old review bytes for inspection. They cannot authorize a Premium
+// estimate because their NAT tier depends on mutable project defaults.
+func reviewIncludesNATTier(requests []NetworkCreationRequest) bool {
+	for _, r := range requests {
+		if r.ResourceID != "router" {
+			continue
+		}
+		var body routerInsertBody
+		if json.Unmarshal(r.Body, &body) == nil {
+			for _, n := range body.NATs {
+				if n.Tier != "" {
+					return true
+				}
+			}
 		}
 	}
 	return false

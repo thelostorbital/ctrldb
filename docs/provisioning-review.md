@@ -358,3 +358,31 @@ The `auditArchive` receipt preserves all five catalog quotes and the input
 assumptions. Missing rates fail even for zero usage. The combined subtotal uses
 the earliest selected quote expiry and remains an incomplete deployment
 estimate; it cannot authorize apply or establish compliance with the cost cap.
+
+## Premium internet transfer forecast
+
+Add `--internet-outbound-bytes 1048576` to `provision cost` to price total
+outbound bytes over the requested interval. This includes outgoing requests
+and responses sent to internet clients; downloaded response bytes are inbound
+traffic. Specify the full forecast, including bootstrap and maintenance traffic.
+The count is not multiplied by `--seconds`. When NAT pricing is also requested,
+its outbound-byte forecast must cover these internet bytes.
+
+New plans explicitly select `PREMIUM` for automatically allocated NAT addresses.
+Older plans with no tier remain inspectable; regenerate them for this estimate.
+An omitted tier otherwise follows the project's mutable default, as documented
+by the [Router API](https://docs.cloud.google.com/compute/docs/reference/rest/v1/routers).
+
+The estimate requires all 14 supported destination tariffs from the current
+Compute catalog for the planned source region. It applies each tariff's highest
+marginal rate to the total bytes, then uses the highest resulting charge.
+It does not sum those alternative destinations or assume a free allowance.
+Missing, ambiguous, expired, or changed tariff shapes stop the estimate.
+The `premiumInternet` receipt preserves every candidate quote and the basis
+`maximum-destination-charge-for-total-bytes`.
+
+This is a conservative forecast for the specified bytes, not a traffic limit.
+NAT processing, private/inter-region traffic, network-log generation and storage,
+and other service charges remain separate. It does not price Standard Tier,
+VPN, CDN or peering routes and does not authorize deployment. See
+[Google's network pricing](https://cloud.google.com/vpc/network-pricing).

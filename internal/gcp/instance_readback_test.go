@@ -92,7 +92,8 @@ func TestInstanceReadbackBindsPrivateProtectedVM(t *testing.T) {
 	for _, call := range commandLog(t, sdk) {
 		if strings.Contains(call, "compute instances describe ") {
 			vmReads++
-			if !strings.Contains(call, "describe "+s.instanceID+" ") || !strings.Contains(call, "networkInterfaces[].accessConfigs") {
+			if !strings.Contains(call, "describe "+s.instanceID+" ") || !strings.Contains(call, "networkInterfaces[].accessConfigs") ||
+				!strings.Contains(call, "scheduling.terminationTime") || !strings.Contains(call, "resourceStatus.scheduling.terminationTimestamp") {
 				t.Fatal("VM read used name or truncated projection", call)
 			}
 		}
@@ -133,6 +134,18 @@ func TestInstanceReadbackRejectsUnsafeOrContradictoryVM(t *testing.T) {
 		},
 		"unprotected":        func(v map[string]any) { v["deletionProtection"] = false },
 		"missing protection": func(v map[string]any) { delete(v, "deletionProtection") },
+		"run duration": func(v map[string]any) {
+			v["scheduling"].(map[string]any)["maxRunDuration"] = map[string]any{"seconds": "3600"}
+		},
+		"termination time": func(v map[string]any) {
+			v["scheduling"].(map[string]any)["terminationTime"] = "2026-09-24T12:00:00Z"
+		},
+		"termination action": func(v map[string]any) {
+			v["scheduling"].(map[string]any)["instanceTerminationAction"] = "DELETE"
+		},
+		"termination timestamp": func(v map[string]any) {
+			v["resourceStatus"] = map[string]any{"scheduling": map[string]any{"terminationTimestamp": "2026-09-24T12:00:00Z"}}
+		},
 		"metadata changed": func(v map[string]any) {
 			v["metadata"].(map[string]any)["items"].([]any)[4].(map[string]any)["value"] = "echo injected"
 		},

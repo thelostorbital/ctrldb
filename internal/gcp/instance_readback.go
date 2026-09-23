@@ -13,9 +13,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-const instanceReadbackProjection = "id,name,selfLink,zone,creationTimestamp,status,machineType,canIpForward,deletionProtection,labels,tags.items,disks[].source,disks[].deviceName,disks[].index,disks[].boot,disks[].autoDelete,disks[].interface,disks[].mode,disks[].type,networkInterfaces[].network,networkInterfaces[].subnetwork,networkInterfaces[].networkIP,networkInterfaces[].stackType,networkInterfaces[].accessConfigs,networkInterfaces[].ipv6AccessConfigs,networkInterfaces[].externalIpv6,metadata.items[].key,metadata.items[].value,serviceAccounts[].email,serviceAccounts[].scopes,scheduling.automaticRestart,scheduling.onHostMaintenance,scheduling.preemptible,scheduling.provisioningModel,shieldedInstanceConfig.enableSecureBoot,shieldedInstanceConfig.enableVtpm,shieldedInstanceConfig.enableIntegrityMonitoring,reservationAffinity.consumeReservationType"
+const instanceReadbackProjection = "id,name,selfLink,zone,creationTimestamp,status,machineType,canIpForward,deletionProtection,labels,tags.items,disks[].source,disks[].deviceName,disks[].index,disks[].boot,disks[].autoDelete,disks[].interface,disks[].mode,disks[].type,networkInterfaces[].network,networkInterfaces[].subnetwork,networkInterfaces[].networkIP,networkInterfaces[].stackType,networkInterfaces[].accessConfigs,networkInterfaces[].ipv6AccessConfigs,networkInterfaces[].externalIpv6,metadata.items[].key,metadata.items[].value,serviceAccounts[].email,serviceAccounts[].scopes,scheduling.automaticRestart,scheduling.onHostMaintenance,scheduling.preemptible,scheduling.provisioningModel,scheduling.maxRunDuration,scheduling.terminationTime,scheduling.instanceTerminationAction,resourceStatus.scheduling.terminationTimestamp,shieldedInstanceConfig.enableSecureBoot,shieldedInstanceConfig.enableVtpm,shieldedInstanceConfig.enableIntegrityMonitoring,reservationAffinity.consumeReservationType"
 const instanceOperationProjection = "id,name,selfLink,targetId,targetLink,operationType,status,user,insertTime,endTime,error,clientOperationId,zone,httpErrorStatusCode,httpErrorMessage,kind,progress,startTime"
-const instanceReadbackKeys = "id name selfLink zone creationTimestamp status machineType canIpForward deletionProtection labels managed-by environment purpose tags items disks source deviceName index boot autoDelete interface mode type networkInterfaces network subnetwork networkIP stackType accessConfigs ipv6AccessConfigs externalIpv6 metadata key value serviceAccounts email scopes scheduling automaticRestart onHostMaintenance preemptible provisioningModel shieldedInstanceConfig enableSecureBoot enableVtpm enableIntegrityMonitoring reservationAffinity consumeReservationType"
+const instanceReadbackKeys = "id name selfLink zone creationTimestamp status machineType canIpForward deletionProtection labels managed-by environment purpose tags items disks source deviceName index boot autoDelete interface mode type networkInterfaces network subnetwork networkIP stackType accessConfigs ipv6AccessConfigs externalIpv6 metadata key value serviceAccounts email scopes scheduling automaticRestart onHostMaintenance preemptible provisioningModel maxRunDuration terminationTime instanceTerminationAction resourceStatus terminationTimestamp shieldedInstanceConfig enableSecureBoot enableVtpm enableIntegrityMonitoring reservationAffinity consumeReservationType"
 
 type instanceExpectedDisk struct {
 	Source, DeviceName    string
@@ -67,8 +67,14 @@ type instanceReadbackWire struct {
 	}
 	ServiceAccounts []instanceServiceAccount
 	Scheduling      struct {
-		AutomaticRestart, Preemptible        *bool
-		OnHostMaintenance, ProvisioningModel string
+		AutomaticRestart, Preemptible                              *bool
+		OnHostMaintenance, ProvisioningModel                       string
+		MaxRunDuration, TerminationTime, InstanceTerminationAction json.RawMessage
+	}
+	ResourceStatus struct {
+		Scheduling struct {
+			TerminationTimestamp json.RawMessage
+		}
 	}
 	ShieldedInstanceConfig struct {
 		EnableSecureBoot, EnableVtpm, EnableIntegrityMonitoring *bool
@@ -149,6 +155,8 @@ func matchInstanceReadback(raw []byte, s instanceSubmission, now time.Time) ([]b
 		w.Scheduling.AutomaticRestart == nil || !*w.Scheduling.AutomaticRestart ||
 		w.Scheduling.Preemptible == nil || *w.Scheduling.Preemptible ||
 		w.Scheduling.OnHostMaintenance != "MIGRATE" || w.Scheduling.ProvisioningModel != "STANDARD" ||
+		len(w.Scheduling.MaxRunDuration) != 0 || len(w.Scheduling.TerminationTime) != 0 ||
+		len(w.Scheduling.InstanceTerminationAction) != 0 || len(w.ResourceStatus.Scheduling.TerminationTimestamp) != 0 ||
 		w.ShieldedInstanceConfig.EnableSecureBoot == nil || !*w.ShieldedInstanceConfig.EnableSecureBoot ||
 		w.ShieldedInstanceConfig.EnableVtpm == nil || !*w.ShieldedInstanceConfig.EnableVtpm ||
 		w.ShieldedInstanceConfig.EnableIntegrityMonitoring == nil || !*w.ShieldedInstanceConfig.EnableIntegrityMonitoring ||

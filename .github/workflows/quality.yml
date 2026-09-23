@@ -160,6 +160,7 @@ jobs:
           test -x "$sdk_python"
           for check in \
             internal/gcp/testdata/network_insert_sdk_test.py \
+            internal/gcp/testdata/network_delete_id_sdk_test.py \
             internal/gcp/testdata/subnet_insert_sdk_test.py \
             internal/gcp/testdata/subnet_permissions_sdk_test.py \
             internal/gcp/testdata/disk_insert_sdk_test.py \

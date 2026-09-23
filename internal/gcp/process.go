@@ -506,6 +506,26 @@ func (boundary *processBoundary) insertProvisionedNetwork(ctx context.Context, r
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// deleteProvisionedNetworkByID is a single-dispatch transport, never a cleanup
+// admission decision. Its selector is the original numeric incarnation; it
+// returns the direct provider operation even if the process outcome is unknown.
+// No name-based fallback or automatic retry is available.
+func (boundary *processBoundary) deleteProvisionedNetworkByID(ctx context.Context, runtime sdkRuntime, target sdkNetworkDeleteIDTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", networkDeleteIDProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errNetworkDeleteID
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // insertProvisionedSubnet is a closed single-dispatch SDK transport. No read-only
 // adapter exposes it. The caller must durably admit and record the attempt
 // before invoking it, then retain the returned operation and independently

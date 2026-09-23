@@ -27,8 +27,21 @@ func (c *ReadClient) verifySubmittedAuditBucket(ctx context.Context, s auditBuck
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !s.valid() {
 		return fail()
 	}
+	return c.verifyAuditBucketReadback(ctx, s, s.receivedAt.Add(c.evidenceTTL))
+}
+
+// The original insert verifier uses receipt time as its fixed deadline. The
+// custody-bound reader may re-observe historical creation under a still-current
+// approval; it supplies a new bounded read deadline, never a new creation time.
+func (c *ReadClient) verifyAuditBucketReadback(ctx context.Context, s auditBucketSubmission, until time.Time) ([]byte, time.Time, error) {
+	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errAuditBucketInsert }
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !s.valid() || !iamValidUTC(until) {
+		return fail()
+	}
 	started := c.clock().UTC()
-	until := s.receivedAt.Add(c.evidenceTTL)
+	if until.After(started.Add(c.evidenceTTL)) {
+		return fail()
+	}
 	if started.Before(s.receivedAt) || !started.Before(until) {
 		return fail()
 	}

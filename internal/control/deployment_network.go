@@ -41,6 +41,7 @@ type deploymentNetworkStep struct {
 	identity  os.FileInfo
 	clock     func() time.Time
 	consumed  bool
+	completed bool
 	records   map[string]deploymentAdmissionFile
 }
 
@@ -256,8 +257,46 @@ func (s *deploymentNetworkStep) Execute(ctx context.Context) ([]byte, error) {
 		Ownership         json.RawMessage
 	}{"DeploymentNetworkVerifiedV1", requestID, proof, current.JSON()})
 	finished := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(authorizedUntil) || !current.FreshAt(finished) {
+	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(authorizedUntil) || !current.FreshAt(finished) || s.checkDirectory() != nil {
 		return fail(response)
 	}
+	s.completed = true
 	return bytes.Clone(response), nil
+}
+
+// DeploymentNetworkCreationEvidence preserves the exact original journal for
+// a dependent step. It cannot be reconstructed from saved bytes. The provider
+// must still validate its contents against the approved plan and freshly read
+// the original numeric network and routes; this is not deletion authority.
+type DeploymentNetworkCreationEvidence struct{ document []byte }
+
+func (e DeploymentNetworkCreationEvidence) JSON() []byte { return bytes.Clone(e.document) }
+
+func (s *deploymentNetworkStep) creationEvidence(owner *DeploymentOwnership) (DeploymentNetworkCreationEvidence, error) {
+	if s == nil {
+		return DeploymentNetworkCreationEvidence{}, invalidBootstrapRecord("network creation unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if owner == nil || owner != s.owner || !s.completed || len(s.records) != 4 || s.checkDirectory() != nil {
+		return DeploymentNetworkCreationEvidence{}, invalidBootstrapRecord("network creation custody changed")
+	}
+	parts := make([]json.RawMessage, 0, 4)
+	for _, kind := range []string{"intent", "result", "verification", "verified"} {
+		path := filepath.Join(s.directory.path, "deployment-network-"+s.scope.OperationID+"-network."+kind+".json")
+		record, ok := s.records[path]
+		if !ok {
+			return DeploymentNetworkCreationEvidence{}, invalidBootstrapRecord("network creation record missing")
+		}
+		parts = append(parts, bytes.Clone(record.data))
+	}
+	raw, err := json.Marshal(struct {
+		Schema                                 string
+		Scope                                  DeploymentOwnershipScope
+		Intent, Result, Verification, Verified json.RawMessage
+	}{"DeploymentNetworkCreationEvidenceV1", s.scope, parts[0], parts[1], parts[2], parts[3]})
+	if err != nil || len(raw) > 2<<20 {
+		return DeploymentNetworkCreationEvidence{}, invalidBootstrapRecord("network creation evidence encoding")
+	}
+	return DeploymentNetworkCreationEvidence{raw}, nil
 }

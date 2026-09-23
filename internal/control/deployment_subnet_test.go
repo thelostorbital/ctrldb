@@ -29,8 +29,16 @@ type subnetStepProvider struct {
 
 var subnetStepUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
-func (p *subnetStepProvider) PrepareSubnet(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence) ([]byte, time.Time, error) {
+func (p *subnetStepProvider) PrepareSubnet(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence, parent DeploymentNetworkCreationEvidence) ([]byte, time.Time, error) {
 	p.prepares++
+	var custody struct {
+		Schema                                 string
+		Scope                                  DeploymentOwnershipScope
+		Intent, Result, Verification, Verified json.RawMessage
+	}
+	if json.Unmarshal(parent.JSON(), &custody) != nil || custody.Schema != "DeploymentNetworkCreationEvidenceV1" || custody.Scope != scope || len(custody.Intent) == 0 || len(custody.Result) == 0 || len(custody.Verification) == 0 || len(custody.Verified) == 0 {
+		return nil, time.Time{}, errors.New("original network custody missing")
+	}
 	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || scope.Project != r.Project || !subnetStepUUID.MatchString(id) {
 		return nil, time.Time{}, errors.New("invalid preparation context")
 	}
@@ -168,6 +176,7 @@ func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
 			}
 			clock.Advance(time.Second)
 			directory := fixtureStateDirectory(t)
+			parent := completedDeploymentNetworkFixture(t, owner, clock, directory)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			resource := "subnet"
@@ -206,7 +215,7 @@ func TestDeploymentSubnetOriginalAttemptAndNeverResends(t *testing.T) {
 					return clock.Now()
 				}
 			}
-			step, err := newDeploymentSubnetStep(owner, request, directory, p, stepClock)
+			step, err := newDeploymentSubnetStep(owner, parent, request, directory, p, stepClock)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -287,6 +296,7 @@ func TestDeploymentSubnetRefusesWrongScopeBeforeProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	directory := fixtureStateDirectory(t)
+	parent := completedDeploymentNetworkFixture(t, owner, clock, directory)
 	p := &subnetStepProvider{clock: clock}
 	valid := provision.NetworkCreationRequest{ResourceID: "subnet", Collection: "subnetworks", Project: o.Record.Project, Region: "us-central1", DependsOn: []string{"network"}, IndirectResources: []string{"provider-created subnet routes"}, Body: json.RawMessage(`{"name":"example-subnet"}`)}
 	for _, alter := range []func(*provision.NetworkCreationRequest){
@@ -300,7 +310,7 @@ func TestDeploymentSubnetRefusesWrongScopeBeforeProvider(t *testing.T) {
 	} {
 		r := valid
 		alter(&r)
-		if _, err := newDeploymentSubnetStep(owner, r, directory, p, clock.Now); err == nil {
+		if _, err := newDeploymentSubnetStep(owner, parent, r, directory, p, clock.Now); err == nil {
 			t.Fatal("invalid subnet admitted")
 		}
 	}

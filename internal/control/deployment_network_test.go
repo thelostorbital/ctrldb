@@ -207,6 +207,9 @@ func TestDeploymentNetworkPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("failed step completed")
 			}
+			if _, handoffErr := step.creationEvidence(owner); (handoffErr == nil) != (fault == "none") {
+				t.Fatal("network handoff disagrees with original completion", handoffErr)
+			}
 			before := fault == "authorization-during-journal" || fault == "denied" || fault == "empty-preparation" || fault == "bad-preparation" || fault == "large-preparation" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent" || fault == "existing-result" || fault == "existing-verification" || fault == "existing-verified" || fault == "result-after-intent"
 			expected := 1
 			if before {

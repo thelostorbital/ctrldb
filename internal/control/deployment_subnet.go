@@ -24,25 +24,27 @@ import (
 // never grants approval. Insert/Verify must validate that same evidence and UUID;
 // the preparation includes original numeric parent identity and route baseline.
 type deploymentSubnetProvider interface {
-	PrepareSubnet(context.Context, DeploymentOwnershipScope, provision.NetworkCreationRequest, string, OwnershipEvidence) ([]byte, time.Time, error)
+	PrepareSubnet(context.Context, DeploymentOwnershipScope, provision.NetworkCreationRequest, string, OwnershipEvidence, DeploymentNetworkCreationEvidence) ([]byte, time.Time, error)
 	InsertSubnet(context.Context, provision.NetworkCreationRequest, string, []byte) ([]byte, error)
 	VerifySubnet(context.Context, provision.NetworkCreationRequest, string, []byte, []byte, time.Time, time.Time) ([]byte, error)
 }
 
 type deploymentSubnetStep struct {
-	mu        sync.Mutex
-	owner     *DeploymentOwnership
-	scope     DeploymentOwnershipScope
-	request   provision.NetworkCreationRequest
-	provider  deploymentSubnetProvider
-	directory StateDirectory
-	identity  os.FileInfo
-	clock     func() time.Time
-	consumed  bool
-	records   map[string]deploymentAdmissionFile
+	mu             sync.Mutex
+	owner          *DeploymentOwnership
+	parent         *deploymentNetworkStep
+	parentEvidence DeploymentNetworkCreationEvidence
+	scope          DeploymentOwnershipScope
+	request        provision.NetworkCreationRequest
+	provider       deploymentSubnetProvider
+	directory      StateDirectory
+	identity       os.FileInfo
+	clock          func() time.Time
+	consumed       bool
+	records        map[string]deploymentAdmissionFile
 }
 
-func newDeploymentSubnetStep(owner *DeploymentOwnership, request provision.NetworkCreationRequest, directory StateDirectory, provider deploymentSubnetProvider, clock func() time.Time) (*deploymentSubnetStep, error) {
+func newDeploymentSubnetStep(owner *DeploymentOwnership, parent *deploymentNetworkStep, request provision.NetworkCreationRequest, directory StateDirectory, provider deploymentSubnetProvider, clock func() time.Time) (*deploymentSubnetStep, error) {
 	fail := func() (*deploymentSubnetStep, error) {
 		return nil, invalidBootstrapRecord("deployment subnet admission")
 	}
@@ -55,6 +57,10 @@ func newDeploymentSubnetStep(owner *DeploymentOwnership, request provision.Netwo
 	if lost || request.Project != scope.Project {
 		return fail()
 	}
+	parentEvidence, err := parent.creationEvidence(owner)
+	if err != nil {
+		return fail()
+	}
 	if _, err := NewStateDirectory(directory.path); err != nil {
 		return fail()
 	}
@@ -63,9 +69,13 @@ func newDeploymentSubnetStep(owner *DeploymentOwnership, request provision.Netwo
 		return fail()
 	}
 	request = detachNetworkRequest(request)
-	return &deploymentSubnetStep{owner: owner, scope: scope, request: request, provider: provider, directory: directory, identity: identity, clock: clock, records: map[string]deploymentAdmissionFile{}}, nil
+	return &deploymentSubnetStep{owner: owner, parent: parent, parentEvidence: parentEvidence, scope: scope, request: request, provider: provider, directory: directory, identity: identity, clock: clock, records: map[string]deploymentAdmissionFile{}}, nil
 }
 func (s *deploymentSubnetStep) checkDirectory() error {
+	parent, err := s.parent.creationEvidence(s.owner)
+	if err != nil || !bytes.Equal(parent.document, s.parentEvidence.document) {
+		return invalidBootstrapRecord("subnet original network custody changed")
+	}
 	if _, err := NewStateDirectory(s.directory.path); err != nil {
 		return err
 	}
@@ -162,7 +172,7 @@ func (s *deploymentSubnetStep) Execute(ctx context.Context) ([]byte, error) {
 	var preparation []byte
 	ownership, err = s.owner.duringWork(ctx, *approvalUntil, func(workCtx context.Context) error {
 		var revalidationErr error
-		preparation, authorizedUntil, revalidationErr = s.provider.PrepareSubnet(workCtx, s.scope, detachNetworkRequest(s.request), requestID, initialOwnership)
+		preparation, authorizedUntil, revalidationErr = s.provider.PrepareSubnet(workCtx, s.scope, detachNetworkRequest(s.request), requestID, initialOwnership, s.parentEvidence)
 		preparation = bytes.Clone(preparation)
 		return revalidationErr
 	})
@@ -186,7 +196,8 @@ func (s *deploymentSubnetStep) Execute(ctx context.Context) ([]byte, error) {
 		AuthorizedUntil time.Time
 		Ownership       json.RawMessage
 		Preparation     []byte
-	}{"DeploymentSubnetIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation})
+		ParentCreation  json.RawMessage
+	}{"DeploymentSubnetIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation, s.parentEvidence.JSON()})
 	now := s.clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verification", "verified") {
 		return fail(nil)
@@ -248,7 +259,7 @@ func (s *deploymentSubnetStep) Execute(ctx context.Context) ([]byte, error) {
 		Ownership         json.RawMessage
 	}{"DeploymentSubnetVerifiedV1", requestID, proof, current.JSON()})
 	finished := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(authorizedUntil) || !current.FreshAt(finished) {
+	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(authorizedUntil) || !current.FreshAt(finished) || s.checkDirectory() != nil {
 		return fail(response)
 	}
 	return bytes.Clone(response), nil

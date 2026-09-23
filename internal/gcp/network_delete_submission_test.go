@@ -42,6 +42,10 @@ func TestNumericNetworkDeleteSubmissionBindsOriginalResponse(t *testing.T) {
 			if err != nil || got.target != target || got.operationID != "3001" || got.operationName != "operation-example" || !bytes.Equal(got.response, raw) {
 				t.Fatal("direct numeric delete response not bound", err)
 			}
+			canonicalHost := bytes.ReplaceAll(raw, []byte("https://compute.googleapis.com/compute/v1/"), []byte("https://www.googleapis.com/compute/v1/"))
+			if _, err := parseNetworkDeletionSubmission(canonicalHost, target, dispatched, received); err != nil {
+				t.Fatal("documented Compute self-link host rejected", err)
+			}
 			raw[0] = '!'
 			if got.response[0] == '!' {
 				t.Fatal("original response aliased caller memory")

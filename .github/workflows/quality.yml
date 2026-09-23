@@ -132,3 +132,38 @@ jobs:
 
       - name: Run bounded race suite
         run: go test -race -p=1 -parallel=8 -timeout=60m ./...
+
+  cloud-sdk-compatibility:
+    name: Cloud SDK 586 request shapes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install supported Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: '586.0.0'
+
+      - name: Verify offline provider request shapes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_info="$(gcloud info --format='json(basic.version,basic.python_location,installation.sdk_root)')"
+          sdk_root="$(python3 -c 'import json,sys; info=json.load(sys.stdin); assert info["basic"]["version"] == "586.0.0"; print(info["installation"]["sdk_root"])' <<< "$sdk_info")"
+          sdk_python="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["basic"]["python_location"])' <<< "$sdk_info")"
+          test -d "$sdk_root/lib"
+          test -x "$sdk_python"
+          for check in \
+            internal/gcp/testdata/network_insert_sdk_test.py \
+            internal/gcp/testdata/subnet_insert_sdk_test.py \
+            internal/gcp/testdata/subnet_permissions_sdk_test.py \
+            internal/gcp/testdata/disk_insert_sdk_test.py \
+            internal/gcp/testdata/oslogin_certificate_sdk_test.py \
+            internal/gcp/testdata/storage_sdk_shape_test.py; do
+            "$sdk_python" -I -S "$check" "$sdk_root"
+          done

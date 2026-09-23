@@ -99,6 +99,15 @@ correlation labels and no retention lock or lifecycle rule. These settings are
 hashed review inputs; they do not authorize creation or prove cleanup. Older
 plans remain inspectable but must be regenerated to include this request.
 
+New plans also record the audit bucket's exact insertion request: its manifest
+project, name and region, STANDARD storage, uniform access, enforced public
+access prevention, versioning, review labels, and soft delete explicitly disabled.
+The insert has no retention or lifecycle rule. The separate reviewed policy
+requires a 365-day retention lock and archive transition after 365 days, with no
+delete lifecycle rule, only after continuous environment ownership is established.
+Creation alone does not prove that retention is configured or locked. Older plans
+must be regenerated to include these audit settings.
+
 Planning also resolves the manifest's boot-image family, reads the exact numeric
 image ID, and checks that the family still points to that image. The saved image
 identity is included in the plan hash. The review and its initial inventory/image

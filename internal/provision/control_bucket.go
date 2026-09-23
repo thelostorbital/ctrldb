@@ -41,28 +41,36 @@ type controlBucketInsertBody struct {
 }
 
 func renderControlBucketRequest(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created time.Time) (ControlBucketCreationRequest, error) {
+	target, body, err := renderInitialBucketRequest(c, resources, account, inventory, created, "control", "2592000")
+	if err != nil {
+		return ControlBucketCreationRequest{}, err
+	}
+	return ControlBucketCreationRequest{ResourceID: "control", Project: target.Project, Location: target.Location, Body: body}, nil
+}
+
+func renderInitialBucketRequest(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created time.Time, resourceID, softDeleteSeconds string) (Resource, []byte, error) {
 	var target Resource
 	for _, r := range resources {
-		if r.ID == "control" {
+		if r.ID == resourceID {
 			if target.ID != "" {
-				return ControlBucketCreationRequest{}, rejected("duplicate control bucket")
+				return Resource{}, nil, rejected("duplicate reviewed bucket")
 			}
 			target = r
 		}
 	}
 	if target.Kind != observation.ResourceBucket || target.Project != c.Project() || target.Location != c.Region() || target.Name == "" {
-		return ControlBucketCreationRequest{}, rejected("control bucket target")
+		return Resource{}, nil, rejected("reviewed bucket target")
 	}
 	labels, err := config.ExpectedLabels(c.Environment(), c.Manifest().Identity().Metadata.Class)
 	if err != nil {
-		return ControlBucketCreationRequest{}, err
+		return Resource{}, nil, err
 	}
 	context, err := json.Marshal(struct {
 		Manifest, Account, Inventory string
 		Created                      time.Time
 	}{c.Revision(), account, inventory, created})
 	if err != nil {
-		return ControlBucketCreationRequest{}, err
+		return Resource{}, nil, err
 	}
 	sum := sha256.Sum256(context)
 	// Correlation only: the label is not exclusivity, custody or delete authority.
@@ -71,12 +79,12 @@ func renderControlBucketRequest(c config.ProvisioningConfiguration, resources []
 	b.IAMConfiguration.UniformBucketLevelAccess.Enabled = true
 	b.IAMConfiguration.PublicAccessPrevention = "enforced"
 	b.Versioning.Enabled = true
-	b.SoftDeletePolicy.RetentionDurationSeconds = "2592000"
+	b.SoftDeletePolicy.RetentionDurationSeconds = softDeleteSeconds
 	body, err := json.Marshal(b)
 	if err != nil {
-		return ControlBucketCreationRequest{}, err
+		return Resource{}, nil, err
 	}
-	return ControlBucketCreationRequest{ResourceID: "control", Project: target.Project, Location: target.Location, Body: body}, nil
+	return target, body, nil
 }
 
 // ControlBucketRequest never synthesizes unreviewed settings for an older plan.

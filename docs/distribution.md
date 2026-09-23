@@ -28,6 +28,13 @@ trimmed source paths, and no embedded local VCS paths. It includes:
 Development bundles are marked `development-only`. They expose only the commands
 implemented in that source revision. They are not v0.1.1 release candidates.
 
+Commands that access Google Cloud accept Cloud SDK 560.0.0, 565.0.0, and
+586.0.0 with existing authentication. Pass the SDK executable and account
+explicitly as documented for each command. CtrlDB does not change the global
+`gcloud` account or project. Other SDK versions fail closed until their
+machine-readable provider behavior is verified; see
+[supported command behavior](commands.md#inspect-a-disposable-harness).
+
 ## Check and install a local build
 
 Inside the output directory:

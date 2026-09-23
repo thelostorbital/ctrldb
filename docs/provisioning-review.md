@@ -124,6 +124,30 @@ storage. Outbound network transfer, replication, logging, secrets and other
 services also remain unpriced.
 It cannot authorize deployment or prove compliance with the monthly ceiling.
 
+## Compare an explicit month with the proposed ceiling
+
+Add `--cost-month 2026-09 --seconds 2592000` to compare the requested component
+forecast with the saved manifest's monthly ceiling. The duration must exactly
+match that UTC calendar month; February and leap years are handled explicitly.
+No hourly extrapolation or default month length is used. All workload counts
+must cover that same duration. The month defines the duration basis, not a
+historical billing period: the command uses current list prices and does not
+guarantee future rates.
+
+With `--json`, the command emits `ProvisioningMonthlyCostReviewV1`, preserving the
+original component forecasts and earliest price expiry. It compares integral
+micro-USD amounts against the manifest ceiling rounded down to micro-USD. An
+above-ceiling subtotal returns exit 3 when `enforceCostCeiling` is true; when
+false, it reports the excess and returns exit 0. Missing or expired evidence
+produces no comparison output.
+
+A subtotal at or below the proposed ceiling still has
+`spendingAdmission: "not-established"` and `completeDeploymentEstimate: false`.
+The manifest value is a proposal, not the approved policy stored in the control
+bucket. This read-only comparison cannot authorize provisioning, prove monthly
+compliance, or place a hard cap on a cloud bill. Without `--cost-month`, existing
+cost output formats are unchanged.
+
 ## Add an explicit storage forecast
 
 Add `--storage-forecast storage-forecast.json` to `provision cost`, with or without

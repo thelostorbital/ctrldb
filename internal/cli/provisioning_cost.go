@@ -23,6 +23,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	path := set.String("plan", "", "saved deployment review artifact")
 	account := set.String("account", "", "explicit account matching the reviewed plan")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
+	month := set.String("cost-month", "", "UTC calendar month YYYY-MM for proposed-ceiling comparison; seconds must match exactly")
 	seconds := set.Int64("seconds", 0, "explicit continuous charged duration, at least 60 seconds")
 	restoreRuns := set.Int64("restore-runs", -1, "number of same-profile isolated restore runs; requires all three restore inputs")
 	restoreCompute := set.Int64("restore-compute-seconds-per-run", -1, "charged VM lifetime per restore run, at least 60 seconds")
@@ -51,6 +52,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	if err := set.Parse(args); err != nil || set.NArg() != 0 || *path == "" || *account == "" || *executable == "" || *seconds < 60 {
 		return ExitUsage
 	}
+	monthRequested := false
 	growthRequested := false
 	restoreRequested := false
 	transferRequested := false
@@ -63,6 +65,9 @@ func (run *invocation) provisioningCost(args []string) int {
 	monitoringRequested := false
 	archiveRequested := false
 	set.Visit(func(f *flag.Flag) {
+		if f.Name == "cost-month" {
+			monthRequested = true
+		}
 		if f.Name == "backup-growth-forecast" {
 			growthRequested = true
 		}
@@ -99,6 +104,12 @@ func (run *invocation) provisioningCost(args []string) int {
 	})
 	if (growthRequested && (*growthPath == "" || !storageRequested || !copyRequested)) || (transferRequested && *transferPath == "") || (internetRequested && *internetBytes < 0) || (archiveRequested && *archivePath == "") || (storageRequested && *storagePath == "") || (copyRequested && (!storageRequested || *copyBytes < 0)) {
 		return ExitUsage
+	}
+	if monthRequested {
+		duration, err := costMonthSeconds(*month)
+		if err != nil || duration != *seconds {
+			return ExitUsage
+		}
 	}
 	restoreUsage := gcp.RestoreComputeUsage{Runs: *restoreRuns, ComputeSecondsPerRun: *restoreCompute, DiskSecondsPerRun: *restoreDisk}
 	if restoreRequested && !restoreUsage.Valid() {
@@ -351,6 +362,21 @@ func (run *invocation) provisioningCost(args []string) int {
 		}
 		finished = checked
 	}
+	monthly := func(storage, copyCost []byte) int {
+		if ctx.Err() != nil {
+			return ExitStalePlan
+		}
+		raw, err := monthlyCostComponents(*seconds, map[string][]byte{
+			"computeAndDisks": cost.JSON(), "publicNAT": nat.JSON(), "storage": storage,
+			"backupCopy": copyCost, "protectionServices": services.JSON(), "monitoring": monitoring.JSON(),
+			"auditArchive": archive.JSON(), "premiumInternet": internet.JSON(), "networkLogs": networkLogs.JSON(),
+			"computeTransfer": transfer.JSON(), "restoreCapacity": restore.JSON(),
+		})
+		if err != nil {
+			return ExitError
+		}
+		return run.writeMonthlyCostComparison(plan, *month, *seconds, raw, *asJSON, finished)
+	}
 	if storageRequested {
 		storage, err := client.ObserveStorageForecastCost(ctx, plan, forecast, *seconds)
 		if err != nil {
@@ -376,6 +402,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
+		finished = checked
 		var copyReceipt []byte
 		if copyRequested {
 			copyCost, err := client.ObservePlannedStorageCopyCost(ctx, plan, *seconds, *copyBytes)
@@ -388,9 +415,16 @@ func (run *invocation) provisioningCost(args []string) int {
 				run.errorf("component pricing expired before output")
 				return ExitStalePlan
 			}
+			finished = final
 			copyReceipt = copyCost.JSON()
 		}
+		if monthRequested {
+			return monthly(storage.JSON(), copyReceipt)
+		}
 		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), copyReceipt, *seconds, *asJSON, services.JSON(), monitoring.JSON(), archive.JSON(), internet.JSON(), networkLogs.JSON(), transfer.JSON(), restore.JSON())
+	}
+	if monthRequested {
+		return monthly(nil, nil)
 	}
 	if restoreRequested || transferRequested || servicesRequested || monitoringRequested || archiveRequested || internetRequested || networkLogsRequested {
 		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), nil, nil, *seconds, *asJSON, services.JSON(), monitoring.JSON(), archive.JSON(), internet.JSON(), networkLogs.JSON(), transfer.JSON(), restore.JSON())

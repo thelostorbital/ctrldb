@@ -4,10 +4,87 @@
 package provision
 
 import (
+	"bytes"
 	"encoding/json"
+	"net"
+	"regexp"
+	"strings"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 )
+
+var instanceNamePattern = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func instanceResourcePath(prefix, path string) bool {
+	return strings.HasPrefix(path, prefix) && instanceNamePattern.MatchString(strings.TrimPrefix(path, prefix))
+}
+
+// ValidateInstanceTransportBody limits the private SDK insert bridge to the
+// reviewed single-node, private-IP shape. It does not establish approval,
+// dependency custody, current permissions, or authority to dispatch.
+func ValidateInstanceTransportBody(project, zone string, encoded []byte) bool {
+	if project == "" || zone == "" || len(encoded) == 0 || len(encoded) > 64<<10 {
+		return false
+	}
+	var body instanceInsertBody
+	if json.Unmarshal(encoded, &body) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(body)
+	machinePrefix := "projects/" + project + "/zones/" + zone + "/machineTypes/"
+	if err != nil || !bytes.Equal(canonical, encoded) || !instanceNamePattern.MatchString(body.Name) ||
+		!instanceResourcePath(machinePrefix, body.MachineType) ||
+		body.CanIPForward || !body.DeletionProtection || body.Labels[config.LabelManagedBy] != config.LabelManagedByValue ||
+		!instanceNamePattern.MatchString(body.Labels[config.LabelEnvironment]) || len(body.Tags.Items) != 1 ||
+		!instanceNamePattern.MatchString(body.Tags.Items[0]) ||
+		len(body.Disks) != 2 || len(body.NetworkInterfaces) != 1 || len(body.ServiceAccounts) != 1 {
+		return false
+	}
+	diskSource := "projects/" + project + "/zones/" + zone + "/disks/"
+	for i, disk := range body.Disks {
+		if !instanceResourcePath(diskSource, disk.Source) || !instanceNamePattern.MatchString(disk.DeviceName) ||
+			disk.Boot != (i == 0) || disk.AutoDelete || disk.Type != "PERSISTENT" || disk.Mode != "READ_WRITE" || disk.Interface != "SCSI" ||
+			(i == 0 && (disk.Source != diskSource+body.Name+"-boot" || disk.DeviceName != body.Name+"-boot")) ||
+			(i == 1 && (disk.Source == body.Disks[0].Source || disk.DeviceName == body.Disks[0].DeviceName)) {
+			return false
+		}
+	}
+	nic := body.NetworkInterfaces[0]
+	address := net.ParseIP(nic.NetworkIP)
+	cut := strings.LastIndexByte(zone, '-')
+	if cut <= 0 {
+		return false
+	}
+	if !instanceResourcePath("projects/"+project+"/global/networks/", nic.Network) ||
+		!instanceResourcePath("projects/"+project+"/regions/"+zone[:cut]+"/subnetworks/", nic.Subnetwork) ||
+		address == nil || address.To4() == nil || !address.IsPrivate() || nic.StackType != "IPV4_ONLY" ||
+		nic.AccessConfigs == nil || len(nic.AccessConfigs) != 0 {
+		return false
+	}
+	metadata := map[string]string{}
+	for _, item := range body.Metadata.Items {
+		if _, duplicate := metadata[item.Key]; duplicate {
+			return false
+		}
+		metadata[item.Key] = item.Value
+	}
+	if len(metadata) != 5 || metadata["enable-oslogin"] != "TRUE" || metadata["block-project-ssh-keys"] != "TRUE" ||
+		metadata["disable-legacy-endpoints"] != "TRUE" || metadata["serial-port-enable"] != "FALSE" ||
+		!strings.HasPrefix(metadata["startup-script"], "#!/bin/sh\nset -eu\numask 077\nexec /usr/bin/python3 -I - <<'CTRLDB_BOOTSTRAP_PY'\n") ||
+		!strings.HasSuffix(metadata["startup-script"], "\nCTRLDB_BOOTSTRAP_PY\n") {
+		return false
+	}
+	sa := body.ServiceAccounts[0]
+	saName, domain, validEmail := strings.Cut(sa.Email, "@")
+	if !validEmail || !instanceNamePattern.MatchString(saName) || domain != project+".iam.gserviceaccount.com" || len(sa.Scopes) != 1 ||
+		sa.Scopes[0] != "https://www.googleapis.com/auth/cloud-platform" || !body.Scheduling.AutomaticRestart ||
+		body.Scheduling.OnHostMaintenance != "MIGRATE" || body.Scheduling.Preemptible || body.Scheduling.ProvisioningModel != "STANDARD" ||
+		!body.ShieldedInstanceConfig.SecureBoot || !body.ShieldedInstanceConfig.VTPM || !body.ShieldedInstanceConfig.Integrity ||
+		body.ReservationAffinity.ConsumeReservationType != "NO_RESERVATION" {
+		return false
+	}
+	return true
+}
 
 // InstanceCreationRequest contains reviewed instances.insert inputs, not
 // execution authority. Dependencies must resolve to original creation receipts

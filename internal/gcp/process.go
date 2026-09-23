@@ -486,6 +486,25 @@ func (boundary *processBoundary) insertProvisionedDisk(ctx context.Context, runt
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// insertProvisionedInstance is a single-dispatch transport behind the sealed
+// SDK boundary. Admission and a durable creation intent must precede this call.
+// It preserves original response bytes even when the process result is unknown.
+func (boundary *processBoundary) insertProvisionedInstance(ctx context.Context, runtime sdkRuntime, target sdkInstanceInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", instanceInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errInstanceInsert
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // insertProvisionedNetwork is a closed single-dispatch SDK transport. No read-only
 // adapter exposes it. The caller must durably admit and record the attempt
 // before invoking it, then retain the returned operation and independently

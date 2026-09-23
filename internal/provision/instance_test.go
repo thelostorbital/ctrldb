@@ -122,3 +122,59 @@ func TestInstanceRequestRejectsForeignOrReorderedDiskDependencies(t *testing.T) 
 		}
 	}
 }
+
+func TestInstanceTransportBodyRejectsPublicOrUnprotectedVM(t *testing.T) {
+	r, _ := requestFixture(t)
+	r.BootImage = diskImageFixture(t, r)
+	plan, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire planWire
+	if json.Unmarshal(plan.JSON(), &wire) != nil || wire.InstanceRequest == nil {
+		t.Fatal("reviewed VM request missing")
+	}
+	request := wire.InstanceRequest
+	if !ValidateInstanceTransportBody(request.Project, request.Zone, request.Body) {
+		t.Fatal("reviewed private VM rejected")
+	}
+	for name, mutate := range map[string]func(*instanceInsertBody){
+		"implicit access config": func(b *instanceInsertBody) { b.NetworkInterfaces[0].AccessConfigs = nil },
+		"malformed VM name":      func(b *instanceInsertBody) { b.Name = "ctrldb-example/other" },
+		"malformed machine path": func(b *instanceInsertBody) { b.MachineType += "/other" },
+		"malformed network path": func(b *instanceInsertBody) { b.NetworkInterfaces[0].Network += "/other" },
+		"unmanaged VM":           func(b *instanceInsertBody) { b.Labels["managed-by"] = "foreign" },
+		"public IP": func(b *instanceInsertBody) {
+			b.NetworkInterfaces[0].AccessConfigs = []json.RawMessage{json.RawMessage(`{"type":"ONE_TO_ONE_NAT"}`)}
+		},
+		"public listener": func(b *instanceInsertBody) { b.CanIPForward = true },
+		"unprotected VM":  func(b *instanceInsertBody) { b.DeletionProtection = false },
+		"disk autodelete": func(b *instanceInsertBody) { b.Disks[1].AutoDelete = true },
+		"foreign subnet": func(b *instanceInsertBody) {
+			b.NetworkInterfaces[0].Subnetwork = "projects/foreign-project/regions/us-central1/subnetworks/example"
+		},
+		"external address": func(b *instanceInsertBody) { b.NetworkInterfaces[0].NetworkIP = "8.8.8.8" },
+		"weak host":        func(b *instanceInsertBody) { b.ShieldedInstanceConfig.SecureBoot = false },
+		"boot script":      func(b *instanceInsertBody) { b.Metadata.Items[4].Value = "curl example.invalid" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body instanceInsertBody
+			if json.Unmarshal(request.Body, &body) != nil {
+				t.Fatal("decode reviewed body")
+			}
+			mutate(&body)
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ValidateInstanceTransportBody(request.Project, request.Zone, encoded) {
+				t.Fatal("unsafe VM reached transport")
+			}
+		})
+	}
+	if ValidateInstanceTransportBody(request.Project, request.Zone, append(append([]byte(nil), request.Body...), []byte(`{}`)...)) ||
+		ValidateInstanceTransportBody("foreign-project", request.Zone, request.Body) ||
+		ValidateInstanceTransportBody(request.Project, "us-central1-b", request.Body) {
+		t.Fatal("foreign or trailing VM body accepted")
+	}
+}

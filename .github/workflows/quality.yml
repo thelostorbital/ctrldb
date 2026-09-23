@@ -88,9 +88,7 @@ jobs:
         run: bash scripts/check-go-dependencies.sh
 
       - name: Run tests
-        run: |
-          go test ./...
-          go test -race -timeout=30m ./...
+        run: go test ./...
 
       - name: Run quality and security checks
         run: qlty check --all --no-fix --level=low --fail-level=low
@@ -114,3 +112,23 @@ jobs:
         env:
           QLTY_UPSTREAM: origin/${{ github.base_ref }}
         run: qlty smells --upstream "$QLTY_UPSTREAM" --no-snippets
+
+  race:
+    name: Race tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run bounded race suite
+        run: go test -race -p=1 -parallel=8 -timeout=60m ./...

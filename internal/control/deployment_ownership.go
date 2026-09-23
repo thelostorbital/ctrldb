@@ -122,7 +122,11 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	} else {
 		acquired, err = o.Store.CompareAndSwap(admissionCtx, previous.Descriptor.Generation, record)
 	}
-	if err != nil || !fresh() || !validDeploymentLockHandle(acquired) || !bytes.Equal(acquired.Bytes, encoded) || (!absent && acquired.Descriptor.Generation == previous.Descriptor.Generation) {
+	if err != nil {
+		_, safe := fail()
+		return nil, preserveDeploymentResponse(safe, err)
+	}
+	if !fresh() || !validDeploymentLockHandle(acquired) || !bytes.Equal(acquired.Bytes, encoded) || (!absent && acquired.Descriptor.Generation == previous.Descriptor.Generation) {
 		return fail()
 	}
 	observed, err := o.Store.ReadExact(admissionCtx)

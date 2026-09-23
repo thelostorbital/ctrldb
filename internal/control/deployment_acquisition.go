@@ -133,7 +133,8 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 	}
 	manager, err := acquireDeploymentOwnership(deploymentOwnershipOptions{Context: o.Context, Directory: o.Directory, Record: record, Store: o.Store, Clock: clock, Ticker: ticker, AdmissionValidUntil: until})
 	if err != nil {
-		return fail()
+		_, safe := fail()
+		return nil, preserveDeploymentResponse(safe, err)
 	}
 	finished := clock().UTC()
 	if ctx.Err() != nil || finished.Before(started) || !approval.ValidAt(finished) || !finished.Before(until) || !unchanged() {

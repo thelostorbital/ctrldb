@@ -3,9 +3,11 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -258,4 +260,85 @@ func (s *delayedDeploymentRead) ReadExact(ctx context.Context) (BootstrapLockHan
 	h, err := s.EnvironmentLockStore.ReadExact(ctx)
 	s.clock.Advance(2 * time.Second)
 	return h, err
+}
+
+// Provider details deliberately include sensitive-looking synthetic content.
+// The public acquisition boundary must preserve bytes without displaying them.
+type ambiguousDeploymentResponse struct{ raw []byte }
+
+func (e *ambiguousDeploymentResponse) Error() string            { return "SYNTHETIC_PROVIDER_DETAIL" }
+func (e *ambiguousDeploymentResponse) OriginalResponse() []byte { return e.raw }
+
+func TestApprovedDeploymentAcquisitionPreservesOriginalResponse(t *testing.T) {
+	for _, previous := range []string{"absent", "released"} {
+		t.Run(previous, func(t *testing.T) {
+			_, approval, clock := deploymentApprovalFixture(t)
+			clock.Advance(time.Second)
+			store, err := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(clock.Now), approval.record.Environment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if previous == "released" {
+				r := fixtureHeldLockV2(t)
+				r.Project, r.Environment = approval.Scope().Project, approval.Scope().Environment
+				r, _, err = SealLockRecordV2(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				h, err := store.CreateHeld(context.Background(), r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				released, err := ReleasedLockRecordV2(h.Record, r.CLIVersion)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.CompareAndSwap(context.Background(), h.Descriptor.Generation, released); err != nil {
+					t.Fatal(err)
+				}
+			}
+			original := []byte(`{"synthetic":"SYNTHETIC_RESPONSE_DETAIL","partial":true}`)
+			providerErr := &ambiguousDeploymentResponse{bytes.Clone(original)}
+			probe := &deploymentLockProbe{EnvironmentLockStore: store, afterWrite: func(*BootstrapLockHandleV2) error { return fmt.Errorf("SYNTHETIC_OUTER_DETAIL: %w", providerErr) }}
+			holder := fixtureHolderV2()
+			holder.Account = approval.Scope().Account
+			options := DeploymentAcquisitionOptions{Context: context.Background(), Approval: approval, Holder: holder, Directory: fixtureStateDirectory(t), Store: probe, Revalidator: &deploymentAdmissionProbe{clock: clock}, CLIVersion: "v0.0.0-test"}
+			manager, err := acquireApprovedDeploymentOwnership(options, clock.Now, nil)
+			if manager != nil {
+				stopDeploymentManager(t, manager)
+				t.Fatal("ambiguous acquisition started actor")
+			}
+			var evidence interface{ OriginalResponse() []byte }
+			if err == nil || !errors.As(err, &evidence) || !bytes.Equal(evidence.OriginalResponse(), original) {
+				t.Fatal("original provider response lost", err)
+			}
+			if !errors.Is(err, ErrInvalidBootstrapRecord) {
+				t.Fatal("lost safe failure classification")
+			}
+			for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+				if fmt.Sprintf(format, err) != err.Error() {
+					t.Fatal("debug formatting exposed private fields")
+				}
+			}
+			for current := err; current != nil; current = errors.Unwrap(current) {
+				if strings.Contains(fmt.Sprintf("%v %+v %#v", current, current, current), "SYNTHETIC_") {
+					t.Fatal("provider evidence exposed in diagnostic")
+				}
+			}
+			providerErr.raw[0] = '!'
+			copy := evidence.OriginalResponse()
+			copy[0] = '!'
+			if !bytes.Equal(evidence.OriginalResponse(), original) {
+				t.Fatal("failure evidence was mutable")
+			}
+			h, readErr := store.ReadExact(context.Background())
+			if readErr != nil || h.Record.State != LockStateHeld {
+				t.Fatal("ambiguous ownership was released")
+			}
+			before := probe.creates + probe.swaps
+			if manager, retryErr := acquireApprovedDeploymentOwnership(options, clock.Now, nil); retryErr == nil || manager != nil || probe.creates+probe.swaps != before {
+				t.Fatal("ambiguous acquisition retried")
+			}
+		})
+	}
 }

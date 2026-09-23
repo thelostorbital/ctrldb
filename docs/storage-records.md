@@ -110,3 +110,10 @@ The concrete complete production admission gate is still pending. This adapter
 has no exported production constructor and does not enable live CLI apply.
 Synthetic gate/provider tests verify adapter behavior, not live permissions,
 spending admission, quiescence or cleanup safety.
+
+The approved deployment acquisition controller preserves ambiguous upload
+response bytes across its error boundary, even when local provider journaling
+failed. Callers must retrieve that evidence explicitly; normal and debug error
+formatting remain sanitized, and error unwrapping exposes only the safe control
+failure. Returned evidence is detached from mutable provider buffers. This does
+not make an ambiguous acquisition successful or permit retry or lock release.

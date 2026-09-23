@@ -220,3 +220,71 @@ func TestProvisioningCopyOutputAddsOnlyRequestedTransfer(t *testing.T) {
 		}
 	}
 }
+
+func TestProvisioningCostRequiresAllServiceAssumptions(t *testing.T) {
+	base := []string{"provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "60"}
+	all := []string{"--log-ingested-bytes", "0", "--log-additional-retention-bytes", "0", "--secret-active-version-replicas", "0", "--secret-access-operations", "0", "--secret-rotation-notifications", "0"}
+	for i := 0; i < len(all); i += 2 {
+		flags := append(append([]string{}, all[:i]...), all[i+2:]...)
+		if got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), flags...)...); got.code != ExitUsage || got.stdout != "" {
+			t.Fatal("implicit usage default", got)
+		}
+		flags = append([]string{}, all...)
+		flags[i+1] = "-1"
+		if got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), flags...)...); got.code != ExitUsage {
+			t.Fatal("negative usage", got)
+		}
+	}
+	if got := runCLI(t, Providers{}, fixedNow, append(base, all...)...); got.code != ExitPreconditionFailed {
+		t.Fatal("explicit zeros rejected before plan", got)
+	}
+}
+func TestProvisioningServiceOutputIncludesOnlySelectedComponents(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
+	services := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"accessOperations":10,"rotationNotifications":2}}`)
+	storage := []byte(`{"planSha256":"same","subtotalMicros":300,"validUntil":"2026-09-01T12:00:30Z"}`)
+	for _, s := range [][]byte{nil, storage} {
+		var out bytes.Buffer
+		run := invocation{stdout: &out}
+		if code := run.writeProvisioningStorageCost(compute, nil, s, nil, 60, true, services); code != ExitOK {
+			t.Fatal(code)
+		}
+		var w struct {
+			Schema   string
+			Subtotal int64           `json:"subtotalMicros"`
+			Complete bool            `json:"completeDeploymentEstimate"`
+			Services json.RawMessage `json:"protectionServices"`
+			Storage  json.RawMessage
+			Until    string `json:"validUntil"`
+		}
+		if json.Unmarshal(out.Bytes(), &w) != nil || w.Schema != "PlannedInfrastructureAndServicesCostV1" || w.Complete || len(w.Services) == 0 || (len(w.Storage) > 0) != (s != nil) {
+			t.Fatal("component scope", out.String())
+		}
+		var nested struct {
+			Subtotal int64 `json:"subtotalMicros"`
+			Usage    struct {
+				Access    int64 `json:"accessOperations"`
+				Rotations int64 `json:"rotationNotifications"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal(w.Services, &nested) != nil || nested.Subtotal != 200 || nested.Usage.Access != 10 || nested.Usage.Rotations != 2 {
+			t.Fatal("pricing metadata lost to redaction", out.String())
+		}
+		want := int64(300)
+		until := "2026-09-01T12:01:00Z"
+		if s != nil {
+			want += 300
+			until = "2026-09-01T12:00:30Z"
+		}
+		if w.Subtotal != want || w.Until != until {
+			t.Fatal("total/deadline", out.String())
+		}
+	}
+	for _, bad := range []string{`{}`, `{"planSha256":"other","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z"}`, `{"planSha256":"same","subtotalMicros":9223372036854775807,"validUntil":"2026-09-01T12:01:00Z"}`, `{"planSha256":"same","subtotalMicros":-1,"validUntil":"2026-09-01T12:01:00Z"}`} {
+		var out bytes.Buffer
+		run := invocation{stdout: &out}
+		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 60, true, []byte(bad)); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial output", code, out.String())
+		}
+	}
+}

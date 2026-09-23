@@ -161,8 +161,9 @@ forecast and each bucket's regional quotes with their original expiry.
 
 This remains an incomplete subtotal: transfer, replication, other storage classes,
 logging, secrets and other services are excluded. It cannot authorize deployment
-or establish compliance with a monthly ceiling. Without `--storage-forecast`,
-the existing compute/disk and optional NAT output formats remain unchanged.
+or establish compliance with a monthly ceiling. Without storage or Logging/Secret
+Manager inputs, the existing compute/disk and optional NAT output formats remain
+unchanged.
 
 ## Add the home-to-DR copy forecast
 
@@ -247,3 +248,41 @@ interrupted read fails without a success receipt. The JSON result binds the
 plan hash, account, project number, permission evidence, and expiry. Its
 `mutationAuthorized` field is always `false`: this observation does not reserve
 the name, grant approval or custody, or enable `provision apply`.
+
+## Add Logging and Secret Manager forecasts
+
+Supply all five inputs, including zeros, to add these charges to any of the cost
+reviews above:
+
+```sh
+ctrldb provision cost --plan deployment-review.json \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud \
+  --seconds 2678400 --log-ingested-bytes 1073741824 \
+  --log-additional-retention-bytes 0 --secret-active-version-replicas 3 \
+  --secret-access-operations 1000 --secret-rotation-notifications 0 --json
+```
+
+These are illustrative assumptions, not defaults. Ingested bytes include every
+billable ordinary log-bucket copy. Additional-retention bytes represent constant
+capacity billed beyond the included retention period for the stated interval;
+use separate intervals when capacity changes. Vended Logs use a separate tariff
+and are excluded. See [Logging pricing](https://cloud.google.com/products/observability/pricing).
+
+Count both enabled and disabled secret versions in every billed replica location;
+automatic replication counts as one location. Access and rotation counts are totals
+for the interval. Rotation notification charges exclude Pub/Sub delivery. Destroyed
+versions and management operations are not billed by Secret Manager. See
+[Secret Manager pricing](https://cloud.google.com/secret-manager/pricing).
+
+The command reads both complete public catalogs and requires all five prices,
+even for zero usage. It uses the catalog's time-unit conversions, rounds each
+component upward, and does not deduct shared free allowances. All requested
+components must remain fresh. Missing or ambiguous rates, mismatched identity,
+negative counts, expiry, cancellation and overflow prevent successful output.
+
+With these flags, JSON uses `PlannedInfrastructureAndServicesCostV1` and includes
+`protectionServices`, its usage assumptions and original scoped quotes. Existing
+output formats remain unchanged when these flags are absent. The total is still
+incomplete: monitoring, other transfer routes, other storage classes and other
+services need separate pricing. It does not authorize deployment or prove that
+the monthly ceiling will be met.

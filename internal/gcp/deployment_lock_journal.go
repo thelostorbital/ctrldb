@@ -1,0 +1,208 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+)
+
+// This is forensic storage for the private transport, never admission or lock
+// ownership. The production caller must independently establish all admission
+// prerequisites and verify exact-generation provider readback. No saved journal
+// can be reopened to dispatch again. An incomplete file blocks the same slot.
+type deploymentLockWriteJournal struct {
+	mu             sync.Mutex
+	directory      control.StateDirectory
+	directoryInfo  os.FileInfo
+	target         sdkDeploymentLockInsertTarget
+	prefix         string
+	started, until time.Time
+	records        map[string]deploymentLockJournalFile
+	consumed       bool
+}
+
+type deploymentLockJournalFile struct {
+	data []byte
+	info os.FileInfo
+}
+
+func prepareDeploymentLockWriteJournal(directory control.StateDirectory, target sdkDeploymentLockInsertTarget, at, until time.Time) (*deploymentLockWriteJournal, error) {
+	fail := func() (*deploymentLockWriteJournal, error) { return nil, errDeploymentLockInsert }
+	if !target.valid() || !iamValidUTC(at) || !iamValidUTC(until) || !at.Before(until) {
+		return fail()
+	}
+	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
+		return fail()
+	}
+	info, err := os.Lstat(directory.Path())
+	if err != nil {
+		return fail()
+	}
+	// Different contents cannot manufacture a second attempt for the same
+	// conditional write. Another process must win exclusive intent publication.
+	key, err := json.Marshal(struct {
+		Project, Bucket, Object string
+		ExpectedGeneration      uint64
+	}{target.Project, target.Bucket, target.Object, target.ExpectedGeneration})
+	if err != nil {
+		return fail()
+	}
+	digest := sha256.Sum256(key)
+	target.Content = bytes.Clone(target.Content)
+	j := &deploymentLockWriteJournal{directory: directory, directoryInfo: info, target: target, prefix: "deployment-lock-" + hex.EncodeToString(digest[:]), started: at, until: until, records: map[string]deploymentLockJournalFile{}}
+	for _, kind := range []string{"intent", "response", "submission"} {
+		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
+			return fail()
+		}
+	}
+	err = j.write("intent", struct {
+		Schema                 string
+		Target                 sdkDeploymentLockInsertTarget
+		IntendedAt, ValidUntil time.Time
+	}{"DeploymentLockWriteIntentV1", target, at, until})
+	if err != nil {
+		return fail()
+	}
+	return j, nil
+}
+
+func (j *deploymentLockWriteJournal) path(kind string) string {
+	return filepath.Join(j.directory.Path(), j.prefix+"."+kind+".json")
+}
+
+func (j *deploymentLockWriteJournal) unchanged() bool {
+	if _, err := control.NewStateDirectory(j.directory.Path()); err != nil {
+		return false
+	}
+	info, err := os.Lstat(j.directory.Path())
+	if err != nil || !os.SameFile(info, j.directoryInfo) {
+		return false
+	}
+	for kind, saved := range j.records {
+		path := j.path(kind)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !os.SameFile(info, saved.info) || info.Size() != int64(len(saved.data)) {
+			return false
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		opened, statErr := file.Stat()
+		raw, readErr := io.ReadAll(io.LimitReader(file, int64(len(saved.data))+1))
+		closeErr := file.Close()
+		if statErr != nil || !os.SameFile(info, opened) || readErr != nil || closeErr != nil || !bytes.Equal(raw, saved.data) {
+			return false
+		}
+	}
+	return true
+}
+
+func (j *deploymentLockWriteJournal) write(kind string, value any) error {
+	if !j.unchanged() {
+		return errDeploymentLockInsert
+	}
+	raw, err := json.Marshal(value)
+	if err != nil || len(raw) > 256<<10 {
+		return errDeploymentLockInsert
+	}
+	// Exclusive creation and both file/directory fsync. Preserve incomplete files.
+	if writeBucketCreationRecord(j.path(kind), raw) != nil {
+		return errDeploymentLockInsert
+	}
+	info, err := os.Lstat(j.path(kind))
+	if err != nil {
+		return errDeploymentLockInsert
+	}
+	j.records[kind] = deploymentLockJournalFile{bytes.Clone(raw), info}
+	if !j.unchanged() {
+		return errDeploymentLockInsert
+	}
+	return nil
+}
+
+// execute writes intent before the bounded single dispatch, then records every
+// returned byte BEFORE parsing or testing time/context/transport success. On
+// persistence failure, raw bytes are still returned for the caller to preserve.
+// A submission result proves no readback, ownership, renewal or safe release.
+func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *processBoundary, runtime sdkRuntime, clock func() time.Time) ([]byte, control.ObjectDescriptor, error) {
+	fail := func(raw []byte) ([]byte, control.ObjectDescriptor, error) {
+		return bytes.Clone(raw), control.ObjectDescriptor{}, errDeploymentLockInsert
+	}
+	if j == nil {
+		return fail(nil)
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.consumed {
+		return fail(nil)
+	}
+	j.consumed = true
+	if ctx == nil || ctx.Err() != nil || clock == nil || !runtime.matches(boundary) {
+		return fail(nil)
+	}
+	dispatched := clock().UTC()
+	if dispatched.Before(j.started) || !dispatched.Before(j.until) || !j.unchanged() {
+		return fail(nil)
+	}
+	for _, kind := range []string{"response", "submission"} {
+		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
+			return fail(nil)
+		}
+	}
+	beforeCall := clock().UTC()
+	if ctx.Err() != nil || beforeCall.Before(dispatched) || !beforeCall.Before(j.until) {
+		return fail(nil)
+	}
+	dispatched = beforeCall
+	dispatchUntil := dispatched.Add(30 * time.Second)
+	if j.until.Before(dispatchUntil) {
+		dispatchUntil = j.until
+	}
+	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(dispatched))
+	raw, transportErr := boundary.insertDeploymentLock(callCtx, runtime, j.target)
+	canceled := callCtx.Err() != nil
+	cancel()
+	received := clock().UTC()
+	responseErr := j.write("response", struct {
+		Schema                   string
+		Response                 []byte
+		TransportSucceeded       bool
+		ContextEnded             bool
+		DispatchedAt, ReceivedAt time.Time
+	}{"DeploymentLockWriteResponseV1", bytes.Clone(raw), transportErr == nil, canceled || ctx.Err() != nil, dispatched, received})
+	if responseErr != nil || transportErr != nil || canceled || ctx.Err() != nil || received.Before(dispatched) || !received.Before(dispatchUntil) {
+		return fail(raw)
+	}
+	descriptor, err := parseDeploymentLockSubmission(raw, j.target, dispatched, received)
+	if err != nil {
+		return fail(raw)
+	}
+	// Pin the original response and exact intent in the durable submission record.
+	// This is deliberately not named completion/verified: readback is still due.
+	intentHash := sha256.Sum256(j.records["intent"].data)
+	responseHash := sha256.Sum256(j.records["response"].data)
+	if j.write("submission", struct {
+		Schema, IntentSHA256, ResponseSHA256 string
+		Descriptor                           control.ObjectDescriptor
+	}{"DeploymentLockSubmissionV1", hex.EncodeToString(intentHash[:]), hex.EncodeToString(responseHash[:]), descriptor}) != nil {
+		return fail(raw)
+	}
+	finished := clock().UTC()
+	if ctx.Err() != nil || finished.Before(received) || !finished.Before(dispatchUntil) || !j.unchanged() {
+		return fail(raw)
+	}
+	return bytes.Clone(raw), descriptor, nil
+}

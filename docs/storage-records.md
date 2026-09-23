@@ -60,3 +60,13 @@ controller still must establish approval, original bucket custody and protection
 against replacement, current permissions, spending and cleanup admission, durable
 intent, and independent readback before it can use the transport for ownership.
 Offline SDK request tests are not proof of live lock acquisition or renewal.
+
+The private lock-write journal publishes an exclusive, synced intent before
+calling that transport. The local attempt slot binds the project, bucket, object
+and expected generation; changing payload bytes cannot bypass an existing
+intent. It checks the original directory and intent file before dispatch and
+records the raw response before interpreting transport failure, cancellation,
+expiry or malformed provider data. A failed evidence write leaves the attempt
+blocked and returns the original bytes for preservation. Do not remove these
+records to retry. The resulting submission record still requires independent
+provider readback and does not establish lock ownership or safe release.

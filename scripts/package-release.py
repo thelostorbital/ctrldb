@@ -90,6 +90,32 @@ def module_sbom(raw, version, toolchain, source_sha):
             "components": sorted(components, key=lambda item: item["bom-ref"])}
 
 
+
+def host_release_entries(version, binaries, scripts):
+    """Prepare the exact unsigned HostReleaseV1 payload; never invent trust."""
+    if not re.fullmatch(r"0\.[1-9][0-9]?\.([1-9]|10)(-dev)?", version):
+        raise ValueError("unsupported host release version")
+    if set(binaries) != {"ctrldb-agent", "ctrldb-run"}:
+        raise ValueError("host release requires agent and runner")
+    if set(scripts) != {"mdb-rs-init.js", "mdb-root-init.js", "mdb-pbm-init.js"}:
+        raise ValueError("host release requires the fixed script catalog")
+    payload = [(name, data, 0o750) for name, data in binaries.items()]
+    payload += [("scripts/" + name, data, 0o640) for name, data in scripts.items()]
+    if any(not isinstance(data, bytes) or not data for _, data, _ in payload):
+        raise ValueError("empty or invalid host payload")
+    checksums = "".join(hashlib.sha256(data).hexdigest() + "  " + name + "\n"
+                        for name, data, _ in sorted(payload)).encode()
+    payload.append(("AGENT-CHECKSUMS.txt", checksums, 0o640))
+    if sum(len(data) for _, data, _ in payload) > 128 << 20:
+        raise ValueError("host payload exceeds installer limit")
+    # Field and file order match encoding/json for hostinstall.Manifest exactly.
+    manifest = {"schema": "HostReleaseV1", "version": version, "platform": "linux/amd64",
+                "files": [{"name": name, "sha256": hashlib.sha256(data).hexdigest(), "mode": mode}
+                          for name, data, mode in sorted(payload)]}
+    encoded = json.dumps(manifest, separators=(",", ":")).encode()
+    return sorted(payload + [("release-manifest.json", encoded, 0o640)])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="exact version reported by the source binary")
@@ -155,12 +181,28 @@ def main():
             for name in ("LICENSE", "README.md", "docs/commands.md", "docs/distribution.md", "docs/incident-recovery.md"):
                 members.append((name, (tree / name).read_bytes(), 0o644))
             artifacts[f"ctrldb_{args.version}_{goos}_{goarch}.tar.gz"] = archive(members, epoch)
+        host_binaries = {}
+        for name in ("ctrldb-agent", "ctrldb-run", "ctrldb-bootstrap"):
+            binary = Path(temporary) / name
+            command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", str(binary), "./cmd/" + name],
+                    cwd=tree, env=dict(environment, GOOS="linux", GOARCH="amd64"))
+            if name == "ctrldb-bootstrap":
+                artifacts[f"ctrldb-bootstrap_{args.version}_linux_amd64"] = binary.read_bytes()
+            else:
+                host_binaries[name] = binary.read_bytes()
+        fixed_scripts = {name: (tree / "internal/hostcatalog/scripts" / name).read_bytes()
+                         for name in ("mdb-rs-init.js", "mdb-root-init.js", "mdb-pbm-init.js")}
+        host_entries = host_release_entries(args.version, host_binaries, fixed_scripts)
+        artifacts[f"ctrldb_{args.version}_host_linux_amd64_unsigned.tar.gz"] = archive(host_entries, epoch)
     artifacts[f"ctrldb_{args.version}_source.tar.gz"] = source
     artifacts["sbom.cdx.json"] = (json.dumps(sbom, sort_keys=True, indent=2) + "\n").encode()
     manifest = {"schema": "LocalBuildManifestV1", "version": args.version,
                 "classification": "development-only" if args.development else "unsigned-release-candidate",
                 "sourceRevision": revision, "sourceModified": dirty, "sourceArchiveSHA256": source_sha,
                 "sourceIncludesUntracked": False,
+                "hostRelease": {"platform": "linux/amd64", "classification": "unsigned-host-payload",
+                                "manifestSHA256": hashlib.sha256(next(data for name, data, _ in host_entries if name == "release-manifest.json")).hexdigest(),
+                                "signatureIncluded": False, "installable": False},
                 "goVersion": actual_go, "pythonVersion": sys.version.split()[0], "zlibVersion": zlib.ZLIB_VERSION, "sourceDateEpoch": epoch, "targets": list(TARGETS),
                 "buildFlags": ["-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-buildid="],
                 "cgoEnabled": False, "signatures": "not-created", "provenance": "local-build-metadata-only",

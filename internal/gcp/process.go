@@ -525,6 +525,26 @@ func (boundary *processBoundary) deleteProvisionedInstanceByID(ctx context.Conte
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// deleteProvisionedDiskByID is a single-dispatch transport, never cleanup
+// admission. The only provider selector is the original numeric disk ID.
+// Preserve any response on ambiguous process failure; never retry or fall back
+// to a disk name.
+func (boundary *processBoundary) deleteProvisionedDiskByID(ctx context.Context, runtime sdkRuntime, target sdkDiskDeleteIDTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", diskDeleteIDProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errDiskDeleteID
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // insertProvisionedNetwork is a closed single-dispatch SDK transport. No read-only
 // adapter exposes it. The caller must durably admit and record the attempt
 // before invoking it, then retain the returned operation and independently

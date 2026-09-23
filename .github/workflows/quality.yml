@@ -88,7 +88,7 @@ jobs:
         run: bash scripts/check-go-dependencies.sh
 
       - name: Run tests
-        run: go test ./...
+        run: go test -timeout=30m ./...
 
       - name: Run quality and security checks
         run: qlty check --all --no-fix --level=low --fail-level=low

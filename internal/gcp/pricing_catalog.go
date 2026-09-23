@@ -124,10 +124,21 @@ func (quote PricingQuote) JSON() []byte {
 // ObservePricingCatalog performs current credential checks, pinned SDK
 // discovery and complete latest-price USD pagination. Any warning, malformed
 // page, repeated token, expiry, cancellation or identity drift discards the
-// entire observation. No partial catalog or provider mutation is exposed.
+// entire observation. An explicit ReusePricingCatalogs context may reuse the
+// same fresh observation with its original scope and expiry; other contexts
+// always perform a new read. No partial catalog or mutation is exposed.
 func (client *ReadClient) ObservePricingCatalog(ctx context.Context, request PricingCatalogRequest) (PricingCatalog, error) {
+	if ctx != nil {
+		if session, ok := ctx.Value(pricingCatalogSessionKey{}).(*pricingCatalogSession); ok {
+			return session.observe(ctx, client, request)
+		}
+	}
+	return client.observePricingCatalog(ctx, request)
+}
+
+func (client *ReadClient) observePricingCatalog(ctx context.Context, request PricingCatalogRequest) (PricingCatalog, error) {
 	target := sdkPricingCatalogTarget{Account: request.Account, Project: request.Project, Service: request.Service}
-	if client == nil || ctx == nil || ctx.Err() != nil || !target.valid() || !runRegionPattern.MatchString(request.Region) {
+	if client == nil || client.clock == nil || client.boundary == nil || client.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !target.valid() || !runRegionPattern.MatchString(request.Region) {
 		return PricingCatalog{}, catalogReadError(ReadFailureInvalid)
 	}
 	started := client.clock().UTC()

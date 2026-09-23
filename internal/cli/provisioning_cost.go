@@ -178,6 +178,11 @@ func (run *invocation) provisioningCost(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(run.environment.Context, observation.MaxEvidenceLifetime)
 	defer cancel()
+	ctx, err = client.ReusePricingCatalogs(ctx)
+	if err != nil {
+		run.errorf("pricing session unavailable: %v", err)
+		return ExitPreconditionFailed
+	}
 	cost, err := client.ObservePlannedInfrastructureCost(ctx, plan, *seconds)
 	if err != nil {
 		run.errorf("infrastructure cost observation failed: %v", err)

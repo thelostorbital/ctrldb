@@ -457,3 +457,13 @@ are outside this component. Keep them separate; do not count the same transfer
 twice. The combined receipt includes `computeTransfer`, preserves the earliest
 quote expiry, and remains `completeDeploymentEstimate: false`. It cannot
 authorize deployment or enforce a spending cap.
+
+### Catalog freshness within one cost command
+
+A cost command can reuse a complete provider catalog for the same explicit
+account, project, region and service. It retains the original observation time
+and deadline; selecting another tariff never extends that window. Catalogs are
+held only in that command's memory. Another invocation performs fresh discovery.
+Inventory and permission reads are not cached. Cancellation, clock rollback,
+identity changes or failed acquisitions prevent a combined result; expired
+catalogs are not silently replaced during a partially completed estimate.

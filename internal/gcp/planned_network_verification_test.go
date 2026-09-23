@@ -63,6 +63,7 @@ func TestPlannedNetworkVerificationBindsOriginalOperationAndRoute(t *testing.T) 
 	if json.Unmarshal(proof, &result) != nil || result.Schema != "DeploymentNetworkVerifiedV1" || result.RequestID != uuid || result.PreparationSHA256 != networkReceiptSHA(prepared.document) || result.ResponseSHA256 != networkReceiptSHA(response) || result.NetworkID != "2001" || result.Route.IncarnationID != "7001" {
 		t.Fatal("proof omitted original identities")
 	}
+	assertDeploymentNetworkHandoff(t, c, sdk, plan, prepared, response, proof, dispatched, received)
 	operationReads := 0
 	for _, call := range commandLog(t, sdk) {
 		if strings.Contains(call, "compute operations describe "+operationName+" ") {

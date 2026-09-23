@@ -13,6 +13,24 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
+type plannedNetworkVerification struct {
+	Schema            string               `json:"schema"`
+	PlanSHA256        string               `json:"planSha256"`
+	RequestID         string               `json:"requestId"`
+	PreparationSHA256 string               `json:"preparationSha256"`
+	ResponseSHA256    string               `json:"responseSha256"`
+	ProjectNumber     string               `json:"projectNumber"`
+	OperationID       string               `json:"operationId"`
+	NetworkID         string               `json:"networkId"`
+	Route             NetworkRouteEvidence `json:"route"`
+	Operation         json.RawMessage      `json:"operation"`
+	Network           json.RawMessage      `json:"network"`
+	DispatchedAt      time.Time            `json:"dispatchedAt"`
+	ReceivedAt        time.Time            `json:"receivedAt"`
+	ObservedAt        time.Time            `json:"observedAt"`
+	ValidUntil        time.Time            `json:"validUntil"`
+}
+
 func networkReceiptSHA(raw []byte) string {
 	digest := sha256.Sum256(raw)
 	return hex.EncodeToString(digest[:])
@@ -149,23 +167,7 @@ func (c *ReadClient) verifyPlannedNetworkSubmission(ctx context.Context, plan pr
 	if readback.validUntil.Before(until) {
 		until = readback.validUntil
 	}
-	proof := struct {
-		Schema            string               `json:"schema"`
-		PlanSHA256        string               `json:"planSha256"`
-		RequestID         string               `json:"requestId"`
-		PreparationSHA256 string               `json:"preparationSha256"`
-		ResponseSHA256    string               `json:"responseSha256"`
-		ProjectNumber     string               `json:"projectNumber"`
-		OperationID       string               `json:"operationId"`
-		NetworkID         string               `json:"networkId"`
-		Route             NetworkRouteEvidence `json:"route"`
-		Operation         json.RawMessage      `json:"operation"`
-		Network           json.RawMessage      `json:"network"`
-		DispatchedAt      time.Time            `json:"dispatchedAt"`
-		ReceivedAt        time.Time            `json:"receivedAt"`
-		ObservedAt        time.Time            `json:"observedAt"`
-		ValidUntil        time.Time            `json:"validUntil"`
-	}{"DeploymentNetworkVerifiedV1", review.DocumentSHA256, prepared.target.RequestID, networkReceiptSHA(prepared.document), networkReceiptSHA(response), readback.projectNumber, submission.operationID, submission.networkID, readback.routes[0], bytes.Clone(readback.operation), bytes.Clone(readback.network), dispatchedAt, receivedAt, readback.observedAt, until}
+	proof := plannedNetworkVerification{"DeploymentNetworkVerifiedV1", review.DocumentSHA256, prepared.target.RequestID, networkReceiptSHA(prepared.document), networkReceiptSHA(response), readback.projectNumber, submission.operationID, submission.networkID, readback.routes[0], bytes.Clone(readback.operation), bytes.Clone(readback.network), dispatchedAt, receivedAt, readback.observedAt, until}
 	raw, err := json.Marshal(proof)
 	if err != nil || len(raw) == 0 || len(raw) > 128<<10 {
 		_, failure := fail("encoding")

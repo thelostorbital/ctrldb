@@ -5,6 +5,10 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,5 +140,28 @@ func TestPlannedInfrastructureCostScopeExpiryAndSubtotal(t *testing.T) {
 		if err == nil || result.JSON() != nil {
 			t.Fatal("foreign or stale quote accepted")
 		}
+	}
+}
+
+// Keep the sanitized plan rejection visible: drift and unsupported usage need
+// different operator remedies. A failed binding must never fetch prices or
+// return a partial receipt, and both typed failure boundaries must survive.
+func TestPlannedInfrastructureCostExplainsInventoryRejectionBeforePricing(t *testing.T) {
+	plan, _, _ := plannedCostFixture(t)
+	client, sdk := testReadClient(t, "valid", 5*time.Second)
+	cost, err := client.ObservePlannedInfrastructureCost(context.Background(), plan, 3600)
+	var readError *ReadError
+	if !errors.As(err, &readError) || readError.Kind() != ReadFailureIdentity || !errors.Is(err, provision.ErrPlanRejected) || !strings.Contains(err.Error(), "cost projection inventory differs from reviewed plan") {
+		t.Fatalf("lost actionable, typed inventory failure: %v", err)
+	}
+	if len(cost.JSON()) != 0 {
+		t.Fatal("rejected inventory returned pricing")
+	}
+	commands, err := os.ReadFile(filepath.Join(sdk, "commands.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(commands), "info --format=json(basic.python_location") || strings.Count(string(commands), "projects describe") != 1 {
+		t.Fatal("rejected inventory reached pricing catalog")
 	}
 }

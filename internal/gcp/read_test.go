@@ -142,6 +142,18 @@ func TestReadIdentityAcceptsOnlyVerifiedSDKReleases(t *testing.T) {
 	}
 }
 
+func TestLatestStableSDKCompletesHarnessPreflight(t *testing.T) {
+	const version = "586.0.0"
+	client, _ := testReadClient(t, "supported-version-"+version, 5*time.Second)
+	preflight, err := client.ObserveHarness(context.Background(), validHarnessReadRequest(t))
+	if err != nil {
+		t.Fatalf("Cloud SDK %s harness preflight: %v", version, err)
+	}
+	if !preflight.Exhaustive() || preflight.GcloudVersion() != version || !preflight.FreshAt(fixedClock()) {
+		t.Fatalf("Cloud SDK %s returned incomplete or incorrectly versioned preflight", version)
+	}
+}
+
 func TestReadClientRejectsInvalidContextAndOptions(t *testing.T) {
 	configuration := validHarnessConfiguration(t)
 	client, _ := testReadClient(t, "valid", 5*time.Second)

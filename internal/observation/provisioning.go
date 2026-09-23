@@ -100,6 +100,7 @@ func (v ProvisioningInventory) Account() string        { return v.payload.Accoun
 func (v ProvisioningInventory) Project() string        { return v.payload.Project }
 func (v ProvisioningInventory) Region() string         { return v.payload.Region }
 func (v ProvisioningInventory) Zone() string           { return v.payload.Zone }
+func (v ProvisioningInventory) GcloudVersion() string  { return v.payload.GcloudVersion }
 func (v ProvisioningInventory) ManifestSHA256() string { return v.manifestSHA256 }
 func (v ProvisioningInventory) Revision() string       { return v.revision }
 func (v ProvisioningInventory) ObservedAt() time.Time  { return v.payload.ObservedAt }

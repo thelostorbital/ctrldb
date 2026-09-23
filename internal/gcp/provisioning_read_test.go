@@ -63,6 +63,20 @@ func TestReadProvisioningUsesClosedInventoryWithoutDeferredServices(t *testing.T
 	}
 }
 
+func TestLatestStableSDKCompletesProvisioningInventory(t *testing.T) {
+	const version = "586.0.0"
+	client, _ := testReadClient(t, "supported-version-"+version, 5*time.Second)
+	request := provisioningReadRequest(t)
+	inventory, err := client.ObserveProvisioning(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Cloud SDK %s provisioning inventory: %v", version, err)
+	}
+	if !inventory.FreshAt(fixedClock()) || inventory.GcloudVersion() != version ||
+		inventory.ManifestSHA256() != request.Configuration.Revision() {
+		t.Fatalf("Cloud SDK %s returned stale, incorrectly versioned, or foreign inventory", version)
+	}
+}
+
 func TestReadProvisioningRejectsPartialForeignAndExpiredEvidence(t *testing.T) {
 	for _, fault := range []string{"missing-page", "partial-success-diagnostic", "cross-project", "cross-account", "unsupported-version", "expired", "cancelled"} {
 		t.Run(fault, func(t *testing.T) {

@@ -1,0 +1,261 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+func deploymentApprovalFixture(t *testing.T) (provision.Plan, DeploymentApproval, *coordinatorClock) {
+	t.Helper()
+	raw, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(raw), "    target: three-member", "    target: single-member", 1)
+	text = strings.Replace(text, "    subnet: ctrldb-staging\n", "    subnet: ctrldb-staging\n    networkProvisioning: {cidr: 10.20.0.0/24, router: ctrldb-staging-router, nat: ctrldb-staging-nat}\n", 1)
+	manifest, err := config.DecodeManifest([]byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ProvisioningConfigurationFromManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := &coordinatorClock{now: fixtureNow}
+	provider := func(path string) string { return "projects/" + cfg.Project() + "/" + path }
+	seed := observation.Seed{Account: "operator@example.invalid", Project: cfg.Project(), Region: cfg.Region(), Zone: cfg.Zone(), GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy, ObservedAt: fixtureNow, ValidUntil: fixtureNow.Add(time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
+		Regions:      []observation.Region{{Name: cfg.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("regions/" + cfg.Region())}},
+		Zones:        []observation.Zone{{Name: cfg.Zone(), Region: cfg.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("zones/" + cfg.Zone())}},
+		MachineTypes: []observation.MachineType{{Name: cfg.MachineType(), Zone: cfg.Zone(), GuestCPUs: 2, MemoryMiB: 4096, ProviderID: provider("zones/" + cfg.Zone() + "/machineTypes/" + cfg.MachineType())}}}
+	for _, name := range observation.ProvisioningInventoryAPIs() {
+		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
+	}
+	inventory, err := observation.NewProvisioningInventory(seed, cfg.Revision())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := provision.Compile(provision.Request{Configuration: cfg, Inventory: inventory, Account: seed.Account, Now: fixtureNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := plan.Review(fixtureNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := PrepareDeploymentApproval(plan, "op-1111111111111111", seed.Account, cfg.Project(), review.DocumentSHA256, fixtureNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan, approval, clock
+}
+func TestDeploymentApprovalPreservesExactConsentWithoutReadiness(t *testing.T) {
+	plan, approval, clock := deploymentApprovalFixture(t)
+	parsed, err := ParseDeploymentApproval(approval.JSON())
+	if err != nil || !parsed.validAt(clock.Now()) {
+		t.Fatal("approval round trip", err)
+	}
+	review, _ := plan.Review(clock.Now())
+	if review.ApprovalReady || len(review.Blockers) == 0 || string(parsed.PlanJSON()) != string(plan.JSON()) {
+		t.Fatal("consent changed readiness or plan")
+	}
+	raw := parsed.JSON()
+	raw[0] = '!'
+	if !parsed.validAt(clock.Now()) {
+		t.Fatal("caller changed consent")
+	}
+	for _, fault := range []string{"account", "project", "hash", "operation", "expired evidence", "future", "zero"} {
+		t.Run(fault, func(t *testing.T) {
+			account, project, hash, operation, at := review.Account, review.Project, review.DocumentSHA256, approval.record.OperationID, clock.Now()
+			switch fault {
+			case "account":
+				account = "foreign@example.invalid"
+			case "project":
+				project = "foreign-project"
+			case "hash":
+				hash = strings.Repeat("f", 64)
+			case "operation":
+				operation = "invalid"
+			case "expired evidence":
+				at = review.EvidenceExpiresAt
+			case "future":
+				at = at.Add(-time.Second)
+			case "zero":
+				at = time.Time{}
+			}
+			if _, err := PrepareDeploymentApproval(plan, operation, account, project, hash, at); err == nil {
+				t.Fatal("invalid consent accepted")
+			}
+		})
+	}
+	for _, fault := range []string{"scope", "plan", "deadline", "hash", "unknown", "duplicate", "trailing"} {
+		t.Run(fault, func(t *testing.T) {
+			r := approval.record
+			switch fault {
+			case "scope":
+				r.Project = "foreign-project"
+			case "plan":
+				r.Plan = json.RawMessage(`{}`)
+			case "deadline":
+				r.ValidUntil = r.ValidUntil.Add(time.Second)
+			case "hash":
+				r.ApprovalSHA256 = strings.Repeat("f", 64)
+			}
+			raw, _ := json.Marshal(r)
+			switch fault {
+			case "unknown":
+				raw = append([]byte(`{"unknown":true,`), raw[1:]...)
+			case "duplicate":
+				raw = append([]byte(`{"schema":"DeploymentApprovalV1",`), raw[1:]...)
+			case "trailing":
+				raw = append(raw, '\n')
+			}
+			if _, err := ParseDeploymentApproval(raw); err == nil {
+				t.Fatal("altered consent accepted")
+			}
+		})
+	}
+	if approval.validAt(approval.ValidUntil()) || approval.validAt(clock.Now().Add(-time.Second)) {
+		t.Fatal("approval accepted outside fixed window")
+	}
+	if _, err := ParseDeploymentApproval(approval.JSON()); err != nil {
+		t.Fatal("historical parsing rejected", err)
+	}
+}
+
+type deploymentAdmissionProbe struct {
+	clock *coordinatorClock
+	fault string
+	calls int
+}
+
+func (p *deploymentAdmissionProbe) RevalidateDeploymentOwnership(ctx context.Context, a DeploymentApproval) ([]byte, time.Time, error) {
+	p.calls++
+	if ctx.Err() != nil || !a.validAt(p.clock.Now()) {
+		return nil, time.Time{}, errors.New("invalid context")
+	}
+	if p.fault == "denied" {
+		return nil, time.Time{}, errors.New("SYNTHETIC_SECRET_DENIAL")
+	}
+	until := p.clock.Now().Add(time.Minute)
+	if strings.HasPrefix(p.fault, "admission expiry") {
+		until = p.clock.Now().Add(time.Second)
+	}
+	if p.fault == "malformed receipt" {
+		return []byte(`{`), until, nil
+	}
+	if p.fault == "missing deadline" {
+		until = time.Time{}
+	}
+	if p.fault == "expired" {
+		until = p.clock.Now()
+	}
+	if p.fault == "backward" {
+		p.clock.Advance(-time.Second)
+	}
+	return []byte(`{"schema":"SyntheticAdmissionV1"}`), until, nil
+}
+func TestApprovedDeploymentAcquisitionRequiresConsentAndFreshAdmission(t *testing.T) {
+	for _, fault := range []string{"none", "wrong holder", "missing approval", "denied", "expired", "backward", "duplicate attempt", "changed after write", "admission expiry before write", "admission expiry after write", "missing gate", "malformed receipt", "missing deadline", "canceled before", "canceled after write"} {
+		t.Run(fault, func(t *testing.T) {
+			_, approval, clock := deploymentApprovalFixture(t)
+			clock.Advance(time.Second)
+			store, err := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(clock.Now), approval.record.Environment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			probe := &deploymentLockProbe{EnvironmentLockStore: store}
+			gate := &deploymentAdmissionProbe{clock: clock, fault: fault}
+			holder := fixtureHolderV2()
+			holder.Account = approval.record.Account
+			o := DeploymentAcquisitionOptions{Context: context.Background(), Approval: approval, Holder: holder, Directory: fixtureStateDirectory(t), Store: probe, Revalidator: gate, CLIVersion: "v0.0.0-test"}
+			switch fault {
+			case "admission expiry before write":
+				probe.EnvironmentLockStore = &delayedDeploymentRead{EnvironmentLockStore: store, clock: clock}
+			case "admission expiry after write":
+				probe.afterWrite = func(*BootstrapLockHandleV2) error { clock.Advance(2 * time.Second); return nil }
+			case "wrong holder":
+				o.Holder.Account = "foreign@example.invalid"
+			case "missing approval":
+				o.Approval = DeploymentApproval{}
+			case "duplicate attempt":
+				if err := writePrivateFileExclusive(filepath.Join(o.Directory.path, "deployment-approval-"+approval.record.OperationID+".json"), approval.JSON()); err != nil {
+					t.Fatal(err)
+				}
+			case "changed after write":
+				probe.afterWrite = func(*BootstrapLockHandleV2) error {
+					return os.WriteFile(filepath.Join(o.Directory.path, "deployment-approval-"+approval.record.OperationID+".json"), []byte(`{}`), 0600)
+				}
+			}
+			ctx, cancel := context.WithCancel(o.Context)
+			defer cancel()
+			o.Context = ctx
+			switch fault {
+			case "missing gate":
+				o.Revalidator = nil
+			case "canceled before":
+				cancel()
+			case "canceled after write":
+				probe.afterWrite = func(*BootstrapLockHandleV2) error { cancel(); return nil }
+			}
+			ticker := &controllableTicker{ticks: make(chan time.Time), stopped: make(chan struct{})}
+			manager, err := acquireApprovedDeploymentOwnership(o, clock.Now, ticker)
+			if manager != nil {
+				defer stopDeploymentManager(t, manager)
+			}
+			if fault == "none" {
+				if err != nil || manager == nil || probe.creates != 1 {
+					t.Fatal("approved acquisition failed", err)
+				}
+				clock.Advance(time.Second)
+				owner, err := bindDeploymentOwnership(context.Background(), manager, approval.Scope(), clock.Now)
+				if err != nil || owner == nil {
+					t.Fatal("approved owner not usable", err)
+				}
+				snapshot, err := store.ReadExact(context.Background())
+				if err != nil || snapshot.Record.PlanDocumentSHA256 != approval.record.PlanDocumentSHA256 || !snapshot.Record.AuthorizationValidUntil.Equal(approval.ValidUntil()) {
+					t.Fatal("approval lineage or deadline lost", err)
+				}
+			} else {
+				if err == nil || manager != nil {
+					t.Fatal("invalid admission acquired")
+				}
+				expected := 0
+				if fault == "changed after write" || fault == "admission expiry after write" || fault == "canceled after write" {
+					expected = 1
+				}
+				if probe.creates != expected {
+					t.Fatal("unexpected provider writes", probe.creates)
+				}
+				if expected == 1 {
+					h, err := store.ReadExact(context.Background())
+					if err != nil || h.Record.State != LockStateHeld {
+						t.Fatal("ambiguous lock erased")
+					}
+				}
+			}
+		})
+	}
+}
+
+type delayedDeploymentRead struct {
+	EnvironmentLockStore
+	clock *coordinatorClock
+}
+
+func (s *delayedDeploymentRead) ReadExact(ctx context.Context) (BootstrapLockHandleV2, error) {
+	h, err := s.EnvironmentLockStore.ReadExact(ctx)
+	s.clock.Advance(2 * time.Second)
+	return h, err
+}

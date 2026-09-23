@@ -1,0 +1,110 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package control
+
+import (
+	"bytes"
+	"encoding/json"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+// DeploymentApproval records explicit consent to one unchanged deployment
+// review. It is not evidence of execution readiness, credentials, permissions,
+// ownership or cleanup safety. All saved blockers remain in the embedded plan.
+// A production admission gate must independently establish those prerequisites.
+type DeploymentApproval struct {
+	record   deploymentApprovalRecord
+	document []byte
+}
+type deploymentApprovalRecord struct {
+	Schema             string          `json:"schema"`
+	WorkflowID         string          `json:"workflowId"`
+	OperationID        string          `json:"operationId"`
+	Account            string          `json:"account"`
+	Project            string          `json:"project"`
+	Environment        string          `json:"environment"`
+	PlanID             string          `json:"planId"`
+	PlanDocumentSHA256 string          `json:"planDocumentSha256"`
+	PlanBytesSHA256    string          `json:"planBytesSha256"`
+	StepsSHA256        string          `json:"stepsSha256"`
+	Plan               json.RawMessage `json:"plan"`
+	ApprovedAt         time.Time       `json:"approvedAt"`
+	ValidUntil         time.Time       `json:"validUntil"`
+	ApprovalSHA256     string          `json:"approvalSha256"`
+}
+
+// PrepareDeploymentApproval requires explicit actor, project, operation and
+// reviewed hash. The original evidence must still be current when consent is
+// recorded; later execution must refresh evidence without extending consent.
+func PrepareDeploymentApproval(plan provision.Plan, operation, account, project, approvedHash string, at time.Time) (DeploymentApproval, error) {
+	var header struct {
+		Schema string `json:"schema"`
+	}
+	if json.Unmarshal(plan.JSON(), &header) != nil || header.Schema != "ProvisioningPlanV2" {
+		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval requires current plan schema")
+	}
+	review, err := plan.Review(at)
+	if err != nil || review.Validity != "current" || review.EvidenceValidity != "current" || !validUTC(at) || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != review.Account || project != review.Project || approvedHash != review.DocumentSHA256 || !sha256Pattern.MatchString(approvedHash) {
+		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval binding")
+	}
+	// Production lock lineage identifies the full saved plan and its exact step
+	// contract. It does not reinterpret the test-harness compiled-plan schema.
+	planHash, err := hashJSON(json.RawMessage(plan.JSON()))
+	if err != nil {
+		return DeploymentApproval{}, err
+	}
+	stepsHash, err := hashJSON(review.Steps)
+	if err != nil {
+		return DeploymentApproval{}, err
+	}
+	r := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.ProvisioningWorkflowID, OperationID: operation, Account: account, Project: project, Environment: review.Environment, PlanID: "plan-" + approvedHash[:16], PlanDocumentSHA256: approvedHash, PlanBytesSHA256: planHash, StepsSHA256: stepsHash, Plan: plan.JSON(), ApprovedAt: at, ValidUntil: review.ExpiresAt}
+	r.ApprovalSHA256, err = hashJSON(r)
+	if err != nil {
+		return DeploymentApproval{}, err
+	}
+	raw, err := json.Marshal(r)
+	if err != nil || len(raw) > MaxEnvelopeBytes {
+		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval size or encoding")
+	}
+	return DeploymentApproval{r, raw}, nil
+}
+
+func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
+	fail := func() (DeploymentApproval, error) {
+		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval document")
+	}
+	if len(raw) == 0 || len(raw) > MaxEnvelopeBytes || !json.Valid(raw) {
+		return fail()
+	}
+	var r deploymentApprovalRecord
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&r) != nil {
+		return fail()
+	}
+	plan, err := provision.Parse(r.Plan)
+	if err != nil {
+		return fail()
+	}
+	// Exact reconstruction also rejects duplicate fields and trailing data.
+	// The embedded plan uses its own strict schema, including permitted nulls.
+	expected, err := PrepareDeploymentApproval(plan, r.OperationID, r.Account, r.Project, r.PlanDocumentSHA256, r.ApprovedAt)
+	if err != nil || !bytes.Equal(expected.document, raw) {
+		return fail()
+	}
+	return expected, nil
+}
+func (a DeploymentApproval) JSON() []byte     { return bytes.Clone(a.document) }
+func (a DeploymentApproval) PlanJSON() []byte { return bytes.Clone(a.record.Plan) }
+func (a DeploymentApproval) Scope() DeploymentOwnershipScope {
+	r := a.record
+	return DeploymentOwnershipScope{Account: r.Account, Project: r.Project, Environment: r.Environment, OperationID: r.OperationID, PlanSHA256: r.PlanDocumentSHA256, EnvelopeSHA256: r.ApprovalSHA256}
+}
+func (a DeploymentApproval) ValidUntil() time.Time { return a.record.ValidUntil }
+func (a DeploymentApproval) validAt(at time.Time) bool {
+	parsed, err := ParseDeploymentApproval(a.document)
+	return err == nil && equalCanonicalValue(parsed.record, a.record) && validUTC(at) && !at.Before(a.record.ApprovedAt) && at.Before(a.record.ValidUntil)
+}

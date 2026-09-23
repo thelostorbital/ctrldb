@@ -27,6 +27,8 @@ type deploymentOwnershipOptions struct {
 	Store     EnvironmentLockStore
 	Clock     func() time.Time
 	Ticker    OwnershipTicker
+	// Admission bounds initial provider reads/writes; consent bounds the actor.
+	AdmissionValidUntil time.Time
 }
 
 // acquireDeploymentOwnership can start a NEW ownership actor only through a
@@ -63,17 +65,26 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 		return fail()
 	}
 	started := o.Clock().UTC()
+	admissionUntil := o.AdmissionValidUntil
+	if admissionUntil.IsZero() || record.AuthorizationValidUntil.Before(admissionUntil) {
+		admissionUntil = *record.AuthorizationValidUntil
+	}
+	if !started.Before(admissionUntil) {
+		return fail()
+	}
+	admissionCtx, cancelAdmission := context.WithTimeout(o.Context, admissionUntil.Sub(started))
+	defer cancelAdmission()
 	previousTime := started
 	fresh := func() bool {
 		now := o.Clock().UTC()
-		valid := o.Context.Err() == nil && !now.Before(previousTime) && !now.Before(*record.AcquiredAt) && now.Sub(*record.AcquiredAt) < 30*time.Second && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
+		valid := admissionCtx.Err() == nil && now.Before(admissionUntil) && !now.Before(previousTime) && !now.Before(*record.AcquiredAt) && now.Sub(*record.AcquiredAt) < 30*time.Second && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
 		previousTime = now
 		return valid
 	}
 	if !fresh() {
 		return fail()
 	}
-	previous, readErr := o.Store.ReadExact(o.Context)
+	previous, readErr := o.Store.ReadExact(admissionCtx)
 	absent := errors.Is(readErr, ErrObjectNotFound)
 	if !absent {
 		if readErr != nil || !validDeploymentLockHandle(previous) || previous.Record.State != LockStateReleased || previous.Record.Project != record.Project || previous.Record.Environment != record.Environment {
@@ -107,14 +118,14 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	}
 	var acquired BootstrapLockHandleV2
 	if absent {
-		acquired, err = o.Store.CreateHeld(o.Context, record)
+		acquired, err = o.Store.CreateHeld(admissionCtx, record)
 	} else {
-		acquired, err = o.Store.CompareAndSwap(o.Context, previous.Descriptor.Generation, record)
+		acquired, err = o.Store.CompareAndSwap(admissionCtx, previous.Descriptor.Generation, record)
 	}
 	if err != nil || !fresh() || !validDeploymentLockHandle(acquired) || !bytes.Equal(acquired.Bytes, encoded) || (!absent && acquired.Descriptor.Generation == previous.Descriptor.Generation) {
 		return fail()
 	}
-	observed, err := o.Store.ReadExact(o.Context)
+	observed, err := o.Store.ReadExact(admissionCtx)
 	if err != nil || !fresh() || !validDeploymentLockHandle(observed) || observed.Descriptor != acquired.Descriptor || !bytes.Equal(observed.Bytes, acquired.Bytes) {
 		return fail()
 	}

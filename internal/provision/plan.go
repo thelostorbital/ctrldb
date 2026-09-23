@@ -44,37 +44,38 @@ type Step struct {
 }
 
 type planWire struct {
-	NetworkOwnership       string                   `json:"networkOwnership,omitempty"`
-	StorageProfiles        []BucketStorageProfile   `json:"storageProfiles,omitempty"`
-	ApplicationFirewall    *NetworkCreationRequest  `json:"applicationFirewall,omitempty"`
-	NetworkRequests        []NetworkCreationRequest `json:"networkRequests,omitempty"`
-	EvidenceExpiresAt      *time.Time               `json:"evidenceExpiresAt,omitempty"`
-	PublicBootSource       json.RawMessage          `json:"publicBootSource,omitempty"`
-	HostInstallation       json.RawMessage          `json:"hostInstallation,omitempty"`
-	HostInstallationSHA256 string                   `json:"hostInstallationSha256,omitempty"`
-	BootMetadata           json.RawMessage          `json:"bootMetadata,omitempty"`
-	InstanceRequest        *InstanceCreationRequest `json:"instanceRequest,omitempty"`
-	DiskRequests           []DiskCreationRequest    `json:"diskRequests,omitempty"`
-	BootImage              json.RawMessage          `json:"bootImage,omitempty"`
-	WorkflowID             string                   `json:"workflowId"`
-	Schema                 string                   `json:"schema"`
-	Manifest               json.RawMessage          `json:"manifest"`
-	ManifestSHA256         string                   `json:"manifestSha256"`
-	Escrow                 json.RawMessage          `json:"escrow,omitempty"`
-	EscrowSHA256           string                   `json:"escrowSha256,omitempty"`
-	PBMStorage             json.RawMessage          `json:"pbmStorage,omitempty"`
-	PBMStorageSHA256       string                   `json:"pbmStorageSha256,omitempty"`
-	InventoryRevision      string                   `json:"inventoryRevision"`
-	Account                string                   `json:"account"`
-	Project                string                   `json:"project"`
-	Environment            string                   `json:"environment"`
-	CreatedAt              time.Time                `json:"createdAt"`
-	ExpiresAt              time.Time                `json:"expiresAt"`
-	Resources              []Resource               `json:"resources"`
-	Steps                  []Step                   `json:"steps"`
-	Blockers               []string                 `json:"blockers"`
-	MutationReady          bool                     `json:"mutationReady"`
-	DocumentSHA256         string                   `json:"documentSha256"`
+	ControlBucketRequest   *ControlBucketCreationRequest `json:"controlBucketRequest,omitempty"`
+	NetworkOwnership       string                        `json:"networkOwnership,omitempty"`
+	StorageProfiles        []BucketStorageProfile        `json:"storageProfiles,omitempty"`
+	ApplicationFirewall    *NetworkCreationRequest       `json:"applicationFirewall,omitempty"`
+	NetworkRequests        []NetworkCreationRequest      `json:"networkRequests,omitempty"`
+	EvidenceExpiresAt      *time.Time                    `json:"evidenceExpiresAt,omitempty"`
+	PublicBootSource       json.RawMessage               `json:"publicBootSource,omitempty"`
+	HostInstallation       json.RawMessage               `json:"hostInstallation,omitempty"`
+	HostInstallationSHA256 string                        `json:"hostInstallationSha256,omitempty"`
+	BootMetadata           json.RawMessage               `json:"bootMetadata,omitempty"`
+	InstanceRequest        *InstanceCreationRequest      `json:"instanceRequest,omitempty"`
+	DiskRequests           []DiskCreationRequest         `json:"diskRequests,omitempty"`
+	BootImage              json.RawMessage               `json:"bootImage,omitempty"`
+	WorkflowID             string                        `json:"workflowId"`
+	Schema                 string                        `json:"schema"`
+	Manifest               json.RawMessage               `json:"manifest"`
+	ManifestSHA256         string                        `json:"manifestSha256"`
+	Escrow                 json.RawMessage               `json:"escrow,omitempty"`
+	EscrowSHA256           string                        `json:"escrowSha256,omitempty"`
+	PBMStorage             json.RawMessage               `json:"pbmStorage,omitempty"`
+	PBMStorageSHA256       string                        `json:"pbmStorageSha256,omitempty"`
+	InventoryRevision      string                        `json:"inventoryRevision"`
+	Account                string                        `json:"account"`
+	Project                string                        `json:"project"`
+	Environment            string                        `json:"environment"`
+	CreatedAt              time.Time                     `json:"createdAt"`
+	ExpiresAt              time.Time                     `json:"expiresAt"`
+	Resources              []Resource                    `json:"resources"`
+	Steps                  []Step                        `json:"steps"`
+	Blockers               []string                      `json:"blockers"`
+	MutationReady          bool                          `json:"mutationReady"`
+	DocumentSHA256         string                        `json:"documentSha256"`
 }
 
 // Plan is an immutable, expiring review artifact. It exposes no approval or
@@ -173,10 +174,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership bool) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview bool) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -211,6 +212,13 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			return Plan{}, err
 		}
 		wire.StorageProfiles = profiles
+	}
+	if controlReview {
+		request, err := renderControlBucketRequest(c, resources, account, inventory, created)
+		if err != nil {
+			return Plan{}, err
+		}
+		wire.ControlBucketRequest = &request
 	}
 	var identityInputs deploymentResourceWire
 	if json.Unmarshal(c.Manifest().JSON(), &identityInputs) != nil {

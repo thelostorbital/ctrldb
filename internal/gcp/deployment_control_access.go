@@ -40,6 +40,16 @@ func deploymentControlTarget(a control.DeploymentApproval, original control.Buck
 	if err != nil {
 		return fail()
 	}
+	creation, err := plan.ControlBucketRequest(at)
+	if err != nil || creation.ResourceID != "control" || creation.Project != original.Identity.Project || creation.Location != original.Identity.Location {
+		return fail()
+	}
+	var createdName struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(creation.Body, &createdName) != nil || createdName.Name != original.Identity.Name {
+		return fail()
+	}
 	profiles, err := plan.StorageProfiles(at)
 	if err != nil {
 		return fail()
@@ -77,10 +87,27 @@ func deploymentControlTarget(a control.DeploymentApproval, original control.Buck
 
 // Compare raw bucket metadata, including the authoritative owning project.
 // A matching name or settings alone never establishes original incarnation.
-func compareDeploymentControlBucket(raw []byte, profile provision.BucketStorageProfile, original control.BucketDescriptor, projectNumber string, at time.Time) (string, error) {
+func compareDeploymentControlBucket(raw []byte, profile provision.BucketStorageProfile, original control.BucketDescriptor, request provision.ControlBucketCreationRequest, projectNumber string, at time.Time) (string, error) {
 	fail := func() (string, error) { return "", storageError(StorageFailureIdentity, "deployment control bucket") }
-	var w backupBucketWire
-	if len(raw) > 64<<10 || !iamUniqueIDPattern.MatchString(projectNumber) || decodeNetworkProviderJSON(raw, &w) != nil || !backupBucketExactKeys(raw) {
+	var w struct {
+		backupBucketWire
+		Labels map[string]string `json:"labels"`
+	}
+	var wanted struct {
+		Labels map[string]string `json:"labels"`
+	}
+	if len(raw) > 64<<10 || !iamUniqueIDPattern.MatchString(projectNumber) || decodeNetworkProviderJSON(raw, &w) != nil || json.Unmarshal(request.Body, &wanted) != nil {
+		return fail()
+	}
+	var metadata map[string]json.RawMessage
+	if json.Unmarshal(raw, &metadata) != nil {
+		return fail()
+	}
+	delete(metadata, "labels")
+	base, err := json.Marshal(metadata)
+	observedLabels, observedErr := json.Marshal(w.Labels)
+	wantedLabels, wantedErr := json.Marshal(wanted.Labels)
+	if err != nil || observedErr != nil || wantedErr != nil || len(wanted.Labels) == 0 || !bytes.Equal(observedLabels, wantedLabels) || !backupBucketExactKeys(base) {
 		return fail()
 	}
 	gen, err := strconv.ParseInt(string(w.Generation), 10, 64)
@@ -139,12 +166,20 @@ func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a contr
 	if err != nil || !fresh() {
 		return fail()
 	}
+	plan, err := provision.Parse(a.PlanJSON())
+	if err != nil {
+		return fail()
+	}
+	creation, err := plan.ControlBucketRequest(previous)
+	if err != nil {
+		return fail()
+	}
 	readBucket := func() (string, error) {
-		raw, err := c.run(ctx, "DeploymentControlBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+backupBucketProjection))
+		raw, err := c.run(ctx, "DeploymentControlBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
 		if err != nil || !fresh() {
 			return "", storageError(StorageFailureIdentity, "deployment control bucket read")
 		}
-		return compareDeploymentControlBucket(raw, profile, original, common.projectNumber, previous)
+		return compareDeploymentControlBucket(raw, profile, original, creation, common.projectNumber, previous)
 	}
 	before, err := readBucket()
 	if err != nil {

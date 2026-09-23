@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 func deploymentControlAccessFixture(t *testing.T) (*ReadClient, string, control.DeploymentApproval, control.BucketDescriptor, map[string]any) {
@@ -46,6 +47,17 @@ func deploymentControlAccessFixture(t *testing.T) (*ReadClient, string, control.
 	wire["updated"] = original.TimeCreated.Add(time.Second).Format(time.RFC3339Nano)
 	wire["softDeletePolicy"] = map[string]any{"retentionDurationSeconds": "2592000", "effectiveTime": original.TimeCreated.Format(time.RFC3339Nano)}
 	wire["versioning"] = map[string]any{"enabled": true}
+	creation, err := plan.ControlBucketRequest(fixedClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Labels map[string]string `json:"labels"`
+	}
+	if json.Unmarshal(creation.Body, &body) != nil {
+		t.Fatal("creation labels")
+	}
+	wire["labels"] = body.Labels
 	return c, sdk, a, original, wire
 }
 
@@ -55,11 +67,19 @@ func TestDeploymentControlBucketRejectsUnsafeProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseline := backupBucketJSON(t, wire)
-	if _, err := compareDeploymentControlBucket(baseline, profile, original, "123456789", fixedClock()); err != nil {
+	plan, err := provision.Parse(a.PlanJSON())
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"replacement", "creation time", "project", "location", "public", "uniform", "alias", "versioning", "soft delete", "future", "retention", "hold", "billing", "lifecycle", "kms", "hns", "autoclass", "deleted", "unknown", "duplicate", "null"} {
+	creation, err := plan.ControlBucketRequest(fixedClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := backupBucketJSON(t, wire)
+	if _, err := compareDeploymentControlBucket(baseline, profile, original, creation, "123456789", fixedClock()); err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"replacement", "creation time", "project", "location", "public", "uniform", "alias", "versioning", "soft delete", "future", "retention", "hold", "billing", "lifecycle", "kms", "hns", "autoclass", "deleted", "unknown", "duplicate", "null", "labels"} {
 		t.Run(fault, func(t *testing.T) {
 			var w map[string]any
 			if json.Unmarshal(baseline, &w) != nil {
@@ -103,6 +123,8 @@ func TestDeploymentControlBucketRejectsUnsafeProfile(t *testing.T) {
 				w["autoclass"] = map[string]any{"enabled": true}
 			case "deleted":
 				w["softDeleteTime"] = fixedClock().Format(time.RFC3339Nano)
+			case "labels":
+				w["labels"] = map[string]string{"ctrldb-review": "foreign"}
 			case "unknown":
 				w["unexpected"] = true
 			case "null":
@@ -112,7 +134,7 @@ func TestDeploymentControlBucketRejectsUnsafeProfile(t *testing.T) {
 			if fault == "duplicate" {
 				raw = append([]byte(`{"name":"other",`), raw[1:]...)
 			}
-			if _, err := compareDeploymentControlBucket(raw, profile, original, "123456789", fixedClock()); err == nil {
+			if _, err := compareDeploymentControlBucket(raw, profile, original, creation, "123456789", fixedClock()); err == nil {
 				t.Fatal("unsafe bucket accepted")
 			}
 		})

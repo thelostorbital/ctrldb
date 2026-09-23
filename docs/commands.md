@@ -92,6 +92,13 @@ and the ordered deployment sequence. Existing targets require separate adoption;
 they are never silently reused or listed for cleanup. An unavailable or deprecated
 machine type, stale evidence, or conflicting resource identity blocks the plan.
 
+New plans include the exact control-bucket insertion request: the manifest's
+project, name and region, STANDARD storage, uniform access, enforced public
+access prevention, versioning, and 30-day soft delete. It includes review
+correlation labels and no retention lock or lifecycle rule. These settings are
+hashed review inputs; they do not authorize creation or prove cleanup. Older
+plans remain inspectable but must be regenerated to include this request.
+
 Planning also resolves the manifest's boot-image family, reads the exact numeric
 image ID, and checks that the family still points to that image. The saved image
 identity is included in the plan hash. The review and its initial inventory/image

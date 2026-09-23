@@ -70,3 +70,13 @@ expiry or malformed provider data. A failed evidence write leaves the attempt
 blocked and returns the original bytes for preservation. Do not remove these
 records to retry. The resulting submission record still requires independent
 provider readback and does not establish lock ownership or safe release.
+
+Independent lock readback uses the successful in-process submission journal.
+It checks current object metadata, reads media pinned to the original uploaded
+generation, then checks current metadata again. Both observations must match the
+original descriptor and first metageneration; bytes must match the canonical
+intended record exactly. Account/project checks bracket these reads. Expiry,
+clock rollback, changed local evidence, or a competing generation rejects the
+observation. A durable readback record is saved before returning the handle.
+This verifies the object only: bucket custody, complete deployment admission,
+and continuous ownership still require their own checks.

@@ -23,14 +23,19 @@ import (
 // prerequisites and verify exact-generation provider readback. No saved journal
 // can be reopened to dispatch again. An incomplete file blocks the same slot.
 type deploymentLockWriteJournal struct {
-	mu             sync.Mutex
-	directory      control.StateDirectory
-	directoryInfo  os.FileInfo
-	target         sdkDeploymentLockInsertTarget
-	prefix         string
-	started, until time.Time
-	records        map[string]deploymentLockJournalFile
-	consumed       bool
+	mu                sync.Mutex
+	directory         control.StateDirectory
+	directoryInfo     os.FileInfo
+	target            sdkDeploymentLockInsertTarget
+	prefix            string
+	started, until    time.Time
+	records           map[string]deploymentLockJournalFile
+	consumed          bool
+	submitted         *control.ObjectDescriptor
+	submittedAt       time.Time
+	writeBoundary     *processBoundary
+	writeRuntime      sdkRuntime
+	readbackAttempted bool
 }
 
 type deploymentLockJournalFile struct {
@@ -62,7 +67,7 @@ func prepareDeploymentLockWriteJournal(directory control.StateDirectory, target 
 	digest := sha256.Sum256(key)
 	target.Content = bytes.Clone(target.Content)
 	j := &deploymentLockWriteJournal{directory: directory, directoryInfo: info, target: target, prefix: "deployment-lock-" + hex.EncodeToString(digest[:]), started: at, until: until, records: map[string]deploymentLockJournalFile{}}
-	for _, kind := range []string{"intent", "response", "submission"} {
+	for _, kind := range []string{"intent", "response", "submission", "readback"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail()
 		}
@@ -157,7 +162,7 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *proc
 	if dispatched.Before(j.started) || !dispatched.Before(j.until) || !j.unchanged() {
 		return fail(nil)
 	}
-	for _, kind := range []string{"response", "submission"} {
+	for _, kind := range []string{"response", "submission", "readback"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail(nil)
 		}
@@ -204,5 +209,8 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *proc
 	if ctx.Err() != nil || finished.Before(received) || !finished.Before(dispatchUntil) || !j.unchanged() {
 		return fail(raw)
 	}
+	j.submitted = &descriptor
+	j.submittedAt = finished
+	j.writeBoundary, j.writeRuntime = boundary, runtime
 	return bytes.Clone(raw), descriptor, nil
 }

@@ -350,7 +350,7 @@ A same-email replacement is a different account. Investigation must use the
 recorded numeric ID and fresh provider evidence before any cleanup. Older
 results without creation evidence cannot establish ownership of an account.
 
-Bucket provisioning uses a fixed Cloud SDK 560 insert adapter to capture the
+Bucket provisioning uses a fixed Cloud SDK insert adapter to capture the
 original bucket generation and creation time. Authentication stays inside the
 SDK; insert retries are disabled. A later same-name lookup cannot establish
 creation ownership. The adapter writes a private creation intent before dispatch

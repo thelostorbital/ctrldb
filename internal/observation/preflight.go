@@ -24,6 +24,18 @@ const (
 	MaxEvidenceLifetime      = 5 * time.Minute
 )
 
+// SupportedGcloudVersion is the original verified baseline. Later SDK releases
+// are admitted individually after their machine-readable outputs are checked.
+// An unrecognized release must fail closed rather than inherit compatibility.
+func IsSupportedGcloudVersion(version string) bool {
+	switch version {
+	case SupportedGcloudVersion, "565.0.0", "586.0.0":
+		return true
+	default:
+		return false
+	}
+}
+
 var (
 	ErrInvalidObservation = errors.New("invalid provider observation")
 	projectPattern        = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -407,7 +419,7 @@ func validatePayloadSchemas(value preflightPayload, catalogue []string) error {
 		!strings.HasPrefix(value.Zone, value.Region+"-") {
 		return observationError("context", "must contain one explicit matching account, project, region, and zone")
 	}
-	if value.GcloudVersion != SupportedGcloudVersion {
+	if !IsSupportedGcloudVersion(value.GcloudVersion) {
 		return observationError("gcloudVersion", "is unsupported")
 	}
 	if value.CompletenessPolicy != GcloudCompletenessPolicy {

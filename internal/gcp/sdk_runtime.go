@@ -47,7 +47,7 @@ func discoverSDKRuntime(ctx context.Context, boundary *processBoundary, request 
 			Root string `json:"sdk_root"`
 		} `json:"installation"`
 	}
-	if decodeVersionJSON(result.Stdout, &wire) != nil || wire.Basic.Version != observation.SupportedGcloudVersion || !filepath.IsAbs(wire.Basic.Python) || !filepath.IsAbs(wire.Installation.Root) {
+	if decodeVersionJSON(result.Stdout, &wire) != nil || !observation.IsSupportedGcloudVersion(wire.Basic.Version) || !filepath.IsAbs(wire.Basic.Python) || !filepath.IsAbs(wire.Installation.Root) {
 		return fail()
 	}
 	root, err := filepath.EvalSymlinks(wire.Installation.Root)

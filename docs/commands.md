@@ -186,7 +186,9 @@ ctrldb test-harness preflight --manifest environment.yaml \
 
 This command requires a disposable harness manifest. It uses the same sealed
 read-only provider client as planning, independently of pricing evidence. The
-client currently requires Google Cloud SDK 560.0.0 and existing authentication.
+client currently supports Google Cloud SDK 560.0.0, 565.0.0, and 586.0.0
+with existing authentication. Other SDK versions fail closed until their
+machine-readable output has been verified.
 It does not select or change the global account or project. The project, region,
 and zone come from the manifest; the account is explicit.
 

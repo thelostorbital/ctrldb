@@ -165,7 +165,7 @@ func validateCompileRequest(request CompileRequest) error {
 		preflight.Zone() != configuration.Zone() || preflight.Account() == "" {
 		return blocked("provider context")
 	}
-	if preflight.GcloudVersion() != observation.SupportedGcloudVersion ||
+	if !observation.IsSupportedGcloudVersion(preflight.GcloudVersion()) ||
 		preflight.CompletenessPolicy() != observation.GcloudCompletenessPolicy || !preflight.Exhaustive() ||
 		!slices.Equal(preflight.Schemas(), observation.RequiredSchemas()) {
 		return blocked("observation provenance")

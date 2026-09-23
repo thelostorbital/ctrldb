@@ -207,7 +207,7 @@ func (client *ReadClient) readIdentity(ctx context.Context, common commandContex
 		return commandContext{}, "", err
 	}
 	version, err := parseVersion(versionOutput)
-	if err != nil || version != observation.SupportedGcloudVersion {
+	if err != nil || !observation.IsSupportedGcloudVersion(version) {
 		return commandContext{}, "", &ReadError{kind: ReadFailureUnsupported, source: schemaVersion}
 	}
 

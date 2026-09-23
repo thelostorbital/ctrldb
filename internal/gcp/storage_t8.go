@@ -52,7 +52,7 @@ func (client *StorageClient) verifyStorageForT8(
 		return storageT8Evidence{}, storageError(StorageFailureIdentity, "T8 storage target")
 	}
 	now := client.clock().UTC()
-	if !preflight.Exhaustive() || preflight.GcloudVersion() != observation.SupportedGcloudVersion ||
+	if !preflight.Exhaustive() || !observation.IsSupportedGcloudVersion(preflight.GcloudVersion()) ||
 		preflight.Account() != target.Account || preflight.Project() != target.Configuration.Project() ||
 		preflight.Region() != target.Configuration.Region() || preflight.Zone() != target.Configuration.Zone() ||
 		preflight.Revision() != claim.Record.ObservationRevision ||

@@ -130,6 +130,18 @@ func TestReadClientObservesCompleteDeterministicHarnessPreflight(t *testing.T) {
 	}
 }
 
+func TestReadIdentityAcceptsOnlyVerifiedSDKReleases(t *testing.T) {
+	for _, version := range []string{"565.0.0", "586.0.0"} {
+		t.Run(version, func(t *testing.T) {
+			client, _ := testReadClient(t, "supported-version-"+version, 30*time.Second)
+			_, actual, err := client.readIdentity(context.Background(), commandContext{account: "operator@example.invalid", project: "example-project"})
+			if err != nil || actual != version {
+				t.Fatalf("SDK %s identity read failed: %v, %s", version, err, actual)
+			}
+		})
+	}
+}
+
 func TestReadClientRejectsInvalidContextAndOptions(t *testing.T) {
 	configuration := validHarnessConfiguration(t)
 	client, _ := testReadClient(t, "valid", 5*time.Second)
@@ -405,6 +417,9 @@ func runReadHelper() {
 	}
 	if scenario == "unsupported-version" && key == "version" {
 		output = `{"Google Cloud SDK":"561.0.0"}`
+	}
+	if strings.HasPrefix(scenario, "supported-version-") && key == "version" {
+		output = `{"Google Cloud SDK":"` + strings.TrimPrefix(scenario, "supported-version-") + `"}`
 	}
 	if scenario == "malformed" && key == "compute regions list" {
 		output = `[`

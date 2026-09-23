@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+func TestGcloudCompatibilityRequiresAnExplicitVerifiedRelease(t *testing.T) {
+	for _, version := range []string{"560.0.0", "565.0.0", "586.0.0"} {
+		seed := validSeed()
+		seed.GcloudVersion = version
+		got, err := NewHarnessPreflight(seed)
+		if err != nil || got.GcloudVersion() != version {
+			t.Fatalf("verified SDK %s rejected: %v", version, err)
+		}
+	}
+	for _, version := range []string{"", "565.0.1", "585.0.0", "586.0.1", "587.0.0"} {
+		seed := validSeed()
+		seed.GcloudVersion = version
+		if _, err := NewHarnessPreflight(seed); err == nil {
+			t.Fatalf("unverified SDK %s accepted", version)
+		}
+	}
+}
+
 func TestHarnessPreflightCanonicalizesAndDetachesValues(t *testing.T) {
 	seed := validSeed()
 	seed.Regions = append(seed.Regions, Region{Name: "test-region2", Availability: AvailabilityDown, ProviderID: provider("regions/test-region2")})

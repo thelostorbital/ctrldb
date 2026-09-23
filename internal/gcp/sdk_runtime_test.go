@@ -16,7 +16,7 @@ import (
 )
 
 func TestSDKRuntimeDiscoveryRejectsUnboundRuntime(t *testing.T) {
-	for _, mode := range []string{"valid", "version", "foreign root", "relative interpreter", "missing interpreter", "nonexecutable", "duplicate", "unknown"} {
+	for _, mode := range []string{"valid", "stable version", "installed version", "version", "foreign root", "relative interpreter", "missing interpreter", "nonexecutable", "duplicate", "unknown"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			bin := filepath.Join(root, "bin")
@@ -30,6 +30,10 @@ func TestSDKRuntimeDiscoveryRejectsUnboundRuntime(t *testing.T) {
 			basic := map[string]string{"version": observation.SupportedGcloudVersion, "python_location": python}
 			install := map[string]string{"sdk_root": root}
 			switch mode {
+			case "stable version":
+				basic["version"] = "586.0.0"
+			case "installed version":
+				basic["version"] = "565.0.0"
 			case "version":
 				basic["version"] = "0.0.0"
 			case "foreign root":
@@ -56,7 +60,7 @@ func TestSDKRuntimeDiscoveryRejectsUnboundRuntime(t *testing.T) {
 			}
 			boundary := mustProcessBoundary(t, executable)
 			runtime, err := discoverSDKRuntime(context.Background(), boundary, validProcessRequest(executable))
-			if mode != "valid" {
+			if mode != "valid" && mode != "stable version" && mode != "installed version" {
 				if err == nil {
 					t.Fatal("unbound runtime accepted")
 				}

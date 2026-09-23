@@ -545,7 +545,7 @@ func validateNetworkTarget(target NetworkTarget) error {
 	preflight := target.Preflight
 	if !preflight.Exhaustive() || preflight.Account() != target.Account || preflight.Project() != configuration.Project() ||
 		preflight.Region() != configuration.Region() || preflight.Zone() != configuration.Zone() ||
-		preflight.GcloudVersion() != observation.SupportedGcloudVersion {
+		!observation.IsSupportedGcloudVersion(preflight.GcloudVersion()) {
 		return networkError(NetworkFailureTarget, "preflight binding")
 	}
 	return nil

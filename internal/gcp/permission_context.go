@@ -24,7 +24,7 @@ func (proof permissionProofContext) validFor(account string, configuration confi
 	return iamHumanAccountPattern.MatchString(account) && iamProjectIDPattern.MatchString(configuration.Project()) &&
 		proof.account == account && proof.project == configuration.Project() &&
 		proof.region == configuration.Region() && proof.zone == configuration.Zone() &&
-		proof.region != "" && proof.zone != "" && proof.version == observation.SupportedGcloudVersion &&
+		proof.region != "" && proof.zone != "" && observation.IsSupportedGcloudVersion(proof.version) &&
 		iamValidUTC(now) && iamValidUTC(proof.observedAt) && iamValidUTC(proof.validUntil) &&
 		!now.Before(proof.observedAt) && now.Before(proof.validUntil) &&
 		proof.validUntil.Sub(proof.observedAt) <= observation.MaxEvidenceLifetime && proof.troubleshooterEnabled

@@ -545,6 +545,25 @@ func (boundary *processBoundary) deleteProvisionedDiskByID(ctx context.Context, 
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// deleteProvisionedSubnetByID dispatches only the original numeric subnet ID.
+// It grants no cleanup admission, never retries, and retains partial response
+// bytes on an ambiguous process outcome.
+func (boundary *processBoundary) deleteProvisionedSubnetByID(ctx context.Context, runtime sdkRuntime, target sdkSubnetDeleteIDTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", subnetDeleteIDProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errSubnetDeleteID
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // insertProvisionedNetwork is a closed single-dispatch SDK transport. No read-only
 // adapter exposes it. The caller must durably admit and record the attempt
 // before invoking it, then retain the returned operation and independently

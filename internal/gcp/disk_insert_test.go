@@ -162,8 +162,15 @@ func TestDiskInsertRetainsAmbiguousOriginalResponse(t *testing.T) {
 			if mode == "cancel" {
 				deadline := time.Now().Add(5 * time.Second)
 				for {
-					if _, err := os.Stat(marker); err == nil {
+					calls, err := os.ReadFile(marker)
+					if err == nil && string(calls) == "x" {
 						break
+					}
+					if err == nil && len(calls) > 1 {
+						t.Fatal("insert retried before cancellation")
+					}
+					if err != nil && !os.IsNotExist(err) {
+						t.Fatal("cannot observe insert dispatch", err)
 					}
 					if time.Now().After(deadline) {
 						t.Fatal("insert did not dispatch")

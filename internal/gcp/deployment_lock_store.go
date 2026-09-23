@@ -1,0 +1,317 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"sync"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+)
+
+// A concrete production gate must prove original creation custody, unchanged
+// bucket protection against replacement, current permissions, full deployment
+// spending/cleanup admission, and (for release) terminal records/quiescence of
+// this exact owned acquisition. A receipt is forensic, never authority itself.
+// No production constructor is exported until that gate is implemented.
+type deploymentLockStoreGate interface {
+	RevalidateLockStore(context.Context, control.DeploymentApproval, *control.BootstrapLockHandleV2, *control.LockRecordV2) (deploymentControlAccess, []byte, time.Time, error)
+}
+
+// The error string stays sanitized. If local persistence failed, the caller
+// can still recover original provider bytes from this in-memory error. Those
+// bytes are forensic evidence, never authority to retry or adopt a lock.
+type deploymentLockWriteFailure struct{ response []byte }
+
+func (e *deploymentLockWriteFailure) Error() string            { return errDeploymentLockInsert.Error() }
+func (e *deploymentLockWriteFailure) Unwrap() error            { return errDeploymentLockInsert }
+func (e *deploymentLockWriteFailure) OriginalResponse() []byte { return bytes.Clone(e.response) }
+
+type deploymentLockStore struct {
+	mu               sync.Mutex
+	read             *ReadClient
+	runtime          sdkRuntime
+	approval         control.DeploymentApproval
+	directory        control.StateDirectory
+	gate             deploymentLockStoreGate
+	original         control.BucketDescriptor
+	owned            *control.BootstrapLockHandleV2
+	last             time.Time
+	failed, released bool
+}
+
+func newDeploymentLockStore(c *ReadClient, runtime sdkRuntime, a control.DeploymentApproval, directory control.StateDirectory, gate deploymentLockStoreGate) (*deploymentLockStore, error) {
+	if c == nil || c.clock == nil || !runtime.matches(c.boundary) || gate == nil || !a.ValidAt(c.clock().UTC()) {
+		return nil, errDeploymentLockInsert
+	}
+	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
+		return nil, errDeploymentLockInsert
+	}
+	detached, err := control.ParseDeploymentApproval(a.JSON())
+	if err != nil {
+		return nil, errDeploymentLockInsert
+	}
+	return &deploymentLockStore{read: c, runtime: runtime, approval: detached, directory: directory, gate: gate, last: c.clock().UTC()}, nil
+}
+
+func cloneDeploymentLockHandle(v control.BootstrapLockHandleV2) control.BootstrapLockHandleV2 {
+	r, err := control.ParseLockRecordV2(v.Bytes)
+	if err != nil {
+		return control.BootstrapLockHandleV2{}
+	}
+	v.Record = r
+	v.Bytes = bytes.Clone(v.Bytes)
+	return v
+}
+
+// observe refreshes the caller's complete gate and then independently verifies
+// provider state. Failed admission/readback permanently poisons this instance.
+func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRecordV2) (deploymentLockObservation, deploymentControlAccess, []byte, time.Time, error) {
+	fail := func() (deploymentLockObservation, deploymentControlAccess, []byte, time.Time, error) {
+		s.failed = true
+		return deploymentLockObservation{}, deploymentControlAccess{}, nil, time.Time{}, errDeploymentLockInsert
+	}
+	if s.failed || ctx == nil || ctx.Err() != nil {
+		return fail()
+	}
+	at := s.read.clock().UTC()
+	if at.Before(s.last) || !s.approval.ValidAt(at) {
+		return fail()
+	}
+	s.last = at
+	var owned *control.BootstrapLockHandleV2
+	if s.owned != nil {
+		v := cloneDeploymentLockHandle(*s.owned)
+		owned = &v
+	}
+	var proposed *control.LockRecordV2
+	if next != nil {
+		_, raw, err := control.SealLockRecordV2(*next)
+		if err != nil {
+			return fail()
+		}
+		v, err := control.ParseLockRecordV2(raw)
+		if err != nil {
+			return fail()
+		}
+		proposed = &v
+	}
+	gateCtx, cancel := context.WithTimeout(ctx, s.approval.ValidUntil().Sub(at))
+	defer cancel()
+	access, receipt, until, err := s.gate.RevalidateLockStore(gateCtx, s.approval, owned, proposed)
+	receipt = bytes.Clone(receipt)
+	access.document = bytes.Clone(access.document)
+	now := s.read.clock().UTC()
+	if err != nil || gateCtx.Err() != nil || now.Before(at) || !s.approval.ValidAt(now) || !access.freshFor(s.approval, access.original, now) || !iamValidUTC(until) || !now.Before(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+		return fail()
+	}
+	if access.validUntil.Before(until) {
+		until = access.validUntil
+	}
+	if s.approval.ValidUntil().Before(until) {
+		until = s.approval.ValidUntil()
+	}
+	if s.original.Generation != 0 && s.original != access.original {
+		return fail()
+	}
+	s.original = access.original
+	callCtx, done := context.WithTimeout(ctx, until.Sub(now))
+	defer done()
+	observation, err := s.read.observeDeploymentLock(callCtx, s.runtime, s.approval, access)
+	finished := s.read.clock().UTC()
+	if err != nil || callCtx.Err() != nil || finished.Before(now) || !finished.Before(until) || !observation.freshFor(s.approval, s.original, finished) {
+		return fail()
+	}
+	if observation.validUntil.Before(until) {
+		until = observation.validUntil
+	}
+	s.last = finished
+	return observation, access, bytes.Clone(receipt), until, nil
+}
+
+func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {
+	if s == nil {
+		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	observed, _, _, _, err := s.observe(ctx, nil)
+	if err != nil {
+		return control.BootstrapLockHandleV2{}, err
+	}
+	if !observed.exists {
+		if s.owned != nil {
+			s.failed = true
+			return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+		}
+		return control.BootstrapLockHandleV2{}, control.ErrObjectNotFound
+	}
+	if s.owned != nil && (observed.handle.Descriptor != s.owned.Descriptor || !bytes.Equal(observed.handle.Bytes, s.owned.Bytes)) {
+		s.failed = true
+		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+	}
+	return cloneDeploymentLockHandle(observed.handle), nil
+}
+
+func (s *deploymentLockStore) CreateHeld(ctx context.Context, next control.LockRecordV2) (control.BootstrapLockHandleV2, error) {
+	return s.write(ctx, 0, next)
+}
+func (s *deploymentLockStore) CompareAndSwap(ctx context.Context, generation uint64, next control.LockRecordV2) (control.BootstrapLockHandleV2, error) {
+	if generation == 0 {
+		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+	}
+	return s.write(ctx, generation, next)
+}
+
+func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next control.LockRecordV2) (control.BootstrapLockHandleV2, error) {
+	if s == nil {
+		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fail := func() (control.BootstrapLockHandleV2, error) {
+		s.failed = true
+		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+	}
+	if s.released {
+		return fail()
+	}
+	// Seal a detached value; invalid caller records never reach provider I/O.
+	var err error
+	next, raw, err := control.SealLockRecordV2(next)
+	if err != nil || !deploymentLockMatchesApproval(next, s.approval, s.read.clock().UTC()) {
+		return fail()
+	}
+	observation, access, admission, until, err := s.observe(ctx, &next)
+	if err != nil {
+		return fail()
+	}
+	if s.owned != nil && (!observation.exists || observation.handle.Descriptor != s.owned.Descriptor || !bytes.Equal(observation.handle.Bytes, s.owned.Bytes)) {
+		return fail()
+	}
+	// A known stale precondition rejected before dispatch does not lose a
+	// still-verified acquisition. Ambiguous dispatched writes do poison it.
+	if (observation.exists && generation != observation.handle.Descriptor.Generation) || (!observation.exists && generation != 0) {
+		return control.BootstrapLockHandleV2{}, control.ErrPreconditionFailed
+	}
+	at := s.read.clock().UTC()
+	if at.Before(s.last) || !at.Before(until) || !deploymentLockMatchesApproval(next, s.approval, at) || !s.transition(observation, generation, next, at) {
+		return fail()
+	}
+	if s.owned != nil && s.owned.Record.LeaseUntil.Before(until) {
+		until = *s.owned.Record.LeaseUntil
+	}
+	if next.State == control.LockStateHeld && next.LeaseUntil.Before(until) {
+		until = *next.LeaseUntil
+	}
+	name, err := control.LockObjectName(next.Environment)
+	if err != nil {
+		return fail()
+	}
+	target := sdkDeploymentLockInsertTarget{Account: s.approval.Scope().Account, Project: next.Project, Bucket: s.original.Identity.Name, Object: name.String(), ExpectedGeneration: generation, Content: raw}
+	journal, err := prepareDeploymentLockWriteJournal(s.directory, target, at, until)
+	if err != nil {
+		return fail()
+	}
+	// Bind the gate's receipt and original baseline to the already durable intent.
+	// These are forensic records, not serialized admission capabilities.
+	if journal.write("admission", struct {
+		Schema                string
+		Approval, Observation json.RawMessage
+		Evidence              []byte
+		ValidUntil            time.Time
+	}{"DeploymentLockAdmissionV1", s.approval.JSON(), observation.document, admission, until}) != nil {
+		return fail()
+	}
+	response, _, err := journal.execute(ctx, s.read.boundary, s.runtime, s.read.clock)
+	if err != nil {
+		s.failed = true
+		return control.BootstrapLockHandleV2{}, &deploymentLockWriteFailure{response: bytes.Clone(response)}
+	}
+	submittedFailure := func() (control.BootstrapLockHandleV2, error) {
+		s.failed = true
+		return control.BootstrapLockHandleV2{}, &deploymentLockWriteFailure{response: bytes.Clone(response)}
+	}
+	verified, err := journal.verifyReadback(ctx, s.read)
+	checked := s.read.clock().UTC()
+	if err != nil || ctx.Err() != nil || checked.Before(at) || !checked.Before(until) || !bytes.Equal(verified.Bytes, raw) {
+		return submittedFailure()
+	}
+	// Object-generation checks cannot replace the original bucket check. Read
+	// the current record again inside unchanged original bucket observations.
+	postCtx, cancel := context.WithTimeout(ctx, until.Sub(checked))
+	post, postErr := s.read.observeDeploymentLock(postCtx, s.runtime, s.approval, access)
+	canceled := postCtx.Err() != nil
+	cancel()
+	finished := s.read.clock().UTC()
+	if postErr != nil || canceled || ctx.Err() != nil || finished.Before(checked) || !finished.Before(until) || !post.freshFor(s.approval, s.original, finished) || !post.exists || post.handle.Descriptor != verified.Descriptor || !bytes.Equal(post.handle.Bytes, verified.Bytes) {
+		return submittedFailure()
+	}
+	if s.owned != nil && (!finished.Before(*s.owned.Record.LeaseUntil) || !finished.Before(*s.owned.Record.AuthorizationValidUntil)) {
+		return submittedFailure()
+	}
+	if journal.write("verification", struct {
+		Schema      string
+		Observation json.RawMessage
+		Descriptor  control.ProviderObjectDescriptorV1
+		ValidUntil  time.Time
+	}{"DeploymentLockStoreVerificationV1", post.document, verified.Descriptor, until}) != nil {
+		return submittedFailure()
+	}
+	final := s.read.clock().UTC()
+	if ctx.Err() != nil || final.Before(finished) || !final.Before(until) || !journal.unchanged() {
+		return submittedFailure()
+	}
+	s.last = final
+	s.released = next.State == control.LockStateReleased
+	v := cloneDeploymentLockHandle(verified)
+	s.owned = &v
+	return cloneDeploymentLockHandle(verified), nil
+}
+
+func deploymentLockMatchesApproval(r control.LockRecordV2, a control.DeploymentApproval, at time.Time) bool {
+	if !a.ValidAt(at) || r.Project != a.Scope().Project || r.Environment != a.Scope().Environment {
+		return false
+	}
+	if r.State == control.LockStateReleased {
+		return true
+	}
+	var approval struct {
+		WorkflowID      string `json:"workflowId"`
+		PlanID          string `json:"planId"`
+		PlanBytesSHA256 string `json:"planBytesSha256"`
+		StepsSHA256     string `json:"stepsSha256"`
+	}
+	if json.Unmarshal(a.JSON(), &approval) != nil {
+		return false
+	}
+	return r.WorkflowID == approval.WorkflowID && r.OperationID == a.Scope().OperationID && r.PlanID == approval.PlanID && r.PlanV1Hash == approval.PlanBytesSHA256 && r.PlanDocumentSHA256 == a.Scope().PlanSHA256 && r.ContractHash == approval.StepsSHA256 && r.EnvelopeSHA256 == a.Scope().EnvelopeSHA256 && r.EnvelopeBindingSHA256 == a.Scope().EnvelopeSHA256 && r.Holder != nil && r.Holder.Account == a.Scope().Account && r.Holder.Impersonated == "" && r.AuthorizationValidUntil != nil && r.AuthorizationValidUntil.Equal(a.ValidUntil()) && r.HeartbeatAt != nil && !at.Before(*r.HeartbeatAt) && at.Sub(*r.HeartbeatAt) < 30*time.Second && r.LeaseUntil != nil && at.Before(*r.LeaseUntil)
+}
+
+func (s *deploymentLockStore) transition(current deploymentLockObservation, generation uint64, next control.LockRecordV2, at time.Time) bool {
+	if !current.freshFor(s.approval, s.original, at) || (current.exists && generation != current.handle.Descriptor.Generation) || (!current.exists && generation != 0) {
+		return false
+	}
+	if s.owned == nil {
+		return next.State == control.LockStateHeld && (!current.exists || current.handle.Record.State == control.LockStateReleased) && next.Client != nil && next.Client.HeartbeatSequence == 1 && next.AcquiredAt != nil && next.HeartbeatAt != nil && next.AcquiredAt.Equal(*next.HeartbeatAt)
+	}
+	old := s.owned.Record
+	if !current.exists || current.handle.Descriptor != s.owned.Descriptor || !bytes.Equal(current.handle.Bytes, s.owned.Bytes) || !at.Before(*old.LeaseUntil) || !at.Before(*old.AuthorizationValidUntil) {
+		return false
+	}
+	if next.State == control.LockStateHeld {
+		return control.ValidateRenewedLockV2(old, next) == nil
+	}
+	expected, err := control.ReleasedLockRecordV2(old, next.CLIVersion)
+	if err != nil {
+		return false
+	}
+	left, _ := json.Marshal(expected)
+	right, _ := json.Marshal(next)
+	return bytes.Equal(left, right)
+}
+
+var _ control.EnvironmentLockStore = (*deploymentLockStore)(nil)

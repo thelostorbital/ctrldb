@@ -32,7 +32,7 @@ func (j *deploymentLockWriteJournal) verifyReadback(ctx context.Context, c *Read
 		return fail()
 	}
 	j.readbackAttempted = true
-	if ctx == nil || ctx.Err() != nil || c == nil || c.clock == nil || c.evidenceTTL <= 0 || c.commandTimeout <= 0 || j.submitted == nil || c.boundary != j.writeBoundary || !j.writeRuntime.matches(c.boundary) || len(j.records) != 3 || !j.unchanged() {
+	if ctx == nil || ctx.Err() != nil || c == nil || c.clock == nil || c.evidenceTTL <= 0 || c.commandTimeout <= 0 || j.submitted == nil || c.boundary != j.writeBoundary || !j.writeRuntime.matches(c.boundary) || (len(j.records) != 3 && (len(j.records) != 4 || len(j.records["admission"].data) == 0)) || !j.unchanged() {
 		return fail()
 	}
 	started := c.clock().UTC()

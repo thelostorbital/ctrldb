@@ -89,3 +89,24 @@ between matching current-generation observations. Foreign records, bucket
 replacement, changed metadata, malformed evidence and expiry are refused. A held
 record remains held even when its lease has expired; discovery never converts
 expiry into release or takeover permission.
+
+The private production lock-store adapter composes these readers and writers.
+It binds held records to the exact approved plan, step sequence, actor and fixed
+approval lifetime. Initial acquisition requires absence or a released record;
+renewal requires the same locally acquired lock and the next heartbeat sequence.
+It never acquires an existing held record, including an expired one. A stale
+expected generation detected before dispatch returns a precondition failure;
+this local check alone is not proof of a live provider CAS failure.
+
+Every write requires a fresh admission-gate result recorded with the intent.
+Release additionally requires that gate to verify terminal records and provider
+quiescence for the exact owned acquisition. After upload and object readback,
+the adapter rechecks the original bucket and current record and durably records
+verification before returning success. A dispatched failure makes the adapter
+unusable; its sanitized error retains original response bytes for investigation.
+Successful release closes mutation access while permitting final readback.
+
+The concrete complete production admission gate is still pending. This adapter
+has no exported production constructor and does not enable live CLI apply.
+Synthetic gate/provider tests verify adapter behavior, not live permissions,
+spending admission, quiescence or cleanup safety.

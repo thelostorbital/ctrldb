@@ -1,0 +1,453 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+)
+
+type syntheticDeploymentLockGate struct {
+	access             deploymentControlAccess
+	deny, allowRelease bool
+	calls              int
+}
+
+func (g *syntheticDeploymentLockGate) RevalidateLockStore(_ context.Context, _ control.DeploymentApproval, owned *control.BootstrapLockHandleV2, next *control.LockRecordV2) (deploymentControlAccess, []byte, time.Time, error) {
+	g.calls++
+	if g.deny || (next != nil && next.State == control.LockStateReleased && (!g.allowRelease || owned == nil)) {
+		return deploymentControlAccess{}, nil, time.Time{}, errors.New("synthetic gate rejection")
+	}
+	return g.access, []byte(`{"schema":"SyntheticAdmissionOnly"}`), g.access.validUntil, nil
+}
+
+func approvedStoreRecord(t *testing.T, a control.DeploymentApproval, now time.Time) control.LockRecordV2 {
+	t.Helper()
+	target := deploymentLockInsertTargetFixture(t)
+	r, err := control.ParseLockRecordV2(target.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		WorkflowID      string `json:"workflowId"`
+		PlanID          string `json:"planId"`
+		PlanBytesSHA256 string `json:"planBytesSha256"`
+		StepsSHA256     string `json:"stepsSha256"`
+	}
+	if json.Unmarshal(a.JSON(), &wire) != nil {
+		t.Fatal("approval")
+	}
+	scope := a.Scope()
+	r.WorkflowID = wire.WorkflowID
+	r.Project = scope.Project
+	r.Environment = scope.Environment
+	r.OperationID = scope.OperationID
+	r.PlanID = wire.PlanID
+	r.PlanV1Hash = wire.PlanBytesSHA256
+	r.PlanDocumentSHA256 = scope.PlanSHA256
+	r.ContractHash = wire.StepsSHA256
+	r.EnvelopeSHA256 = scope.EnvelopeSHA256
+	r.EnvelopeBindingSHA256 = scope.EnvelopeSHA256
+	r.Holder.Account = scope.Account
+	r.Holder.Impersonated = ""
+	acquired, heartbeat, lease, authorization := now, now, now.Add(control.EnvironmentLockLease), a.ValidUntil()
+	r.AcquiredAt, r.HeartbeatAt, r.LeaseUntil, r.AuthorizationValidUntil = &acquired, &heartbeat, &lease, &authorization
+	r.Client.HeartbeatSequence = 1
+	r, _, err = control.SealLockRecordV2(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+type deploymentStoreFixture struct {
+	store                 *deploymentLockStore
+	gate                  *syntheticDeploymentLockGate
+	records               []control.LockRecordV2
+	now                   *time.Time
+	marker, sdk, metadata string
+}
+
+func newDeploymentStoreFixture(t *testing.T, absent bool) deploymentStoreFixture {
+	t.Helper()
+	mode := "released"
+	if absent {
+		mode = "absent"
+	}
+	c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+	baseline, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := fixedClock()
+	c.clock = func() time.Time { return now }
+	record := approvedStoreRecord(t, a, now)
+	renewed, err := control.RenewLockRecordV2(record, now.Add(time.Second), record.CLIVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released, err := control.ReleasedLockRecordV2(renewed, record.CLIVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []control.LockRecordV2{record, renewed, released}
+	gate := &syntheticDeploymentLockGate{access: access}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := control.NewStateDirectory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := newDeploymentLockStore(c, runtime, a, directory, gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := control.LockObjectName(a.Scope().Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadataPath := filepath.Join(dir, "provider-metadata")
+	marker := filepath.Join(dir, "provider-writes")
+	count := filepath.Join(dir, "provider-counter")
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	metadata := func(content []byte, generation uint64, created time.Time) map[string]any {
+		var sum [4]byte
+		binary.BigEndian.PutUint32(sum[:], control.DescribeContent(content).CRC32C)
+		return map[string]any{"bucket": access.original.Identity.Name, "name": name.String(), "generation": strconv.FormatUint(generation, 10), "metageneration": "1", "size": strconv.Itoa(len(content)), "crc32c_hash": base64.StdEncoding.EncodeToString(sum[:]), "timeCreated": created.Format(time.RFC3339Nano)}
+	}
+	encode := func(value any) []byte {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	initial := []byte("[]")
+	if baseline.exists {
+		initial = encode([]any{metadata(baseline.handle.Bytes, baseline.handle.Descriptor.Generation, baseline.handle.Descriptor.TimeCreated)})
+	}
+	if err := os.WriteFile(metadataPath, initial, 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nif [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\nn=0; if [ -f " + quote(count) + " ]; then n=$(cat " + quote(count) + "); fi\ncase \"$n\" in\n"
+	for i, r := range records {
+		content := encode(r)
+		generation := uint64(125 + i)
+		expected := generation - 1
+		if i == 0 && absent {
+			expected = 0
+		}
+		target := sdkDeploymentLockInsertTarget{Account: a.Scope().Account, Project: a.Scope().Project, Bucket: access.original.Identity.Name, Object: name.String(), ExpectedGeneration: expected, Content: content}
+		request, err := target.requestJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire := metadata(content, generation, now.Add(time.Duration(i)*time.Second))
+		current := encode([]any{wire})
+		wire["crc32c"] = wire["crc32c_hash"]
+		delete(wire, "crc32c_hash")
+		wire["contentType"] = "application/json"
+		response := encode(wire)
+		script += strconv.Itoa(i) + ") [ \"$6\" = " + quote(string(request)) + " ] || exit 87\nprintf '%s' " + quote(string(current)) + " > " + quote(metadataPath) + "\nprintf '%s' " + quote(strconv.Itoa(i+1)) + " > " + quote(count) + "\nprintf x >> " + quote(marker) + "\nprintf '%s' " + quote(string(response)) + ";;\n"
+		pinned := objectURL(access.original.Identity.Name, name.String()) + "#" + strconv.FormatUint(generation, 10)
+		scriptResponse(t, sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(content), 0)
+	}
+	script += "*) exit 88;;\nesac\nelif [ \"$4\" = " + quote(sdkRecordReadProgram) + " ]; then cat " + quote(metadataPath) + "\nelse exit 89\nfi\n"
+	if err := os.WriteFile(runtime.python, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return deploymentStoreFixture{store, gate, records, &now, marker, sdk, metadataPath}
+}
+
+func TestDeploymentLockStoreAcquiresRenewsAndReleasesThroughProviderPath(t *testing.T) {
+	for _, absent := range []bool{false, true} {
+		t.Run(strconv.FormatBool(absent), func(t *testing.T) {
+			f := newDeploymentStoreFixture(t, absent)
+			initial, err := f.store.ReadExact(context.Background())
+			if absent {
+				if !errors.Is(err, control.ErrObjectNotFound) {
+					t.Fatal(err)
+				}
+			} else if err != nil || initial.Record.State != control.LockStateReleased {
+				t.Fatal(err)
+			}
+			var held control.BootstrapLockHandleV2
+			if absent {
+				held, err = f.store.CreateHeld(context.Background(), f.records[0])
+			} else {
+				held, err = f.store.CompareAndSwap(context.Background(), 124, f.records[0])
+			}
+			if err != nil || held.Descriptor.Generation != 125 {
+				t.Fatal("acquire", err)
+			}
+			*f.now = f.now.Add(time.Second)
+			if _, err := f.store.CompareAndSwap(context.Background(), 124, f.records[1]); !errors.Is(err, control.ErrPreconditionFailed) {
+				t.Fatal("stale generation", err)
+			}
+			renewed, err := f.store.CompareAndSwap(context.Background(), 125, f.records[1])
+			if err != nil || renewed.Descriptor.Generation != 126 {
+				t.Fatal("renew", err)
+			}
+			f.gate.allowRelease = true
+			*f.now = f.now.Add(time.Second)
+			released, err := f.store.CompareAndSwap(context.Background(), 126, f.records[2])
+			if err != nil || released.Record.State != control.LockStateReleased || released.Descriptor.Generation != 127 {
+				t.Fatal("release", err)
+			}
+			observed, err := f.store.ReadExact(context.Background())
+			if err != nil || observed.Descriptor != released.Descriptor {
+				t.Fatal("released readback", err)
+			}
+			calls, err := os.ReadFile(f.marker)
+			if err != nil || string(calls) != "xxx" {
+				t.Fatal("dispatch count", err)
+			}
+			files, err := filepath.Glob(filepath.Join(f.store.directory.Path(), "deployment-lock-*.admission.json"))
+			if err != nil || len(files) != 3 {
+				t.Fatal("admission journal", err)
+			}
+		})
+	}
+}
+
+func TestDeploymentLockStoreRejectsUnapprovedRecordBeforeGate(t *testing.T) {
+	f := newDeploymentStoreFixture(t, false)
+	next := f.records[0]
+	next.PlanV1Hash = strings.Repeat("f", 64)
+	before := len(commandLog(t, f.sdk))
+	if _, err := f.store.CompareAndSwap(context.Background(), 124, next); err == nil {
+		t.Fatal("foreign plan admitted")
+	}
+	if f.gate.calls != 0 || len(commandLog(t, f.sdk)) != before {
+		t.Fatal("invalid input reached provider")
+	}
+	if _, err := os.Stat(f.marker); !os.IsNotExist(err) {
+		t.Fatal("mutation dispatched")
+	}
+}
+
+func TestDeploymentLockStoreAdmissionAndReleaseFailuresDoNotWrite(t *testing.T) {
+	for _, mode := range []string{"admission", "release"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newDeploymentStoreFixture(t, false)
+			expected := uint64(124)
+			next := f.records[0]
+			if mode == "release" {
+				if _, err := f.store.CompareAndSwap(context.Background(), 124, next); err != nil {
+					t.Fatal(err)
+				}
+				expected = 125
+				next, _ = control.ReleasedLockRecordV2(f.records[0], f.records[0].CLIVersion)
+			} else {
+				f.gate.deny = true
+			}
+			if _, err := f.store.CompareAndSwap(context.Background(), expected, next); err == nil {
+				t.Fatal("missing admission accepted")
+			}
+			callsBefore := f.gate.calls
+			f.gate.deny = false
+			f.gate.allowRelease = true
+			if _, err := f.store.CompareAndSwap(context.Background(), expected, next); err == nil {
+				t.Fatal("failed store reused")
+			}
+			if f.gate.calls != callsBefore {
+				t.Fatal("failed instance revalidated")
+			}
+			writes, _ := os.ReadFile(f.marker)
+			want := ""
+			if mode == "release" {
+				want = "x"
+			}
+			if string(writes) != want {
+				t.Fatal("unapproved write", string(writes))
+			}
+		})
+	}
+}
+
+func TestDeploymentLockStorePreservesAmbiguousResponseAndNeverRedispatches(t *testing.T) {
+	f := newDeploymentStoreFixture(t, false)
+	script, err := os.ReadFile(f.store.runtime.python)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script = []byte(strings.ReplaceAll(string(script), ";;\n", "\nexit 23;;\n"))
+	if err := os.WriteFile(f.store.runtime.python, script, 0700); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := f.store.CompareAndSwap(context.Background(), 124, f.records[0])
+	var failure interface{ OriginalResponse() []byte }
+	if err == nil || handle.Descriptor.Generation != 0 || !errors.As(err, &failure) {
+		t.Fatal("ambiguous result lost", err)
+	}
+	original := failure.OriginalResponse()
+	if !json.Valid(original) || !bytes.Contains(original, []byte(`"generation":"125"`)) || strings.Contains(err.Error(), "125") {
+		t.Fatal("response unavailable or leaked")
+	}
+	original[0] = '!'
+	if !json.Valid(failure.OriginalResponse()) {
+		t.Fatal("mutable failure evidence")
+	}
+	if _, err := f.store.CompareAndSwap(context.Background(), 124, f.records[0]); err == nil {
+		t.Fatal("ambiguous store reused")
+	}
+	writes, _ := os.ReadFile(f.marker)
+	if string(writes) != "x" {
+		t.Fatal("redispatched", string(writes))
+	}
+}
+
+func TestDeploymentLockStoreRejectsBucketReplacementAfterSuccessfulUpload(t *testing.T) {
+	f := newDeploymentStoreFixture(t, false)
+	key := "storage_buckets_describe_gs:__" + f.gate.access.original.Identity.Name
+	raw, err := os.ReadFile(filepath.Join(f.sdk, "responses", key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if json.Unmarshal(raw, &wire) != nil {
+		t.Fatal("bucket fixture")
+	}
+	wire["generation"] = "1234567890123457"
+	changed, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptResponseSequence(t, f.sdk, key, string(raw), string(raw), string(changed))
+	handle, err := f.store.CompareAndSwap(context.Background(), 124, f.records[0])
+	var failure interface{ OriginalResponse() []byte }
+	if err == nil || handle.Descriptor.Generation != 0 || !errors.As(err, &failure) || !json.Valid(failure.OriginalResponse()) {
+		t.Fatal("bucket replacement admitted", err)
+	}
+	writes, _ := os.ReadFile(f.marker)
+	if string(writes) != "x" {
+		t.Fatal("incorrect dispatch count")
+	}
+	verified, err := filepath.Glob(filepath.Join(f.store.directory.Path(), "deployment-lock-*.verification.json"))
+	if err != nil || len(verified) != 0 {
+		t.Fatal("replacement marked verified", err)
+	}
+}
+
+func TestDeploymentLockStoreNeverAcquiresExistingHeldRecord(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		t.Run(strconv.FormatBool(expired), func(t *testing.T) {
+			f := newDeploymentStoreFixture(t, false)
+			held := f.records[0]
+			if expired {
+				acquired, heartbeat, lease := f.now.Add(-time.Hour), f.now.Add(-59*time.Minute), f.now.Add(-54*time.Minute)
+				held.AcquiredAt, held.HeartbeatAt, held.LeaseUntil = &acquired, &heartbeat, &lease
+				held.Client = &control.LockClientV1{Schema: control.LockClientSchemaV1, HeartbeatSequence: 2}
+			}
+			_, content, err := control.SealLockRecordV2(held)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(f.metadata)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var rows []map[string]any
+			if json.Unmarshal(raw, &rows) != nil {
+				t.Fatal("metadata fixture")
+			}
+			var sum [4]byte
+			binary.BigEndian.PutUint32(sum[:], control.DescribeContent(content).CRC32C)
+			rows[0]["size"] = strconv.Itoa(len(content))
+			rows[0]["crc32c_hash"] = base64.StdEncoding.EncodeToString(sum[:])
+			raw, err = json.Marshal(rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.metadata, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			name, _ := control.LockObjectName(held.Environment)
+			pinned := objectURL(f.gate.access.original.Identity.Name, name.String()) + "#124"
+			scriptResponse(t, f.sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(content), 0)
+			if _, err := f.store.CompareAndSwap(context.Background(), 124, f.records[0]); err == nil {
+				t.Fatal("held record adopted")
+			}
+			if _, err := os.Stat(f.marker); !os.IsNotExist(err) {
+				t.Fatal("held lock overwritten")
+			}
+		})
+	}
+}
+
+func TestDeploymentLockRecordRequiresEveryApprovalBinding(t *testing.T) {
+	f := newDeploymentStoreFixture(t, false)
+	encoded, err := json.Marshal(f.records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !deploymentLockMatchesApproval(f.records[0], f.store.approval, *f.now) {
+		t.Fatal("fixture")
+	}
+	for _, fault := range []string{"workflow", "project", "environment", "operation", "plan-id", "plan-bytes", "plan-document", "steps", "approval", "binding", "holder", "impersonation", "authorization", "future-heartbeat", "old-heartbeat", "expired-lease"} {
+		t.Run(fault, func(t *testing.T) {
+			var r control.LockRecordV2
+			if json.Unmarshal(encoded, &r) != nil {
+				t.Fatal("record")
+			}
+			switch fault {
+			case "workflow":
+				r.WorkflowID = "WF-OTHER-01"
+			case "project":
+				r.Project = "foreign-project"
+			case "environment":
+				r.Environment = "foreign"
+			case "operation":
+				r.OperationID = "op-2222222222222222"
+			case "plan-id":
+				r.PlanID = "plan-2222222222222222"
+			case "plan-bytes":
+				r.PlanV1Hash = strings.Repeat("f", 64)
+			case "plan-document":
+				r.PlanDocumentSHA256 = strings.Repeat("f", 64)
+			case "steps":
+				r.ContractHash = strings.Repeat("f", 64)
+			case "approval":
+				r.EnvelopeSHA256 = strings.Repeat("f", 64)
+			case "binding":
+				r.EnvelopeBindingSHA256 = strings.Repeat("f", 64)
+			case "holder":
+				r.Holder.Account = "other@example.invalid"
+			case "impersonation":
+				r.Holder.Impersonated = "other@example.invalid"
+			case "authorization":
+				at := f.store.approval.ValidUntil().Add(time.Second)
+				r.AuthorizationValidUntil = &at
+			case "future-heartbeat":
+				at := f.now.Add(time.Second)
+				r.HeartbeatAt = &at
+			case "old-heartbeat":
+				at := f.now.Add(-30 * time.Second)
+				r.HeartbeatAt = &at
+			case "expired-lease":
+				at := *f.now
+				r.LeaseUntil = &at
+			}
+			if deploymentLockMatchesApproval(r, f.store.approval, *f.now) {
+				t.Fatal("approval mismatch accepted", fault)
+			}
+		})
+	}
+}

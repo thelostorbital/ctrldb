@@ -67,7 +67,7 @@ func prepareDeploymentLockWriteJournal(directory control.StateDirectory, target 
 	digest := sha256.Sum256(key)
 	target.Content = bytes.Clone(target.Content)
 	j := &deploymentLockWriteJournal{directory: directory, directoryInfo: info, target: target, prefix: "deployment-lock-" + hex.EncodeToString(digest[:]), started: at, until: until, records: map[string]deploymentLockJournalFile{}}
-	for _, kind := range []string{"intent", "response", "submission", "readback"} {
+	for _, kind := range []string{"intent", "admission", "response", "submission", "readback", "verification"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail()
 		}
@@ -120,7 +120,7 @@ func (j *deploymentLockWriteJournal) write(kind string, value any) error {
 		return errDeploymentLockInsert
 	}
 	raw, err := json.Marshal(value)
-	if err != nil || len(raw) > 256<<10 {
+	if err != nil || len(raw) > control.MaxEnvelopeBytes+(512<<10) {
 		return errDeploymentLockInsert
 	}
 	// Exclusive creation and both file/directory fsync. Preserve incomplete files.
@@ -162,7 +162,7 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *proc
 	if dispatched.Before(j.started) || !dispatched.Before(j.until) || !j.unchanged() {
 		return fail(nil)
 	}
-	for _, kind := range []string{"response", "submission", "readback"} {
+	for _, kind := range []string{"response", "submission", "readback", "verification"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail(nil)
 		}
@@ -199,10 +199,15 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *proc
 	// This is deliberately not named completion/verified: readback is still due.
 	intentHash := sha256.Sum256(j.records["intent"].data)
 	responseHash := sha256.Sum256(j.records["response"].data)
+	admissionHash := ""
+	if saved, ok := j.records["admission"]; ok {
+		digest := sha256.Sum256(saved.data)
+		admissionHash = hex.EncodeToString(digest[:])
+	}
 	if j.write("submission", struct {
-		Schema, IntentSHA256, ResponseSHA256 string
-		Descriptor                           control.ObjectDescriptor
-	}{"DeploymentLockSubmissionV1", hex.EncodeToString(intentHash[:]), hex.EncodeToString(responseHash[:]), descriptor}) != nil {
+		Schema, IntentSHA256, ResponseSHA256, AdmissionSHA256 string
+		Descriptor                                            control.ObjectDescriptor
+	}{"DeploymentLockSubmissionV1", hex.EncodeToString(intentHash[:]), hex.EncodeToString(responseHash[:]), admissionHash, descriptor}) != nil {
 		return fail(raw)
 	}
 	finished := clock().UTC()

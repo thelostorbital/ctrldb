@@ -63,7 +63,7 @@ func prepareDeploymentControlBucketJournal(directory StateDirectory, approval De
 		return fail()
 	}
 	j := &deploymentControlBucketJournal{directory: directory, identity: identity, approval: approval, request: request, intendedAt: at, until: until, records: map[string]deploymentAdmissionFile{}}
-	for _, kind := range []string{"intent", "response"} {
+	for _, kind := range []string{"intent", "response", "verification", "verified"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail()
 		}
@@ -141,8 +141,10 @@ func (j *deploymentControlBucketJournal) dispatchRequest(at time.Time) (provisio
 	if j.responseAttempted || len(j.records) != 1 || !validUTC(at) || at.Before(j.intendedAt) || !at.Before(j.until) || j.unchanged() != nil {
 		return provision.ControlBucketCreationRequest{}, ErrInvalidStateFile
 	}
-	if _, err := os.Lstat(j.path("response")); !errors.Is(err, os.ErrNotExist) {
-		return provision.ControlBucketCreationRequest{}, ErrInvalidStateFile
+	for _, kind := range []string{"response", "verification", "verified"} {
+		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
+			return provision.ControlBucketCreationRequest{}, ErrInvalidStateFile
+		}
 	}
 	j.dispatchedAt = at
 	request := j.request

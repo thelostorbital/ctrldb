@@ -17,7 +17,8 @@ The output directory must not already exist. The tool snapshots the repository,
 verifies module-cache contents, and builds from the snapshot with CGO disabled,
 trimmed source paths, and no embedded local VCS paths. It includes:
 
-- Four platform archives containing the binary, license, and command documentation.
+- Four platform archives containing the binary, license, command documentation,
+  and [incident and recovery procedure](incident-recovery.md).
 - The exact source archive used to build those binaries.
 - `build-manifest.json`, recording source, toolchain, targets, and build flags.
 - `sbom.cdx.json`, a software bill of materials using

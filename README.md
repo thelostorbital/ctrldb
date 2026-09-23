@@ -25,6 +25,9 @@ The current CLI supports [manifest validation and read-only inventory](docs/comm
 harness planning, and [local preparation and envelope confirmation](docs/bootstrap-preparation.md).
 Cloud apply remains disabled. See [local distribution builds](docs/distribution.md)
 for development archives, checksums, and installation instructions.
+The [incident and recovery procedure](docs/incident-recovery.md) records the
+manual investigation and isolated-backup recovery steps being prepared for
+the first release; they have not passed live acceptance in this development build.
 
 ## Development
 

@@ -247,6 +247,8 @@ cleanup targets, or issue name-only deletion. An unknown outcome is unresolved
 until authoritative provider evidence establishes what occurred. This build
 has no automated recovery/closure command; preserve blocked state for manual
 investigation.
+Use the [incident and recovery procedure](incident-recovery.md) to collect the
+exact evidence and rehearse recovery from an isolated protected backup.
 
 IAM role mutation records preserve the original provider revision. A concurrent
 revision change stops verification and prevents rollback from claiming that

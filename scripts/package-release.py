@@ -152,7 +152,7 @@ def main():
             command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", str(binary), "./cmd/ctrldb"],
                     cwd=tree, env=dict(environment, GOOS=goos, GOARCH=goarch))
             members = [("ctrldb", binary.read_bytes(), 0o755)]
-            for name in ("LICENSE", "README.md", "docs/commands.md", "docs/distribution.md"):
+            for name in ("LICENSE", "README.md", "docs/commands.md", "docs/distribution.md", "docs/incident-recovery.md"):
                 members.append((name, (tree / name).read_bytes(), 0o644))
             artifacts[f"ctrldb_{args.version}_{goos}_{goarch}.tar.gz"] = archive(members, epoch)
     artifacts[f"ctrldb_{args.version}_source.tar.gz"] = source

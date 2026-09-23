@@ -76,6 +76,17 @@ func pullFixture(t *testing.T, journal *imageJournal, stream, inspect string) (*
 func imageInspection() string {
 	return fmt.Sprintf(`{"Id":%q,"Architecture":"amd64","Os":"linux","RepoDigests":[%q]}`, host.MongoImageConfigDigest, strings.TrimPrefix(host.MongoImage, "docker.io/library/"))
 }
+func TestVerifyPulledPBMImageRequiresPinnedConfig(t *testing.T) {
+	inspection := func(config string) []byte {
+		return []byte(fmt.Sprintf(`{"Id":%q,"Architecture":"amd64","Os":"linux","RepoDigests":[%q]}`, config, strings.TrimPrefix(host.PBMImage, "docker.io/")))
+	}
+	if got, err := verifyPulledImage(inspection(host.PBMImageConfigDigest), host.PBMImage); err != nil || got != host.PBMImageConfigDigest {
+		t.Fatal("pinned PBM image rejected", err)
+	}
+	if _, err := verifyPulledImage(inspection("sha256:"+testID), host.PBMImage); err == nil {
+		t.Fatal("PBM image with a different configuration digest accepted")
+	}
+}
 func TestPullUsesDurableIntentAndDigestInspection(t *testing.T) {
 	j := &imageJournal{}
 	c, pulls, inspects := pullFixture(t, j, "{\"status\":\"Downloading\",\"progressDetail\":{\"current\":1,\"total\":2}}\r\n{}\r\n", imageInspection())

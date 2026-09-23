@@ -122,7 +122,7 @@ func (a *engineImageAuthority) BeforePull(ctx context.Context, reference, daemon
 	return nil
 }
 func (a *engineImageAuthority) RecordImage(ctx context.Context, receipt hostdocker.ImageReceipt) error {
-	if a == nil || a.observation == nil || a.daemon == "" || a.recorded || receipt.Schema != "HostImageAvailabilityV1" || receipt.Reference != a.reference || receipt.DaemonID != a.daemon || receipt.ObservedAt.Location() != time.UTC || receipt.ObservedAt.Before(a.started) || receipt.ObservedAt.After(time.Now().UTC()) || !validImageDigest(receipt.ConfigDigest) || (a.reference == host.MongoImage && receipt.ConfigDigest != host.MongoImageConfigDigest) {
+	if a == nil || a.observation == nil || a.daemon == "" || a.recorded || receipt.Schema != "HostImageAvailabilityV1" || receipt.Reference != a.reference || receipt.DaemonID != a.daemon || receipt.ObservedAt.Location() != time.UTC || receipt.ObservedAt.Before(a.started) || receipt.ObservedAt.After(time.Now().UTC()) || !validImageDigest(receipt.ConfigDigest) || (a.reference == host.MongoImage && receipt.ConfigDigest != host.MongoImageConfigDigest) || (a.reference == host.PBMImage && receipt.ConfigDigest != host.PBMImageConfigDigest) {
 		return errEngineInstall
 	}
 	c := a.observation.installed.state.staged.inputs.claim

@@ -195,7 +195,8 @@ func verifyPulledImage(data []byte, reference string) (string, error) {
 	if err != nil || field(obj, "Id", &id) != nil || !strings.HasPrefix(id, "sha256:") || !fullID.MatchString(strings.TrimPrefix(id, "sha256:")) || field(obj, "Architecture", &arch) != nil || arch != "amd64" || field(obj, "Os", &system) != nil || system != "linux" || field(obj, "RepoDigests", &digests) != nil {
 		return "", errEngine
 	}
-	if reference == host.MongoImage && id != host.MongoImageConfigDigest {
+	if (reference == host.MongoImage && id != host.MongoImageConfigDigest) ||
+		(reference == host.PBMImage && id != host.PBMImageConfigDigest) {
 		return "", errEngine
 	}
 	// Docker's familiar rendering drops docker.io and the official library path.

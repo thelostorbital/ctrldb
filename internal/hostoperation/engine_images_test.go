@@ -80,3 +80,28 @@ func TestEngineImageResultPreservesEvidenceAndFence(t *testing.T) {
 		})
 	}
 }
+
+func TestPBMImageResultRequiresPinnedConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name, digest string
+		accepted     bool
+	}{
+		{"pinned", host.PBMImageConfigDigest, true},
+		{"different", host.MongoImageConfigDigest, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, installed, _ := startAuthorityFixture(t)
+			started := time.Now().UTC().Add(-time.Second)
+			a := &engineImageAuthority{observation: &EngineObservation{installed: installed}, reference: host.PBMImage, daemon: "fictional-daemon-id", attempted: true, started: started}
+			receipt := hostdocker.ImageReceipt{Schema: "HostImageAvailabilityV1", DaemonID: a.daemon, Reference: host.PBMImage, ConfigDigest: tc.digest, ObservedAt: time.Now().UTC()}
+			err := a.RecordImage(context.Background(), receipt)
+			if (err == nil) != tc.accepted || a.recorded != tc.accepted {
+				t.Fatal("incorrect PBM image receipt acceptance", err)
+			}
+			_, err = f.claim.root.Stat("engine.image.pbm.result.json")
+			if tc.accepted && err != nil || !tc.accepted && !os.IsNotExist(err) {
+				t.Fatal("incorrect PBM image result custody", err)
+			}
+		})
+	}
+}

@@ -63,8 +63,9 @@ It does not read secret payloads. SDK authentication and configuration safeguard
 are the same as for harness discovery; global account/project settings are not
 changed.
 
-The `ProvisioningInventoryV1` output explicitly lists its resource-kind scope
-and binds its revision to the complete manifest hash. Every required source must
+The `ProvisioningInventoryV1` output reports the observed `gcloudVersion`,
+explicitly lists its resource-kind scope, and binds its revision to the complete
+manifest hash. Every required source must
 succeed; partial reads, expired observations, and foreign target evidence fail
 without a successful inventory. The reader does not query deferred Run/Scheduler,
 snapshot or resource-policy inventories. It includes project custom roles,

@@ -467,3 +467,39 @@ held only in that command's memory. Another invocation performs fresh discovery.
 Inventory and permission reads are not cached. Cancellation, clock rollback,
 identity changes or failed acquisitions prevent a combined result; expired
 catalogs are not silently replaced during a partially completed estimate.
+
+## Isolated restore VM and disk forecasts
+
+Supply all three inputs to include temporary targets with the reviewed primary
+host's machine type, boot disk, data disk, zone and allocated capacities:
+
+```text
+--restore-runs 2 \
+--restore-compute-seconds-per-run 300 \
+--restore-disk-seconds-per-run 600
+```
+
+These are illustrative assumptions, not default restore durations. Each run
+includes a VM plus separate boot and data disks. VM lifetime must be at least
+60 seconds per run, including installation and verification. Disk lifetime must
+cover the VM lifetime and any delay before verified cleanup. The result charges
+the full per-run lifetimes, even if cleanup extends beyond `--seconds`. Rates
+are rounded upward per component per run before multiplying by the run count.
+An explicit zero run count still requires valid per-run lifetimes and all rates.
+See Google’s [VM billing rules](https://cloud.google.com/products/compute/pricing)
+and [disk pricing](https://cloud.google.com/compute/disks-image-pricing) for the
+minimum VM charge and storage charges until disk deletion.
+
+This component supports only a target matching the reviewed primary profile;
+it does not price resized targets, projected datasets, another zone, regional
+rebuilds, snapshots, or a different machine family. No restore is created by
+this command. The forecast neither limits runtime nor proves cleanup will work.
+A matching current primary-infrastructure observation is required, and all
+receipts preserve the earliest evidence deadline.
+
+Include restore NAT, internet/private traffic, bucket requests/downloads,
+logging, monitoring and secret usage in the corresponding forecasts separately.
+When NAT is included and the run count is positive, `--nat-assigned-vms` must
+be at least two to cover the primary plus a restore VM; higher concurrency
+requires a larger explicit count. `restoreCapacity` adds only VM/disk charges.
+The combined estimate remains incomplete and cannot authorize deployment.

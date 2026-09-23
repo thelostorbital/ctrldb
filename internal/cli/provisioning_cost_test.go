@@ -523,3 +523,44 @@ func TestProvisioningComputeTransferOutputIncludesScopeAndEarliestDeadline(t *te
 		}
 	}
 }
+
+func TestProvisioningRestoreCostRequiresAllLifetimesAndNATCapacity(t *testing.T) {
+	base := []string{"provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "3600"}
+	for _, flags := range [][]string{
+		{"--restore-runs", "1"},
+		{"--restore-runs", "1", "--restore-compute-seconds-per-run", "60"},
+		{"--restore-runs", "1", "--restore-compute-seconds-per-run", "59", "--restore-disk-seconds-per-run", "60"},
+		{"--restore-runs", "1", "--restore-compute-seconds-per-run", "120", "--restore-disk-seconds-per-run", "60"},
+		{"--restore-runs", "1", "--restore-compute-seconds-per-run", "60", "--restore-disk-seconds-per-run", "60", "--nat-assigned-vms", "1", "--nat-external-ips", "1", "--nat-inbound-bytes", "0", "--nat-outbound-bytes", "0"},
+	} {
+		got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), flags...)...)
+		if got.code != ExitUsage || got.stdout != "" {
+			t.Fatal(got)
+		}
+	}
+}
+func TestProvisioningRestoreOutputRetainsUsageAndEarliestExpiry(t *testing.T) {
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
+	restore := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"runs":2,"computeSecondsPerRun":300,"diskSecondsPerRun":600}}`)
+	var out bytes.Buffer
+	run := invocation{stdout: &out}
+	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, nil, nil, restore); code != ExitOK {
+		t.Fatal(code)
+	}
+	var w struct {
+		Subtotal int64  `json:"subtotalMicros"`
+		Until    string `json:"validUntil"`
+		Restore  struct {
+			Usage struct{ Runs, ComputeSecondsPerRun, DiskSecondsPerRun int64 }
+		} `json:"restoreCapacity"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &w); err != nil || w.Subtotal != 300 || w.Until != "2026-09-01T12:01:00Z" || w.Restore.Usage.Runs != 2 || w.Restore.Usage.ComputeSecondsPerRun != 300 || w.Restore.Usage.DiskSecondsPerRun != 600 {
+		t.Fatal("lost restore assumptions", err)
+	}
+	for _, bad := range []string{strings.Replace(string(restore), "same", "other", 1), strings.Replace(string(restore), "200", "9223372036854775807", 1)} {
+		out.Reset()
+		if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, nil, nil, []byte(bad)); code != ExitError || out.Len() != 0 {
+			t.Fatal("partial output", code)
+		}
+	}
+}

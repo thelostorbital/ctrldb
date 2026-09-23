@@ -24,6 +24,9 @@ func (run *invocation) provisioningCost(args []string) int {
 	account := set.String("account", "", "explicit account matching the reviewed plan")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
 	seconds := set.Int64("seconds", 0, "explicit continuous charged duration, at least 60 seconds")
+	restoreRuns := set.Int64("restore-runs", -1, "number of same-profile isolated restore runs; requires all three restore inputs")
+	restoreCompute := set.Int64("restore-compute-seconds-per-run", -1, "charged VM lifetime per restore run, at least 60 seconds")
+	restoreDisk := set.Int64("restore-disk-seconds-per-run", -1, "charged disk lifetime per restore run, including cleanup delay")
 	networkGenerated := set.Int64("network-log-generated-bytes", -1, "network log bytes generated before exclusions; requires all three network-log inputs")
 	networkStored := set.Int64("network-log-stored-bytes", -1, "network log bytes stored across all charged Logging copies")
 	networkRetained := set.Int64("network-log-additional-retention-bytes", -1, "constant network log bytes charged beyond included retention")
@@ -47,6 +50,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	if err := set.Parse(args); err != nil || set.NArg() != 0 || *path == "" || *account == "" || *executable == "" || *seconds < 60 {
 		return ExitUsage
 	}
+	restoreRequested := false
 	transferRequested := false
 	networkLogsRequested := false
 	internetRequested := false
@@ -57,6 +61,9 @@ func (run *invocation) provisioningCost(args []string) int {
 	monitoringRequested := false
 	archiveRequested := false
 	set.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "restore-") {
+			restoreRequested = true
+		}
 		if f.Name == "compute-transfer-forecast" {
 			transferRequested = true
 		}
@@ -88,6 +95,10 @@ func (run *invocation) provisioningCost(args []string) int {
 	if (transferRequested && *transferPath == "") || (internetRequested && *internetBytes < 0) || (archiveRequested && *archivePath == "") || (storageRequested && *storagePath == "") || (copyRequested && (!storageRequested || *copyBytes < 0)) {
 		return ExitUsage
 	}
+	restoreUsage := gcp.RestoreComputeUsage{Runs: *restoreRuns, ComputeSecondsPerRun: *restoreCompute, DiskSecondsPerRun: *restoreDisk}
+	if restoreRequested && !restoreUsage.Valid() {
+		return ExitUsage
+	}
 	networkLogUsage := pricing.NetworkLogUsage{Seconds: *seconds, GeneratedBytes: *networkGenerated, StoredBytes: *networkStored, AdditionalRetentionBytes: *networkRetained}
 	if networkLogsRequested {
 		if _, _, err := networkLogUsage.BaseQuantity(pricing.NetworkLogGeneration); err != nil {
@@ -108,7 +119,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	}
 	natUsage := pricing.PublicNATUsage{Seconds: *seconds, AssignedVMs: *natVMs, ExternalIPs: *natIPs, InboundBytes: *natInbound, OutboundBytes: *natOutbound}
 	if natRequested {
-		if _, _, err := natUsage.BaseQuantity(pricing.PublicNATGateway); err != nil || *natVMs < 1 || (internetRequested && *internetBytes > *natOutbound) {
+		if _, _, err := natUsage.BaseQuantity(pricing.PublicNATGateway); err != nil || *natVMs < 1 || (restoreRequested && *restoreRuns > 0 && *natVMs < 2) || (internetRequested && *internetBytes > *natOutbound) {
 			return ExitUsage
 		}
 	}
@@ -193,6 +204,23 @@ func (run *invocation) provisioningCost(args []string) int {
 		run.errorf("infrastructure pricing expired before output")
 		return ExitStalePlan
 	}
+	var restore gcp.PlannedRestoreCost
+	restoreFresh := func(at time.Time) bool {
+		return !restoreRequested || restore.FreshFor(plan, restoreUsage, *seconds, at)
+	}
+	if restoreRequested {
+		restore, err = client.ObservePlannedRestoreCost(ctx, plan, cost, restoreUsage, *seconds)
+		if err != nil {
+			run.errorf("restore capacity cost observation failed: %v", err)
+			return ExitPreconditionFailed
+		}
+		checked, err := run.costTime(finished)
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) {
+			run.errorf("component pricing expired before output")
+			return ExitStalePlan
+		}
+		finished = checked
+	}
 	var transfer gcp.PlannedComputeTransferCost
 	transferFresh := func(at time.Time) bool {
 		return !transferRequested || transfer.FreshFor(plan, transferForecast, *seconds, at)
@@ -204,7 +232,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !transferFresh(checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -221,7 +249,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !transferFresh(checked) || !internetFresh(checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -238,7 +266,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -253,7 +281,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -268,7 +296,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -285,7 +313,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -299,7 +327,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) || !nat.FreshFor(plan, natUsage, checked) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) || !nat.FreshFor(plan, natUsage, checked) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -312,7 +340,7 @@ func (run *invocation) provisioningCost(args []string) int {
 			return ExitPreconditionFailed
 		}
 		checked, err := run.costTime(finished)
-		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) || !storage.FreshFor(plan, forecast, *seconds, checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
+		if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, checked) || !restoreFresh(checked) || !transferFresh(checked) || !internetFresh(checked) || !networkLogsFresh(checked) || !servicesFresh(checked) || !monitoringFresh(checked) || !archiveFresh(checked) || !storage.FreshFor(plan, forecast, *seconds, checked) || (natRequested && !nat.FreshFor(plan, natUsage, checked)) {
 			run.errorf("component pricing expired before output")
 			return ExitStalePlan
 		}
@@ -324,16 +352,16 @@ func (run *invocation) provisioningCost(args []string) int {
 				return ExitPreconditionFailed
 			}
 			final, err := run.costTime(checked)
-			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !transferFresh(final) || !internetFresh(final) || !networkLogsFresh(final) || !servicesFresh(final) || !monitoringFresh(final) || !archiveFresh(final) || !storage.FreshFor(plan, forecast, *seconds, final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
+			if err != nil || ctx.Err() != nil || !cost.FreshFor(plan, final) || !restoreFresh(final) || !transferFresh(final) || !internetFresh(final) || !networkLogsFresh(final) || !servicesFresh(final) || !monitoringFresh(final) || !archiveFresh(final) || !storage.FreshFor(plan, forecast, *seconds, final) || !copyCost.FreshFor(plan, *seconds, *copyBytes, final) || (natRequested && !nat.FreshFor(plan, natUsage, final)) {
 				run.errorf("component pricing expired before output")
 				return ExitStalePlan
 			}
 			copyReceipt = copyCost.JSON()
 		}
-		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), copyReceipt, *seconds, *asJSON, services.JSON(), monitoring.JSON(), archive.JSON(), internet.JSON(), networkLogs.JSON(), transfer.JSON())
+		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), storage.JSON(), copyReceipt, *seconds, *asJSON, services.JSON(), monitoring.JSON(), archive.JSON(), internet.JSON(), networkLogs.JSON(), transfer.JSON(), restore.JSON())
 	}
-	if transferRequested || servicesRequested || monitoringRequested || archiveRequested || internetRequested || networkLogsRequested {
-		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), nil, nil, *seconds, *asJSON, services.JSON(), monitoring.JSON(), archive.JSON(), internet.JSON(), networkLogs.JSON(), transfer.JSON())
+	if restoreRequested || transferRequested || servicesRequested || monitoringRequested || archiveRequested || internetRequested || networkLogsRequested {
+		return run.writeProvisioningStorageCost(cost.JSON(), nat.JSON(), nil, nil, *seconds, *asJSON, services.JSON(), monitoring.JSON(), archive.JSON(), internet.JSON(), networkLogs.JSON(), transfer.JSON(), restore.JSON())
 	}
 	if natRequested {
 		return run.writeProvisioningCombinedCost(cost.JSON(), nat.JSON(), *seconds, *asJSON)
@@ -405,10 +433,10 @@ func (run *invocation) writeProvisioningCombinedCost(compute, nat []byte, second
 
 // Inputs are receipts from fresh opaque provider results, never imported files.
 func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyCost []byte, seconds int64, asJSON bool, optionalServices ...[]byte) int {
-	if len(optionalServices) > 6 {
+	if len(optionalServices) > 7 {
 		return ExitError
 	}
-	var services, monitoring, archive, internet, networkLogs, transfer []byte
+	var services, monitoring, archive, internet, networkLogs, transfer, restore []byte
 	if len(optionalServices) >= 1 {
 		services = optionalServices[0]
 	}
@@ -424,10 +452,13 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 	if len(optionalServices) >= 5 {
 		networkLogs = optionalServices[4]
 	}
-	if len(optionalServices) == 6 {
+	if len(optionalServices) >= 6 {
 		transfer = optionalServices[5]
 	}
-	if len(transfer) == 0 && len(storage) == 0 && len(networkLogs) == 0 && len(internet) == 0 && len(services) == 0 && len(monitoring) == 0 && len(archive) == 0 {
+	if len(optionalServices) == 7 {
+		restore = optionalServices[6]
+	}
+	if len(restore) == 0 && len(transfer) == 0 && len(storage) == 0 && len(networkLogs) == 0 && len(internet) == 0 && len(services) == 0 && len(monitoring) == 0 && len(archive) == 0 {
 		return ExitError
 	}
 
@@ -469,6 +500,9 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 	}
 	if len(transfer) > 0 {
 		parts = append(parts, part{transfer, false})
+	}
+	if len(restore) > 0 {
+		parts = append(parts, part{restore, false})
 	}
 	if len(nat) > 0 {
 		parts = append(parts, part{nat, true})
@@ -522,6 +556,10 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 		schema = "PlannedInfrastructureAndServicesCostV1"
 		scope += "-and-private-compute-transfer"
 	}
+	if len(restore) > 0 {
+		schema = "PlannedInfrastructureAndServicesCostV1"
+		scope += "-and-restore-compute-disks"
+	}
 	if len(copyCost) > 0 {
 		scope += "-and-dr-copy"
 	}
@@ -543,12 +581,16 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 			Monitoring  json.RawMessage `json:"monitoring,omitempty"`
 			Archive     json.RawMessage `json:"auditArchive,omitempty"`
 			Internet    json.RawMessage `json:"premiumInternet,omitempty"`
+			Restore     json.RawMessage `json:"restoreCapacity,omitempty"`
 			Transfer    json.RawMessage `json:"computeTransfer,omitempty"`
 			NetworkLogs json.RawMessage `json:"networkLogs,omitempty"`
-		}{schema, base.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost, services, monitoring, archive, internet, transfer, networkLogs})
+		}{schema, base.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost, services, monitoring, archive, internet, restore, transfer, networkLogs})
 	}
 	run.outputf("Compute, disk and requested service subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
 	run.outputf("Workload quantities are explicit forecast assumptions, not observed usage. Include copy/list/metadata operations in bucket forecasts. Incomplete deployment estimate: other transfer routes, other storage classes and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
+	if len(restore) > 0 {
+		run.outputf("Restore capacity assumes the reviewed primary VM and disk profile for each isolated target, with separate charged VM/disk lifetimes. Network, Storage operations/downloads, logs, metrics and secrets must be included separately; this is not a lifetime limit or cleanup proof.")
+	}
 	if len(transfer) > 0 {
 		run.outputf("Private VM transfer counts both regional endpoint tariffs and explicit interzone bytes. It does not establish route eligibility or include Storage, internet, VPN or peering charges.")
 	}

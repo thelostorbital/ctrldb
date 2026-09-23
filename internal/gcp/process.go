@@ -584,6 +584,25 @@ func (boundary *processBoundary) insertProvisionedNetwork(ctx context.Context, r
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// insertProvisionedControlBucket preserves the direct response, including
+// partial output after cancellation, for the caller's durable outcome record.
+// It grants no admission, retry, custody or cleanup authority.
+func (boundary *processBoundary) insertProvisionedControlBucket(ctx context.Context, runtime sdkRuntime, target sdkControlBucketInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", controlBucketInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errControlBucketInsert
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // deleteProvisionedNetworkByID is a single-dispatch transport, never a cleanup
 // admission decision. Its selector is the original numeric incarnation; it
 // returns the direct provider operation even if the process outcome is unknown.

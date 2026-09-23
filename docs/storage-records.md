@@ -28,6 +28,13 @@ Bootstrap entry points verify the supplied envelope seal before retaining a
 separate copy. They reject missing or altered seals instead of recomputing them.
 This integrity check is not approval to execute the plan.
 
+Both V1 and V2 bootstrap readers require every exact field in stored policy and
+cost-ceiling records. Missing, null, duplicate or incorrectly capitalized fields,
+invalid approvers, malformed policy hashes and negative cost values block seeding.
+A malformed record found during the initial read prevents all seed writes;
+compatible historical records retain their original bytes. Preserve conflicting
+records for investigation rather than deleting or rewriting them to retry.
+
 For staged plans, control-bucket creation and configuration use separate durable
 claims and permission checks. Configuration requires the original creation
 response; audit handoff and retention checks also preserve the original bucket

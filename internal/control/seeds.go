@@ -427,7 +427,7 @@ func validateExistingSeedV2(
 	case strings.HasSuffix(seed.Name.value, "/manifest-approved.json"):
 		var policy ApprovedPolicyV1
 		if err := decodeStrictSeed(content, &policy); err != nil || policy.Schema != ApprovedPolicySchemaV1 ||
-			!planIDPattern.MatchString(policy.PlanID) || policy.ApprovedBy == "" {
+			!planIDPattern.MatchString(policy.PlanID) || !validPrincipal(policy.ApprovedBy) || !sha256Pattern.MatchString(policy.SHA256) {
 			return fmt.Errorf("%w: %s", ErrSeedIncompatible, seed.Name)
 		}
 		if policy.SHA256 != plan.Binding().ManifestHash {
@@ -436,7 +436,7 @@ func validateExistingSeedV2(
 	case strings.HasSuffix(seed.Name.value, "/cost-ceiling.json"):
 		var ceiling CostCeilingV1
 		if err := decodeStrictSeed(content, &ceiling); err != nil || ceiling.Schema != CostCeilingSchemaV1 ||
-			ceiling.Environment != envelope.Environment || ceiling.Currency != "USD" || !planIDPattern.MatchString(ceiling.PlanID) {
+			ceiling.Environment != envelope.Environment || ceiling.Currency != "USD" || !planIDPattern.MatchString(ceiling.PlanID) || !validPrincipal(ceiling.ApprovedBy) || ceiling.CeilingMicros < 0 || ceiling.EstimatedRunMicros < 0 {
 			return fmt.Errorf("%w: %s", ErrSeedIncompatible, seed.Name)
 		}
 		if ceiling.CeilingMicros != plan.Limits().MaximumCostMicros {
@@ -482,7 +482,7 @@ func validateExistingSeed(seed SeedObject, content []byte, envelope BootstrapEnv
 	case strings.HasSuffix(seed.Name.value, "/manifest-approved.json"):
 		var policy ApprovedPolicyV1
 		if err := decodeStrictSeed(content, &policy); err != nil || policy.Schema != ApprovedPolicySchemaV1 ||
-			!planIDPattern.MatchString(policy.PlanID) || policy.ApprovedBy == "" {
+			!planIDPattern.MatchString(policy.PlanID) || !validPrincipal(policy.ApprovedBy) || !sha256Pattern.MatchString(policy.SHA256) {
 			return fmt.Errorf("%w: %s", ErrSeedIncompatible, seed.Name)
 		}
 		if policy.SHA256 != plan.Binding().ManifestHash {
@@ -491,7 +491,7 @@ func validateExistingSeed(seed SeedObject, content []byte, envelope BootstrapEnv
 	case strings.HasSuffix(seed.Name.value, "/cost-ceiling.json"):
 		var ceiling CostCeilingV1
 		if err := decodeStrictSeed(content, &ceiling); err != nil || ceiling.Schema != CostCeilingSchemaV1 || ceiling.Environment != environment ||
-			ceiling.Currency != "USD" || !planIDPattern.MatchString(ceiling.PlanID) {
+			ceiling.Currency != "USD" || !planIDPattern.MatchString(ceiling.PlanID) || !validPrincipal(ceiling.ApprovedBy) || ceiling.CeilingMicros < 0 || ceiling.EstimatedRunMicros < 0 {
 			return fmt.Errorf("%w: %s", ErrSeedIncompatible, seed.Name)
 		}
 		if ceiling.CeilingMicros != plan.Limits().MaximumCostMicros {
@@ -504,6 +504,27 @@ func validateExistingSeed(seed SeedObject, content []byte, envelope BootstrapEnv
 }
 
 func decodeStrictSeed(content []byte, target any) error {
+	// Go's typed JSON decoder accepts case aliases and absent fields. Approval
+	// records require every exact field, including explicit zero cost values.
+	var required []string
+	switch target.(type) {
+	case *ApprovedPolicyV1:
+		required = []string{"schema", "sha256", "approvedBy", "planId"}
+	case *CostCeilingV1:
+		required = []string{"schema", "environment", "ceilingMicros", "estimatedRunMicros", "currency", "approvedBy", "planId"}
+	}
+	if len(required) > 0 {
+		var fields map[string]json.RawMessage
+		if rejectDuplicateKeys(content) != nil || json.Unmarshal(content, &fields) != nil || len(fields) != len(required) {
+			return errors.New("invalid policy seed fields")
+		}
+		for _, name := range required {
+			value, exists := fields[name]
+			if !exists || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return errors.New("missing or null policy seed field")
+			}
+		}
+	}
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {

@@ -126,6 +126,26 @@ func compareDeploymentControlBucket(raw []byte, profile provision.BucketStorageP
 			return fail()
 		}
 	}
+	// SDK insertion serializes UTC as +00:00 while other readers may use Z.
+	// Fingerprint semantic timestamps, not their equivalent wire spelling.
+	w.TimeCreated = created.UTC().Format(time.RFC3339Nano)
+	w.Updated = updated.UTC().Format(time.RFC3339Nano)
+	for _, stamp := range []*string{&w.SoftDelete.EffectiveTime, &w.IAM.Uniform.LockedTime, &w.Retention.EffectiveTime} {
+		if *stamp != "" {
+			parsed, err := time.Parse(time.RFC3339Nano, *stamp)
+			if err != nil {
+				return fail()
+			}
+			*stamp = parsed.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	if w.IAM.LegacyUniform != nil && w.IAM.LegacyUniform.LockedTime != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, w.IAM.LegacyUniform.LockedTime)
+		if err != nil {
+			return fail()
+		}
+		w.IAM.LegacyUniform.LockedTime = parsed.UTC().Format(time.RFC3339Nano)
+	}
 	canonical, err := json.Marshal(w)
 	if err != nil {
 		return fail()

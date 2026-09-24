@@ -75,3 +75,20 @@ alone does not satisfy those requirements.
 
 The request and reply follow the
 [systemd v255 Manager API](https://github.com/systemd/systemd/blob/v255/man/org.freedesktop.systemd1.xml).
+
+### Original VM and disk observations
+
+The native host identity reader compares the approved VM ID and both original
+zonal disk IDs with fresh Compute Engine responses. It checks the exact two
+writable SCSI attachments, exclusive disk users, and the attached service
+account. Disk reads are bracketed by instance reads and fixed link-local guest
+metadata checks. Missing permission, malformed output, a replacement resource,
+or identity drift produces no observation. Filesystem UUID and device name
+alone are insufficient evidence of the original cloud disk.
+
+This read-only dependency requires `compute.instances.get` on the exact VM and
+`compute.disks.get` on its two disks for the attached host account. Provisioning
+of those narrowly scoped read grants and connection to the boot guard remain
+pending. The observation does not authorize startup or deletion, establish an
+atomic provider snapshot, or replace mounted-volume and configuration checks.
+The host uses its attached identity; it does not use workstation credentials.

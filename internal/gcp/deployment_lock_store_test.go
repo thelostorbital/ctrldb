@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,26 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 )
+
+func TestDeploymentLockWriteFailureFormattingKeepsProviderEvidencePrivate(t *testing.T) {
+	raw := []byte(`{"unexpectedProviderField":"synthetic-sensitive-response"}`)
+	failure := &deploymentLockWriteFailure{response: bytes.Clone(raw)}
+	for _, format := range []string{"%s", "%v", "%+v", "%#v", "%q", "%x", "%X"} {
+		t.Run(format, func(t *testing.T) {
+			if got := fmt.Sprintf(format, failure); got != errDeploymentLockInsert.Error() {
+				t.Fatal("failure formatting must contain only the sanitized diagnostic")
+			}
+		})
+	}
+	if !errors.Is(failure, errDeploymentLockInsert) || !bytes.Equal(failure.OriginalResponse(), raw) {
+		t.Fatal("sanitization lost typed failure or original evidence")
+	}
+	returned := failure.OriginalResponse()
+	returned[0] = '!'
+	if !bytes.Equal(failure.OriginalResponse(), raw) {
+		t.Fatal("caller modified retained evidence")
+	}
+}
 
 type syntheticDeploymentLockGate struct {
 	access             deploymentControlAccess

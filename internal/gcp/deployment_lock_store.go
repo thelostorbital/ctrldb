@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -29,6 +31,12 @@ type deploymentLockWriteFailure struct{ response []byte }
 func (e *deploymentLockWriteFailure) Error() string            { return errDeploymentLockInsert.Error() }
 func (e *deploymentLockWriteFailure) Unwrap() error            { return errDeploymentLockInsert }
 func (e *deploymentLockWriteFailure) OriginalResponse() []byte { return bytes.Clone(e.response) }
+
+// Debug formatting must not expose the retained provider bytes. Access to
+// investigation evidence is explicit through OriginalResponse only.
+func (e *deploymentLockWriteFailure) Format(s fmt.State, _ rune) {
+	_, _ = io.WriteString(s, e.Error())
+}
 
 type deploymentLockStore struct {
 	mu               sync.Mutex

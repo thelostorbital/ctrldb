@@ -134,9 +134,14 @@ jobs:
         run: go test -race -p=1 -parallel=8 -timeout=60m ./...
 
   cloud-sdk-compatibility:
-    name: Cloud SDK 586 request shapes
+    name: Cloud SDK ${{ matrix.sdk-version }} request shapes
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        sdk-version: ['560.0.0', '565.0.0', '586.0.0']
 
     steps:
       - name: Check out repository
@@ -147,14 +152,16 @@ jobs:
       - name: Install supported Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
-          version: '586.0.0'
+          version: ${{ matrix.sdk-version }}
 
       - name: Verify offline provider request shapes
         shell: bash
+        env:
+          EXPECTED_SDK_VERSION: ${{ matrix.sdk-version }}
         run: |
           set -euo pipefail
           sdk_info="$(gcloud info --format='json(basic.version,basic.python_location,installation.sdk_root)')"
-          sdk_root="$(python3 -c 'import json,sys; info=json.load(sys.stdin); assert info["basic"]["version"] == "586.0.0"; print(info["installation"]["sdk_root"])' <<< "$sdk_info")"
+          sdk_root="$(python3 -c 'import json,sys; info=json.load(sys.stdin); assert info["basic"]["version"] == sys.argv[1]; print(info["installation"]["sdk_root"])' "$EXPECTED_SDK_VERSION" <<< "$sdk_info")"
           sdk_python="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["basic"]["python_location"])' <<< "$sdk_info")"
           test -d "$sdk_root/lib"
           test -x "$sdk_python"

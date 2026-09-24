@@ -92,3 +92,26 @@ of those narrowly scoped read grants and connection to the boot guard remain
 pending. The observation does not authorize startup or deletion, establish an
 atomic provider snapshot, or replace mounted-volume and configuration checks.
 The host uses its attached identity; it does not use workstation credentials.
+
+### Signed normal-operation configuration
+
+A separate `HostBootAuthorizationV1` signature binds the original resources,
+layout, filesystem UUID, release/runtime identities, and a fixed set of host
+configuration file digests. It also binds the operation, original claim,
+protection evidence and completion evidence. Its initial activation window is
+at most 30 seconds. Keeping an already activated database configuration across
+reboots does not extend or resume the installation approval.
+
+The verifier requires the independently enrolled controller key and canonical
+bytes. It refuses unsupported layouts, altered compiled engine settings, extra
+file paths, and inconsistent CA digests. The native file checker reads the
+fixed files twice, enforcing exact owners/modes, content hashes, the visible
+stack directory and unchanged file identities. It never repairs files or
+returns secret content.
+
+These checks remain prerequisites, not a completed startup guard. Boot startup
+still requires a verified durable activation record, current operation and
+revocation fences, original cloud resources and mounted volume, trusted
+release/runtime files, and current TLS validity. Production issuance,
+activation and service integration remain pending. An expired activation
+window cannot authorize installation of a retained grant later.

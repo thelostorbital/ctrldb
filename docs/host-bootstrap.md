@@ -167,7 +167,7 @@ PBM process, claim, protected inputs and exact storage-insert receipt. The
 caller must obtain the backup operation ID from its original dispatch record.
 This is PBM-reported completion only: stored object integrity, DR copies,
 PITR continuity and successful restoration require separate checks. Backup
-command dispatch and final protection/closure integration remain pending;
+controller dispatch and final protection/closure integration remain pending;
 this observer has not yet passed live GCP acceptance.
 
 The database adapter can dispatch one fixed full logical-backup command under
@@ -180,9 +180,28 @@ never adjusts an admitted timestamp to bypass a conflict or retries a request.
 After dispatch, it preserves acknowledgement/readback evidence even when the
 caller is canceled; an uncertain outcome stays uncertain.
 
-This adapter still needs its concrete host/controller authority and scheduling
-integration before CLI use. That authority must prove current process custody,
+The controller provider-verification and scheduling integrations remain required
+before CLI use. The controller must prove current process custody,
 exclusive operation ownership, storage protection, deletion/overwrite denial,
 budget and absence of conflicting work. A test authority or saved configuration
 is insufficient. Dispatch acknowledgement is not agent execution, backup
 completion, cleanup safety or restoration proof. No live dispatch is claimed.
+
+`InitializedHost.DispatchBackup` now supplies the concrete host authority for
+that adapter. A distinct, canonical Ed25519-signed backup permit expires within
+30 seconds and binds the original claim/container/manifest, exact storage
+configuration ID/content/epoch, and controller protection and budget evidence.
+The host checks its independently pinned controller key, original running PBM
+process, claim, protected inputs and storage readback at each mutation gate.
+Before dispatch, bounded majority reads reject existing PBM operation locks
+except the exact current single-member PITR worker. Stale or foreign locks
+are refused and never removed. These observations require continuous exclusive
+operation ownership; they do not acquire a PBM lock.
+A shared attempt flag and create-only records prevent copied handles from
+repeating dispatch. Partial results are recorded under original claim custody
+even after cancellation; a replaced claim refuses that write.
+
+The controller issuer and command-channel integration remain pending. Signing
+arbitrary hashes does not establish provider protection or budget authority.
+This native composition has not yet been verified on GCP, and does not establish
+backup completion, scheduler durability, restore success or safe lock release.

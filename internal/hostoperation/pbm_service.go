@@ -101,6 +101,7 @@ type pbmServiceAuthority struct {
 	started                                                             *hostdocker.ServiceStartReceipt
 	running                                                             *hostdocker.ServiceRunningReceipt
 	heartbeatAttempted                                                  bool
+	backupAttempted                                                     bool
 	storageAttempted                                                    bool
 	storageProtection, storageAdmission, storageIntent, storageEvidence jobEvidence
 	heartbeatIntent, heartbeatEvidence                                  jobEvidence

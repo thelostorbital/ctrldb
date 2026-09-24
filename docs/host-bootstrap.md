@@ -135,3 +135,19 @@ revocation, protection and completion before it can guard a real reboot.
 Metadata network checks do not prove firewall policy or absence of public
 exposure. Native composite execution and disposable-GCP reboot acceptance
 remain unverified.
+
+The installed agent exposes these checks through the read-only diagnostic
+`ctrldb-agent inspect-boot --stack /opt/ctrldb --session-key-sha256 <enrolled-key-digest>`.
+Supply the digest from independently authenticated enrollment history. The
+command accepts no replacement key or authorization path. It reads the fixed
+protected `host.boot.authorization.json` and `.sig` files, the enrolled key,
+both enrollment records, original operation input and original claim. It
+checks canonical signatures and bindings, then rechecks the original file
+identities after host inspection. Missing, partial or changed records fail.
+Historical enrollment/admission validation establishes provenance only; it
+cannot renew installation approval, clear a claim, or permit startup.
+
+The diagnostic emits `HostBootPrerequisitesV1` JSON on success. It is not a
+systemd startup guard and must not be used as one. The activation writer and
+terminal-closure path are not yet available, so ordinary initialization does
+not yet produce the boot authorization files required by this diagnostic.

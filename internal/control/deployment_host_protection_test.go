@@ -4,6 +4,8 @@ package control
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 type protectionGateFixture struct {
@@ -48,6 +51,13 @@ func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind stri
 	desired, err := host.RenderProvisionedPBMStorage(g.a.input.Configuration())
 	if err != nil {
 		return nil, err
+	}
+	if kind == "backup" {
+		o := g.a.storageReceipt.Observed
+		if g.fault == "foreign-storage" {
+			o.ConfigID = strings.Repeat("2", 24)
+		}
+		return json.Marshal(hostoperation.PBMBackupPermit{Schema: "HostPBMBackupProtectionV1", Request: hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: r.ExpiresAt}, StorageConfigID: o.ConfigID, StorageDocumentSHA256: o.DocumentSHA256, StorageEpoch: o.Epoch, ProtectionSHA256: strings.Repeat("e", 64), BudgetSHA256: strings.Repeat("f", 64), ObservedAt: now, ValidUntil: until})
 	}
 	return json.Marshal(hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: r.ExpiresAt}, ProtectionSHA256: strings.Repeat("e", 64), ObservedAt: now, ValidUntil: until})
 }
@@ -103,7 +113,7 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 			}
 		}
 		receipt = r
-	} else {
+	} else if kind == "storage" {
 		var p hostoperation.PBMStorageProtectionPermit
 		if json.Unmarshal(a.protection.document, &p) != nil {
 			t.Fatal("permit")
@@ -112,6 +122,18 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 		i := hostmongo.PBMStorageWriteIntent{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("a", 64), ManifestSHA256: p.Request.ManifestSHA256, ConfigurationSHA256: p.Request.ConfigurationSHA256, Epoch: epoch}
 		o := hostmongo.PBMStorageSnapshot{ConfigID: i.ConfigID, DocumentSHA256: i.DocumentSHA256, ManifestSHA256: i.ManifestSHA256, ConfigurationSHA256: i.ConfigurationSHA256, Epoch: epoch, ClusterTime: epoch, ObservedAt: now}
 		receipt = hostoperation.PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: a.claim, ContainerID: a.container, ProtectionSHA256: p.ProtectionSHA256, Intent: i, Observed: o}
+	}
+	if kind == "backup" {
+		var p hostoperation.PBMBackupPermit
+		if json.Unmarshal(a.protection.document, &p) != nil {
+			t.Fatal("permit")
+		}
+		oid := bson.NewObjectID()
+		at := now.Unix()
+		name := "ctrldb-" + oid.Hex()
+		raw, _ := bson.Marshal(bson.D{{Key: "_id", Value: oid}, {Key: "cmd", Value: "backup"}, {Key: "backup", Value: bson.D{{Key: "type", Value: "logical"}, {Key: "base", Value: false}, {Key: "name", Value: name}, {Key: "compression", Value: "s2"}, {Key: "numParallelColls", Value: int32(1)}}}, {Key: "ts", Value: at}})
+		sum := sha256.Sum256(raw)
+		receipt = hostmongo.BackupDispatchReceipt{Intent: hostmongo.BackupCommandIntent{Backup: hostmongo.BackupIdentity{Name: name, OperationID: oid.Hex()}, DocumentSHA256: hex.EncodeToString(sum[:]), ConfigurationSHA256: p.Request.ConfigurationSHA256, Timestamp: at}, Dispatched: true, Acknowledged: success, ReadbackVerified: success}
 	}
 	return milestoneFrame(t, "protection-result", struct {
 		Schema    string `json:"schema"`
@@ -200,6 +222,49 @@ func TestDeploymentProtectionRefusesInvalidAuthorityAndPreservesFailure(t *testi
 			before := g.issued
 			if _, _, err := a.IssueProtection(context.Background(), "escrow"); err == nil || g.issued != before {
 				t.Fatal("failed issuer resumed")
+			}
+		})
+	}
+}
+
+func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testing.T) {
+	for _, fault := range []string{"success", "wrong-order", "foreign-storage", "partial", "provider-failed"} {
+		t.Run(fault, func(t *testing.T) {
+			a, g := protectionAdmissionFixture(t)
+			if fault == "wrong-order" {
+				if _, _, err := a.IssueProtection(context.Background(), "backup"); err == nil || g.issued != 0 {
+					t.Fatal("backup bypassed escrow and storage")
+				}
+				return
+			}
+			for _, kind := range []string{"escrow", "storage"} {
+				d, s, err := a.IssueProtection(context.Background(), kind)
+				if err != nil || a.BeforeProtection(context.Background(), kind, d, s) != nil || a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)) != nil {
+					t.Fatal("prerequisite failed", err)
+				}
+			}
+			g.fault = fault
+			d, s, err := a.IssueProtection(context.Background(), "backup")
+			if fault == "foreign-storage" {
+				if err == nil || len(a.records) != 10 {
+					t.Fatal("foreign storage issued")
+				}
+				return
+			}
+			if err != nil || a.BeforeProtection(context.Background(), "backup", d, s) != nil {
+				t.Fatal("dispatch", err)
+			}
+			err = a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, "backup", fault != "partial"))
+			if fault == "success" {
+				if err != nil || a.protectionCompleted != 3 || len(a.records) != 13 || a.lost {
+					t.Fatal("backup stage failed", err)
+				}
+			} else if err == nil || a.protectionCompleted != 2 || len(a.records) != 12 || !a.lost {
+				t.Fatal("uncertainty not preserved")
+			}
+			before := g.issued
+			if _, _, err := a.IssueProtection(context.Background(), "backup"); err == nil || g.issued != before {
+				t.Fatal("backup replay")
 			}
 		})
 	}

@@ -36,7 +36,7 @@ func TestControllerProtectionRefusesInvalidPermitsWithoutWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"escrow", "storage", "unknown"} {
+	for _, kind := range []string{"escrow", "storage", "backup", "unknown"} {
 		if _, err := dispatchProtection(c, state, claim.controller.key, host.EscrowConfiguration{}, host.PBMStorageConfiguration{}, ControllerFrame{Kind: kind, Document: []byte("invalid")}); err == nil {
 			t.Fatal("unverified permit dispatched", kind)
 		}

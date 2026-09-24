@@ -30,7 +30,7 @@ type protectionExchangeAuthority struct {
 
 func (a *protectionExchangeAuthority) RecordOwnership(_ context.Context, _ ControllerOwnershipAcknowledgement) error {
 	a.recorded++
-	if len(a.results) == 2 {
+	if len(a.results) == 3 {
 		a.cancel()
 	}
 	return nil
@@ -79,6 +79,19 @@ func (a *protectionExchangeAuthority) IssueProtection(ctx context.Context, kind 
 			return nil, nil, err
 		}
 		permit = PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ExpiresAt: r.ExpiresAt}, ProtectionSHA256: strings.Repeat("c", 64), ObservedAt: now, ValidUntil: until}
+	}
+	if kind == "backup" {
+		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+		if err != nil {
+			return nil, nil, err
+		}
+		o := c.storageReceipt.Observed
+		permit = PBMBackupPermit{Schema: "HostPBMBackupProtectionV1", Request: PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ExpiresAt: r.ExpiresAt}, StorageConfigID: o.ConfigID, StorageDocumentSHA256: o.DocumentSHA256, StorageEpoch: o.Epoch, ProtectionSHA256: strings.Repeat("c", 64), BudgetSHA256: strings.Repeat("d", 64), ObservedAt: now, ValidUntil: until}
+	}
+	if kind == "backup" && a.fault == "backup-storage" {
+		p := permit.(PBMBackupPermit)
+		p.StorageConfigID = strings.Repeat("2", 24)
+		permit = p
 	}
 	document, err := json.Marshal(permit)
 	if err != nil {
@@ -181,6 +194,24 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "storage", receipt, true, false}) != nil {
 				return
 			}
+		case "backup":
+			commands <- frame.Kind
+			var permit PBMBackupPermit
+			if json.Unmarshal(frame.Document, &permit) != nil {
+				return
+			}
+			r := testBackupReceipt(permit)
+			if fault == "backup-partial" {
+				r.Acknowledged = false
+				r.ReadbackVerified = false
+			}
+			if fault == "backup-corrupt" {
+				r.Intent.DocumentSHA256 = strings.Repeat("0", 64)
+			}
+			receipt, _ := json.Marshal(r)
+			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "backup", receipt, fault != "backup-partial", false}) != nil {
+				return
+			}
 		default:
 			return
 		}
@@ -235,7 +266,7 @@ func protectionInputFixture(t *testing.T) (ValidatedRunnerInput, RunnerInput, ed
 
 func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 	input, runner, public, key := protectionInputFixture(t)
-	for _, fault := range []string{"valid", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt"} {
+	for _, fault := range []string{"valid", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
 			commands := make(chan string, 4)
@@ -259,8 +290,23 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				sent = append(sent, kind)
 			}
 			if fault == "valid" {
-				if !slices.Equal(sent, []string{"escrow", "storage"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 2 {
+				if !slices.Equal(sent, []string{"escrow", "storage", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 3 {
 					t.Fatalf("missing sequential dispatch or continued ownership: %v %v %d %d", sent, a.results, a.recorded, c.protectionCompleted)
+				}
+			} else if strings.HasPrefix(fault, "backup-") {
+				expected := []string{"escrow", "storage", "backup"}
+				if fault == "backup-storage" {
+					expected = expected[:2]
+				}
+				if !slices.Equal(sent, expected) || c.protectionCompleted != 2 {
+					t.Fatal("backup failure dispatched or advanced", sent, c.protectionCompleted)
+				}
+				resultCount := 2
+				if fault == "backup-partial" {
+					resultCount = 3
+				}
+				if len(a.results) != resultCount {
+					t.Fatal("partial evidence lost or corrupt receipt persisted", a.results)
 				}
 			} else if fault == "wrong-result" || fault == "failed-result" || fault == "foreign-receipt" {
 				if !slices.Equal(sent, []string{"escrow"}) || a.recorded < 2 {
@@ -276,5 +322,16 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				t.Fatal("invalid protection permit dispatched", sent)
 			}
 		})
+	}
+}
+
+func TestProtectionResultRejectsUnknownPendingKind(t *testing.T) {
+	c := &controllerContinuity{protectionPending: "unknown"}
+	raw, err := json.Marshal(protectionResultEvent{"HostControllerProtectionResultV1", "unknown", json.RawMessage(`{}`), true, false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.reviewProtectionEvent(ControllerFrame{Kind: "protection-result", Document: raw}) != errControllerChannel {
+		t.Fatal("unknown command result accepted")
 	}
 }

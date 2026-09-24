@@ -188,3 +188,24 @@ func backupCommandDocument(oid bson.ObjectID, at int64) (bson.Raw, error) {
 func backupInsertCommand(raw bson.Raw) bson.D {
 	return bson.D{{Key: "insert", Value: "pbmCmd"}, {Key: "documents", Value: bson.A{bson.Raw(raw)}}, {Key: "ordered", Value: true}, {Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}, {Key: "wtimeout", Value: int32(5000)}}}}
 }
+
+// VerifyBackupCommandIntent reconstructs the fixed command bytes from its
+// original identity. This validates a report, not provider execution.
+func VerifyBackupCommandIntent(i BackupCommandIntent, desired host.PBMStorageConfiguration) error {
+	if _, err := expectedPBMStorage(desired); err != nil {
+		return errBackupDispatch
+	}
+	oid, err := bson.ObjectIDFromHex(i.Backup.OperationID)
+	if err != nil || oid.IsZero() || oid.Hex() != i.Backup.OperationID || i.Backup.Name != "ctrldb-"+oid.Hex() || i.Timestamp <= 0 || i.ConfigurationSHA256 != desired.SHA256() {
+		return errBackupDispatch
+	}
+	raw, err := backupCommandDocument(oid, i.Timestamp)
+	if err != nil {
+		return errBackupDispatch
+	}
+	sum := sha256.Sum256(raw)
+	if i.DocumentSHA256 != hex.EncodeToString(sum[:]) {
+		return errBackupDispatch
+	}
+	return nil
+}

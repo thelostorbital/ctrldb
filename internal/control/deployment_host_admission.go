@@ -54,6 +54,7 @@ type deploymentHostAdmission struct {
 	container                          string
 	protection                         *deploymentHostProtection
 	protectionCompleted                int
+	storageReceipt                     hostoperation.PBMStorageReceipt
 }
 
 func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key ed25519.PrivateKey, directory StateDirectory, gate deploymentHostRevalidator, clock func() time.Time) (*deploymentHostAdmission, error) {

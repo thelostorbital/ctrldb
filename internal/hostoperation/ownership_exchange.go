@@ -47,6 +47,8 @@ type controllerContinuity struct {
 	protectionPending   string
 	protectionEscrow    *SignedEscrowProtection
 	protectionStorage   *SignedPBMStorageProtection
+	protectionBackup    *SignedPBMBackupProtection
+	storageReceipt      PBMStorageReceipt
 	protectionCompleted int
 }
 

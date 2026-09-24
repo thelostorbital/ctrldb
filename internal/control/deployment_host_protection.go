@@ -39,7 +39,7 @@ func (a *deploymentHostAdmission) protectionRequest() (hostoperation.Request, er
 	return p.Request, nil
 }
 func (a *deploymentHostAdmission) protectionAvailable(kind string) bool {
-	return !a.lost && a.recorded && a.protectionReady && sha256Pattern.MatchString(a.container) && a.refresh == nil && a.milestoneCurrent() && a.protectionCompleted >= 0 && a.protectionCompleted < 2 && kind == []string{"escrow", "storage"}[a.protectionCompleted]
+	return !a.lost && a.recorded && a.protectionReady && sha256Pattern.MatchString(a.container) && a.refresh == nil && a.milestoneCurrent() && a.protectionCompleted >= 0 && a.protectionCompleted < 3 && kind == []string{"escrow", "storage", "backup"}[a.protectionCompleted]
 }
 func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind string) ([]byte, []byte, error) {
 	a.mu.Lock()
@@ -100,6 +100,21 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
 		expected := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: a.claim, ContainerID: a.container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
 		if err != nil || p.Request != expected {
+			return fail()
+		}
+		return p.ValidUntil, nil
+	case "backup":
+		if _, err := hostoperation.VerifyPBMBackupPermit(a.public, document, signature, now); err != nil {
+			return fail()
+		}
+		var p hostoperation.PBMBackupPermit
+		if json.Unmarshal(document, &p) != nil {
+			return fail()
+		}
+		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
+		expected := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: a.claim, ContainerID: a.container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
+		o := a.storageReceipt.Observed
+		if err != nil || a.protectionCompleted != 2 || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
 			return fail()
 		}
 		return p.ValidUntil, nil
@@ -185,6 +200,16 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		if err != nil || configErr != nil || verified.ValidateStorageReceipt(result.Receipt, desired, result.Succeeded, now) != nil {
 			return a.fail()
 		}
+	case "backup":
+		var permit hostoperation.PBMBackupPermit
+		if json.Unmarshal(p.document, &permit) != nil {
+			return a.fail()
+		}
+		verified, err := hostoperation.VerifyPBMBackupPermit(a.public, p.document, p.signature, permit.ObservedAt)
+		desired, configErr := host.RenderProvisionedPBMStorage(a.input.Configuration())
+		if err != nil || configErr != nil || verified.ValidateBackupReceipt(result.Receipt, desired, result.Succeeded, now) != nil {
+			return a.fail()
+		}
 	default:
 		return a.fail()
 	}
@@ -214,6 +239,9 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		Schema    string
 		Ownership json.RawMessage
 	}{"DeploymentHostProtectionVerifiedV1", evidence.JSON()}) != nil || ctx.Err() != nil || !a.milestoneCurrent() || !a.clock().UTC().Before(authorizedUntil) {
+		return a.fail()
+	}
+	if p.kind == "storage" && json.Unmarshal(result.Receipt, &a.storageReceipt) != nil {
 		return a.fail()
 	}
 	a.protectionCompleted++

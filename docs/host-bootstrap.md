@@ -167,7 +167,7 @@ PBM process, claim, protected inputs and exact storage-insert receipt. The
 caller must obtain the backup operation ID from its original dispatch record.
 This is PBM-reported completion only: stored object integrity, DR copies,
 PITR continuity and successful restoration require separate checks. Backup
-controller dispatch and final protection/closure integration remain pending;
+provider-backed authorization and final protection/closure integration remain pending;
 this observer has not yet passed live GCP acceptance.
 
 The database adapter can dispatch one fixed full logical-backup command under
@@ -201,7 +201,13 @@ A shared attempt flag and create-only records prevent copied handles from
 repeating dispatch. Partial results are recorded under original claim custody
 even after cancellation; a replaced claim refuses that write.
 
-The controller issuer and command-channel integration remain pending. Signing
-arbitrary hashes does not establish provider protection or budget authority.
+The command channel orders escrow, storage, then one backup dispatch while
+ownership refreshes continue. Both controller layers bind the backup permit to
+the exact previously verified storage receipt. Report validation reconstructs
+the original fixed command bytes and retains valid partial failures without
+retry or ownership release. A dispatch result never certifies backup completion.
+
+The concrete provider-verification issuer remains required before CLI use.
+Signing arbitrary hashes does not establish provider protection or budget authority.
 This native composition has not yet been verified on GCP, and does not establish
 backup completion, scheduler durability, restore success or safe lock release.

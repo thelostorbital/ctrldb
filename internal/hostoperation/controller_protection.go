@@ -16,7 +16,7 @@ import (
 func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
 	c.operationMu.Lock()
 	defer c.operationMu.Unlock()
-	if !c.protectionReady || (frame.Kind != "escrow" && frame.Kind != "storage") {
+	if !c.protectionReady || (frame.Kind != "escrow" && frame.Kind != "storage" && frame.Kind != "backup") {
 		return false
 	}
 	select {
@@ -28,7 +28,7 @@ func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
 }
 
 // ServeProtection keeps the ORIGINAL initialized host and claim alive for
-// separately signed escrow/storage commands. Ownership refreshes continue on
+// separately signed escrow/storage/backup commands. Ownership refreshes continue on
 // the reader goroutine while one operation runs. Configuration is derived from
 // the exact approved manifest, never supplied by a command frame. This phase
 // does not certify final protection, quiescence, or terminal operation success.
@@ -114,6 +114,12 @@ func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte
 			return nil, err
 		}
 		return state.ConfigureStorage(c.ctx, storage, permit)
+	case "backup":
+		permit, err := VerifyPBMBackupPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		if err != nil {
+			return nil, err
+		}
+		return state.DispatchBackup(c.ctx, storage, permit)
 	default:
 		return nil, errControllerChannel
 	}

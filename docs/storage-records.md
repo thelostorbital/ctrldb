@@ -127,3 +127,13 @@ expiry prevent a successful observation. The fingerprint uses the canonical
 approved-policy subtrees rather than the whole manifest. Matching contents do
 not prove AP-2 approval history, complete spending admission or cleanup safety;
 those remain prerequisites of the production execution gate.
+
+Initial policy uploads also have a private create-only journal. The intent binds
+the exact approval, proposed estimate and canonical object bytes before a single
+bounded upload. An existing intent blocks another attempt even if its contents
+or operation have changed. The original response is retained before interpreting
+transport success; ambiguous results never trigger automatic retries. Independent
+readback must match the original returned generation and intended bytes between
+unchanged current-generation observations. This journal verifies individual
+object creation evidence, not completion of the policy pair or authorization to
+apply a deployment. The production store and complete admission remain pending.

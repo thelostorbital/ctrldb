@@ -23,19 +23,24 @@ import (
 // prerequisites and verify exact-generation provider readback. No saved journal
 // can be reopened to dispatch again. An incomplete file blocks the same slot.
 type deploymentLockWriteJournal struct {
+	*deploymentWriteJournalFiles
 	mu                sync.Mutex
-	directory         control.StateDirectory
-	directoryInfo     os.FileInfo
 	target            sdkDeploymentLockInsertTarget
-	prefix            string
 	started, until    time.Time
-	records           map[string]deploymentLockJournalFile
 	consumed          bool
 	submitted         *control.ObjectDescriptor
 	submittedAt       time.Time
 	writeBoundary     *processBoundary
 	writeRuntime      sdkRuntime
 	readbackAttempted bool
+}
+
+// Shared private file custody only; this type cannot dispatch provider work.
+type deploymentWriteJournalFiles struct {
+	directory     control.StateDirectory
+	directoryInfo os.FileInfo
+	prefix        string
+	records       map[string]deploymentLockJournalFile
 }
 
 type deploymentLockJournalFile struct {
@@ -66,7 +71,7 @@ func prepareDeploymentLockWriteJournal(directory control.StateDirectory, target 
 	}
 	digest := sha256.Sum256(key)
 	target.Content = bytes.Clone(target.Content)
-	j := &deploymentLockWriteJournal{directory: directory, directoryInfo: info, target: target, prefix: "deployment-lock-" + hex.EncodeToString(digest[:]), started: at, until: until, records: map[string]deploymentLockJournalFile{}}
+	j := &deploymentLockWriteJournal{deploymentWriteJournalFiles: &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-lock-" + hex.EncodeToString(digest[:]), records: map[string]deploymentLockJournalFile{}}, target: target, started: at, until: until}
 	for _, kind := range []string{"intent", "admission", "response", "submission", "readback", "verification"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail()
@@ -83,11 +88,11 @@ func prepareDeploymentLockWriteJournal(directory control.StateDirectory, target 
 	return j, nil
 }
 
-func (j *deploymentLockWriteJournal) path(kind string) string {
+func (j *deploymentWriteJournalFiles) path(kind string) string {
 	return filepath.Join(j.directory.Path(), j.prefix+"."+kind+".json")
 }
 
-func (j *deploymentLockWriteJournal) unchanged() bool {
+func (j *deploymentWriteJournalFiles) unchanged() bool {
 	if _, err := control.NewStateDirectory(j.directory.Path()); err != nil {
 		return false
 	}
@@ -115,7 +120,7 @@ func (j *deploymentLockWriteJournal) unchanged() bool {
 	return true
 }
 
-func (j *deploymentLockWriteJournal) write(kind string, value any) error {
+func (j *deploymentWriteJournalFiles) write(kind string, value any) error {
 	if !j.unchanged() {
 		return errDeploymentLockInsert
 	}

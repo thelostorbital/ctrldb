@@ -60,6 +60,32 @@ bytes; they do not establish security acceptance or successful installation.
 `mutationReady` and `approvalReady` remain false. There is no usable
 `provision apply` command in this build.
 
+## Record local consent
+
+After inspecting a current plan, record consent to its exact document hash:
+
+```sh
+ctrldb provision approve --plan deployment-review.json \
+  --approve-plan <complete-document-sha256> \
+  --account operator@example.invalid --project example-project \
+  --approval-out deployment-approval.json --json
+```
+
+This offline command requires explicit matching account, project and full hash.
+Both the plan and its original observations must still be current when consent
+is recorded. It creates a new operation ID and a private, create-only approval
+file containing the unchanged plan. An existing output is never overwritten.
+The consent expires at the plan's original deadline; recording it does not
+refresh provider evidence or extend the plan.
+
+The JSON summary is a redacted display, not the saved approval artifact. It
+reports `executionAdmission: "not-established"` and `liveApplyEnabled: false`.
+Consent alone does not establish current credentials, permissions, stored
+policy approval, spending or cleanup readiness. Execution remains unavailable
+until those provider checks and the execution path are complete. If interruption
+or expiry occurs after writing, preserve the artifact for inspection; the
+command reports failure and never dispatches a cloud operation.
+
 ## Reviewed storage pricing profiles
 
 New plans record the intended regional Standard, flat-namespace bucket shape

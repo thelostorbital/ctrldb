@@ -97,6 +97,17 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 	previous := l.last
 	callCtx, done := context.WithTimeout(ctx, until.Sub(previous))
 	defer done()
+	policyAccess, err := l.read.observeDeploymentPolicyAccess(callCtx, l.approval, l.original)
+	checked := l.read.clock().UTC()
+	if err != nil || callCtx.Err() != nil || checked.Before(previous) || policyAccess.observedAt.Before(previous) || !policyAccess.freshFor(l.approval, l.original, checked) {
+		return fail()
+	}
+	if policyAccess.validUntil.Before(until) {
+		until = policyAccess.validUntil
+	}
+	previous = checked
+	callCtx, policyDone := context.WithTimeout(callCtx, until.Sub(checked))
+	defer policyDone()
 	state, err := l.read.observeDeploymentPolicySeedState(callCtx, l.runtime, l.approval, access, s.estimate)
 	at := l.read.clock().UTC()
 	if err != nil || callCtx.Err() != nil || at.Before(previous) || state.observedAt.Before(previous) || !state.freshForSeedState(l.approval, l.original, at) || !at.Before(until) || len(state.records) != 2 {
@@ -124,12 +135,12 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 		return fail()
 	}
 	evidence, err := json.Marshal(struct {
-		Schema                          string
-		Before, After, State            json.RawMessage
-		AdmissionBefore, AdmissionAfter []byte
-		EstimatedRunMicros              int64
-		ValidUntil                      time.Time
-	}{"DeploymentPolicyStoreAdmissionV1", before.document, after.document, state.document, receipt, postReceipt, s.estimate, until})
+		Schema                             string
+		Before, After, State, PolicyAccess json.RawMessage
+		AdmissionBefore, AdmissionAfter    []byte
+		EstimatedRunMicros                 int64
+		ValidUntil                         time.Time
+	}{"DeploymentPolicyStoreAdmissionV1", before.document, after.document, state.document, policyAccess.JSON(), receipt, postReceipt, s.estimate, until})
 	final := l.read.clock().UTC()
 	if err != nil || callCtx.Err() != nil || final.Before(l.last) || !final.Before(until) || !state.freshForSeedState(l.approval, l.original, final) || !s.alive() {
 		return fail()

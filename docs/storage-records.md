@@ -156,3 +156,10 @@ state, ownership and the other seed before saving verification. Any failure
 disables further use of the store; dispatched failures preserve the original
 response for explicit investigation. The store cannot acquire or release locks
 and does not enable public apply.
+
+Lock permissions do not establish policy permissions. Initial seeding separately
+checks bucket read access and object read/create access for the exact approved
+policy and cost-ceiling names, including known allow, deny and principal access
+boundary decisions. It does not require policy overwrite/delete permission.
+Original bucket and authenticated identity checks bracket this evaluation;
+missing or uncertain access blocks the store before upload.

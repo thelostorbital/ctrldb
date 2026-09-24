@@ -36,6 +36,11 @@ func newPolicyStoreFixture(t *testing.T, mode string) policyStoreFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	permissionFault := ""
+	if mode == "policy-permission" {
+		permissionFault = "denied-4"
+	}
+	installPolicyAccessSDK(t, f.store.read, f.sdk, f.store.approval, f.store.original, permissionFault)
 	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'" }
 	marker := filepath.Join(f.store.directory.Path(), "policy-writes")
 	fixture := policyStoreFixture{lock: f, store: s, marker: marker}
@@ -157,7 +162,7 @@ func TestDeploymentPolicyStoreCreatesAndReadsBothOriginalSeeds(t *testing.T) {
 }
 
 func TestDeploymentPolicyStoreRefusesBeforeUpload(t *testing.T) {
-	for _, mode := range []string{"preexisting", "denied", "released", "expired", "wrong-content", "wrong-name", "changed-lock"} {
+	for _, mode := range []string{"preexisting", "denied", "policy-permission", "released", "expired", "wrong-content", "wrong-name", "changed-lock"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newPolicyStoreFixture(t, mode)
 			seed := f.store.seeds[0]

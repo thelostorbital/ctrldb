@@ -75,7 +75,17 @@ func (t sdkDeploymentLockInsertTarget) requestJSON() ([]byte, error) {
 // establish bucket custody or turn a later describe result into creation proof.
 func parseDeploymentLockSubmission(raw []byte, target sdkDeploymentLockInsertTarget, dispatched, received time.Time) (control.ObjectDescriptor, error) {
 	fail := func() (control.ObjectDescriptor, error) { return control.ObjectDescriptor{}, errDeploymentLockInsert }
-	if !target.valid() || !iamValidUTC(dispatched) || !iamValidUTC(received) || received.Before(dispatched) || received.Sub(dispatched) > 30*time.Second || len(raw) > 16<<10 {
+	if !target.valid() {
+		return fail()
+	}
+	return parseDeploymentObjectSubmission(raw, target.Bucket, target.Object, target.ExpectedGeneration, target.Content, dispatched, received)
+}
+
+// Parse only the original bounded upload response. Callers validate their closed
+// request type first and independently verify current generation and content.
+func parseDeploymentObjectSubmission(raw []byte, bucket, object string, expected uint64, content []byte, dispatched, received time.Time) (control.ObjectDescriptor, error) {
+	fail := func() (control.ObjectDescriptor, error) { return control.ObjectDescriptor{}, errDeploymentLockInsert }
+	if !iamValidUTC(dispatched) || !iamValidUTC(received) || received.Before(dispatched) || received.Sub(dispatched) > 30*time.Second || len(raw) > 16<<10 {
 		return fail()
 	}
 	var fields map[string]json.RawMessage
@@ -97,18 +107,18 @@ func parseDeploymentLockSubmission(raw []byte, target sdkDeploymentLockInsertTar
 		Created        string `json:"timeCreated"`
 		ContentType    string `json:"contentType"`
 	}
-	if decodeProviderJSON(raw, &w, false) != nil || w.Bucket != target.Bucket || w.Name != target.Object || w.ContentType != "application/json" || w.Metageneration != "1" {
+	if decodeProviderJSON(raw, &w, false) != nil || w.Bucket != bucket || w.Name != object || w.ContentType != "application/json" || w.Metageneration != "1" {
 		return fail()
 	}
 	generation, err := strconv.ParseInt(w.Generation, 10, 64)
 	size, sizeErr := strconv.ParseInt(w.Size, 10, 64)
 	checksum, crcErr := base64.StdEncoding.DecodeString(w.CRC32C)
 	created, timeErr := time.Parse(time.RFC3339Nano, w.Created)
-	if err != nil || generation <= 0 || uint64(generation) == target.ExpectedGeneration || strconv.FormatInt(generation, 10) != w.Generation || sizeErr != nil || strconv.FormatInt(size, 10) != w.Size || crcErr != nil || len(checksum) != 4 || base64.StdEncoding.EncodeToString(checksum) != w.CRC32C || timeErr != nil || !iamValidUTC(created) || created.Before(dispatched) || created.After(received) {
+	if err != nil || generation <= 0 || uint64(generation) == expected || strconv.FormatInt(generation, 10) != w.Generation || sizeErr != nil || strconv.FormatInt(size, 10) != w.Size || crcErr != nil || len(checksum) != 4 || base64.StdEncoding.EncodeToString(checksum) != w.CRC32C || timeErr != nil || !iamValidUTC(created) || created.Before(dispatched) || created.After(received) {
 		return fail()
 	}
 	descriptor := control.ObjectDescriptor{Generation: control.Generation(generation), Size: size, CRC32C: binary.BigEndian.Uint32(checksum), TimeCreated: created.UTC()}
-	if !descriptor.MatchesContent(target.Content) {
+	if !descriptor.MatchesContent(content) {
 		return fail()
 	}
 	return descriptor, nil

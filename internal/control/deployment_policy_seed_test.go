@@ -49,7 +49,7 @@ func (p *policySeedProbe) RevalidatePolicySeeds(ctx context.Context, a Deploymen
 		}
 	case "first drift":
 		if p.gates == 2 {
-			seeds, err := deploymentPolicySeeds(a, estimate, p.clock.Now())
+			seeds, err := DeploymentPolicySeedObjects(a, estimate, p.clock.Now())
 			if err != nil {
 				return nil, time.Time{}, err
 			}
@@ -156,7 +156,7 @@ func TestDeploymentPolicySeedStepPreservesOriginalAcquisitionAndWrites(t *testin
 	for _, fault := range []string{"none", "denied", "second denied", "expired", "backward", "receipt", "ambiguous", "second ambiguous", "canceled", "late", "bad descriptor", "intent drift", "readback", "pair drift", "late orphan", "first drift", "preexisting policy", "preexisting ceiling", "orphan result", "canceled before"} {
 		t.Run(fault, func(t *testing.T) {
 			step, p, owner, ctx := policySeedFixture(t, fault)
-			seeds, err := deploymentPolicySeeds(step.approval, 123, p.clock.Now())
+			seeds, err := DeploymentPolicySeedObjects(step.approval, 123, p.clock.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -275,7 +275,7 @@ func TestDeploymentPolicySeedsBindApprovedPolicyAndRejectInvalidInputs(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	seeds, err := deploymentPolicySeeds(a, 123, clock.Now())
+	seeds, err := DeploymentPolicySeedObjects(a, 123, clock.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestDeploymentPolicySeedsBindApprovedPolicyAndRejectInvalidInputs(t *testin
 		case "over-ceiling":
 			estimate = review.MonthlyCostCeilingMicros + 1
 		}
-		if got, err := deploymentPolicySeeds(approval, estimate, at); err == nil || got != nil {
+		if got, err := DeploymentPolicySeedObjects(approval, estimate, at); err == nil || got != nil {
 			t.Fatal("invalid seeds", fault)
 		}
 	}

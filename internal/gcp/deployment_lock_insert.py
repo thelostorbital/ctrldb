@@ -1,6 +1,6 @@
 # Copyright 2026 CtrlBoard.dev
 # SPDX-License-Identifier: Apache-2.0
-"""Conditional single-request lock upload; caller owns admission and durable intent."""
+"""Conditional lock/initial-policy upload; caller owns admission and durable intent."""
 import base64
 import io
 import json
@@ -33,7 +33,7 @@ def insert(root, target):
     properties.VALUES.api_endpoint_overrides.storage.Set("https://storage.googleapis.com/storage/v1/")
     content = base64.b64decode(target["content"], validate=True)
     if not content or len(content) > 32768:
-        raise ValueError("invalid lock content size")
+        raise ValueError("invalid object content size")
     upload = transfer.Upload.FromStream(io.BytesIO(content), "application/json",
                                         total_size=len(content), num_retries=0)
     upload.strategy = transfer.SIMPLE_UPLOAD
@@ -54,7 +54,7 @@ def main():
         root, text = sys.argv[1:]
         print(insert(root, json.loads(text)))
     except Exception:
-        sys.stderr.write("lock write outcome unknown; investigate before retrying\n")
+        sys.stderr.write("object write outcome unknown; investigate before retrying\n")
         sys.exit(1)
 
 

@@ -39,31 +39,34 @@ RESPONSE = dict(bucket=TARGET["bucket"], name=TARGET["object"], generation="1234
 
 
 class HTTP:
-    def __init__(self, status):
+    def __init__(self, status, response):
         self.connections = {}
         self.calls = []
         self.status = status
+        self.response = response
 
     def request(self, uri, method="GET", body=None, headers=None, **kwargs):
         self.calls.append((uri, method, body, headers))
         if self.status == "transport":
             raise OSError("synthetic connection loss after dispatch")
         return httplib2.Response({"status": str(self.status), "content-type": "application/json"}), json.dumps(
-            RESPONSE if self.status == 200 else
+            self.response if self.status == 200 else
             {"error": {"code": self.status, "message": "synthetic failure"}}).encode()
 
 
 class DeploymentLockInsertSDKTest(unittest.TestCase):
-    def run_bridge(self, status, generation):
-        http = HTTP(status)
+    def run_bridge(self, status, generation, object_name=None, content=CONTENT):
+        target = dict(TARGET, expectedGeneration=generation, object=object_name or TARGET["object"],
+                      content=base64.b64encode(content).decode())
+        response = dict(RESPONSE, name=target["object"], size=str(len(content)))
+        http = HTTP(status, response)
         client = storage_v1_client.StorageV1(get_credentials=False, http=http)
-        target = dict(TARGET, expectedGeneration=generation)
         with mock.patch.object(apis, "GetClientInstance", return_value=client) as get, mock.patch.object(
             creds_context_managers, "CredentialProvidersManager", return_value=contextlib.nullcontext()
         ):
             if status == 200:
                 self.assertEqual(json.loads(bridge.insert(ROOT, target)),
-                                 dict(RESPONSE, timeCreated="2026-09-01T00:00:00+00:00"))
+                                 dict(response, timeCreated="2026-09-01T00:00:00+00:00"))
             else:
                 with self.assertRaises(Exception):
                     bridge.insert(ROOT, target)
@@ -92,7 +95,7 @@ class DeploymentLockInsertSDKTest(unittest.TestCase):
         self.assertEqual(len(parts), 2)
         self.assertEqual(json.loads(parts[0].get_payload(decode=True)),
                          {"contentType": "application/json", "crc32c": TARGET["crc32c"]})
-        self.assertEqual(parts[1].get_payload(decode=True), CONTENT)
+        self.assertEqual(parts[1].get_payload(decode=True), content)
 
     def test_create_and_conditional_replace(self):
         for generation in (0, 1234567890123456, 9223372036854775807):
@@ -104,6 +107,19 @@ class DeploymentLockInsertSDKTest(unittest.TestCase):
         self.assertFalse(properties.VALUES.core.log_http.GetBool())
         self.assertFalse(properties.VALUES.auth.disable_ssl_validation.GetBool())
         self.assertFalse(properties.VALUES.auth.impersonate_service_account.Get())
+
+    def test_initial_policy_seeds_are_create_only_and_never_retried(self):
+        for name, value in (
+            ("manifest-approved.json", dict(schema="ctrldb.ctrlboard.dev/approved-policy/v1",
+                sha256="a" * 64, approvedBy=TARGET["account"], planId="plan-1111111111111111")),
+            ("cost-ceiling.json", dict(schema="ctrldb.ctrlboard.dev/cost-ceiling/v1",
+                environment="staging", ceilingMicros=300000000, estimatedRunMicros=123,
+                currency="USD", approvedBy=TARGET["account"], planId="plan-1111111111111111")),
+        ):
+            content = json.dumps(value, separators=(",", ":")).encode()
+            for status in (200, 403, 412, 500, "transport"):
+                with self.subTest(name=name, status=status):
+                    self.run_bridge(status, 0, "policy/staging/" + name, content)
 
     def test_no_retry_on_precondition_permission_or_transient_failure(self):
         for status in (403, 404, 409, 412, 429, 500, 503, "transport"):

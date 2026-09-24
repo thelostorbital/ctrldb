@@ -49,7 +49,10 @@ type deploymentPolicySeedStep struct {
 	last      time.Time
 }
 
-func deploymentPolicySeeds(a DeploymentApproval, estimate int64, at time.Time) ([]SeedObject, error) {
+// DeploymentPolicySeedObjects renders the two initial policy records from
+// exact deployment consent. It performs no I/O and establishes no spending,
+// ownership or mutation authority; the execution gate must prove those.
+func DeploymentPolicySeedObjects(a DeploymentApproval, estimate int64, at time.Time) ([]SeedObject, error) {
 	if !a.ValidAt(at) || estimate < 0 {
 		return nil, ErrSeedIncompatible
 	}
@@ -85,7 +88,7 @@ func newDeploymentPolicySeedStep(owner *DeploymentOwnership, a DeploymentApprova
 		return nil, ErrSeedIncompatible
 	}
 	at := clock().UTC()
-	if _, err := deploymentPolicySeeds(a, estimate, at); err != nil {
+	if _, err := DeploymentPolicySeedObjects(a, estimate, at); err != nil {
 		return nil, err
 	}
 	owner.mu.Lock()
@@ -213,7 +216,7 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 	if !s.vacant("intent", "0.intent", "0.result", "0.verified", "1.intent", "1.result", "1.verified", "verified") {
 		return fail(nil)
 	}
-	seeds, err := deploymentPolicySeeds(s.approval, s.estimate, s.last)
+	seeds, err := DeploymentPolicySeedObjects(s.approval, s.estimate, s.last)
 	if err != nil {
 		return fail(err)
 	}

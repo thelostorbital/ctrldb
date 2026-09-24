@@ -626,12 +626,37 @@ func (boundary *processBoundary) insertDeploymentLock(ctx context.Context, runti
 	if err != nil {
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
+	return boundary.insertDeploymentObject(ctx, runtime, data)
+}
+
+// Only closed lock and initial-policy target renderers call this transport.
+// Data is never accepted from a CLI, saved request, or arbitrary upload API.
+func (boundary *processBoundary) insertDeploymentObject(ctx context.Context, runtime sdkRuntime, data []byte) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", deploymentLockInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
 	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentLockInsert
 	}
 	return append([]byte(nil), result.Stdout...), nil
+}
+
+// insertDeploymentPolicy can create only the two approved initial policy names.
+// Approval controls request binding, not admission; the production caller must
+// establish ownership, current permissions, spending and cleanup, journal the
+// exact intent before dispatch and retain this original response afterward.
+func (boundary *processBoundary) insertDeploymentPolicy(ctx context.Context, runtime sdkRuntime, target sdkDeploymentPolicyInsertTarget, at time.Time) ([]byte, error) {
+	data, err := target.requestJSON(at)
+	if err != nil {
+		return nil, errDeploymentPolicyInsert
+	}
+	raw, err := boundary.insertDeploymentObject(ctx, runtime, data)
+	if err != nil {
+		return raw, errDeploymentPolicyInsert
+	}
+	return raw, nil
 }
 
 // deleteProvisionedNetworkByID is a single-dispatch transport, never a cleanup

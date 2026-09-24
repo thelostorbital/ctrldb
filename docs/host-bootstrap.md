@@ -115,3 +115,23 @@ revocation fences, original cloud resources and mounted volume, trusted
 release/runtime files, and current TLS validity. Production issuance,
 activation and service integration remain pending. An expired activation
 window cannot authorize installation of a retained grant later.
+
+### Read-only host prerequisites
+
+`SignedBootAuthorization.InspectHost` combines the native root Linux AMD64
+checks for the signed fixed files, installed release, pinned runtime, kernel,
+original VM and disk identities, mounted volume, metadata network identity,
+and current TLS material. The signed configuration also binds the private
+address, replica-set name, member DNS name, and compiled MongoDB configuration.
+TLS parsing uses bytes whose hashes match that configuration; expired or
+mismatched certificates and invalid replica keys produce no observation.
+The bounded observation expires no later than the resource observation or
+certificate expiry. Checks revalidate local runtime, volume and file identity;
+they do not constitute an atomic snapshot.
+
+This composition performs no writes, mounting or service startup. It still
+requires integration with independently verified activation, operation fences,
+revocation, protection and completion before it can guard a real reboot.
+Metadata network checks do not prove firewall policy or absence of public
+exposure. Native composite execution and disposable-GCP reboot acceptance
+remain unverified.

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -33,11 +34,17 @@ func bootAuthorizationFixture(t *testing.T) (BootAuthorization, ed25519.PublicKe
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := BootConfiguration{Resources: bootIdentityFixture(), StackDirectory: layout.StackDirectory(), DataMount: layout.DataMount(), FilesystemUUID: "12345678-1234-1234-1234-123456789abc", ManifestSHA256: strings.Repeat("a", 64), BundleSHA256: strings.Repeat("b", 64), EngineSHA256: engine.SHA256(), RuntimeSHA256: hostruntime.CatalogSHA256()}
+	b := BootConfiguration{PrivateAddress: "10.20.0.2", ReplicaSet: "rsExample", MemberDNS: "mongo.example.internal", Resources: bootIdentityFixture(), StackDirectory: layout.StackDirectory(), DataMount: layout.DataMount(), FilesystemUUID: "12345678-1234-1234-1234-123456789abc", ManifestSHA256: strings.Repeat("a", 64), BundleSHA256: strings.Repeat("b", 64), EngineSHA256: engine.SHA256(), RuntimeSHA256: hostruntime.CatalogSHA256()}
+	stack, err := host.RenderStack(netip.MustParseAddr(b.PrivateAddress), b.ReplicaSet, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range bootFilePaths() {
 		digest := strings.Repeat("c", 64)
 		var data []byte
 		switch path {
+		case "config/mongod.json":
+			data = stack.MongodJSON()
 		case "engine/containerd.toml":
 			data = engine.ContainerdTOML()
 		case "engine/daemon.json":
@@ -79,10 +86,22 @@ func TestBootAuthorizationSeparatesActivationDeadlineFromDurableConfiguration(t 
 	// runtime and TLS verification; this test proves no live boot acceptance.
 }
 func TestBootAuthorizationRejectsSignedUnsupportedConfiguration(t *testing.T) {
-	for _, fault := range []string{"purpose", "operation", "claim", "protection", "completion", "future", "zero time", "empty window", "long window", "project", "disk ID", "stack", "mount", "filesystem", "manifest", "bundle", "engine", "runtime", "missing file", "extra file", "file order", "file path", "file hash", "daemon configuration", "containerd configuration", "CA mismatch"} {
+	for _, fault := range []string{"purpose", "operation", "claim", "protection", "completion", "future", "zero time", "empty window", "long window", "project", "disk ID", "stack", "mount", "filesystem", "manifest", "bundle", "engine", "runtime", "missing file", "extra file", "file order", "file path", "file hash", "daemon configuration", "containerd configuration", "CA mismatch", "public address", "noncanonical address", "replica set", "member DNS", "mongo configuration", "changed private address"} {
 		t.Run(fault, func(t *testing.T) {
 			grant, pub, key, now := bootAuthorizationFixture(t)
 			switch fault {
+			case "public address":
+				grant.Configuration.PrivateAddress = "192.0.2.1"
+			case "noncanonical address":
+				grant.Configuration.PrivateAddress = "::ffff:10.20.0.2"
+			case "replica set":
+				grant.Configuration.ReplicaSet = "invalid replica"
+			case "member DNS":
+				grant.Configuration.MemberDNS = "*.example.internal"
+			case "mongo configuration":
+				grant.Configuration.Files[0].SHA256 = strings.Repeat("0", 64)
+			case "changed private address":
+				grant.Configuration.PrivateAddress = "10.20.0.3"
 			case "purpose":
 				grant.Schema = "HostInitializationAdmissionV1"
 			case "operation":

@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -24,6 +26,9 @@ var errBootAuthorization = errors.New("host boot authorization missing, invalid 
 // to resume installation. File hashes are sensitive-adjacent and belong only in
 // protected host/control records. They never contain credential values.
 type BootConfiguration struct {
+	PrivateAddress string               `json:"privateAddress"`
+	ReplicaSet     string               `json:"replicaSet"`
+	MemberDNS      string               `json:"memberDNS"`
 	Resources      BootResourceIdentity `json:"resources"`
 	StackDirectory string               `json:"stackDirectory"`
 	DataMount      string               `json:"dataMount"`
@@ -70,6 +75,10 @@ func bootFilePaths() []string {
 	return []string{"config/mongod.json", "engine/containerd.toml", "engine/daemon.json", "secrets/mongod-keyfile", "secrets/pbm-agent.yaml", "tls/mongod/ca.pem", "tls/mongod/mongod.pem", "tls/pbm/ca.pem"}
 }
 func (b BootConfiguration) valid() bool {
+	address, err := netip.ParseAddr(b.PrivateAddress)
+	if err != nil || !address.Is4() || !address.IsPrivate() || address.String() != b.PrivateAddress || !replicaPattern.MatchString(b.ReplicaSet) || len(b.MemberDNS) > 253 || !memberPattern.MatchString(b.MemberDNS) || !strings.ContainsAny(b.MemberDNS, "abcdefghijklmnopqrstuvwxyz") {
+		return false
+	}
 	if !b.Resources.valid() || !hostvolume.ValidUUID(b.FilesystemUUID) || !hashPattern.MatchString(b.ManifestSHA256) || !hashPattern.MatchString(b.BundleSHA256) || b.RuntimeSHA256 != hostruntime.CatalogSHA256() {
 		return false
 	}
@@ -79,6 +88,10 @@ func (b BootConfiguration) valid() bool {
 	}
 	engine, err := host.RenderEngine(layout)
 	if err != nil || b.EngineSHA256 != engine.SHA256() {
+		return false
+	}
+	stack, err := host.RenderStack(address, b.ReplicaSet, layout)
+	if err != nil {
 		return false
 	}
 	paths := bootFilePaths()
@@ -93,6 +106,8 @@ func (b BootConfiguration) valid() bool {
 		// catalog; a signature cannot bless different daemon isolation settings.
 		var expected []byte
 		switch file.Path {
+		case "config/mongod.json":
+			expected = stack.MongodJSON()
 		case "engine/containerd.toml":
 			expected = engine.ContainerdTOML()
 		case "engine/daemon.json":

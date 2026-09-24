@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,9 +42,15 @@ func bootFilesFixture(t *testing.T) (*os.Root, BootConfiguration) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stack, err := host.RenderStack(netip.MustParseAddr(config.PrivateAddress), config.ReplicaSet, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, file := range config.Files {
 		data := []byte("synthetic-private-file")
 		switch file.Path {
+		case "config/mongod.json":
+			data = stack.MongodJSON()
 		case "engine/containerd.toml":
 			data = engine.ContainerdTOML()
 		case "engine/daemon.json":

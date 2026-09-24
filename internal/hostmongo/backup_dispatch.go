@@ -94,7 +94,7 @@ func dispatchPBMBackup(ctx context.Context, id Identity, desired host.PBMStorage
 	oid := bson.NewObjectID()
 	at := time.Now().UTC().Unix()
 	backup := BackupIdentity{Name: "ctrldb-" + oid.Hex(), OperationID: oid.Hex()}
-	raw, err := bson.Marshal(bson.D{{Key: "_id", Value: oid}, {Key: "cmd", Value: "backup"}, {Key: "backup", Value: bson.D{{Key: "type", Value: "logical"}, {Key: "base", Value: false}, {Key: "name", Value: backup.Name}, {Key: "compression", Value: "s2"}, {Key: "numParallelColls", Value: int32(1)}}}, {Key: "ts", Value: at}})
+	raw, err := backupCommandDocument(oid, at)
 	if err != nil {
 		return receipt, errBackupDispatch
 	}
@@ -129,7 +129,7 @@ func dispatchPBMBackup(ctx context.Context, id Identity, desired host.PBMStorage
 			err = errBackupDispatch
 		}
 	}()
-	reply, err := command(ctx, bson.D{{Key: "insert", Value: "pbmCmd"}, {Key: "documents", Value: bson.A{bson.Raw(raw)}}, {Key: "ordered", Value: true}, {Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}, {Key: "wtimeout", Value: int32(5000)}}}})
+	reply, err := command(ctx, backupInsertCommand(raw))
 	if err != nil || !acknowledgedPBMInsert(reply) {
 		return receipt, errBackupDispatch
 	}
@@ -178,4 +178,13 @@ func backupDispatchReadback(raw, expected bson.Raw, namespace string) bool {
 	}
 	actual, ok := items[0].DocumentOK()
 	return ok && samePBMDocument(actual, expected)
+}
+
+func backupCommandDocument(oid bson.ObjectID, at int64) (bson.Raw, error) {
+	backup := BackupIdentity{Name: "ctrldb-" + oid.Hex(), OperationID: oid.Hex()}
+	return bson.Marshal(bson.D{{Key: "_id", Value: oid}, {Key: "cmd", Value: "backup"}, {Key: "backup", Value: bson.D{{Key: "type", Value: "logical"}, {Key: "base", Value: false}, {Key: "name", Value: backup.Name}, {Key: "compression", Value: "s2"}, {Key: "numParallelColls", Value: int32(1)}}}, {Key: "ts", Value: at}})
+}
+
+func backupInsertCommand(raw bson.Raw) bson.D {
+	return bson.D{{Key: "insert", Value: "pbmCmd"}, {Key: "documents", Value: bson.A{bson.Raw(raw)}}, {Key: "ordered", Value: true}, {Key: "writeConcern", Value: bson.D{{Key: "w", Value: "majority"}, {Key: "wtimeout", Value: int32(5000)}}}}
 }

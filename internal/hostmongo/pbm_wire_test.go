@@ -162,14 +162,14 @@ func (f *pbmWireFixture) serve(conn net.Conn) {
 			return
 		}
 		response := bson.D{{Key: "ok", Value: 1}, {Key: "isWritablePrimary", Value: true}, {Key: "ismaster", Value: true}, {Key: "minWireVersion", Value: 0}, {Key: "maxWireVersion", Value: 25}, {Key: "setName", Value: "example"}, {Key: "hosts", Value: bson.A{"127.0.0.1:27017"}}, {Key: "me", Value: "127.0.0.1:27017"}, {Key: "logicalSessionTimeoutMinutes", Value: 30}}
-		if textIs(command.Lookup("find"), "pbmAgents") || textIs(command.Lookup("find"), "pbmConfig") || textIs(command.Lookup("insert"), "pbmConfig") || textIs(command.Lookup("listIndexes"), "pbmConfig") {
+		if textIs(command.Lookup("insert"), "pbmCmd") || textIs(command.Lookup("find"), "pbmCmd") || textIs(command.Lookup("find"), "pbmBackups") || textIs(command.Lookup("find"), "pbmAgents") || textIs(command.Lookup("find"), "pbmConfig") || textIs(command.Lookup("insert"), "pbmConfig") || textIs(command.Lookup("listIndexes"), "pbmConfig") {
 			select {
 			case f.commands <- append(bson.Raw(nil), command...):
 			default:
 				return
 			}
 			switch {
-			case textIs(command.Lookup("insert"), "pbmConfig"):
+			case textIs(command.Lookup("insert"), "pbmConfig"), textIs(command.Lookup("insert"), "pbmCmd"):
 				if f.dropInsertReply {
 					return
 				}

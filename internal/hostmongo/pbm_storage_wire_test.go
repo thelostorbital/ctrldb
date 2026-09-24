@@ -17,7 +17,7 @@ import (
 // The real pinned driver serializes these production commands. Only the
 // transport/authentication are substituted; this is not live server acceptance.
 func TestPBMStorageDriverWireAndLostInsertReply(t *testing.T) {
-	for _, scenario := range []string{"insert", "lost insert reply", "indexes"} {
+	for _, scenario := range []string{"insert", "lost insert reply", "indexes", "backup insert", "lost backup insert reply"} {
 		t.Run(scenario, func(t *testing.T) {
 			now := time.Now().UTC()
 			ca, err := host.NewAuthority(now, 24*time.Hour)
@@ -32,7 +32,7 @@ func TestPBMStorageDriverWireAndLostInsertReply(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fixture := &pbmWireFixture{commands: make(chan bson.Raw, 8), dropInsertReply: scenario == "lost insert reply"}
+			fixture := &pbmWireFixture{commands: make(chan bson.Raw, 8), dropInsertReply: (scenario == "lost insert reply" || scenario == "lost backup insert reply")}
 			opts.Auth, opts.TLSConfig, opts.Dialer = nil, nil, fixture
 			client, err := mongo.Connect(opts)
 			if err != nil {
@@ -52,13 +52,20 @@ func TestPBMStorageDriverWireAndLostInsertReply(t *testing.T) {
 			_, document := storageFixture(t)
 			raw := rawBSON(t, document)
 			query := pbmStorageInsertCommand(raw)
+			if scenario == "backup insert" || scenario == "lost backup insert reply" {
+				raw, err = backupCommandDocument(bson.NewObjectID(), time.Now().UTC().Unix())
+				if err != nil {
+					t.Fatal(err)
+				}
+				query = backupInsertCommand(raw)
+			}
 			if scenario == "indexes" {
 				query = pbmStorageIndexesCommand()
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			reply, err := pbmCommand(ctx, client.Database("admin"), query)
-			if scenario == "lost insert reply" {
+			if scenario == "lost insert reply" || scenario == "lost backup insert reply" {
 				if err == nil {
 					t.Fatal("lost acknowledgement reported success")
 				}
@@ -101,6 +108,13 @@ func TestPBMStorageDriverWireAndLostInsertReply(t *testing.T) {
 					t.Fatal("index cursor bound changed")
 				}
 				return
+			}
+			collection := "pbmConfig"
+			if scenario == "backup insert" || scenario == "lost backup insert reply" {
+				collection = "pbmCmd"
+			}
+			if !textIs(sent.Lookup("insert"), collection) {
+				t.Fatal("wrong command collection")
 			}
 			docs, err := sent.Lookup("documents").Array().Values()
 			if err != nil || len(docs) != 1 || !bytes.Equal(docs[0].Document(), raw) {

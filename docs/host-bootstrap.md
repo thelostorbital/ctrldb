@@ -169,3 +169,20 @@ This is PBM-reported completion only: stored object integrity, DR copies,
 PITR continuity and successful restoration require separate checks. Backup
 command dispatch and final protection/closure integration remain pending;
 this observer has not yet passed live GCP acceptance.
+
+The database adapter can dispatch one fixed full logical-backup command under
+an operation authority. It allocates and records the command ID and exact bytes
+before insertion, checks for conflicting commands and existing backup metadata,
+and requires fresh revalidation before its majority-acknowledged insert.
+PBM [deduplicates commands by type and whole-second timestamp](https://github.com/percona/percona-backup-mongodb/blob/v2.15.0/pbm/ctrl/recv.go),
+so same-second or future backup commands are explicit conflicts. The adapter
+never adjusts an admitted timestamp to bypass a conflict or retries a request.
+After dispatch, it preserves acknowledgement/readback evidence even when the
+caller is canceled; an uncertain outcome stays uncertain.
+
+This adapter still needs its concrete host/controller authority and scheduling
+integration before CLI use. That authority must prove current process custody,
+exclusive operation ownership, storage protection, deletion/overwrite denial,
+budget and absence of conflicting work. A test authority or saved configuration
+is insufficient. Dispatch acknowledgement is not agent execution, backup
+completion, cleanup safety or restoration proof. No live dispatch is claimed.

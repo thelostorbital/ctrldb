@@ -53,7 +53,7 @@ func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
 }
 
 func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
-	for _, fault := range []string{"none", "only missing allow", "unknown boundary", "missing boundary", "wrong context"} {
+	for _, fault := range []string{"none", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "writer deletion granted"} {
 		t.Run(fault, func(t *testing.T) {
 			client, sdk := testReadClient(t, "valid", 5*time.Second)
 			client.evidenceTTL = 5 * time.Minute
@@ -78,6 +78,14 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 					wire = backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED")
 				} else if probe.Expectation == backupAccessNoGrant || fault == "only missing allow" {
 					wire = backupAccessWire("CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED")
+				}
+				if probe.Probe.Permission == "storage.objects.delete" {
+					if probe.Expectation != backupAccessDenied {
+						t.Fatal("writer deletion exemption remains")
+					}
+					if fault == "writer deletion granted" && (probe.Probe.Principal == r.Home.Writer.Email || probe.Probe.Principal == r.DR.Writer.Email) {
+						wire = backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED")
+					}
 				}
 				row := backupAccessSDKRow(t, common, probe.Probe, wire)
 				switch fault {

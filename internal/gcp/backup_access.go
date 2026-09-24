@@ -94,11 +94,9 @@ func backupAccessProbes(account string, r BackupConfigurationRequest) ([]backupA
 			for _, permission := range []string{"storage.buckets.delete", "storage.buckets.update", "storage.buckets.setIamPolicy", "storage.buckets.deleteTagBinding"} {
 				add(principal, permission, bucket, "Bucket", backupAccessDenied)
 			}
-			expected := backupAccessDenied
-			if principal == request.Writer.Email {
-				expected = backupAccessGranted
-			}
-			add(principal, "storage.objects.delete", bucket+"/objects/"+prefix+"/ctrldb-permission-probe", "Object", expected)
+			// Phase 1 never grants vendor cleanup/retention deletion. Denying
+			// delete also prevents replacing an existing object via create.
+			add(principal, "storage.objects.delete", bucket+"/objects/"+prefix+"/ctrldb-permission-probe", "Object", backupAccessDenied)
 		}
 		for _, permission := range []string{"storage.objects.create", "storage.objects.get", "storage.objects.update"} {
 			add(request.Writer.Email, permission, bucket+"/objects/"+prefix+"/ctrldb-permission-probe", "Object", backupAccessGranted)

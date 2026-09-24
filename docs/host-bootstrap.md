@@ -211,3 +211,19 @@ The concrete provider-verification issuer remains required before CLI use.
 Signing arbitrary hashes does not establish provider protection or budget authority.
 This native composition has not yet been verified on GCP, and does not establish
 backup completion, scheduler durability, restore success or safe lock release.
+
+### Backup writers and deletion
+
+The phase-1 backup policy denies object deletion to every principal, including
+PBM and transfer writers, on each protected bucket. Admission requires explicit
+deny results for these writers; an old policy with a writer exception is refused
+and is never rewritten automatically. Existing object replacement also requires
+`storage.objects.delete` alongside create permission in
+[Cloud Storage](https://docs.cloud.google.com/storage/docs/access-control/iam-permissions).
+
+This prevents vendor failure cleanup or retention from deleting recovery objects
+without the separate ownership and cleanup checks. Failed attempts can leave
+partial objects; retain their original identities for investigation. Automatic
+PBM deletion remains unavailable, and storage use is not bounded by retention
+previews. Successful backup, PITR, and transfer behavior under these restrictions
+still requires live verification before release.

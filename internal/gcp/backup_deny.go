@@ -40,8 +40,9 @@ type BackupDenyRequest struct {
 }
 
 // BackupDenyPolicy exposes a create body and compare-only observation. It has
-// no update, delete, activation or bypass operation. Writer incarnation is
-// bound separately because the provider's deny principal syntax uses email.
+// no update, delete, activation or bypass operation. Phase-1 writers have no
+// deletion exception: vendor cleanup and overwrite must not bypass ownership.
+// Writer incarnation is still bound to the corresponding allow-policy evidence.
 type BackupDenyPolicy struct {
 	body       []byte
 	name       string
@@ -127,7 +128,7 @@ func RenderBackupDenyPolicy(r BackupDenyRequest) (BackupDenyPolicy, error) {
 		DisplayName: "CtrlDB " + r.Class + " protection",
 		Annotations: map[string]string{"ctrldb-environment": c.Environment(), "ctrldb-bucket-class": r.Class},
 		Rules: []backupPolicyRule{
-			{backupDenyRule{DeniedPrincipals: []string{"principalSet://goog/public:all"}, ExceptionPrincipals: []string{"principal://iam.googleapis.com/projects/-/serviceAccounts/" + writer}, DeniedPermissions: []string{"storage.googleapis.com/objects.delete"}, DenialCondition: condition}},
+			{backupDenyRule{DeniedPrincipals: []string{"principalSet://goog/public:all"}, DeniedPermissions: []string{"storage.googleapis.com/objects.delete"}, DenialCondition: condition}},
 			{backupDenyRule{DeniedPrincipals: []string{"principalSet://goog/public:all"}, DeniedPermissions: []string{"storage.googleapis.com/buckets.delete", "storage.googleapis.com/buckets.update", "storage.googleapis.com/buckets.setIamPolicy", "storage.googleapis.com/buckets.deleteTagBinding"}, DenialCondition: condition}},
 		},
 	}

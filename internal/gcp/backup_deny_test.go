@@ -55,7 +55,7 @@ func backupDenyManifest(t *testing.T, c config.ProvisioningConfiguration, edit f
 	}
 	return got
 }
-func TestBackupDenySeparatesObjectWriterFromBucketAdministration(t *testing.T) {
+func TestBackupDenyProtectsObjectsFromEveryPrincipalIncludingWriters(t *testing.T) {
 	for _, class := range []string{BackupHome, BackupDR} {
 		t.Run(class, func(t *testing.T) {
 			r := backupDenyFixture(t, class)
@@ -81,12 +81,8 @@ func TestBackupDenySeparatesObjectWriterFromBucketAdministration(t *testing.T) {
 				}
 				for _, permission := range d.DeniedPermissions {
 					seen[permission] = true
-					if permission == "storage.googleapis.com/objects.delete" {
-						if len(d.ExceptionPrincipals) != 1 || d.ExceptionPrincipals[0] != "principal://iam.googleapis.com/projects/-/serviceAccounts/"+r.Writer.Email {
-							t.Fatal("object writer changed")
-						}
-					} else if len(d.ExceptionPrincipals) != 0 {
-						t.Fatal("writer can administer bucket")
+					if len(d.ExceptionPrincipals) != 0 {
+						t.Fatal("principal can delete objects or administer bucket")
 					}
 				}
 			}
@@ -172,7 +168,7 @@ func TestActiveBackupDenyComparisonIsExactAndNeverRepairs(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
-	for _, fault := range []string{"none", "reordered", "name", "uid", "kind", "etag", "deleted", "future", "missing time", "rule", "permission", "condition", "admin exception", "duplicate principal", "unknown", "wrong case", "duplicate key", "trailing"} {
+	for _, fault := range []string{"none", "reordered", "name", "uid", "kind", "etag", "deleted", "future", "missing time", "rule", "permission", "condition", "admin exception", "writer exception", "duplicate principal", "unknown", "wrong case", "duplicate key", "trailing"} {
 		t.Run(fault, func(t *testing.T) {
 			w := backupPolicyResponse(t, p)
 			rules := w["rules"].([]any)
@@ -206,6 +202,15 @@ func TestActiveBackupDenyComparisonIsExactAndNeverRepairs(t *testing.T) {
 				rule["denialCondition"].(map[string]any)["expression"] = "false"
 			case "admin exception":
 				rule["exceptionPrincipals"] = []any{"principal://goog/subject/owner@example.invalid"}
+			case "writer exception":
+				for _, value := range rules {
+					candidate := value.(map[string]any)["denyRule"].(map[string]any)
+					for _, permission := range candidate["deniedPermissions"].([]any) {
+						if permission == "storage.googleapis.com/objects.delete" {
+							candidate["exceptionPrincipals"] = []any{"principal://iam.googleapis.com/projects/-/serviceAccounts/ctrldb-transfer@example-project.iam.gserviceaccount.com"}
+						}
+					}
+				}
 			case "duplicate principal":
 				rule["deniedPrincipals"] = []any{"principalSet://goog/public:all", "principalSet://goog/public:all"}
 			case "unknown":

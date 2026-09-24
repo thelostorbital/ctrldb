@@ -136,7 +136,8 @@ transport success; ambiguous results never trigger automatic retries. Independen
 readback must match the original returned generation and intended bytes between
 unchanged current-generation observations. This journal verifies individual
 object creation evidence, not completion of the policy pair or authorization to
-apply a deployment. The production store and complete admission remain pending.
+apply a deployment. Complete production admission and controller factory
+integration remain pending.
 
 The initial-policy reader can observe an empty or partially seeded pair without
 treating it as a completed policy. It checks both records' presence and original
@@ -144,3 +145,14 @@ generations twice, inside the same bucket and identity checks. Present records
 must exactly match the approved initial bytes and estimate; absence never
 permits adoption of a preexisting record. The completed-policy reader continues
 to require both valid records.
+
+The private initial-policy store connects these readers and upload journals to
+the same acquired deployment lock. It checks ownership and admission around
+policy inspection, records admission with each write, and bounds work by the
+held lease. The first create requires both records to be absent; subsequent
+creates preserve this store's original generations. Matching preexisting records
+are never adopted. After an upload, the store verifies original readback, bucket
+state, ownership and the other seed before saving verification. Any failure
+disables further use of the store; dispatched failures preserve the original
+response for explicit investigation. The store cannot acquire or release locks
+and does not enable public apply.

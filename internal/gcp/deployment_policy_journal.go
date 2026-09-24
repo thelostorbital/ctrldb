@@ -58,7 +58,7 @@ func prepareDeploymentPolicyWriteJournal(directory control.StateDirectory, targe
 		return fail()
 	}
 	j := &deploymentPolicyWriteJournal{deploymentWriteJournalFiles: &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-policy-" + hex.EncodeToString(digest[:]), records: map[string]deploymentLockJournalFile{}}, target: target, started: at, until: until}
-	for _, kind := range []string{"intent", "response", "submission", "readback", "verification"} {
+	for _, kind := range []string{"intent", "admission", "response", "submission", "readback", "verification"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail()
 		}
@@ -133,10 +133,15 @@ func (j *deploymentPolicyWriteJournal) execute(ctx context.Context, boundary *pr
 	}
 	intentHash := sha256.Sum256(j.records["intent"].data)
 	responseHash := sha256.Sum256(j.records["response"].data)
+	admissionHash := ""
+	if saved, ok := j.records["admission"]; ok {
+		digest := sha256.Sum256(saved.data)
+		admissionHash = hex.EncodeToString(digest[:])
+	}
 	if j.write("submission", struct {
-		Schema, IntentSHA256, ResponseSHA256 string
-		Descriptor                           control.ObjectDescriptor
-	}{"DeploymentPolicySubmissionV1", hex.EncodeToString(intentHash[:]), hex.EncodeToString(responseHash[:]), descriptor}) != nil {
+		Schema, IntentSHA256, ResponseSHA256, AdmissionSHA256 string
+		Descriptor                                            control.ObjectDescriptor
+	}{"DeploymentPolicySubmissionV1", hex.EncodeToString(intentHash[:]), hex.EncodeToString(responseHash[:]), admissionHash, descriptor}) != nil {
 		return fail(raw)
 	}
 	finished := clock().UTC()
@@ -166,7 +171,7 @@ func (j *deploymentPolicyWriteJournal) verifyReadback(ctx context.Context, c *Re
 		return fail()
 	}
 	j.readbackAttempted = true
-	if ctx == nil || ctx.Err() != nil || c == nil || c.clock == nil || c.evidenceTTL <= 0 || c.commandTimeout <= 0 || j.submitted == nil || c.boundary != j.writeBoundary || !j.writeRuntime.matches(c.boundary) || len(j.records) != 3 || !j.unchanged() {
+	if ctx == nil || ctx.Err() != nil || c == nil || c.clock == nil || c.evidenceTTL <= 0 || c.commandTimeout <= 0 || j.submitted == nil || c.boundary != j.writeBoundary || !j.writeRuntime.matches(c.boundary) || (len(j.records) != 3 && (len(j.records) != 4 || len(j.records["admission"].data) == 0)) || !j.unchanged() {
 		return fail()
 	}
 	started := c.clock().UTC()

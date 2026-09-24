@@ -1,0 +1,289 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+)
+
+type policyStoreFixture struct {
+	lock                      deploymentStoreFixture
+	store                     *deploymentPolicyStore
+	metadata, rows, responses []string
+	marker                    string
+}
+
+func newPolicyStoreFixture(t *testing.T, mode string) policyStoreFixture {
+	t.Helper()
+	f := newDeploymentStoreFixture(t, false)
+	if _, err := f.store.CompareAndSwap(context.Background(), 124, f.records[0]); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newDeploymentPolicyStore(f.store, 123)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'" }
+	marker := filepath.Join(f.store.directory.Path(), "policy-writes")
+	fixture := policyStoreFixture{lock: f, store: s, marker: marker}
+	targets := make([]sdkDeploymentPolicyInsertTarget, 2)
+	for i, seed := range s.seeds {
+		target := sdkDeploymentPolicyInsertTarget{Approval: f.store.approval, EstimatedRunMicros: 123, Bucket: f.store.original.Identity.Name, Object: seed.Name.String(), Content: seed.Content}
+		targets[i] = target
+		request, err := target.requestJSON(*f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var input struct{ CRC32C string }
+		if json.Unmarshal(request, &input) != nil {
+			t.Fatal("fixture")
+		}
+		wire := map[string]any{"bucket": target.Bucket, "name": target.Object, "generation": strconv.Itoa(201 + i), "metageneration": "1", "size": strconv.Itoa(len(seed.Content)), "crc32c": input.CRC32C, "timeCreated": f.now.Format(time.RFC3339Nano), "contentType": "application/json"}
+		response, err := json.Marshal(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.responses = append(fixture.responses, string(response))
+		wire["crc32c_hash"] = wire["crc32c"]
+		delete(wire, "crc32c")
+		delete(wire, "contentType")
+		row, err := json.Marshal([]any{wire})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.rows = append(fixture.rows, string(row))
+		path := filepath.Join(f.store.directory.Path(), "policy-meta-"+strconv.Itoa(i))
+		fixture.metadata = append(fixture.metadata, path)
+		if err := os.WriteFile(path, []byte("[]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		pinned := objectURL(target.Bucket, target.Object) + "#" + strconv.Itoa(201+i)
+		scriptResponse(t, f.sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(seed.Content), 0)
+	}
+	if mode == "preexisting" {
+		if err := os.WriteFile(fixture.metadata[1], []byte(fixture.rows[1]), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "#!/bin/sh\nif [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\n"
+	for i, target := range targets {
+		request, _ := target.requestJSON(*f.now)
+		script += "if [ \"$6\" = " + quote(string(request)) + " ]; then\n[ \"$(cat " + quote(fixture.metadata[i]) + ")\" = '[]' ] || exit 87\nprintf '%s' " + quote(fixture.rows[i]) + " > " + quote(fixture.metadata[i]) + "\nprintf x >> " + quote(marker) + "\nprintf '%s' " + quote(fixture.responses[i]) + "\n"
+		switch mode {
+		case "ambiguous":
+			script += "exit 23\n"
+		case "competing":
+			if i == 0 {
+				script += "printf '%s' " + quote(fixture.rows[1]) + " > " + quote(fixture.metadata[1]) + "\n"
+			}
+		case "lost-lock":
+			script += "printf '[]' > " + quote(f.metadata) + "\n"
+		case "journal-failure":
+			script += "for intent in " + quote(f.store.directory.Path()) + "/deployment-policy-*.intent.json; do mkdir \"${intent%.intent.json}.response.json\"; done\n"
+		}
+		script += "exit 0\nfi\n"
+	}
+	script += "exit 88\nelif [ \"$4\" = " + quote(sdkRecordReadProgram) + " ]; then\n"
+	lockName, _ := control.LockObjectName(f.store.approval.Scope().Environment)
+	names := []string{lockName.String(), s.seeds[0].Name.String(), s.seeds[1].Name.String()}
+	paths := []string{f.metadata, fixture.metadata[0], fixture.metadata[1]}
+	for i, name := range names {
+		target := sdkRecordReadTarget{Account: f.store.approval.Scope().Account, Project: f.store.approval.Scope().Project, Bucket: f.store.original.Identity.Name, Object: name, Mode: "get"}
+		raw, _ := json.Marshal(target)
+		script += "if [ \"$6\" = " + quote(string(raw)) + " ]; then cat " + quote(paths[i]) + "; exit 0; fi\n"
+	}
+	script += "fi\nexit 89\n"
+	if err := os.WriteFile(f.store.runtime.python, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
+func TestDeploymentPolicyStoreCreatesAndReadsBothOriginalSeeds(t *testing.T) {
+	f := newPolicyStoreFixture(t, "")
+	for _, seed := range f.store.seeds {
+		if _, err := f.store.Read(context.Background(), seed.Name); !errors.Is(err, control.ErrObjectNotFound) {
+			t.Fatal("initial absence", err)
+		}
+	}
+	for i, seed := range f.store.seeds {
+		descriptor, err := f.store.Create(context.Background(), seed.Name, seed.Content)
+		if err != nil || uint64(descriptor.Generation) != uint64(201+i) {
+			t.Fatal("create", err)
+		}
+		object, err := f.store.Read(context.Background(), seed.Name)
+		if err != nil || object.Descriptor != descriptor || !bytes.Equal(object.Content, seed.Content) {
+			t.Fatal("original read", err)
+		}
+		object.Content[0] = '!'
+		if !json.Valid(seed.Content) {
+			t.Fatal("caller altered approved seed")
+		}
+	}
+	writes, _ := os.ReadFile(f.marker)
+	if string(writes) != "xx" {
+		t.Fatal("incorrect policy dispatch count")
+	}
+	if f.lock.store.released || f.lock.store.owned.Record.State != control.LockStateHeld {
+		t.Fatal("policy store released ownership")
+	}
+	for _, kind := range []string{"intent", "admission", "response", "submission", "readback", "verification"} {
+		files, err := filepath.Glob(filepath.Join(f.lock.store.directory.Path(), "deployment-policy-*."+kind+".json"))
+		if err != nil || len(files) != 2 {
+			t.Fatal("missing durable records", kind, err)
+		}
+	}
+	seed := f.store.seeds[0]
+	if _, err := f.store.Create(context.Background(), seed.Name, seed.Content); err == nil {
+		t.Fatal("original overwritten")
+	}
+	writes, _ = os.ReadFile(f.marker)
+	if string(writes) != "xx" {
+		t.Fatal("repeated create dispatched")
+	}
+}
+
+func TestDeploymentPolicyStoreRefusesBeforeUpload(t *testing.T) {
+	for _, mode := range []string{"preexisting", "denied", "released", "expired", "wrong-content", "wrong-name", "changed-lock"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newPolicyStoreFixture(t, mode)
+			seed := f.store.seeds[0]
+			switch mode {
+			case "denied":
+				f.lock.gate.deny = true
+			case "released":
+				f.lock.store.released = true
+			case "expired":
+				*f.lock.now = *f.lock.store.owned.Record.LeaseUntil
+			case "wrong-content":
+				seed.Content = []byte("{}")
+			case "wrong-name":
+				seed.Name, _ = control.LockObjectName(f.lock.store.approval.Scope().Environment)
+			case "changed-lock":
+				if err := os.WriteFile(f.lock.metadata, []byte("[]"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.store.Create(context.Background(), seed.Name, seed.Content); err == nil {
+				t.Fatal("unsafe create")
+			}
+			if _, err := os.Stat(f.marker); !os.IsNotExist(err) {
+				t.Fatal("rejected write dispatched")
+			}
+			if _, err := f.store.Read(context.Background(), f.store.seeds[0].Name); err == nil {
+				t.Fatal("failed store reused")
+			}
+		})
+	}
+}
+
+func TestDeploymentPolicyStorePreservesAmbiguousWritesWithoutRetry(t *testing.T) {
+	for _, mode := range []string{"ambiguous", "journal-failure", "competing", "lost-lock"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newPolicyStoreFixture(t, mode)
+			seed := f.store.seeds[0]
+			d, err := f.store.Create(context.Background(), seed.Name, seed.Content)
+			var evidence interface{ OriginalResponse() []byte }
+			if err == nil || d.Generation != 0 || !errors.As(err, &evidence) || string(evidence.OriginalResponse()) != f.responses[0] {
+				t.Fatal("ambiguous evidence lost", err)
+			}
+			if fmt.Sprintf("%#v", err) != errDeploymentPolicyInsert.Error() {
+				t.Fatal("debug evidence leak")
+			}
+			copied := evidence.OriginalResponse()
+			copied[0] = '!'
+			if string(evidence.OriginalResponse()) != f.responses[0] {
+				t.Fatal("mutable error evidence")
+			}
+			if _, err := f.store.Create(context.Background(), seed.Name, seed.Content); err == nil {
+				t.Fatal("ambiguous write retried")
+			}
+			writes, _ := os.ReadFile(f.marker)
+			if string(writes) != "x" {
+				t.Fatal("not exactly one attempt")
+			}
+			files, err := filepath.Glob(filepath.Join(f.lock.store.directory.Path(), "deployment-policy-*.verification.json"))
+			if err != nil || len(files) != 0 {
+				t.Fatal("ambiguous write marked verified")
+			}
+		})
+	}
+}
+
+func TestDeploymentPolicyStoreRequiresAcquiredOwnership(t *testing.T) {
+	f := newDeploymentStoreFixture(t, false)
+	if _, err := newDeploymentPolicyStore(f.store, 123); err == nil {
+		t.Fatal("unacquired store admitted")
+	}
+	if _, err := f.store.CompareAndSwap(context.Background(), 124, f.records[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newDeploymentPolicyStore(f.store, -1); err == nil {
+		t.Fatal("negative estimate")
+	}
+	*f.now = f.now.Add(time.Hour)
+	if _, err := newDeploymentPolicyStore(f.store, 123); err == nil {
+		t.Fatal("expired ownership admitted")
+	}
+}
+
+func TestDeploymentPolicyStoreRejectsReplacementOfItsFirstSeed(t *testing.T) {
+	f := newPolicyStoreFixture(t, "")
+	first, second := f.store.seeds[0], f.store.seeds[1]
+	if _, err := f.store.Create(context.Background(), first.Name, first.Content); err != nil {
+		t.Fatal(err)
+	}
+	replaced := strings.ReplaceAll(f.rows[0], `"generation":"201"`, `"generation":"203"`)
+	if err := os.WriteFile(f.metadata[0], []byte(replaced), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pinned := objectURL(f.lock.store.original.Identity.Name, first.Name.String()) + "#203"
+	scriptResponse(t, f.lock.sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(first.Content), 0)
+	if _, err := f.store.Create(context.Background(), second.Name, second.Content); err == nil {
+		t.Fatal("replaced first seed admitted")
+	}
+	writes, _ := os.ReadFile(f.marker)
+	if string(writes) != "x" {
+		t.Fatal("second seed dispatched after replacement")
+	}
+}
+
+func TestDeploymentPolicyStoreConcurrentCreatesDoNotOverwrite(t *testing.T) {
+	f := newPolicyStoreFixture(t, "")
+	seed := f.store.seeds[0]
+	var wait sync.WaitGroup
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			_, err := f.store.Create(context.Background(), seed.Name, seed.Content)
+			results <- err
+		}()
+	}
+	wait.Wait()
+	close(results)
+	succeeded := 0
+	for err := range results {
+		if err == nil {
+			succeeded++
+		}
+	}
+	writes, _ := os.ReadFile(f.marker)
+	if succeeded != 1 || string(writes) != "x" {
+		t.Fatal("competing create did not dispatch exactly once")
+	}
+}

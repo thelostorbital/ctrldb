@@ -137,3 +137,10 @@ readback must match the original returned generation and intended bytes between
 unchanged current-generation observations. This journal verifies individual
 object creation evidence, not completion of the policy pair or authorization to
 apply a deployment. The production store and complete admission remain pending.
+
+The initial-policy reader can observe an empty or partially seeded pair without
+treating it as a completed policy. It checks both records' presence and original
+generations twice, inside the same bucket and identity checks. Present records
+must exactly match the approved initial bytes and estimate; absence never
+permits adoption of a preexisting record. The completed-policy reader continues
+to require both valid records.

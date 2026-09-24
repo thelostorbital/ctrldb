@@ -25,22 +25,46 @@ type deploymentPolicyObservation struct {
 	original               control.BucketDescriptor
 	observedAt, validUntil time.Time
 	document               []byte
+	records                []deploymentPolicyRecord
 }
 
 func (v deploymentPolicyObservation) freshFor(a control.DeploymentApproval, original control.BucketDescriptor, at time.Time) bool {
+	return len(v.records) == 2 && v.records[0].Exists && v.records[1].Exists && v.freshForSeedState(a, original, at)
+}
+
+func (v deploymentPolicyObservation) freshForSeedState(a control.DeploymentApproval, original control.BucketDescriptor, at time.Time) bool {
 	return a.ValidAt(at) && v.scope == a.Scope() && v.original == original && len(v.document) > 0 && !at.Before(v.observedAt) && at.Before(v.validUntil)
 }
 
 type deploymentPolicyRecord struct {
 	Name          string
+	Exists        bool
 	Descriptor    control.ObjectDescriptor
 	Content       []byte
 	Before, After json.RawMessage
 }
 
 func (c *ReadClient) observeDeploymentPolicy(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess) (deploymentPolicyObservation, error) {
+	return c.readDeploymentPolicyState(ctx, runtime, a, access, nil)
+}
+
+// Initial seeding permits absent records, but never adopts them. Every present
+// record must have the exact approved initial bytes; callers must still refuse
+// preexisting objects before creation and bind later reads to their own uploads.
+func (c *ReadClient) observeDeploymentPolicySeedState(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess, estimate int64) (deploymentPolicyObservation, error) {
+	if c == nil || c.clock == nil {
+		return deploymentPolicyObservation{}, errDeploymentPolicy
+	}
+	seeds, err := control.DeploymentPolicySeedObjects(a, estimate, c.clock().UTC())
+	if err != nil {
+		return deploymentPolicyObservation{}, errDeploymentPolicy
+	}
+	return c.readDeploymentPolicyState(ctx, runtime, a, access, seeds)
+}
+
+func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess, seeds []control.SeedObject) (deploymentPolicyObservation, error) {
 	fail := func() (deploymentPolicyObservation, error) { return deploymentPolicyObservation{}, errDeploymentPolicy }
-	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) {
+	if (seeds != nil && len(seeds) != 2) || c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) {
 		return fail()
 	}
 	started := c.clock().UTC()
@@ -113,13 +137,16 @@ func (c *ReadClient) observeDeploymentPolicy(ctx context.Context, runtime sdkRun
 	for i, name := range names {
 		target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: name, Mode: "get"}
 		before, descriptor, exists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
-		if err != nil || !fresh() || !exists || descriptor.TimeCreated.Before(access.original.TimeCreated) || descriptor.TimeCreated.After(previous) {
+		if err != nil || !fresh() || (!exists && seeds == nil) || (exists && (descriptor.TimeCreated.Before(access.original.TimeCreated) || descriptor.TimeCreated.After(previous))) {
 			return fail()
 		}
-		records[i] = deploymentPolicyRecord{Name: name, Descriptor: descriptor, Before: before}
+		records[i] = deploymentPolicyRecord{Name: name, Exists: exists, Descriptor: descriptor, Before: before}
 	}
 	for i := range records {
 		r := &records[i]
+		if !r.Exists {
+			continue
+		}
 		pinned := objectURL(profile.Name, r.Name) + "#" + strconv.FormatUint(uint64(r.Descriptor.Generation), 10)
 		content, err := c.run(ctx, "DeploymentPolicyMediaV1", globalArguments(common, "storage", "cat", pinned))
 		if err != nil || !fresh() || !r.Descriptor.MatchesContent(content) {
@@ -127,14 +154,22 @@ func (c *ReadClient) observeDeploymentPolicy(ctx context.Context, runtime sdkRun
 		}
 		r.Content = bytes.Clone(content)
 	}
-	if control.CheckDeploymentPolicyRecords(a, records[0].Content, records[1].Content, previous) != nil {
-		return fail()
+	if seeds == nil {
+		if control.CheckDeploymentPolicyRecords(a, records[0].Content, records[1].Content, previous) != nil {
+			return fail()
+		}
+	} else {
+		for i, record := range records {
+			if record.Name != seeds[i].Name.String() || (record.Exists && !bytes.Equal(record.Content, seeds[i].Content)) {
+				return fail()
+			}
+		}
 	}
 	for i := range records {
 		r := &records[i]
 		target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: r.Name, Mode: "get"}
 		after, descriptor, exists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
-		if err != nil || !fresh() || !exists || descriptor != r.Descriptor {
+		if err != nil || !fresh() || exists != r.Exists || descriptor != r.Descriptor {
 			return fail()
 		}
 		r.After = after
@@ -147,6 +182,10 @@ func (c *ReadClient) observeDeploymentPolicy(ctx context.Context, runtime sdkRun
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}
+	schema := "DeploymentStoredPolicyV1"
+	if seeds != nil {
+		schema = "DeploymentInitialPolicyStateV1"
+	}
 	raw, err := json.Marshal(struct {
 		Schema                    string
 		Scope                     control.DeploymentOwnershipScope
@@ -154,9 +193,9 @@ func (c *ReadClient) observeDeploymentPolicy(ctx context.Context, runtime sdkRun
 		Records                   []deploymentPolicyRecord
 		BucketBefore, BucketAfter json.RawMessage
 		ObservedAt, ValidUntil    time.Time
-	}{"DeploymentStoredPolicyV1", a.Scope(), access.original, records, bucketBefore, bucketAfter, started, until})
+	}{schema, a.Scope(), access.original, records, bucketBefore, bucketAfter, started, until})
 	if err != nil || !fresh() {
 		return fail()
 	}
-	return deploymentPolicyObservation{a.Scope(), access.original, started, until, raw}, nil
+	return deploymentPolicyObservation{a.Scope(), access.original, started, until, raw, records}, nil
 }

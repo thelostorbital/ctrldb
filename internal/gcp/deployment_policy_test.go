@@ -18,8 +18,9 @@ import (
 )
 
 func TestDeploymentPolicyReadsBothOriginalGenerations(t *testing.T) {
-	for _, fault := range []string{"none", "missing-policy", "missing-ceiling", "policy-changed", "ceiling-changed", "hash", "ceiling", "missing-approver", "corrupt", "denied", "bucket-replaced", "expired-access", "canceled", "expired-during-read", "rollback-during-read", "canceled-during-read", "foreign-project"} {
+	for _, fault := range []string{"none", "missing-policy", "missing-ceiling", "policy-changed", "ceiling-changed", "hash", "ceiling", "missing-approver", "corrupt", "denied", "bucket-replaced", "expired-access", "canceled", "expired-during-read", "rollback-during-read", "canceled-during-read", "foreign-project", "seed-empty", "seed-policy-only", "seed-ceiling-only", "seed-complete", "seed-appeared", "seed-disappeared", "seed-wrong-content"} {
 		t.Run(fault, func(t *testing.T) {
+			initial := strings.HasPrefix(fault, "seed-")
 			mode := "released"
 			if fault == "bucket-replaced" || fault == "expired-access" || fault == "foreign-project" {
 				mode = fault
@@ -61,6 +62,13 @@ func TestDeploymentPolicyReadsBothOriginalGenerations(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				if initial && fault != "seed-wrong-content" {
+					seeds, err := control.DeploymentPolicySeedObjects(a, 123, now)
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw = seeds[i].Content
+				}
 				bodies = append(bodies, raw)
 				var crc [4]byte
 				binary.BigEndian.PutUint32(crc[:], control.DescribeContent(raw).CRC32C)
@@ -77,6 +85,20 @@ func TestDeploymentPolicyReadsBothOriginalGenerations(t *testing.T) {
 				scriptResponse(t, sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(raw), 0)
 			}
 			responses := []string{metadata[0], metadata[1], metadata[0], metadata[1]}
+			if initial {
+				switch fault {
+				case "seed-empty":
+					responses = []string{"[]", "[]", "[]", "[]"}
+				case "seed-policy-only":
+					responses[1], responses[3] = "[]", "[]"
+				case "seed-ceiling-only":
+					responses[0], responses[2] = "[]", "[]"
+				case "seed-appeared":
+					responses[0] = "[]"
+				case "seed-disappeared":
+					responses[2] = "[]"
+				}
+			}
 			if fault == "missing-policy" {
 				responses[0] = "[]"
 			}
@@ -129,10 +151,39 @@ func TestDeploymentPolicyReadsBothOriginalGenerations(t *testing.T) {
 					return now
 				}
 			}
-			got, err := c.observeDeploymentPolicy(ctx, runtime, a, access)
-			if fault != "none" {
+			var got deploymentPolicyObservation
+			if initial {
+				got, err = c.observeDeploymentPolicySeedState(ctx, runtime, a, access, 123)
+			} else {
+				got, err = c.observeDeploymentPolicy(ctx, runtime, a, access)
+			}
+			validSeed := fault == "seed-empty" || fault == "seed-policy-only" || fault == "seed-ceiling-only" || fault == "seed-complete"
+			if fault != "none" && !validSeed {
 				if err == nil || len(got.document) > 0 {
 					t.Fatal("invalid policy observation accepted", fault)
+				}
+				return
+			}
+			if initial {
+				if err != nil || !got.freshForSeedState(a, access.original, now) || got.freshForSeedState(a, access.original, access.validUntil) || len(got.records) != 2 {
+					t.Fatal("initial state unavailable", err)
+				}
+				complete := fault == "seed-complete"
+				if got.freshFor(a, access.original, now) != complete {
+					t.Fatal("partial state treated as complete")
+				}
+				for i, record := range got.records {
+					exists := responses[i] != "[]"
+					if record.Exists != exists || record.Name != names[i] || string(record.Before) != responses[i] || string(record.After) != responses[i+2] {
+						t.Fatal("presence evidence lost")
+					}
+					if exists {
+						if string(record.Content) != string(bodies[i]) || uint64(record.Descriptor.Generation) != uint64(125+i) {
+							t.Fatal("original seed lost")
+						}
+					} else if len(record.Content) != 0 || record.Descriptor.Generation != 0 {
+						t.Fatal("absent object acquired content")
+					}
 				}
 				return
 			}

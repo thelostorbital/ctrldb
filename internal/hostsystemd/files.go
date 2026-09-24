@@ -23,6 +23,13 @@ func verifyUnitFiles(ctx context.Context, paths, names []string) error {
 }
 
 func verifyUnitFilesAllowing(ctx context.Context, paths, names []string, installed map[string][]byte) error {
+	return verifyUnitFilesWithBootLink(ctx, paths, names, installed, nil)
+}
+
+func verifyUnitFilesWithBootLink(ctx context.Context, paths, names []string, installed map[string][]byte, link *UnitFileChange) error {
+	if link != nil && verifyBootLink(*link) != nil {
+		return errManager
+	}
 	candidates := []string{"service.d"}
 	for _, name := range names {
 		candidates = append(candidates, name, name+".d", name+".wants", name+".requires", name+".upholds")
@@ -46,7 +53,7 @@ func verifyUnitFilesAllowing(ctx context.Context, paths, names []string, install
 		if err != nil {
 			return errManager
 		}
-		err = inspectUnitRoot(ctx, root, directory, names, candidates, installed)
+		err = inspectUnitRoot(ctx, root, directory, names, candidates, installed, link)
 		closeErr := root.Close()
 		if err != nil || closeErr != nil {
 			return errManager
@@ -54,7 +61,7 @@ func verifyUnitFilesAllowing(ctx context.Context, paths, names []string, install
 	}
 	return nil
 }
-func inspectUnitRoot(ctx context.Context, root *os.Root, directory string, names, candidates []string, installed map[string][]byte) error {
+func inspectUnitRoot(ctx context.Context, root *os.Root, directory string, names, candidates []string, installed map[string][]byte, link *UnitFileChange) error {
 	info, err := root.Stat(".")
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 || !hostfs.RootOwnedByCurrentUser(root) {
 		return errManager
@@ -98,6 +105,12 @@ func inspectUnitRoot(ctx context.Context, root *os.Root, directory string, names
 		}
 		if strings.HasSuffix(name, ".wants") || strings.HasSuffix(name, ".requires") || strings.HasSuffix(name, ".upholds") {
 			for _, unit := range names {
+				if link != nil && filepath.Join(directory, name, unit) == link.Path {
+					if verifyBootLink(*link) != nil {
+						return errManager
+					}
+					continue
+				}
 				if _, err := root.Lstat(filepath.Join(name, unit)); !errors.Is(err, os.ErrNotExist) {
 					return errManager
 				}

@@ -24,6 +24,7 @@ import (
 )
 
 type fakeBus struct {
+	boot                                    *enableBus
 	runner                                  *runnerBus
 	startup                                 *startBus
 	pendingSignals                          []*dbus.Message
@@ -137,6 +138,9 @@ func (b *fakeBus) reply(t *testing.T, r *dbus.Message) *dbus.Message {
 			return reply
 		}
 	}
+	if method == "EnableUnitFiles" && b.boot != nil {
+		return b.boot.reply(t, b, r, m)
+	}
 	switch method {
 	case "AddMatch", "Subscribe", "StartUnit":
 		if b.startup == nil {
@@ -198,6 +202,9 @@ func (b *fakeBus) reply(t *testing.T, r *dbus.Message) *dbus.Message {
 		if b.definitions != nil {
 			d := b.definitions
 			files = []unitFile{{filepath.Join(d.directory, d.files.ContainerdUnitName()), "static"}, {filepath.Join(d.directory, d.files.UnitName()), "disabled"}}
+		}
+		if b.boot != nil && b.boot.enabled && len(files) == 2 {
+			files[1].State = "enabled"
 		}
 		if b.installed {
 			files = append(files, unitFile{"/etc/systemd/system/ctrldb-example-engine.service", "disabled"})

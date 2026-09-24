@@ -14,6 +14,9 @@ import (
 // Verify the unchanged parsed definition plus a live notify-service invocation.
 // PID and InvocationID are reread to reject a restart during the observation.
 func checkRunningDefinition(ctx context.Context, c *Client, files host.EngineFiles, name, directory string) (uint32, string, error) {
+	return checkRunningBootDefinition(ctx, c, files, name, directory, false)
+}
+func checkRunningBootDefinition(ctx context.Context, c *Client, files host.EngineFiles, name, directory string, enabled bool) (uint32, string, error) {
 	fail := func() (uint32, string, error) { return 0, "", errManager }
 	obj := c.state.conn.Object(c.state.owner.Load().(string), unitPath(name))
 	get := func(iface, key string) (dbus.Variant, error) {
@@ -24,6 +27,11 @@ func checkRunningDefinition(ctx context.Context, c *Client, files host.EngineFil
 	for _, p := range definitionProperties(files, name, directory) {
 		switch p.Name {
 		case "ActiveState", "SubState", "MainPID", "ExecMainPID", "ExecStartEx":
+			continue
+		}
+		if enabled && name == files.UnitName() && p.Name == "UnitFileState" {
+			// This property may be cached until daemon-reload. The manager
+			// file listing and exact filesystem link are checked separately.
 			continue
 		}
 		v, err := get(p.Interface, p.Name)

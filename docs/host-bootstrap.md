@@ -54,3 +54,24 @@ caller must freshly verify original VM custody before opening the connection,
 retain environment ownership, and durably record the returned observation.
 File reads are observations, not an atomic filesystem snapshot. The live
 installer test uses this same transport check before testing replay refusal.
+
+## Engine boot enablement boundary
+
+The internal systemd adapter can enable the original running engine for boot
+using one persistent `EnableUnitFiles` call with replacement disabled. It
+requires explicit handoff authority and durable intent, records the dispatch
+outcome even after cancellation, and independently checks the exact boot link,
+unit bytes, manager identity and both original running invocations. It refuses
+existing links, unsafe directories, drift, and repeated or concurrent attempts.
+An ambiguous result preserves effects; the adapter never retries or disables
+units to compensate.
+
+The returned observation permits checking the enabled state. It does not reuse
+the disabled bootstrap state, release ownership, or certify reboot safety.
+This boundary is not yet connected to CLI apply: completed backup protection,
+boot-time disk/configuration verification, a durable normal-operation handoff,
+and disposable reboot acceptance are still required. Container restart policy
+alone does not satisfy those requirements.
+
+The request and reply follow the
+[systemd v255 Manager API](https://github.com/systemd/systemd/blob/v255/man/org.freedesktop.systemd1.xml).

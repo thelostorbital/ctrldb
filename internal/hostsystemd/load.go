@@ -51,6 +51,7 @@ type LoadedUnits struct {
 	directory      string
 	receipts       []LoadReceipt
 	startAttempted *atomic.Bool
+	bootAttempted  *atomic.Bool
 }
 
 func (l *LoadedUnits) Receipts() []LoadReceipt {
@@ -97,7 +98,7 @@ func (n Namespace) loadInstalled(ctx context.Context, files host.EngineFiles, au
 			c.Close()
 		}
 	}()
-	loaded := &LoadedUnits{namespace: n, files: files, directory: directory, startAttempted: new(atomic.Bool)}
+	loaded := &LoadedUnits{namespace: n, files: files, directory: directory, startAttempted: new(atomic.Bool), bootAttempted: new(atomic.Bool)}
 	obj := c.state.conn.Object(owner, managerPath)
 	for i, name := range n.names {
 		if n.installedState(ctx, files, directory) != nil || n.absentUnits(ctx, n.names[i:]) != nil {
@@ -147,6 +148,9 @@ func (n Namespace) absentUnits(ctx context.Context, names []string) error {
 	return nil
 }
 func (n Namespace) installedState(ctx context.Context, files host.EngineFiles, directory string) error {
+	return n.installedBootState(ctx, files, directory, false)
+}
+func (n Namespace) installedBootState(ctx context.Context, files host.EngineFiles, directory string, enabled bool) error {
 	c := n.client
 	if c.verifyOwner(ctx, false) != nil || c.checkEnvironment(ctx) != nil {
 		return errManager
@@ -165,6 +169,9 @@ func (n Namespace) installedState(ctx context.Context, files host.EngineFiles, d
 		return errManager
 	}
 	expected := map[string]string{filepath.Join(directory, files.ContainerdUnitName()): "static", filepath.Join(directory, files.UnitName()): "disabled"}
+	if enabled {
+		expected[filepath.Join(directory, files.UnitName())] = "enabled"
+	}
 	for _, file := range listed {
 		state, ok := expected[file.Path]
 		if !ok || state != file.State {
@@ -173,7 +180,12 @@ func (n Namespace) installedState(ctx context.Context, files host.EngineFiles, d
 		delete(expected, file.Path)
 	}
 	allowed := map[string][]byte{filepath.Join(directory, files.ContainerdUnitName()): files.ContainerdUnit(), filepath.Join(directory, files.UnitName()): files.ServiceUnit()}
-	if verifyUnitFilesAllowing(ctx, paths, n.names, allowed) != nil {
+	var link *UnitFileChange
+	if enabled {
+		v := engineBootLink(directory, files.UnitName())
+		link = &v
+	}
+	if verifyUnitFilesWithBootLink(ctx, paths, n.names, allowed, link) != nil {
 		return errManager
 	}
 	root, err := os.OpenRoot(directory)

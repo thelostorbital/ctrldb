@@ -1,0 +1,65 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package hostoperation
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+)
+
+// ObserveBackup binds PBM's completed-backup metadata to the original live
+// installation and its own successfully configured storage. The caller must
+// supply command identity from original dispatch evidence. This read-only
+// report is not proof of stored data, restoration, DR replication or closure.
+func (s *InitializedHost) ObserveBackup(ctx context.Context, desired host.PBMStorageConfiguration, backup hostmongo.BackupIdentity) (hostmongo.BackupSnapshot, error) {
+	fail := func() (hostmongo.BackupSnapshot, error) { return hostmongo.BackupSnapshot{}, errInitialization }
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return fail()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.claim == nil || s.pbm == nil || s.pbm.authority == nil || s.recovery == nil || len(s.pbm.authority.storageEvidence.data) == 0 {
+		return fail()
+	}
+	ctx, cancel := context.WithDeadline(ctx, s.claim.record.Request.ExpiresAt)
+	defer cancel()
+	ctx, stop := context.WithTimeout(ctx, 60*time.Second)
+	defer stop()
+	before, err := s.pbm.ObserveStorage(ctx, desired)
+	if err != nil || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
+		return fail()
+	}
+	var receipt PBMStorageReceipt
+	if json.Unmarshal(s.pbm.authority.storageEvidence.data, &receipt) != nil || !backupStorageMatches(receipt, before, s.claim.Digest(), desired) {
+		return fail()
+	}
+	c := s.claim
+	c.mu.Lock()
+	ca, err := readPBMCA(c.root)
+	sum := sha256.Sum256(ca)
+	c.mu.Unlock()
+	defer clear(ca)
+	if err != nil || hex.EncodeToString(sum[:]) != c.record.Request.CASHA256 {
+		return fail()
+	}
+	observed, err := hostmongo.ObservePBMBackup(ctx, hostmongo.Identity{ReplicaSet: c.record.Request.ReplicaSet, MemberDNS: c.record.Request.MemberDNS}, ca, s.pbm.inputs.password, desired, backup)
+	if err != nil {
+		return fail()
+	}
+	after, err := s.pbm.ObserveStorage(ctx, desired)
+	if err != nil || !backupStorageMatches(receipt, after, c.Digest(), desired) || s.recovery.Verify(ctx, time.Now().UTC()) != nil || ctx.Err() != nil {
+		return fail()
+	}
+	return observed, nil
+}
+func backupStorageMatches(receipt PBMStorageReceipt, observed hostmongo.PBMStorageSnapshot, claim string, desired host.PBMStorageConfiguration) bool {
+	intent := receipt.Intent
+	return receipt.Schema == "HostPBMStorageV1" && receipt.ClaimSHA256 == claim && hashPattern.MatchString(claim) && hashPattern.MatchString(receipt.ProtectionSHA256) && hashPattern.MatchString(receipt.ContainerID) && validStorageIntent(intent, desired) && observed.ConfigID == intent.ConfigID && observed.DocumentSHA256 == intent.DocumentSHA256 && observed.ConfigurationSHA256 == intent.ConfigurationSHA256 && observed.ManifestSHA256 == intent.ManifestSHA256 && observed.Epoch == intent.Epoch && receipt.Observed.ConfigID == intent.ConfigID && receipt.Observed.DocumentSHA256 == intent.DocumentSHA256 && receipt.Observed.Epoch == intent.Epoch && receipt.Observed.ConfigurationSHA256 == intent.ConfigurationSHA256 && receipt.Observed.ManifestSHA256 == intent.ManifestSHA256 && !receipt.Observed.ObservedAt.IsZero() && !observed.ObservedAt.Before(receipt.Observed.ObservedAt)
+}

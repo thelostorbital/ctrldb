@@ -151,3 +151,21 @@ The diagnostic emits `HostBootPrerequisitesV1` JSON on success. It is not a
 systemd startup guard and must not be used as one. The activation writer and
 terminal-closure path are not yet available, so ordinary initialization does
 not yet produce the boot authorization files required by this diagnostic.
+
+### Backup completion observations
+
+The host can read the exact PBM backup name and operation ID through its fixed
+TLS loopback connection. It accepts only two consistent majority observations
+of a completed full logical backup for the pinned single-member stack and
+configured GCS destination. It rejects partial backups, profiles, incompatible
+versions, failed or incomplete members, changed metadata and conflicting
+identities. The projection excludes stored credentials. The metadata shape
+follows [PBM v2.15.0](https://github.com/percona/percona-backup-mongodb/blob/v2.15.0/pbm/backup/types.go).
+
+`InitializedHost.ObserveBackup` brackets this read with checks of the original
+PBM process, claim, protected inputs and exact storage-insert receipt. The
+caller must obtain the backup operation ID from its original dispatch record.
+This is PBM-reported completion only: stored object integrity, DR copies,
+PITR continuity and successful restoration require separate checks. Backup
+command dispatch and final protection/closure integration remain pending;
+this observer has not yet passed live GCP acceptance.

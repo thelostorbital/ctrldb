@@ -60,7 +60,7 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 		return fail()
 	}
 	record.AcquisitionID = hex.EncodeToString(nonce)
-	record, encoded, err = SealLockRecordV2(record)
+	record, _, err = SealLockRecordV2(record)
 	if err != nil {
 		return fail()
 	}
@@ -75,13 +75,14 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	admissionCtx, cancelAdmission := context.WithTimeout(o.Context, admissionUntil.Sub(started))
 	defer cancelAdmission()
 	previousTime := started
+	prepared := false
 	fresh := func() bool {
 		now := o.Clock().UTC()
-		valid := admissionCtx.Err() == nil && now.Before(admissionUntil) && !now.Before(previousTime) && !now.Before(*record.AcquiredAt) && now.Sub(*record.AcquiredAt) < 30*time.Second && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
+		valid := admissionCtx.Err() == nil && now.Before(admissionUntil) && !now.Before(previousTime) && !now.Before(*record.AcquiredAt) && (!prepared || now.Sub(*record.AcquiredAt) < 30*time.Second) && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
 		previousTime = now
 		return valid
 	}
-	if !fresh() {
+	if !fresh() || previousTime.Sub(*record.AcquiredAt) >= 30*time.Second {
 		return fail()
 	}
 	previous, readErr := o.Store.ReadExact(admissionCtx)
@@ -94,6 +95,18 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	if !fresh() {
 		return fail()
 	}
+	// Discovery has not acquired anything. Timestamp the NEW acquisition only
+	// after that bounded read, before recording its exact immutable intent.
+	// Approval/admission deadlines stay fixed; stale input was rejected above.
+	// Once prepared, the original 30-second write/readback window still applies.
+	record.AcquiredAt = timePointer(previousTime)
+	record.HeartbeatAt = timePointer(previousTime)
+	record.LeaseUntil = timePointer(previousTime.Add(EnvironmentLockLease))
+	record, encoded, err = SealLockRecordV2(record)
+	if err != nil {
+		return fail()
+	}
+	prepared = true
 	intent, err := json.Marshal(struct {
 		Schema   string                 `json:"schema"`
 		Record   json.RawMessage        `json:"record"`

@@ -314,3 +314,69 @@ func TestDeploymentOwnershipRejectsClockRegressionAtEveryBoundary(t *testing.T) 
 		})
 	}
 }
+
+// Initial discovery is read-only and may consume much of the admission budget.
+// The first write must still carry a newly timestamped record and finish within
+// its original post-discovery freshness window.
+type initialDeploymentDiscoveryDelay struct {
+	*deploymentLockProbe
+	clock *coordinatorClock
+	delay time.Duration
+	read  bool
+}
+
+func (s *initialDeploymentDiscoveryDelay) ReadExact(ctx context.Context) (BootstrapLockHandleV2, error) {
+	h, err := s.deploymentLockProbe.ReadExact(ctx)
+	if !s.read {
+		s.read = true
+		s.clock.Advance(s.delay)
+	}
+	return h, err
+}
+func TestDeploymentOwnershipSlowInitialDiscovery(t *testing.T) {
+	for _, fault := range []string{"none", "admission expired", "stale input", "slow write"} {
+		t.Run(fault, func(t *testing.T) {
+			o, store, clock := deploymentOptions(t)
+			start := clock.Now()
+			o.AdmissionValidUntil = start.Add(time.Minute)
+			delay := 40 * time.Second
+			if fault == "admission expired" {
+				delay = time.Minute
+			}
+			if fault == "stale input" {
+				clock.Advance(30 * time.Second)
+			}
+			if fault == "slow write" {
+				o.AdmissionValidUntil = start.Add(2 * time.Minute)
+				store.afterWrite = func(*BootstrapLockHandleV2) error { clock.Advance(30 * time.Second); return nil }
+			}
+			o.Store = &initialDeploymentDiscoveryDelay{deploymentLockProbe: store, clock: clock, delay: delay}
+			manager, err := acquireDeploymentOwnership(o)
+			if fault != "none" {
+				if manager != nil {
+					stopDeploymentManager(t, manager)
+					t.Fatal("invalid acquisition started actor")
+				}
+				if err == nil {
+					t.Fatal("invalid acquisition accepted")
+				}
+				expectedWrites := 0
+				if fault == "slow write" {
+					expectedWrites = 1
+				}
+				if store.creates != expectedWrites || store.swaps != 0 {
+					t.Fatal("unexpected mutation count", store.creates, store.swaps)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal("bounded initial discovery prevented acquisition", err)
+			}
+			defer stopDeploymentManager(t, manager)
+			h, _, _, err := manager.Snapshot(o.Context)
+			if err != nil || h.Record.AcquiredAt.Before(start.Add(delay)) || h.Record.AcquiredAt.After(clock.Now()) || !h.Record.HeartbeatAt.Equal(*h.Record.AcquiredAt) || !h.Record.AuthorizationValidUntil.Equal(*o.Record.AuthorizationValidUntil) || store.creates != 1 || store.swaps != 0 {
+				t.Fatalf("initial discovery: error=%v acquired=%v want=%v heartbeat=%v authorization=%v wantAuthorization=%v creates=%d swaps=%d", err, h.Record.AcquiredAt, start.Add(delay), h.Record.HeartbeatAt, h.Record.AuthorizationValidUntil, o.Record.AuthorizationValidUntil, store.creates, store.swaps)
+			}
+		})
+	}
+}

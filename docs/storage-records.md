@@ -184,3 +184,9 @@ label to also evaluate get/create/delete permissions for that exact lock-object
 name. Bucket generation/settings and account/project observations bracket these
 IAM decisions. The delete permission is required for generation-conditioned
 overwrite; the test does not delete an object or acquire a lock.
+
+Initial ownership discovery completes before the new acquisition timestamps
+are sealed into durable intent. Stale supplied input is still refused before
+discovery, approval/admission deadlines remain fixed, and the subsequent write
+and readback retain their 30-second freshness window. This does not renew an
+existing holder or permit taking over an expired held lock.

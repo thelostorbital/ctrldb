@@ -128,7 +128,13 @@ func clusterClock(hello bson.Raw, now time.Time) (Timestamp, error) {
 }
 
 func document(raw bson.Raw, allowed string) (map[string]bson.RawValue, error) {
-	if validateBSON(raw, false, 0) != nil {
+	return documentLimits(raw, allowed, 64<<10, 64)
+}
+
+// Larger bounds are restricted to explicit bulk-read callers. Existing readers
+// retain their original 64 KiB / 64-element limits.
+func documentLimits(raw bson.Raw, allowed string, maxBytes, maxElements int) (map[string]bson.RawValue, error) {
+	if validateBSONLimits(raw, false, 0, maxBytes, maxElements) != nil {
 		return nil, errObservation
 	}
 	elems, err := raw.Elements()
@@ -157,11 +163,14 @@ func subdocument(value bson.RawValue, keys string) (map[string]bson.RawValue, er
 // Validate complete framing, duplicate fields and canonical array indexes even
 // inside fields that are not otherwise consumed. Never coerce provider types.
 func validateBSON(raw bson.Raw, array bool, depth int) error {
-	if depth > 12 || len(raw) < 5 || len(raw) > 64<<10 || int(binary.LittleEndian.Uint32(raw[:4])) != len(raw) || raw.Validate() != nil {
+	return validateBSONLimits(raw, array, depth, 64<<10, 64)
+}
+func validateBSONLimits(raw bson.Raw, array bool, depth, maxBytes, maxElements int) error {
+	if maxBytes < 5 || maxElements < 1 || depth > 12 || len(raw) < 5 || len(raw) > maxBytes || int(binary.LittleEndian.Uint32(raw[:4])) != len(raw) || raw.Validate() != nil {
 		return errObservation
 	}
 	elems, err := raw.Elements()
-	if err != nil || len(elems) > 64 {
+	if err != nil || len(elems) > maxElements {
 		return errObservation
 	}
 	seen := map[string]bool{}
@@ -173,11 +182,11 @@ func validateBSON(raw bson.Raw, array bool, depth int) error {
 		seen[key] = true
 		switch value.Type {
 		case bson.TypeEmbeddedDocument:
-			if validateBSON(value.Document(), false, depth+1) != nil {
+			if validateBSONLimits(value.Document(), false, depth+1, maxBytes, maxElements) != nil {
 				return errObservation
 			}
 		case bson.TypeArray:
-			if validateBSON(bson.Raw(value.Array()), true, depth+1) != nil {
+			if validateBSONLimits(bson.Raw(value.Array()), true, depth+1, maxBytes, maxElements) != nil {
 				return errObservation
 			}
 		}

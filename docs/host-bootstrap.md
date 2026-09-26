@@ -272,3 +272,17 @@ and fresh timestamps. A missing chunk never becomes success when the wait ends.
 A covering chunk ends this metadata polling step; ownership remains held.
 It does not establish post-backup slicer liveness, a full recovery window, or
 permission to enable unattended scheduling or release the environment lock.
+
+The native PITR window reader checks the indexed chain from the original
+backup's restore point through its actual covered end. It reads at most 4,097
+rows to detect overflow and accepts at most 4,096 chunks, with majority reads,
+matching bounded counts before and after to detect byte-truncated batches,
+a closed cursor and a fixed upper query boundary. Two identical observations
+are bracketed by unchanged completed-backup metadata and nonregressing server
+clocks. Full BSON timestamps expose gaps smaller than one second; overlapping
+slices retain the furthest covered end. Duplicate IDs/files, invalid names,
+future ranges, size overflow and changing/truncated results are refused.
+An empty result reports zero chunks and only the base restore point. The report
+includes the index digest, chunk count and byte total; it neither extends the
+range to now nor proves current slicing or stored-object integrity. Controller
+window reporting and live acceptance remain required.

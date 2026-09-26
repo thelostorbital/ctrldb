@@ -35,6 +35,13 @@ func (s *InitializedHost) ObservePITRBridge(ctx context.Context, desired host.PB
 	return observeHostBackup(s, ctx, desired, backup, hostmongo.ObservePBMPITRBridge)
 }
 
+// ObservePITRWindow checks the indexed chain under the original backup dispatch
+// custody. Its actual end must be evaluated for freshness separately; it does
+// not establish stored-object integrity or permit operation release.
+func (s *InitializedHost) ObservePITRWindow(ctx context.Context, desired host.PBMStorageConfiguration, backup hostmongo.BackupIdentity) (hostmongo.PITRWindow, error) {
+	return observeHostBackup(s, ctx, desired, backup, hostmongo.ObservePBMPITRWindow)
+}
+
 func observeHostBackup[T any](s *InitializedHost, ctx context.Context, desired host.PBMStorageConfiguration, backup hostmongo.BackupIdentity, observe func(context.Context, hostmongo.Identity, []byte, host.Secret, host.PBMStorageConfiguration, hostmongo.BackupIdentity) (T, error)) (T, error) {
 	fail := func() (T, error) { var zero T; return zero, errInitialization }
 	if s == nil || ctx == nil || ctx.Err() != nil || observe == nil {

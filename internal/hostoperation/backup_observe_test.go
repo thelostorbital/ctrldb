@@ -123,3 +123,11 @@ func TestPITRBridgeRefusesUninitializedHost(t *testing.T) {
 		}
 	}
 }
+
+func TestPITRWindowRefusesUninitializedHost(t *testing.T) {
+	for _, s := range []*InitializedHost{nil, {}} {
+		if _, err := s.ObservePITRWindow(context.Background(), host.PBMStorageConfiguration{}, hostmongo.BackupIdentity{}); err == nil {
+			t.Fatal("uninitialized window observer accepted")
+		}
+	}
+}

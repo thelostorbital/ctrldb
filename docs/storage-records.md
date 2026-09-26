@@ -185,7 +185,9 @@ name. Bucket generation/settings and account/project observations bracket these
 IAM decisions. The delete permission is required for generation-conditioned
 overwrite; the test does not delete an object or acquire a lock.
 
-Control-access permission checks share one pinned SDK process for a bounded
+Control access discovers one pinned SDK runtime and obtains fresh identity
+snapshots before and after the bucket/permission checks. Permission checks
+share one SDK process for a bounded
 group of exact requests. Every response must match its requested tuple and
 provide known allow, deny and principal-boundary decisions. A missing, failed
 or mismatched row invalidates the entire group; no partial evidence is used.

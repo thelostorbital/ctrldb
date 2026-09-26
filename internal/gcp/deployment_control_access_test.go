@@ -238,6 +238,12 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 				t.Fatal("provider output leaked")
 			}
 			calls := commandLog(t, sdk)[count:]
+			if fault == "none" {
+				joined := strings.Join(calls, "\n")
+				if strings.Count(joined, "info --format=") != 1 || strings.Count(joined, "sdk-context") != 3 || strings.Count(joined, "projects describe ") != 2 {
+					t.Fatal("expected one runtime discovery, two identity snapshots and one IAM matrix", calls)
+				}
+			}
 			if (fault == "expired" || fault == "canceled" || fault == "missing approval" || fault == "wrong original") && len(calls) != 0 {
 				t.Fatal("invalid input dispatched")
 			}

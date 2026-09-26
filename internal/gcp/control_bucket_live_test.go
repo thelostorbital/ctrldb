@@ -61,7 +61,11 @@ func TestLiveSDKControlBucketReadback(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: in.Account, project: in.Project})
+	runtime, err := discoverSDKRuntime(ctx, c.boundary, c.identitySnapshotRequest())
+	if err != nil {
+		t.Fatal("SDK runtime unavailable")
+	}
+	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: in.Account, project: in.Project, projectNumber: in.ProjectNumber})
 	if err != nil || common.projectNumber != in.ProjectNumber {
 		t.Fatal("original project identity unavailable")
 	}
@@ -85,10 +89,7 @@ func TestLiveSDKControlBucketReadback(t *testing.T) {
 		if err != nil || environment != body.Labels["environment"] {
 			t.Fatal("explicit lock environment must match original creation")
 		}
-		reader, err := c.prepareBackupAccessReader(ctx, common)
-		if err != nil {
-			t.Fatal("current IAM context unavailable")
-		}
+		reader := backupAccessReader{client: c, common: common, runtime: runtime, request: c.identitySnapshotRequest()}
 		bucket := "projects/_/buckets/" + profile.Name
 		var probes []backupAccessProbe
 		for _, permission := range []string{"storage.objects.get", "storage.objects.create", "storage.objects.delete"} {
@@ -101,7 +102,7 @@ func TestLiveSDKControlBucketReadback(t *testing.T) {
 		t.Log("exact lock get/create/overwrite permissions verified; no lock created or acquired")
 	}
 	checkBucket()
-	final, _, err := c.readIdentity(ctx, common)
+	final, _, err := c.readSDKIdentity(ctx, runtime, common)
 	if err != nil || final != common || ctx.Err() != nil {
 		t.Fatal("identity drift or expired readback")
 	}

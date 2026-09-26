@@ -66,6 +66,15 @@ func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []back
 			script += "'" + string(raw) + "') printf '%s' '[" + strings.Join(responses, ",") + "]';;\n"
 		}
 	}
+	if len(rows) > 0 {
+		first := rows[0].Target
+		identityTarget, _ := json.Marshal(sdkIdentitySnapshotTarget{Account: first.Account, Project: first.Project})
+		prefix, _ := json.Marshal(map[string]any{"version": map[string]string{"Google Cloud SDK": "560.0.0"}, "accounts": []map[string]string{{"account": first.Account}}, "configuration": map[string]any{"core": map[string]string{"account": first.Account, "project": first.Project}, "auth": map[string]string{"impersonate_service_account": ""}}})
+		if strings.Contains(c.boundary.resolvedExecutable, "'") {
+			t.Fatal("unsafe fixture path")
+		}
+		script += "'" + string(identityTarget) + "') project=$('" + c.boundary.resolvedExecutable + "' projects describe " + first.Project + "); test $? -eq 0 || exit 9; printf '%s%s%s' '" + strings.TrimSuffix(string(prefix), "}") + ",\"project\":' \"$project\" '}';;\n"
+	}
 	script += "*) exit 9;;\nesac\n"
 	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 		t.Fatal(err)

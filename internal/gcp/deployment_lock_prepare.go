@@ -13,8 +13,9 @@ import (
 
 // In-memory, single-use admission only; never reconstructed from a receipt.
 // The observed generation and all authority deadlines remain unchanged.
-type deploymentAcquisitionPreparation struct {
+type deploymentLockPreparation struct {
 	parent            context.Context
+	owned             *control.BootstrapLockHandleV2
 	draft             control.LockRecordV2
 	generation        uint64
 	observation       deploymentLockObservation
@@ -48,7 +49,7 @@ func (s *deploymentLockStore) PrepareAcquisition(ctx context.Context, generation
 		return fail()
 	}
 	s.last = finished
-	s.prepared = &deploymentAcquisitionPreparation{ctx, draft, generation, observed, access, bytes.Clone(admission), finished, until}
+	s.prepared = &deploymentLockPreparation{parent: ctx, draft: draft, generation: generation, observation: observed, access: access, admission: bytes.Clone(admission), preparedAt: finished, until: until}
 	return nil
 }
 
@@ -63,13 +64,24 @@ func (s *deploymentLockStore) observeWrite(ctx context.Context, generation uint6
 		return deploymentLockObservation{}, deploymentControlAccess{}, nil, time.Time{}, errDeploymentLockInsert
 	}
 	at := s.read.clock().UTC()
-	if s.failed || s.released || s.owned != nil || ctx == nil || ctx.Err() != nil || p.parent == nil || p.parent.Err() != nil || at.Before(s.last) || at.Before(p.preparedAt) || !at.Before(p.until) || generation != p.generation || !p.access.freshFor(s.approval, s.original, at) || !p.observation.freshFor(s.approval, s.original, at) || !deploymentLockMatchesApproval(next, s.approval, at) || next.AcquiredAt == nil || next.AcquiredAt.Before(p.preparedAt) {
+	if s.failed || s.released || ctx == nil || ctx.Err() != nil || p.parent == nil || p.parent.Err() != nil || at.Before(s.last) || at.Before(p.preparedAt) || !at.Before(p.until) || generation != p.generation || !p.access.freshFor(s.approval, s.original, at) || !p.observation.freshFor(s.approval, s.original, at) || !deploymentLockMatchesApproval(next, s.approval, at) || next.HeartbeatAt == nil || next.HeartbeatAt.Before(p.preparedAt) {
 		return fail()
 	}
-	// Bind every semantic field. Only the as-yet-unwritten acquisition timestamps
-	// and their self-hash may differ from the admitted draft.
+	// Bind every semantic field. Acquisition time is adjustable only for an
+	// initial acquisition. Renewal keeps the original acquisition and sequence.
 	wanted := p.draft
-	wanted.AcquiredAt = next.AcquiredAt
+	schema := "DeploymentInitialAcquisitionPreparationV1"
+	if p.owned == nil {
+		if s.owned != nil || next.AcquiredAt == nil || next.AcquiredAt.Before(p.preparedAt) {
+			return fail()
+		}
+		wanted.AcquiredAt = next.AcquiredAt
+	} else {
+		if s.owned == nil || s.owned.Descriptor != p.owned.Descriptor || !bytes.Equal(s.owned.Bytes, p.owned.Bytes) || control.ValidateRenewedLockV2(p.owned.Record, next) != nil || !at.Before(*p.owned.Record.LeaseUntil) || !at.Before(*p.owned.Record.AuthorizationValidUntil) {
+			return fail()
+		}
+		schema = "DeploymentRenewalPreparationV1"
+	}
 	wanted.HeartbeatAt = next.HeartbeatAt
 	wanted.LeaseUntil = next.LeaseUntil
 	_, expected, err := control.SealLockRecordV2(wanted)
@@ -83,7 +95,7 @@ func (s *deploymentLockStore) observeWrite(ctx context.Context, generation uint6
 		Generation             uint64
 		Admission              []byte
 		PreparedAt, ValidUntil time.Time
-	}{"DeploymentInitialAcquisitionPreparationV1", p.draft, p.generation, p.admission, p.preparedAt, p.until})
+	}{schema, p.draft, p.generation, p.admission, p.preparedAt, p.until})
 	if err != nil || len(receipt) > 128<<10 {
 		return fail()
 	}

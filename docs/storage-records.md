@@ -192,6 +192,8 @@ group of exact requests. Every response must match its requested tuple and
 provide known allow, deny and principal-boundary decisions. A missing, failed
 or mismatched row invalidates the entire group; no partial evidence is used.
 Grouping does not cache decisions or extend approval or freshness deadlines.
+Current lock readback also uses two fresh identity snapshots through its pinned
+SDK runtime, bracketing the original bucket and generation-pinned object reads.
 
 Initial ownership discovery and any supported single-use acquisition preparation
 complete before the new acquisition timestamps are sealed into durable intent.
@@ -207,6 +209,14 @@ Stale supplied input is still refused before
 discovery, approval/admission deadlines remain fixed, and the subsequent write
 and readback retain their 30-second freshness window. This does not renew an
 existing holder or permit taking over an expired held lock.
+
+Renewal uses a separate single-use preparation under the exact currently owned
+record and generation. Slow admission completes before the new heartbeat is
+sealed, but the original lease and authorization must remain live throughout
+preparation, dispatch and verification. Only the heartbeat, lease and self-hash
+may change after preparation; acquisition identity, acquisition time and the
+next sequence remain bound. Expiry or cancellation invalidates the preparation,
+even if the caller supplies a new context. This cannot revive expired ownership.
 
 ### Original deletion-guard readback
 

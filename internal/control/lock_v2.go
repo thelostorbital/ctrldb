@@ -179,14 +179,15 @@ func RenewLockRecordV2(current LockRecordV2, heartbeatAt time.Time, cliVersion s
 	}
 	next.CLIVersion = cliVersion
 	next.RecordSHA256 = ""
-	sealed, _, err := SealLockRecordV2(next)
+	sealed, encoded, err := SealLockRecordV2(next)
 	if err != nil {
 		return LockRecordV2{}, err
 	}
 	if err := ValidateRenewedLockV2(current, sealed); err != nil {
 		return LockRecordV2{}, err
 	}
-	return sealed, nil
+	// Do not share holder/timestamp pointers with the currently owned record.
+	return ParseLockRecordV2(encoded)
 }
 
 func ReleasedLockRecordV2(current LockRecordV2, cliVersion string) (LockRecordV2, error) {

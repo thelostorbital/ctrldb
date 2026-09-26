@@ -123,7 +123,11 @@ func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Du
 		recordAt = recordAt.Add(recordDelay[0])
 	}
 	record := approvedStoreRecord(t, a, recordAt)
-	renewed, err := control.RenewLockRecordV2(record, recordAt.Add(time.Second), record.CLIVersion)
+	renewAt := recordAt.Add(time.Second)
+	if len(recordDelay) > 1 {
+		renewAt = recordAt.Add(recordDelay[1])
+	}
+	renewed, err := control.RenewLockRecordV2(record, renewAt, record.CLIVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +179,7 @@ func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Du
 	if err := os.WriteFile(metadataPath, initial, 0600); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\nif [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\nn=0; if [ -f " + quote(count) + " ]; then n=$(cat " + quote(count) + "); fi\ncase \"$n\" in\n"
+	script := "#!/bin/sh\n" + lockFixtureIdentityScript("none") + "if [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\nn=0; if [ -f " + quote(count) + " ]; then n=$(cat " + quote(count) + "); fi\ncase \"$n\" in\n"
 	for i, r := range records {
 		content := encode(r)
 		generation := uint64(125 + i)
@@ -188,7 +192,11 @@ func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Du
 		if err != nil {
 			t.Fatal(err)
 		}
-		wire := metadata(content, generation, recordAt.Add(time.Duration(i)*time.Second))
+		createdAt := recordAt
+		if i > 0 {
+			createdAt = renewAt.Add(time.Duration(i-1) * time.Second)
+		}
+		wire := metadata(content, generation, createdAt)
 		current := encode([]any{wire})
 		wire["crc32c"] = wire["crc32c_hash"]
 		delete(wire, "crc32c_hash")

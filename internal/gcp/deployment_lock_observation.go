@@ -107,7 +107,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if json.Unmarshal(access.document, &admission) != nil || !storageSHA256Pattern.MatchString(admission.BucketSettingsSHA256) {
 		return fail()
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: a.Scope().Account, project: a.Scope().Project})
+	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: a.Scope().Account, project: a.Scope().Project})
 	if err != nil || !fresh() || common.projectNumber != access.projectNumber {
 		return fail()
 	}
@@ -163,7 +163,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if err != nil {
 		return fail()
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, _, err := c.readSDKIdentity(ctx, runtime, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}

@@ -19,7 +19,9 @@ import (
 // spending/cleanup admission, and (for release) terminal records/quiescence of
 // this exact owned acquisition. For initial PrepareAcquisition, next is a draft:
 // only its acquisition/heartbeat/lease timestamps and self-hash can be finalized
-// afterward. All semantic fields and the gate's original deadline remain bound.
+// afterward. Renewal preparation may finalize only heartbeat/lease timestamps
+// and self-hash, under the original live lease. All semantic fields and the
+// gate's original deadline remain bound.
 // A receipt is forensic, never authority itself.
 // No production constructor is exported until that gate is implemented.
 type deploymentLockStoreGate interface {
@@ -51,7 +53,7 @@ type deploymentLockStore struct {
 	original         control.BucketDescriptor
 	owned            *control.BootstrapLockHandleV2
 	last             time.Time
-	prepared         *deploymentAcquisitionPreparation
+	prepared         *deploymentLockPreparation
 	failed, released bool
 }
 

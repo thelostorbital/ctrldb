@@ -315,6 +315,12 @@ func (runtime *ownershipRuntime) adopt(
 	return runtime.renew(ctx, at)
 }
 
+// Renewal preparation is distinct from initial acquisition. It may perform
+// slow admission only while the exact existing lease and authorization live.
+type ownershipRenewalPreparer interface {
+	PrepareRenewal(context.Context, uint64, LockRecordV2) error
+}
+
 func (runtime *ownershipRuntime) renew(ctx context.Context, at time.Time) (BootstrapLockHandleV2, error) {
 	if runtime.lock.Record.State != LockStateHeld || runtime.mode == ownershipReleased {
 		return BootstrapLockHandleV2{}, invalidBootstrapRecord("lock renewal state")
@@ -329,6 +335,20 @@ func (runtime *ownershipRuntime) renew(ctx context.Context, at time.Time) (Boots
 	next, err := RenewLockRecordV2(runtime.lock.Record, at, runtime.cliVersion)
 	if err != nil {
 		return BootstrapLockHandleV2{}, err
+	}
+	if preparer, ok := runtime.lockStore.(ownershipRenewalPreparer); ok {
+		if err := preparer.PrepareRenewal(ctx, runtime.lock.Descriptor.Generation, next); err != nil {
+			return BootstrapLockHandleV2{}, err
+		}
+		preparedAt := runtime.clock().UTC()
+		if ctx.Err() != nil || preparedAt.Before(at) || !preparedAt.Before(*runtime.lock.Record.LeaseUntil) || !preparedAt.Before(*runtime.lock.Record.AuthorizationValidUntil) {
+			return BootstrapLockHandleV2{}, invalidBootstrapRecord("renewal preparation crossed continuity window")
+		}
+		next, err = RenewLockRecordV2(runtime.lock.Record, preparedAt, runtime.cliVersion)
+		if err != nil {
+			return BootstrapLockHandleV2{}, err
+		}
+		at = preparedAt
 	}
 	updated, err := runtime.lockStore.CompareAndSwap(ctx, runtime.lock.Descriptor.Generation, next)
 	if err != nil {

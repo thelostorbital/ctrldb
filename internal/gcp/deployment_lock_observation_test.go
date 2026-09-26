@@ -120,7 +120,7 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 	python := filepath.Join(t.TempDir(), "python")
 	count := python + ".once"
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-	script := "#!/bin/sh\nif [ -e " + quote(count) + " ]; then printf '%s' " + quote(after) + "; else printf x > " + quote(count) + "; printf '%s' " + quote(before) + "; fi\n"
+	script := "#!/bin/sh\n" + lockFixtureIdentityScript(mode) + "if [ -e " + quote(count) + " ]; then printf '%s' " + quote(after) + "; else printf x > " + quote(count) + "; printf '%s' " + quote(before) + "; fi\n"
 	if mode == "denied" {
 		script += "exit 23\n"
 	}
@@ -157,14 +157,20 @@ func TestCurrentDeploymentLockDistinguishesAbsentReleasedAndExpiredHeld(t *testi
 			if mode == "released" && result.handle.Record.State != control.LockStateReleased {
 				t.Fatal("released state lost")
 			}
-			cats := 0
+			cats, identities := 0, 0
 			for _, line := range commandLog(t, sdk) {
+				if line == "sdk-lock-identity" {
+					identities++
+				}
 				if strings.HasPrefix(line, "storage cat ") {
 					cats++
 					if !strings.Contains(line, "#124") {
 						t.Fatal("unpinned read")
 					}
 				}
+			}
+			if identities != 2 {
+				t.Fatal("expected two fresh identity snapshots", identities)
 			}
 			if (mode == "absent" && cats != 0) || (mode != "absent" && cats != 1) {
 				t.Fatal("media read count", cats)
@@ -177,7 +183,7 @@ func TestCurrentDeploymentLockDistinguishesAbsentReleasedAndExpiredHeld(t *testi
 }
 
 func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
-	for _, mode := range []string{"appeared", "disappeared", "replaced", "bucket-replaced", "bucket-settings", "foreign-project", "expired-access", "foreign-environment", "metadata-alias", "metadata-null", "future-object", "object-before-bucket", "corrupt", "denied", "rollback", "expires-during-read", "canceled", "missing-approval", "missing-access"} {
+	for _, mode := range []string{"appeared", "disappeared", "replaced", "bucket-replaced", "bucket-settings", "foreign-project", "expired-access", "foreign-environment", "metadata-alias", "metadata-null", "future-object", "object-before-bucket", "corrupt", "denied", "rollback", "expires-during-read", "canceled", "missing-approval", "missing-access", "identity-drift"} {
 		t.Run(mode, func(t *testing.T) {
 			c, runtime, a, access, _ := currentDeploymentLockFixture(t, mode)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -207,4 +213,16 @@ func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The constant script routes only the embedded identity snapshot program;
+// metadata and mutation programs continue through their existing fixtures.
+func lockFixtureIdentityScript(mode string) string {
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	raw := identitySnapshotFixture
+	script := "if [ \"$4\" = " + quote(sdkIdentitySnapshotProgram) + " ]; then\nprintf 'sdk-lock-identity\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\n"
+	if mode == "identity-drift" {
+		script += "if [ -e \"$CLOUDSDK_CONFIG/identity-once\" ]; then printf '%s' " + quote(strings.ReplaceAll(raw, "123456789", "987654321")) + "; exit 0; fi\nprintf x > \"$CLOUDSDK_CONFIG/identity-once\"\n"
+	}
+	return script + "printf '%s' " + quote(raw) + "; exit 0; fi\n"
 }

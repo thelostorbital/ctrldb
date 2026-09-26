@@ -115,7 +115,7 @@ func TestBackupPartialResultPreservedUnderOriginalClaim(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			root, request, key, now := fixture(t)
 			claim := acquire(t, root, request, key, now)
-			a := &hostBackupAuthority{host: &InitializedHost{claim: claim}, records: map[string]jobEvidence{}}
+			a := &hostBackupAuthority{host: &InitializedHost{claim: claim, pbm: &StartedPBM{authority: &pbmServiceAuthority{job: &engineJob{}}}}, records: map[string]jobEvidence{}}
 			intent := hostmongo.BackupCommandIntent{Backup: hostmongo.BackupIdentity{Name: "ctrldb-" + strings.Repeat("1", 24), OperationID: strings.Repeat("1", 24)}, DocumentSHA256: strings.Repeat("a", 64), ConfigurationSHA256: strings.Repeat("b", 64), Timestamp: now.Unix()}
 			a.intent = &intent
 			if err := a.write(context.Background(), "pbm.backup.intent.json", intent); err != nil {

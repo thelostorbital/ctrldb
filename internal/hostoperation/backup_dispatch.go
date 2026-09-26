@@ -144,17 +144,24 @@ func (a *hostBackupAuthority) RevalidateBackupCommand(ctx context.Context, inten
 	}
 	return nil
 }
+
+type backupDispatchRecord struct {
+	Schema      string                          `json:"schema"`
+	ClaimSHA256 string                          `json:"claimSHA256"`
+	Receipt     hostmongo.BackupDispatchReceipt `json:"receipt"`
+}
+
 func (a *hostBackupAuthority) RecordBackupCommand(ctx context.Context, receipt hostmongo.BackupDispatchReceipt) error {
-	if a == nil || a.intent == nil || a.result != nil || receipt.Intent != *a.intent || !receipt.Dispatched || receipt.ReadbackVerified && !receipt.Acknowledged || len(a.records["pbm.backup.intent.json"].data) == 0 {
+	if a == nil || a.host == nil || a.host.pbm == nil || a.host.pbm.authority == nil || a.host.pbm.authority.job == nil || a.intent == nil || a.result != nil || receipt.Intent != *a.intent || !receipt.Dispatched || receipt.ReadbackVerified && !receipt.Acknowledged || len(a.records["pbm.backup.intent.json"].data) == 0 {
 		return errInitialization
 	}
-	if a.write(ctx, "pbm.backup.result.json", struct {
-		Schema      string                          `json:"schema"`
-		ClaimSHA256 string                          `json:"claimSHA256"`
-		Receipt     hostmongo.BackupDispatchReceipt `json:"receipt"`
-	}{"HostPBMBackupDispatchV1", a.host.claim.Digest(), receipt}) != nil {
+	if a.write(ctx, "pbm.backup.result.json", backupDispatchRecord{"HostPBMBackupDispatchV1", a.host.claim.Digest(), receipt}) != nil {
 		return errInitialization
 	}
+	p := a.host.pbm.authority
+	p.job.mu.Lock()
+	p.backupEvidence = a.records["pbm.backup.result.json"]
+	p.job.mu.Unlock()
 	copy := receipt
 	a.result = &copy
 	return nil

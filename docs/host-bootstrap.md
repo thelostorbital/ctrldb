@@ -164,7 +164,9 @@ follows [PBM v2.15.0](https://github.com/percona/percona-backup-mongodb/blob/v2.
 
 `InitializedHost.ObserveBackup` brackets this read with checks of the original
 PBM process, claim, protected inputs and exact storage-insert receipt. The
-caller must obtain the backup operation ID from its original dispatch record.
+caller must supply the backup operation ID from its original dispatch record.
+The host independently checks that retained record, its original file identity,
+claim and exact command bytes before and after observing metadata.
 This is PBM-reported completion only: stored object integrity, DR copies,
 PITR continuity and successful restoration require separate checks. Backup
 provider-backed authorization and final protection/closure integration remain pending;
@@ -227,3 +229,19 @@ partial objects; retain their original identities for investigation. Automatic
 PBM deletion remains unavailable, and storage use is not bounded by retention
 previews. Successful backup, PITR, and transfer behavior under these restrictions
 still requires live verification before release.
+
+### Backup progress observations
+
+`InitializedHost.ObserveBackupProgress` reads the original attempted backup through
+the same protected loopback connection. It reports `not-observed`, `starting`,
+`running`, `dumpDone`, `done`, `error`, or `canceled`. Missing metadata does not
+prove a command had no effect. A `done` status alone does not replace the stricter
+completion observation, stored-object checks, or restore proof.
+
+Reads use a bounded majority query between current host-identity checks. They
+reject conflicting identities, stale active heartbeats, unsupported backup
+modes, changed destinations and unknown states. They exclude credentials and
+free-form provider errors. An uncertain dispatch can be observed only while its
+original receipt and host custody remain valid; nothing retries, deletes, or
+releases ownership. Controller polling integration and live verification remain
+required.

@@ -56,3 +56,62 @@ func TestBackupObservationRefusesUninitializedHost(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupObservationRequiresOriginalDispatchRecord(t *testing.T) {
+	input, _, _, _ := protectionInputFixture(t)
+	desired, err := host.RenderProvisionedPBMStorage(input.configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"valid", "uncertain", "wrong backup", "different configuration", "no dispatch", "replaced record", "replaced claim", "missing"} {
+		t.Run(fault, func(t *testing.T) {
+			root, request, key, now := fixture(t)
+			claim := acquire(t, root, request, key, now)
+			s := &InitializedHost{claim: claim, pbm: &StartedPBM{authority: &pbmServiceAuthority{job: &engineJob{}}}}
+			receipt := testBackupReceipt(PBMBackupPermit{Request: PBMStorageProtectionRequest{ConfigurationSHA256: desired.SHA256()}, ObservedAt: now})
+			if fault == "uncertain" {
+				receipt.Acknowledged = false
+				receipt.ReadbackVerified = false
+			}
+			if fault == "no dispatch" {
+				receipt.Dispatched = false
+			}
+			record := backupDispatchRecord{"HostPBMBackupDispatchV1", claim.Digest(), receipt}
+			e, err := pbmWrite(claim, "pbm.backup.result.json", record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.pbm.authority.backupEvidence = e
+			want := receipt.Intent.Backup
+			if fault == "wrong backup" {
+				want.Name = "foreign"
+			}
+			if fault == "missing" {
+				s.pbm.authority.backupEvidence = jobEvidence{}
+			}
+			config := desired
+			if fault == "different configuration" {
+				config = host.PBMStorageConfiguration{}
+			}
+			name := "pbm.backup.result.json"
+			if fault == "replaced claim" {
+				name = claimName
+			}
+			if fault == "replaced record" || fault == "replaced claim" {
+				raw, err := root.ReadFile(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = root.Rename(name, name+".original"); err != nil {
+					t.Fatal(err)
+				}
+				if err = root.WriteFile(name, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if (s.backupDispatched(context.Background(), config, want) == nil) != (fault == "valid" || fault == "uncertain") {
+				t.Fatal("dispatch custody decision", fault)
+			}
+		})
+	}
+}

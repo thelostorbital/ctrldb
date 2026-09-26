@@ -44,10 +44,14 @@ type syntheticDeploymentLockGate struct {
 	access             deploymentControlAccess
 	deny, allowRelease bool
 	calls              int
+	afterRead          func()
 }
 
 func (g *syntheticDeploymentLockGate) RevalidateLockStore(_ context.Context, _ control.DeploymentApproval, owned *control.BootstrapLockHandleV2, next *control.LockRecordV2) (deploymentControlAccess, []byte, time.Time, error) {
 	g.calls++
+	if g.afterRead != nil {
+		g.afterRead()
+	}
 	if g.deny || (next != nil && next.State == control.LockStateReleased && (!g.allowRelease || owned == nil)) {
 		return deploymentControlAccess{}, nil, time.Time{}, errors.New("synthetic gate rejection")
 	}
@@ -470,5 +474,44 @@ func TestDeploymentLockRecordRequiresEveryApprovalBinding(t *testing.T) {
 				t.Fatal("approval mismatch accepted", fault)
 			}
 		})
+	}
+}
+
+func TestDeploymentLockSlowAdmissionCannotDispatchStaleRecord(t *testing.T) {
+	for _, previous := range []bool{false, true} {
+		for _, delay := range []time.Duration{30 * time.Second, 40 * time.Second} {
+			t.Run(fmt.Sprintf("absent=%t/delay=%s", previous, delay), func(t *testing.T) {
+				f := newDeploymentStoreFixture(t, previous)
+				started := *f.now
+				// Keep permission evidence and consent live so this exercises record
+				// freshness, not an unrelated permission-expiry refusal.
+				f.gate.access.validUntil = started.Add(2 * time.Minute)
+				f.gate.afterRead = func() { *f.now = started.Add(delay) }
+				var err error
+				if previous {
+					_, err = f.store.CreateHeld(context.Background(), f.records[0])
+				} else {
+					_, err = f.store.CompareAndSwap(context.Background(), 124, f.records[0])
+				}
+				if err == nil {
+					t.Fatal("stale proposed record admitted")
+				}
+				if _, statErr := os.Stat(f.marker); !os.IsNotExist(statErr) {
+					t.Fatal("slow admission reached provider mutation", statErr)
+				}
+				if f.gate.calls != 1 {
+					t.Fatal("unexpected admission count", f.gate.calls)
+				}
+				// Clock rollback must not resurrect a terminally refused store.
+				*f.now = started
+				f.gate.afterRead = nil
+				if _, err = f.store.CreateHeld(context.Background(), f.records[0]); err == nil {
+					t.Fatal("refused store resurrected")
+				}
+				if _, statErr := os.Stat(f.marker); !os.IsNotExist(statErr) {
+					t.Fatal("retry reached provider mutation", statErr)
+				}
+			})
+		}
 	}
 }

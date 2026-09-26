@@ -262,3 +262,13 @@ BSON restore timestamp, with a canonical PBM filename and positive size. Missing
 chunks remain pending; gaps, conflicting chunks and changed evidence fail.
 This checks indexed metadata only. Stored bytes, continuing PITR coverage,
 scheduled execution and live restore acceptance still require verification.
+
+After recording backup completion, the controller channel also polls the native
+PITR observer every five seconds for up to 15 minutes, capped by the original
+ownership deadline. Pending and covering-chunk reports share the ordered backup
+journal and are persisted before transmission and acceptance. Both controller
+layers require the same completed backup, configured replica, exact sequence,
+and fresh timestamps. A missing chunk never becomes success when the wait ends.
+A covering chunk ends this metadata polling step; ownership remains held.
+It does not establish post-backup slicer liveness, a full recovery window, or
+permission to enable unattended scheduling or release the environment lock.

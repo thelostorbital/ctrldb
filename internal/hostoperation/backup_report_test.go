@@ -5,6 +5,7 @@ package hostoperation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"strings"
@@ -60,7 +61,7 @@ func TestBackupReportRejectsReorderingAndFalseCompletion(t *testing.T) {
 			if fault == "extra" {
 				raw = append([]byte(`{"extra":true,`), raw[1:]...)
 			}
-			next, err := (BackupObservationState{}).Next(raw, claim, r, desired, deadline, now)
+			next, err := (BackupObservationState{}).Next(raw, claim, r, desired, "rs0", deadline, now)
 			if (err == nil) != (fault == "valid") {
 				t.Fatal("report decision", fault, err)
 			}
@@ -73,7 +74,7 @@ func TestBackupReportRejectsReorderingAndFalseCompletion(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			first := backupProgressReport(claim, r, 1, "running", now)
 			raw, _ := json.Marshal(first)
-			state, err := (BackupObservationState{}).Next(raw, claim, r, desired, deadline, now)
+			state, err := (BackupObservationState{}).Next(raw, claim, r, desired, "rs0", deadline, now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +95,7 @@ func TestBackupReportRejectsReorderingAndFalseCompletion(t *testing.T) {
 				report.Progress.Status = "error"
 			}
 			raw, _ = json.Marshal(report)
-			next, err := state.Next(raw, claim, r, desired, deadline, at)
+			next, err := state.Next(raw, claim, r, desired, "rs0", deadline, at)
 			valid := fault == "valid" || fault == "failed" || fault == "bad completion" || fault == "after completion"
 			if (err == nil) != valid {
 				t.Fatal("transition decision", fault, err)
@@ -106,7 +107,7 @@ func TestBackupReportRejectsReorderingAndFalseCompletion(t *testing.T) {
 				if !next.Failed() {
 					t.Fatal("failure lost")
 				}
-				if _, err = next.Next(raw, claim, r, desired, deadline, at); err == nil {
+				if _, err = next.Next(raw, claim, r, desired, "rs0", deadline, at); err == nil {
 					t.Fatal("failed state resumed")
 				}
 				return
@@ -117,7 +118,7 @@ func TestBackupReportRejectsReorderingAndFalseCompletion(t *testing.T) {
 				completed.Completion.OperationID = strings.Repeat("f", 24)
 			}
 			raw, _ = json.Marshal(completed)
-			final, err := next.Next(raw, claim, r, desired, deadline, at)
+			final, err := next.Next(raw, claim, r, desired, "rs0", deadline, at)
 			if fault == "bad completion" {
 				if err == nil {
 					t.Fatal("foreign completion accepted")
@@ -127,7 +128,7 @@ func TestBackupReportRejectsReorderingAndFalseCompletion(t *testing.T) {
 			if err != nil || !final.Complete() {
 				t.Fatal("completion rejected", err)
 			}
-			if _, err = final.Next(raw, claim, r, desired, deadline, at); err == nil {
+			if _, err = final.Next(raw, claim, r, desired, "rs0", deadline, at); err == nil {
 				t.Fatal("completion replay accepted")
 			}
 		})
@@ -139,6 +140,8 @@ type backupMonitorFixture struct {
 	receipt            hostmongo.BackupDispatchReceipt
 	fault              string
 	reads, completions int
+	bridges            int
+	completed          hostmongo.BackupSnapshot
 }
 
 func (f *backupMonitorFixture) ObserveBackupProgress(ctx context.Context, _ host.PBMStorageConfiguration, b hostmongo.BackupIdentity) (hostmongo.BackupProgress, error) {
@@ -167,10 +170,11 @@ func (f *backupMonitorFixture) ObserveBackup(_ context.Context, _ host.PBMStorag
 	if b != f.receipt.Intent.Backup || f.fault == "completion" {
 		return hostmongo.BackupSnapshot{}, errInitialization
 	}
-	return *backupCompleteReport(f.claim, f.receipt, 4, time.Now().UTC()).Completion, nil
+	f.completed = *backupCompleteReport(f.claim, f.receipt, 4, time.Now().UTC()).Completion
+	return f.completed, nil
 }
 func TestBackupMonitorStopsWithoutRetryOrRelease(t *testing.T) {
-	for _, fault := range []string{"valid", "read", "foreign", "failed", "emit", "canceled", "completion", "deadline"} {
+	for _, fault := range []string{"valid", "read", "foreign", "failed", "emit", "canceled", "completion", "deadline", "bridge read", "bridge foreign", "bridge emit", "bridge cancel"} {
 		t.Run(fault, func(t *testing.T) {
 			desired, claim, r, now := backupReportFixture(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -182,18 +186,18 @@ func TestBackupMonitorStopsWithoutRetryOrRelease(t *testing.T) {
 				deadline = now.Add(100 * time.Millisecond)
 				interval = time.Second
 			}
-			err := monitorHostBackup(ctx, f, desired, r, claim, deadline, interval, func(p BackupObservation) error {
+			err := monitorHostBackup(ctx, f, desired, r, claim, "rs0", deadline, interval, func(p BackupObservation) error {
 				reports = append(reports, p)
-				if fault == "emit" {
+				if fault == "emit" || fault == "bridge emit" && p.PITR != nil {
 					return errControllerChannel
 				}
-				if fault == "canceled" {
+				if fault == "canceled" || fault == "bridge cancel" && p.PITR != nil {
 					cancel()
 				}
 				return nil
 			})
 			if fault == "valid" {
-				if err != nil || len(reports) != 4 || reports[3].Completion == nil || f.reads != 3 || f.completions != 1 {
+				if err != nil || len(reports) != 6 || reports[3].Completion == nil || reports[5].PITR == nil || !reports[5].PITR.Found || f.reads != 3 || f.completions != 1 || f.bridges != 2 {
 					t.Fatal("monitor failed", err)
 				}
 				return
@@ -210,6 +214,14 @@ func TestBackupMonitorStopsWithoutRetryOrRelease(t *testing.T) {
 				if len(reports) != 1 || f.reads != 1 || f.completions != 0 {
 					t.Fatal("failure retried")
 				}
+			case "bridge read", "bridge foreign":
+				if len(reports) != 4 || f.bridges != 1 {
+					t.Fatal("invalid bridge emitted or retried")
+				}
+			case "bridge emit", "bridge cancel":
+				if len(reports) != 5 || f.bridges != 1 {
+					t.Fatal("bridge failure retried")
+				}
 			case "deadline":
 				if f.reads > 1 || f.completions != 0 {
 					t.Fatal("deadline allowed another observation")
@@ -217,6 +229,93 @@ func TestBackupMonitorStopsWithoutRetryOrRelease(t *testing.T) {
 			case "completion":
 				if len(reports) != 3 || f.completions != 1 {
 					t.Fatal("completion error hidden")
+				}
+			}
+		})
+	}
+}
+
+func backupBridgeReport(claim string, completed hostmongo.BackupSnapshot, seq uint64, found bool, at time.Time, replica string) BackupObservation {
+	b := hostmongo.PITRBridge{Backup: completed, Found: found, ObservedAt: at}
+	b.Backup.ObservedAt = at
+	if found {
+		b.MetadataID = strings.Repeat("2", 24)
+		b.MetadataSHA256 = strings.Repeat("c", 64)
+		b.Start = completed.LastWrite
+		b.End = hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: completed.LastWrite.Increment + 1}
+		b.Size = 128
+		start, end := time.Unix(int64(b.Start.Seconds), 0).UTC(), time.Unix(int64(b.End.Seconds), 0).UTC()
+		b.File = fmt.Sprintf("pbmPitr/%s/%s/%s-%d.%s-%d.oplog.s2", replica, start.Format("20060102"), start.Format("20060102150405"), b.Start.Increment, end.Format("20060102150405"), b.End.Increment)
+	}
+	return BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: claim, Sequence: seq, PITR: &b}
+}
+func (f *backupMonitorFixture) ObservePITRBridge(_ context.Context, _ host.PBMStorageConfiguration, _ hostmongo.BackupIdentity) (hostmongo.PITRBridge, error) {
+	f.bridges++
+	if f.fault == "bridge read" {
+		return hostmongo.PITRBridge{}, errInitialization
+	}
+	b := *backupBridgeReport(f.claim, f.completed, uint64(4+f.bridges), f.bridges > 1, time.Now().UTC(), "rs0").PITR
+	if f.fault == "bridge foreign" {
+		b.Backup.OperationID = strings.Repeat("f", 24)
+	}
+	return b, nil
+}
+func TestBackupPITRReportsRequireOriginalCompletion(t *testing.T) {
+	desired, claim, r, now := backupReportFixture(t)
+	deadline := now.Add(20 * time.Minute)
+	done := backupProgressReport(claim, r, 1, "done", now)
+	raw, _ := json.Marshal(done)
+	state, err := (BackupObservationState{}).Next(raw, claim, r, desired, "rs0", deadline, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	complete := backupCompleteReport(claim, r, 2, now.Add(time.Second))
+	for _, fault := range []string{"valid", "before completion", "foreign backup", "replica", "path", "gap", "missing with data", "duplicate fields", "expired wait", "replay after bridge"} {
+		t.Run(fault, func(t *testing.T) {
+			at := now.Add(2 * time.Second)
+			next := state
+			if fault != "before completion" {
+				raw, _ = json.Marshal(complete)
+				next, err = next.Next(raw, claim, r, desired, "rs0", deadline, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			seq := uint64(3)
+			if fault == "before completion" {
+				seq = 2
+			}
+			if fault == "expired wait" {
+				at = complete.Completion.ObservedAt.Add(15 * time.Minute)
+			}
+			report := backupBridgeReport(claim, *complete.Completion, seq, true, at, "rs0")
+			switch fault {
+			case "foreign backup":
+				report.PITR.Backup.MetadataSHA256 = strings.Repeat("f", 64)
+			case "replica":
+				report = backupBridgeReport(claim, *complete.Completion, seq, true, at, "foreign")
+			case "path":
+				report.PITR.File = "../foreign"
+			case "gap":
+				report.PITR.Start.Increment++
+			case "missing with data":
+				report.PITR.Found = false
+			}
+			raw, _ = json.Marshal(report)
+			if fault == "duplicate fields" {
+				raw = append([]byte(`{"sequence":3,`), raw[1:]...)
+			}
+			final, err := next.Next(raw, claim, r, desired, "rs0", deadline, at)
+			valid := fault == "valid" || fault == "replay after bridge"
+			if (err == nil) != valid {
+				t.Fatal("bridge decision", err)
+			}
+			if valid {
+				if !final.Complete() || !final.BridgeObserved() {
+					t.Fatal("missing metadata state")
+				}
+				if _, err = final.Next(raw, claim, r, desired, "rs0", deadline, at); err == nil {
+					t.Fatal("bridge replay accepted")
 				}
 			}
 		})

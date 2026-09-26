@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -271,7 +272,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 }
 
 func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
-	for _, fault := range []string{"complete", "failed", "foreign", "duplicate"} {
+	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign"} {
 		t.Run(fault, func(t *testing.T) {
 			a, _ := protectionAdmissionFixture(t)
 			for _, kind := range []string{"escrow", "storage", "backup"} {
@@ -320,8 +321,40 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			if err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)); err != nil || len(a.records) != 15 || !a.backupState.Complete() || a.lost {
 				t.Fatal("completion metadata not persisted", err)
 			}
+			for i, found := range []bool{false, true} {
+				now = now.Add(time.Second)
+				bridge := hostmongo.PITRBridge{Backup: completion, Found: found, ObservedAt: now}
+				bridge.Backup.ObservedAt = now
+				if found {
+					bridge.MetadataID = strings.Repeat("2", 24)
+					bridge.MetadataSHA256 = strings.Repeat("c", 64)
+					bridge.Start = completion.LastWrite
+					bridge.End = hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 2}
+					bridge.Size = 128
+					start, end := time.Unix(int64(bridge.Start.Seconds), 0).UTC(), time.Unix(int64(bridge.End.Seconds), 0).UTC()
+					replica := a.replicaSet
+					if fault == "bridge foreign" {
+						replica = "foreign"
+					}
+					bridge.File = fmt.Sprintf("pbmPitr/%s/%s/%s-%d.%s-%d.oplog.s2", replica, start.Format("20060102"), start.Format("20060102150405"), bridge.Start.Increment, end.Format("20060102150405"), bridge.End.Increment)
+				}
+				report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: uint64(3 + i), PITR: &bridge}
+				err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report))
+				if fault == "bridge foreign" && found {
+					if err == nil || len(a.records) != 16 || !a.lost || a.backupState.BridgeObserved() {
+						t.Fatal("foreign bridge persisted")
+					}
+					return
+				}
+				if err != nil || len(a.records) != 16+i || a.backupState.BridgeObserved() != found {
+					t.Fatal("bridge persistence", err)
+				}
+			}
 			if !a.owner.last.FreshAt(now) {
 				t.Fatal("observation lost ownership")
+			}
+			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 17 {
+				t.Fatal("bridge replay persisted")
 			}
 		})
 	}

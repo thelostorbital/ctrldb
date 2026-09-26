@@ -23,9 +23,10 @@ type PITRBridge struct {
 	MetadataID     string         `json:"metadataId"`
 	MetadataSHA256 string         `json:"metadataSHA256"`
 	File           string         `json:"file"`
-	Start, End     Timestamp
-	Size           int64     `json:"size"`
-	ObservedAt     time.Time `json:"observedAt"`
+	Start          Timestamp      `json:"start"`
+	End            Timestamp      `json:"end"`
+	Size           int64          `json:"size"`
+	ObservedAt     time.Time      `json:"observedAt"`
 }
 
 // ObservePBMPITRBridge never changes PITR configuration, starts a backup, retries
@@ -169,4 +170,24 @@ func parsePITRBridge(raw bson.Raw, id Identity, backup BackupSnapshot, clock Tim
 func pitrChunkFile(rs string, start, end Timestamp) string {
 	first, last := time.Unix(int64(start.Seconds), 0).UTC(), time.Unix(int64(end.Seconds), 0).UTC()
 	return fmt.Sprintf("pbmPitr/%s/%s/%s-%d.%s-%d.oplog.s2", rs, first.Format("20060102"), first.Format("20060102150405"), start.Increment, last.Format("20060102150405"), end.Increment)
+}
+
+// MatchesBackup validates a reported bridge against a previously recorded
+// completion and independently configured replica. It verifies metadata shape
+// only; callers must authenticate, order and persist the report separately.
+func (b PITRBridge) MatchesBackup(original BackupSnapshot, replica string, now time.Time) bool {
+	if !replicaName.MatchString(replica) || now.IsZero() || b.ObservedAt.IsZero() || b.ObservedAt.Location() != time.UTC || b.ObservedAt.After(now) || now.Sub(b.ObservedAt) > 30*time.Second || b.Backup.ObservedAt != b.ObservedAt || !b.ObservedAt.After(original.ObservedAt) {
+		return false
+	}
+	comparison := b.Backup
+	comparison.ObservedAt = original.ObservedAt
+	if comparison != original {
+		return false
+	}
+	if !b.Found {
+		return b.MetadataID == "" && b.MetadataSHA256 == "" && b.File == "" && b.Start == (Timestamp{}) && b.End == (Timestamp{}) && b.Size == 0
+	}
+	oid, err := bson.ObjectIDFromHex(b.MetadataID)
+	digest, digestErr := hex.DecodeString(b.MetadataSHA256)
+	return err == nil && !oid.IsZero() && oid.Hex() == b.MetadataID && digestErr == nil && len(digest) == 32 && hex.EncodeToString(digest) == b.MetadataSHA256 && b.Start.Seconds > 0 && !b.Start.after(original.LastWrite) && b.End.after(original.LastWrite) && b.End.after(b.Start) && int64(b.End.Seconds) <= b.ObservedAt.Unix()+30 && b.Size > 0 && b.File == pitrChunkFile(replica, b.Start, b.End)
 }

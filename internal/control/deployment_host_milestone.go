@@ -35,7 +35,7 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 		if err != nil {
 			return a.fail()
 		}
-		next, err := a.backupState.Next(frame.Document, a.claim, a.backupReceipt, desired, a.expires, a.clock().UTC())
+		next, err := a.backupState.Next(frame.Document, a.claim, a.backupReceipt, desired, a.replicaSet, a.expires, a.clock().UTC())
 		if err != nil {
 			return a.fail()
 		}

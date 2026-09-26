@@ -31,7 +31,7 @@ type protectionExchangeAuthority struct {
 
 func (a *protectionExchangeAuthority) RecordOwnership(_ context.Context, _ ControllerOwnershipAcknowledgement) error {
 	a.recorded++
-	if len(a.results) == 3 && (a.fault != "observations" || a.observations == 4) {
+	if len(a.results) == 3 && (a.fault != "observations" || a.observations == 6) {
 		a.cancel()
 	}
 	return nil
@@ -227,6 +227,12 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 				if writeControllerFrame(server, "backup-observation", report) != nil {
 					return
 				}
+				for i, found := range []bool{false, true} {
+					bridge := backupBridgeReport(c.claim, *report.Completion, uint64(5+i), found, time.Now().UTC(), c.admission.Request.ReplicaSet)
+					if writeControllerFrame(server, "backup-observation", bridge) != nil {
+						return
+					}
+				}
 			}
 		default:
 			return
@@ -306,7 +312,7 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				sent = append(sent, kind)
 			}
 			if fault == "valid" || fault == "observations" {
-				if fault == "observations" && (!c.backupState.Complete() || a.observations != 4) {
+				if fault == "observations" && (!c.backupState.Complete() || !c.backupState.BridgeObserved() || a.observations != 6) {
 					t.Fatal("backup observations not accepted", a.observations)
 				}
 				if !slices.Equal(sent, []string{"escrow", "storage", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 3 {

@@ -19,6 +19,7 @@ type BackupObservation struct {
 	Sequence    uint64                    `json:"sequence"`
 	Progress    *hostmongo.BackupProgress `json:"progress,omitempty"`
 	Completion  *hostmongo.BackupSnapshot `json:"completion,omitempty"`
+	PITR        *hostmongo.PITRBridge     `json:"pitr,omitempty"`
 }
 
 // BackupObservationState validates ordering only. Advance it only after durable
@@ -29,14 +30,17 @@ type BackupObservationState struct {
 	observedAt         time.Time
 	heartbeat          hostmongo.Timestamp
 	complete           bool
+	completion         hostmongo.BackupSnapshot
+	bridge             bool
 }
 
-func (s BackupObservationState) Complete() bool   { return s.complete }
-func (s BackupObservationState) Failed() bool     { return s.status == "error" || s.status == "canceled" }
-func (s BackupObservationState) Sequence() uint64 { return s.sequence }
-func (s BackupObservationState) Next(raw []byte, claim string, receipt hostmongo.BackupDispatchReceipt, desired host.PBMStorageConfiguration, deadline, now time.Time) (BackupObservationState, error) {
+func (s BackupObservationState) BridgeObserved() bool { return s.bridge }
+func (s BackupObservationState) Complete() bool       { return s.complete }
+func (s BackupObservationState) Failed() bool         { return s.status == "error" || s.status == "canceled" }
+func (s BackupObservationState) Sequence() uint64     { return s.sequence }
+func (s BackupObservationState) Next(raw []byte, claim string, receipt hostmongo.BackupDispatchReceipt, desired host.PBMStorageConfiguration, replica string, deadline, now time.Time) (BackupObservationState, error) {
 	fail := func() (BackupObservationState, error) { return BackupObservationState{}, errControllerChannel }
-	if s.complete || s.Failed() || s.sequence >= 1024 || !hashPattern.MatchString(claim) || !receipt.Dispatched || !receipt.Acknowledged || !receipt.ReadbackVerified || hostmongo.VerifyBackupCommandIntent(receipt.Intent, desired) != nil || now.IsZero() || now.Location() != time.UTC || !now.Before(deadline) || len(raw) == 0 || len(raw) > 16384 {
+	if s.bridge || s.Failed() || s.sequence >= 1024 || !hashPattern.MatchString(claim) || !receipt.Dispatched || !receipt.Acknowledged || !receipt.ReadbackVerified || hostmongo.VerifyBackupCommandIntent(receipt.Intent, desired) != nil || now.IsZero() || now.Location() != time.UTC || !now.Before(deadline) || len(raw) == 0 || len(raw) > 16384 {
 		return fail()
 	}
 	var r BackupObservation
@@ -44,13 +48,32 @@ func (s BackupObservationState) Next(raw []byte, claim string, receipt hostmongo
 		return fail()
 	}
 	canonical, err := json.Marshal(r)
-	if err != nil || !bytes.Equal(raw, canonical) || r.Schema != "HostControllerBackupObservationV1" || r.ClaimSHA256 != claim || r.Sequence != s.sequence+1 || (r.Progress == nil) == (r.Completion == nil) {
+	if err != nil || !bytes.Equal(raw, canonical) || r.Schema != "HostControllerBackupObservationV1" || r.ClaimSHA256 != claim || r.Sequence != s.sequence+1 {
+		return fail()
+	}
+	count := 0
+	if r.Progress != nil {
+		count++
+	}
+	if r.Completion != nil {
+		count++
+	}
+	if r.PITR != nil {
+		count++
+	}
+	if count != 1 || s.complete && r.PITR == nil || !s.complete && r.PITR != nil {
 		return fail()
 	}
 	next := s
 	next.sequence = r.Sequence
 	var observed time.Time
-	if r.Progress != nil {
+	if r.PITR != nil {
+		if !now.Before(s.completion.ObservedAt.Add(15*time.Minute)) || !r.PITR.MatchesBackup(s.completion, replica, now) {
+			return fail()
+		}
+		observed = r.PITR.ObservedAt
+		next.bridge = r.PITR.Found
+	} else if r.Progress != nil {
 		p := r.Progress
 		observed = p.ObservedAt
 		if p.Backup != receipt.Intent.Backup || backupStatusRank(p.Status) < backupStatusRank(s.status) {
@@ -80,6 +103,7 @@ func (s BackupObservationState) Next(raw []byte, claim string, receipt hostmongo
 			return fail()
 		}
 		next.complete = true
+		next.completion = *c
 	}
 	if observed.IsZero() || observed.Location() != time.UTC || observed.Unix() < receipt.Intent.Timestamp || observed.After(now) || now.Sub(observed) > 30*time.Second || !s.observedAt.IsZero() && !observed.After(s.observedAt) {
 		return fail()

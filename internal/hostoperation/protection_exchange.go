@@ -139,7 +139,7 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 		if err != nil {
 			return errControllerChannel
 		}
-		_, err = c.backupState.Next(frame.Document, c.claim, c.backupReceipt, desired, c.admission.Request.ExpiresAt, now)
+		_, err = c.backupState.Next(frame.Document, c.claim, c.backupReceipt, desired, c.admission.Request.ReplicaSet, c.admission.Request.ExpiresAt, now)
 		return err
 	case "initialized":
 		var p initializationEvent
@@ -208,7 +208,7 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 		if err != nil {
 			return errControllerChannel
 		}
-		next, err := c.backupState.Next(frame.Document, c.claim, c.backupReceipt, desired, c.admission.Request.ExpiresAt, time.Now().UTC())
+		next, err := c.backupState.Next(frame.Document, c.claim, c.backupReceipt, desired, c.admission.Request.ReplicaSet, c.admission.Request.ExpiresAt, time.Now().UTC())
 		if err != nil {
 			return errControllerChannel
 		}

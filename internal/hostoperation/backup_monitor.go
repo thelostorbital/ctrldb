@@ -14,6 +14,7 @@ import (
 type backupObserver interface {
 	ObserveBackupProgress(context.Context, host.PBMStorageConfiguration, hostmongo.BackupIdentity) (hostmongo.BackupProgress, error)
 	ObserveBackup(context.Context, host.PBMStorageConfiguration, hostmongo.BackupIdentity) (hostmongo.BackupSnapshot, error)
+	ObservePITRBridge(context.Context, host.PBMStorageConfiguration, hostmongo.BackupIdentity) (hostmongo.PITRBridge, error)
 }
 
 func (c *ControllerChannel) monitorBackup(s *InitializedHost, desired host.PBMStorageConfiguration, receipt hostmongo.BackupDispatchReceipt) error {
@@ -22,7 +23,7 @@ func (c *ControllerChannel) monitorBackup(s *InitializedHost, desired host.PBMSt
 	}
 	ctx, cancel := context.WithDeadline(c.ctx, c.claim.record.Request.ExpiresAt)
 	defer cancel()
-	return monitorHostBackup(ctx, s, desired, receipt, c.claim.Digest(), c.claim.record.Request.ExpiresAt, 5*time.Second, func(report BackupObservation) error {
+	return monitorHostBackup(ctx, s, desired, receipt, c.claim.Digest(), c.claim.record.Request.ReplicaSet, c.claim.record.Request.ExpiresAt, 5*time.Second, func(report BackupObservation) error {
 		c.claim.mu.Lock()
 		err := c.claim.check(ctx, time.Now().UTC())
 		if err == nil {
@@ -38,20 +39,20 @@ func (c *ControllerChannel) monitorBackup(s *InitializedHost, desired host.PBMSt
 
 // Sequential observations only; ownership refreshes use the existing reader
 // goroutine. Any read, persistence or stream error stops without redispatch.
-func monitorHostBackup(ctx context.Context, reader backupObserver, desired host.PBMStorageConfiguration, receipt hostmongo.BackupDispatchReceipt, claim string, deadline time.Time, interval time.Duration, emit func(BackupObservation) error) error {
+func monitorHostBackup(ctx context.Context, reader backupObserver, desired host.PBMStorageConfiguration, receipt hostmongo.BackupDispatchReceipt, claim, replica string, deadline time.Time, interval time.Duration, emit func(BackupObservation) error) error {
 	if ctx == nil || ctx.Err() != nil || reader == nil || emit == nil || interval <= 0 || !receipt.Dispatched || !receipt.Acknowledged || !receipt.ReadbackVerified || hostmongo.VerifyBackupCommandIntent(receipt.Intent, desired) != nil || !hashPattern.MatchString(claim) || !time.Now().UTC().Before(deadline) {
 		return errControllerChannel
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	state := BackupObservationState{}
-	publish := func(p *hostmongo.BackupProgress, completion *hostmongo.BackupSnapshot) error {
-		report := BackupObservation{"HostControllerBackupObservationV1", claim, state.sequence + 1, p, completion}
+	publish := func(p *hostmongo.BackupProgress, completion *hostmongo.BackupSnapshot, pitr *hostmongo.PITRBridge) error {
+		report := BackupObservation{"HostControllerBackupObservationV1", claim, state.sequence + 1, p, completion, pitr}
 		raw, err := json.Marshal(report)
 		if err != nil {
 			return errControllerChannel
 		}
-		next, err := state.Next(raw, claim, receipt, desired, deadline, time.Now().UTC())
+		next, err := state.Next(raw, claim, receipt, desired, replica, deadline, time.Now().UTC())
 		if err != nil || ctx.Err() != nil || emit(report) != nil || ctx.Err() != nil {
 			return errControllerChannel
 		}
@@ -60,22 +61,41 @@ func monitorHostBackup(ctx context.Context, reader backupObserver, desired host.
 	}
 	for {
 		progress, err := reader.ObserveBackupProgress(ctx, desired, receipt.Intent.Backup)
-		if err != nil || publish(&progress, nil) != nil || state.Failed() {
+		if err != nil || publish(&progress, nil, nil) != nil || state.Failed() {
 			return errControllerChannel
 		}
 		if progress.Status == "done" {
 			completed, err := reader.ObserveBackup(ctx, desired, receipt.Intent.Backup)
-			if err != nil || publish(nil, &completed) != nil {
+			if err != nil || publish(nil, &completed, nil) != nil {
 				return errControllerChannel
 			}
-			return nil // PBM metadata reported only; keep controller ownership alive.
+			pitrCtx, stop := context.WithDeadline(ctx, completed.ObservedAt.Add(15*time.Minute))
+			defer stop()
+			for {
+				bridge, err := reader.ObservePITRBridge(pitrCtx, desired, receipt.Intent.Backup)
+				if err != nil || pitrCtx.Err() != nil || publish(nil, nil, &bridge) != nil {
+					return errControllerChannel
+				}
+				if state.BridgeObserved() {
+					return nil
+				} // Metadata only; ownership remains held.
+				if waitBackupObservation(pitrCtx, interval) != nil {
+					return errControllerChannel
+				}
+			}
 		}
-		timer := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if waitBackupObservation(ctx, interval) != nil {
 			return errControllerChannel
-		case <-timer.C:
 		}
+	}
+}
+func waitBackupObservation(ctx context.Context, interval time.Duration) error {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return errControllerChannel
+	case <-timer.C:
+		return nil
 	}
 }

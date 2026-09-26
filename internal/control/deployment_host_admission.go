@@ -53,6 +53,7 @@ type deploymentHostAdmission struct {
 	records                            map[string]deploymentAdmissionFile
 	initialized, protectionReady       bool
 	container                          string
+	replicaSet                         string
 	protection                         *deploymentHostProtection
 	protectionCompleted                int
 	storageReceipt                     hostoperation.PBMStorageReceipt
@@ -96,7 +97,7 @@ func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key ed25
 		return fail()
 	}
 	private := bytes.Clone(key)
-	return &deploymentHostAdmission{owner: owner, input: input, directory: directory, directoryIdentity: identity, gate: gate, clock: clock, public: public, sign: func(data []byte) []byte { return ed25519.Sign(ed25519.PrivateKey(private), data) }, operation: request.OperationID, expires: request.ExpiresAt, records: map[string]deploymentAdmissionFile{}}, nil
+	return &deploymentHostAdmission{owner: owner, input: input, directory: directory, directoryIdentity: identity, gate: gate, clock: clock, public: public, sign: func(data []byte) []byte { return ed25519.Sign(ed25519.PrivateKey(private), data) }, operation: request.OperationID, replicaSet: request.ReplicaSet, expires: request.ExpiresAt, records: map[string]deploymentAdmissionFile{}}, nil
 }
 func (a *deploymentHostAdmission) fail() error {
 	a.lost = true

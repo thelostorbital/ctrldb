@@ -36,6 +36,8 @@ type BackupObservationState struct {
 	bridgeEnd          hostmongo.Timestamp
 	bridgeSize         int64
 	window             bool
+	pitr               hostmongo.PITRBridge
+	pitrWindow         hostmongo.PITRWindow
 }
 
 func (s BackupObservationState) WindowObserved() bool { return s.window }
@@ -81,12 +83,14 @@ func (s BackupObservationState) Next(raw []byte, claim string, receipt hostmongo
 		}
 		observed = r.Window.ObservedAt
 		next.window = true
+		next.pitrWindow = *r.Window
 	} else if r.PITR != nil {
 		if !now.Before(s.completion.ObservedAt.Add(15*time.Minute)) || !r.PITR.MatchesBackup(s.completion, replica, now) {
 			return fail()
 		}
 		observed = r.PITR.ObservedAt
 		next.bridge = r.PITR.Found
+		next.pitr = *r.PITR
 		next.bridgeEnd, next.bridgeSize = r.PITR.End, r.PITR.Size
 	} else if r.Progress != nil {
 		p := r.Progress

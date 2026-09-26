@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -272,7 +274,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 }
 
 func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
-	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign", "window foreign", "window regressed"} {
+	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign", "window foreign", "window regressed", "byte valid", "byte wrong-input", "byte wrong-bucket", "byte expired", "byte canceled", "byte tampered-record", "byte duplicate", "byte owner-lost"} {
 		t.Run(fault, func(t *testing.T) {
 			a, _ := protectionAdmissionFixture(t)
 			for _, kind := range []string{"escrow", "storage", "backup"} {
@@ -372,6 +374,58 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			}
 			if !a.owner.last.FreshAt(now) {
 				t.Fatal("observation lost ownership")
+			}
+			if strings.HasPrefix(fault, "byte ") {
+				in, ok := a.backupState.PITRVerificationInput()
+				if !ok {
+					t.Fatal("missing durable input")
+				}
+				var m struct {
+					Spec struct {
+						PBM struct{ Bucket, Prefix string }
+					}
+				}
+				if json.Unmarshal(a.input.Configuration().Manifest().JSON(), &m) != nil {
+					t.Fatal("manifest")
+				}
+				proof := hostoperation.PITRByteVerification{Schema: "PITRByteVerificationV1", InputSHA256: in.SHA256(), Bucket: m.Spec.PBM.Bucket, BucketDescriptorSHA256: strings.Repeat("a", 64), BucketSettingsSHA256: strings.Repeat("b", 64), Object: m.Spec.PBM.Prefix + "/" + in.Bridge.File, Generation: "123", Metageneration: "1", Size: in.Bridge.Size, CRC32C: "AAAAAA==", SHA256: strings.Repeat("c", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				switch fault {
+				case "byte wrong-input":
+					proof.InputSHA256 = strings.Repeat("0", 64)
+				case "byte wrong-bucket":
+					proof.Bucket = "foreign-bucket"
+				case "byte expired":
+					proof.ValidUntil = now
+				case "byte canceled":
+					cancel()
+				case "byte owner-lost":
+					a.owner.lost = true
+				case "byte tampered-record":
+					for name := range a.records {
+						if err := os.WriteFile(filepath.Join(a.directory.path, name), []byte("tampered"), 0600); err != nil {
+							t.Fatal(err)
+						}
+						break
+					}
+				}
+				err := a.RecordPITRBytes(ctx, in, proof)
+				success := fault == "byte valid" || fault == "byte duplicate"
+				if (err == nil) != success {
+					t.Fatal("byte persistence decision", err)
+				}
+				count := 18
+				if success {
+					count = 19
+				}
+				if len(a.records) != count || a.backupBytesRecorded != success {
+					t.Fatal("missing receipt or invalid evidence persisted")
+				}
+				if fault == "byte duplicate" && (a.RecordPITRBytes(ctx, in, proof) == nil || len(a.records) != 19) {
+					t.Fatal("duplicate receipt accepted")
+				}
+				return
 			}
 			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 18 {
 				t.Fatal("window replay persisted")

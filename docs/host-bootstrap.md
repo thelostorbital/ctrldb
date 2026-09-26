@@ -306,3 +306,14 @@ again afterward. Truncation, overflow, checksum mismatch, diagnostics, process
 failure, cancellation or changed metadata returns no verification evidence. The
 byte cap does not estimate transfer charges. This verifies one object's stored
 bytes; full backup/DR coverage and isolated restore acceptance remain required.
+
+The controller can run that concrete provider verifier after the persisted host
+window report while continuing its ownership refreshes. It records a separate
+receipt binding the original reports, object generation, bucket descriptor and
+settings, hashes, and verification interval. Cancellation, lost ownership,
+invalid evidence or failed persistence stops the session and joins the verifier;
+the controller never redispatches verification or leaves its reader running after
+return. The byte receipt does not
+release ownership or mark the deployment protected. The production admission
+factory and complete base/PITR/DR/restore acceptance are still required before
+CLI deployment can be enabled.

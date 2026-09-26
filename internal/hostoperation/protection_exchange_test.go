@@ -116,9 +116,9 @@ func (a *protectionExchangeAuthority) BeforeProtection(_ context.Context, kind s
 	signature[0] ^= 1
 	return nil
 }
-func protectionPeer(server net.Conn, c *controllerContinuity, fault string, commands chan<- string) {
+func protectionPeer(server net.Conn, c *controllerContinuity, fault string, commands chan<- string, timeout time.Duration) {
 	defer func() { _ = server.Close() }()
-	_ = server.SetDeadline(time.Now().Add(8 * time.Second))
+	_ = server.SetDeadline(time.Now().Add(timeout))
 	initialized, pending := false, false
 	var escrowReceipt json.RawMessage
 	for {
@@ -305,7 +305,7 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 			c := &controllerContinuity{stream: client, key: public, input: input, claim: strings.Repeat("d", 64), admission: InitializationAdmission{Schema: "HostInitializationAdmissionV1", Request: request, OwnershipSHA256: strings.Repeat("e", 64), ObservedAt: now.Add(-5 * time.Second), ValidUntil: now.Add(20 * time.Second)}}
 			a := &protectionExchangeAuthority{ownershipExchangeAuthority: &ownershipExchangeAuthority{key: key, cancel: cancel}, continuity: c, fault: fault}
 			done := make(chan struct{})
-			go func() { defer close(done); protectionPeer(server, c, fault, commands) }()
+			go func() { defer close(done); protectionPeer(server, c, fault, commands, 8*time.Second) }()
 			out := AdmissionExchangeOutcome{continuity: c}
 			if out.MaintainOwnership(ctx, a) == nil {
 				t.Fatal("protection exchange claimed completion")

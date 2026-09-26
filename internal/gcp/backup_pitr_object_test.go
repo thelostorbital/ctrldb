@@ -14,10 +14,11 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
 func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
-	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget"} {
+	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes adapter", "bytes adapter foreign", "bytes adapter budget"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = time.Minute
@@ -107,8 +108,35 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 				}
 				scriptResponse(t, sdk, "storage_cat_gs:__"+strings.ReplaceAll(bucket.Identity.Name+"/"+name, "/", "_")+"#1234567890123456", payload, 0)
 				cap := int64(128)
-				if fault == "bytes budget" {
+				if fault == "bytes budget" || fault == "bytes adapter budget" {
 					cap = 127
+				}
+				if strings.HasPrefix(fault, "bytes adapter") {
+					window := hostmongo.PITRWindow{Backup: completed, ReplicaSet: m.Spec.MongoDB.ReplicaSet, Chunks: 1, Bytes: bridge.Size, End: bridge.End, IndexSHA256: strings.Repeat("b", 64), ClusterTime: bridge.End, ObservedAt: now}
+					window.Backup.ObservedAt = now
+					in := hostoperation.PITRVerificationInput{Completed: completed, Bridge: bridge, Window: window}
+					if fault == "bytes adapter foreign" {
+						in.Window.ReplicaSet = "foreign"
+					}
+					verifier, e := c.NewPITRByteVerifier("operator@example.invalid", r, bucket, cap)
+					if e != nil {
+						t.Fatal(e)
+					}
+					proof, e := verifier.VerifyPITRBytes(ctx, in)
+					if (e == nil) != (fault == "bytes adapter") {
+						t.Fatal("adapter decision", e)
+					}
+					if e == nil && (!proof.Matches(in, now) || proof.Object != name || proof.Generation != "1234567890123456" || proof.Size != 128) {
+						t.Fatal("adapter lost original object binding")
+					}
+					commands, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
+					if e != nil && (proof != (hostoperation.PITRByteVerification{}) || len(commands) != 0) {
+						t.Fatal("invalid input returned evidence or invoked SDK")
+					}
+					if e == nil && (strings.Count(string(commands), "storage cat") != 1 || strings.Count(string(commands), "storage objects describe") != 4) {
+						t.Fatal("adapter did not exercise SDK bytes and metadata brackets")
+					}
+					return
 				}
 				proof, e := c.VerifyBackupPITRBytes(ctx, "operator@example.invalid", r, bucket, completed, bridge, cap)
 				got, err = proof.Metadata, e

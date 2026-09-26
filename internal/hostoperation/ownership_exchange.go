@@ -61,6 +61,18 @@ type controllerContinuity struct {
 // a proof, reconnects, clears claims or releases cloud ownership. This loop does
 // not certify completion; terminal quiescence/release remain separate gates.
 func (out AdmissionExchangeOutcome) MaintainOwnership(parent context.Context, authority OwnershipExchangeAuthority) error {
+	return out.maintainOwnership(parent, authority, nil)
+}
+
+// MaintainOwnershipWithPITRBytes adds one independent object verification after
+// the durable host window report. Ownership refreshes continue during downloads.
+// Any exit cancels and joins the verifier. Even success never releases ownership
+// or claims complete backup protection; final handoff remains a separate gate.
+func (out AdmissionExchangeOutcome) MaintainOwnershipWithPITRBytes(parent context.Context, authority OwnershipExchangeAuthority, verifier PITRByteVerifier) error {
+	recorder, _ := authority.(PITRByteRecorder)
+	return out.maintainOwnership(parent, authority, &pitrVerificationWork{verifier: verifier, recorder: recorder})
+}
+func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, authority OwnershipExchangeAuthority, work *pitrVerificationWork) error {
 	c := out.continuity
 	if c == nil {
 		return errControllerOwnership
@@ -73,11 +85,11 @@ func (out AdmissionExchangeOutcome) MaintainOwnership(parent context.Context, au
 	c.used = true
 	c.mu.Unlock()
 	defer func() { _ = c.stream.Close() }()
-	if parent == nil || parent.Err() != nil || authority == nil {
+	if parent == nil || parent.Err() != nil || authority == nil || work != nil && (work.verifier == nil || work.recorder == nil) {
 		return errControllerOwnership
 	}
 	ctx, cancel := context.WithDeadline(parent, c.admission.Request.ExpiresAt)
-	defer cancel()
+	defer func() { cancel(); work.join() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
 	defer stop()
 	frames := make(chan ControllerFrame, 8)
@@ -110,6 +122,7 @@ func (out AdmissionExchangeOutcome) MaintainOwnership(parent context.Context, au
 		if c.dispatchNextProtection(ctx, authority, until) != nil {
 			return errControllerOwnership
 		}
+		work.start(ctx, c.backupState)
 		delay := time.Until(until) / 2
 		if delay > 10*time.Second {
 			delay = 10 * time.Second
@@ -124,6 +137,11 @@ func (out AdmissionExchangeOutcome) MaintainOwnership(parent context.Context, au
 			case <-ctx.Done():
 				timer.Stop()
 				return errControllerOwnership
+			case result := <-work.results():
+				if c.recordPITRBytes(ctx, work, result, until) != nil {
+					timer.Stop()
+					return errControllerOwnership
+				}
 			case <-timer.C:
 				waiting = false
 			case frame := <-frames:
@@ -131,6 +149,7 @@ func (out AdmissionExchangeOutcome) MaintainOwnership(parent context.Context, au
 					timer.Stop()
 					return errControllerOwnership
 				}
+				work.start(ctx, c.backupState)
 			}
 		}
 	}

@@ -272,7 +272,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 }
 
 func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
-	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign"} {
+	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign", "window foreign", "window regressed"} {
 		t.Run(fault, func(t *testing.T) {
 			a, _ := protectionAdmissionFixture(t)
 			for _, kind := range []string{"escrow", "storage", "backup"} {
@@ -350,11 +350,31 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 					t.Fatal("bridge persistence", err)
 				}
 			}
+			now = now.Add(time.Second)
+			window := hostmongo.PITRWindow{Backup: completion, ReplicaSet: a.replicaSet, Chunks: 1, Bytes: 128, End: report.PITR.End, IndexSHA256: strings.Repeat("d", 64), ClusterTime: hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 2}, ObservedAt: now}
+			window.Backup.ObservedAt = now
+			if fault == "window foreign" {
+				window.ReplicaSet = "foreign"
+			}
+			if fault == "window regressed" {
+				window.End = completion.LastWrite
+			}
+			report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 5, Window: &window}
+			err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report))
+			if fault == "window foreign" || fault == "window regressed" {
+				if err == nil || len(a.records) != 17 || !a.lost || a.backupState.WindowObserved() {
+					t.Fatal("invalid window persisted")
+				}
+				return
+			}
+			if err != nil || len(a.records) != 18 || !a.backupState.WindowObserved() || a.lost {
+				t.Fatal("window not persisted", err)
+			}
 			if !a.owner.last.FreshAt(now) {
 				t.Fatal("observation lost ownership")
 			}
-			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 17 {
-				t.Fatal("bridge replay persisted")
+			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 18 {
+				t.Fatal("window replay persisted")
 			}
 		})
 	}

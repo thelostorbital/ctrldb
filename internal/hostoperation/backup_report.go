@@ -20,6 +20,7 @@ type BackupObservation struct {
 	Progress    *hostmongo.BackupProgress `json:"progress,omitempty"`
 	Completion  *hostmongo.BackupSnapshot `json:"completion,omitempty"`
 	PITR        *hostmongo.PITRBridge     `json:"pitr,omitempty"`
+	Window      *hostmongo.PITRWindow     `json:"window,omitempty"`
 }
 
 // BackupObservationState validates ordering only. Advance it only after durable
@@ -32,15 +33,19 @@ type BackupObservationState struct {
 	complete           bool
 	completion         hostmongo.BackupSnapshot
 	bridge             bool
+	bridgeEnd          hostmongo.Timestamp
+	bridgeSize         int64
+	window             bool
 }
 
+func (s BackupObservationState) WindowObserved() bool { return s.window }
 func (s BackupObservationState) BridgeObserved() bool { return s.bridge }
 func (s BackupObservationState) Complete() bool       { return s.complete }
 func (s BackupObservationState) Failed() bool         { return s.status == "error" || s.status == "canceled" }
 func (s BackupObservationState) Sequence() uint64     { return s.sequence }
 func (s BackupObservationState) Next(raw []byte, claim string, receipt hostmongo.BackupDispatchReceipt, desired host.PBMStorageConfiguration, replica string, deadline, now time.Time) (BackupObservationState, error) {
 	fail := func() (BackupObservationState, error) { return BackupObservationState{}, errControllerChannel }
-	if s.bridge || s.Failed() || s.sequence >= 1024 || !hashPattern.MatchString(claim) || !receipt.Dispatched || !receipt.Acknowledged || !receipt.ReadbackVerified || hostmongo.VerifyBackupCommandIntent(receipt.Intent, desired) != nil || now.IsZero() || now.Location() != time.UTC || !now.Before(deadline) || len(raw) == 0 || len(raw) > 16384 {
+	if s.window || s.Failed() || s.sequence >= 1024 || !hashPattern.MatchString(claim) || !receipt.Dispatched || !receipt.Acknowledged || !receipt.ReadbackVerified || hostmongo.VerifyBackupCommandIntent(receipt.Intent, desired) != nil || now.IsZero() || now.Location() != time.UTC || !now.Before(deadline) || len(raw) == 0 || len(raw) > 16384 {
 		return fail()
 	}
 	var r BackupObservation
@@ -61,18 +66,28 @@ func (s BackupObservationState) Next(raw []byte, claim string, receipt hostmongo
 	if r.PITR != nil {
 		count++
 	}
-	if count != 1 || s.complete && r.PITR == nil || !s.complete && r.PITR != nil {
+	if r.Window != nil {
+		count++
+	}
+	if count != 1 || s.complete && r.PITR == nil && r.Window == nil || !s.complete && (r.PITR != nil || r.Window != nil) || s.bridge && r.Window == nil || !s.bridge && r.Window != nil {
 		return fail()
 	}
 	next := s
 	next.sequence = r.Sequence
 	var observed time.Time
-	if r.PITR != nil {
+	if r.Window != nil {
+		if !now.Before(s.completion.ObservedAt.Add(15*time.Minute)) || !r.Window.MatchesBackup(s.completion, replica, now) || r.Window.Chunks == 0 || backupTimestampBefore(r.Window.End, s.bridgeEnd) || r.Window.Bytes < s.bridgeSize {
+			return fail()
+		}
+		observed = r.Window.ObservedAt
+		next.window = true
+	} else if r.PITR != nil {
 		if !now.Before(s.completion.ObservedAt.Add(15*time.Minute)) || !r.PITR.MatchesBackup(s.completion, replica, now) {
 			return fail()
 		}
 		observed = r.PITR.ObservedAt
 		next.bridge = r.PITR.Found
+		next.bridgeEnd, next.bridgeSize = r.PITR.End, r.PITR.Size
 	} else if r.Progress != nil {
 		p := r.Progress
 		observed = p.ObservedAt

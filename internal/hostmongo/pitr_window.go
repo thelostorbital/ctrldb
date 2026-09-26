@@ -21,6 +21,7 @@ const maxPITRWindowChunks = 4096
 // to now. Index metadata alone does not prove stored bytes or restoration.
 type PITRWindow struct {
 	Backup      BackupSnapshot `json:"backup"`
+	ReplicaSet  string         `json:"replicaSet"`
 	Chunks      int            `json:"chunks"`
 	Bytes       int64          `json:"bytes"`
 	End         Timestamp      `json:"end"`
@@ -183,7 +184,7 @@ func parsePITRWindow(raw bson.Raw, id Identity, backup BackupSnapshot, upper, cl
 	if err != nil || len(items) > maxPITRWindowChunks {
 		return fail()
 	}
-	out := PITRWindow{Backup: backup, End: backup.LastWrite, ClusterTime: clock, ObservedAt: backup.ObservedAt}
+	out := PITRWindow{Backup: backup, ReplicaSet: id.ReplicaSet, End: backup.LastWrite, ClusterTime: clock, ObservedAt: backup.ObservedAt}
 	digest := sha256.New()
 	ids, files := map[string]bool{}, map[string]bool{}
 	var previous Timestamp
@@ -221,4 +222,23 @@ func parsePITRWindow(raw bson.Raw, id Identity, backup BackupSnapshot, upper, cl
 	}
 	out.IndexSHA256 = hex.EncodeToString(digest.Sum(nil))
 	return out, nil
+}
+
+// MatchesBackup checks report shape and its original completed-backup binding.
+// The digest describes observed index bytes, not verified backup objects.
+func (w PITRWindow) MatchesBackup(original BackupSnapshot, replica string, now time.Time) bool {
+	if !replicaName.MatchString(replica) || w.ReplicaSet != replica || now.IsZero() || w.ObservedAt.IsZero() || w.ObservedAt.Location() != time.UTC || w.ObservedAt.After(now) || now.Sub(w.ObservedAt) > 30*time.Second || w.Backup.ObservedAt != w.ObservedAt || !w.ObservedAt.After(original.ObservedAt) {
+		return false
+	}
+	comparison := w.Backup
+	comparison.ObservedAt = original.ObservedAt
+	digest, err := hex.DecodeString(w.IndexSHA256)
+	if comparison != original || err != nil || len(digest) != 32 || hex.EncodeToString(digest) != w.IndexSHA256 || w.Chunks < 0 || w.Chunks > maxPITRWindowChunks || w.ClusterTime.Seconds == 0 || int64(w.ClusterTime.Seconds) < w.ObservedAt.Unix()-30 || int64(w.ClusterTime.Seconds) > w.ObservedAt.Unix()+30 || w.End.after(w.ClusterTime) {
+		return false
+	}
+	if w.Chunks == 0 {
+		empty := sha256.Sum256(nil)
+		return w.Bytes == 0 && w.End == original.LastWrite && w.IndexSHA256 == hex.EncodeToString(empty[:])
+	}
+	return w.Bytes >= int64(w.Chunks) && w.End.after(original.LastWrite)
 }

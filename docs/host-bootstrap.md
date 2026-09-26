@@ -269,7 +269,7 @@ ownership deadline. Pending and covering-chunk reports share the ordered backup
 journal and are persisted before transmission and acceptance. Both controller
 layers require the same completed backup, configured replica, exact sequence,
 and fresh timestamps. A missing chunk never becomes success when the wait ends.
-A covering chunk ends this metadata polling step; ownership remains held.
+A covering chunk is followed by one bounded recovery-window observation; ownership remains held.
 It does not establish post-backup slicer liveness, a full recovery window, or
 permission to enable unattended scheduling or release the environment lock.
 
@@ -284,5 +284,8 @@ slices retain the furthest covered end. Duplicate IDs/files, invalid names,
 future ranges, size overflow and changing/truncated results are refused.
 An empty result reports zero chunks and only the base restore point. The report
 includes the index digest, chunk count and byte total; it neither extends the
-range to now nor proves current slicing or stored-object integrity. Controller
-window reporting and live acceptance remain required.
+range to now nor proves current slicing or stored-object integrity. The controller
+records this report after the covering chunk, requiring the configured replica,
+unchanged original backup, fresh observation, and no regression in covered end
+or total bytes. Read, validation, persistence, cancellation and stream failures
+stop without retry or lock release. Live acceptance remains required.

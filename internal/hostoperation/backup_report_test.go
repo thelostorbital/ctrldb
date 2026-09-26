@@ -141,6 +141,7 @@ type backupMonitorFixture struct {
 	fault              string
 	reads, completions int
 	bridges            int
+	windows            int
 	completed          hostmongo.BackupSnapshot
 }
 
@@ -174,7 +175,7 @@ func (f *backupMonitorFixture) ObserveBackup(_ context.Context, _ host.PBMStorag
 	return f.completed, nil
 }
 func TestBackupMonitorStopsWithoutRetryOrRelease(t *testing.T) {
-	for _, fault := range []string{"valid", "read", "foreign", "failed", "emit", "canceled", "completion", "deadline", "bridge read", "bridge foreign", "bridge emit", "bridge cancel"} {
+	for _, fault := range []string{"valid", "read", "foreign", "failed", "emit", "canceled", "completion", "deadline", "bridge read", "bridge foreign", "bridge emit", "bridge cancel", "window read", "window foreign", "window emit", "window cancel"} {
 		t.Run(fault, func(t *testing.T) {
 			desired, claim, r, now := backupReportFixture(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -188,16 +189,16 @@ func TestBackupMonitorStopsWithoutRetryOrRelease(t *testing.T) {
 			}
 			err := monitorHostBackup(ctx, f, desired, r, claim, "rs0", deadline, interval, func(p BackupObservation) error {
 				reports = append(reports, p)
-				if fault == "emit" || fault == "bridge emit" && p.PITR != nil {
+				if fault == "emit" || fault == "bridge emit" && p.PITR != nil || fault == "window emit" && p.Window != nil {
 					return errControllerChannel
 				}
-				if fault == "canceled" || fault == "bridge cancel" && p.PITR != nil {
+				if fault == "canceled" || fault == "bridge cancel" && p.PITR != nil || fault == "window cancel" && p.Window != nil {
 					cancel()
 				}
 				return nil
 			})
 			if fault == "valid" {
-				if err != nil || len(reports) != 6 || reports[3].Completion == nil || reports[5].PITR == nil || !reports[5].PITR.Found || f.reads != 3 || f.completions != 1 || f.bridges != 2 {
+				if err != nil || len(reports) != 7 || reports[6].Window == nil || f.windows != 1 || reports[3].Completion == nil || reports[5].PITR == nil || !reports[5].PITR.Found || f.reads != 3 || f.completions != 1 || f.bridges != 2 {
 					t.Fatal("monitor failed", err)
 				}
 				return
@@ -213,6 +214,14 @@ func TestBackupMonitorStopsWithoutRetryOrRelease(t *testing.T) {
 			case "failed", "emit", "canceled":
 				if len(reports) != 1 || f.reads != 1 || f.completions != 0 {
 					t.Fatal("failure retried")
+				}
+			case "window read", "window foreign":
+				if len(reports) != 6 || f.windows != 1 {
+					t.Fatal("invalid window emitted or retried")
+				}
+			case "window emit", "window cancel":
+				if len(reports) != 7 || f.windows != 1 {
+					t.Fatal("window failure retried")
 				}
 			case "bridge read", "bridge foreign":
 				if len(reports) != 4 || f.bridges != 1 {
@@ -316,6 +325,93 @@ func TestBackupPITRReportsRequireOriginalCompletion(t *testing.T) {
 				}
 				if _, err = final.Next(raw, claim, r, desired, "rs0", deadline, at); err == nil {
 					t.Fatal("bridge replay accepted")
+				}
+			}
+		})
+	}
+}
+
+func backupWindowReport(claim string, completed hostmongo.BackupSnapshot, seq uint64, at time.Time, replica string) BackupObservation {
+	w := hostmongo.PITRWindow{Backup: completed, ReplicaSet: replica, Chunks: 1, Bytes: 128, End: hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: completed.LastWrite.Increment + 1}, IndexSHA256: strings.Repeat("d", 64), ObservedAt: at}
+	w.Backup.ObservedAt = at
+	w.ClusterTime = w.End
+	return BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: claim, Sequence: seq, Window: &w}
+}
+func (f *backupMonitorFixture) ObservePITRWindow(_ context.Context, _ host.PBMStorageConfiguration, _ hostmongo.BackupIdentity) (hostmongo.PITRWindow, error) {
+	f.windows++
+	if f.fault == "window read" {
+		return hostmongo.PITRWindow{}, errInitialization
+	}
+	w := *backupWindowReport(f.claim, f.completed, 7, time.Now().UTC(), "rs0").Window
+	if f.fault == "window foreign" {
+		w.ReplicaSet = "foreign"
+	}
+	return w, nil
+}
+func TestBackupWindowReportsRequireRecordedBridge(t *testing.T) {
+	desired, claim, receipt, now := backupReportFixture(t)
+	deadline := now.Add(20 * time.Minute)
+	done := backupProgressReport(claim, receipt, 1, "done", now)
+	complete := backupCompleteReport(claim, receipt, 2, now.Add(time.Second))
+	bridge := backupBridgeReport(claim, *complete.Completion, 3, true, now.Add(2*time.Second), "rs0")
+	for _, fault := range []string{"valid", "before bridge", "replica", "backup", "end regression", "size regression", "empty", "overflow", "digest", "future clock", "old clock", "stale", "mixed", "expired"} {
+		t.Run(fault, func(t *testing.T) {
+			state := BackupObservationState{}
+			reports := []BackupObservation{done, complete, bridge}
+			if fault == "before bridge" {
+				reports = reports[:2]
+			}
+			for _, r := range reports {
+				raw, _ := json.Marshal(r)
+				var err error
+				state, err = state.Next(raw, claim, receipt, desired, "rs0", deadline, now.Add(2*time.Second))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := now.Add(3 * time.Second)
+			r := backupWindowReport(claim, *complete.Completion, state.Sequence()+1, at, "rs0")
+			switch fault {
+			case "replica":
+				r.Window.ReplicaSet = "foreign"
+			case "backup":
+				r.Window.Backup.MetadataSHA256 = strings.Repeat("f", 64)
+			case "end regression":
+				r.Window.End = complete.Completion.LastWrite
+			case "size regression":
+				r.Window.Bytes = 127
+			case "empty":
+				r.Window.Chunks = 0
+			case "overflow":
+				r.Window.Chunks = 4097
+			case "digest":
+				r.Window.IndexSHA256 = "bad"
+			case "future clock":
+				r.Window.ClusterTime.Seconds += 31
+			case "old clock":
+				r.Window.ClusterTime.Seconds -= 31
+			case "stale":
+				at = at.Add(31 * time.Second)
+			case "mixed":
+				r.PITR = bridge.PITR
+			case "expired":
+				at = complete.Completion.ObservedAt.Add(15 * time.Minute)
+			}
+			raw, _ := json.Marshal(r)
+			final, err := state.Next(raw, claim, receipt, desired, "rs0", deadline, at)
+			if (err == nil) != (fault == "valid") {
+				t.Fatal("window decision", err)
+			}
+			if fault == "valid" {
+				if !final.WindowObserved() {
+					t.Fatal("window not recorded")
+				}
+				r.Sequence++
+				r.Window.ObservedAt = at.Add(time.Second)
+				r.Window.Backup.ObservedAt = r.Window.ObservedAt
+				raw, _ = json.Marshal(r)
+				if _, err = final.Next(raw, claim, receipt, desired, "rs0", deadline, at.Add(time.Second)); err == nil {
+					t.Fatal("post-window replay accepted")
 				}
 			}
 		})

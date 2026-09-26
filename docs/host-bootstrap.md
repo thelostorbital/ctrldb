@@ -317,3 +317,10 @@ return. The byte receipt does not
 release ownership or mark the deployment protected. The production admission
 factory and complete base/PITR/DR/restore acceptance are still required before
 CLI deployment can be enabled.
+
+Host-report freshness is checked when byte verification begins. That exact
+report binding remains fixed during the bounded read; provider metadata and
+account checks use the current time before and afterward. A slower read cannot
+extend its original deadline, and stale input, clock regression, changed metadata
+or an exhausted budget still returns no receipt. Ownership refreshes remain a
+separate live requirement throughout controller verification.

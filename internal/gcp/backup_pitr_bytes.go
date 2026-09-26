@@ -112,23 +112,29 @@ func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, 
 	started := c.clock().UTC()
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
+	previous := started
+	fresh := func() bool {
+		now := c.clock().UTC()
+		ok := ctx.Err() == nil && !now.Before(previous) && now.Before(started.Add(c.evidenceTTL))
+		previous = now
+		return ok
+	}
 	before, e := c.ObserveBackupPITRObject(ctx, account, r, bucket, completed, bridge)
-	if e != nil {
+	if e != nil || !fresh() {
 		return fail()
 	}
 	t := backupObjectReadTarget{account, r.Configuration.Project(), before.Bucket.Identity.Name, before.Object, before.Generation, before.Size, before.CRC32C}
 	digest, e := c.boundary.hashBackupObject(ctx, t, c.commandTimeout)
-	if e != nil {
+	if e != nil || !fresh() {
 		return fail()
 	}
-	after, e := c.ObserveBackupPITRObject(ctx, account, r, bucket, completed, bridge)
+	after, e := c.observeBackupPITRObject(ctx, account, r, bucket, completed, bridge, before.ObservedAt)
 	if e != nil {
 		return fail()
 	}
 	after.ObservedAt = before.ObservedAt
-	now := c.clock().UTC()
-	if before != after || ctx.Err() != nil || now.Before(started) || !now.Before(started.Add(c.evidenceTTL)) || digest.Bytes != before.Size || digest.CRC32C != before.CRC32C {
+	if before != after || !fresh() || digest.Bytes != before.Size || digest.CRC32C != before.CRC32C {
 		return fail()
 	}
-	return BackupPITRBytesObservation{before, digest.SHA256, now}, nil
+	return BackupPITRBytesObservation{before, digest.SHA256, previous}, nil
 }

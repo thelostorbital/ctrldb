@@ -18,7 +18,7 @@ import (
 )
 
 func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
-	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes adapter", "bytes adapter foreign", "bytes adapter budget"} {
+	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "stale"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = time.Minute
@@ -71,6 +71,8 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 				object["contentEncoding"] = nil
 			case "foreign bridge":
 				bridge.File = "../foreign"
+			case "stale":
+				c.clock = func() time.Time { return now.Add(31 * time.Second) }
 			}
 			second := string(backupBucketJSON(t, object))
 			if fault == "missing" {
@@ -78,7 +80,7 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			}
 			key := "storage_objects_describe_gs:__" + strings.ReplaceAll(bucket.Identity.Name+"/"+name, "/", "_")
 			third := second
-			if fault == "bytes replaced" {
+			if fault == "bytes replaced" || fault == "bytes adapter long replaced" {
 				object["generation"] = "1234567890123457"
 				third = string(backupBucketJSON(t, object))
 			}
@@ -118,21 +120,62 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 					if fault == "bytes adapter foreign" {
 						in.Window.ReplicaSet = "foreign"
 					}
+					if fault == "bytes adapter long" || fault == "bytes adapter expired" || fault == "bytes adapter rollback" || fault == "bytes adapter stale" || fault == "bytes adapter long replaced" || fault == "bytes adapter late expiry" {
+						c.clock = func() time.Time {
+							if fault == "bytes adapter stale" {
+								return now.Add(31 * time.Second)
+							}
+							log, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
+							if strings.Contains(string(log), "storage cat ") {
+								if fault == "bytes adapter late expiry" && strings.Count(string(log), "storage objects describe ") >= 3 {
+									return now.Add(time.Minute)
+								}
+								switch fault {
+								case "bytes adapter expired":
+									return now.Add(time.Minute)
+								case "bytes adapter rollback":
+									return now.Add(5 * time.Second)
+								default:
+									return now.Add(40 * time.Second)
+								}
+							}
+							if strings.Contains(string(log), "storage objects describe ") {
+								return now.Add(15 * time.Second)
+							}
+							return now
+						}
+					}
 					verifier, e := c.NewPITRByteVerifier("operator@example.invalid", r, bucket, cap)
 					if e != nil {
 						t.Fatal(e)
 					}
 					proof, e := verifier.VerifyPITRBytes(ctx, in)
-					if (e == nil) != (fault == "bytes adapter") {
+					success := fault == "bytes adapter" || fault == "bytes adapter long"
+					if (e == nil) != success {
 						t.Fatal("adapter decision", e)
 					}
-					if e == nil && (!proof.Matches(in, now) || proof.Object != name || proof.Generation != "1234567890123456" || proof.Size != 128) {
+					if e == nil && (!proof.Matches(in, c.clock().UTC()) || proof.Object != name || proof.Generation != "1234567890123456" || proof.Size != 128) {
 						t.Fatal("adapter lost original object binding")
 					}
 					commands, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
-					if e != nil && (proof != (hostoperation.PITRByteVerification{}) || len(commands) != 0) {
-						t.Fatal("invalid input returned evidence or invoked SDK")
+					if e != nil && proof != (hostoperation.PITRByteVerification{}) {
+						t.Fatal("failure returned verification evidence")
 					}
+					if (fault == "bytes adapter foreign" || fault == "bytes adapter budget" || fault == "bytes adapter stale") && len(commands) != 0 {
+						t.Fatal("invalid input invoked SDK")
+					}
+					if fault == "bytes adapter expired" || fault == "bytes adapter rollback" {
+						if strings.Count(string(commands), "storage cat") != 1 || strings.Count(string(commands), "storage objects describe") != 2 {
+							t.Fatal("expired or regressed operation performed further reads")
+						}
+					}
+					if fault == "bytes adapter late expiry" && strings.Count(string(commands), "storage objects describe") != 3 {
+						t.Fatal("provider reread renewed the original budget")
+					}
+					if fault == "bytes adapter long replaced" && strings.Count(string(commands), "storage objects describe") != 4 {
+						t.Fatal("long read did not freshly check provider generation")
+					}
+
 					if e == nil && (strings.Count(string(commands), "storage cat") != 1 || strings.Count(string(commands), "storage objects describe") != 4) {
 						t.Fatal("adapter did not exercise SDK bytes and metadata brackets")
 					}
@@ -152,7 +195,7 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			}
 			commands, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
 			log := string(commands)
-			if fault == "foreign bridge" || fault == "canceled" || fault == "bytes budget" {
+			if fault == "foreign bridge" || fault == "canceled" || fault == "bytes budget" || fault == "stale" {
 				if len(commands) != 0 {
 					t.Fatal("invalid request invoked provider")
 				}

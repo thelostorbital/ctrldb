@@ -68,6 +68,14 @@ func parseBackupPITRObject(raw []byte, bucket control.BucketDescriptor, name str
 // unrelated objects, reads payloads, repairs metadata or creates resources.
 // Original backup and bridge must come from durable authenticated host reports.
 func (c *ReadClient) ObserveBackupPITRObject(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, completed hostmongo.BackupSnapshot, bridge hostmongo.PITRBridge) (BackupPITRObjectObservation, error) {
+	return c.observeBackupPITRObject(ctx, account, r, bucket, completed, bridge, time.Time{})
+}
+
+// Only the byte verifier reuses bindingAt from its first successful observation.
+// This keeps the original immutable host report binding throughout that bounded
+// read. Provider/account/bucket observations always use the CURRENT clock, and
+// neither the original operation deadline nor any ownership grant is renewed.
+func (c *ReadClient) observeBackupPITRObject(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, completed hostmongo.BackupSnapshot, bridge hostmongo.PITRBridge, bindingAt time.Time) (BackupPITRObjectObservation, error) {
 	fail := func() (BackupPITRObjectObservation, error) { return BackupPITRObjectObservation{}, errBackupDeny }
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(account) || r.Class != BackupHome {
 		return fail()
@@ -77,6 +85,13 @@ func (c *ReadClient) ObserveBackupPITRObject(ctx context.Context, account string
 		return fail()
 	}
 	started := c.clock().UTC()
+	if bindingAt.IsZero() {
+		bindingAt = started
+	}
+	until := bindingAt.Add(c.evidenceTTL)
+	if bindingAt.Location() != time.UTC || started.Before(bindingAt) || !started.Before(until) {
+		return fail()
+	}
 	desired, e := host.RenderProvisionedPBMStorage(r.Configuration)
 	if e != nil || completed.ConfigurationSHA256 != desired.SHA256() {
 		return fail()
@@ -87,7 +102,7 @@ func (c *ReadClient) ObserveBackupPITRObject(ctx context.Context, account string
 			PBM     struct{ Bucket, Prefix string }
 		}
 	}
-	if json.Unmarshal(r.Configuration.Manifest().JSON(), &manifest) != nil || !bridge.Found || !bridge.MatchesBackup(completed, manifest.Spec.MongoDB.ReplicaSet, started) || manifest.Spec.PBM.Bucket != bucket.Identity.Name {
+	if json.Unmarshal(r.Configuration.Manifest().JSON(), &manifest) != nil || !bridge.Found || !bridge.MatchesBackup(completed, manifest.Spec.MongoDB.ReplicaSet, bindingAt) || manifest.Spec.PBM.Bucket != bucket.Identity.Name {
 		return fail()
 	}
 	name := manifest.Spec.PBM.Prefix + "/" + bridge.File
@@ -95,12 +110,12 @@ func (c *ReadClient) ObserveBackupPITRObject(ctx context.Context, account string
 	if len(name) > 1024 || !storageObjectNamePattern.MatchString(bridge.File) {
 		return fail()
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
+	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
 	previous := started
 	fresh := func() bool {
 		now := c.clock().UTC()
-		ok := ctx.Err() == nil && !now.Before(previous) && now.Before(started.Add(c.evidenceTTL))
+		ok := ctx.Err() == nil && !now.Before(previous) && now.Before(until)
 		previous = now
 		return ok
 	}

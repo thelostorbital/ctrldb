@@ -196,3 +196,23 @@ are sealed into durable intent. Stale supplied input is still refused before
 discovery, approval/admission deadlines remain fixed, and the subsequent write
 and readback retain their 30-second freshness window. This does not renew an
 existing holder or permit taking over an expired held lock.
+
+### Original deletion-guard readback
+
+`TestLiveSDKDeploymentDeletionGuard` is an opt-in read-only check. Set
+`CTRLDB_VERIFY_SDK_PATH` to the explicit SDK executable and
+`CTRLDB_LIVE_DELETION_GUARD` to a private JSON file containing `Account`,
+`Project`, `ProjectNumber`, `PolicyID` and the original provider policy response
+as the `Original` object. Never commit that file or include credentials.
+
+The reader requires two unchanged reads of the original project-attached policy,
+including its UID, creation/update times, etag, annotations and exact rules.
+The supported rule unconditionally denies bucket and project deletion to all
+principals, without exceptions. Conditional or additional rules are refused.
+Account and numeric project identity bracket the reads; expired or regressing
+observations return no evidence.
+
+This check neither creates nor modifies a guard. Policy readback does not prove
+propagation, effective denial for every principal, protection of policy
+administration, original creation custody, or permission to mutate a bucket.
+Those remain separate admission requirements.

@@ -289,3 +289,12 @@ records this report after the covering chunk, requiring the configured replica,
 unchanged original backup, fresh observation, and no regression in covered end
 or total bytes. Read, validation, persistence, cancellation and stream failures
 stop without retry or lock release. Live acceptance remains required.
+
+The provider-side PITR object reader checks the recorded covering chunk against
+the manifest's home bucket and prefix. It compares two exact GCS metadata reads
+between checks of the original bucket's settings and project identity. Object
+generation, metageneration, size, CRC32C and creation/update times must agree;
+encoded, deleted, missing or changed objects are refused. This reads no payload:
+the reported checksum is provider metadata, not verified downloaded bytes. It
+also does not verify the base-backup archive, all PITR chunks or the DR copy.
+Connecting these object checks to final protection acceptance remains required.

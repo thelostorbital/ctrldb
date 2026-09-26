@@ -49,6 +49,23 @@ func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []back
 		seen[string(raw)] = true
 		script += "'" + string(raw) + "') printf '%s' '" + row.Response + "';;\n"
 	}
+	if len(rows) > 0 && len(rows) <= 16 {
+		batch := sdkIAMContextBatchTarget{Account: rows[0].Target.Account, Project: rows[0].Target.Project, ProjectNumber: rows[0].Target.ProjectNumber}
+		var responses []string
+		same := true
+		for _, row := range rows {
+			same = same && row.Target.Account == batch.Account && row.Target.Project == batch.Project && row.Target.ProjectNumber == batch.ProjectNumber
+			batch.Probes = append(batch.Probes, row.Target.Probe)
+			responses = append(responses, row.Response)
+		}
+		if same {
+			raw, err := json.Marshal(batch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			script += "'" + string(raw) + "') printf '%s' '[" + strings.Join(responses, ",") + "]';;\n"
+		}
+	}
 	script += "*) exit 9;;\nesac\n"
 	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -123,7 +140,9 @@ func TestBackupContextSecretVersionNumericMapping(t *testing.T) {
 func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
 	for _, fault := range []string{"none", "canceled", "warning", "failure", "replacement"} {
 		t.Run(fault, func(t *testing.T) {
-			c, sdk := testReadClient(t, "valid", time.Second)
+			// Runtime discovery launches the instrumented Go fixture. Keep its setup
+			// allowance separate from the permission process under test.
+			c, sdk := testReadClient(t, "valid", 5*time.Second)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -145,6 +164,7 @@ func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			reader.request.Timeout = time.Second
 			if fault == "replacement" {
 				if err := os.WriteFile(python+"-replacement", []byte("#!/bin/sh\nprintf '{}'\n"), 0700); err != nil {
 					t.Fatal(err)

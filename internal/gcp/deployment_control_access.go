@@ -221,12 +221,12 @@ func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a contr
 		Decision backupAccessDecision
 	}
 	rows := make([]row, 0, len(probes))
-	for _, probe := range probes {
-		decision, err := access.readDecision(ctx, probe)
-		if err != nil || !fresh() {
-			return fail()
-		}
-		rows = append(rows, row{probe.Probe, decision})
+	decisions, err := access.readDecisions(ctx, probes)
+	if err != nil || !fresh() {
+		return fail()
+	}
+	for n, probe := range probes {
+		rows = append(rows, row{probe.Probe, decisions[n]})
 	}
 	after, err := readBucket()
 	if err != nil || before != after {

@@ -185,6 +185,12 @@ name. Bucket generation/settings and account/project observations bracket these
 IAM decisions. The delete permission is required for generation-conditioned
 overwrite; the test does not delete an object or acquire a lock.
 
+Control-access permission checks share one pinned SDK process for a bounded
+group of exact requests. Every response must match its requested tuple and
+provide known allow, deny and principal-boundary decisions. A missing, failed
+or mismatched row invalidates the entire group; no partial evidence is used.
+Grouping does not cache decisions or extend approval or freshness deadlines.
+
 Initial ownership discovery completes before the new acquisition timestamps
 are sealed into durable intent. Stale supplied input is still refused before
 discovery, approval/admission deadlines remain fixed, and the subsequent write

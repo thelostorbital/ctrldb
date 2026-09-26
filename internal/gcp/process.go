@@ -817,6 +817,26 @@ func (boundary *processBoundary) runSDKIAMContext(ctx context.Context, request r
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+// runSDKIAMContextBatch executes the fixed read-only, boundary-aware permission program.
+func (boundary *processBoundary) runSDKIAMContextBatch(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkIAMContextBatchTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil || len(data) > 128<<10 {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	if request.StdoutLimitBytes > 128<<10 {
+		request.StdoutLimitBytes = 128 << 10
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkIAMContextBatchProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 // runSDKReplicationIAM executes only the closed read-only replication permission program.
 func (boundary *processBoundary) runSDKReplicationIAM(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkReplicationIAMTarget) (runner.Result, error) {
 	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {

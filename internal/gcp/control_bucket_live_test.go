@@ -90,11 +90,13 @@ func TestLiveSDKControlBucketReadback(t *testing.T) {
 			t.Fatal("current IAM context unavailable")
 		}
 		bucket := "projects/_/buckets/" + profile.Name
+		var probes []backupAccessProbe
 		for _, permission := range []string{"storage.objects.get", "storage.objects.create", "storage.objects.delete"} {
 			probe := backupAccessProbe{Probe: IAMProbe{StepID: "deployment-ownership", Principal: in.Account, Permission: permission, FullResourceName: "//storage.googleapis.com/" + bucket, ResourceName: bucket + "/objects/" + name.String(), ResourceType: "storage.googleapis.com/Object", ResourceService: "storage.googleapis.com"}, Expectation: backupAccessGranted}
-			if _, err := reader.readDecision(ctx, probe); err != nil {
-				t.Fatal("exact lock-object permission not proven", err)
-			}
+			probes = append(probes, probe)
+		}
+		if _, err := reader.readDecisions(ctx, probes); err != nil {
+			t.Fatal("exact lock-object permission matrix not proven", err)
 		}
 		t.Log("exact lock get/create/overwrite permissions verified; no lock created or acquired")
 	}

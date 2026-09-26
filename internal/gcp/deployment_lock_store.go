@@ -17,7 +17,10 @@ import (
 // A concrete production gate must prove original creation custody, unchanged
 // bucket protection against replacement, current permissions, full deployment
 // spending/cleanup admission, and (for release) terminal records/quiescence of
-// this exact owned acquisition. A receipt is forensic, never authority itself.
+// this exact owned acquisition. For initial PrepareAcquisition, next is a draft:
+// only its acquisition/heartbeat/lease timestamps and self-hash can be finalized
+// afterward. All semantic fields and the gate's original deadline remain bound.
+// A receipt is forensic, never authority itself.
 // No production constructor is exported until that gate is implemented.
 type deploymentLockStoreGate interface {
 	RevalidateLockStore(context.Context, control.DeploymentApproval, *control.BootstrapLockHandleV2, *control.LockRecordV2) (deploymentControlAccess, []byte, time.Time, error)
@@ -48,6 +51,7 @@ type deploymentLockStore struct {
 	original         control.BucketDescriptor
 	owned            *control.BootstrapLockHandleV2
 	last             time.Time
+	prepared         *deploymentAcquisitionPreparation
 	failed, released bool
 }
 
@@ -146,6 +150,11 @@ func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapL
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.prepared != nil {
+		s.prepared = nil
+		s.failed = true
+		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+	}
 	observed, _, _, _, err := s.observe(ctx, nil)
 	if err != nil {
 		return control.BootstrapLockHandleV2{}, err
@@ -182,18 +191,37 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 	defer s.mu.Unlock()
 	fail := func() (control.BootstrapLockHandleV2, error) {
 		s.failed = true
+		s.prepared = nil
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+	}
+	if s.prepared != nil {
+		if ctx == nil || s.prepared.parent == nil {
+			return fail()
+		}
+		parent := s.prepared.parent
+		combined, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(parent, cancel)
+		defer stop()
+		defer cancel()
+		if parent.Err() != nil {
+			cancel()
+		}
+		ctx = combined
 	}
 	if s.released {
 		return fail()
 	}
 	// Seal a detached value; invalid caller records never reach provider I/O.
 	var err error
-	next, raw, err := control.SealLockRecordV2(next)
+	_, raw, err := control.SealLockRecordV2(next)
+	if err != nil {
+		return fail()
+	}
+	next, err = control.ParseLockRecordV2(raw)
 	if err != nil || !deploymentLockMatchesApproval(next, s.approval, s.read.clock().UTC()) {
 		return fail()
 	}
-	observation, access, admission, until, err := s.observe(ctx, &next)
+	observation, access, admission, until, err := s.observeWrite(ctx, generation, next)
 	if err != nil {
 		return fail()
 	}

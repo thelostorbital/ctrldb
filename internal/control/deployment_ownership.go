@@ -31,6 +31,15 @@ type deploymentOwnershipOptions struct {
 	AdmissionValidUntil time.Time
 }
 
+// Optional provider preparation for a NEW acquisition only. The provider may
+// perform slow admission before immutable write timestamps are chosen. It must
+// bind one use to this exact draft/predecessor, permitting only acquisition,
+// heartbeat and lease timestamps plus their self-hash to change. All original
+// approval/evidence deadlines remain fixed; this grants no renewal or takeover.
+type deploymentAcquisitionPreparer interface {
+	PrepareAcquisition(context.Context, uint64, LockRecordV2) error
+}
+
 // acquireDeploymentOwnership can start a NEW ownership actor only through a
 // conditional provider write. It cannot adopt a saved handle, renew an expired
 // holder, or impersonate the disposable harness's bootstrap owner. Any failure
@@ -94,6 +103,27 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	}
 	if !fresh() {
 		return fail()
+	}
+	if preparer, ok := o.Store.(deploymentAcquisitionPreparer); ok {
+		draft := record
+		draft.AcquiredAt = timePointer(previousTime)
+		draft.HeartbeatAt = timePointer(previousTime)
+		draft.LeaseUntil = timePointer(previousTime.Add(EnvironmentLockLease))
+		_, draftBytes, draftErr := SealLockRecordV2(draft)
+		if draftErr != nil {
+			return fail()
+		}
+		draft, err = ParseLockRecordV2(draftBytes)
+		if err != nil {
+			return fail()
+		}
+		generation := uint64(0)
+		if !absent {
+			generation = previous.Descriptor.Generation
+		}
+		if preparer.PrepareAcquisition(admissionCtx, generation, draft) != nil || !fresh() {
+			return fail()
+		}
 	}
 	// Discovery has not acquired anything. Timestamp the NEW acquisition only
 	// after that bounded read, before recording its exact immutable intent.

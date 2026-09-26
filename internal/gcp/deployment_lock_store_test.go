@@ -105,7 +105,7 @@ type deploymentStoreFixture struct {
 	marker, sdk, metadata string
 }
 
-func newDeploymentStoreFixture(t *testing.T, absent bool) deploymentStoreFixture {
+func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Duration) deploymentStoreFixture {
 	t.Helper()
 	mode := "released"
 	if absent {
@@ -118,8 +118,12 @@ func newDeploymentStoreFixture(t *testing.T, absent bool) deploymentStoreFixture
 	}
 	now := fixedClock()
 	c.clock = func() time.Time { return now }
-	record := approvedStoreRecord(t, a, now)
-	renewed, err := control.RenewLockRecordV2(record, now.Add(time.Second), record.CLIVersion)
+	recordAt := now
+	if len(recordDelay) > 0 {
+		recordAt = recordAt.Add(recordDelay[0])
+	}
+	record := approvedStoreRecord(t, a, recordAt)
+	renewed, err := control.RenewLockRecordV2(record, recordAt.Add(time.Second), record.CLIVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +188,7 @@ func newDeploymentStoreFixture(t *testing.T, absent bool) deploymentStoreFixture
 		if err != nil {
 			t.Fatal(err)
 		}
-		wire := metadata(content, generation, now.Add(time.Duration(i)*time.Second))
+		wire := metadata(content, generation, recordAt.Add(time.Duration(i)*time.Second))
 		current := encode([]any{wire})
 		wire["crc32c"] = wire["crc32c_hash"]
 		delete(wire, "crc32c_hash")

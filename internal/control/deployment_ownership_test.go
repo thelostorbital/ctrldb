@@ -380,3 +380,63 @@ func TestDeploymentOwnershipSlowInitialDiscovery(t *testing.T) {
 		})
 	}
 }
+
+// This provider probe checks the controller orders slow preparation before the
+// final record/durable write, without granting the probe any ownership itself.
+type preparedDeploymentProbe struct {
+	*deploymentLockProbe
+	clock  *coordinatorClock
+	delay  time.Duration
+	reject bool
+	draft  LockRecordV2
+	calls  int
+}
+
+func (p *preparedDeploymentProbe) PrepareAcquisition(_ context.Context, generation uint64, draft LockRecordV2) error {
+	p.calls++
+	p.draft = draft
+	if generation != 0 {
+		return errors.New("unexpected predecessor")
+	}
+	p.clock.Advance(p.delay)
+	if p.reject {
+		return errors.New("synthetic preparation rejection")
+	}
+	return nil
+}
+func TestDeploymentOwnershipPreparesBeforeSealingNewAcquisition(t *testing.T) {
+	for _, fault := range []string{"none", "rejected", "expired"} {
+		t.Run(fault, func(t *testing.T) {
+			o, store, clock := deploymentOptions(t)
+			start := clock.Now()
+			o.AdmissionValidUntil = start.Add(time.Minute)
+			p := &preparedDeploymentProbe{deploymentLockProbe: store, clock: clock, delay: 40 * time.Second, reject: fault == "rejected"}
+			if fault == "expired" {
+				p.delay = time.Minute
+			}
+			o.Store = p
+			manager, err := acquireDeploymentOwnership(o)
+			if fault != "none" {
+				if manager != nil {
+					stopDeploymentManager(t, manager)
+					t.Fatal("invalid preparation started owner")
+				}
+				if err == nil || store.creates != 0 || store.swaps != 0 {
+					t.Fatal("failed admission mutated lock")
+				}
+				if _, statErr := os.Stat(filepath.Join(o.Directory.path, "deployment-ownership-"+o.Record.OperationID+".json")); !os.IsNotExist(statErr) {
+					t.Fatal("failed preparation persisted dispatch intent")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stopDeploymentManager(t, manager)
+			held, _, _, err := manager.Snapshot(o.Context)
+			if err != nil || p.calls != 1 || held.Record.AcquiredAt.Before(start.Add(p.delay)) || !held.Record.AuthorizationValidUntil.Equal(*o.Record.AuthorizationValidUntil) || held.Record.AcquisitionID != p.draft.AcquisitionID || store.creates != 1 {
+				t.Fatal("preparation changed authority or write ordering", err)
+			}
+		})
+	}
+}

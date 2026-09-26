@@ -28,6 +28,13 @@ func (s *InitializedHost) ObserveBackupProgress(ctx context.Context, desired hos
 	return observeHostBackup(s, ctx, desired, backup, hostmongo.ObservePBMBackupProgress)
 }
 
+// ObservePITRBridge derives the restore point from fresh original-backup metadata
+// and checks the first finalized covering chunk under the same retained custody.
+// It does not certify stored bytes or a continuous recovery window through now.
+func (s *InitializedHost) ObservePITRBridge(ctx context.Context, desired host.PBMStorageConfiguration, backup hostmongo.BackupIdentity) (hostmongo.PITRBridge, error) {
+	return observeHostBackup(s, ctx, desired, backup, hostmongo.ObservePBMPITRBridge)
+}
+
 func observeHostBackup[T any](s *InitializedHost, ctx context.Context, desired host.PBMStorageConfiguration, backup hostmongo.BackupIdentity, observe func(context.Context, hostmongo.Identity, []byte, host.Secret, host.PBMStorageConfiguration, hostmongo.BackupIdentity) (T, error)) (T, error) {
 	fail := func() (T, error) { var zero T; return zero, errInitialization }
 	if s == nil || ctx == nil || ctx.Err() != nil || observe == nil {

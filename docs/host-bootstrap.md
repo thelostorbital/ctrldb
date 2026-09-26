@@ -253,3 +253,12 @@ The controller preserves a valid failed/canceled report before stopping. Once PB
 reports `done`, the host runs the stricter completion reader and records that
 result separately. Neither event completes protection or releases ownership.
 Live verification, stored-object integrity and restoration checks remain required.
+
+The native post-backup PITR observer derives the restore point from fresh
+completed-backup metadata under original dispatch custody. It brackets two
+bounded majority chunk reads with unchanged backup metadata and nonregressing
+server clocks. A positive report requires one finalized chunk covering the full
+BSON restore timestamp, with a canonical PBM filename and positive size. Missing
+chunks remain pending; gaps, conflicting chunks and changed evidence fail.
+This checks indexed metadata only. Stored bytes, continuing PITR coverage,
+scheduled execution and live restore acceptance still require verification.

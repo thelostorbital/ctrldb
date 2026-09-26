@@ -115,3 +115,11 @@ func TestBackupObservationRequiresOriginalDispatchRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestPITRBridgeRefusesUninitializedHost(t *testing.T) {
+	for _, s := range []*InitializedHost{nil, {}} {
+		if _, err := s.ObservePITRBridge(context.Background(), host.PBMStorageConfiguration{}, hostmongo.BackupIdentity{}); err == nil {
+			t.Fatal("uninitialized PITR observer accepted")
+		}
+	}
+}

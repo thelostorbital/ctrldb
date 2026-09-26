@@ -1,0 +1,85 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Read-only acceptance of a separately recorded original insertion. The file
+// is private operator evidence, never imported as production creation custody.
+// Historical parsing does not renew the expired creation verification window.
+func TestLiveSDKControlBucketReadback(t *testing.T) {
+	path := os.Getenv("CTRLDB_LIVE_CONTROL_CREATION")
+	if path == "" {
+		t.Skip("live control bucket readback not requested")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) > 128<<10 {
+		t.Fatal("private original creation evidence unavailable")
+	}
+	var in struct {
+		Account, Project, ProjectNumber string
+		Request, Response               json.RawMessage
+		DispatchedAt, ReceivedAt        time.Time
+	}
+	if decodeProviderJSON(raw, &in, false) != nil {
+		t.Fatal("invalid private creation evidence")
+	}
+	var body provisionedControlBucketBody
+	if decodeProviderJSON(in.Request, &body, false) != nil {
+		t.Fatal("invalid original request")
+	}
+	canonical, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal("invalid original request encoding")
+	}
+	s, err := parseControlBucketSubmission(in.Response, sdkControlBucketInsertTarget{in.Account, in.Project, canonical}, in.ProjectNumber, in.DispatchedAt.UTC(), in.ReceivedAt.UTC())
+	if err != nil {
+		t.Fatal("original provider insertion response rejected", err)
+	}
+	executable := os.Getenv("CTRLDB_VERIFY_SDK_PATH")
+	home, err := os.UserHomeDir()
+	if err != nil || executable == "" {
+		t.Fatal("explicit SDK and home required")
+	}
+	config := os.Getenv("CLOUDSDK_CONFIG")
+	if config == "" {
+		config = filepath.Join(home, ".config", "gcloud")
+	}
+	c, err := NewReadClient(ReadClientOptions{GcloudPath: executable, SearchPath: filepath.Dir(executable) + string(os.PathListSeparator) + os.Getenv("PATH"), Home: home, CloudSDKConfig: config, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, EvidenceTTL: time.Minute, Clock: time.Now})
+	if err != nil {
+		t.Fatal("SDK reader rejected")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	common, _, err := c.readIdentity(ctx, commandContext{account: in.Account, project: in.Project})
+	if err != nil || common.projectNumber != in.ProjectNumber {
+		t.Fatal("original project identity unavailable")
+	}
+	profile, request, err := controlBucketSubmissionRequest(s.target)
+	if err != nil {
+		t.Fatal("original target rejected")
+	}
+	for i := 0; i < 2; i++ {
+		metadata, err := c.run(ctx, "LiveOriginalControlBucket", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+		if err != nil {
+			t.Fatal("current metadata unavailable")
+		}
+		digest, err := compareDeploymentControlBucket(metadata, profile, s.original, request, in.ProjectNumber, time.Now().UTC())
+		if err != nil || digest != s.settingsSHA256 {
+			t.Fatal("current bucket differs from original insertion", err)
+		}
+	}
+	final, _, err := c.readIdentity(ctx, common)
+	if err != nil || final != common || ctx.Err() != nil {
+		t.Fatal("identity drift or expired readback")
+	}
+	t.Log("original insertion parsed and current SDK metadata matched twice; no mutations or custody authorization")
+}

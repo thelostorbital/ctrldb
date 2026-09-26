@@ -163,3 +163,18 @@ policy and cost-ceiling names, including known allow, deny and principal access
 boundary decisions. It does not require policy overwrite/delete permission.
 Original bucket and authenticated identity checks bracket this evaluation;
 missing or uncertain access blocks the store before upload.
+
+### Read-only live insertion compatibility check
+
+`TestLiveSDKControlBucketReadback` checks a separately recorded original control
+bucket insertion against current provider metadata. Set `CTRLDB_VERIFY_SDK_PATH`
+to the selected gcloud executable and `CTRLDB_LIVE_CONTROL_CREATION` to a private
+JSON file containing `Account`, `Project`, `ProjectNumber`, the original
+`Request` and `Response` objects, and RFC 3339 `DispatchedAt`/`ReceivedAt` times.
+Keep that file outside the repository and never include credentials.
+
+The test uses the production insertion-response parser and compares two current
+SDK metadata reads with the original generation and settings, bracketed by
+account/project checks. It creates or modifies nothing. This verifies response
+compatibility and observed identity; it does not import creation custody, renew
+the original admission window, or authorize writes or cleanup.

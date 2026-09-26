@@ -178,3 +178,9 @@ SDK metadata reads with the original generation and settings, bracketed by
 account/project checks. It creates or modifies nothing. This verifies response
 compatibility and observed identity; it does not import creation custody, renew
 the original admission window, or authorize writes or cleanup.
+
+Set `CTRLDB_LIVE_CONTROL_LOCK_ENVIRONMENT` to the original request’s environment
+label to also evaluate get/create/delete permissions for that exact lock-object
+name. Bucket generation/settings and account/project observations bracket these
+IAM decisions. The delete permission is required for generation-conditioned
+overwrite; the test does not delete an object or acquire a lock.

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
 )
 
 // Read-only acceptance of a separately recorded original insertion. The file
@@ -67,7 +69,7 @@ func TestLiveSDKControlBucketReadback(t *testing.T) {
 	if err != nil {
 		t.Fatal("original target rejected")
 	}
-	for i := 0; i < 2; i++ {
+	checkBucket := func() {
 		metadata, err := c.run(ctx, "LiveOriginalControlBucket", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
 		if err != nil {
 			t.Fatal("current metadata unavailable")
@@ -77,6 +79,26 @@ func TestLiveSDKControlBucketReadback(t *testing.T) {
 			t.Fatal("current bucket differs from original insertion", err)
 		}
 	}
+	checkBucket()
+	if environment := os.Getenv("CTRLDB_LIVE_CONTROL_LOCK_ENVIRONMENT"); environment != "" {
+		name, err := control.LockObjectName(environment)
+		if err != nil || environment != body.Labels["environment"] {
+			t.Fatal("explicit lock environment must match original creation")
+		}
+		reader, err := c.prepareBackupAccessReader(ctx, common)
+		if err != nil {
+			t.Fatal("current IAM context unavailable")
+		}
+		bucket := "projects/_/buckets/" + profile.Name
+		for _, permission := range []string{"storage.objects.get", "storage.objects.create", "storage.objects.delete"} {
+			probe := backupAccessProbe{Probe: IAMProbe{StepID: "deployment-ownership", Principal: in.Account, Permission: permission, FullResourceName: "//storage.googleapis.com/" + bucket, ResourceName: bucket + "/objects/" + name.String(), ResourceType: "storage.googleapis.com/Object", ResourceService: "storage.googleapis.com"}, Expectation: backupAccessGranted}
+			if _, err := reader.readDecision(ctx, probe); err != nil {
+				t.Fatal("exact lock-object permission not proven", err)
+			}
+		}
+		t.Log("exact lock get/create/overwrite permissions verified; no lock created or acquired")
+	}
+	checkBucket()
 	final, _, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || ctx.Err() != nil {
 		t.Fatal("identity drift or expired readback")

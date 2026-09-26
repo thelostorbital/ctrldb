@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"io"
 	"sync"
 	"time"
@@ -49,6 +50,8 @@ type controllerContinuity struct {
 	protectionStorage   *SignedPBMStorageProtection
 	protectionBackup    *SignedPBMBackupProtection
 	storageReceipt      PBMStorageReceipt
+	backupReceipt       hostmongo.BackupDispatchReceipt
+	backupState         BackupObservationState
 	protectionCompleted int
 }
 
@@ -206,7 +209,7 @@ func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchan
 		return errControllerOwnership
 	}
 	switch frame.Kind {
-	case "initialized", "protection-ready", "protection-result":
+	case "initialized", "protection-ready", "protection-result", "backup-observation":
 	default:
 		return errControllerOwnership
 	}

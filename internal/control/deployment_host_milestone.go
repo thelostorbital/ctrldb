@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"github.com/thelostorbital/ctrldb/internal/host"
 
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
@@ -25,6 +27,29 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 	// payloads or arbitrary host diagnostics that could contain private material.
 	frame.Document = bytes.Clone(frame.Document)
 	switch frame.Kind {
+	case "backup-observation":
+		if a.protectionCompleted != 3 || a.protection != nil {
+			return a.fail()
+		}
+		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
+		if err != nil {
+			return a.fail()
+		}
+		next, err := a.backupState.Next(frame.Document, a.claim, a.backupReceipt, desired, a.expires, a.clock().UTC())
+		if err != nil {
+			return a.fail()
+		}
+		if a.write(fmt.Sprintf("backup.observation.%04d", next.Sequence()), struct {
+			Schema string
+			Frame  hostoperation.ControllerFrame
+		}{"DeploymentHostBackupObservationV1", frame}) != nil {
+			return a.fail()
+		}
+		a.backupState = next
+		if next.Failed() || ctx.Err() != nil || !a.milestoneCurrent() {
+			return a.fail()
+		}
+		return nil
 	case "protection-result":
 		return a.recordProtectionResult(ctx, frame)
 	case "initialized":

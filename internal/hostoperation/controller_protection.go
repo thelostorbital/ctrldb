@@ -11,6 +11,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 )
 
 func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
@@ -93,6 +94,12 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 			// Partial receipts contain only identities/hashes, never secret payloads.
 			if c.send("protection-result", report) != nil || err != nil {
 				return errControllerChannel
+			}
+			if frame.Kind == "backup" {
+				dispatched, ok := receipt.(hostmongo.BackupDispatchReceipt)
+				if !ok || c.monitorBackup(state, storage, dispatched) != nil {
+					return errControllerChannel
+				}
 			}
 		}
 	}

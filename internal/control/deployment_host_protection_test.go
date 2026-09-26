@@ -269,3 +269,60 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 		})
 	}
 }
+
+func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
+	for _, fault := range []string{"complete", "failed", "foreign", "duplicate"} {
+		t.Run(fault, func(t *testing.T) {
+			a, _ := protectionAdmissionFixture(t)
+			for _, kind := range []string{"escrow", "storage", "backup"} {
+				d, s, err := a.IssueProtection(context.Background(), kind)
+				if err != nil || a.BeforeProtection(context.Background(), kind, d, s) != nil || a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)) != nil {
+					t.Fatal("prerequisite", err)
+				}
+			}
+			now := a.clock().UTC().Add(time.Second)
+			a.clock = func() time.Time { return now }
+			r := a.backupReceipt
+			p := hostmongo.BackupProgress{Backup: r.Intent.Backup, MetadataID: strings.Repeat("1", 24), Status: "done", Heartbeat: hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}, ObservedAt: now}
+			if fault == "failed" {
+				p.Status = "error"
+			}
+			if fault == "foreign" {
+				p.Backup.Name = "foreign"
+			}
+			report := hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 1, Progress: &p}
+			frame := milestoneFrame(t, "backup-observation", report)
+			err := a.ObserveHostFrame(context.Background(), frame)
+			if fault == "foreign" {
+				if err == nil || len(a.records) != 13 || !a.lost {
+					t.Fatal("foreign observation persisted")
+				}
+				return
+			}
+			if fault == "failed" {
+				if err == nil || len(a.records) != 14 || !a.backupState.Failed() || !a.lost {
+					t.Fatal("failure evidence lost")
+				}
+				return
+			}
+			if err != nil || len(a.records) != 14 || a.lost || a.backupState.Complete() {
+				t.Fatal("progress incorrectly completes", err)
+			}
+			if fault == "duplicate" {
+				if a.ObserveHostFrame(context.Background(), frame) == nil || len(a.records) != 14 {
+					t.Fatal("duplicate persisted")
+				}
+				return
+			}
+			now = now.Add(time.Second)
+			completion := hostmongo.BackupSnapshot{MetadataID: p.MetadataID, Name: r.Intent.Backup.Name, OperationID: r.Intent.Backup.OperationID, MetadataSHA256: strings.Repeat("b", 64), ConfigurationSHA256: r.Intent.ConfigurationSHA256, FirstWrite: hostmongo.Timestamp{Seconds: uint32(r.Intent.Timestamp), Increment: 1}, LastWrite: p.Heartbeat, Size: 1024, StartedAt: time.Unix(r.Intent.Timestamp, 0).UTC(), CompletedAt: now.Truncate(time.Second), ObservedAt: now}
+			report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 2, Completion: &completion}
+			if err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)); err != nil || len(a.records) != 15 || !a.backupState.Complete() || a.lost {
+				t.Fatal("completion metadata not persisted", err)
+			}
+			if !a.owner.last.FreshAt(now) {
+				t.Fatal("observation lost ownership")
+			}
+		})
+	}
+}

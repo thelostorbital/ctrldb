@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
@@ -55,6 +56,8 @@ type deploymentHostAdmission struct {
 	protection                         *deploymentHostProtection
 	protectionCompleted                int
 	storageReceipt                     hostoperation.PBMStorageReceipt
+	backupReceipt                      hostmongo.BackupDispatchReceipt
+	backupState                        hostoperation.BackupObservationState
 }
 
 func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key ed25519.PrivateKey, directory StateDirectory, gate deploymentHostRevalidator, clock func() time.Time) (*deploymentHostAdmission, error) {

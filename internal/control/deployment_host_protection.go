@@ -244,6 +244,9 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	if p.kind == "storage" && json.Unmarshal(result.Receipt, &a.storageReceipt) != nil {
 		return a.fail()
 	}
+	if p.kind == "backup" && json.Unmarshal(result.Receipt, &a.backupReceipt) != nil {
+		return a.fail()
+	}
 	a.protectionCompleted++
 	a.protection = nil
 	return nil

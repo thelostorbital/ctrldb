@@ -243,5 +243,13 @@ reject conflicting identities, stale active heartbeats, unsupported backup
 modes, changed destinations and unknown states. They exclude credentials and
 free-form provider errors. An uncertain dispatch can be observed only while its
 original receipt and host custody remain valid; nothing retries, deletes, or
-releases ownership. Controller polling integration and live verification remain
-required.
+releases ownership.
+
+After a successful dispatch, the host channel polls progress every five seconds
+under the original claim deadline while ownership refreshes continue. It records
+each observation locally before transmission. Both controller layers reject
+reordered reports, changed metadata identity, regressed state, and stale reports.
+The controller preserves a valid failed/canceled report before stopping. Once PBM
+reports `done`, the host runs the stricter completion reader and records that
+result separately. Neither event completes protection or releases ownership.
+Live verification, stored-object integrity and restoration checks remain required.

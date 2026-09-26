@@ -131,6 +131,16 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) error {
 	now := time.Now().UTC()
 	switch frame.Kind {
+	case "backup-observation":
+		if c.protectionCompleted != 3 || c.protectionPending != "" {
+			return errControllerChannel
+		}
+		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+		if err != nil {
+			return errControllerChannel
+		}
+		_, err = c.backupState.Next(frame.Document, c.claim, c.backupReceipt, desired, c.admission.Request.ExpiresAt, now)
+		return err
 	case "initialized":
 		var p initializationEvent
 		if c.container != "" || json.Unmarshal(frame.Document, &p) != nil {
@@ -193,6 +203,19 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 }
 func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) error {
 	switch frame.Kind {
+	case "backup-observation":
+		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+		if err != nil {
+			return errControllerChannel
+		}
+		next, err := c.backupState.Next(frame.Document, c.claim, c.backupReceipt, desired, c.admission.Request.ExpiresAt, time.Now().UTC())
+		if err != nil {
+			return errControllerChannel
+		}
+		c.backupState = next
+		if next.Failed() {
+			return errControllerChannel
+		}
 	case "initialized":
 		var p initializationEvent
 		if json.Unmarshal(frame.Document, &p) != nil {
@@ -207,6 +230,9 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 			return errControllerChannel
 		}
 		if p.Kind == "storage" && json.Unmarshal(p.Receipt, &c.storageReceipt) != nil {
+			return errControllerChannel
+		}
+		if p.Kind == "backup" && json.Unmarshal(p.Receipt, &c.backupReceipt) != nil {
 			return errControllerChannel
 		}
 		c.protectionPending = ""

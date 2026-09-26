@@ -26,16 +26,20 @@ type protectionExchangeAuthority struct {
 	continuity                        *controllerContinuity
 	fault                             string
 	issuedKinds, beforeKinds, results []string
+	observations                      int
 }
 
 func (a *protectionExchangeAuthority) RecordOwnership(_ context.Context, _ ControllerOwnershipAcknowledgement) error {
 	a.recorded++
-	if len(a.results) == 3 {
+	if len(a.results) == 3 && (a.fault != "observations" || a.observations == 4) {
 		a.cancel()
 	}
 	return nil
 }
 func (a *protectionExchangeAuthority) ObserveHostFrame(_ context.Context, f ControllerFrame) error {
+	if f.Kind == "backup-observation" {
+		a.observations++
+	}
 	if f.Kind == "protection-result" {
 		var p protectionResultEvent
 		if json.Unmarshal(f.Document, &p) != nil {
@@ -212,6 +216,18 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "backup", receipt, fault != "backup-partial", false}) != nil {
 				return
 			}
+			if fault == "observations" {
+				for i, status := range []string{"not-observed", "running", "done"} {
+					report := backupProgressReport(c.claim, r, uint64(i+1), status, time.Now().UTC())
+					if writeControllerFrame(server, "backup-observation", report) != nil {
+						return
+					}
+				}
+				report := backupCompleteReport(c.claim, r, 4, time.Now().UTC())
+				if writeControllerFrame(server, "backup-observation", report) != nil {
+					return
+				}
+			}
 		default:
 			return
 		}
@@ -266,7 +282,7 @@ func protectionInputFixture(t *testing.T) (ValidatedRunnerInput, RunnerInput, ed
 
 func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 	input, runner, public, key := protectionInputFixture(t)
-	for _, fault := range []string{"valid", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
+	for _, fault := range []string{"valid", "observations", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
 			commands := make(chan string, 4)
@@ -289,7 +305,10 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 			for kind := range commands {
 				sent = append(sent, kind)
 			}
-			if fault == "valid" {
+			if fault == "valid" || fault == "observations" {
+				if fault == "observations" && (!c.backupState.Complete() || a.observations != 4) {
+					t.Fatal("backup observations not accepted", a.observations)
+				}
 				if !slices.Equal(sent, []string{"escrow", "storage", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 3 {
 					t.Fatalf("missing sequential dispatch or continued ownership: %v %v %d %d", sent, a.results, a.recorded, c.protectionCompleted)
 				}

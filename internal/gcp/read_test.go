@@ -388,10 +388,19 @@ func runReadHelper() {
 		_ = log.Close()
 	}
 	if output, exitCode, ok := scriptedHelperResponse(args); ok {
+		if scenario == "pitr-byte-diagnostics" {
+			_, _ = io.WriteString(os.Stderr, "SYNTHETIC_PRIVATE_DIAGNOSTIC")
+		}
 		_, _ = io.WriteString(os.Stdout, output)
 		os.Exit(exitCode)
 	}
 	key := commandKey(args)
+	if scenario == "pitr-byte-stall" && len(args) >= 2 && args[0] == "storage" && args[1] == "cat" {
+		_, _ = io.WriteString(os.Stdout, "x")
+		_ = os.WriteFile(filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "byte-stream-started"), []byte("started"), 0600)
+		time.Sleep(time.Minute)
+		return
+	}
 	if scenario == "timeout" && key == "version" {
 		time.Sleep(time.Second)
 	}

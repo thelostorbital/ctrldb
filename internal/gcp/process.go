@@ -833,3 +833,37 @@ func (boundary *processBoundary) runSDKReplicationIAM(ctx context.Context, reque
 	request.Arguments = []string{"-I", "-S", "-c", sdkReplicationIAMProgram, runtime.root, string(data)}
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
+
+// hashBackupObject admits only a generation-specific GCS read. stdout is hashed
+// and discarded, never captured. Overflow and diagnostics cancel the process
+// group; all failure paths return no digest and never retry the command.
+func (boundary *processBoundary) hashBackupObject(ctx context.Context, target backupObjectReadTarget, timeout time.Duration) (backupObjectDigest, error) {
+	if boundary == nil || ctx == nil || ctx.Err() != nil || !target.valid() || timeout <= 0 || timeout > storageStepTimeout || !boundary.executableIdentityMatches() {
+		return backupObjectDigest{}, errBackupDeny
+	}
+	runContext, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out := newBackupObjectHasher(target.size, cancel)
+	diagnostics := &backupObjectDiagnostics{cancel: cancel}
+	command := exec.CommandContext(runContext, boundary.resolvedExecutable, target.arguments()...)
+	command.Env = append([]string(nil), boundary.environment...)
+	command.Stdin = nil
+	command.Stdout = out
+	command.Stderr = diagnostics
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.WaitDelay = processWaitDelay
+	command.Cancel = func() error {
+		if command.Process == nil {
+			return os.ErrProcessDone
+		}
+		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	if command.Run() != nil || ctx.Err() != nil || runContext.Err() != nil || diagnostics.seen || !boundary.executableIdentityMatches() {
+		return backupObjectDigest{}, errBackupDeny
+	}
+	return out.result(target.crc32c)
+}

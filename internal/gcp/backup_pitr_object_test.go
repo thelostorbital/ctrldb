@@ -17,7 +17,7 @@ import (
 )
 
 func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
-	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled"} {
+	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = time.Minute
@@ -51,7 +51,7 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			start := time.Unix(int64(anchor.Seconds), 0).UTC()
 			bridge.File = fmt.Sprintf("pbmPitr/%s/%s/%s-1.%s-1.oplog.s2", m.Spec.MongoDB.ReplicaSet, start.Format("20060102"), start.Format("20060102150405"), now.Format("20060102150405"))
 			name := m.Spec.PBM.Prefix + "/" + bridge.File
-			object := map[string]any{"bucket": bucket.Identity.Name, "name": name, "generation": "1234567890123456", "metageneration": "1", "size": "128", "crc32c": "AAAAAA==", "timeCreated": now.Format(time.RFC3339Nano), "updated": now.Format(time.RFC3339Nano)}
+			object := map[string]any{"bucket": bucket.Identity.Name, "name": name, "generation": "1234567890123456", "metageneration": "1", "size": "128", "crc32c": pitrTestCRC([]byte(strings.Repeat("x", 128))), "timeCreated": now.Format(time.RFC3339Nano), "updated": now.Format(time.RFC3339Nano)}
 			first := string(backupBucketJSON(t, object))
 			switch fault {
 			case "generation":
@@ -76,7 +76,12 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 				second = "{}"
 			}
 			key := "storage_objects_describe_gs:__" + strings.ReplaceAll(bucket.Identity.Name+"/"+name, "/", "_")
-			scriptResponseSequence(t, sdk, key, first, second)
+			third := second
+			if fault == "bytes replaced" {
+				object["generation"] = "1234567890123457"
+				third = string(backupBucketJSON(t, object))
+			}
+			scriptResponseSequence(t, sdk, key, first, second, third, third)
 			if fault == "permission" {
 				scriptResponse(t, sdk, key+".1", "", 1)
 			}
@@ -85,25 +90,52 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			if fault == "bucket drift" {
 				bw["metageneration"] = "4"
 			}
-			scriptResponseSequence(t, sdk, bucketKey, bucketFirst, string(backupBucketJSON(t, bw)))
+			scriptResponseSequence(t, sdk, bucketKey, bucketFirst, string(backupBucketJSON(t, bw)), string(backupBucketJSON(t, bw)), string(backupBucketJSON(t, bw)))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "canceled" {
 				cancel()
 			}
-			got, err := c.ObserveBackupPITRObject(ctx, "operator@example.invalid", r, bucket, completed, bridge)
-			if (err == nil) != (fault == "valid") {
+			var got BackupPITRObjectObservation
+			if strings.HasPrefix(fault, "bytes ") {
+				payload := strings.Repeat("x", 128)
+				if fault == "bytes corrupt" {
+					payload = strings.Repeat("y", 128)
+				}
+				if fault == "bytes short" {
+					payload = payload[:127]
+				}
+				scriptResponse(t, sdk, "storage_cat_gs:__"+strings.ReplaceAll(bucket.Identity.Name+"/"+name, "/", "_")+"#1234567890123456", payload, 0)
+				cap := int64(128)
+				if fault == "bytes budget" {
+					cap = 127
+				}
+				proof, e := c.VerifyBackupPITRBytes(ctx, "operator@example.invalid", r, bucket, completed, bridge, cap)
+				got, err = proof.Metadata, e
+				if e == nil && len(proof.SHA256) != 64 {
+					t.Fatal("missing verified SHA256")
+				}
+			} else {
+				got, err = c.ObserveBackupPITRObject(ctx, "operator@example.invalid", r, bucket, completed, bridge)
+			}
+			if (err == nil) != (fault == "valid" || fault == "bytes valid") {
 				commands, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
 				t.Fatalf("object decision: %v; commands: %s", err, commands)
 			}
 			commands, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
 			log := string(commands)
-			if fault == "foreign bridge" || fault == "canceled" {
+			if fault == "foreign bridge" || fault == "canceled" || fault == "bytes budget" {
 				if len(commands) != 0 {
 					t.Fatal("invalid request invoked provider")
 				}
 			} else {
-				for _, verb := range []string{" create ", " update ", " delete ", " cp ", " cat "} {
+				if !strings.HasPrefix(fault, "bytes ") && strings.Contains(log, "storage cat") {
+					t.Fatal("metadata observation downloaded payload")
+				}
+				if fault == "bytes valid" && (strings.Count(log, "storage cat") != 1 || strings.Count(log, "storage objects describe") != 4) {
+					t.Fatal("missing bounded download bracket")
+				}
+				for _, verb := range []string{" create ", " update ", " delete ", " cp "} {
 					if strings.Contains(log, verb) {
 						t.Fatal("metadata read mutated or downloaded data")
 					}
@@ -112,7 +144,7 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 					t.Fatal("missing object bracket")
 				}
 			}
-			if fault == "valid" && (got.Object != name || got.Size != 128 || got.CRC32C != "AAAAAA==" || got.BridgeSHA256 == "" || got.BucketSettingsSHA256 == "") {
+			if fault == "valid" && (got.Object != name || got.Size != 128 || got.CRC32C != pitrTestCRC([]byte(strings.Repeat("x", 128))) || got.BridgeSHA256 == "" || got.BucketSettingsSHA256 == "") {
 				t.Fatal("missing binding")
 			}
 		})

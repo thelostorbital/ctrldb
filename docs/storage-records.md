@@ -210,7 +210,11 @@ including its UID, creation/update times, etag, annotations and exact rules.
 The supported rule unconditionally denies bucket and project deletion to all
 principals, without exceptions. Conditional or additional rules are refused.
 Account and numeric project identity bracket the reads; expired or regressing
-observations return no evidence.
+observations return no evidence. Each side obtains a fresh SDK identity snapshot
+(account, effective configuration, supported SDK version and authenticated
+project response) in one pinned process. Configured alternate credential sources
+or impersonation are refused. CtrlDB does not retain these identity results or
+credential material; authentication uses the existing SDK credential store.
 
 This check neither creates nor modifies a guard. Policy readback does not prove
 propagation, effective denial for every principal, protection of policy

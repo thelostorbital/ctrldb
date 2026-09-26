@@ -112,7 +112,11 @@ func (c *ReadClient) observeDeploymentDeletionGuard(ctx context.Context, r deplo
 		previous = now
 		return ok
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: r.Account, project: r.Project})
+	runtime, err := discoverSDKRuntime(ctx, c.boundary, c.identitySnapshotRequest())
+	if err != nil || !fresh() {
+		return fail()
+	}
+	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: r.Account, project: r.Project, projectNumber: r.ProjectNumber})
 	if err != nil || common.projectNumber != r.ProjectNumber || !fresh() {
 		return fail()
 	}
@@ -126,7 +130,7 @@ func (c *ReadClient) observeDeploymentDeletionGuard(ctx context.Context, r deplo
 			return fail()
 		}
 	}
-	after, _, err := c.readIdentity(ctx, common)
+	after, _, err := c.readSDKIdentity(ctx, runtime, common)
 	if err != nil || after != common || !fresh() {
 		return fail()
 	}

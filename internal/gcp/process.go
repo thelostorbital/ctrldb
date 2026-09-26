@@ -817,6 +817,26 @@ func (boundary *processBoundary) runSDKIAMContext(ctx context.Context, request r
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+// runSDKIdentitySnapshot executes the fixed account/configuration/project reader.
+func (boundary *processBoundary) runSDKIdentitySnapshot(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkIdentitySnapshotTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	if request.StdoutLimitBytes > 64<<10 {
+		request.StdoutLimitBytes = 64 << 10
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkIdentitySnapshotProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 // runSDKIAMContextBatch executes the fixed read-only, boundary-aware permission program.
 func (boundary *processBoundary) runSDKIAMContextBatch(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkIAMContextBatchTarget) (runner.Result, error) {
 	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {

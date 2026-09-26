@@ -50,6 +50,7 @@ func TestDeploymentDeletionGuardReadbackRefusesDrift(t *testing.T) {
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}
+			installIdentitySnapshotSDK(t, c, sdk, "none")
 			r := deletionGuardFixture(t)
 			first, second := string(r.Original), string(r.Original)
 			code := 0

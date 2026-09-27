@@ -66,6 +66,7 @@ type planWire struct {
 	EscrowSHA256           string                        `json:"escrowSha256,omitempty"`
 	PBMStorage             json.RawMessage               `json:"pbmStorage,omitempty"`
 	PBMStorageSHA256       string                        `json:"pbmStorageSha256,omitempty"`
+	PricingShape           *observation.MachineType      `json:"pricingShape,omitempty"`
 	InventoryRevision      string                        `json:"inventoryRevision"`
 	Account                string                        `json:"account"`
 	Project                string                        `json:"project"`
@@ -112,38 +113,22 @@ func Compile(r Request) (Plan, error) {
 	if c.Revision() == "" || !v.FreshAt(r.Now) || r.Account == "" || v.Account() != r.Account || v.ManifestSHA256() != c.Revision() || v.Project() != c.Project() || v.Region() != c.Region() || v.Zone() != c.Zone() {
 		return Plan{}, rejected("fresh matching account, manifest and inventory required")
 	}
-	machineAvailable := false
+	var pricingShape *observation.MachineType
 	for _, machine := range v.MachineTypes() {
 		if machine.Name == c.MachineType() && machine.Zone == c.Zone() && !machine.Deprecated {
-			machineAvailable = true
+			selected := machine
+			pricingShape = &selected
 		}
 	}
-	if !machineAvailable {
+	if pricingShape == nil {
 		return Plan{}, rejected("selected machine type is unavailable or deprecated")
 	}
 	resources, err := desiredResources(c)
 	if err != nil {
 		return Plan{}, err
 	}
-	seen := make(map[string]bool)
-	for _, target := range resources {
-		scope := target.Location
-		if target.Kind == observation.ResourceBucket {
-			scope = "global"
-		}
-		key := string(target.Kind) + "/" + scope + "/" + target.Name
-		if seen[key] {
-			return Plan{}, rejected("desired resource identities collide")
-		}
-		seen[key] = true
-		for _, existing := range v.Resources() {
-			if target.Kind == observation.ResourceNAT && !strings.HasSuffix(existing.ProviderID, "/routers/"+c.Router()+"/nats/"+target.Name) {
-				continue
-			}
-			if existing.Kind == target.Kind && existing.Name == target.Name && (existing.Location == target.Location || target.Kind == observation.ResourceBucket) {
-				return Plan{}, rejected("a target already exists; explicit adoption is required")
-			}
-		}
+	if err := validateNewResourceNames(c, resources, v); err != nil {
+		return Plan{}, err
 	}
 	expires := v.ValidUntil().UTC()
 	if len(r.BootImage) > 0 {
@@ -181,15 +166,22 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, pricingShape)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier bool) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier bool, pricingShape *observation.MachineType) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
 	}
+	if pricingShape != nil {
+		path := "projects/" + c.Project() + "/zones/" + c.Zone() + "/machineTypes/" + c.MachineType()
+		if pricingShape.Name != c.MachineType() || pricingShape.Zone != c.Zone() || pricingShape.Deprecated || pricingShape.GuestCPUs <= 0 || pricingShape.MemoryMiB <= 0 || (pricingShape.ProviderID != path && pricingShape.ProviderID != "https://www.googleapis.com/compute/v1/"+path && pricingShape.ProviderID != "https://compute.googleapis.com/compute/v1/"+path) {
+			return Plan{}, rejected("reviewed pricing machine shape")
+		}
+	}
 	wire := planWire{
+		PricingShape:     pricingShape,
 		PublicBootSource: append(json.RawMessage(nil), source...),
 		BootMetadata:     append(json.RawMessage(nil), metadata...),
 		BootImage:        append(json.RawMessage(nil), image...),
@@ -441,3 +433,29 @@ func desiredResources(c config.ProvisioningConfiguration) ([]Resource, error) {
 }
 
 func rejected(reason string) error { return fmt.Errorf("%w: %s", ErrPlanRejected, reason) }
+
+// Reuse planning's exact new-resource collision rules during read-only pricing.
+// Unrelated project inventory is not an input to the projected machine/disks.
+func validateNewResourceNames(c config.ProvisioningConfiguration, resources []Resource, v observation.ProvisioningInventory) error {
+	seen := make(map[string]bool)
+	for _, target := range resources {
+		scope := target.Location
+		if target.Kind == observation.ResourceBucket {
+			scope = "global"
+		}
+		key := string(target.Kind) + "/" + scope + "/" + target.Name
+		if seen[key] {
+			return rejected("desired resource identities collide")
+		}
+		seen[key] = true
+		for _, existing := range v.Resources() {
+			if target.Kind == observation.ResourceNAT && !strings.HasSuffix(existing.ProviderID, "/routers/"+c.Router()+"/nats/"+target.Name) {
+				continue
+			}
+			if existing.Kind == target.Kind && existing.Name == target.Name && (existing.Location == target.Location || target.Kind == observation.ResourceBucket) {
+				return rejected("a target already exists; explicit adoption is required")
+			}
+		}
+	}
+	return nil
+}

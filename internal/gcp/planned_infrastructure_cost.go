@@ -43,7 +43,7 @@ func (value PlannedInfrastructureCost) FreshFor(plan provision.Plan, at time.Tim
 }
 
 // ObservePlannedInfrastructureCost refreshes the complete deployment inventory
-// and Compute catalog. It refuses inventory drift, partial pricing, overflow,
+// and Compute catalog. It refuses target/shape drift, partial pricing, overflow,
 // expiry or cancellation. All observations share one original deadline.
 func (client *ReadClient) ObservePlannedInfrastructureCost(ctx context.Context, plan provision.Plan, seconds int64) (PlannedInfrastructureCost, error) {
 	if client == nil || client.clock == nil || client.boundary == nil || ctx == nil || ctx.Err() != nil || seconds < 60 {

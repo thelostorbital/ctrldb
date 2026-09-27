@@ -20,9 +20,11 @@ func (run *invocation) approveProvisioning(args []string) int {
 	approved := set.String("approve-plan", "", "complete SHA-256 of the reviewed plan")
 	account := set.String("account", "", "explicit approving account")
 	project := set.String("project", "", "explicit project matching the plan")
+	costPath := set.String("cost-review", "", "private forecast written by provision cost --review-out")
+	approvedCost := set.String("approve-cost", "", "SHA-256 of the exact reviewed forecast bytes")
 	output := set.String("approval-out", "", "create-only local consent artifact (0600)")
 	asJSON := set.Bool("json", false, "emit local consent summary")
-	if err := set.Parse(args); err != nil || set.NArg() != 0 || *input == "" || *approved == "" || *account == "" || *project == "" || *output == "" {
+	if err := set.Parse(args); err != nil || set.NArg() != 0 || *input == "" || *approved == "" || *account == "" || *project == "" || *output == "" || (*costPath == "") != (*approvedCost == "") {
 		return ExitUsage
 	}
 	if run.environment.Context.Err() != nil {
@@ -48,14 +50,25 @@ func (run *invocation) approveProvisioning(args []string) int {
 		run.errorf("operation ID unavailable")
 		return ExitError
 	}
-	approval, err := control.PrepareDeploymentApproval(plan, "op-"+hex.EncodeToString(nonce[:]), *account, *project, *approved, at)
+	var approval control.DeploymentApproval
+	operation := "op-" + hex.EncodeToString(nonce[:])
+	if *costPath != "" {
+		cost, readErr := readLocalArtifact(*costPath, control.MaxDeploymentCostReviewBytes)
+		if readErr != nil {
+			run.errorf("read cost review: %v", readErr)
+			return ExitPreconditionFailed
+		}
+		approval, err = control.PrepareDeploymentCostApproval(plan, operation, *account, *project, *approved, cost, *approvedCost, at)
+	} else {
+		approval, err = control.PrepareDeploymentApproval(plan, operation, *account, *project, *approved, at)
+	}
 	if err != nil {
 		run.errorf("deployment consent rejected: %v", err)
 		return ExitApprovalRequired
 	}
 	before, err := run.deploymentConsentTime(at)
 	review, reviewErr := plan.Review(before)
-	if err != nil || reviewErr != nil || run.environment.Context.Err() != nil || !approval.ValidAt(before) || review.EvidenceValidity != "current" {
+	if err != nil || reviewErr != nil || run.environment.Context.Err() != nil || !approval.ValidAt(before) || (review.EvidenceValidity != "current" && *costPath == "") || (*costPath != "" && !approval.ReviewedCostCurrentAt(before)) {
 		run.errorf("deployment plan or observations expired before recording consent")
 		return ExitStalePlan
 	}
@@ -64,24 +77,29 @@ func (run *invocation) approveProvisioning(args []string) int {
 		return ExitError
 	}
 	after, err := run.deploymentConsentTime(before)
-	if err != nil || run.environment.Context.Err() != nil || !approval.ValidAt(after) {
+	if err != nil || run.environment.Context.Err() != nil || !approval.ValidAt(after) || (*costPath != "" && !approval.ReviewedCostCurrentAt(after)) {
 		run.errorf("consent output was written but completion could not be verified; preserve it for inspection")
 		return ExitStalePlan
 	}
 	scope := approval.Scope()
 	if *asJSON {
 		return run.writeJSON(struct {
-			Schema           string    `json:"schema"`
-			OperationID      string    `json:"operationId"`
-			PlanSHA256       string    `json:"planSha256"`
-			ApprovalSHA256   string    `json:"approvalSha256"`
-			PolicySHA256     string    `json:"proposedPolicySha256"`
-			ValidUntil       time.Time `json:"validUntil"`
-			Admission        string    `json:"executionAdmission"`
-			LiveApplyEnabled bool      `json:"liveApplyEnabled"`
-		}{"DeploymentConsentSummaryV1", scope.OperationID, scope.PlanSHA256, scope.EnvelopeSHA256, review.PolicySHA256, approval.ValidUntil(), "not-established", false})
+			Schema               string    `json:"schema"`
+			CostReviewSHA256     string    `json:"costReviewSha256,omitempty"`
+			PlanEvidenceValidity string    `json:"planEvidenceValidity"`
+			OperationID          string    `json:"operationId"`
+			PlanSHA256           string    `json:"planSha256"`
+			ApprovalSHA256       string    `json:"approvalSha256"`
+			PolicySHA256         string    `json:"proposedPolicySha256"`
+			ValidUntil           time.Time `json:"validUntil"`
+			Admission            string    `json:"executionAdmission"`
+			LiveApplyEnabled     bool      `json:"liveApplyEnabled"`
+		}{"DeploymentConsentSummaryV1", approval.CostReviewSHA256(), review.EvidenceValidity, scope.OperationID, scope.PlanSHA256, scope.EnvelopeSHA256, review.PolicySHA256, approval.ValidUntil(), "not-established", false})
 	}
 	run.outputf("Recorded local consent for operation %s; approval SHA-256 %s; expires %s", scope.OperationID, scope.EnvelopeSHA256, approval.ValidUntil().Format(time.RFC3339))
+	if approval.CostReviewSHA256() != "" {
+		run.outputf("Reviewed forecast SHA-256: %s; saved plan observations: %s. Estimate assumptions are bound to this consent; the final bill is not guaranteed.", approval.CostReviewSHA256(), review.EvidenceValidity)
+	}
 	run.outputf("Provider admission and stored policy approval are not established. Deployment execution remains unavailable.")
 	return ExitOK
 }

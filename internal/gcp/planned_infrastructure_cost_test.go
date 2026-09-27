@@ -154,7 +154,7 @@ func TestPlannedInfrastructureCostExplainsInventoryRejectionBeforePricing(t *tes
 	client, sdk := testReadClient(t, "valid", 5*time.Second)
 	cost, err := client.ObservePlannedInfrastructureCost(context.Background(), plan, 3600)
 	var readError *ReadError
-	if !errors.As(err, &readError) || readError.Kind() != ReadFailureIdentity || !errors.Is(err, provision.ErrPlanRejected) || !strings.Contains(err.Error(), "cost projection inventory differs from reviewed plan") {
+	if !errors.As(err, &readError) || readError.Kind() != ReadFailureIdentity || !errors.Is(err, provision.ErrPlanRejected) || !strings.Contains(err.Error(), "a target already exists; explicit adoption is required") {
 		t.Fatalf("lost actionable, typed inventory failure: %v", err)
 	}
 	if len(cost.JSON()) != 0 {

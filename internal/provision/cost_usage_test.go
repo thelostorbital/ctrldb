@@ -141,3 +141,61 @@ func TestPlanInfrastructureUsageRejectsUnmappedMachinePrices(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanInfrastructurePricingToleratesUnrelatedInventoryButRejectsTargetCollision(t *testing.T) {
+	r, seed := costUsageFixture(t, "e2-standard-2", false)
+	plan, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(plan.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "unrelated-vm"
+	resource := observation.Resource{Kind: observation.ResourceInstance, Name: name, Project: r.Configuration.Project(), Location: r.Configuration.Zone(), ProviderID: "projects/" + r.Configuration.Project() + "/zones/" + r.Configuration.Zone() + "/instances/" + name}
+	seed.Resources = append(seed.Resources, resource)
+	inventory, err := observation.NewProvisioningInventory(seed, r.Configuration.Revision())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inventory.Revision() == r.Inventory.Revision() {
+		t.Fatal("fixture did not change inventory")
+	}
+	if _, err := parsed.InfrastructureUsage(inventory, 3600, r.Now); err != nil {
+		t.Fatal("unrelated VM blocked read-only pricing", err)
+	}
+	var oldWire planWire
+	if json.Unmarshal(plan.JSON(), &oldWire) != nil {
+		t.Fatal("old plan fixture")
+	}
+	oldWire.PricingShape = nil
+	oldPlan, err := Parse(rehashReview(t, oldWire))
+	if err != nil {
+		t.Fatal("older review rejected", err)
+	}
+	if _, err := oldPlan.InfrastructureUsage(r.Inventory, 3600, r.Now); err != nil {
+		t.Fatal("older unchanged inventory rejected", err)
+	}
+	if _, err := oldPlan.InfrastructureUsage(inventory, 3600, r.Now); err == nil {
+		t.Fatal("older review without shape pin accepted inventory drift")
+	}
+	review, err := plan.Review(r.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range review.Resources {
+		if target.ID == "instance" {
+			resource.Name = target.Name
+			resource.ProviderID = "projects/" + r.Configuration.Project() + "/zones/" + r.Configuration.Zone() + "/instances/" + target.Name
+		}
+	}
+	seed.Resources = append(seed.Resources, resource)
+	inventory, err = observation.NewProvisioningInventory(seed, r.Configuration.Revision())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parsed.InfrastructureUsage(inventory, 3600, r.Now); err == nil {
+		t.Fatal("target collision accepted")
+	}
+}

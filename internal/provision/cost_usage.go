@@ -25,7 +25,7 @@ type PlannedInfrastructureUsage struct {
 }
 
 // InfrastructureUsage projects one continuously running interval from the
-// current reviewed plan and a fresh, unchanged inventory. It includes allocated
+// current reviewed plan and fresh scoped inventory. It includes allocated
 // boot/data disk capacity even when filesystem usage is lower. At least 60
 // seconds are required for the compute minimum; repeated starts and restore
 // workloads require separate intervals. No monthly duration is inferred.
@@ -48,12 +48,22 @@ func (p Plan) InfrastructureUsage(inventory observation.ProvisioningInventory, s
 	if err != nil {
 		return nil, err
 	}
-	if inventory.Revision() != wire.InventoryRevision || inventory.ManifestSHA256() != c.Revision() || inventory.Account() != wire.Account || inventory.Project() != c.Project() || inventory.Region() != c.Region() || inventory.Zone() != c.Zone() {
+	if inventory.ManifestSHA256() != c.Revision() || inventory.Account() != wire.Account || inventory.Project() != c.Project() || inventory.Region() != c.Region() || inventory.Zone() != c.Zone() {
 		return nil, rejected("cost projection inventory differs from reviewed plan")
+	}
+	if wire.PricingShape == nil && inventory.Revision() != wire.InventoryRevision {
+		// Older review artifacts did not pin the relevant shape independently.
+		return nil, rejected("cost projection inventory differs from reviewed plan; generate a new plan")
+	}
+	if err := validateNewResourceNames(c, wire.Resources, inventory); err != nil {
+		return nil, err
 	}
 	machine, err := pricedMachine(c, inventory)
 	if err != nil {
 		return nil, err
+	}
+	if wire.PricingShape != nil && machine != *wire.PricingShape {
+		return nil, rejected("cost projection machine shape differs from reviewed plan")
 	}
 	result := []PlannedInfrastructureUsage{
 		{"instance", pricing.InfrastructureUsage{Product: pricing.E2Core, Capacity: machine.GuestCPUs, CapacityUnit: "vCPU", Seconds: seconds}},

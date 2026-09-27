@@ -33,12 +33,22 @@ type DeploymentCostComponents struct {
 // plan and interval before the CLI displays their combined forecast. This is
 // component consistency, not spending approval or complete workload coverage.
 func (parts DeploymentCostComponents) Check(p provision.Plan, seconds int64, at time.Time) error {
+	_, err := parts.Review(p, seconds, at)
+	return err
+}
+
+// Review returns the exact checked forecast for local operator review. Saved
+// bytes do not reconstruct provider observations or confer execution authority.
+func (parts DeploymentCostComponents) Review(p provision.Plan, seconds int64, at time.Time) ([]byte, error) {
 	if len(parts.Infrastructure.costs) != 4 {
-		return catalogReadError(ReadFailureInvalid)
+		return nil, catalogReadError(ReadFailureInvalid)
 	}
 	projectNumber := parts.Infrastructure.costs[0].quote.catalog.projectNumber
-	_, err := bindDeploymentCostEvidence(p, projectNumber, seconds, parts, at)
-	return err
+	value, err := bindDeploymentCostEvidence(p, projectNumber, seconds, parts, at)
+	if err != nil {
+		return nil, err
+	}
+	return value.JSON(), nil
 }
 
 // Consistent component evidence is a prerequisite for admission, not complete

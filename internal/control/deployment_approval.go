@@ -34,6 +34,8 @@ type deploymentApprovalRecord struct {
 	PlanBytesSHA256    string          `json:"planBytesSha256"`
 	StepsSHA256        string          `json:"stepsSha256"`
 	Plan               json.RawMessage `json:"plan"`
+	CostReview         []byte          `json:"costReview,omitempty"`
+	CostReviewSHA256   string          `json:"costReviewSha256,omitempty"`
 	ApprovedAt         time.Time       `json:"approvedAt"`
 	ValidUntil         time.Time       `json:"validUntil"`
 	ApprovalSHA256     string          `json:"approvalSha256"`
@@ -43,6 +45,21 @@ type deploymentApprovalRecord struct {
 // reviewed hash. The original evidence must still be current when consent is
 // recorded; later execution must refresh evidence without extending consent.
 func PrepareDeploymentApproval(plan provision.Plan, operation, account, project, approvedHash string, at time.Time) (DeploymentApproval, error) {
+	return prepareDeploymentApproval(plan, operation, account, project, approvedHash, nil, "", at)
+}
+
+// PrepareDeploymentCostApproval also binds consent to exact reviewed forecast
+// bytes. The fixed plan window and forecast must be current; older plan
+// observations may have expired while pricing. They never become execution
+// evidence. This does not import saved prices as current provider authority.
+func PrepareDeploymentCostApproval(plan provision.Plan, operation, account, project, approvedHash string, costReview []byte, approvedCostHash string, at time.Time) (DeploymentApproval, error) {
+	if len(costReview) == 0 || approvedCostHash == "" {
+		return DeploymentApproval{}, invalidBootstrapRecord("cost review consent required")
+	}
+	return prepareDeploymentApproval(plan, operation, account, project, approvedHash, costReview, approvedCostHash, at)
+}
+
+func prepareDeploymentApproval(plan provision.Plan, operation, account, project, approvedHash string, costReview []byte, approvedCostHash string, at time.Time) (DeploymentApproval, error) {
 	var header struct {
 		Schema string `json:"schema"`
 	}
@@ -50,8 +67,13 @@ func PrepareDeploymentApproval(plan provision.Plan, operation, account, project,
 		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval requires current plan schema")
 	}
 	review, err := plan.Review(at)
-	if err != nil || review.Validity != "current" || review.EvidenceValidity != "current" || !validUTC(at) || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != review.Account || project != review.Project || approvedHash != review.DocumentSHA256 || !sha256Pattern.MatchString(approvedHash) {
+	if err != nil || review.Validity != "current" || (review.EvidenceValidity != "current" && len(costReview) == 0) || !validUTC(at) || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != review.Account || project != review.Project || approvedHash != review.DocumentSHA256 || !sha256Pattern.MatchString(approvedHash) {
 		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval binding")
+	}
+	if len(costReview) > 0 || approvedCostHash != "" {
+		if err := validateDeploymentCostConsent(costReview, approvedCostHash, review, at); err != nil {
+			return DeploymentApproval{}, err
+		}
 	}
 	// Production lock lineage identifies the full saved plan and its exact step
 	// contract. It does not reinterpret the test-harness compiled-plan schema.
@@ -63,7 +85,7 @@ func PrepareDeploymentApproval(plan provision.Plan, operation, account, project,
 	if err != nil {
 		return DeploymentApproval{}, err
 	}
-	r := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.ProvisioningWorkflowID, OperationID: operation, Account: account, Project: project, Environment: review.Environment, PlanID: "plan-" + approvedHash[:16], PlanDocumentSHA256: approvedHash, PlanBytesSHA256: planHash, StepsSHA256: stepsHash, Plan: plan.JSON(), ApprovedAt: at, ValidUntil: review.ExpiresAt}
+	r := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.ProvisioningWorkflowID, OperationID: operation, Account: account, Project: project, Environment: review.Environment, PlanID: "plan-" + approvedHash[:16], PlanDocumentSHA256: approvedHash, PlanBytesSHA256: planHash, StepsSHA256: stepsHash, Plan: plan.JSON(), CostReview: bytes.Clone(costReview), CostReviewSHA256: approvedCostHash, ApprovedAt: at, ValidUntil: review.ExpiresAt}
 	r.ApprovalSHA256, err = hashJSON(r)
 	if err != nil {
 		return DeploymentApproval{}, err
@@ -94,12 +116,15 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 	}
 	// Exact reconstruction also rejects duplicate fields and trailing data.
 	// The embedded plan uses its own strict schema, including permitted nulls.
-	expected, err := PrepareDeploymentApproval(plan, r.OperationID, r.Account, r.Project, r.PlanDocumentSHA256, r.ApprovedAt)
+	expected, err := prepareDeploymentApproval(plan, r.OperationID, r.Account, r.Project, r.PlanDocumentSHA256, r.CostReview, r.CostReviewSHA256, r.ApprovedAt)
 	if err != nil || !bytes.Equal(expected.document, raw) {
 		return fail()
 	}
 	return expected, nil
 }
+func (a DeploymentApproval) CostReviewJSON() []byte   { return bytes.Clone(a.record.CostReview) }
+func (a DeploymentApproval) CostReviewSHA256() string { return a.record.CostReviewSHA256 }
+
 func (a DeploymentApproval) JSON() []byte     { return bytes.Clone(a.document) }
 func (a DeploymentApproval) PlanJSON() []byte { return bytes.Clone(a.record.Plan) }
 func (a DeploymentApproval) Scope() DeploymentOwnershipScope {

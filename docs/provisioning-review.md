@@ -166,6 +166,41 @@ cover all NAT outbound bytes. A mismatch stops the command before it prints a
 combined estimate. These consistency checks do not establish complete workload
 coverage or authorize deployment; the output still identifies that limitation.
 
+New review plans pin the selected machine's observed CPU/memory shape. Pricing
+refreshes that shape and checks for collisions with the proposed resource names.
+Unrelated autoscaling in the project can proceed without invalidating the cost
+projection. A changed selected shape or an occupied target still stops pricing.
+Older plans without this pin require unchanged project inventory; regenerate
+those plans if unrelated inventory changes cause a refusal.
+
+To bind the forecast to local deployment consent, add
+`--review-out deployment-cost-review.json` when requesting all eleven groups
+and `--cost-month`. CtrlDB writes the exact checked forecast once, with mode
+0600; an existing file is never overwritten. This private file contains the
+original account/project references and pricing assumptions. Keep it private.
+The ordinary terminal/JSON output remains a display report.
+
+Inspect the private forecast, then obtain its exact byte checksum:
+
+```sh
+shasum -a 256 deployment-cost-review.json
+ctrldb provision approve --plan deployment-review.json \
+  --approve-plan <reviewed-plan-sha256> \
+  --account operator@example.invalid --project example-project \
+  --cost-review deployment-cost-review.json --approve-cost <reviewed-cost-sha256> \
+  --approval-out deployment-approval.json
+```
+
+The plan’s fixed review window and the forecast must still be current when
+cost-bound consent is recorded. Saved plan observations can expire during
+pricing; the consent summary explicitly reports their status. The original
+observations and plan deadline remain unchanged, and execution requires fresh
+provider checks. Expired forecasts, different plan hashes and estimates above an
+enforced monthly ceiling are refused. Regenerate the review if it expires;
+never edit timestamps. The approval binds the exact forecast bytes and hash to
+the operation. It does not import saved prices as live provider evidence, prove
+complete workload coverage, guarantee a final bill, or enable deployment apply.
+
 Add `--cost-month 2026-09 --seconds 2592000` to compare the requested component
 forecast with the saved manifest's monthly ceiling. The duration must exactly
 match that UTC calendar month; February and leap years are handled explicitly.

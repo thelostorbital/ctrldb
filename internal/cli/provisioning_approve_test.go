@@ -5,8 +5,11 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,6 +202,93 @@ func TestProvisioningApprovalRechecksClockAndCancellationAtWrite(t *testing.T) {
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("pre-write refusal created file", err)
+			}
+		})
+	}
+}
+
+func TestProvisioningApprovalBindsReviewedCostAndRejectsChangedHash(t *testing.T) {
+	for _, fault := range []string{"none", "hash", "missing-hash", "expired", "expired-before-write", "plan-evidence-expired"} {
+		t.Run(fault, func(t *testing.T) {
+			args, path, plan := provisioningApprovalArguments(t)
+			review, err := plan.Review(fixedNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := fixedNow
+			if fault == "plan-evidence-expired" {
+				at = review.EvidenceExpiresAt.Add(time.Second)
+			}
+			until := at.Add(30 * time.Second)
+			if fault == "expired" {
+				until = fixedNow
+			}
+			var rows []string
+			for _, name := range []string{"computeAndDisks", "storage", "backupCopy", "premiumInternet", "restoreCapacity", "protectionServices", "monitoring", "auditArchive", "networkLogs", "computeTransfer", "publicNAT"} {
+				rows = append(rows, fmt.Sprintf(`{"Name":%q,"Micros":1,"ValidUntil":%q,"Receipt":{"planSha256":%q}}`, name, until.Format(time.RFC3339Nano), review.DocumentSHA256))
+			}
+			raw := []byte(fmt.Sprintf(`{"Schema":"DeploymentCostEvidenceV1","PlanSHA256":%q,"ProjectNumber":"123456789","Currency":"USD","Seconds":2592000,"SubtotalMicros":11,"CompleteDeploymentEstimate":false,"ObservedAt":%q,"ValidUntil":%q,"Components":[%s]}`, review.DocumentSHA256, at.Format(time.RFC3339Nano), until.Format(time.RFC3339Nano), strings.Join(rows, ",")))
+			costPath := filepath.Join(filepath.Dir(path), "cost.json")
+			if err := os.WriteFile(costPath, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			h := sha256.Sum256(raw)
+			hash := hex.EncodeToString(h[:])
+			approvedHash := hash
+			if fault == "hash" {
+				approvedHash = strings.Repeat("f", 64)
+			}
+			args = append(args, "--cost-review", costPath, "--json")
+			if fault != "missing-hash" {
+				args = append(args, "--approve-cost", approvedHash)
+			}
+			if fault == "expired-before-write" {
+				calls := 0
+				var out, errOut bytes.Buffer
+				env := Environment{Getenv: func(string) string { t.Fatal("environment consulted"); return "" }, HomeDir: func() (string, error) { t.Fatal("home consulted"); return "", nil }, Context: context.Background(), Now: func() time.Time {
+					calls++
+					if calls > 1 {
+						return fixedNow.Add(31 * time.Second)
+					}
+					return fixedNow
+				}}
+				code := Run(args, &out, &errOut, env, Providers{})
+				if code != ExitStalePlan || out.Len() != 0 {
+					t.Fatal("expiry before write accepted", code, errOut.String())
+				}
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("expired review created consent", err)
+				}
+				return
+			}
+			got := runCLI(t, Providers{}, at, args...)
+			if fault != "none" && fault != "plan-evidence-expired" {
+				if got.code == ExitOK || got.stdout != "" {
+					t.Fatal("invalid attachment accepted", got)
+				}
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("invalid consent written", err)
+				}
+				return
+			}
+			if got.code != ExitOK {
+				t.Fatal(got)
+			}
+			if fault == "plan-evidence-expired" {
+				var summary struct {
+					PlanEvidenceValidity string `json:"planEvidenceValidity"`
+				}
+				if err := json.Unmarshal([]byte(got.stdout), &summary); err != nil || summary.PlanEvidenceValidity != "expired" {
+					t.Fatal("expired saved observations hidden", err, got)
+				}
+			}
+			saved, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := control.ParseDeploymentApproval(saved)
+			if err != nil || a.CostReviewSHA256() != hash || !bytes.Equal(a.CostReviewJSON(), raw) || !strings.Contains(got.stdout, hash) {
+				t.Fatal("review binding lost", err, got)
 			}
 		})
 	}

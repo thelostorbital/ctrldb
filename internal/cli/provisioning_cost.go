@@ -22,6 +22,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	path := set.String("plan", "", "saved deployment review artifact")
 	account := set.String("account", "", "explicit account matching the reviewed plan")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
+	reviewOutput := set.String("review-out", "", "create-only private all-component monthly forecast for explicit consent")
 	month := set.String("cost-month", "", "UTC calendar month YYYY-MM for proposed-ceiling comparison; seconds must match exactly")
 	seconds := set.Int64("seconds", 0, "explicit continuous charged duration, at least 60 seconds")
 	restoreRuns := set.Int64("restore-runs", -1, "number of same-profile isolated restore runs; requires all three restore inputs")
@@ -102,6 +103,10 @@ func (run *invocation) provisioningCost(args []string) int {
 		}
 	})
 	allComponentsRequested := storageRequested && copyRequested && restoreRequested && transferRequested && internetRequested && networkLogsRequested && servicesRequested && monitoringRequested && archiveRequested && natRequested
+	if *reviewOutput != "" && (!allComponentsRequested || !monthRequested) {
+		run.errorf("--review-out requires --cost-month and all eleven pricing groups with backup growth")
+		return ExitUsage
+	}
 	if allComponentsRequested && (!growthRequested || *internetBytes < *natOutbound) {
 		run.errorf("all-component pricing requires a backup growth forecast and internet bytes covering all NAT outbound bytes")
 		return ExitUsage
@@ -431,9 +436,21 @@ func (run *invocation) provisioningCost(args []string) int {
 					Monitoring: monitoring, Archive: archive, NetworkLogs: networkLogs,
 					Transfer: transfer, NAT: nat,
 				}
-				if err := components.Check(plan, *seconds, final); err != nil {
+				costReview, err := components.Review(plan, *seconds, final)
+				if err != nil {
 					run.errorf("deployment component estimates do not share current project, plan, duration or required coverage")
 					return ExitPreconditionFailed
+				}
+				if *reviewOutput != "" {
+					checked, clockErr := run.costTime(final)
+					if clockErr != nil || ctx.Err() != nil || components.Check(plan, *seconds, checked) != nil {
+						run.errorf("cost observations expired before review write")
+						return ExitStalePlan
+					}
+					if err := writeExclusive(*reviewOutput, costReview); err != nil {
+						run.errorf("write cost review: %v", err)
+						return ExitError
+					}
 				}
 			}
 			copyReceipt = copyCost.JSON()

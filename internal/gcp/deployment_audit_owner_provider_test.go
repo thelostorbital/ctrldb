@@ -38,7 +38,7 @@ func TestAuditOwnerProviderRejectsMissingCustodyBeforeGateOrTransport(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"missing-custody", "canceled", "nil-context", "insert-first", "verify-first"} {
+	for _, fault := range []string{"missing-custody", "canceled", "nil-context", "insert-first", "verify-first", "refresh-without-election"} {
 		t.Run(fault, func(t *testing.T) {
 			p, err := newDeploymentAuditOwnerProvider(c, runtime, gate)
 			if err != nil {
@@ -53,6 +53,11 @@ func TestAuditOwnerProviderRejectsMissingCustodyBeforeGateOrTransport(t *testing
 				ctx = nil
 			}
 			switch fault {
+			case "refresh-without-election":
+				p.state = "verified"
+				if _, _, err := p.RevalidateElectedOwner(ctx, a, control.DeploymentAuditBucketCreationEvidence{}, control.DeploymentAuditOwnerEvidence{}); err == nil {
+					t.Fatal("missing elected custody refreshed")
+				}
 			case "insert-first":
 				if raw, err := p.InsertOwner(ctx, name, []byte(`{}`), []byte(`{}`)); err == nil || len(raw) > 0 {
 					t.Fatal("insert before admission")

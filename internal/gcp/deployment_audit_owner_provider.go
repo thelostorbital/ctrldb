@@ -189,3 +189,87 @@ func (p *deploymentAuditOwnerProvider) VerifyOwner(ctx context.Context, name con
 	p.state = "verified"
 	return descriptor, bytes.Clone(proof), until, nil
 }
+
+// RevalidateElectedOwner is the control-creation provider's current read gate.
+// It keeps the actual original insertion and its admission in this provider,
+// checks the completed controller election, refreshes permissions/spending via
+// the existing gate, then reads the exact original owner generation and content.
+// It does not renew the election or authorize a control-bucket write by itself.
+func (p *deploymentAuditOwnerProvider) RevalidateElectedOwner(ctx context.Context, a control.DeploymentApproval, creation control.DeploymentAuditBucketCreationEvidence, owner control.DeploymentAuditOwnerEvidence) ([]byte, time.Time, error) {
+	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errDeploymentAuditOwnerInsert }
+	if p == nil {
+		return fail()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	prior := p.state
+	p.state = "failed"
+	if prior != "verified" || p.read == nil || p.read.clock == nil || p.gate == nil || ctx == nil || ctx.Err() != nil || !p.runtime.matches(p.read.boundary) {
+		return fail()
+	}
+	started := p.read.clock().UTC()
+	if started.Before(p.last) || !a.ValidAt(started) || !bytes.Equal(a.JSON(), p.target.Approval.JSON()) || !bytes.Equal(creation.JSON(), p.target.Creation.JSON()) {
+		return fail()
+	}
+	name, descriptor, content, err := owner.ValidateCreation(a, creation, started)
+	if err != nil || name.String() != p.target.Object || !bytes.Equal(content, p.target.Content) {
+		return fail()
+	}
+	original, err := parseDeploymentAuditOwnerSubmission(p.response, p.target, p.dispatched, p.received)
+	if err != nil || descriptor != original {
+		return fail()
+	}
+	bucket, err := auditSubmissionFromCreation(creation.JSON(), a, started)
+	if err != nil {
+		return fail()
+	}
+	until := started.Add(p.read.evidenceTTL)
+	if a.ValidUntil().Before(until) {
+		until = a.ValidUntil()
+	}
+	if p.read.evidenceTTL <= 0 || !started.Before(until) {
+		return fail()
+	}
+	call, cancel := context.WithTimeout(ctx, until.Sub(started))
+	defer cancel()
+	access, receipt, gateUntil, err := p.gate.RevalidateAuditOwner(call, a, creation, name, bytes.Clone(content))
+	observed := p.read.clock().UTC()
+	if err != nil || call.Err() != nil || observed.Before(started) || !observed.Before(until) || !iamValidUTC(gateUntil) || !observed.Before(gateUntil) || access.observedAt.Before(started) || access.guardSHA256 != p.access.guardSHA256 || !access.freshFor(a, bucket.original, name.String(), content, p.access.guard, observed) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+		return fail()
+	}
+	if gateUntil.Before(until) {
+		until = gateUntil
+	}
+	if access.validUntil.Before(until) {
+		until = access.validUntil
+	}
+	readCtx, cancelRead := context.WithTimeout(call, until.Sub(observed))
+	defer cancelRead()
+	current, proof, readUntil, err := p.read.readSubmittedAuditOwner(readCtx, p.runtime, a, bucket, p.access, access, name.String(), content, bytes.Clone(p.response), p.dispatched, p.received)
+	finished := p.read.clock().UTC()
+	if err != nil || readCtx.Err() != nil || finished.Before(observed) || !finished.Before(until) || !iamValidUTC(readUntil) || !finished.Before(readUntil) || current != descriptor {
+		return fail()
+	}
+	if _, _, _, err := owner.ValidateCreation(a, creation, finished); err != nil {
+		return fail()
+	}
+	if readUntil.Before(until) {
+		until = readUntil
+	}
+	result, err := json.Marshal(struct {
+		Schema                 string
+		Scope                  control.DeploymentOwnershipScope
+		ElectionSHA256         string
+		Gate                   []byte
+		Readback               json.RawMessage
+		ObservedAt, ValidUntil time.Time
+	}{"DeploymentElectedAuditOwnerAdmissionV1", a.Scope(), backupHash(owner.JSON()), bytes.Clone(receipt), proof, started, until})
+	if err != nil || len(result) > 512<<10 {
+		return fail()
+	}
+	// Keep the initial admission/response intact for later revalidation. Only
+	// the monotonic read boundary changes; there is no second insertion path.
+	p.last = finished
+	p.state = "verified"
+	return result, until, nil
+}

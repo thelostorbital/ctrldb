@@ -18,7 +18,7 @@ import (
 )
 
 func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
-	for _, fault := range []string{"none", "replacement", "disappeared", "metadata-change", "corrupt-media", "bucket-replacement", "guard-drift", "guard-missing", "identity-drift", "denied", "response-substitution", "content-substitution", "expired", "clock-regression", "access-after-dispatch", "missing-access", "missing-custody", "canceled"} {
+	for _, fault := range []string{"none", "refreshed-access", "changed-refresh-guard", "expired-refresh", "original-expired-during-insert", "replacement", "disappeared", "metadata-change", "corrupt-media", "bucket-replacement", "guard-drift", "guard-missing", "identity-drift", "denied", "response-substitution", "content-substitution", "expired", "clock-regression", "access-after-dispatch", "missing-access", "missing-custody", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, a, bucket, _ := auditCreationRecordFixture(t)
 			guard := deletionGuardFixture(t)
@@ -113,6 +113,21 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 			case "missing-access":
 				access = deploymentAuditOwnerAccess{}
 			}
+			originalAccess := access
+			if fault == "refreshed-access" || fault == "changed-refresh-guard" || fault == "expired-refresh" || fault == "original-expired-during-insert" {
+				started = fixedClock().Add(2 * time.Minute)
+				c.clock = func() time.Time { return started }
+				access.observedAt, access.validUntil = started, started.Add(time.Minute)
+				if fault == "changed-refresh-guard" {
+					originalAccess.guardSHA256 = "different"
+				}
+				if fault == "expired-refresh" {
+					access.validUntil = started
+				}
+				if fault == "original-expired-during-insert" {
+					originalAccess.validUntil = received
+				}
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "canceled" {
@@ -126,9 +141,9 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 				target := sdkDeploymentAuditOwnerInsertTarget{Approval: a, Bucket: bucket.original.Identity.Name, Object: object, Content: content}
 				descriptor, proof, until, err = c.verifyCreatedAuditOwnerReadback(ctx, runtime, target, access, response, dispatched, received)
 			} else {
-				descriptor, proof, until, err = c.readSubmittedAuditOwner(ctx, runtime, a, bucket, access, object, content, response, dispatched, received)
+				descriptor, proof, until, err = c.readSubmittedAuditOwner(ctx, runtime, a, bucket, originalAccess, access, object, content, response, dispatched, received)
 			}
-			if fault == "none" {
+			if fault == "none" || fault == "refreshed-access" {
 				if err != nil || descriptor.Generation != 124 || !descriptor.MatchesContent(content) || !until.Equal(access.validUntil) {
 					t.Fatal("readback failed", err)
 				}
@@ -146,7 +161,7 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 				t.Fatal("provider output leaked")
 			}
 			calls := commandLog(t, sdk)[count:]
-			if fault == "none" {
+			if fault == "none" || fault == "refreshed-access" {
 				joined := strings.Join(calls, "\n")
 				if strings.Count(joined, "sdk-lock-identity") != 2 || strings.Count(joined, "sdk-owner-metadata") != 2 || strings.Count(joined, "storage buckets describe ") != 2 {
 					t.Fatal("missing read brackets", joined)
@@ -164,7 +179,7 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 					t.Fatal("media not verified")
 				}
 			}
-			if (fault == "missing-custody" || fault == "missing-access" || fault == "access-after-dispatch" || fault == "content-substitution" || fault == "expired" || fault == "canceled") && len(calls) != 0 {
+			if (fault == "original-expired-during-insert" || fault == "changed-refresh-guard" || fault == "expired-refresh" || fault == "missing-custody" || fault == "missing-access" || fault == "access-after-dispatch" || fault == "content-substitution" || fault == "expired" || fault == "canceled") && len(calls) != 0 {
 				t.Fatal("invalid input dispatched")
 			}
 			for _, line := range calls {

@@ -32,14 +32,16 @@ func (c *ReadClient) verifyCreatedAuditOwnerReadback(ctx context.Context, runtim
 	if err != nil || bucket.original.Identity.Name != target.Bucket {
 		return fail()
 	}
-	return c.readSubmittedAuditOwner(ctx, runtime, target.Approval, bucket, access, target.Object, target.Content, response, dispatched, received)
+	return c.readSubmittedAuditOwner(ctx, runtime, target.Approval, bucket, access, access, target.Object, target.Content, response, dispatched, received)
 }
 
 // Provider readback only. The wrapper above binds opaque controller custody;
 // a matching resource, parsed submission or access receipt alone cannot do so.
+// Original admission must cover the actual dispatch; current admission must cover
+// this read. Refreshing access never changes creation time or the original guard.
 // Both current metadata reads must identify the original generation, even if an
 // older generation remains readable after an intervening replacement/deletion.
-func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, bucket auditBucketSubmission, access deploymentAuditOwnerAccess, object string, content, response []byte, dispatched, received time.Time) (control.ObjectDescriptor, []byte, time.Time, error) {
+func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, bucket auditBucketSubmission, originalAccess, access deploymentAuditOwnerAccess, object string, content, response []byte, dispatched, received time.Time) (control.ObjectDescriptor, []byte, time.Time, error) {
 	fail := func() (control.ObjectDescriptor, []byte, time.Time, error) {
 		return control.ObjectDescriptor{}, nil, time.Time{}, errDeploymentAuditOwnerInsert
 	}
@@ -54,7 +56,7 @@ func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRun
 	access.guard.Original = bytes.Clone(access.guard.Original)
 	access.document = bytes.Clone(access.document)
 	profile, _, err := auditOwnerAccessTarget(a, bucket, object, started)
-	if err != nil || !a.ValidAt(dispatched) || !a.ValidAt(received) || dispatched.Before(bucket.receivedAt) || dispatched.Before(access.observedAt) || received.After(started) || !access.freshFor(a, bucket.original, object, content, access.guard, started) {
+	if err != nil || !a.ValidAt(dispatched) || !a.ValidAt(received) || dispatched.Before(bucket.receivedAt) || !originalAccess.freshFor(a, bucket.original, object, content, originalAccess.guard, dispatched) || !originalAccess.freshFor(a, bucket.original, object, content, originalAccess.guard, received) || originalAccess.guardSHA256 != access.guardSHA256 || received.After(started) || !access.freshFor(a, bucket.original, object, content, access.guard, started) {
 		return fail()
 	}
 	descriptor, err := parseDeploymentObjectSubmission(response, profile.Name, object, 0, content, dispatched, received)

@@ -193,6 +193,8 @@ func (s *deploymentAuditBucketStep) creationEvidence(approval DeploymentApproval
 // for one reviewed bootstrap. Each provider must enforce its own current
 // admission; this sequence never treats a local receipt as cloud authority.
 type DeploymentStorageOptions struct {
+	// Clock shares the provider clock for deadline checks; nil uses the system clock.
+	Clock     func() time.Time
 	Approval  DeploymentApproval
 	Directory StateDirectory
 	Holder    BootstrapHolderV1
@@ -206,7 +208,11 @@ type DeploymentStorageOptions struct {
 // acquire an environment lease, retry, adopt, or compensate. On any incomplete
 // attempt, original records remain available for investigation.
 func CreateDeploymentStorage(ctx context.Context, o DeploymentStorageOptions) (DeploymentControlBucketCreationEvidence, error) {
-	return createDeploymentStorage(ctx, o, time.Now)
+	clock := o.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	return createDeploymentStorage(ctx, o, clock)
 }
 
 func createDeploymentStorage(ctx context.Context, o DeploymentStorageOptions, clock func() time.Time) (DeploymentControlBucketCreationEvidence, error) {

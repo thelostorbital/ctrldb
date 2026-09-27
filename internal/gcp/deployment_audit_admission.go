@@ -16,16 +16,16 @@ import (
 // These concrete provider prerequisites are only one part of admission. The
 // creation controller must additionally establish reviewed spending, safe
 // cleanup and durable intent. This value cannot authorize an insert itself.
-type deploymentAuditCreationPrerequisites struct {
+type deploymentBucketCreationPrerequisites struct {
 	scope                  control.DeploymentOwnershipScope
 	projectNumber          string
-	request                provision.AuditBucketCreationRequest
+	request                provision.ControlBucketCreationRequest
 	observedAt, validUntil time.Time
 	document               []byte
 }
 
-func (p deploymentAuditCreationPrerequisites) JSON() []byte { return bytes.Clone(p.document) }
-func (p deploymentAuditCreationPrerequisites) freshFor(a control.DeploymentApproval, at time.Time) bool {
+func (p deploymentBucketCreationPrerequisites) JSON() []byte { return bytes.Clone(p.document) }
+func (p deploymentBucketCreationPrerequisites) freshFor(a control.DeploymentApproval, at time.Time) bool {
 	return a.ValidAt(at) && p.scope == a.Scope() && p.projectNumber != "" && len(p.document) > 0 && !at.Before(p.observedAt) && at.Before(p.validUntil)
 }
 
@@ -52,16 +52,40 @@ func auditCreationTarget(a control.DeploymentApproval, at time.Time) (provision.
 	return request, target, nil
 }
 
-func (c *ReadClient) observeAuditCreationPrerequisites(ctx context.Context, a control.DeploymentApproval) (deploymentAuditCreationPrerequisites, error) {
-	fail := func() (deploymentAuditCreationPrerequisites, error) {
-		return deploymentAuditCreationPrerequisites{}, storageError(StorageFailureIdentity, "audit creation prerequisites")
+func (c *ReadClient) observeAuditCreationPrerequisites(ctx context.Context, a control.DeploymentApproval) (deploymentBucketCreationPrerequisites, error) {
+	return c.observeBucketCreationPrerequisites(ctx, a, "audit")
+}
+
+func (c *ReadClient) observeBucketCreationPrerequisites(ctx context.Context, a control.DeploymentApproval, resourceID string) (deploymentBucketCreationPrerequisites, error) {
+	fail := func() (deploymentBucketCreationPrerequisites, error) {
+		return deploymentBucketCreationPrerequisites{}, storageError(StorageFailureIdentity, "initial bucket creation prerequisites")
 	}
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
 	started := c.clock().UTC()
-	request, target, err := auditCreationTarget(a, started)
-	if err != nil {
+	var request provision.ControlBucketCreationRequest
+	var target sdkControlBucketInsertTarget
+	plan, err := provision.Parse(a.PlanJSON())
+	if err != nil || !a.ValidAt(started) {
+		return fail()
+	}
+	switch resourceID {
+	case "audit":
+		var audit provision.AuditBucketCreationRequest
+		audit, err = plan.AuditBucketRequest(started)
+		request = provision.ControlBucketCreationRequest{ResourceID: audit.ResourceID, Project: audit.Project, Location: audit.Location, Body: bytes.Clone(audit.Body)}
+	case "control":
+		request, err = plan.ControlBucketRequest(started)
+	default:
+		return fail()
+	}
+	target = sdkControlBucketInsertTarget{Account: a.Scope().Account, Project: request.Project, Body: bytes.Clone(request.Body)}
+	seconds := "2592000"
+	if resourceID == "audit" {
+		seconds = "0"
+	}
+	if err != nil || request.ResourceID != resourceID || request.Project != a.Scope().Project || !target.validSoftDelete(seconds) {
 		return fail()
 	}
 	until := started.Add(c.evidenceTTL)
@@ -79,7 +103,7 @@ func (c *ReadClient) observeAuditCreationPrerequisites(ctx context.Context, a co
 	}
 	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
 	if err != nil {
-		return deploymentAuditCreationPrerequisites{}, err
+		return deploymentBucketCreationPrerequisites{}, err
 	}
 	if !fresh() {
 		return fail()
@@ -109,7 +133,7 @@ func (c *ReadClient) observeAuditCreationPrerequisites(ctx context.Context, a co
 		r := ProjectIAMRequest{Account: target.Account, Project: target.Project, Permission: permission}
 		o, err := c.ObserveProjectIAM(ctx, r)
 		if err != nil {
-			return deploymentAuditCreationPrerequisites{}, err
+			return deploymentBucketCreationPrerequisites{}, err
 		}
 		if !fresh() || !o.GrantedFor(r, previous) || o.projectNumber != common.projectNumber {
 			return fail()
@@ -126,7 +150,7 @@ func (c *ReadClient) observeAuditCreationPrerequisites(ctx context.Context, a co
 	absenceTarget := bucketNameInventoryTarget{Account: target.Account, Project: target.Project, ProjectNumber: common.projectNumber, Name: body.Name}
 	absence, err := c.observeBucketNameAbsence(ctx, absenceTarget)
 	if err != nil {
-		return deploymentAuditCreationPrerequisites{}, err
+		return deploymentBucketCreationPrerequisites{}, err
 	}
 	if !fresh() || !absence.freshFor(absenceTarget, previous) {
 		return fail()
@@ -139,7 +163,7 @@ func (c *ReadClient) observeAuditCreationPrerequisites(ctx context.Context, a co
 	}
 	final, _, err := c.readIdentity(ctx, common)
 	if err != nil {
-		return deploymentAuditCreationPrerequisites{}, err
+		return deploymentBucketCreationPrerequisites{}, err
 	}
 	if !fresh() || final != common {
 		return fail()
@@ -147,15 +171,15 @@ func (c *ReadClient) observeAuditCreationPrerequisites(ctx context.Context, a co
 	document, err := json.Marshal(struct {
 		Schema                 string
 		Scope                  control.DeploymentOwnershipScope
-		Request                provision.AuditBucketCreationRequest
+		Request                provision.ControlBucketCreationRequest
 		ProjectNumber          string
 		RequiredEnabledAPIs    []string
 		ProjectPermissions     []json.RawMessage
 		Absence                json.RawMessage
 		ObservedAt, ValidUntil time.Time
-	}{"DeploymentAuditCreationPrerequisitesV1", a.Scope(), request, common.projectNumber, required, permissions, absence.JSON(), started, until})
+	}{"DeploymentBucketCreationPrerequisitesV1", a.Scope(), request, common.projectNumber, required, permissions, absence.JSON(), started, until})
 	if err != nil {
 		return fail()
 	}
-	return deploymentAuditCreationPrerequisites{a.Scope(), common.projectNumber, request, started, until, document}, nil
+	return deploymentBucketCreationPrerequisites{a.Scope(), common.projectNumber, request, started, until, document}, nil
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 func auditAdmissionFixture(t *testing.T, fault string) (*ReadClient, string, control.DeploymentApproval) {
@@ -146,6 +147,54 @@ func TestAuditCreationPrerequisitesRefuseInvalidApprovalCancellationAndTime(t *t
 			}
 			if fault != "rollback" && len(commandLog(t, sdk)) != before {
 				t.Fatalf("%s reached provider", fault)
+			}
+		})
+	}
+}
+
+func TestControlCreationPrerequisitesUseExactReviewedControlName(t *testing.T) {
+	for _, fault := range []string{"none", "occupied", "storage.buckets.create"} {
+		t.Run(fault, func(t *testing.T) {
+			c, sdk, a := auditAdmissionFixture(t, fault)
+			runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan, err := provision.Parse(a.PlanJSON())
+			if err != nil {
+				t.Fatal(err)
+			}
+			audit, err := plan.AuditBucketRequest(fixedClock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			request, err := plan.ControlBucketRequest(fixedClock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var auditBody, controlBody provisionedControlBucketBody
+			if json.Unmarshal(audit.Body, &auditBody) != nil || json.Unmarshal(request.Body, &controlBody) != nil {
+				t.Fatal("requests")
+			}
+			script, err := os.ReadFile(runtime.python)
+			if err != nil {
+				t.Fatal(err)
+			}
+			script = []byte(strings.ReplaceAll(string(script), auditBody.Name, controlBody.Name))
+			if err := os.WriteFile(runtime.python, script, 0700); err != nil {
+				t.Fatal(err)
+			}
+			got, err := c.observeBucketCreationPrerequisites(context.Background(), a, "control")
+			if fault == "none" {
+				if err != nil || got.request.ResourceID != "control" || string(got.request.Body) != string(request.Body) || !got.freshFor(a, fixedClock()) {
+					t.Fatal("wrong control prerequisites", err)
+				}
+			} else if err == nil || len(got.JSON()) != 0 {
+				t.Fatal("unsafe prerequisites accepted")
+			}
+			before := len(commandLog(t, sdk))
+			if _, err := c.observeBucketCreationPrerequisites(context.Background(), a, "backup"); err == nil || len(commandLog(t, sdk)) != before {
+				t.Fatal("unreviewed initial bucket reached provider")
 			}
 		})
 	}

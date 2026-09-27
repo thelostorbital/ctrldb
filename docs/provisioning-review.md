@@ -158,6 +158,14 @@ It cannot authorize deployment or prove compliance with the monthly ceiling.
 
 ## Compare an explicit month with the proposed ceiling
 
+When requesting all eleven component groups together, also supply the backup
+growth forecast. CtrlDB checks the original provider quotes against one project,
+plan and duration, including escrow capacity, DR-copy coverage and restore NAT
+lifetimes. Without a verified free-route breakdown, the internet forecast must
+cover all NAT outbound bytes. A mismatch stops the command before it prints a
+combined estimate. These consistency checks do not establish complete workload
+coverage or authorize deployment; the output still identifies that limitation.
+
 Add `--cost-month 2026-09 --seconds 2592000` to compare the requested component
 forecast with the saved manifest's monthly ceiling. The duration must exactly
 match that UTC calendar month; February and leap years are handled explicitly.

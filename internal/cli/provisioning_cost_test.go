@@ -716,3 +716,23 @@ func TestProvisioningRestoreNATCoversFullLifetimesBeforeProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestProvisioningAllComponentCostRequiresSharedCoverageBeforeIO(t *testing.T) {
+	base := []string{"provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "3600",
+		"--storage-forecast", "/missing/storage", "--dr-copy-bytes", "1024",
+		"--restore-runs", "1", "--restore-compute-seconds-per-run", "60", "--restore-disk-seconds-per-run", "60",
+		"--compute-transfer-forecast", "/missing/transfer", "--audit-archive-forecast", "/missing/archive",
+		"--network-log-generated-bytes", "0", "--network-log-stored-bytes", "0", "--network-log-additional-retention-bytes", "0",
+		"--log-ingested-bytes", "0", "--log-additional-retention-bytes", "0", "--secret-active-version-replicas", "4", "--secret-access-operations", "0", "--secret-rotation-notifications", "0",
+		"--monitoring-metric-bytes", "0", "--monitoring-query-units", "0",
+		"--nat-assigned-vms", "2", "--nat-external-ips", "1", "--nat-inbound-bytes", "0", "--nat-outbound-bytes", "1024"}
+	for _, flags := range [][]string{
+		{"--internet-outbound-bytes", "1024"},
+		{"--internet-outbound-bytes", "1023", "--backup-growth-forecast", "/missing/growth"},
+	} {
+		got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), flags...)...)
+		if got.code != ExitUsage || got.stdout != "" || !strings.Contains(got.stderr, "all-component pricing requires") {
+			t.Fatal("incomplete coverage reached file/provider access", got)
+		}
+	}
+}

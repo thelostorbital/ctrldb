@@ -13,20 +13,32 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-// All eleven groups are required, including explicit zero-usage quotes. These
+// DeploymentCostComponents requires all eleven groups, including explicit zero-usage quotes. These
 // are original in-process pricing results, never imported CLI/display JSON.
-type deploymentCostParts struct {
-	infrastructure PlannedInfrastructureCost
-	storage        StorageForecastCost
-	copy           PlannedStorageCopyCost
-	internet       PlannedInternetCost
-	restore        PlannedRestoreCost
-	services       PlannedProtectionServiceCost
-	monitoring     PlannedMonitoringCost
-	archive        PlannedAuditArchiveCost
-	networkLogs    PlannedNetworkLogCost
-	transfer       PlannedComputeTransferCost
-	nat            PlannedPublicNATCost
+type DeploymentCostComponents struct {
+	Infrastructure PlannedInfrastructureCost
+	Storage        StorageForecastCost
+	Copy           PlannedStorageCopyCost
+	Internet       PlannedInternetCost
+	Restore        PlannedRestoreCost
+	Services       PlannedProtectionServiceCost
+	Monitoring     PlannedMonitoringCost
+	Archive        PlannedAuditArchiveCost
+	NetworkLogs    PlannedNetworkLogCost
+	Transfer       PlannedComputeTransferCost
+	NAT            PlannedPublicNATCost
+}
+
+// Check binds original component observations to the same provider project,
+// plan and interval before the CLI displays their combined forecast. This is
+// component consistency, not spending approval or complete workload coverage.
+func (parts DeploymentCostComponents) Check(p provision.Plan, seconds int64, at time.Time) error {
+	if len(parts.Infrastructure.costs) != 4 {
+		return catalogReadError(ReadFailureInvalid)
+	}
+	projectNumber := parts.Infrastructure.costs[0].quote.catalog.projectNumber
+	_, err := bindDeploymentCostEvidence(p, projectNumber, seconds, parts, at)
+	return err
 }
 
 // Consistent component evidence is a prerequisite for admission, not complete
@@ -46,7 +58,7 @@ func (v deploymentCostEvidence) freshFor(p provision.Plan, projectNumber string,
 	return err == nil && r.Validity == "current" && r.DocumentSHA256 == v.planHash && projectNumber == v.projectNumber && seconds == v.seconds && len(v.document) > 0 && !at.Before(v.observedAt) && at.Before(v.validUntil)
 }
 
-func bindDeploymentCostEvidence(p provision.Plan, projectNumber string, seconds int64, parts deploymentCostParts, at time.Time) (deploymentCostEvidence, error) {
+func bindDeploymentCostEvidence(p provision.Plan, projectNumber string, seconds int64, parts DeploymentCostComponents, at time.Time) (deploymentCostEvidence, error) {
 	fail := func() (deploymentCostEvidence, error) {
 		return deploymentCostEvidence{}, catalogReadError(ReadFailureInvalid)
 	}
@@ -54,53 +66,53 @@ func bindDeploymentCostEvidence(p provision.Plan, projectNumber string, seconds 
 	if err != nil || r.Validity != "current" || !iamUniqueIDPattern.MatchString(projectNumber) || !iamValidUTC(at) || seconds < 60 {
 		return fail()
 	}
-	storage, err := provision.ParseStorageForecast(parts.storage.forecast, p, at)
+	storage, err := provision.ParseStorageForecast(parts.Storage.forecast, p, at)
 	if err != nil {
 		return fail()
 	}
-	growth, err := provision.ParseBackupGrowthForecast(parts.storage.growth, p, at)
-	if err != nil || !parts.storage.FreshForBackupGrowth(p, storage, growth, seconds, parts.copy.transferredBytes, at) {
+	growth, err := provision.ParseBackupGrowthForecast(parts.Storage.growth, p, at)
+	if err != nil || !parts.Storage.FreshForBackupGrowth(p, storage, growth, seconds, parts.Copy.transferredBytes, at) {
 		return fail()
 	}
-	transfer, err := provision.ParseComputeTransferForecast(parts.transfer.forecast, p, at)
+	transfer, err := provision.ParseComputeTransferForecast(parts.Transfer.forecast, p, at)
 	if err != nil {
 		return fail()
 	}
-	if !parts.infrastructure.FreshFor(p, at) || !parts.copy.FreshFor(p, seconds, parts.copy.transferredBytes, at) || !parts.internet.FreshFor(p, seconds, parts.internet.outboundBytes, at) || !parts.restore.FreshFor(p, parts.restore.usage, seconds, at) || !parts.services.CoversInitialEscrow(p, parts.services.usage, at) || !parts.monitoring.FreshFor(p, parts.monitoring.usage, at) || !parts.archive.FreshFor(p, parts.archive.usage, at) || !parts.networkLogs.FreshFor(p, parts.networkLogs.usage, at) || !parts.transfer.FreshFor(p, transfer, seconds, at) || !parts.nat.FreshFor(p, parts.nat.usage, at) {
+	if !parts.Infrastructure.FreshFor(p, at) || !parts.Copy.FreshFor(p, seconds, parts.Copy.transferredBytes, at) || !parts.Internet.FreshFor(p, seconds, parts.Internet.outboundBytes, at) || !parts.Restore.FreshFor(p, parts.Restore.usage, seconds, at) || !parts.Services.CoversInitialEscrow(p, parts.Services.usage, at) || !parts.Monitoring.FreshFor(p, parts.Monitoring.usage, at) || !parts.Archive.FreshFor(p, parts.Archive.usage, at) || !parts.NetworkLogs.FreshFor(p, parts.NetworkLogs.usage, at) || !parts.Transfer.FreshFor(p, transfer, seconds, at) || !parts.NAT.FreshFor(p, parts.NAT.usage, at) {
 		return fail()
 	}
-	if parts.services.usage.Seconds != seconds || parts.monitoring.usage.Seconds != seconds || parts.archive.usage.Seconds != seconds || parts.networkLogs.usage.Seconds != seconds || parts.nat.usage.Seconds != seconds {
+	if parts.Services.usage.Seconds != seconds || parts.Monitoring.usage.Seconds != seconds || parts.Archive.usage.Seconds != seconds || parts.NetworkLogs.usage.Seconds != seconds || parts.NAT.usage.Seconds != seconds {
 		return fail()
 	}
-	for _, cost := range parts.infrastructure.costs {
+	for _, cost := range parts.Infrastructure.costs {
 		if cost.usage.Seconds != seconds {
 			return fail()
 		}
 	}
 	// Bind restore rates to the SAME primary estimate, not another individually
 	// valid quote for this plan. This preserves its observed capacity and interval.
-	if !bytes.Equal(parts.restore.base.JSON(), parts.infrastructure.JSON()) {
+	if !bytes.Equal(parts.Restore.base.JSON(), parts.Infrastructure.JSON()) {
 		return fail()
 	}
 	// Conservatively cover all forecast NAT outbound bytes with the maximum
 	// Premium destination rate. No unverified free-route allowance is deducted.
-	if parts.internet.outboundBytes < parts.nat.usage.OutboundBytes {
+	if parts.Internet.outboundBytes < parts.NAT.usage.OutboundBytes {
 		return fail()
 	}
-	if !parts.restore.usage.NATVMTimeCoveredBy(parts.nat.usage) {
+	if !parts.Restore.usage.NATVMTimeCoveredBy(parts.NAT.usage) {
 		return fail()
 	}
-	quotes := []PricingQuote{parts.copy.quote}
-	for _, cost := range parts.infrastructure.costs {
+	quotes := []PricingQuote{parts.Copy.quote}
+	for _, cost := range parts.Infrastructure.costs {
 		quotes = append(quotes, cost.quote)
 	}
-	for _, cost := range parts.restore.costs {
+	for _, cost := range parts.Restore.costs {
 		quotes = append(quotes, cost.quote)
 	}
-	for _, cost := range parts.storage.costs {
+	for _, cost := range parts.Storage.costs {
 		quotes = append(quotes, cost.cost.quotes...)
 	}
-	for _, group := range [][]PricingQuote{parts.internet.quotes, parts.services.quotes, parts.monitoring.quotes, parts.archive.quotes, parts.networkLogs.quotes, parts.transfer.quotes, parts.nat.cost.quotes} {
+	for _, group := range [][]PricingQuote{parts.Internet.quotes, parts.Services.quotes, parts.Monitoring.quotes, parts.Archive.quotes, parts.NetworkLogs.quotes, parts.Transfer.quotes, parts.NAT.cost.quotes} {
 		quotes = append(quotes, group...)
 	}
 	for _, q := range quotes {
@@ -115,17 +127,17 @@ func bindDeploymentCostEvidence(p provision.Plan, projectNumber string, seconds 
 		Receipt    json.RawMessage
 	}
 	components := []component{
-		{"computeAndDisks", parts.infrastructure.subtotal, parts.infrastructure.validUntil, parts.infrastructure.JSON()},
-		{"storage", parts.storage.subtotal, parts.storage.validUntil, parts.storage.JSON()},
-		{"backupCopy", parts.copy.micros, parts.copy.validUntil, parts.copy.JSON()},
-		{"premiumInternet", parts.internet.micros, parts.internet.validUntil, parts.internet.JSON()},
-		{"restoreCapacity", parts.restore.micros, parts.restore.validUntil, parts.restore.JSON()},
-		{"protectionServices", parts.services.micros, parts.services.validUntil, parts.services.JSON()},
-		{"monitoring", parts.monitoring.micros, parts.monitoring.validUntil, parts.monitoring.JSON()},
-		{"auditArchive", parts.archive.micros, parts.archive.validUntil, parts.archive.JSON()},
-		{"networkLogs", parts.networkLogs.micros, parts.networkLogs.validUntil, parts.networkLogs.JSON()},
-		{"computeTransfer", parts.transfer.micros, parts.transfer.validUntil, parts.transfer.JSON()},
-		{"publicNAT", parts.nat.cost.micros, parts.nat.validUntil, parts.nat.JSON()},
+		{"computeAndDisks", parts.Infrastructure.subtotal, parts.Infrastructure.validUntil, parts.Infrastructure.JSON()},
+		{"storage", parts.Storage.subtotal, parts.Storage.validUntil, parts.Storage.JSON()},
+		{"backupCopy", parts.Copy.micros, parts.Copy.validUntil, parts.Copy.JSON()},
+		{"premiumInternet", parts.Internet.micros, parts.Internet.validUntil, parts.Internet.JSON()},
+		{"restoreCapacity", parts.Restore.micros, parts.Restore.validUntil, parts.Restore.JSON()},
+		{"protectionServices", parts.Services.micros, parts.Services.validUntil, parts.Services.JSON()},
+		{"monitoring", parts.Monitoring.micros, parts.Monitoring.validUntil, parts.Monitoring.JSON()},
+		{"auditArchive", parts.Archive.micros, parts.Archive.validUntil, parts.Archive.JSON()},
+		{"networkLogs", parts.NetworkLogs.micros, parts.NetworkLogs.validUntil, parts.NetworkLogs.JSON()},
+		{"computeTransfer", parts.Transfer.micros, parts.Transfer.validUntil, parts.Transfer.JSON()},
+		{"publicNAT", parts.NAT.cost.micros, parts.NAT.validUntil, parts.NAT.JSON()},
 	}
 	v := deploymentCostEvidence{planHash: r.DocumentSHA256, projectNumber: projectNumber, seconds: seconds, observedAt: at, validUntil: r.ExpiresAt}
 	for _, c := range components {

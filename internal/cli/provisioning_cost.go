@@ -101,6 +101,11 @@ func (run *invocation) provisioningCost(args []string) int {
 			natRequested = true
 		}
 	})
+	allComponentsRequested := storageRequested && copyRequested && restoreRequested && transferRequested && internetRequested && networkLogsRequested && servicesRequested && monitoringRequested && archiveRequested && natRequested
+	if allComponentsRequested && (!growthRequested || *internetBytes < *natOutbound) {
+		run.errorf("all-component pricing requires a backup growth forecast and internet bytes covering all NAT outbound bytes")
+		return ExitUsage
+	}
 	if (growthRequested && (*growthPath == "" || !storageRequested || !copyRequested)) || (transferRequested && *transferPath == "") || (internetRequested && *internetBytes < 0) || (archiveRequested && *archivePath == "") || (storageRequested && *storagePath == "") || (copyRequested && (!storageRequested || *copyBytes < 0)) {
 		return ExitUsage
 	}
@@ -419,6 +424,18 @@ func (run *invocation) provisioningCost(args []string) int {
 				return ExitStalePlan
 			}
 			finished = final
+			if allComponentsRequested {
+				components := gcp.DeploymentCostComponents{
+					Infrastructure: cost, Storage: storage, Copy: copyCost,
+					Internet: internet, Restore: restore, Services: services,
+					Monitoring: monitoring, Archive: archive, NetworkLogs: networkLogs,
+					Transfer: transfer, NAT: nat,
+				}
+				if err := components.Check(plan, *seconds, final); err != nil {
+					run.errorf("deployment component estimates do not share current project, plan, duration or required coverage")
+					return ExitPreconditionFailed
+				}
+			}
 			copyReceipt = copyCost.JSON()
 		}
 		if monthRequested {

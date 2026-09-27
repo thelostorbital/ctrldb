@@ -5,6 +5,7 @@ package control
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -407,5 +408,49 @@ func TestDeploymentApprovalValidationSealCannotBlessChangedConsent(t *testing.T)
 	exposed[0] = '!'
 	if !original.ValidAt(clock.Now()) {
 		t.Fatal("public plan bytes changed sealed approval")
+	}
+}
+
+func TestDeploymentReviewedPlanPreservesExactValidatedConsent(t *testing.T) {
+	_, original, clock := deploymentApprovalFixture(t)
+	for _, fault := range []string{"none", "missing plan", "changed plan bytes", "changed record", "missing seal"} {
+		t.Run(fault, func(t *testing.T) {
+			a, err := ParseDeploymentApproval(original.JSON())
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch fault {
+			case "missing plan":
+				a.reviewedPlan = provision.Plan{}
+			case "changed plan bytes":
+				a.record.Plan[0] = '!'
+			case "changed record":
+				a.record.Project = "foreign-project"
+			case "missing seal":
+				a.validatedSHA256 = [sha256.Size]byte{}
+
+			}
+			plan, err := a.ReviewedPlan()
+			if (err == nil) != (fault == "none") {
+				t.Fatal("changed reviewed plan admitted", err)
+			}
+			if fault == "none" {
+				if !bytes.Equal(plan.JSON(), a.PlanJSON()) {
+					t.Fatal("different reviewed bytes")
+				}
+				exported := plan.JSON()
+				exported[0] = '!'
+				if _, err := a.ReviewedPlan(); err != nil || !a.ValidAt(clock.Now()) {
+					t.Fatal("caller changed approval", err)
+				}
+				// Historical review data remains readable, but it cannot extend consent.
+				if a.ValidAt(a.ValidUntil()) {
+					t.Fatal("expired consent became current")
+				}
+			}
+			if !original.ValidAt(clock.Now()) {
+				t.Fatal("import changed original")
+			}
+		})
 	}
 }

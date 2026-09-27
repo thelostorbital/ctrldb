@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 var errDeploymentPolicy = errors.New("deployment stored policy unavailable or mismatched")
@@ -91,7 +90,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 	if err != nil {
 		return fail()
 	}
-	plan, err := provision.Parse(a.PlanJSON())
+	plan, err := a.ReviewedPlan()
 	if err != nil {
 		return fail()
 	}

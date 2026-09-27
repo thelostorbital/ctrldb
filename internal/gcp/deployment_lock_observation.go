@@ -12,7 +12,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
-	"github.com/thelostorbital/ctrldb/internal/provision"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
@@ -95,7 +94,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if err != nil {
 		return fail()
 	}
-	plan, err := provision.Parse(a.PlanJSON())
+	plan, err := a.ReviewedPlan()
 	if err != nil {
 		return fail()
 	}

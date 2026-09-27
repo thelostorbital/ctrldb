@@ -39,7 +39,7 @@ func deploymentControlTarget(a control.DeploymentApproval, original control.Buck
 	if !a.ValidAt(at) || original.Generation <= 0 || !validStorageProviderTime(original.TimeCreated) || original.TimeCreated.After(at) {
 		return fail()
 	}
-	plan, err := provision.Parse(a.PlanJSON())
+	plan, err := a.ReviewedPlan()
 	if err != nil {
 		return fail()
 	}
@@ -222,7 +222,7 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 	if err != nil || !fresh() {
 		return fail()
 	}
-	plan, err := provision.Parse(a.PlanJSON())
+	plan, err := a.ReviewedPlan()
 	if err != nil {
 		return fail()
 	}

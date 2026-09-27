@@ -92,7 +92,7 @@ func (c *ReadClient) observeDeploymentPolicyAccess(ctx context.Context, a contro
 	if err != nil || !fresh() {
 		return fail()
 	}
-	plan, err := provision.Parse(a.PlanJSON())
+	plan, err := a.ReviewedPlan()
 	if err != nil {
 		return fail()
 	}

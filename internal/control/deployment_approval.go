@@ -21,6 +21,7 @@ type DeploymentApproval struct {
 	document []byte
 	// Issued only after full construction/import validation; never serialized.
 	validatedSHA256 [sha256.Size]byte
+	reviewedPlan    provision.Plan
 }
 type deploymentApprovalRecord struct {
 	Schema             string                    `json:"schema"`
@@ -103,7 +104,7 @@ func prepareDeploymentApproval(plan provision.Plan, operation, account, project,
 	if err != nil || len(raw) > MaxEnvelopeBytes {
 		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval size or encoding")
 	}
-	return DeploymentApproval{record: r, document: raw, validatedSHA256: sha256.Sum256(raw)}, nil
+	return DeploymentApproval{record: r, document: raw, validatedSHA256: sha256.Sum256(raw), reviewedPlan: plan}, nil
 }
 
 func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
@@ -154,4 +155,15 @@ func (a DeploymentApproval) ValidAt(at time.Time) bool {
 	}
 	current, err := json.Marshal(a.record)
 	return err == nil && bytes.Equal(current, a.document)
+}
+
+// ReviewedPlan returns the immutable plan validated at construction/import.
+// Reusing it avoids reparsing the manifest during each ownership heartbeat.
+// Exact consent and plan bytes are checked on every call. This does not assert
+// current approval, credentials, permissions, resource state or execution readiness.
+func (a DeploymentApproval) ReviewedPlan() (provision.Plan, error) {
+	if !a.ValidAt(a.record.ApprovedAt) || !bytes.Equal(a.reviewedPlan.JSON(), a.record.Plan) {
+		return provision.Plan{}, invalidBootstrapRecord("reviewed deployment plan changed")
+	}
+	return a.reviewedPlan, nil
 }

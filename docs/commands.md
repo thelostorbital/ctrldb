@@ -48,6 +48,30 @@ reports `providerVerified: false`. This command does not generate an executable
 plan or enable provisioning. The existing manifest validator remains available
 without `--provisioning` for discovery and compatibility checks.
 
+## Inspect notification channels
+
+```sh
+ctrldb provision notification-channels --project example-project \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud --json
+```
+
+This read-only diagnostic compares two complete Cloud Monitoring channel
+inventories under the explicit account and project. It discovers the numeric
+project identity and checks it before and after the reads. Partial pagination,
+changed inventories, failed permissions, cancellation or expired observations
+produce a failure without a successful report.
+
+`NotificationChannelsV1` lists channel names, types, enabled state and provider
+verification status. An omitted enabled state remains unknown; omitted
+verification status remains unspecified. Destinations, arbitrary channel labels,
+descriptions and user metadata are excluded. Without `--json`, the command prints
+a compact channel list.
+
+The result is configuration discovery only. `deliveryVerified` and
+`mutationAuthorized` are always false. The command does not create channels,
+change subscriptions, send verification messages or test alert delivery. An
+empty list is a successful inventory, not evidence that notifications are ready.
+
 ## Inspect a deployment before provisioning
 
 ```sh

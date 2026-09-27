@@ -1,0 +1,255 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+)
+
+type storageFactorySDKState struct {
+	SDK, Fault string
+	Guard      json.RawMessage
+	Buckets    map[string]json.RawMessage
+	Created    map[string]bool
+	Owner      map[string]any
+	Events     []string
+}
+
+// Child of the ordinary SDK process boundary. This uses the already-built Go
+// test binary rather than adding Python/jq dependencies. It simulates provider
+// replies only; approval, permission parsing, admission, journals, controllers
+// and original-creation custody all remain production code.
+func TestStorageFactorySDKHelper(t *testing.T) {
+	index := -1
+	for i, v := range os.Args {
+		if v == "--storage-factory-sdk" {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return
+	}
+	if len(os.Args) != index+8 {
+		os.Exit(90)
+	}
+	path := os.Args[index+1]
+	args := os.Args[index+2:]
+	if args[0] != "-I" || args[1] != "-S" || args[2] != "-c" {
+		os.Exit(91)
+	}
+	var state storageFactorySDKState
+	raw, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &state) != nil {
+		os.Exit(92)
+	}
+	payload := []byte(args[5])
+	var output any
+	persist := func() {
+		raw, err := json.Marshal(state)
+		if err != nil || os.WriteFile(path, raw, 0600) != nil {
+			os.Exit(93)
+		}
+	}
+	switch args[3] {
+	case sdkIdentitySnapshotProgram:
+		var request sdkIdentitySnapshotTarget
+		if json.Unmarshal(payload, &request) != nil {
+			os.Exit(94)
+		}
+		output = json.RawMessage(identitySnapshotFixture)
+		if request.Guard != nil {
+			output = map[string]any{"identity": output, "guard": state.Guard}
+		}
+	case sdkProjectIAMProgram:
+		var request ProjectIAMRequest
+		if json.Unmarshal(payload, &request) != nil {
+			os.Exit(94)
+		}
+		output = json.RawMessage(strings.Replace(projectIAMResult("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED"), "compute.networks.create", request.Permission, 1))
+	case sdkBucketNameInventoryProgram:
+		var request bucketNameInventoryTarget
+		if json.Unmarshal(payload, &request) != nil || state.Created[request.Name] {
+			os.Exit(95)
+		}
+		output = map[string]any{"schema": "BucketNameInventoryV1", "account": request.Account, "project": request.Project, "projectNumber": request.ProjectNumber, "name": request.Name, "live": []any{}, "softDeleted": []any{}}
+	case controlBucketInsertProgram:
+		var request sdkControlBucketInsertTarget
+		var body provisionedControlBucketBody
+		if json.Unmarshal(payload, &request) != nil || json.Unmarshal(request.Body, &body) != nil || state.Created[body.Name] || state.Buckets[body.Name] == nil {
+			os.Exit(95)
+		}
+		state.Created[body.Name] = true
+		state.Events = append(state.Events, "bucket:"+body.Name)
+		persist()
+		output = state.Buckets[body.Name]
+		if state.Fault == "uncertain-control" && len(state.Created) == 2 {
+			_, _ = os.Stdout.Write(output.(json.RawMessage))
+			os.Exit(23)
+		}
+	case sdkIAMContextBatchProgram:
+		var request sdkIAMContextBatchTarget
+		if json.Unmarshal(payload, &request) != nil {
+			os.Exit(94)
+		}
+		rows := []json.RawMessage{}
+		for _, probe := range request.Probes {
+			overall, allow, deny := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED"
+			if strings.HasSuffix(probe.Permission, ".delete") {
+				overall, deny = "CANNOT_ACCESS", "DENY_ACCESS_STATE_DENIED"
+			}
+			if state.Fault == "owner-permission" && probe.Permission == "storage.objects.create" {
+				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+			}
+			rows = append(rows, json.RawMessage(iamContextFixture(t, sdkIAMContextTarget{Account: request.Account, Project: request.Project, ProjectNumber: request.ProjectNumber, Probe: probe}, overall, allow, deny, "PAB_ACCESS_STATE_ALLOWED")))
+		}
+		output = rows
+	case deploymentLockInsertProgram:
+		var request sdkDeploymentLockInsertTarget
+		if json.Unmarshal(payload, &request) != nil || request.ExpectedGeneration != 0 || state.Owner != nil || !state.Created[request.Bucket] {
+			os.Exit(95)
+		}
+		var checksum struct {
+			CRC string `json:"crc32c"`
+		}
+		_ = json.Unmarshal(payload, &checksum)
+		state.Owner = map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": "124", "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": fixedClock().Format(time.RFC3339Nano), "contentType": "application/json"}
+		state.Events = append(state.Events, "owner")
+		persist()
+		output = state.Owner
+		pinned := objectURL(request.Bucket, request.Object) + "#124"
+		scriptResponse(t, state.SDK, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(request.Content), 0)
+	case sdkRecordReadProgram:
+		if state.Owner == nil {
+			output = []any{}
+			break
+		}
+		row := map[string]any{}
+		for k, v := range state.Owner {
+			row[k] = v
+		}
+		row["crc32c_hash"] = row["crc32c"]
+		delete(row, "crc32c")
+		delete(row, "contentType")
+		output = []any{row}
+	default:
+		os.Exit(96)
+	}
+	encoded, err := json.Marshal(output)
+	if err != nil {
+		os.Exit(97)
+	}
+	_, _ = os.Stdout.Write(encoded)
+	os.Exit(0)
+}
+
+func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
+	p, parts, _, at := deploymentCostPartsFixture(t, 2592000)
+	cost, err := parts.Review(p, 2592000, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := p.Review(at)
+	guard := deletionGuardFixture(t)
+	a, err := control.PrepareDeploymentStorageApproval(p, "op-1111111111111111", r.Account, r.Project, r.DocumentSHA256, cost, backupHash(cost), control.DeploymentStorageConsent{GuardPolicy: guard.Original, GuardSHA256: backupHash(guard.Original), RetainBootstrapBuckets: true, TrustGuardAdministrators: true}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"none", "owner-permission", "uncertain-control"} {
+		t.Run(fault, func(t *testing.T) {
+			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
+			c.clock = func() time.Time { return at }
+			c.evidenceTTL = 2 * time.Minute
+			state := storageFactorySDKState{SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
+			audit, _ := p.AuditBucketRequest(at)
+			bucket, _ := p.ControlBucketRequest(at)
+			names := []string{}
+			for i, bodyRaw := range []json.RawMessage{audit.Body, bucket.Body} {
+				var body provisionedControlBucketBody
+				if json.Unmarshal(bodyRaw, &body) != nil {
+					t.Fatal("body")
+				}
+				names = append(names, body.Name)
+				wire["name"], wire["labels"], wire["generation"], wire["metageneration"] = body.Name, body.Labels, strconv.Itoa(123456789+i), "1"
+				wire["timeCreated"], wire["updated"] = at.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano)
+				wire["softDeletePolicy"] = map[string]any{"retentionDurationSeconds": body.SoftDeletePolicy.RetentionDurationSeconds, "effectiveTime": at.Format(time.RFC3339Nano)}
+				state.Buckets[body.Name] = marshalAuditCustody(t, wire)
+				scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+body.Name, string(state.Buckets[body.Name]), 0)
+			}
+			scriptResponse(t, sdk, "iam_policies_get_"+guard.PolicyID, string(guard.Original), 0)
+			scriptResponse(t, sdk, "services_list", `[{"config":{"name":"storage.googleapis.com"},"state":"ENABLED"},{"config":{"name":"policytroubleshooter.googleapis.com"},"state":"ENABLED"}]`, 0)
+			path := filepath.Join(t.TempDir(), "provider.json")
+			if os.WriteFile(path, marshalAuditCustody(t, state), 0600) != nil {
+				t.Fatal("state")
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+			python := filepath.Join(t.TempDir(), "python")
+			script := "#!/bin/sh\nexec " + quote(executable) + " -test.run='^TestStorageFactorySDKHelper$' -- --storage-factory-sdk " + quote(path) + " \"$@\"\n"
+			if err := os.WriteFile(python, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			info, _ := os.Stat(python)
+			runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
+			scriptResponse(t, sdk, "info", string(marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})), 0)
+			local, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if os.Chmod(local, 0700) != nil {
+				t.Fatal("mode")
+			}
+			directory, err := control.NewStateDirectory(local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := control.BootstrapHolderV1{Account: r.Account, WorkstationID: "ws-" + strings.Repeat("a", 32), Hostname: "example-host", PID: 123, SessionID: strings.Repeat("b", 32)}
+			value, err := createApprovedDeploymentStorage(context.Background(), c, runtime, a, parts, 2592000, directory, holder)
+			raw, readErr := os.ReadFile(path)
+			if readErr != nil || json.Unmarshal(raw, &state) != nil {
+				t.Fatal("read state")
+			}
+			want := []string{"bucket:" + names[0], "owner", "bucket:" + names[1]}
+			if fault == "owner-permission" {
+				want = want[:1]
+			}
+			if fmt.Sprint(state.Events) != fmt.Sprint(want) {
+				t.Fatal("provider events", state.Events, "error", err)
+			}
+			if fault == "none" {
+				if err != nil {
+					t.Fatal("factory", err)
+				}
+				original, e := controlSubmissionFromCreation(value.JSON(), a, at)
+				if e != nil || original.original.Generation != 123456790 {
+					t.Fatal("custody", e)
+				}
+			} else {
+				if err == nil || len(value.JSON()) != 0 {
+					t.Fatal("failure admitted")
+				}
+				if fault == "uncertain-control" {
+					var response interface{ OriginalResponse() []byte }
+					if !errors.As(err, &response) || !bytes.Equal(response.OriginalResponse(), state.Buckets[names[1]]) {
+						t.Fatal("uncertain response lost", err)
+					}
+				}
+			}
+		})
+	}
+}

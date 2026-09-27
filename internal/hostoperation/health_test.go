@@ -123,3 +123,138 @@ func TestDatabaseHealthBindsVerifiedTLSDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestDatabaseHealthRequiresStableEnrolledStorage(t *testing.T) {
+	input, _, _, _ := protectionInputFixture(t)
+	desired, err := host.RenderProvisionedPBMStorage(input.configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"none", "first read error", "last read error", "wrong desired", "wrong manifest", "changed document", "changed epoch", "changed config ID", "missing epoch", "empty ID", "old read", "future read", "agent error", "slow final read", "cancel first", "cancel last"} {
+		t.Run(fault, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			id := hostmongo.Identity{ReplicaSet: "example", MemberDNS: "db.example.internal"}
+			var sequence []string
+			calls := 0
+			result, err := readConfiguredDatabaseHealth(ctx, id, nil, host.Secret{}, desired,
+				func(context.Context, hostmongo.Identity, []byte, host.Secret) (hostmongo.PrimarySnapshot, error) {
+					sequence = append(sequence, "primary")
+					return hostmongo.PrimarySnapshot{ReplicaSet: id.ReplicaSet, Node: id.MemberDNS + ":27017", ObservedAt: time.Now().UTC()}, nil
+				},
+				func(context.Context, hostmongo.Identity, []byte, host.Secret) (hostmongo.Snapshot, error) {
+					sequence = append(sequence, "agent")
+					if fault == "agent error" {
+						return hostmongo.Snapshot{}, errors.New("private provider detail")
+					}
+					return hostmongo.Snapshot{ReplicaSet: id.ReplicaSet, Node: id.MemberDNS + ":27017", ObservedAt: time.Now().UTC(), StorageHealthy: true}, nil
+				},
+				func(_ context.Context, gotID hostmongo.Identity, _ []byte, _ host.Secret, got host.PBMStorageConfiguration) (hostmongo.PBMStorageSnapshot, error) {
+					calls++
+					sequence = append(sequence, "storage")
+					if gotID != id || got.SHA256() != desired.SHA256() {
+						t.Fatal("unbound read")
+					}
+					now := time.Now().UTC()
+					value := hostmongo.PBMStorageSnapshot{ConfigID: "0123456789abcdef01234567", DocumentSHA256: strings.Repeat("a", 64), ConfigurationSHA256: desired.SHA256(), ManifestSHA256: desired.ManifestRevision(), Epoch: hostmongo.Timestamp{Seconds: 1, Increment: 2}, ObservedAt: now}
+					if calls == 1 {
+						switch fault {
+						case "first read error":
+							return hostmongo.PBMStorageSnapshot{}, errors.New("private provider detail")
+						case "old read":
+							value.ObservedAt = now.Add(-time.Minute)
+						case "future read":
+							value.ObservedAt = now.Add(time.Minute)
+						case "cancel first":
+							cancel()
+						}
+					}
+					if calls == 2 {
+						switch fault {
+						case "last read error":
+							return hostmongo.PBMStorageSnapshot{}, errors.New("private provider detail")
+						case "wrong desired":
+							value.ConfigurationSHA256 = strings.Repeat("b", 64)
+						case "wrong manifest":
+							value.ManifestSHA256 = strings.Repeat("b", 64)
+						case "changed document":
+							value.DocumentSHA256 = strings.Repeat("b", 64)
+						case "changed epoch":
+							value.Epoch.Increment++
+						case "changed config ID":
+							value.ConfigID = "1123456789abcdef01234567"
+						case "cancel last":
+							cancel()
+						}
+					}
+					switch fault {
+					case "missing epoch":
+						value.Epoch = hostmongo.Timestamp{}
+					case "empty ID":
+						value.ConfigID = "000000000000000000000000"
+					}
+					return value, nil
+				}, func() time.Time {
+					now := time.Now().UTC()
+					if fault == "slow final read" {
+						now = now.Add(31 * time.Second)
+					}
+					return now
+				})
+			if fault == "cancel first" || fault == "cancel last" {
+				expected := "storage"
+				if fault == "cancel last" {
+					expected = "storage,primary,agent,storage"
+				}
+				if err == nil || result != (DatabaseHealthObservation{}) || strings.Join(sequence, ",") != expected {
+					t.Fatal("canceled reads continued or reported health")
+				}
+				return
+			}
+			if err != nil || strings.Join(sequence, ",") != "storage,primary,agent,storage" || result.PrimaryAvailable != (fault != "slow final read") || result.PBMAgentAvailable != (fault != "agent error" && fault != "slow final read") || result.PBMStorageReachable != (fault != "agent error" && fault != "slow final read") || result.PBMStorageConfigured != (fault == "none" || fault == "agent error") {
+				t.Fatal("misconfiguration hidden or independent health lost", result, err)
+			}
+		})
+	}
+}
+
+func TestDatabaseHealthDerivesOnlyEnrolledDesiredStorage(t *testing.T) {
+	_, supported, _, _ := protectionInputFixture(t)
+	root, pin, at, _ := enrolledBootFixture(t, func(input *RunnerInput) {
+		input.Manifest = supported.Manifest
+		input.Request.ManifestSHA256 = supported.Request.ManifestSHA256
+	})
+	// Initial admission has expired: only desired configuration may escape.
+	proof, records, err := loadEnrolledBoot(root, pin, at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired, err := enrolledHealthStorage(proof, records)
+	if err != nil || desired.ManifestRevision() != proof.Configuration().ManifestSHA256 || len(desired.JSON()) == 0 {
+		t.Fatal("enrolled desired storage unavailable", err)
+	}
+	other := *proof
+	other.grant.Configuration.ManifestSHA256 = strings.Repeat("f", 64)
+	if _, err := enrolledHealthStorage(&other, records); err == nil {
+		t.Fatal("foreign manifest admitted")
+	}
+	if _, err := enrolledHealthStorage(nil, records); err == nil {
+		t.Fatal("missing enrollment admitted")
+	}
+	if _, err := enrolledHealthStorage(proof, nil); err == nil {
+		t.Fatal("missing input admitted")
+	}
+}
+
+func TestDatabaseHealthRefusesUnsupportedEnrolledStorage(t *testing.T) {
+	// The general boot fixture permits parallelCollections=4; this pinned
+	// single-node PBM storage implementation supports only 1. Never normalize it.
+	root, pin, at, _ := enrolledBootFixture(t)
+	proof, records, err := loadEnrolledBoot(root, pin, at.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enrolledHealthStorage(proof, records); err == nil {
+		t.Fatal("unsupported enrolled settings silently changed")
+	}
+}

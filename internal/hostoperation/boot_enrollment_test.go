@@ -19,7 +19,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 )
 
-func enrolledBootFixture(t *testing.T) (*os.Root, string, time.Time, ed25519.PrivateKey) {
+func enrolledBootFixture(t *testing.T, configure ...func(*RunnerInput)) (*os.Root, string, time.Time, ed25519.PrivateKey) {
 	t.Helper()
 	root, data, release, _, client := enrollmentFixture(t)
 	var enrollment SessionEnrollmentInput
@@ -36,6 +36,9 @@ func enrolledBootFixture(t *testing.T) (*os.Root, string, time.Time, ed25519.Pri
 	var input RunnerInput
 	if json.Unmarshal(enrollment.RunnerInput, &input) != nil {
 		t.Fatal("input fixture")
+	}
+	for _, apply := range configure {
+		apply(&input)
 	}
 	input.Request.EscrowControllerKeySHA256 = pin
 	input.Request.PBMControllerKeySHA256 = pin

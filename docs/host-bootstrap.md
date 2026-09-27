@@ -167,11 +167,15 @@ configuration, certificate and expiry around the database reads; expired or
 changed prerequisites produce failure without a successful health report.
 
 When prerequisites are valid, `HostDatabaseHealthV1` JSON reports MongoDB primary
-availability, PBM-agent availability and PBM-reported storage reachability
-separately. A false value includes unknown or unavailable state. The command
-exits nonzero if any is false; invalid prerequisites produce no health report.
-Provider errors and credential values are omitted. Storage reachability does
-not prove backup integrity, PITR continuity or restoration.
+availability, PBM-agent availability, PBM-reported storage reachability and
+`pbmStorageConfigured` separately. The configuration check compares the current
+PBM storage destination, PITR settings and backup settings to the enrolled
+manifest. Two native reads must retain the same configuration document and epoch
+around the heartbeat probes. A reachable but differently configured destination
+does not pass this check. A false value includes unknown or unavailable state.
+The command exits nonzero if any is false; invalid prerequisites produce no
+health report. Provider errors and credential values are omitted. Storage
+reachability does not prove backup integrity, PITR continuity or restoration.
 
 This diagnostic requires the same currently unavailable activation/closure
 integration described above. It is not a scheduled publisher or evidence of
@@ -294,7 +298,8 @@ ownership deadline. Pending and covering-chunk reports share the ordered backup
 journal and are persisted before transmission and acceptance. Both controller
 layers require the same completed backup, configured replica, exact sequence,
 and fresh timestamps. A missing chunk never becomes success when the wait ends.
-A covering chunk is followed by one bounded recovery-window observation; ownership remains held.
+A covering chunk is followed by one bounded recovery-window observation;
+ownership remains held.
 It does not establish post-backup slicer liveness, a full recovery window, or
 permission to enable unattended scheduling or release the environment lock.
 

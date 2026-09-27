@@ -66,7 +66,7 @@ func inspectInstalled(ctx context.Context, args []string, output, diagnostics io
 		if json.NewEncoder(output).Encode(observation) != nil {
 			return fail("database health output failed")
 		}
-		if !observation.PrimaryAvailable || !observation.PBMAgentAvailable || !observation.PBMStorageReachable {
+		if !observation.PrimaryAvailable || !observation.PBMAgentAvailable || !observation.PBMStorageReachable || !observation.PBMStorageConfigured {
 			return 1
 		}
 		return 0

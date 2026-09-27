@@ -247,6 +247,11 @@ bracket that permission matrix. Each identity snapshot reads the exact guard
 in the same authenticated SDK process; identity results are never reused across
 the two sides. This reduces process overhead without extending deadlines. Missing allow grants, unknown decisions, drift,
 expiry or missing original creation custody cannot satisfy guarded admission.
+Subsequent lock observations preserve that original guard binding and read it
+before and after the bucket/object checks, including post-write verification.
+A changed or unavailable guard prevents a successful observation; a partial
+binding cannot fall back to an unguarded read. These checks retain the original
+permission-evidence deadline.
 This remains a prerequisite, not permission to create or acquire a lock.
 
 Guarded admission assumes trusted organization/IAM administrators preserve the

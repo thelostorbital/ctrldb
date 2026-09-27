@@ -24,6 +24,7 @@ type deploymentControlAccess struct {
 	observedAt, validUntil time.Time
 	document               []byte
 	guardSHA256            string
+	guard                  deploymentDeletionGuardRequest
 }
 
 func (v deploymentControlAccess) JSON() []byte { return bytes.Clone(v.document) }
@@ -274,8 +275,11 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 		return fail()
 	}
 	guardHash := ""
+	var pinnedGuard deploymentDeletionGuardRequest
 	if guard != nil {
 		guardHash = backupHash(guardPolicy)
+		pinnedGuard = *guard
+		pinnedGuard.Original = bytes.Clone(guardPolicy)
 	}
-	return deploymentControlAccess{scope: a.Scope(), original: original, projectNumber: common.projectNumber, observedAt: started, validUntil: until, document: raw, guardSHA256: guardHash}, nil
+	return deploymentControlAccess{scope: a.Scope(), original: original, projectNumber: common.projectNumber, observedAt: started, validUntil: until, document: raw, guardSHA256: guardHash, guard: pinnedGuard}, nil
 }

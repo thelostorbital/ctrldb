@@ -527,3 +527,54 @@ func TestDeploymentLockSlowAdmissionCannotDispatchStaleRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestDeploymentLockStoreRefusesGuardDriftAfterWrite(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	guard := deletionGuardFixture(t)
+	canonical, err := parseDeploymentDeletionGuard(guard.Original, guard, *f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard.Original = canonical
+	f.gate.access.guard = guard
+	f.gate.access.guardSHA256 = backupHash(canonical)
+	// The provider changes the guard after accepting the upload. Preserve that
+	// upload's response, but never report acquisition or retry the mutation.
+	path := f.store.runtime.python
+	script, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := lockFixtureIdentityScript("guard-valid", guard)
+	changed := lockFixtureIdentityScript("guard-valid", guard)
+	changed = strings.ReplaceAll(changed, "original-policy-uid", "replacement-policy-uid")
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	branch := "if [ -e " + quote(f.marker) + " ]; then\n" + changed + "else\n" + identity + "fi\n"
+	updated := strings.Replace(string(script), lockFixtureIdentityScript("none"), branch, 1)
+	if updated == string(script) {
+		t.Fatal("fixture identity route missing")
+	}
+	if err := os.WriteFile(path, []byte(updated), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.store.runtime.pythonInfo, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.store.CreateHeld(context.Background(), f.records[0])
+	var failure *deploymentLockWriteFailure
+	if err == nil || !errors.As(err, &failure) || len(failure.OriginalResponse()) == 0 || len(got.Bytes) != 0 || f.store.owned != nil || !f.store.failed {
+		t.Fatal("guard drift did not preserve ambiguous upload", err)
+	}
+	writes, err := os.ReadFile(f.marker)
+	if err != nil || string(writes) != "x" {
+		t.Fatal("expected exactly one dispatched upload", err)
+	}
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err == nil {
+		t.Fatal("ambiguous acquisition retried")
+	}
+	after, err := os.ReadFile(f.marker)
+	if err != nil || !bytes.Equal(writes, after) {
+		t.Fatal("failed store wrote again", err)
+	}
+}

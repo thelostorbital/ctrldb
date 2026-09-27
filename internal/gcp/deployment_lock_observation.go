@@ -107,7 +107,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if json.Unmarshal(access.document, &admission) != nil || !storageSHA256Pattern.MatchString(admission.BucketSettingsSHA256) {
 		return fail()
 	}
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: a.Scope().Account, project: a.Scope().Project})
+	common, err := c.readControlAccessIdentity(ctx, runtime, a, access, commandContext{account: a.Scope().Account, project: a.Scope().Project})
 	if err != nil || !fresh() || common.projectNumber != access.projectNumber {
 		return fail()
 	}
@@ -163,19 +163,20 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if err != nil {
 		return fail()
 	}
-	final, _, err := c.readSDKIdentity(ctx, runtime, common)
+	final, err := c.readControlAccessIdentity(ctx, runtime, a, access, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}
 	raw, err := json.Marshal(struct {
 		Schema                                   string
+		GuardSHA256                              string `json:"GuardSHA256,omitempty"`
 		Scope                                    control.DeploymentOwnershipScope
 		Original                                 control.BucketDescriptor
 		Exists                                   bool
 		Handle                                   control.BootstrapLockHandleV2
 		BucketBefore, BucketAfter, Before, After json.RawMessage
 		ObservedAt, ValidUntil                   time.Time
-	}{"DeploymentCurrentLockV1", a.Scope(), access.original, exists, handle, bucketBefore, bucketAfter, before, after, started, until})
+	}{"DeploymentCurrentLockV1", access.guardSHA256, a.Scope(), access.original, exists, handle, bucketBefore, bucketAfter, before, after, started, until})
 	if err != nil || !fresh() {
 		return fail()
 	}

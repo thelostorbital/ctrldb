@@ -118,6 +118,7 @@ func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRec
 	access, receipt, until, err := s.gate.RevalidateLockStore(gateCtx, s.approval, owned, proposed)
 	receipt = bytes.Clone(receipt)
 	access.document = bytes.Clone(access.document)
+	access.guard.Original = bytes.Clone(access.guard.Original)
 	now := s.read.clock().UTC()
 	if err != nil || gateCtx.Err() != nil || now.Before(at) || !s.approval.ValidAt(now) || !access.freshFor(s.approval, access.original, now) || !iamValidUTC(until) || !now.Before(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
 		return fail()

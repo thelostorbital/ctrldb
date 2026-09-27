@@ -120,7 +120,18 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 	python := filepath.Join(t.TempDir(), "python")
 	count := python + ".once"
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-	script := "#!/bin/sh\n" + lockFixtureIdentityScript(mode) + "if [ -e " + quote(count) + " ]; then printf '%s' " + quote(after) + "; else printf x > " + quote(count) + "; printf '%s' " + quote(before) + "; fi\n"
+	identityScript := lockFixtureIdentityScript(mode)
+	if strings.HasPrefix(mode, "guard-") {
+		guard := deletionGuardFixture(t)
+		canonical, err := parseDeploymentDeletionGuard(guard.Original, guard, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		guard.Original = canonical
+		access.guard, access.guardSHA256 = guard, backupHash(canonical)
+		identityScript = lockFixtureIdentityScript(mode, guard)
+	}
+	script := "#!/bin/sh\n" + identityScript + "if [ -e " + quote(count) + " ]; then printf '%s' " + quote(after) + "; else printf x > " + quote(count) + "; printf '%s' " + quote(before) + "; fi\n"
 	if mode == "denied" {
 		script += "exit 23\n"
 	}
@@ -217,12 +228,70 @@ func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
 
 // The constant script routes only the embedded identity snapshot program;
 // metadata and mutation programs continue through their existing fixtures.
-func lockFixtureIdentityScript(mode string) string {
+func lockFixtureIdentityScript(mode string, guards ...deploymentDeletionGuardRequest) string {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	raw := identitySnapshotFixture
+	if len(guards) == 1 && mode != "guard-missing" {
+		encoded, _ := json.Marshal(struct {
+			Identity json.RawMessage `json:"identity"`
+			Guard    json.RawMessage `json:"guard"`
+		}{json.RawMessage(raw), guards[0].Original})
+		raw = string(encoded)
+	}
 	script := "if [ \"$4\" = " + quote(sdkIdentitySnapshotProgram) + " ]; then\nprintf 'sdk-lock-identity\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\n"
+	if mode == "guard-denied" {
+		script += "exit 23\n"
+	}
+	if mode == "guard-drift" {
+		script += "if [ -e \"$CLOUDSDK_CONFIG/identity-once\" ]; then printf '%s' " + quote(strings.ReplaceAll(raw, "original-policy-uid", "replacement-policy-uid")) + "; exit 0; fi\nprintf x > \"$CLOUDSDK_CONFIG/identity-once\"\n"
+	}
 	if mode == "identity-drift" {
 		script += "if [ -e \"$CLOUDSDK_CONFIG/identity-once\" ]; then printf '%s' " + quote(strings.ReplaceAll(raw, "123456789", "987654321")) + "; exit 0; fi\nprintf x > \"$CLOUDSDK_CONFIG/identity-once\"\n"
 	}
 	return script + "printf '%s' " + quote(raw) + "; exit 0; fi\n"
+}
+
+func TestCurrentDeploymentLockPreservesGuardBinding(t *testing.T) {
+	for _, mode := range []string{"guard-valid", "guard-drift", "guard-missing", "guard-denied", "guard-unbound", "guard-tampered"} {
+		t.Run(mode, func(t *testing.T) {
+			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			switch mode {
+			case "guard-unbound":
+				access.guardSHA256 = ""
+			case "guard-tampered":
+				access.guard.Original = []byte(strings.ReplaceAll(string(access.guard.Original), "YWJj", "ZGVm"))
+			}
+			before := len(commandLog(t, sdk))
+			got, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
+			if (err == nil) != (mode == "guard-valid") {
+				t.Fatal("guard result", err)
+			}
+			if mode == "guard-valid" {
+				var receipt struct{ GuardSHA256 string }
+				if json.Unmarshal(got.document, &receipt) != nil || receipt.GuardSHA256 != access.guardSHA256 || !got.exists {
+					t.Fatal("guard evidence lost")
+				}
+			} else if len(got.document) != 0 || got.exists || len(got.handle.Bytes) != 0 {
+				t.Fatal("partial readback escaped")
+			}
+			calls := commandLog(t, sdk)[before:]
+			identities := 0
+			for _, call := range calls {
+				if call == "sdk-lock-identity" {
+					identities++
+				}
+				for _, verb := range []string{" create ", " update ", " delete "} {
+					if strings.Contains(call, verb) {
+						t.Fatal("observation mutated")
+					}
+				}
+			}
+			if (mode == "guard-valid" || mode == "guard-drift") && identities != 2 {
+				t.Fatal("missing guard bracket", identities)
+			}
+			if (mode == "guard-unbound" || mode == "guard-tampered") && len(calls) != 0 {
+				t.Fatal("invalid binding reached provider")
+			}
+		})
+	}
 }

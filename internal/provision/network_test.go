@@ -107,6 +107,7 @@ func TestNetworkReviewRejectsRehashedChangesAndPreservesOlderPlans(t *testing.T)
 	if err := json.Unmarshal(p.JSON(), &wire); err != nil {
 		t.Fatal(err)
 	}
+	wire.IdentityRequests = nil
 	wire.NetworkRequests = nil
 	wire.NetworkOwnership = ""
 	old := rehashNetworkPlan(t, wire)
@@ -144,6 +145,7 @@ func TestNetworkReviewOwnershipIsBoundAndLegacyReadable(t *testing.T) {
 		t.Fatal("rehashed foreign ownership admitted")
 	}
 	wire.NetworkOwnership = ""
+	wire.IdentityRequests = nil
 	for i := range wire.NetworkRequests {
 		if wire.NetworkRequests[i].ResourceID == "address" {
 			var address privateAddressBody

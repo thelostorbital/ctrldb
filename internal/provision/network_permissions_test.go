@@ -110,6 +110,7 @@ func TestOlderPlansDoNotAcquireNetworkPermissionClaims(t *testing.T) {
 	if err := json.Unmarshal(p.JSON(), &wire); err != nil {
 		t.Fatal(err)
 	}
+	wire.IdentityRequests = nil
 	wire.NetworkRequests = nil
 	wire.NetworkOwnership = ""
 	wire.ApplicationFirewall = nil

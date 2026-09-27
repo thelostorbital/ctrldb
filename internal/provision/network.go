@@ -10,11 +10,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/config"
 )
 
-// NetworkCreationRequest is an exact insertion body for review, not dispatch
-// authority. Every dependency needs its original creation receipt and immediate
-// revalidation. Automatically allocated NAT IPs also need authoritative custody
-// and cleanup accounting; their count is not guaranteed by this request.
-type NetworkCreationRequest struct {
+// ResourceCreationRequest is an exact reviewed insertion body, not dispatch
+// authority. Dependencies require original creation receipts and revalidation.
+type ResourceCreationRequest struct {
 	ResourceID        string          `json:"resourceId"`
 	Collection        string          `json:"collection"`
 	Project           string          `json:"project"`
@@ -23,6 +21,9 @@ type NetworkCreationRequest struct {
 	IndirectResources []string        `json:"indirectResources,omitempty"`
 	Body              json.RawMessage `json:"body"`
 }
+
+// NetworkCreationRequest preserves the existing network API and wire format.
+type NetworkCreationRequest = ResourceCreationRequest
 
 type networkInsertBody struct {
 	Description           string `json:"description,omitempty"`

@@ -320,3 +320,13 @@ there is no automatic retry or deletion. New address reviews include ownership
 metadata; older reviews remain readable but require regeneration for insertion.
 This internal integration does not enable public provision apply or establish
 live creation, host connectivity, or cleanup acceptance.
+
+The connected prerequisite factory can then create the two reviewed keyless
+service accounts for the host and independent DR transfer. Each account has its
+own intent and original create response; numeric readback must match that
+response, with no user-managed keys or direct IAM bindings. The transfer account
+retains the original host account as a verified predecessor. IAM create is sent
+once; an uncertain response does not authorize a retry or namesake adoption.
+Saved reviews without exact identity bodies require regeneration. Scoped grants,
+VM attachment and live creation/cleanup acceptance remain separate unfinished
+steps; this integration does not enable public provision apply.

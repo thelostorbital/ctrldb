@@ -44,6 +44,7 @@ type Step struct {
 }
 
 type planWire struct {
+	IdentityRequests       []ResourceCreationRequest     `json:"identityRequests,omitempty"`
 	AuditBucketRequest     *AuditBucketCreationRequest   `json:"auditBucketRequest,omitempty"`
 	ControlBucketRequest   *ControlBucketCreationRequest `json:"controlBucketRequest,omitempty"`
 	NetworkOwnership       string                        `json:"networkOwnership,omitempty"`
@@ -166,10 +167,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, true, true, pricingShape)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, true, true, true, pricingShape)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier, routerOwnership, addressOwnership bool, pricingShape *observation.MachineType) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier, routerOwnership, addressOwnership, identityReview bool, pricingShape *observation.MachineType) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -333,6 +334,13 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			return Plan{}, err
 		}
 		wire.NetworkRequests = requests
+	}
+	if identityReview {
+		var err error
+		wire.IdentityRequests, err = renderIdentityRequests(resources, wire.NetworkOwnership)
+		if err != nil {
+			return Plan{}, err
+		}
 	}
 	if applicationReview {
 		request, err := renderApplicationFirewall(c)

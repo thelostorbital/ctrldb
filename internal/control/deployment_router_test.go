@@ -20,9 +20,14 @@ type routerControllerProbe struct {
 	inserts                     int
 }
 
-func (p *routerControllerProbe) PrepareNetworkResource(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence, parents DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
-	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || (r.ResourceID != "router" && r.ResourceID != "address") || len(parents.JSON()) == 0 || !subnetStepUUID.MatchString(id) {
+func (p *routerControllerProbe) PrepareDeploymentResource(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence, parents DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
+	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || (r.ResourceID != "router" && r.ResourceID != "address" && r.ResourceID != "host-identity" && r.ResourceID != "transfer-identity") || len(parents.JSON()) == 0 || !subnetStepUUID.MatchString(id) {
 		return nil, time.Time{}, errors.New("invalid preparation")
+	}
+	if p.fault == "tamper-address" {
+		if err := os.WriteFile(filepath.Join(p.directory, "deployment-address-"+p.operation+"-address.verified.json"), []byte("{}"), 0600); err != nil {
+			return nil, time.Time{}, err
+		}
 	}
 	if p.fault == "tamper-router" {
 		if err := os.WriteFile(filepath.Join(p.directory, "deployment-router-"+p.operation+"-router.verified.json"), []byte("{}"), 0600); err != nil {
@@ -36,7 +41,7 @@ func (p *routerControllerProbe) PrepareNetworkResource(ctx context.Context, scop
 	}
 	return []byte(`{"prepared":true}`), p.clock.Now().Add(time.Minute), nil
 }
-func (p *routerControllerProbe) InsertNetworkResource(ctx context.Context, r provision.NetworkCreationRequest, id string, prep []byte) ([]byte, error) {
+func (p *routerControllerProbe) InsertDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, prep []byte) ([]byte, error) {
 	p.inserts++
 	raw, err := os.ReadFile(filepath.Join(p.directory, "deployment-"+r.ResourceID+"-"+p.operation+"-"+r.ResourceID+".intent.json"))
 	if err != nil || !bytes.Contains(raw, []byte(id)) || ctx.Err() != nil {
@@ -48,7 +53,7 @@ func (p *routerControllerProbe) InsertNetworkResource(ctx context.Context, r pro
 	}
 	return []byte(`{"id":"4001"}`), nil
 }
-func (p *routerControllerProbe) VerifyNetworkResource(ctx context.Context, r provision.NetworkCreationRequest, id string, prep, response []byte, sent, received time.Time) ([]byte, error) {
+func (p *routerControllerProbe) VerifyDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, prep, response []byte, sent, received time.Time) ([]byte, error) {
 	return []byte(`{"verified":true}`), nil
 }
 func TestDeploymentRouterRequiresOriginalDependenciesAndSingleAttempt(t *testing.T) {

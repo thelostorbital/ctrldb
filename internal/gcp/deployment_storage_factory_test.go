@@ -19,6 +19,7 @@ import (
 )
 
 type storageFactorySDKState struct {
+	Identities                     map[string]provisionedIdentityWire
 	SDK, Fault                     string
 	ClockStart, WallStart          time.Time
 	Guard                          json.RawMessage
@@ -127,6 +128,9 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			exit(94)
 		}
 		overall, allow := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED"
+		if state.Fault == "network-identity-denied" && request.Probe.Permission == "iam.serviceAccounts.create" {
+			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		}
 		if state.Fault == "policy-permission" && request.Probe.Permission == "storage.objects.create" && strings.Contains(request.Probe.ResourceName, "/objects/policy/") {
 			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 		}
@@ -275,7 +279,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
+	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }
@@ -301,6 +305,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 				state.Buckets[body.Name] = marshalAuditCustody(t, wire)
 				scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+body.Name, string(state.Buckets[body.Name]), 0)
 			}
+			scriptResponse(t, sdk, "iam_service-accounts_list", `[{"email":"123456789-compute@developer.gserviceaccount.com","projectId":"example-project","uniqueId":"123456789"}]`, 0)
 			scriptResponse(t, sdk, "iam_policies_get_"+guard.PolicyID, string(guard.Original), 0)
 			scriptResponse(t, sdk, "services_list", `[{"config":{"name":"storage.googleapis.com"},"state":"ENABLED"},{"config":{"name":"policytroubleshooter.googleapis.com"},"state":"ENABLED"}]`, 0)
 			path := filepath.Join(t.TempDir(), "provider.json")

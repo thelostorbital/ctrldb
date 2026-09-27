@@ -1006,3 +1006,21 @@ func (boundary *processBoundary) runSDKAddressPermissions(ctx context.Context, r
 	request.Arguments = []string{"-I", "-S", "-c", sdkAddressPermissionsProgram, runtime.root, string(data)}
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
+
+// Single-dispatch IAM create; the local request UUID is journal correlation only.
+// IAM create has no idempotency token, so uncertain outcomes are never retried.
+func (boundary *processBoundary) insertProvisionedIdentity(ctx context.Context, runtime sdkRuntime, target sdkIdentityInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", identityInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errIdentityInsert
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}

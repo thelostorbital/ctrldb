@@ -1,0 +1,20 @@
+{
+  "conditionContext": {
+    "resource": {
+      "name": "projects/example-project",
+      "service": "cloudresourcemanager.googleapis.com",
+      "type": "cloudresourcemanager.googleapis.com/Project"
+    }
+  },
+  "decision": {
+    "accessTuple": {
+      "principal": "operator@example.invalid",
+      "fullResourceName": "//cloudresourcemanager.googleapis.com/projects/example-project",
+      "permission": "iam.serviceAccounts.create"
+    },
+    "overall": "CAN_ACCESS",
+    "allow": "ALLOW_ACCESS_STATE_GRANTED",
+    "deny": "DENY_ACCESS_STATE_NOT_DENIED",
+    "boundary": "PAB_ACCESS_STATE_NOT_ENFORCED"
+  }
+}

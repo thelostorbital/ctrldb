@@ -71,5 +71,5 @@ func addressSDKReply(t *testing.T, state *storageFactorySDKState, program string
 		}
 		return op, true
 	}
-	return nil, false
+	return identitySDKReply(t, state, program, payload, persist, exit)
 }

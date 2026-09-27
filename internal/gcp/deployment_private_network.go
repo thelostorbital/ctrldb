@@ -17,36 +17,44 @@ import (
 // One ordered network/subnet attempt, bound to original storage, acquisition and
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
-	mu                                  sync.Mutex
-	owner                               *approvedDeploymentOwnership
-	policy                              *deploymentPolicyStore
-	seeds                               []control.SeedOutcome
-	plan                                provision.Plan
-	phase                               string
-	stage                               string
-	failed                              bool
-	until                               time.Time
-	network                             plannedNetworkPreparation
-	networkReply                        []byte
-	parent                              networkSubmission
-	parentProof                         []byte
-	subnetTarget                        sdkSubnetInsertTarget
-	subnet                              subnetPreparation
-	subnetReceipt                       []byte
-	subnetReply                         []byte
-	subnetKind                          string
-	primary                             subnetParentAttachment
-	primaryBaseline                     submittedSubnetRouteBaseline
-	restore                             subnetParentAttachment
-	routerTarget                        sdkRouterInsertTarget
-	routerPreparation, routerResponse   []byte
-	routerParents                       control.DeploymentPrivateNetworkEvidence
-	addressTarget                       sdkAddressInsertTarget
-	addressPreparation, addressResponse []byte
-	addressRouter                       control.DeploymentRouterEvidence
-	routerSubmission                    routerSubmission
-	routerOperation, routerReadback     []byte
-	children                            []subnetParentAttachment
+	mu                                    sync.Mutex
+	owner                                 *approvedDeploymentOwnership
+	policy                                *deploymentPolicyStore
+	seeds                                 []control.SeedOutcome
+	plan                                  provision.Plan
+	phase                                 string
+	stage                                 string
+	failed                                bool
+	until                                 time.Time
+	network                               plannedNetworkPreparation
+	networkReply                          []byte
+	parent                                networkSubmission
+	parentProof                           []byte
+	subnetTarget                          sdkSubnetInsertTarget
+	subnet                                subnetPreparation
+	subnetReceipt                         []byte
+	subnetReply                           []byte
+	subnetKind                            string
+	primary                               subnetParentAttachment
+	primaryBaseline                       submittedSubnetRouteBaseline
+	restore                               subnetParentAttachment
+	routerTarget                          sdkRouterInsertTarget
+	routerPreparation, routerResponse     []byte
+	routerParents                         control.DeploymentPrivateNetworkEvidence
+	addressTarget                         sdkAddressInsertTarget
+	addressPreparation, addressResponse   []byte
+	addressRouter                         control.DeploymentRouterEvidence
+	identityTarget                        sdkIdentityInsertTarget
+	identityPreparation, identityResponse []byte
+	identities                            map[string]provisionedIdentityWire
+	identityTargets                       map[string]sdkIdentityInsertTarget
+	identityPrior                         control.DeploymentIdentityEvidence
+	identityAddress                       control.DeploymentAddressEvidence
+	addressSubmission                     addressSubmission
+	addressOperation, addressReadback     []byte
+	routerSubmission                      routerSubmission
+	routerOperation, routerReadback       []byte
+	children                              []subnetParentAttachment
 }
 
 func (p *approvedPrivateNetwork) poison(err *error) {
@@ -60,6 +68,9 @@ func (p *approvedPrivateNetwork) matches(r provision.NetworkCreationRequest, kin
 		return false
 	}
 	requests, err := p.plan.NetworkRequests(at)
+	if kind == "host-identity" || kind == "transfer-identity" {
+		requests, err = p.plan.IdentityRequests(at)
+	}
 	if err != nil {
 		return false
 	}
@@ -300,9 +311,22 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 	result, _, _, response, err := o.createNetworking(ctx, false)
 	return result, response, err
 }
-func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egress bool) (result control.DeploymentPrivateNetworkEvidence, router control.DeploymentRouterEvidence, address control.DeploymentAddressEvidence, response []byte, err error) {
-	if o == nil || o.store == nil || o.manager == nil || o.storage.gate == nil {
-		return result, router, address, nil, errNetworkInsert
+
+type approvedDeploymentPrerequisites struct {
+	Network        control.DeploymentPrivateNetworkEvidence
+	Router         control.DeploymentRouterEvidence
+	Address        control.DeploymentAddressEvidence
+	Host, Transfer control.DeploymentIdentityEvidence
+	provider       *approvedPrivateNetwork
+}
+
+func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egress bool) (control.DeploymentPrivateNetworkEvidence, control.DeploymentRouterEvidence, control.DeploymentAddressEvidence, []byte, error) {
+	result, response, err := o.createPrerequisites(ctx, egress, false)
+	return result.Network, result.Router, result.Address, response, err
+}
+func (o *approvedDeploymentOwnership) createPrerequisites(ctx context.Context, egress, identities bool) (result approvedDeploymentPrerequisites, response []byte, err error) {
+	if o == nil || o.store == nil || o.manager == nil || o.storage.gate == nil || (identities && !egress) {
+		return result, nil, errNetworkInsert
 	}
 	defer func() {
 		if err != nil {
@@ -311,12 +335,12 @@ func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egre
 	}()
 	seeds, err := o.createPolicySeeds(ctx)
 	if err != nil {
-		return result, router, address, nil, err
+		return result, nil, err
 	}
 	g := o.storage.gate
 	plan, err := provision.Parse(g.approval.PlanJSON())
 	if err != nil || len(seeds) != 2 {
-		return result, router, address, nil, errNetworkInsert
+		return result, nil, errNetworkInsert
 	}
 	// The approved seed generator is authoritative; the original component
 	// review supplies the estimate, and admission compares it again before write.
@@ -327,52 +351,68 @@ func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egre
 		Forecast struct{ SubtotalMicros int64 }
 	}
 	if reviewErr != nil || json.Unmarshal(review, &cost) != nil {
-		return result, router, address, nil, errNetworkInsert
+		return result, nil, errNetworkInsert
 	}
 	policy, err := newDeploymentPolicyStore(o.store, cost.Forecast.SubtotalMicros)
 	if err != nil {
-		return result, router, address, nil, err
+		return result, nil, err
 	}
 	provider := &approvedPrivateNetwork{owner: o, policy: policy, seeds: seeds, plan: plan}
-	result, response, err = control.CreateDeploymentPrivateNetwork(ctx, control.DeploymentPrivateNetworkOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock})
+	result.Network, response, err = control.CreateDeploymentPrivateNetwork(ctx, control.DeploymentPrivateNetworkOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock})
 	if err == nil && egress {
-		provider.routerParents = result
-		router, response, err = control.CreateDeploymentRouter(ctx, control.DeploymentRouterOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock}, result)
+		provider.routerParents = result.Network
+		result.Router, response, err = control.CreateDeploymentRouter(ctx, control.DeploymentRouterOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock}, result.Network)
 	}
 	if err == nil && egress {
-		provider.addressRouter = router
-		address, response, err = control.CreateDeploymentAddress(ctx, control.DeploymentRouterOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock}, result, router)
+		provider.addressRouter = result.Router
+		result.Address, response, err = control.CreateDeploymentAddress(ctx, control.DeploymentRouterOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock}, result.Network, result.Router)
 	}
+	if err == nil && identities {
+		provider.identityAddress = result.Address
+		options := control.DeploymentRouterOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock}
+		result.Host, response, err = control.CreateDeploymentHostIdentity(ctx, options, result.Network, result.Address)
+		if err == nil {
+			provider.identityPrior = result.Host
+			result.Transfer, response, err = control.CreateDeploymentTransferIdentity(ctx, options, result.Network, result.Host)
+		}
+	}
+	result.provider = provider
 	if err != nil {
 		err = fmt.Errorf("%w; %s", err, provider.stage)
 	}
-	return result, router, address, response, err
+	return result, response, err
 }
 
-func (p *approvedPrivateNetwork) PrepareNetworkResource(ctx context.Context, s control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e control.OwnershipEvidence, n control.DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
+func (p *approvedPrivateNetwork) PrepareDeploymentResource(ctx context.Context, s control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e control.OwnershipEvidence, n control.DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
 	switch r.ResourceID {
 	case "router":
 		return p.PrepareRouter(ctx, s, r, id, e, n)
 	case "address":
 		return p.PrepareAddress(ctx, s, r, id, e, n)
+	case "host-identity", "transfer-identity":
+		return p.PrepareIdentity(ctx, s, r, id, e, n)
 	}
 	return nil, time.Time{}, errNetworkInsert
 }
-func (p *approvedPrivateNetwork) InsertNetworkResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b []byte) ([]byte, error) {
+func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b []byte) ([]byte, error) {
 	switch r.ResourceID {
 	case "router":
 		return p.InsertRouter(ctx, r, id, b)
 	case "address":
 		return p.InsertAddress(ctx, r, id, b)
+	case "host-identity", "transfer-identity":
+		return p.InsertIdentity(ctx, r, id, b)
 	}
 	return nil, errNetworkInsert
 }
-func (p *approvedPrivateNetwork) VerifyNetworkResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b, v []byte, s, e time.Time) ([]byte, error) {
+func (p *approvedPrivateNetwork) VerifyDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b, v []byte, s, e time.Time) ([]byte, error) {
 	switch r.ResourceID {
 	case "router":
 		return p.VerifyRouter(ctx, r, id, b, v, s, e)
 	case "address":
 		return p.VerifyAddress(ctx, r, id, b, v, s, e)
+	case "host-identity", "transfer-identity":
+		return p.VerifyIdentity(ctx, r, id, b, v, s, e)
 	}
 	return nil, errNetworkInsert
 }

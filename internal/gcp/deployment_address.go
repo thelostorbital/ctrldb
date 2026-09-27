@@ -173,6 +173,7 @@ func (p *approvedPrivateNetwork) VerifyAddress(ctx context.Context, r provision.
 	}{"DeploymentAddressVerifiedV1", p.owner.storage.gate.approval.Scope(), backupHash(preparation), backupHash(response), operation, readback, c.clock().UTC()})
 	if err == nil {
 		p.phase = "address-verified"
+		p.addressSubmission, p.addressOperation, p.addressReadback = submission, bytes.Clone(operation), bytes.Clone(readback)
 		p.stage = "address durable completion"
 	}
 	return raw, err

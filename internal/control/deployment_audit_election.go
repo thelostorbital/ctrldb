@@ -24,16 +24,64 @@ type deploymentAuditOwnerProvider interface {
 
 // An in-process election result, not a live lease or permission for the next
 // step. Consumers must independently revalidate this original owner generation.
-type deploymentAuditOwnerEvidence struct{ document []byte }
+type DeploymentAuditOwnerEvidence struct {
+	document []byte
+	source   *deploymentAuditBucketStep
+	prepared deploymentAuditOwnerPreparation
+	records  map[string]deploymentAdmissionFile
+}
 
-func (e deploymentAuditOwnerEvidence) JSON() []byte { return bytes.Clone(e.document) }
+func (e DeploymentAuditOwnerEvidence) JSON() []byte { return bytes.Clone(e.document) }
+
+// ValidateCreation checks original local custody, including the election's
+// durable response and completion record. It does not refresh provider state:
+// the next provider must read the exact owner generation before dispatch.
+// Saved JSON cannot reconstruct this evidence.
+func (e DeploymentAuditOwnerEvidence) ValidateCreation(a DeploymentApproval, creation DeploymentAuditBucketCreationEvidence, at time.Time) (AuditObjectName, ObjectDescriptor, []byte, error) {
+	fail := func() (AuditObjectName, ObjectDescriptor, []byte, error) {
+		return AuditObjectName{}, ObjectDescriptor{}, nil, invalidBootstrapRecord("deployment audit owner custody unavailable")
+	}
+	if e.source == nil || len(e.document) == 0 || len(e.records) != 4 || !e.prepared.validFor(e.source, at) || !bytes.Equal(a.JSON(), e.source.approval.JSON()) {
+		return fail()
+	}
+	original, err := e.source.creationEvidence(a)
+	if err != nil || !bytes.Equal(original.JSON(), creation.JSON()) {
+		return fail()
+	}
+	for path, record := range e.records {
+		info, err := os.Lstat(path)
+		if err != nil || !os.SameFile(info, record.identity) {
+			return fail()
+		}
+		raw, err := readPrivateFile(path, MaxEnvelopeBytes)
+		if err != nil || !bytes.Equal(raw, record.data) {
+			return fail()
+		}
+	}
+	if !bytes.Equal(e.records[e.prepared.path+".verified"].data, e.document) {
+		return fail()
+	}
+	var verified struct {
+		Name       string
+		Intent     json.RawMessage
+		Descriptor ObjectDescriptor
+	}
+	if json.Unmarshal(e.document, &verified) != nil || !bytes.Equal(verified.Intent, e.prepared.JSON()) || !verified.Descriptor.MatchesContent(verified.Intent) {
+		return fail()
+	}
+	name, err := creation.ValidateOwnerIntent(a, verified.Intent, at)
+	if err != nil || name.String() != verified.Name {
+		return fail()
+	}
+	return name, verified.Descriptor, bytes.Clone(verified.Intent), nil
+}
 
 // electOwner consumes the local preparation by an exclusive durable attempt
 // before invoking any provider method. Cancellation, ambiguous dispatch and
 // persistence failure never cause retry, adoption, deletion or lock release.
-func (s *deploymentAuditBucketStep) electOwner(ctx context.Context, p deploymentAuditOwnerPreparation, provider deploymentAuditOwnerProvider) (deploymentAuditOwnerEvidence, error) {
-	fail := func(cause error) (deploymentAuditOwnerEvidence, error) {
-		return deploymentAuditOwnerEvidence{}, preserveDeploymentResponse(invalidBootstrapRecord("deployment audit election incomplete; preserve records and investigate"), cause)
+func (s *deploymentAuditBucketStep) electOwner(ctx context.Context, p deploymentAuditOwnerPreparation, provider deploymentAuditOwnerProvider) (DeploymentAuditOwnerEvidence, error) {
+	fail := func(cause error) (DeploymentAuditOwnerEvidence, error) {
+		return DeploymentAuditOwnerEvidence{}, preserveDeploymentResponse(invalidBootstrapRecord("deployment audit election incomplete; preserve records and investigate"), cause)
 	}
 	if s == nil || s.clock == nil || ctx == nil || ctx.Err() != nil || provider == nil {
 		return fail(nil)
@@ -195,5 +243,5 @@ func (s *deploymentAuditBucketStep) electOwner(ctx context.Context, p deployment
 	if err != nil {
 		return fail(failure)
 	}
-	return deploymentAuditOwnerEvidence{raw}, nil
+	return DeploymentAuditOwnerEvidence{document: raw, source: s, prepared: p, records: records}, nil
 }

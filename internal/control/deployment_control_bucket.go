@@ -20,24 +20,26 @@ import (
 // Verify must bind repeated provider readback to that original insertion response,
 // not adopt a same-name resource. No harness envelope may substitute for approval.
 type deploymentControlBucketProvider interface {
-	RevalidateControlBucket(context.Context, DeploymentApproval) ([]byte, time.Time, error)
+	RevalidateControlBucket(context.Context, DeploymentApproval, DeploymentAuditBucketCreationEvidence, DeploymentAuditOwnerEvidence) ([]byte, time.Time, error)
 	InsertControlBucket(context.Context, provision.ControlBucketCreationRequest, []byte) ([]byte, error)
 	VerifyControlBucket(context.Context, provision.ControlBucketCreationRequest, []byte, []byte, time.Time, time.Time) ([]byte, time.Time, error)
 }
 
 type deploymentControlBucketStep struct {
-	mu        sync.Mutex
-	approval  DeploymentApproval
-	directory StateDirectory
-	provider  deploymentControlBucketProvider
-	clock     func() time.Time
-	attempted bool
-	journal   *deploymentControlBucketJournal
-	verified  []byte
+	mu            sync.Mutex
+	approval      DeploymentApproval
+	directory     StateDirectory
+	provider      deploymentControlBucketProvider
+	clock         func() time.Time
+	attempted     bool
+	journal       *deploymentControlBucketJournal
+	verified      []byte
+	auditCreation DeploymentAuditBucketCreationEvidence
+	auditOwner    DeploymentAuditOwnerEvidence
 }
 
-func newDeploymentControlBucketStep(approval DeploymentApproval, directory StateDirectory, provider deploymentControlBucketProvider, clock func() time.Time) (*deploymentControlBucketStep, error) {
-	if provider == nil || clock == nil || !approval.ValidAt(clock().UTC()) {
+func newDeploymentControlBucketStep(approval DeploymentApproval, directory StateDirectory, provider deploymentControlBucketProvider, clock func() time.Time, owner DeploymentAuditOwnerEvidence) (*deploymentControlBucketStep, error) {
+	if provider == nil || clock == nil || owner.source == nil || !approval.ValidAt(clock().UTC()) {
 		return nil, invalidBootstrapRecord("control bucket creation admission unavailable")
 	}
 	parsed, err := ParseDeploymentApproval(approval.JSON())
@@ -47,7 +49,19 @@ func newDeploymentControlBucketStep(approval DeploymentApproval, directory State
 	if _, err := NewStateDirectory(directory.path); err != nil {
 		return nil, err
 	}
-	return &deploymentControlBucketStep{approval: parsed, directory: directory, provider: provider, clock: clock}, nil
+	creation, err := owner.source.creationEvidence(parsed)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, _, err := owner.ValidateCreation(parsed, creation, clock().UTC()); err != nil {
+		return nil, err
+	}
+	return &deploymentControlBucketStep{approval: parsed, directory: directory, provider: provider, clock: clock, auditCreation: creation, auditOwner: owner}, nil
+}
+
+func (s *deploymentControlBucketStep) auditCustodyValid(at time.Time) bool {
+	_, _, _, err := s.auditOwner.ValidateCreation(s.approval, s.auditCreation, at)
+	return err == nil
 }
 
 // Execute preserves every dispatched response before interpreting success. A
@@ -70,16 +84,16 @@ func (s *deploymentControlBucketStep) Execute(ctx context.Context) ([]byte, erro
 		return fail(nil)
 	}
 	started := s.clock().UTC()
-	if !s.approval.ValidAt(started) {
+	if !s.approval.ValidAt(started) || !s.auditCustodyValid(started) {
 		return fail(nil)
 	}
 	admissionCtx, cancel := context.WithTimeout(ctx, s.approval.ValidUntil().Sub(started))
-	admission, until, err := s.provider.RevalidateControlBucket(admissionCtx, s.approval)
+	admission, until, err := s.provider.RevalidateControlBucket(admissionCtx, s.approval, s.auditCreation, s.auditOwner)
 	admission = bytes.Clone(admission)
 	canceled := admissionCtx.Err() != nil
 	cancel()
 	observed := s.clock().UTC()
-	if err != nil || canceled || observed.Before(started) || !s.approval.ValidAt(observed) || !validUTC(until) || !observed.Before(until) {
+	if err != nil || canceled || observed.Before(started) || !s.approval.ValidAt(observed) || !validUTC(until) || !observed.Before(until) || !s.auditCustodyValid(observed) {
 		return fail(nil)
 	}
 	journal, err := prepareDeploymentControlBucketJournal(s.directory, s.approval, admission, until, observed)
@@ -100,7 +114,7 @@ func (s *deploymentControlBucketStep) Execute(ctx context.Context) ([]byte, erro
 		dispatchUntil = journal.until
 	}
 	beforeInsert := s.clock().UTC()
-	if ctx.Err() != nil || beforeInsert.Before(dispatched) || !beforeInsert.Before(dispatchUntil) {
+	if ctx.Err() != nil || beforeInsert.Before(dispatched) || !beforeInsert.Before(dispatchUntil) || !s.auditCustodyValid(beforeInsert) {
 		return fail(nil)
 	}
 	insertCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(beforeInsert))
@@ -113,7 +127,7 @@ func (s *deploymentControlBucketStep) Execute(ctx context.Context) ([]byte, erro
 	// direct response before testing context, time, transport or parsing success.
 	journalErr := journal.recordResponse(response, insertErr == nil, dispatched, received)
 	now := s.clock().UTC()
-	if journalErr != nil || insertErr != nil || canceled || ctx.Err() != nil || now.Before(received) || !now.Before(journal.until) || journal.unchanged() != nil {
+	if journalErr != nil || insertErr != nil || canceled || ctx.Err() != nil || now.Before(received) || !now.Before(journal.until) || journal.unchanged() != nil || !s.auditCustodyValid(now) {
 		return fail(response)
 	}
 	verifyCtx, cancel := context.WithTimeout(ctx, journal.until.Sub(now))
@@ -132,7 +146,7 @@ func (s *deploymentControlBucketStep) Execute(ctx context.Context) ([]byte, erro
 		Succeeded              bool
 		ObservedAt, ValidUntil time.Time
 	}{"DeploymentControlBucketVerificationAttemptV1", proof, verifyErr == nil, finished, verifiedUntil})
-	if journalErr != nil || verifyErr != nil || canceled || ctx.Err() != nil || finished.Before(now) || !finished.Before(journal.until) || !validUTC(verifiedUntil) || !finished.Before(verifiedUntil) || len(proof) == 0 || !json.Valid(proof) {
+	if journalErr != nil || verifyErr != nil || canceled || ctx.Err() != nil || finished.Before(now) || !finished.Before(journal.until) || !validUTC(verifiedUntil) || !finished.Before(verifiedUntil) || len(proof) == 0 || !json.Valid(proof) || !s.auditCustodyValid(finished) {
 		return fail(response)
 	}
 	if journal.until.Before(verifiedUntil) {
@@ -151,7 +165,7 @@ func (s *deploymentControlBucketStep) Execute(ctx context.Context) ([]byte, erro
 		return fail(response)
 	}
 	at := s.clock().UTC()
-	if ctx.Err() != nil || at.Before(finished) || !at.Before(verifiedUntil) || journal.unchanged() != nil {
+	if ctx.Err() != nil || at.Before(finished) || !at.Before(verifiedUntil) || journal.unchanged() != nil || !s.auditCustodyValid(at) {
 		return fail(response)
 	}
 	s.verified = bytes.Clone(verified)

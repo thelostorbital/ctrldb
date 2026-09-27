@@ -188,3 +188,61 @@ func (s *deploymentAuditBucketStep) creationEvidence(approval DeploymentApproval
 	}
 	return DeploymentAuditBucketCreationEvidence{bytes.Clone(s.verified)}, nil
 }
+
+// DeploymentStorageOptions supplies the existing creation/election providers
+// for one reviewed bootstrap. Each provider must enforce its own current
+// admission; this sequence never treats a local receipt as cloud authority.
+type DeploymentStorageOptions struct {
+	Approval  DeploymentApproval
+	Directory StateDirectory
+	Holder    BootstrapHolderV1
+	Audit     deploymentAuditBucketProvider
+	Election  deploymentAuditOwnerProvider
+	Control   deploymentControlBucketProvider
+}
+
+// CreateDeploymentStorage creates audit storage, elects its original owner,
+// then creates control storage. It intentionally does not lock audit retention,
+// acquire an environment lease, retry, adopt, or compensate. On any incomplete
+// attempt, original records remain available for investigation.
+func CreateDeploymentStorage(ctx context.Context, o DeploymentStorageOptions) (DeploymentControlBucketCreationEvidence, error) {
+	return createDeploymentStorage(ctx, o, time.Now)
+}
+
+func createDeploymentStorage(ctx context.Context, o DeploymentStorageOptions, clock func() time.Time) (DeploymentControlBucketCreationEvidence, error) {
+	fail := func(cause error) (DeploymentControlBucketCreationEvidence, error) {
+		return DeploymentControlBucketCreationEvidence{}, preserveDeploymentResponse(invalidBootstrapRecord("deployment storage bootstrap incomplete; preserve records and investigate"), cause)
+	}
+	// Validate every dependency and the eventual owner's identity before the
+	// first provider call, so incomplete configuration cannot strand a bucket.
+	if ctx == nil || ctx.Err() != nil || clock == nil || o.Audit == nil || o.Election == nil || o.Control == nil || !validHolder(o.Holder) || o.Holder.Account != o.Approval.Scope().Account || o.Holder.Impersonated != "" {
+		return fail(nil)
+	}
+	audit, err := newDeploymentAuditBucketStep(o.Approval, o.Directory, o.Audit, clock)
+	if err != nil {
+		return fail(err)
+	}
+	if raw, err := audit.Execute(ctx); err != nil {
+		return fail(&deploymentResponseError{safe: err, response: raw})
+	}
+	prepared, err := audit.prepareOwner(o.Holder)
+	if err != nil {
+		return fail(err)
+	}
+	owner, err := audit.electOwner(ctx, prepared, o.Election)
+	if err != nil {
+		return fail(err)
+	}
+	control, err := newDeploymentControlBucketStep(o.Approval, o.Directory, o.Control, clock, owner)
+	if err != nil {
+		return fail(err)
+	}
+	if raw, err := control.Execute(ctx); err != nil {
+		return fail(&deploymentResponseError{safe: err, response: raw})
+	}
+	evidence, err := control.creationEvidence(o.Approval)
+	if err != nil {
+		return fail(err)
+	}
+	return evidence, nil
+}

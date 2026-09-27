@@ -21,10 +21,15 @@ type deploymentControlProbe struct {
 	cancel                   context.CancelFunc
 	gates, inserts, verifies int
 	original                 []byte
+	afterGate                func()
+	afterInsert              func()
 }
 
-func (p *deploymentControlProbe) RevalidateControlBucket(ctx context.Context, approval DeploymentApproval) ([]byte, time.Time, error) {
+func (p *deploymentControlProbe) RevalidateControlBucket(ctx context.Context, approval DeploymentApproval, creation DeploymentAuditBucketCreationEvidence, owner DeploymentAuditOwnerEvidence) ([]byte, time.Time, error) {
 	p.gates++
+	if _, _, _, err := owner.ValidateCreation(approval, creation, p.clock.Now()); err != nil {
+		return nil, time.Time{}, err
+	}
 	if ctx.Err() != nil || !approval.ValidAt(p.clock.Now()) {
 		return nil, time.Time{}, errors.New("invalid gate")
 	}
@@ -42,6 +47,9 @@ func (p *deploymentControlProbe) RevalidateControlBucket(ctx context.Context, ap
 		return []byte(`{`), until, nil
 	case "nil admission":
 		return nil, until, nil
+	}
+	if p.afterGate != nil {
+		p.afterGate()
 	}
 	return []byte(`{"syntheticAdmission":true}`), until, nil
 }
@@ -68,6 +76,9 @@ func (p *deploymentControlProbe) InsertControlBucket(ctx context.Context, reques
 		if err := os.WriteFile(j.path("intent"), []byte(`{}`), 0600); err != nil {
 			return nil, err
 		}
+	}
+	if p.afterInsert != nil {
+		p.afterInsert()
 	}
 	return bytes.Clone(p.original), nil
 }
@@ -109,12 +120,12 @@ func TestDeploymentControlCreationOrdersAndPreservesEvidence(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.fault, func(t *testing.T) {
-			_, approval, clock := deploymentApprovalFixture(t)
+			approval, clock, owner := completedAuditElectionFixture(t)
 			directory := fixtureStateDirectory(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			p := &deploymentControlProbe{clock: clock, fault: c.fault, cancel: cancel, original: []byte(`{"originalInsertion":true}`)}
-			step, err := newDeploymentControlBucketStep(approval, directory, p, clock.Now)
+			step, err := newDeploymentControlBucketStep(approval, directory, p, clock.Now, owner)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -186,19 +197,19 @@ func TestDeploymentControlCreationOrdersAndPreservesEvidence(t *testing.T) {
 }
 
 func TestDeploymentControlCreationRejectsInvalidConstruction(t *testing.T) {
-	_, approval, clock := deploymentApprovalFixture(t)
+	approval, clock, owner := completedAuditElectionFixture(t)
 	directory := fixtureStateDirectory(t)
 	provider := &deploymentControlProbe{clock: clock}
-	if _, err := newDeploymentControlBucketStep(DeploymentApproval{}, directory, provider, clock.Now); err == nil {
+	if _, err := newDeploymentControlBucketStep(DeploymentApproval{}, directory, provider, clock.Now, owner); err == nil {
 		t.Fatal("missing approval")
 	}
-	if _, err := newDeploymentControlBucketStep(approval, directory, nil, clock.Now); err == nil {
+	if _, err := newDeploymentControlBucketStep(approval, directory, nil, clock.Now, owner); err == nil {
 		t.Fatal("missing provider")
 	}
-	if _, err := newDeploymentControlBucketStep(approval, directory, provider, nil); err == nil {
+	if _, err := newDeploymentControlBucketStep(approval, directory, provider, nil, owner); err == nil {
 		t.Fatal("missing clock")
 	}
-	if _, err := newDeploymentControlBucketStep(approval, StateDirectory{}, provider, clock.Now); err == nil {
+	if _, err := newDeploymentControlBucketStep(approval, StateDirectory{}, provider, clock.Now, owner); err == nil {
 		t.Fatal("missing directory")
 	}
 	var step *deploymentControlBucketStep
@@ -208,9 +219,9 @@ func TestDeploymentControlCreationRejectsInvalidConstruction(t *testing.T) {
 }
 
 func TestDeploymentControlCreationCustodyRejectsChangedRecords(t *testing.T) {
-	_, approval, clock := deploymentApprovalFixture(t)
+	approval, clock, owner := completedAuditElectionFixture(t)
 	provider := &deploymentControlProbe{clock: clock, original: []byte(`{"originalInsertion":true}`)}
-	step, err := newDeploymentControlBucketStep(approval, fixtureStateDirectory(t), provider, clock.Now)
+	step, err := newDeploymentControlBucketStep(approval, fixtureStateDirectory(t), provider, clock.Now, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,5 +237,90 @@ func TestDeploymentControlCreationCustodyRejectsChangedRecords(t *testing.T) {
 	}
 	if _, err := step.creationEvidence(approval); err == nil {
 		t.Fatal("changed journal issued custody")
+	}
+}
+
+func completedAuditElectionFixture(t *testing.T) (DeploymentApproval, *coordinatorClock, DeploymentAuditOwnerEvidence) {
+	t.Helper()
+	s, _, clock, holder := auditOwnerStepFixture(t, true)
+	prepared, err := s.prepareOwner(holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &auditElectionProbe{step: s, prepared: prepared, clock: clock}
+	owner, err := s.electOwner(context.Background(), prepared, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.approval, clock, owner
+}
+
+func TestDeploymentControlRequiresUnchangedAuditElection(t *testing.T) {
+	for _, fault := range []string{"missing-owner", "saved-json", "foreign-creation", "changed-election-before", "changed-election-at-admission", "changed-election-after-insert", "replaced-election"} {
+		t.Run(fault, func(t *testing.T) {
+			approval, clock, owner := completedAuditElectionFixture(t)
+			provider := &deploymentControlProbe{clock: clock, original: []byte(`{"originalInsertion":true}`)}
+			changed := func() {
+				t.Helper()
+				if err := os.WriteFile(owner.prepared.path+".verified", []byte(`{}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch fault {
+			case "missing-owner":
+				owner = DeploymentAuditOwnerEvidence{}
+			case "saved-json":
+				owner = DeploymentAuditOwnerEvidence{document: owner.JSON()}
+			case "foreign-creation":
+				other, probe, _, _ := auditOwnerStepFixture(t, false)
+				probe.original = []byte(`{"differentOriginalInsertion":true}`)
+				if _, err := other.Execute(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				owner.source = other
+			case "changed-election-at-admission":
+				provider.afterGate = changed
+			case "changed-election-after-insert":
+				provider.afterInsert = changed
+			}
+			step, err := newDeploymentControlBucketStep(approval, fixtureStateDirectory(t), provider, clock.Now, owner)
+			if fault == "missing-owner" || fault == "saved-json" || fault == "foreign-creation" {
+				if err == nil {
+					t.Fatal("invalid election admitted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider.step = step
+			if fault == "changed-election-before" {
+				changed()
+			}
+			if fault == "replaced-election" {
+				path := owner.prepared.path + ".verified"
+				if err := os.WriteFile(path+".replacement", owner.JSON(), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path+".replacement", path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, err := step.Execute(context.Background())
+			if err == nil || len(step.verified) != 0 {
+				t.Fatal("changed election allowed completion")
+			}
+			expected := 0
+			if fault == "changed-election-after-insert" {
+				expected = 1
+				saved, readErr := readPrivateFile(step.journal.path("response"), deploymentControlJournalLimit)
+				if readErr != nil || !bytes.Equal(raw, provider.original) || len(saved) == 0 {
+					t.Fatal("ambiguous response lost", readErr)
+				}
+			}
+			if provider.inserts != expected || provider.verifies != 0 {
+				t.Fatal("provider continued after custody loss")
+			}
+		})
 	}
 }

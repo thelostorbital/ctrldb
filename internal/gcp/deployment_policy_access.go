@@ -84,7 +84,11 @@ func (c *ReadClient) observeDeploymentPolicyAccess(ctx context.Context, a contro
 		previous = at
 		return ok
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: a.Scope().Account, project: profile.Project})
+	runtime, err := discoverSDKRuntime(ctx, c.boundary, c.identitySnapshotRequest())
+	if err != nil || !fresh() {
+		return fail()
+	}
+	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: a.Scope().Account, project: profile.Project})
 	if err != nil || !fresh() {
 		return fail()
 	}
@@ -107,27 +111,24 @@ func (c *ReadClient) observeDeploymentPolicyAccess(ctx context.Context, a contro
 	if err != nil {
 		return fail()
 	}
-	access, err := c.prepareBackupAccessReader(ctx, common)
-	if err != nil || !fresh() {
-		return fail()
-	}
+	access := backupAccessReader{client: c, common: common, runtime: runtime, request: c.identitySnapshotRequest()}
 	type row struct {
 		Probe    IAMProbe
 		Decision backupAccessDecision
 	}
 	rows := make([]row, 0, len(probes))
-	for _, probe := range probes {
-		decision, err := access.readDecision(ctx, probe)
-		if err != nil || !fresh() {
-			return fail()
-		}
-		rows = append(rows, row{probe.Probe, decision})
+	decisions, err := access.readDecisions(ctx, probes)
+	if err != nil || !fresh() {
+		return fail()
+	}
+	for i, probe := range probes {
+		rows = append(rows, row{probe.Probe, decisions[i]})
 	}
 	after, err := readBucket()
 	if err != nil || before != after {
 		return fail()
 	}
-	identity, _, err := c.readIdentity(ctx, common)
+	identity, _, err := c.readSDKIdentity(ctx, runtime, common)
 	if err != nil || identity != common || !fresh() {
 		return fail()
 	}

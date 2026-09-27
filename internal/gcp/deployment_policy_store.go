@@ -15,8 +15,8 @@ import (
 
 // The store uses the SAME acquired lock and full deployment admission gate.
 // It cannot acquire, renew, release or reopen ownership. The initial-policy
-// controller must additionally admit the exact seed estimate. Keep this private
-// until the concrete production gate and controller factory are implemented.
+// controller additionally admits the exact seed estimate through the concrete
+// storage/ownership factory. This store is not standalone mutation authority.
 type deploymentPolicyStore struct {
 	lock     *deploymentLockStore
 	estimate int64
@@ -147,6 +147,37 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 	}
 	l.last = final
 	return state, evidence, until, nil
+}
+
+// ReadPolicySeeds returns the verified pair from one bounded inspection.
+// Both original generations are still checked before and after media reads;
+// nil is explicit absence. Repeating the whole inspection for each object can
+// needlessly exhaust the owner's observation window while holding lock.mu.
+func (s *deploymentPolicyStore) ReadPolicySeeds(ctx context.Context) ([2]*control.StoredObject, error) {
+	var objects [2]*control.StoredObject
+	if s == nil {
+		return objects, errDeploymentPolicyInsert
+	}
+	s.lock.mu.Lock()
+	defer s.lock.mu.Unlock()
+	state, _, _, err := s.inspect(ctx)
+	if err != nil {
+		return objects, err
+	}
+	if len(state.records) != len(objects) {
+		s.failed = true
+		return objects, errDeploymentPolicyInsert
+	}
+	for i, record := range state.records {
+		if record.Name != s.seeds[i].Name.String() {
+			s.failed = true
+			return [2]*control.StoredObject{}, errDeploymentPolicyInsert
+		}
+		if record.Exists {
+			objects[i] = &control.StoredObject{Descriptor: record.Descriptor, Content: bytes.Clone(record.Content)}
+		}
+	}
+	return objects, nil
 }
 
 func (s *deploymentPolicyStore) Read(ctx context.Context, name control.ControlObjectName) (control.StoredObject, error) {

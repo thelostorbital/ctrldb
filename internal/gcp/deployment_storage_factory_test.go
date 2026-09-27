@@ -26,6 +26,7 @@ type storageFactorySDKState struct {
 	Created               map[string]bool
 	Owner                 map[string]any
 	Lock                  map[string]any
+	Policies              map[string]map[string]any
 	Events                []string
 }
 
@@ -101,6 +102,16 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			_, _ = os.Stdout.Write(output.(json.RawMessage))
 			os.Exit(23)
 		}
+	case sdkIAMContextProgram:
+		var request sdkIAMContextTarget
+		if json.Unmarshal(payload, &request) != nil {
+			os.Exit(94)
+		}
+		overall, allow := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED"
+		if state.Fault == "policy-permission" && request.Probe.Permission == "storage.objects.create" && strings.Contains(request.Probe.ResourceName, "/objects/policy/") {
+			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		}
+		output = json.RawMessage(iamContextFixture(t, request, overall, allow, "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED"))
 	case sdkIAMContextBatchProgram:
 		var request sdkIAMContextBatchTarget
 		if json.Unmarshal(payload, &request) != nil {
@@ -112,7 +123,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if probe.Permission == "storage.buckets.delete" || probe.Permission == "resourcemanager.projects.delete" {
 				overall, deny = "CANNOT_ACCESS", "DENY_ACCESS_STATE_DENIED"
 			}
-			if state.Fault == "owner-permission" && probe.Permission == "storage.objects.create" {
+			if (state.Fault == "owner-permission" || (state.Fault == "policy-permission" && strings.Contains(probe.ResourceName, "/objects/policy/"))) && probe.Permission == "storage.objects.create" {
 				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 			}
 			rows = append(rows, json.RawMessage(iamContextFixture(t, sdkIAMContextTarget{Account: request.Account, Project: request.Project, ProjectNumber: request.ProjectNumber, Probe: probe}, overall, allow, deny, "PAB_ACCESS_STATE_ALLOWED")))
@@ -124,7 +135,11 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			os.Exit(95)
 		}
 		isLock := strings.HasPrefix(request.Object, "locks/")
-		if !isLock && (state.Owner != nil || request.ExpectedGeneration != 0) {
+		isPolicy := strings.HasPrefix(request.Object, "policy/")
+		if isPolicy && (request.ExpectedGeneration != 0 || state.Policies[request.Object] != nil) {
+			os.Exit(95)
+		}
+		if !isLock && !isPolicy && (state.Owner != nil || request.ExpectedGeneration != 0) {
 			os.Exit(95)
 		}
 		previous := uint64(0)
@@ -160,9 +175,21 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 				created = state.ClockStart.Add(time.Since(state.WallStart) / 10)
 			}
 		}
+		if isPolicy {
+			generation = strconv.Itoa(201 + len(state.Policies))
+			event = "policy:" + request.Object
+		}
+		if !state.WallStart.IsZero() {
+			created = state.ClockStart.Add(time.Since(state.WallStart) / 10)
+		}
 		metadata := map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": generation, "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": created.Format(time.RFC3339Nano), "contentType": "application/json"}
 		if isLock {
 			state.Lock = metadata
+		} else if isPolicy {
+			if state.Policies == nil {
+				state.Policies = map[string]map[string]any{}
+			}
+			state.Policies[request.Object] = metadata
 		} else {
 			state.Owner = metadata
 		}
@@ -171,6 +198,11 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		output = metadata
 		pinned := objectURL(request.Bucket, request.Object) + "#" + generation
 		scriptResponse(t, state.SDK, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(request.Content), 0)
+		if isPolicy && state.Fault == "policy-uncertain" {
+			raw, _ := json.Marshal(metadata)
+			_, _ = os.Stdout.Write(raw)
+			os.Exit(23)
+		}
 	case sdkRecordReadProgram:
 		var request sdkRecordReadTarget
 		if json.Unmarshal(payload, &request) != nil {
@@ -179,6 +211,8 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		metadata := state.Owner
 		if strings.HasPrefix(request.Object, "locks/") {
 			metadata = state.Lock
+		} else if strings.HasPrefix(request.Object, "policy/") {
+			metadata = state.Policies[request.Object]
 		}
 		if metadata == nil {
 			output = []any{}
@@ -218,7 +252,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "ownership", "owner-permission", "uncertain-control"} {
+	for _, fault := range []string{"none", "custody-tamper", "ownership", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }
@@ -282,7 +316,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 			if fmt.Sprint(state.Events) != fmt.Sprint(want) {
 				t.Fatal("provider events", state.Events, "error", err)
 			}
-			if fault == "none" || fault == "ownership" {
+			if fault == "none" || fault == "custody-tamper" || fault == "ownership" || strings.HasPrefix(fault, "policy") {
 				if err != nil {
 					t.Fatal("factory", err)
 				}
@@ -290,7 +324,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 				if e != nil || original.original.Generation != 123456790 {
 					t.Fatal("custody", e)
 				}
-				if fault == "ownership" {
+				if fault == "ownership" || strings.HasPrefix(fault, "policy") {
 					// The original acquisition and binding share provider time. Provider
 					// fixture clock advances slowly to keep the separate observation
 					// window live while waiting for the real automatic ticker.
@@ -300,15 +334,100 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 						t.Fatal(err)
 					}
 					c.clock = func() time.Time { return at.Add(time.Since(start) / 10) }
-					manager, binding, err := acquireApprovedStorageOwnership(context.Background(), value, runtime, holder, "0.1.1")
+					ownership, err := acquireApprovedStorageOwnership(context.Background(), value, runtime, holder, "0.1.1")
 					if err != nil {
 						t.Fatal("ownership factory", err)
 					}
+					manager, binding := ownership.manager, ownership.binding
 					defer func() {
 						if err := manager.Stop(context.Background()); err != nil {
 							t.Error("stop", err)
 						}
 					}()
+					if strings.HasPrefix(fault, "policy") {
+						if fault == "policy" || fault == "policy-admission" {
+							evidence, err := binding.Observe(context.Background())
+							if err != nil {
+								t.Fatal("policy ownership", err)
+							}
+							var forecast struct{ SubtotalMicros int64 }
+							if json.Unmarshal(cost, &forecast) != nil {
+								t.Fatal("forecast")
+							}
+							admission, admittedUntil, err := ownership.RevalidatePolicySeeds(context.Background(), a, evidence, forecast.SubtotalMicros)
+							if err != nil || !admittedUntil.After(evidence.ValidUntil()) || admittedUntil.After(value.gate.until) || admittedUntil.After(a.ValidUntil()) {
+								t.Fatal("cost admission and ownership lifetimes confused", err)
+							}
+							var saved struct {
+								ReviewSHA256, OwnershipSHA256 string
+								Ownership                     json.RawMessage
+							}
+							if len(admission) > 128<<10 || json.Unmarshal(admission, &saved) != nil || saved.ReviewSHA256 != backupHash(value.gate.journal.records["review"].data) || saved.OwnershipSHA256 != evidence.SHA256() || !bytes.Equal(saved.Ownership, evidence.JSON()) {
+								t.Fatal("admission lost durable review or original ownership evidence")
+							}
+							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, evidence, -1); err == nil {
+								t.Fatal("unapproved seed estimate admitted")
+							}
+							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, control.OwnershipEvidence{}, 0); err == nil {
+								t.Fatal("missing ownership admitted")
+							}
+						}
+						if fault == "policy-admission" {
+							return
+						}
+						outcomes, seedErr := ownership.createPolicySeeds(context.Background())
+						if (seedErr == nil) != (fault == "policy") {
+							raw, _ := os.ReadFile(path)
+							_ = json.Unmarshal(raw, &state)
+							entries, _ := os.ReadDir(local)
+							var journals []string
+							for _, entry := range entries {
+								journals = append(journals, entry.Name())
+							}
+							t.Fatal("policy result", seedErr, "events", state.Events, "journals", journals)
+						}
+						if fault == "policy" && len(outcomes) != 2 {
+							t.Fatal("missing policy outcomes")
+						}
+						if fault == "policy-uncertain" {
+							var response interface{ OriginalResponse() []byte }
+							if !errors.As(seedErr, &response) || len(response.OriginalResponse()) == 0 {
+								t.Fatal("lost uncertain policy response")
+							}
+						}
+						if err := manager.Stop(context.Background()); err != nil {
+							t.Fatal("stop after policy", err)
+						}
+						raw, err := os.ReadFile(path)
+						if err != nil || json.Unmarshal(raw, &state) != nil {
+							t.Fatal("policy provider state")
+						}
+						count := 2
+						if fault == "policy-permission" {
+							count = 0
+						}
+						if fault == "policy-uncertain" {
+							count = 1
+						}
+						if len(state.Policies) != count {
+							t.Fatal("policy writes", state.Events)
+						}
+						for _, result := range outcomes {
+							meta := state.Policies[result.Name.String()]
+							if meta == nil || meta["generation"] != strconv.FormatUint(uint64(result.Descriptor.Generation), 10) {
+								t.Fatal("original policy generation lost")
+							}
+						}
+						before := fmt.Sprint(state.Events)
+						if _, err := ownership.createPolicySeeds(context.Background()); err == nil {
+							t.Fatal("policy replay")
+						}
+						raw, err = os.ReadFile(path)
+						if err != nil || json.Unmarshal(raw, &state) != nil || before != fmt.Sprint(state.Events) {
+							t.Fatal("policy replay wrote")
+						}
+						return
+					}
 					first, _, _, err := manager.Snapshot(context.Background())
 					if err != nil || first.Record.Client.HeartbeatSequence < 2 {
 						t.Fatal("bound renewal", err)
@@ -372,6 +491,20 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 				store, gate, e := newApprovedDeploymentLockStore(value, runtime)
 				if e != nil {
 					t.Fatal("lock factory", e)
+				}
+				if fault == "custody-tamper" {
+					creation := value.gate.journal.records["creation"].data
+					if e := os.WriteFile(value.gate.journal.path("creation"), append(bytes.Clone(creation), ' '), 0600); e != nil {
+						t.Fatal(e)
+					}
+					if _, _, e := gate.RevalidateDeploymentOwnership(context.Background(), a); e == nil {
+						t.Fatal("cached original descriptor bypassed changed creation journal")
+					}
+					raw, e := os.ReadFile(path)
+					if e != nil || json.Unmarshal(raw, &state) != nil || fmt.Sprint(state.Events) != fmt.Sprint(want) {
+						t.Fatal("changed custody reached mutation")
+					}
+					return
 				}
 				if _, _, e := gate.RevalidateDeploymentOwnership(context.Background(), a); e != nil {
 					t.Fatal("ownership admission", e)

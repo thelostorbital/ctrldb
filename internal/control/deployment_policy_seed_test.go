@@ -16,7 +16,7 @@ import (
 )
 
 type policySeedProbe struct {
-	deploymentPolicySeedStore
+	ControlStore
 	clock                 *coordinatorClock
 	step                  *deploymentPolicySeedStep
 	fault                 string
@@ -53,11 +53,11 @@ func (p *policySeedProbe) RevalidatePolicySeeds(ctx context.Context, a Deploymen
 			if err != nil {
 				return nil, time.Time{}, err
 			}
-			object, err := p.deploymentPolicySeedStore.Read(ctx, seeds[0].Name)
+			object, err := p.ControlStore.Read(ctx, seeds[0].Name)
 			if err != nil {
 				return nil, time.Time{}, err
 			}
-			store := p.deploymentPolicySeedStore.(ControlStore)
+			store := p.ControlStore
 			if _, err := store.CompareAndSwap(ctx, seeds[0].Name, object.Descriptor.Generation, []byte(`{}`)); err != nil {
 				return nil, time.Time{}, err
 			}
@@ -67,9 +67,34 @@ func (p *policySeedProbe) RevalidatePolicySeeds(ctx context.Context, a Deploymen
 	}
 	return []byte(`{"synthetic":true}`), until, nil
 }
+func (p *policySeedProbe) ReadPolicySeeds(ctx context.Context) ([2]*StoredObject, error) {
+	var state [2]*StoredObject
+	seeds, err := DeploymentPolicySeedObjects(p.step.approval, 123, p.clock.Now())
+	if err != nil {
+		return state, err
+	}
+	for i, seed := range seeds {
+		object, err := p.Read(ctx, seed.Name)
+		if errors.Is(err, ErrObjectNotFound) {
+			continue
+		}
+		if err != nil {
+			return [2]*StoredObject{}, err
+		}
+		state[i] = &object
+	}
+	if p.creates > 0 && p.fault == "swapped pair" {
+		state[0], state[1] = state[1], state[0]
+	}
+	if p.creates > 0 && p.fault == "missing pair" {
+		state = [2]*StoredObject{}
+	}
+	return state, nil
+}
+
 func (p *policySeedProbe) Read(ctx context.Context, name ControlObjectName) (StoredObject, error) {
 	p.reads++
-	object, err := p.deploymentPolicySeedStore.Read(ctx, name)
+	object, err := p.ControlStore.Read(ctx, name)
 	if err == nil && p.fault == "readback" {
 		object.Descriptor.Generation++
 	}
@@ -95,7 +120,7 @@ func (p *policySeedProbe) Create(ctx context.Context, name ControlObjectName, ra
 		return ObjectDescriptor{}, errors.New("unbounded")
 	}
 	p.clock.Advance(time.Second)
-	descriptor, err := p.deploymentPolicySeedStore.Create(ctx, name, raw)
+	descriptor, err := p.ControlStore.Create(ctx, name, raw)
 	if err != nil {
 		return descriptor, err
 	}
@@ -144,7 +169,7 @@ func policySeedFixture(t *testing.T, fault string) (*deploymentPolicySeedStep, *
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	probe := &policySeedProbe{deploymentPolicySeedStore: NewMemoryControlStoreWithClock(clock.Now), clock: clock, fault: fault, cancel: cancel}
+	probe := &policySeedProbe{ControlStore: NewMemoryControlStoreWithClock(clock.Now), clock: clock, fault: fault, cancel: cancel}
 	step, err := newDeploymentPolicySeedStep(owner, a, 123, probe, probe, fixtureStateDirectory(t), clock.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +178,7 @@ func policySeedFixture(t *testing.T, fault string) (*deploymentPolicySeedStep, *
 	return step, probe, owner, ctx
 }
 func TestDeploymentPolicySeedStepPreservesOriginalAcquisitionAndWrites(t *testing.T) {
-	for _, fault := range []string{"none", "denied", "second denied", "expired", "backward", "receipt", "ambiguous", "second ambiguous", "canceled", "late", "bad descriptor", "intent drift", "readback", "pair drift", "late orphan", "first drift", "preexisting policy", "preexisting ceiling", "orphan result", "canceled before"} {
+	for _, fault := range []string{"none", "denied", "second denied", "expired", "backward", "receipt", "ambiguous", "second ambiguous", "canceled", "late", "bad descriptor", "intent drift", "readback", "pair drift", "swapped pair", "missing pair", "late orphan", "first drift", "preexisting policy", "preexisting ceiling", "orphan result", "canceled before"} {
 		t.Run(fault, func(t *testing.T) {
 			step, p, owner, ctx := policySeedFixture(t, fault)
 			seeds, err := DeploymentPolicySeedObjects(step.approval, 123, p.clock.Now())
@@ -166,7 +191,7 @@ func TestDeploymentPolicySeedStepPreservesOriginalAcquisitionAndWrites(t *testin
 				if fault == "preexisting ceiling" {
 					index = 1
 				}
-				if _, err := p.deploymentPolicySeedStore.Create(ctx, seeds[index].Name, seeds[index].Content); err != nil {
+				if _, err := p.ControlStore.Create(ctx, seeds[index].Name, seeds[index].Content); err != nil {
 					t.Fatal(err)
 				}
 			case "orphan result":
@@ -182,13 +207,13 @@ func TestDeploymentPolicySeedStepPreservesOriginalAcquisitionAndWrites(t *testin
 					t.Fatal("seed failed", err, p.creates, p.gates)
 				}
 				for i, outcome := range got {
-					object, err := p.deploymentPolicySeedStore.Read(ctx, seeds[i].Name)
+					object, err := p.ControlStore.Read(ctx, seeds[i].Name)
 					if err != nil || outcome.Preexisting || outcome.Descriptor != object.Descriptor || !bytes.Equal(object.Content, seeds[i].Content) {
 						t.Fatal("wrong original seed")
 					}
 				}
-				policy, _ := p.deploymentPolicySeedStore.Read(ctx, seeds[0].Name)
-				ceiling, _ := p.deploymentPolicySeedStore.Read(ctx, seeds[1].Name)
+				policy, _ := p.ControlStore.Read(ctx, seeds[0].Name)
+				ceiling, _ := p.ControlStore.Read(ctx, seeds[1].Name)
 				if CheckDeploymentPolicyRecords(step.approval, policy.Content, ceiling.Content, p.clock.Now()) != nil {
 					t.Fatal("invalid seed contents")
 				}
@@ -220,7 +245,7 @@ func TestDeploymentPolicySeedStepPreservesOriginalAcquisitionAndWrites(t *testin
 				}
 				want := 0
 				switch fault {
-				case "late orphan", "first drift", "second denied", "ambiguous", "canceled", "late", "bad descriptor", "intent drift", "readback":
+				case "late orphan", "first drift", "second denied", "ambiguous", "canceled", "late", "bad descriptor", "intent drift", "readback", "swapped pair", "missing pair":
 					want = 1
 				case "second ambiguous", "pair drift":
 					want = 2

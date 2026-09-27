@@ -13,7 +13,10 @@ import (
 
 // The original factory result is mandatory. This gate cannot adopt a bucket,
 // import creation custody or turn an approval file into an owned acquisition.
-type approvedDeploymentLockGate struct{ storage approvedDeploymentStorage }
+type approvedDeploymentLockGate struct {
+	storage  approvedDeploymentStorage
+	original controlBucketSubmission
+}
 
 func newApprovedDeploymentLockStore(s approvedDeploymentStorage, runtime sdkRuntime) (*deploymentLockStore, *approvedDeploymentLockGate, error) {
 	if s.gate == nil || s.gate.read == nil || !runtime.matches(s.gate.read.boundary) || len(s.JSON()) == 0 {
@@ -29,10 +32,11 @@ func newApprovedDeploymentLockStore(s approvedDeploymentStorage, runtime sdkRunt
 	if !ok || !bytes.Equal(record.data, s.JSON()) {
 		return nil, nil, errDeploymentLockInsert
 	}
-	if _, err := controlSubmissionFromCreation(s.JSON(), g.approval, g.read.clock().UTC()); err != nil {
+	original, err := controlSubmissionFromCreation(s.JSON(), g.approval, g.read.clock().UTC())
+	if err != nil {
 		return nil, nil, errDeploymentLockInsert
 	}
-	gate := &approvedDeploymentLockGate{storage: s}
+	gate := &approvedDeploymentLockGate{storage: s, original: original}
 	store, err := newDeploymentLockStore(g.read, runtime, g.approval, g.journal.directory, gate)
 	if err != nil {
 		return nil, nil, err
@@ -89,9 +93,13 @@ func (g *approvedDeploymentLockGate) RevalidateLockStore(ctx context.Context, a 
 			until = *owned.Record.LeaseUntil
 		}
 	}
-	access, err := base.read.observeCreatedGuardedControlAccess(ctx, a, g.storage.DeploymentControlBucketCreationEvidence, base.guard)
+	// The constructor decoded the original controller-issued creation record.
+	// The journal check above still re-reads its exact bytes and file identity on
+	// every call. Reuse only that historical descriptor; credentials, bucket,
+	// guard and permissions are freshly observed, never cached.
+	access, err := base.read.observeDeploymentControlAccessWithGuard(ctx, a, g.original.original, &base.guard)
 	finished := base.read.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(at) || !finished.Before(until) || !a.ValidAt(finished) || !base.journal.unchanged() || !access.guardedFor(a, access.original, base.guard, finished) {
+	if err != nil || ctx.Err() != nil || finished.Before(at) || !finished.Before(until) || !a.ValidAt(finished) || !base.journal.unchanged() || access.projectNumber != g.original.projectNumber || !access.guardedFor(a, g.original.original, base.guard, finished) {
 		return fail()
 	}
 	if access.validUntil.Before(until) {
@@ -114,10 +122,17 @@ var _ control.DeploymentOwnershipRevalidator = (*approvedDeploymentLockGate)(nil
 
 // Continue from original storage custody into one live actor. A failed binding
 // stops renewal but preserves the remote held lock for investigation.
-func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentStorage, runtime sdkRuntime, holder control.BootstrapHolderV1, version string) (*control.OwnershipManager, *control.DeploymentOwnership, error) {
+type approvedDeploymentOwnership struct {
+	storage approvedDeploymentStorage
+	store   *deploymentLockStore
+	manager *control.OwnershipManager
+	binding *control.DeploymentOwnership
+}
+
+func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentStorage, runtime sdkRuntime, holder control.BootstrapHolderV1, version string) (*approvedDeploymentOwnership, error) {
 	store, gate, err := newApprovedDeploymentLockStore(s, runtime)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	base := s.gate
 	manager, err := control.AcquireApprovedDeploymentOwnership(control.DeploymentAcquisitionOptions{
@@ -125,12 +140,12 @@ func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentSt
 		Store: store, Revalidator: gate, CLIVersion: version, Clock: base.read.clock,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	binding, err := control.BindDeploymentOwnership(ctx, manager, base.approval.Scope())
 	if err != nil {
 		_ = manager.Stop(context.Background())
-		return nil, nil, err
+		return nil, err
 	}
-	return manager, binding, nil
+	return &approvedDeploymentOwnership{s, store, manager, binding}, nil
 }

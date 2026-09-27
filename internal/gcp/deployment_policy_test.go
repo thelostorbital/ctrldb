@@ -113,7 +113,7 @@ func TestDeploymentPolicyReadsBothOriginalGenerations(t *testing.T) {
 			}
 			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 			counter := runtime.python + ".policy-count"
-			script := "#!/bin/sh\nn=0; if [ -f " + quote(counter) + " ]; then n=$(cat " + quote(counter) + "); fi\ncase \"$n\" in\n"
+			script := "#!/bin/sh\n" + lockFixtureIdentityScript(mode) + "n=0; if [ -f " + quote(counter) + " ]; then n=$(cat " + quote(counter) + "); fi\ncase \"$n\" in\n"
 			// Each metadata call must request the exact policy object, not a prefix list.
 			for i, response := range responses {
 				target := sdkRecordReadTarget{Account: a.Scope().Account, Project: a.Scope().Project, Bucket: access.original.Identity.Name, Object: names[i%2], Mode: "get"}

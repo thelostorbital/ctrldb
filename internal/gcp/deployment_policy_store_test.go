@@ -84,7 +84,14 @@ func newPolicyStoreFixture(t *testing.T, mode string) policyStoreFixture {
 			t.Fatal(err)
 		}
 	}
-	script := "#!/bin/sh\n" + lockFixtureIdentityScript("guard-valid", f.gate.access.guard) + "if [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\n"
+	// Policy reads ask for plain identity; lock reads ask for identity + guard.
+	// Match the exact request instead of returning the guarded envelope to both.
+	identityTarget, err := json.Marshal(sdkIdentitySnapshotTarget{Account: f.store.approval.Scope().Account, Project: f.store.approval.Scope().Project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nif [ \"$4\" = " + quote(sdkIdentitySnapshotProgram) + " ] && [ \"$6\" = " + quote(string(identityTarget)) + " ]; then printf '%s' " + quote(identitySnapshotFixture) + "; exit 0; fi\n"
+	script += lockFixtureIdentityScript("guard-valid", f.gate.access.guard) + "if [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\n"
 	for i, target := range targets {
 		request, _ := target.requestJSON(*f.now)
 		script += "if [ \"$6\" = " + quote(string(request)) + " ]; then\n[ \"$(cat " + quote(fixture.metadata[i]) + ")\" = '[]' ] || exit 87\nprintf '%s' " + quote(fixture.rows[i]) + " > " + quote(fixture.metadata[i]) + "\nprintf x >> " + quote(marker) + "\nprintf '%s' " + quote(fixture.responses[i]) + "\n"

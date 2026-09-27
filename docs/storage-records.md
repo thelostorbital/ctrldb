@@ -136,8 +136,7 @@ transport success; ambiguous results never trigger automatic retries. Independen
 readback must match the original returned generation and intended bytes between
 unchanged current-generation observations. This journal verifies individual
 object creation evidence, not completion of the policy pair or authorization to
-apply a deployment. Complete production admission and controller factory
-integration remain pending.
+apply a deployment.
 
 The initial-policy reader can observe an empty or partially seeded pair without
 treating it as a completed policy. It checks both records' presence and original
@@ -164,7 +163,23 @@ boundary decisions. It does not require policy overwrite/delete permission.
 Original bucket and authenticated identity checks bracket this evaluation;
 missing or uncertain access blocks the store before upload.
 
-### Read-only live insertion compatibility check
+The concrete bootstrap path now connects original storage custody to one
+continuous ownership manager and initial policy seeding. The policy estimate
+comes from current provider cost results compared with the exact reviewed cost
+consent. Each seed admission binds that estimate to the same live acquisition;
+the store independently checks the original bucket, guard and precise object
+permissions. The controller consumes both seed records from one verified pair
+observation, avoiding duplicate complete inspections under the same ownership
+window. A failure stops local renewal and preserves the remote held lock
+and investigation records. An uncertain upload is never retried automatically.
+
+This internal integration does not enable CLI deployment apply. Resource and
+host provisioning, terminal records and verified quiescence must be connected
+before the complete workflow can be enabled. Concrete release remains refused.
+SDK-boundary fixture tests establish local integration behavior, not live GCP
+acceptance.
+
+## Read-only live insertion compatibility check
 
 `TestLiveSDKControlBucketReadback` checks a separately recorded original control
 bucket insertion against current provider metadata. Set `CTRLDB_VERIFY_SDK_PATH`
@@ -218,7 +233,7 @@ may change after preparation; acquisition identity, acquisition time and the
 next sequence remain bound. Expiry or cancellation invalidates the preparation,
 even if the caller supplies a new context. This cannot revive expired ownership.
 
-### Original deletion-guard readback
+## Original deletion-guard readback
 
 `TestLiveSDKDeploymentDeletionGuard` is an opt-in read-only check. Set
 `CTRLDB_VERIFY_SDK_PATH` to the explicit SDK executable and
@@ -245,7 +260,8 @@ checks for the current actor on the exact project and control bucket, together
 with the required lock-object permissions. Original guard and bucket reads
 bracket that permission matrix. Each identity snapshot reads the exact guard
 in the same authenticated SDK process; identity results are never reused across
-the two sides. This reduces process overhead without extending deadlines. Missing allow grants, unknown decisions, drift,
+the two sides. This reduces process overhead without extending deadlines.
+Missing allow grants, unknown decisions, drift,
 expiry or missing original creation custody cannot satisfy guarded admission.
 Subsequent lock observations preserve that original guard binding and read it
 before and after the bucket/object checks, including post-write verification.

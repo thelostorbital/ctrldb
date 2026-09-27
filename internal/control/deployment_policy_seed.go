@@ -27,11 +27,36 @@ type deploymentPolicySeedGate interface {
 }
 
 type deploymentPolicySeedStore interface {
-	Read(context.Context, ControlObjectName) (StoredObject, error)
+	// Ordered as manifest-approved then cost-ceiling; nil means absent.
+	// One provider observation must verify the pair and its original generations.
+	ReadPolicySeeds(context.Context) ([2]*StoredObject, error)
 	Create(context.Context, ControlObjectName, []byte) (ObjectDescriptor, error)
 }
 
-// Private until the concrete production admission/provider factory is wired.
+// DeploymentPolicySeedOptions connects initial policy execution to the same
+// live ownership binding and concrete store. These ports grant no authority by
+// themselves; the gate and store must establish current admission independently.
+type DeploymentPolicySeedOptions struct {
+	Owner              *DeploymentOwnership
+	Approval           DeploymentApproval
+	EstimatedRunMicros int64
+	Store              deploymentPolicySeedStore
+	Gate               deploymentPolicySeedGate
+	Directory          StateDirectory
+	Clock              func() time.Time
+}
+
+// CreateDeploymentPolicySeeds creates only the two absent, reviewed initial
+// records. Existing or uncertain state remains blocked for investigation.
+func CreateDeploymentPolicySeeds(ctx context.Context, o DeploymentPolicySeedOptions) ([]SeedOutcome, error) {
+	step, err := newDeploymentPolicySeedStep(o.Owner, o.Approval, o.EstimatedRunMicros, o.Store, o.Gate, o.Directory, o.Clock)
+	if err != nil {
+		return nil, err
+	}
+	return step.Execute(ctx)
+}
+
+// Concrete production factories supply the original live store and admission.
 // Only initial, absent policy records are supported. Existing records, even
 // identical ones, require investigation; this is not WF-ENV-02 or resume.
 type deploymentPolicySeedStep struct {
@@ -198,8 +223,9 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var attempts []deploymentPolicySeedAttempt
+	stage := "initial admission"
 	fail := func(cause error) ([]SeedOutcome, error) {
-		safe := preserveDeploymentResponse(ErrSeedIncompatible, cause)
+		safe := preserveDeploymentResponse(fmt.Errorf("%w: %s; preserve records and investigate", ErrSeedIncompatible, stage), cause)
 		if len(attempts) == 0 {
 			return nil, safe
 		}
@@ -222,11 +248,11 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 	}
 	until := s.approval.ValidUntil()
 	// Refuse all preexisting policy state before the first write.
+	stage = "initial policy absence"
 	_, err = s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
-		for _, seed := range seeds {
-			if _, err := s.store.Read(callCtx, seed.Name); !errors.Is(err, ErrObjectNotFound) {
-				return ErrSeedIncompatible
-			}
+		state, err := s.store.ReadPolicySeeds(callCtx)
+		if err != nil || state[0] != nil || state[1] != nil {
+			return ErrSeedIncompatible
 		}
 		return nil
 	})
@@ -242,6 +268,7 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 	}
 	outcomes := make([]SeedOutcome, 0, len(seeds))
 	for i, seed := range seeds {
+		stage = "policy cost admission"
 		ownership, err := s.owner.Observe(ctx)
 		if err != nil {
 			return fail(err)
@@ -261,16 +288,21 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		if err != nil || !validUTC(admittedUntil) || !validUTC(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) || !s.fresh(ctx, until) || !ownership.FreshAt(s.last) {
 			return fail(err)
 		}
+		stage = "policy predecessor verification"
 		// Preserve the first original generation while preparing the second write.
 		ownership, err = s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
-			for previous, outcome := range outcomes {
-				object, err := s.store.Read(callCtx, outcome.Name)
-				if err != nil || object.Descriptor != outcome.Descriptor || !bytes.Equal(object.Content, seeds[previous].Content) {
+			state, err := s.store.ReadPolicySeeds(callCtx)
+			if err != nil {
+				return ErrSeedIncompatible
+			}
+			for n, object := range state {
+				if n >= len(outcomes) {
+					if object != nil {
+						return ErrSeedIncompatible
+					}
+				} else if object == nil || object.Descriptor != outcomes[n].Descriptor || !bytes.Equal(object.Content, seeds[n].Content) {
 					return ErrSeedIncompatible
 				}
-			}
-			if _, err := s.store.Read(callCtx, seed.Name); !errors.Is(err, ErrObjectNotFound) {
-				return ErrSeedIncompatible
 			}
 			return nil
 		})
@@ -295,6 +327,7 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		}
 		sent := s.last
 		callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(sent))
+		stage = "conditional policy create"
 		descriptor, createErr := s.store.Create(callCtx, seed.Name, bytes.Clone(seed.Content))
 		canceled := callCtx.Err() != nil
 		cancel()
@@ -318,9 +351,10 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		if journalErr != nil || createErr != nil || canceled || received.Before(sent) || !s.fresh(ctx, dispatchUntil) || s.last.Before(received) || !descriptor.MatchesContent(seed.Content) || descriptor.TimeCreated.Before(sent) || descriptor.TimeCreated.After(received) {
 			return fail(createErr)
 		}
+		stage = "created policy verification"
 		current, err := s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
-			object, err := s.store.Read(callCtx, seed.Name)
-			if err != nil || object.Descriptor != descriptor || !bytes.Equal(object.Content, seed.Content) {
+			state, err := s.store.ReadPolicySeeds(callCtx)
+			if err != nil || state[i] == nil || state[i].Descriptor != descriptor || !bytes.Equal(state[i].Content, seed.Content) {
 				return ErrSeedIncompatible
 			}
 			return nil
@@ -337,12 +371,17 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		}
 		outcomes = append(outcomes, SeedOutcome{Name: seed.Name, Descriptor: descriptor})
 	}
+	stage = "final policy pair verification"
 	// Recheck BOTH original generations after all writes; a pair is never reported
 	// complete based on two independent successful insertion responses alone.
 	current, err := s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
+		state, err := s.store.ReadPolicySeeds(callCtx)
+		if err != nil {
+			return ErrSeedIncompatible
+		}
 		for i, seed := range seeds {
-			object, err := s.store.Read(callCtx, seed.Name)
-			if err != nil || object.Descriptor != outcomes[i].Descriptor || !bytes.Equal(object.Content, seed.Content) {
+			object := state[i]
+			if object == nil || object.Descriptor != outcomes[i].Descriptor || !bytes.Equal(object.Content, seed.Content) {
 				return ErrSeedIncompatible
 			}
 		}

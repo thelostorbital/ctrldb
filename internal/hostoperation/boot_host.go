@@ -23,15 +23,16 @@ import (
 // to start services or release an operation. Activation and revocation/fence
 // verification must be performed by the startup coordinator independently.
 type BootHostObservation struct {
-	Schema              string                  `json:"schema"`
-	AuthorizationSHA256 string                  `json:"authorizationSHA256"`
-	Resources           BootResourceObservation `json:"resources"`
-	Volume              hostvolume.Receipt      `json:"volume"`
-	BundleSHA256        string                  `json:"bundleSHA256"`
-	RuntimeSHA256       string                  `json:"runtimeSHA256"`
-	CertificateSHA256   string                  `json:"certificateSHA256"`
-	ObservedAt          time.Time               `json:"observedAt"`
-	ValidUntil          time.Time               `json:"validUntil"`
+	Schema                string                  `json:"schema"`
+	AuthorizationSHA256   string                  `json:"authorizationSHA256"`
+	Resources             BootResourceObservation `json:"resources"`
+	Volume                hostvolume.Receipt      `json:"volume"`
+	BundleSHA256          string                  `json:"bundleSHA256"`
+	RuntimeSHA256         string                  `json:"runtimeSHA256"`
+	CertificateSHA256     string                  `json:"certificateSHA256"`
+	EffectiveTLSExpiresAt time.Time               `json:"effectiveTLSExpiresAt"`
+	ObservedAt            time.Time               `json:"observedAt"`
+	ValidUntil            time.Time               `json:"validUntil"`
 }
 
 // InspectHost composes the concrete native read-only checks. It never starts a
@@ -103,7 +104,7 @@ func (s *SignedBootAuthorization) InspectHost(ctx context.Context, root *os.Root
 	if ctx.Err() != nil || now.Before(started) || now.Before(resources.ObservedAt) || !now.Before(until) || verifyVisibleBootRoot(root) != nil {
 		return fail()
 	}
-	return BootHostObservation{"HostBootPrerequisitesV1", verified.SHA256(), resources, volume.Receipt(), bundle.Digest(), installed.SHA256(), certificate, now, until}, nil
+	return BootHostObservation{"HostBootPrerequisitesV1", verified.SHA256(), resources, volume.Receipt(), bundle.Digest(), installed.SHA256(), certificate, expires, now, until}, nil
 }
 
 func inspectBootTLS(ctx context.Context, root *os.Root, c BootConfiguration, now time.Time) (string, time.Time, error) {

@@ -18,12 +18,13 @@ var errDatabaseHealth = errors.New("enrolled database health prerequisites unver
 // recoverability or service activation. False includes unavailable/unknown;
 // provider diagnostics and credentials are deliberately omitted.
 type DatabaseHealthObservation struct {
-	Schema              string    `json:"schema"`
-	AuthorizationSHA256 string    `json:"authorizationSHA256"`
-	PrimaryAvailable    bool      `json:"primaryAvailable"`
-	PBMAgentAvailable   bool      `json:"pbmAgentAvailable"`
-	PBMStorageReachable bool      `json:"pbmStorageReachable"`
-	ObservedAt          time.Time `json:"observedAt"`
+	Schema                string    `json:"schema"`
+	AuthorizationSHA256   string    `json:"authorizationSHA256"`
+	PrimaryAvailable      bool      `json:"primaryAvailable"`
+	PBMAgentAvailable     bool      `json:"pbmAgentAvailable"`
+	PBMStorageReachable   bool      `json:"pbmStorageReachable"`
+	ObservedAt            time.Time `json:"observedAt"`
+	EffectiveTLSExpiresAt time.Time `json:"effectiveTLSExpiresAt"`
 }
 
 // InspectEnrolledDatabaseHealth is a bounded read-only diagnostic using installed
@@ -72,10 +73,26 @@ func InspectEnrolledDatabaseHealth(ctx context.Context, root *os.Root, releaseKe
 	}
 	after, err := InspectEnrolledBoot(ctx, root, releaseKey, version, pin)
 	now := time.Now().UTC()
-	if err != nil || after.AuthorizationSHA256 != before.AuthorizationSHA256 || revalidateBootEnrollment(root, records) != nil || ctx.Err() != nil || now.Before(result.ObservedAt) || !now.Before(before.ValidUntil) || !now.Before(after.ValidUntil) {
+	if err != nil || revalidateBootEnrollment(root, records) != nil || ctx.Err() != nil {
 		return fail()
 	}
-	result.AuthorizationSHA256 = proof.SHA256()
+	return bindDatabaseHealth(before, after, result, now)
+}
+
+// Only attach a TLS deadline when the same signed configuration and certificate
+// bracket the database probes. This is the earlier server/CA expiry verified by
+// inspectBootTLS, not the short resource-observation freshness deadline.
+func bindDatabaseHealth(before, after BootHostObservation, result DatabaseHealthObservation, now time.Time) (DatabaseHealthObservation, error) {
+	fail := func() (DatabaseHealthObservation, error) { return DatabaseHealthObservation{}, errDatabaseHealth }
+	if before.Schema != "HostBootPrerequisitesV1" || after.Schema != before.Schema || result.Schema != "HostDatabaseHealthV1" || !hashPattern.MatchString(before.AuthorizationSHA256) || after.AuthorizationSHA256 != before.AuthorizationSHA256 || !hashPattern.MatchString(before.CertificateSHA256) || after.CertificateSHA256 != before.CertificateSHA256 || result.AuthorizationSHA256 != "" {
+		return fail()
+	}
+	expires := before.EffectiveTLSExpiresAt
+	if expires.IsZero() || expires.Location() != time.UTC || !after.EffectiveTLSExpiresAt.Equal(expires) || now.IsZero() || now.Location() != time.UTC || !now.Before(expires) || before.ObservedAt.IsZero() || result.ObservedAt.Before(before.ObservedAt) || after.ObservedAt.Before(result.ObservedAt) || now.Before(after.ObservedAt) || !now.Before(before.ValidUntil) || !now.Before(after.ValidUntil) {
+		return fail()
+	}
+	result.AuthorizationSHA256 = before.AuthorizationSHA256
+	result.EffectiveTLSExpiresAt = expires
 	return result, nil
 }
 

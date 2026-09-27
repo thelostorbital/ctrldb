@@ -160,6 +160,12 @@ original host resources and signed files before and after bounded TLS loopback
 reads. The installed PBM credential is accepted only from the exact canonical
 agent configuration; the command accepts no connection URI or password argument.
 
+Both boot and health reports include `effectiveTLSExpiresAt`: the earlier expiry
+of the verified server certificate and its CA. This is separate from the short
+provider-observation freshness deadline. Health reports require unchanged signed
+configuration, certificate and expiry around the database reads; expired or
+changed prerequisites produce failure without a successful health report.
+
 When prerequisites are valid, `HostDatabaseHealthV1` JSON reports MongoDB primary
 availability, PBM-agent availability and PBM-reported storage reachability
 separately. A false value includes unknown or unavailable state. The command

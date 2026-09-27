@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,5 +78,48 @@ func TestDatabaseHealthPublicEntryRefusesMissingCustody(t *testing.T) {
 		if !errors.Is(err, errDatabaseHealth) || result != (DatabaseHealthObservation{}) {
 			t.Fatal("missing installed custody accepted")
 		}
+	}
+}
+
+func TestDatabaseHealthBindsVerifiedTLSDeadline(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Second)
+	for _, fault := range []string{"none", "changed authorization", "changed certificate", "changed expiry", "expired", "unknown expiry", "future probe", "old probe", "stale prerequisites", "already bound"} {
+		t.Run(fault, func(t *testing.T) {
+			before := BootHostObservation{Schema: "HostBootPrerequisitesV1", AuthorizationSHA256: strings.Repeat("a", 64), CertificateSHA256: strings.Repeat("b", 64), EffectiveTLSExpiresAt: at.Add(14 * 24 * time.Hour), ObservedAt: at, ValidUntil: at.Add(time.Minute)}
+			after := before
+			after.ObservedAt = at.Add(2 * time.Second)
+			health := DatabaseHealthObservation{Schema: "HostDatabaseHealthV1", PrimaryAvailable: true, PBMAgentAvailable: true, PBMStorageReachable: true, ObservedAt: at.Add(time.Second)}
+			now := at.Add(3 * time.Second)
+			switch fault {
+			case "changed authorization":
+				after.AuthorizationSHA256 = strings.Repeat("c", 64)
+			case "changed certificate":
+				after.CertificateSHA256 = strings.Repeat("c", 64)
+			case "changed expiry":
+				after.EffectiveTLSExpiresAt = after.EffectiveTLSExpiresAt.Add(time.Hour)
+			case "expired":
+				before.EffectiveTLSExpiresAt = now
+				after.EffectiveTLSExpiresAt = now
+			case "unknown expiry":
+				before.EffectiveTLSExpiresAt = time.Time{}
+				after.EffectiveTLSExpiresAt = time.Time{}
+			case "future probe":
+				health.ObservedAt = now.Add(time.Second)
+			case "old probe":
+				health.ObservedAt = at.Add(-time.Second)
+			case "stale prerequisites":
+				before.ValidUntil = now
+			case "already bound":
+				health.AuthorizationSHA256 = before.AuthorizationSHA256
+			}
+			got, err := bindDatabaseHealth(before, after, health, now)
+			if fault == "none" {
+				if err != nil || !got.EffectiveTLSExpiresAt.Equal(before.EffectiveTLSExpiresAt) || got.AuthorizationSHA256 != before.AuthorizationSHA256 || !got.PrimaryAvailable || got.EffectiveTLSExpiresAt.Equal(before.ValidUntil) {
+					t.Fatal("verified TLS expiry lost or replaced by freshness deadline")
+				}
+			} else if err == nil || got != (DatabaseHealthObservation{}) {
+				t.Fatal("unverified TLS health report admitted", fault)
+			}
+		})
 	}
 }

@@ -16,7 +16,10 @@ import (
 // admission as well as fresh original bucket custody, guard and permissions.
 // Its receipt is forensic data, never transferable execution authority. Keep
 // the adapter and constructor private until the production gate is connected.
-type deploymentAuditOwnerGate interface {
+type deploymentStorageGate interface {
+	// Initial insertion uses project prerequisites; later owner admission also
+	// requires original bucket custody and its current protection/permissions.
+	RevalidateAuditCreation(context.Context, control.DeploymentApproval, deploymentBucketCreationPrerequisites) ([]byte, time.Time, error)
 	RevalidateAuditOwner(context.Context, control.DeploymentApproval, control.DeploymentAuditBucketCreationEvidence, control.AuditObjectName, []byte) (deploymentAuditOwnerAccess, []byte, time.Time, error)
 }
 
@@ -28,7 +31,7 @@ type deploymentAuditOwnerProvider struct {
 	mu                                sync.Mutex
 	read                              *ReadClient
 	runtime                           sdkRuntime
-	gate                              deploymentAuditOwnerGate
+	gate                              deploymentStorageGate
 	state                             string
 	target                            sdkDeploymentAuditOwnerInsertTarget
 	access                            deploymentAuditOwnerAccess
@@ -36,7 +39,7 @@ type deploymentAuditOwnerProvider struct {
 	last, until, dispatched, received time.Time
 }
 
-func newDeploymentAuditOwnerProvider(c *ReadClient, runtime sdkRuntime, gate deploymentAuditOwnerGate) (*deploymentAuditOwnerProvider, error) {
+func newDeploymentAuditOwnerProvider(c *ReadClient, runtime sdkRuntime, gate deploymentStorageGate) (*deploymentAuditOwnerProvider, error) {
 	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || !runtime.matches(c.boundary) || gate == nil {
 		return nil, errDeploymentAuditOwnerInsert
 	}

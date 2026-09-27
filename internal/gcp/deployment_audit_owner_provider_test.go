@@ -15,6 +15,11 @@ import (
 
 type auditOwnerGateProbe struct{ calls int }
 
+func (g *auditOwnerGateProbe) RevalidateAuditCreation(context.Context, control.DeploymentApproval, deploymentBucketCreationPrerequisites) ([]byte, time.Time, error) {
+	g.calls++
+	return nil, time.Time{}, errAuditBucketInsert
+}
+
 func (g *auditOwnerGateProbe) RevalidateAuditOwner(context.Context, control.DeploymentApproval, control.DeploymentAuditBucketCreationEvidence, control.AuditObjectName, []byte) (deploymentAuditOwnerAccess, []byte, time.Time, error) {
 	g.calls++
 	return deploymentAuditOwnerAccess{}, nil, time.Time{}, errDeploymentAuditOwnerInsert

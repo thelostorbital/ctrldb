@@ -21,40 +21,40 @@ import (
 )
 
 // Actual controllers mint custody. The owner/control adapters then use the SDK
-// process boundary. Initial audit creation and the spending/cleanup gate are
+// process boundary. Only the spending/cleanup gate is
 // synthetic: this fixture does not establish complete production admission.
 type storageAdapterFixture struct {
 	ownerContent       []byte
-	auditUntil         time.Time
 	t                  *testing.T
 	c                  *ReadClient
 	sdk, python, fault string
 	a                  control.DeploymentApproval
 	bucket             auditBucketSubmission
-	auditProof         []byte
 	now                time.Time
 	guard              deploymentDeletionGuardRequest
 	controlResponse    []byte
 	ownerResponse      []byte
 }
 
-func (f *storageAdapterFixture) RevalidateAuditBucket(context.Context, control.DeploymentApproval) ([]byte, time.Time, error) {
-	f.now = fixedClock().Add(time.Second)
-	return []byte(`{"syntheticAdmission":true}`), fixedClock().Add(time.Minute), nil
-}
-func (f *storageAdapterFixture) InsertAuditBucket(context.Context, provision.AuditBucketCreationRequest, []byte) ([]byte, error) {
-	f.now = fixedClock().Add(3 * time.Second)
-	return bytes.Clone(f.bucket.response), nil
-}
-func (f *storageAdapterFixture) VerifyAuditBucket(context.Context, provision.AuditBucketCreationRequest, []byte, []byte, time.Time, time.Time) ([]byte, time.Time, error) {
-	f.now = fixedClock().Add(4 * time.Second)
-	return bytes.Clone(f.auditProof), f.auditUntil, nil
+func (f *storageAdapterFixture) RevalidateAuditCreation(_ context.Context, a control.DeploymentApproval, prerequisites deploymentBucketCreationPrerequisites) ([]byte, time.Time, error) {
+	if !prerequisites.freshFor(a, f.now) || prerequisites.request.ResourceID != "audit" {
+		f.t.Fatal("initial prerequisites missing")
+	}
+	if f.fault == "creation-gate-denied" {
+		return nil, time.Time{}, errAuditBucketInsert
+	}
+	return []byte(`{"syntheticSpendingCleanup":true}`), f.now.Add(time.Minute), nil
 }
 func (f *storageAdapterFixture) RevalidateAuditOwner(_ context.Context, a control.DeploymentApproval, creation control.DeploymentAuditBucketCreationEvidence, name control.AuditObjectName, content []byte) (deploymentAuditOwnerAccess, []byte, time.Time, error) {
 	f.t.Helper()
 	if _, err := creation.ValidateOwnerIntent(a, content, f.now); err != nil {
 		f.t.Fatal(err)
 	}
+	bucket, err := auditSubmissionFromCreation(creation.JSON(), a, f.now)
+	if err != nil {
+		f.t.Fatal("original audit custody missing", err)
+	}
+	f.bucket = bucket
 	policy, err := parseDeploymentDeletionGuard(f.guard.Original, f.guard, f.now)
 	if err != nil {
 		f.t.Fatal(err)
@@ -73,30 +73,43 @@ func (f *storageAdapterFixture) RevalidateAuditOwner(_ context.Context, a contro
 func (f *storageAdapterFixture) installSDK(content []byte) {
 	f.t.Helper()
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-	var metadata map[string]any
-	if json.Unmarshal(f.ownerResponse, &metadata) != nil {
-		f.t.Fatal("owner fixture")
+	row := []byte(`[]`)
+	object := ""
+	if len(f.ownerResponse) > 0 {
+		var metadata map[string]any
+		if json.Unmarshal(f.ownerResponse, &metadata) != nil {
+			f.t.Fatal("owner fixture")
+		}
+		object = metadata["name"].(string)
+		metadata["crc32c_hash"] = metadata["crc32c"]
+		delete(metadata, "crc32c")
+		delete(metadata, "contentType")
+		row = marshalAuditCustody(f.t, []map[string]any{metadata})
 	}
-	object := metadata["name"].(string)
-	metadata["crc32c_hash"] = metadata["crc32c"]
-	delete(metadata, "crc32c")
-	delete(metadata, "contentType")
-	row := marshalAuditCustody(f.t, []map[string]any{metadata})
 	var controlWire map[string]any
 	if json.Unmarshal(f.controlResponse, &controlWire) != nil {
 		f.t.Fatal("control fixture")
 	}
-	absent := strings.Replace(bucketNameEmptyFixture, "example-audit", controlWire["name"].(string), 1)
+	auditName, controlName := f.bucket.original.Identity.Name, controlWire["name"].(string)
 	script := "#!/bin/sh\n" + lockFixtureIdentityScript("", f.guard)
 	script += "if [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then printf 'owner-insert\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"; printf '%s' " + quote(string(f.ownerResponse)) + "; exit 0; fi\n"
-	script += "if [ \"$4\" = " + quote(controlBucketInsertProgram) + " ]; then printf 'control-insert\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"; printf '%s' " + quote(string(f.controlResponse)) + "; "
-	if f.fault == "uncertain-control" {
-		script += "exit 23;"
-	} else {
-		script += "exit 0;"
+	script += "if [ \"$4\" = " + quote(controlBucketInsertProgram) + " ]; then case \"$6\" in\n"
+	for _, step := range []struct {
+		name, marker string
+		response     []byte
+	}{{auditName, "audit", f.bucket.response}, {controlName, "control", f.controlResponse}} {
+		code := "0"
+		if f.fault == "uncertain-"+step.marker {
+			code = "23"
+		}
+		script += "*" + quote(step.name) + "*) printf '" + step.marker + "-insert\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"; printf '%s' " + quote(string(step.response)) + "; exit " + code + ";;\n"
 	}
-	script += " fi\ncase \"$4\" in *BucketNameInventoryV1*) printf '%s' " + quote(absent) + "; exit 0;; esac\n"
-	script += "case \"$6\" in\n"
+	script += "*) exit 9;; esac; fi\ncase \"$4\" in *BucketNameInventoryV1*) case \"$6\" in\n"
+	for _, name := range []string{auditName, controlName} {
+		absent := strings.Replace(bucketNameEmptyFixture, "example-audit", name, 1)
+		script += "*" + quote(name) + "*) printf '%s' " + quote(absent) + "; exit 0;;\n"
+	}
+	script += "*) exit 9;; esac;; esac\ncase \"$6\" in\n"
 	for _, permission := range []string{"storage.buckets.create", "storage.buckets.list", "serviceusage.services.use"} {
 		reply := strings.Replace(projectIAMResult("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED"), "compute.networks.create", permission, 1)
 		script += "*" + permission + "*) printf '%s' " + quote(reply) + "; exit 0;;\n"
@@ -105,8 +118,39 @@ func (f *storageAdapterFixture) installSDK(content []byte) {
 	if err := os.WriteFile(f.python, []byte(script), 0700); err != nil {
 		f.t.Fatal(err)
 	}
-	pinned := objectURL(f.bucket.original.Identity.Name, object) + "#124"
-	scriptResponse(f.t, f.sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(content), 0)
+	if object != "" {
+		pinned := objectURL(f.bucket.original.Identity.Name, object) + "#124"
+		scriptResponse(f.t, f.sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(content), 0)
+	}
+}
+
+type delayedStorageAudit struct {
+	*deploymentAuditBucketProvider
+	fixture *storageAdapterFixture
+}
+
+func (p *delayedStorageAudit) InsertAuditBucket(ctx context.Context, request provision.AuditBucketCreationRequest, admission []byte) ([]byte, error) {
+	f := p.fixture
+	f.now = f.now.Add(time.Millisecond)
+	var wire map[string]any
+	if json.Unmarshal(f.bucket.response, &wire) != nil {
+		f.t.Fatal("audit response")
+	}
+	created := f.now.Format(time.RFC3339Nano)
+	wire["timeCreated"], wire["updated"] = created, created
+	wire["softDeletePolicy"] = map[string]any{"retentionDurationSeconds": "0", "effectiveTime": created}
+	f.bucket.response = marshalAuditCustody(f.t, wire)
+	scriptResponse(f.t, f.sdk, "storage_buckets_describe_gs:__"+wire["name"].(string), string(f.bucket.response), 0)
+	f.installSDK(nil)
+	if f.fault == "audit-request-changed" {
+		request.RetentionAfterOwnership.RetentionSeconds++
+	}
+	if f.fault == "audit-expired" {
+		f.now = f.now.Add(2 * time.Minute)
+	}
+	raw, err := p.deploymentAuditBucketProvider.InsertAuditBucket(ctx, request, admission)
+	f.now = f.now.Add(time.Millisecond)
+	return raw, err
 }
 
 type delayedStorageControl struct {
@@ -142,14 +186,10 @@ func (p *delayedStorageControl) InsertControlBucket(ctx context.Context, request
 }
 
 func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T) {
-	for _, fault := range []string{"none", "uncertain-control"} {
+	for _, fault := range []string{"none", "uncertain-audit", "uncertain-control", "creation-gate-denied", "audit-request-changed", "audit-expired"} {
 		t.Run(fault, func(t *testing.T) {
-			c, sdk, a, bucket, record := auditCreationRecordFixture(t)
-			var verification deploymentAuditVerificationRecord
-			if json.Unmarshal(record.Verification, &verification) != nil {
-				t.Fatal("audit verification")
-			}
-			f := &storageAdapterFixture{t: t, c: c, sdk: sdk, a: a, bucket: bucket, auditProof: verification.Evidence, auditUntil: verification.ValidUntil, now: fixedClock(), guard: deletionGuardFixture(t), fault: fault}
+			c, sdk, a, bucket, _ := auditCreationRecordFixture(t)
+			f := &storageAdapterFixture{t: t, c: c, sdk: sdk, a: a, bucket: bucket, now: fixedClock(), guard: deletionGuardFixture(t), fault: fault}
 			c.clock = func() time.Time { return f.now }
 			c.evidenceTTL = 2 * time.Minute
 			plan, err := provision.Parse(a.PlanJSON())
@@ -182,6 +222,11 @@ func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T)
 			runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: f.python, pythonInfo: info}
 			sdkInfo := marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": f.python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
 			scriptResponse(t, sdk, "info", string(sdkInfo), 0)
+			f.installSDK(nil)
+			auditProvider, err := newDeploymentAuditBucketProvider(c, runtime, f)
+			if err != nil {
+				t.Fatal(err)
+			}
 			election, err := newDeploymentAuditOwnerProvider(c, runtime, f)
 			if err != nil {
 				t.Fatal(err)
@@ -202,9 +247,10 @@ func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T)
 				t.Fatal(err)
 			}
 			holder := control.BootstrapHolderV1{Account: a.Scope().Account, WorkstationID: "ws-" + strings.Repeat("a", 32), Hostname: "example-host", PID: 123, SessionID: strings.Repeat("b", 32)}
-			got, err := control.CreateDeploymentStorage(context.Background(), control.DeploymentStorageOptions{Clock: c.clock, Approval: a, Directory: directory, Holder: holder, Audit: f, Election: election, Control: &delayedStorageControl{controlProvider, f}})
+			got, err := control.CreateDeploymentStorage(context.Background(), control.DeploymentStorageOptions{Clock: c.clock, Approval: a, Directory: directory, Holder: holder, Audit: &delayedStorageAudit{auditProvider, f}, Election: election, Control: &delayedStorageControl{controlProvider, f}})
 			calls := strings.Join(commandLog(t, sdk), "\n")
-			if fault == "none" {
+			switch fault {
+			case "none":
 				if err != nil {
 					t.Fatal("connected bootstrap failed", err, controlProvider.state, election.state)
 				}
@@ -212,13 +258,28 @@ func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T)
 				if err != nil || submission.original.Generation != 1234567890123499 {
 					t.Fatal("original control custody missing", err)
 				}
-			} else {
+			case "creation-gate-denied", "audit-request-changed", "audit-expired":
+				if err == nil || len(got.JSON()) != 0 {
+					t.Fatal("denied creation continued")
+				}
+			default:
 				var original interface{ OriginalResponse() []byte }
-				if err == nil || len(got.JSON()) != 0 || !errors.As(err, &original) || !bytes.Equal(original.OriginalResponse(), f.controlResponse) {
-					t.Fatal("uncertain insertion lost or accepted", err, controlProvider.state, election.state)
+				expected := f.controlResponse
+				if fault == "uncertain-audit" {
+					expected = f.bucket.response
+				}
+				if err == nil || len(got.JSON()) != 0 || !errors.As(err, &original) || !bytes.Equal(original.OriginalResponse(), expected) {
+					t.Fatal("uncertain insertion lost or accepted", err, auditProvider.state, controlProvider.state, election.state)
 				}
 			}
-			if strings.Count(calls, "owner-insert") != 1 || strings.Count(calls, "control-insert") != 1 {
+			auditCount, ownerCount, controlCount := 1, 1, 1
+			if fault == "uncertain-audit" {
+				ownerCount, controlCount = 0, 0
+			}
+			if fault == "creation-gate-denied" || fault == "audit-request-changed" || fault == "audit-expired" {
+				auditCount, ownerCount, controlCount = 0, 0, 0
+			}
+			if strings.Count(calls, "audit-insert") != auditCount || strings.Count(calls, "owner-insert") != ownerCount || strings.Count(calls, "control-insert") != controlCount {
 				t.Fatal("creation count", calls)
 			}
 		})

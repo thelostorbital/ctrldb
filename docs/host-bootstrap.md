@@ -152,6 +152,25 @@ systemd startup guard and must not be used as one. The activation writer and
 terminal-closure path are not yet available, so ordinary initialization does
 not yet produce the boot authorization files required by this diagnostic.
 
+### Database health diagnostic
+
+`ctrldb-agent inspect-health --stack /opt/ctrldb --session-key-sha256 <enrolled-key-digest>`
+uses the same enrollment and release trust as `inspect-boot`. It verifies the
+original host resources and signed files before and after bounded TLS loopback
+reads. The installed PBM credential is accepted only from the exact canonical
+agent configuration; the command accepts no connection URI or password argument.
+
+When prerequisites are valid, `HostDatabaseHealthV1` JSON reports MongoDB primary
+availability, PBM-agent availability and PBM-reported storage reachability
+separately. A false value includes unknown or unavailable state. The command
+exits nonzero if any is false; invalid prerequisites produce no health report.
+Provider errors and credential values are omitted. Storage reachability does
+not prove backup integrity, PITR continuity or restoration.
+
+This diagnostic requires the same currently unavailable activation/closure
+integration described above. It is not a scheduled publisher or evidence of
+alert delivery, and its composed live host path remains unverified.
+
 ### Backup completion observations
 
 The host can read the exact PBM backup name and operation ID through its fixed

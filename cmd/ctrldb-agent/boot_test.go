@@ -35,3 +35,20 @@ func TestAgentBootInspectionRejectsUntrustedArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentHealthInspectionUsesSameTrustAndInputBoundary(t *testing.T) {
+	for _, args := range [][]string{
+		{"inspect-health", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64)},
+		{"inspect-health", "--stack", "/tmp/ctrldb"},
+		{"inspect-health", "--stack", "/opt/ctrldb", "--session-key-sha256", "bad"},
+		{"inspect-health", "--uri", "mongodb://untrusted.invalid"},
+	} {
+		var out, diagnostics bytes.Buffer
+		if run(context.Background(), args, nil, &out, &diagnostics) == 0 || out.Len() != 0 || diagnostics.Len() == 0 {
+			t.Fatal("untrusted health command admitted")
+		}
+		if strings.Contains(diagnostics.String(), "expected enroll-session") || strings.Contains(diagnostics.String(), "mongodb://") {
+			t.Fatal("health command missing or input echoed")
+		}
+	}
+}

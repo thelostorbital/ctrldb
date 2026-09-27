@@ -22,6 +22,10 @@ import (
 // inspect-boot is a diagnostic, not an ExecStartPre or activation command.
 // Success reports prerequisites only; it never starts services or removes fences.
 func inspectBoot(ctx context.Context, args []string, output, diagnostics io.Writer) int {
+	return inspectInstalled(ctx, args, output, diagnostics, false)
+}
+
+func inspectInstalled(ctx context.Context, args []string, output, diagnostics io.Writer, databaseHealth bool) int {
 	fail := func(message string) int { _, _ = fmt.Fprintln(diagnostics, message); return 1 }
 	flags := flag.NewFlagSet("inspect-boot", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -53,6 +57,19 @@ func inspectBoot(ctx context.Context, args []string, output, diagnostics io.Writ
 	opened, err := root.Stat(".")
 	if err != nil || !os.SameFile(before, opened) {
 		return fail("installed stack identity changed")
+	}
+	if databaseHealth {
+		observation, err := hostoperation.InspectEnrolledDatabaseHealth(ctx, root, releaseKey, releaseVersion, *pin)
+		if err != nil {
+			return fail("database health prerequisites unverified")
+		}
+		if json.NewEncoder(output).Encode(observation) != nil {
+			return fail("database health output failed")
+		}
+		if !observation.PrimaryAvailable || !observation.PBMAgentAvailable || !observation.PBMStorageReachable {
+			return 1
+		}
+		return 0
 	}
 	observation, err := hostoperation.InspectEnrolledBoot(ctx, root, releaseKey, releaseVersion, *pin)
 	if err != nil {

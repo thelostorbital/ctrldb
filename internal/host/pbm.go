@@ -4,6 +4,7 @@
 package host
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -56,4 +57,40 @@ func NewPBMAgentConfig(replicaSet string, password Secret) (Secret, error) {
 	}
 	defer clear(data)
 	return newSecret(data), nil
+}
+
+// PBMCredentialFromAgentConfig reads only a canonical configuration produced by
+// NewPBMAgentConfig for this exact replica set. The caller must first verify
+// file ownership, identity and the signed digest. Parsing alone establishes no
+// authority to read a file or connect to a database. Errors never echo input.
+func PBMCredentialFromAgentConfig(raw []byte, replicaSet string) (Secret, error) {
+	fail := func() (Secret, error) { return Secret{}, errors.New("installed PBM credential configuration rejected") }
+	if len(raw) == 0 || len(raw) > 4096 || !replicaName.MatchString(replicaSet) {
+		return fail()
+	}
+	var wire struct {
+		URI string `json:"mongodb-uri"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return fail()
+	}
+	uri, err := url.Parse(wire.URI)
+	if err != nil || uri.User == nil {
+		return fail()
+	}
+	value, ok := uri.User.Password()
+	if !ok || len(value) != 43 {
+		return fail()
+	}
+	secret := newSecret([]byte(value))
+	expected, err := NewPBMAgentConfig(replicaSet, secret)
+	if err != nil {
+		return fail()
+	}
+	canonical := expected.CopyBytes()
+	defer clear(canonical)
+	if !bytes.Equal(raw, canonical) {
+		return fail()
+	}
+	return secret, nil
 }

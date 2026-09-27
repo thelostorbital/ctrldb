@@ -167,8 +167,8 @@ func TestMonthlyCostComparisonRejectsStaleForeignOrIncompleteReceiptWithoutOutpu
 
 func TestMonthlyCostComponentsRetainOriginalEvidenceAndRejectInvalidSums(t *testing.T) {
 	primary := []byte(`{"planSha256":"same","seconds":2592000,"currency":"USD","subtotalMicros":100,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:02:00Z"}`)
-	nat := []byte(`{"planSha256":"same","cost":{"subtotalMicros":20},"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:01:00Z"}`)
-	extra := []byte(`{"planSha256":"same","subtotalMicros":30,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z","marker":"original"}`)
+	nat := []byte(`{"planSha256":"same","cost":{"subtotalMicros":20,"usage":{"seconds":2592000}},"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:01:00Z"}`)
+	extra := []byte(`{"planSha256":"same","seconds":2592000,"subtotalMicros":30,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z","marker":"original"}`)
 	parts := map[string][]byte{"computeAndDisks": primary, "publicNAT": nat, "storage": extra, "monitoring": nil}
 	raw, err := monthlyCostComponents(2592000, parts)
 	if err != nil {
@@ -186,10 +186,10 @@ func TestMonthlyCostComponentsRetainOriginalEvidenceAndRejectInvalidSums(t *test
 		t.Fatal(string(raw))
 	}
 	for _, bad := range []string{
-		`{"planSha256":"other","subtotalMicros":1,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z"}`,
-		`{"planSha256":"same","subtotalMicros":-1,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z"}`,
-		`{"planSha256":"same","subtotalMicros":9223372036854775807,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z"}`,
-		`{"planSha256":"same","completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z"}`,
+		`{"planSha256":"other","seconds":2592000,"subtotalMicros":1,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z"}`,
+		`{"planSha256":"same","seconds":2592000,"subtotalMicros":-1,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z"}`,
+		`{"planSha256":"same","seconds":2592000,"subtotalMicros":9223372036854775807,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z"}`,
+		`{"planSha256":"same","seconds":2592000,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:00:30Z"}`,
 		`{}`, `null`,
 	} {
 		parts["storage"] = []byte(bad)
@@ -200,5 +200,60 @@ func TestMonthlyCostComponentsRetainOriginalEvidenceAndRejectInvalidSums(t *test
 	delete(parts, "computeAndDisks")
 	if _, err := monthlyCostComponents(2592000, parts); err == nil {
 		t.Fatal("missing primary")
+	}
+}
+
+func TestMonthlyComponentsRequireEveryOriginalInterval(t *testing.T) {
+	base := map[string]any{"planSha256": "same", "seconds": int64(2592000), "currency": "USD", "subtotalMicros": int64(100), "completeDeploymentEstimate": false, "validUntil": "2026-09-01T12:02:00Z"}
+	encode := func(v any) []byte {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	primary := encode(base)
+	paths := map[string][]string{
+		"computeAndDisks": {"seconds"}, "storage": {"seconds"}, "backupCopy": {"seconds"},
+		"premiumInternet": {"seconds"}, "restoreCapacity": {"seconds"},
+		"protectionServices": {"usage", "seconds"}, "monitoring": {"usage", "seconds"},
+		"auditArchive": {"usage", "seconds"}, "networkLogs": {"usage", "seconds"},
+		"computeTransfer": {"forecast", "seconds"}, "publicNAT": {"cost", "usage", "seconds"},
+	}
+	for name, path := range paths {
+		t.Run(name, func(t *testing.T) {
+			for _, duration := range []any{int64(2592000), int64(60), int64(2678400), int64(0), int64(-1), nil, "2592000", 2592000.5} {
+				part := map[string]any{}
+				for key, value := range base {
+					part[key] = value
+				}
+				at := part
+				for _, key := range path[:len(path)-1] {
+					next := map[string]any{}
+					at[key] = next
+					at = next
+				}
+				at["seconds"] = duration
+				if name == "publicNAT" {
+					part["cost"].(map[string]any)["subtotalMicros"] = int64(20)
+				}
+				parts := map[string][]byte{"computeAndDisks": primary, name: encode(part)}
+				got, err := monthlyCostComponents(2592000, parts)
+				valid := duration == int64(2592000)
+				if (err == nil) != valid || (!valid && got != nil) {
+					t.Fatal("duration mismatch admitted", duration, err)
+				}
+				delete(at, "seconds")
+				parts[name] = encode(part)
+				if got, err := monthlyCostComponents(2592000, parts); err == nil || got != nil {
+					t.Fatal("missing original duration admitted")
+				}
+			}
+		})
+	}
+	for _, raw := range [][]byte{nil, primary} {
+		if got, err := monthlyCostComponents(2592000, map[string][]byte{"computeAndDisks": primary, "unrecognized": raw}); err == nil || got != nil {
+			t.Fatal("unknown component admitted")
+		}
 	}
 }

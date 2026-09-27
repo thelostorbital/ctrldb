@@ -97,8 +97,15 @@ func monthlyCostComponents(seconds int64, parts map[string][]byte) ([]byte, erro
 	var until time.Time
 	components := map[string]json.RawMessage{}
 	for name, raw := range parts {
+		path, known := monthlyComponentDurationPath(name)
+		if !known {
+			return fail()
+		}
 		if len(raw) == 0 {
 			continue
+		}
+		if !monthlyComponentMatchesDuration(raw, path, seconds) {
+			return fail()
 		}
 		var part struct {
 			Plan     string    `json:"planSha256"`
@@ -141,4 +148,34 @@ func monthlyCostComponents(seconds int64, parts map[string][]byte) ([]byte, erro
 		Until      time.Time                  `json:"validUntil"`
 		Components map[string]json.RawMessage `json:"components"`
 	}{"MonthlyComponentForecastV1", plan, seconds, "USD", total, false, until, components})
+}
+
+// Each provider receipt places its interval in its own schema. Do not search
+// recursively or fall back to an unrelated top-level duration: restore usage,
+// for example, also contains shorter per-run lifetimes.
+func monthlyComponentDurationPath(name string) ([]string, bool) {
+	switch name {
+	case "computeAndDisks", "storage", "backupCopy", "premiumInternet", "restoreCapacity":
+		return []string{"seconds"}, true
+	case "protectionServices", "monitoring", "auditArchive", "networkLogs":
+		return []string{"usage", "seconds"}, true
+	case "computeTransfer":
+		return []string{"forecast", "seconds"}, true
+	case "publicNAT":
+		return []string{"cost", "usage", "seconds"}, true
+	default:
+		return nil, false
+	}
+}
+
+func monthlyComponentMatchesDuration(raw []byte, path []string, seconds int64) bool {
+	for _, key := range path {
+		var object map[string]json.RawMessage
+		if json.Unmarshal(raw, &object) != nil || len(object[key]) == 0 {
+			return false
+		}
+		raw = object[key]
+	}
+	var value int64
+	return json.Unmarshal(raw, &value) == nil && value == seconds
 }

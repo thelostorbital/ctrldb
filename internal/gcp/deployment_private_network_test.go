@@ -145,7 +145,7 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 
 func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path, fault string) {
 	t.Helper()
-	if strings.HasPrefix(fault, "network-egress") {
+	if strings.HasPrefix(fault, "network-egress") || strings.HasPrefix(fault, "network-address") {
 		verifyRouterFactory(t, owner, state, path, fault)
 		return
 	}

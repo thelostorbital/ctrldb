@@ -145,6 +145,14 @@ func TestNetworkReviewOwnershipIsBoundAndLegacyReadable(t *testing.T) {
 	}
 	wire.NetworkOwnership = ""
 	for i := range wire.NetworkRequests {
+		if wire.NetworkRequests[i].ResourceID == "address" {
+			var address privateAddressBody
+			if json.Unmarshal(wire.NetworkRequests[i].Body, &address) != nil {
+				t.Fatal("address")
+			}
+			address.Description = ""
+			wire.NetworkRequests[i].Body, _ = json.Marshal(address)
+		}
 		if wire.NetworkRequests[i].ResourceID == "router" {
 			var router routerInsertBody
 			if json.Unmarshal(wire.NetworkRequests[i].Body, &router) != nil {
@@ -344,4 +352,39 @@ func TestRouterOwnershipPreservesLegacyReadWithoutAddingAuthority(t *testing.T) 
 	if err != nil || reviewIncludesRouterOwnership(requests) {
 		t.Fatal("unreviewed ownership added", err)
 	}
+}
+
+func TestAddressOwnershipLegacyReview(t *testing.T) {
+	r, _ := requestFixture(t)
+	p, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire planWire
+	if json.Unmarshal(p.JSON(), &wire) != nil {
+		t.Fatal("plan")
+	}
+	for i, request := range wire.NetworkRequests {
+		if request.ResourceID != "address" {
+			continue
+		}
+		var body privateAddressBody
+		if json.Unmarshal(request.Body, &body) != nil || body.Description != wire.NetworkOwnership || body.Description == "" {
+			t.Fatal("address marker")
+		}
+		body.Description = "ctrldb-provision/v1 review=" + strings.Repeat("a", 64)
+		wire.NetworkRequests[i].Body, _ = json.Marshal(body)
+		if _, err := Parse(rehashNetworkPlan(t, wire)); err == nil {
+			t.Fatal("foreign marker")
+		}
+		body.Description = ""
+		wire.NetworkRequests[i].Body, _ = json.Marshal(body)
+		old := rehashNetworkPlan(t, wire)
+		parsed, err := Parse(old)
+		if err != nil || string(parsed.JSON()) != string(old) {
+			t.Fatal("legacy review changed", err)
+		}
+		return
+	}
+	t.Fatal("address request missing")
 }

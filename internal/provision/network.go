@@ -64,6 +64,7 @@ type routerInsertBody struct {
 	NATs        []routerNAT `json:"nats"`
 }
 type privateAddressBody struct {
+	Description string `json:"description,omitempty"`
 	Name        string `json:"name"`
 	Address     string `json:"address"`
 	AddressType string `json:"addressType"`
@@ -87,7 +88,7 @@ type iapFirewallBody struct {
 	} `json:"logConfig"`
 }
 
-func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership, routerOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
+func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership, routerOwnership, addressOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
 	if c.Revision() == "" {
 		return nil, rejected("network manifest required")
 	}
@@ -130,7 +131,7 @@ func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnet
 		{"subnet", "subnetworks", c.Region(), []string{"network"}, []string{"provider-created subnet routes"}, subnetInsertBody{Description: subnetOwnership, Name: c.Subnet(), Network: network, CIDR: c.NetworkCIDR(), PrivateGoogleAccess: true, Purpose: "PRIVATE", StackType: "IPV4_ONLY"}},
 		{"restore-subnet", "subnetworks", c.Region(), []string{"network"}, []string{"provider-created subnet routes"}, subnetInsertBody{Description: subnetOwnership, Name: restore.Subnet, Network: network, CIDR: restore.CIDR, PrivateGoogleAccess: true, Purpose: "PRIVATE", StackType: "IPV4_ONLY"}},
 		{"router", "routers", c.Region(), []string{"network", "subnet", "restore-subnet"}, []string{"nat", "provider-allocated NAT external addresses"}, router},
-		{"address", "addresses", c.Region(), []string{"subnet"}, nil, privateAddressBody{c.AddressName(), c.PrivateAddress(), "INTERNAL", subnetPrefix + c.Subnet(), "GCE_ENDPOINT"}},
+		{"address", "addresses", c.Region(), []string{"subnet"}, nil, privateAddressBody{addressOwnership, c.AddressName(), c.PrivateAddress(), "INTERNAL", subnetPrefix + c.Subnet(), "GCE_ENDPOINT"}},
 		{"admin-firewall", "firewalls", "", []string{"network", "host-identity"}, nil, firewall},
 	}
 	requests := make([]NetworkCreationRequest, 0, len(specs))
@@ -200,6 +201,16 @@ func reviewIncludesRouterOwnership(requests []NetworkCreationRequest) bool {
 	for _, r := range requests {
 		if r.ResourceID == "router" {
 			var body routerInsertBody
+			return json.Unmarshal(r.Body, &body) == nil && body.Description != ""
+		}
+	}
+	return false
+}
+
+func reviewIncludesAddressOwnership(requests []NetworkCreationRequest) bool {
+	for _, r := range requests {
+		if r.ResourceID == "address" {
+			var body privateAddressBody
 			return json.Unmarshal(r.Body, &body) == nil && body.Description != ""
 		}
 	}

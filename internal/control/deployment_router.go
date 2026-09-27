@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,27 +18,30 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-// Private until concrete provisioning approval and provider admission are wired.
+// Shared journal controller for the two closed regional networking steps.
 // Prepare must bind the pre-generated UUID, exact reviewed body, original parent
 // receipts, live preparation and cleanup custody to the approved scope. Return
 // exact self-contained evidence and its earliest fixed expiry. Ownership alone
 // never grants approval. Insert/Verify must validate that same evidence and UUID;
 // the preparation includes both original subnets and the parent route baseline.
-type deploymentRouterProvider interface {
-	PrepareRouter(context.Context, DeploymentOwnershipScope, provision.NetworkCreationRequest, string, OwnershipEvidence, DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error)
-	InsertRouter(context.Context, provision.NetworkCreationRequest, string, []byte) ([]byte, error)
-	VerifyRouter(context.Context, provision.NetworkCreationRequest, string, []byte, []byte, time.Time, time.Time) ([]byte, error)
+type deploymentNetworkResourceProvider interface {
+	PrepareNetworkResource(context.Context, DeploymentOwnershipScope, provision.NetworkCreationRequest, string, OwnershipEvidence, DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error)
+	InsertNetworkResource(context.Context, provision.NetworkCreationRequest, string, []byte) ([]byte, error)
+	VerifyNetworkResource(context.Context, provision.NetworkCreationRequest, string, []byte, []byte, time.Time, time.Time) ([]byte, error)
 }
 
-type deploymentRouterStep struct {
+type deploymentNetworkResourceStep struct {
 	mu             sync.Mutex
 	owner          *DeploymentOwnership
 	parent         DeploymentPrivateNetworkEvidence
 	parentEvidence DeploymentPrivateNetworkEvidence
 	parentJSON     []byte
+	prior          DeploymentRouterEvidence
+	priorJSON      []byte
+	schema         string
 	scope          DeploymentOwnershipScope
 	request        provision.NetworkCreationRequest
-	provider       deploymentRouterProvider
+	provider       deploymentNetworkResourceProvider
 	directory      StateDirectory
 	identity       os.FileInfo
 	clock          func() time.Time
@@ -45,13 +49,33 @@ type deploymentRouterStep struct {
 	records        map[string]deploymentAdmissionFile
 }
 
-func newDeploymentRouterStep(owner *DeploymentOwnership, parent DeploymentPrivateNetworkEvidence, request provision.NetworkCreationRequest, directory StateDirectory, provider deploymentRouterProvider, clock func() time.Time) (*deploymentRouterStep, error) {
-	fail := func() (*deploymentRouterStep, error) {
-		return nil, invalidBootstrapRecord("deployment router admission")
+func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent DeploymentPrivateNetworkEvidence, prior DeploymentRouterEvidence, request provision.NetworkCreationRequest, directory StateDirectory, provider deploymentNetworkResourceProvider, clock func() time.Time) (*deploymentNetworkResourceStep, error) {
+	fail := func() (*deploymentNetworkResourceStep, error) {
+		return nil, invalidBootstrapRecord("deployment network resource admission")
 	}
-	if owner == nil || provider == nil || clock == nil || request.ResourceID != "router" || request.Collection != "routers" || request.Region == "" || len(request.DependsOn) != 3 || request.DependsOn[0] != "network" || request.DependsOn[1] != "subnet" || request.DependsOn[2] != "restore-subnet" || len(request.IndirectResources) != 2 || request.IndirectResources[0] != "nat" || request.IndirectResources[1] != "provider-allocated NAT external addresses" || len(request.Body) == 0 || len(request.Body) > 16<<10 || !json.Valid(request.Body) {
+	// Capture each original handle once per check. Re-reading and serializing
+	// the same nested journal tree adds no new authority or provider evidence.
+	parentJSON := parent.JSON()
+	priorJSON := prior.JSON()
+	schema := ""
+	switch request.ResourceID {
+	case "router":
+		if request.Collection != "routers" || len(request.DependsOn) != 3 || request.DependsOn[0] != "network" || request.DependsOn[1] != "subnet" || request.DependsOn[2] != "restore-subnet" || len(request.IndirectResources) != 2 || request.IndirectResources[0] != "nat" || request.IndirectResources[1] != "provider-allocated NAT external addresses" || prior.step != nil {
+			return fail()
+		}
+		schema = "DeploymentRouter"
+	case "address":
+		if request.Collection != "addresses" || len(request.DependsOn) != 1 || request.DependsOn[0] != "subnet" || len(request.IndirectResources) != 0 || prior.step == nil || prior.step.owner != owner || !bytes.Equal(prior.step.parentJSON, parentJSON) || len(priorJSON) == 0 {
+			return fail()
+		}
+		schema = "DeploymentAddress"
+	default:
 		return fail()
 	}
+	if owner == nil || provider == nil || clock == nil || request.Region == "" || len(request.Body) == 0 || len(request.Body) > 16<<10 || !json.Valid(request.Body) {
+		return fail()
+	}
+
 	owner.mu.Lock()
 	scope, lost := owner.scope, owner.lost
 	owner.mu.Unlock()
@@ -59,7 +83,7 @@ func newDeploymentRouterStep(owner *DeploymentOwnership, parent DeploymentPrivat
 		return fail()
 	}
 	parentEvidence := parent
-	if parent.owner != owner || len(parent.JSON()) == 0 {
+	if parent.owner != owner || len(parentJSON) == 0 {
 		return fail()
 	}
 	if _, err := NewStateDirectory(directory.path); err != nil {
@@ -70,11 +94,18 @@ func newDeploymentRouterStep(owner *DeploymentOwnership, parent DeploymentPrivat
 		return fail()
 	}
 	request = detachNetworkRequest(request)
-	return &deploymentRouterStep{owner: owner, parent: parent, parentEvidence: parentEvidence, parentJSON: bytes.Clone(parent.JSON()), scope: scope, request: request, provider: provider, directory: directory, identity: identity, clock: clock, records: map[string]deploymentAdmissionFile{}}, nil
+	return &deploymentNetworkResourceStep{owner: owner, parent: parent, prior: prior, priorJSON: bytes.Clone(priorJSON), schema: schema, parentEvidence: parentEvidence, parentJSON: bytes.Clone(parentJSON), scope: scope, request: request, provider: provider, directory: directory, identity: identity, clock: clock, records: map[string]deploymentAdmissionFile{}}, nil
 }
-func (s *deploymentRouterStep) checkDirectory() error {
-	if s.parent.owner != s.owner || len(s.parent.JSON()) == 0 || !bytes.Equal(s.parent.JSON(), s.parentJSON) {
-		return invalidBootstrapRecord("router original network custody changed")
+func (s *deploymentNetworkResourceStep) checkDirectory() error {
+	if s.request.ResourceID == "address" {
+		prior := s.prior.JSON()
+		if len(prior) == 0 || !bytes.Equal(prior, s.priorJSON) {
+			return invalidBootstrapRecord("original router custody changed")
+		}
+	}
+	parent := s.parent.JSON()
+	if s.parent.owner != s.owner || len(parent) == 0 || !bytes.Equal(parent, s.parentJSON) {
+		return invalidBootstrapRecord("original network custody changed")
 	}
 	if _, err := NewStateDirectory(s.directory.path); err != nil {
 		return err
@@ -95,7 +126,7 @@ func (s *deploymentRouterStep) checkDirectory() error {
 	}
 	return nil
 }
-func (s *deploymentRouterStep) write(kind string, value any) ([]byte, error) {
+func (s *deploymentNetworkResourceStep) write(kind string, value any) ([]byte, error) {
 	if err := s.checkDirectory(); err != nil {
 		return nil, err
 	}
@@ -103,7 +134,7 @@ func (s *deploymentRouterStep) write(kind string, value any) ([]byte, error) {
 	if err != nil || len(raw) > 512<<10 {
 		return nil, ErrInvalidStateFile
 	}
-	path := filepath.Join(s.directory.path, "deployment-router-"+s.scope.OperationID+"-"+s.request.ResourceID+"."+kind+".json")
+	path := filepath.Join(s.directory.path, "deployment-"+s.request.ResourceID+"-"+s.scope.OperationID+"-"+s.request.ResourceID+"."+kind+".json")
 	if err := writePrivateFileExclusive(path, raw); err != nil {
 		return nil, err
 	}
@@ -122,9 +153,9 @@ func (s *deploymentRouterStep) write(kind string, value any) ([]byte, error) {
 // A prior result or verified record means this operation needs investigation.
 // Refuse it before dispatch, since discovering a conflict only while saving the
 // provider response would leave an unjournaled creation attempt.
-func (s *deploymentRouterStep) journalVacant(kinds ...string) bool {
+func (s *deploymentNetworkResourceStep) journalVacant(kinds ...string) bool {
 	for _, kind := range kinds {
-		path := filepath.Join(s.directory.path, "deployment-router-"+s.scope.OperationID+"-"+s.request.ResourceID+"."+kind+".json")
+		path := filepath.Join(s.directory.path, "deployment-"+s.request.ResourceID+"-"+s.scope.OperationID+"-"+s.request.ResourceID+"."+kind+".json")
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			return false
 		}
@@ -135,14 +166,14 @@ func (s *deploymentRouterStep) journalVacant(kinds ...string) bool {
 // Execute consumes the local handle before validation. Any failure requires
 // investigation; no retry, compensation, lock release or second insertion is
 // hidden here. Partial provider bytes are returned even if persistence fails.
-func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
+func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, error) {
 	if s == nil {
-		return nil, invalidBootstrapRecord("deployment router step unavailable")
+		return nil, invalidBootstrapRecord("deployment network resource step unavailable")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fail := func(raw []byte) ([]byte, error) {
-		return bytes.Clone(raw), invalidBootstrapRecord("deployment router incomplete; preserve original evidence and investigate")
+		return bytes.Clone(raw), invalidBootstrapRecord("deployment network resource incomplete; preserve original evidence and investigate")
 	}
 	if s.consumed {
 		return fail(nil)
@@ -172,7 +203,7 @@ func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
 	var preparation []byte
 	ownership, err = s.owner.duringWork(ctx, *approvalUntil, func(workCtx context.Context) error {
 		var revalidationErr error
-		preparation, authorizedUntil, revalidationErr = s.provider.PrepareRouter(workCtx, s.scope, detachNetworkRequest(s.request), requestID, initialOwnership, s.parentEvidence)
+		preparation, authorizedUntil, revalidationErr = s.provider.PrepareNetworkResource(workCtx, s.scope, detachNetworkRequest(s.request), requestID, initialOwnership, s.parentEvidence)
 		preparation = bytes.Clone(preparation)
 		return revalidationErr
 	})
@@ -188,16 +219,17 @@ func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
 		return fail(nil)
 	}
 	_, err = s.write("intent", struct {
-		Schema          string
-		Scope           DeploymentOwnershipScope
-		Request         provision.NetworkCreationRequest
-		RequestID       string
-		DispatchedAt    time.Time
-		AuthorizedUntil time.Time
-		Ownership       json.RawMessage
-		Preparation     []byte
-		ParentCreation  json.RawMessage
-	}{"DeploymentRouterIntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation, s.parentEvidence.JSON()})
+		Schema              string
+		Scope               DeploymentOwnershipScope
+		Request             provision.NetworkCreationRequest
+		RequestID           string
+		DispatchedAt        time.Time
+		AuthorizedUntil     time.Time
+		Ownership           json.RawMessage
+		Preparation         []byte
+		ParentCreation      json.RawMessage
+		PriorCreationSHA256 string `json:",omitempty"`
+	}{s.schema + "IntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation, s.parentEvidence.JSON(), s.priorDigest()})
 	now := s.clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verification", "verified") {
 		return fail(nil)
@@ -207,7 +239,7 @@ func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
 		dispatchUntil = ownership.ValidUntil()
 	}
 	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(now))
-	response, insertErr := s.provider.InsertRouter(callCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(preparation))
+	response, insertErr := s.provider.InsertNetworkResource(callCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(preparation))
 	insertCanceled := callCtx.Err() != nil
 	cancel()
 	response = bytes.Clone(response)
@@ -222,7 +254,7 @@ func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
 		Response           []byte
 		TransportSucceeded bool
 		ReceivedAt         time.Time
-	}{"DeploymentRouterResultV1", requestID, response, insertErr == nil, receivedAt})
+	}{s.schema + "ResultV1", requestID, response, insertErr == nil, receivedAt})
 	now = s.clock().UTC()
 	if err != nil || receivedAt.Before(dispatchedAt) || insertErr != nil || insertCanceled || len(response) == 0 || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
 		return fail(response)
@@ -234,7 +266,7 @@ func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
 	var proof []byte
 	current, err := s.owner.duringWork(ctx, authorizedUntil, func(verifyCtx context.Context) error {
 		var verifyErr error
-		proof, verifyErr = s.provider.VerifyRouter(verifyCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(preparation), bytes.Clone(response), dispatchedAt, receivedAt)
+		proof, verifyErr = s.provider.VerifyNetworkResource(verifyCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(preparation), bytes.Clone(response), dispatchedAt, receivedAt)
 		proof = bytes.Clone(proof)
 		return verifyErr
 	})
@@ -249,7 +281,7 @@ func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
 		Evidence          []byte
 		Succeeded         bool
 		ObservedAt        time.Time
-	}{"DeploymentRouterVerificationAttemptV1", requestID, proof, err == nil, now})
+	}{s.schema + "VerificationAttemptV1", requestID, proof, err == nil, now})
 	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
 		return fail(response)
 	}
@@ -257,7 +289,7 @@ func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
 		Schema, RequestID string
 		Proof             json.RawMessage
 		Ownership         json.RawMessage
-	}{"DeploymentRouterVerifiedV1", requestID, proof, current.JSON()})
+	}{s.schema + "VerifiedV1", requestID, proof, current.JSON()})
 	finished := s.clock().UTC()
 	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(authorizedUntil) || !current.FreshAt(finished) || s.checkDirectory() != nil {
 		return fail(response)
@@ -270,19 +302,21 @@ func (s *deploymentRouterStep) Execute(ctx context.Context) ([]byte, error) {
 type DeploymentRouterOptions struct {
 	Owner     *DeploymentOwnership
 	Approval  DeploymentApproval
-	Provider  deploymentRouterProvider
+	Provider  deploymentNetworkResourceProvider
 	Directory StateDirectory
 	Clock     func() time.Time
 }
 
 // DeploymentRouterEvidence retains original local records, not cleanup authority.
-type DeploymentRouterEvidence struct{ step *deploymentRouterStep }
+type DeploymentRouterEvidence struct {
+	step *deploymentNetworkResourceStep
+}
 
-func (e DeploymentRouterEvidence) JSON() []byte {
-	if e.step == nil {
+func (e DeploymentRouterEvidence) JSON() []byte { return e.step.JSON() }
+func (s *deploymentNetworkResourceStep) JSON() []byte {
+	if s == nil {
 		return nil
 	}
-	s := e.step
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.consumed || len(s.records) != 4 || s.checkDirectory() != nil {
@@ -290,7 +324,7 @@ func (e DeploymentRouterEvidence) JSON() []byte {
 	}
 	records := make([]json.RawMessage, 0, 4)
 	for _, kind := range []string{"intent", "result", "verification", "verified"} {
-		path := filepath.Join(s.directory.path, "deployment-router-"+s.scope.OperationID+"-router."+kind+".json")
+		path := filepath.Join(s.directory.path, "deployment-"+s.request.ResourceID+"-"+s.scope.OperationID+"-"+s.request.ResourceID+"."+kind+".json")
 		record, ok := s.records[path]
 		if !ok {
 			return nil
@@ -301,24 +335,40 @@ func (e DeploymentRouterEvidence) JSON() []byte {
 		Schema  string
 		Scope   DeploymentOwnershipScope
 		Records []json.RawMessage
-	}{"DeploymentRouterCreationEvidenceV1", s.scope, records})
+	}{s.schema + "CreationEvidenceV1", s.scope, records})
 	if err != nil {
 		return nil
 	}
 	return raw
 }
 func CreateDeploymentRouter(ctx context.Context, o DeploymentRouterOptions, parent DeploymentPrivateNetworkEvidence) (DeploymentRouterEvidence, []byte, error) {
-	fail := func(raw []byte, err error) (DeploymentRouterEvidence, []byte, error) {
-		return DeploymentRouterEvidence{}, bytes.Clone(raw), err
+	step, raw, err := createDeploymentNetworkResource(ctx, o, parent, DeploymentRouterEvidence{}, "router")
+	return DeploymentRouterEvidence{step}, raw, err
+}
+
+// DeploymentAddressEvidence retains original address and dependency journals.
+// It does not authorize deletion or reconstruct authority from saved JSON.
+type DeploymentAddressEvidence struct {
+	step *deploymentNetworkResourceStep
+}
+
+func (e DeploymentAddressEvidence) JSON() []byte { return e.step.JSON() }
+func CreateDeploymentAddress(ctx context.Context, o DeploymentRouterOptions, parent DeploymentPrivateNetworkEvidence, router DeploymentRouterEvidence) (DeploymentAddressEvidence, []byte, error) {
+	step, raw, err := createDeploymentNetworkResource(ctx, o, parent, router, "address")
+	return DeploymentAddressEvidence{step}, raw, err
+}
+func createDeploymentNetworkResource(ctx context.Context, o DeploymentRouterOptions, parent DeploymentPrivateNetworkEvidence, prior DeploymentRouterEvidence, kind string) (*deploymentNetworkResourceStep, []byte, error) {
+	fail := func(raw []byte, err error) (*deploymentNetworkResourceStep, []byte, error) {
+		return nil, bytes.Clone(raw), err
 	}
 	if o.Clock == nil || o.Owner == nil || ctx == nil || ctx.Err() != nil || !o.Approval.ValidAt(o.Clock().UTC()) || parent.owner != o.Owner {
-		return fail(nil, invalidBootstrapRecord("router admission unavailable"))
+		return fail(nil, invalidBootstrapRecord("network resource admission unavailable"))
 	}
 	o.Owner.mu.Lock()
 	matched := !o.Owner.lost && o.Owner.scope == o.Approval.Scope()
 	o.Owner.mu.Unlock()
 	if !matched {
-		return fail(nil, invalidBootstrapRecord("router approval scope"))
+		return fail(nil, invalidBootstrapRecord("network resource approval scope"))
 	}
 	plan, err := provision.Parse(o.Approval.PlanJSON())
 	if err != nil {
@@ -330,11 +380,11 @@ func CreateDeploymentRouter(ctx context.Context, o DeploymentRouterOptions, pare
 	}
 	var request provision.NetworkCreationRequest
 	for _, r := range requests {
-		if r.ResourceID == "router" {
+		if r.ResourceID == kind {
 			request = r
 		}
 	}
-	step, err := newDeploymentRouterStep(o.Owner, parent, request, o.Directory, o.Provider, o.Clock)
+	step, err := newDeploymentNetworkResourceStep(o.Owner, parent, prior, request, o.Directory, o.Provider, o.Clock)
 	if err != nil {
 		return fail(nil, err)
 	}
@@ -342,9 +392,16 @@ func CreateDeploymentRouter(ctx context.Context, o DeploymentRouterOptions, pare
 	if err != nil {
 		return fail(raw, err)
 	}
-	result := DeploymentRouterEvidence{step}
+	result := step
 	if len(result.JSON()) == 0 {
-		return fail(raw, invalidBootstrapRecord("router completion records changed"))
+		return fail(raw, invalidBootstrapRecord("network resource completion records changed"))
 	}
 	return result, bytes.Clone(raw), nil
+}
+
+func (s *deploymentNetworkResourceStep) priorDigest() string {
+	if len(s.priorJSON) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(s.priorJSON))
 }

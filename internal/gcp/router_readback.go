@@ -106,12 +106,14 @@ func parseRouterNATIPs(raw []byte, name string) ([]byte, error) {
 	return json.Marshal(info)
 }
 func (p *approvedPrivateNetwork) verifyRouterReadback(ctx context.Context, s routerSubmission, operation []byte) ([]byte, error) {
+	p.stage = "router dependency operation decode"
 	c := p.owner.store.read
 	var op routerSubmissionWire
 	var body provisionedRouterBody
 	if json.Unmarshal(operation, &op) != nil || json.Unmarshal(s.target.Body, &body) != nil {
 		return nil, errRouterInsert
 	}
+	p.stage = "router dependency identity"
 	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errRouterInsert
@@ -121,19 +123,23 @@ func (p *approvedPrivateNetwork) verifyRouterReadback(ctx context.Context, s rou
 		if ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
 			return nil, errRouterInsert
 		}
+		p.stage = "router dependency numeric read"
 		raw, err := c.run(ctx, "router original readback", globalArguments(common, "compute", "routers", "describe", s.routerID, "--region="+s.target.Region, "--format=json("+provisionedRouterFields+")"))
 		if err != nil {
 			return nil, err
 		}
+		p.stage = "router dependency profile"
 		current, err := matchProvisionedRouter(raw, s, op)
 		if err != nil || (i > 0 && !bytes.Equal(router, current)) {
 			return nil, errRouterInsert
 		}
 		router = current
+		p.stage = "router dependency NAT inventory"
 		raw, err = c.run(ctx, "router NAT allocation inventory", globalArguments(common, "compute", "routers", "get-nat-ip-info", s.routerID, "--region="+s.target.Region, "--format=json(result.natName,result.natIpInfoMappings)"))
 		if err != nil {
 			return nil, err
 		}
+		p.stage = "router dependency NAT profile"
 		current, err = parseRouterNATIPs(raw, body.NATs[0].Name)
 		if err != nil || (i > 0 && !bytes.Equal(ips, current)) {
 			return nil, errRouterInsert
@@ -144,6 +150,7 @@ func (p *approvedPrivateNetwork) verifyRouterReadback(ctx context.Context, s rou
 	if err != nil {
 		return nil, err
 	}
+	p.stage = "router dependency final identity"
 	final, _, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
 		return nil, errRouterInsert

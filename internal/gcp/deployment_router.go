@@ -16,10 +16,12 @@ import (
 // Read the exact original parent and both original children. The restore route
 // delta also preserves the previously verified default and primary routes.
 func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until time.Time) ([]byte, error) {
+	p.stage = "network dependency custody"
 	c := p.owner.store.read
 	if len(p.routerParents.JSON()) == 0 || p.restore.submission.subnetID == "" {
 		return nil, errRouterInsert
 	}
+	p.stage = "network dependency identity"
 	common, _, err := c.readIdentity(ctx, commandContext{account: p.parent.target.Account, project: p.parent.target.Project, region: p.restore.submission.target.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errRouterInsert
@@ -31,6 +33,7 @@ func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until t
 			return nil, errRouterInsert
 		}
 		rows = nil
+		p.stage = "network dependency original operation"
 		raw, err := c.run(ctx, "router original parent operation", globalArguments(common, "compute", "operations", "describe", p.parent.operationName, "--global", "--format=json("+submittedNetworkOperationFields+")"))
 		if err != nil {
 			return nil, err
@@ -47,6 +50,7 @@ func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until t
 		paths := []string{}
 		for _, child := range []subnetParentAttachment{p.primary, p.restore} {
 			s := child.submission
+			p.stage = "subnet dependency original operation"
 			raw, err := c.run(ctx, "router original subnet operation", globalArguments(common, "compute", "operations", "describe", s.operationName, "--region="+s.target.Region, "--format=json("+submittedNetworkOperationFields+",region)"))
 			if err != nil {
 				return nil, err
@@ -64,6 +68,7 @@ func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until t
 				return nil, errRouterInsert
 			}
 			rows = append(rows, canonical)
+			p.stage = "subnet dependency numeric readback"
 			raw, err = c.run(ctx, "router original subnet", globalArguments(common, "compute", "networks", "subnets", "describe", s.subnetID, "--region="+s.target.Region, "--format=json("+submittedSubnetFields+")"))
 			if err != nil {
 				return nil, err
@@ -75,6 +80,7 @@ func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until t
 			rows = append(rows, actual)
 			paths = append(paths, "projects/"+s.target.Project+"/regions/"+s.target.Region+"/subnetworks/"+s.subnetName)
 		}
+		p.stage = "network dependency numeric readback"
 		raw, err = c.run(ctx, "router original network", globalArguments(common, "compute", "networks", "describe", p.parent.networkID, "--format=json("+submittedNetworkFields+")"))
 		if err != nil {
 			return nil, err
@@ -84,6 +90,7 @@ func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until t
 			return nil, err
 		}
 		rows = append(rows, network)
+		p.stage = "network dependency routes"
 		raw, err = c.run(ctx, "router original routes", submittedSubnetRouteArguments(common, p.restore.submission.target))
 		if err != nil {
 			return nil, err
@@ -109,6 +116,7 @@ func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until t
 		}
 		previous = encoded
 	}
+	p.stage = "network dependency final identity"
 	final, _, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || ctx.Err() != nil || !c.clock().UTC().Before(until) || len(p.routerParents.JSON()) == 0 {
 		return nil, errRouterInsert
@@ -229,6 +237,7 @@ func (p *approvedPrivateNetwork) VerifyRouter(ctx context.Context, r provision.N
 	}{"DeploymentRouterVerifiedV1", p.owner.storage.gate.approval.Scope(), backupHash(preparation), backupHash(response), operation, readback, c.clock().UTC()})
 	if err == nil {
 		p.phase = "egress-verified"
+		p.routerSubmission, p.routerOperation, p.routerReadback = submission, bytes.Clone(operation), bytes.Clone(readback)
 	}
 	return raw, err
 }

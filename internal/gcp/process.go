@@ -973,3 +973,36 @@ func (boundary *processBoundary) runSDKRouterPermissions(ctx context.Context, re
 	request.Arguments = []string{"-I", "-S", "-c", sdkRouterPermissionsProgram, runtime.root, string(data)}
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
+
+// Original approved address/NAT request, one dispatch with bounded response capture.
+func (boundary *processBoundary) insertProvisionedAddress(ctx context.Context, runtime sdkRuntime, target sdkAddressInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", addressInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errAddressInsert
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
+func (boundary *processBoundary) runSDKAddressPermissions(ctx context.Context, request runner.Request, runtime sdkRuntime, target addressPermissionsTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkAddressPermissionsProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}

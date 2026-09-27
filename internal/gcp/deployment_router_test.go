@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,11 +71,11 @@ func routerSDKReply(t *testing.T, state *storageFactorySDKState, program string,
 		}
 		return op, true
 	}
-	return nil, false
+	return addressSDKReply(t, state, program, payload, persist, exit)
 }
 func verifyRouterFactory(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path, fault string) {
 	t.Helper()
-	network, router, response, err := owner.createNetworking(context.Background(), true)
+	network, router, address, response, err := owner.createNetworking(context.Background(), true)
 	if stopErr := owner.manager.Stop(context.Background()); stopErr != nil {
 		t.Fatal(stopErr)
 	}
@@ -82,24 +84,44 @@ func verifyRouterFactory(t *testing.T, owner *approvedDeploymentOwnership, state
 		t.Fatal("fixture state")
 	}
 	if (err == nil) != (fault == "network-egress") {
+		paths, _ := filepath.Glob(filepath.Join(owner.storage.gate.journal.directory.Path(), "deployment-address-*"))
+		for _, f := range paths {
+			b, e := os.ReadFile(f)
+			if e != nil {
+				continue
+			}
+			var w struct {
+				Schema             string
+				Response, Evidence []byte
+				Succeeded          bool
+			}
+			if json.Unmarshal(b, &w) == nil {
+				t.Log("address journal", filepath.Base(f), w.Schema, "response", string(w.Response), "proof bytes", len(w.Evidence), "succeeded", w.Succeeded)
+			}
+		}
 		t.Fatal("router result", err, "events", state.Events)
 	}
 	if (state.Router != nil) != (fault != "network-egress-denied") || state.RestoreSubnet == nil {
-		t.Fatal("unexpected dependent writes", state.Events)
+		t.Fatal("unexpected dependent writes", err, state.Events)
 	}
-	if fault == "network-egress-uncertain" && len(response) == 0 {
+	if (fault == "network-egress-uncertain" || fault == "network-address-uncertain") && len(response) == 0 {
 		t.Fatal("original uncertain response lost")
 	}
 	if fault == "network-egress" {
 		proof := router.JSON()
-		if len(network.JSON()) == 0 || !bytes.Contains(proof, []byte("DeploymentRouterVerifiedV1")) || !bytes.Contains(proof, []byte("203.0.113.11")) {
+		if len(address.JSON()) == 0 || len(network.JSON()) == 0 || !bytes.Contains(proof, []byte("DeploymentRouterVerifiedV1")) || !bytes.Contains(proof, []byte("203.0.113.11")) {
 			t.Fatal("original router/NAT evidence absent")
 		}
-	} else if len(router.JSON()) != 0 {
+	} else if !strings.HasPrefix(fault, "network-address") && len(router.JSON()) != 0 {
 		t.Fatal("failed router marked verified")
 	}
+	if strings.HasPrefix(fault, "network-address") {
+		if len(router.JSON()) == 0 || len(address.JSON()) != 0 || (state.Address != nil) != (fault != "network-address-denied") {
+			t.Fatal("invalid dependent outcome", state.Events)
+		}
+	}
 	before := fmt.Sprint(state.Events)
-	if _, _, _, again := owner.createNetworking(context.Background(), true); again == nil {
+	if _, _, _, _, again := owner.createNetworking(context.Background(), true); again == nil {
 		t.Fatal("egress replay")
 	}
 	raw, readErr = os.ReadFile(path)

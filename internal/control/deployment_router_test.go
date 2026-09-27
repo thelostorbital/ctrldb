@@ -20,9 +20,14 @@ type routerControllerProbe struct {
 	inserts                     int
 }
 
-func (p *routerControllerProbe) PrepareRouter(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence, parents DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
-	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || r.ResourceID != "router" || len(parents.JSON()) == 0 || !subnetStepUUID.MatchString(id) {
+func (p *routerControllerProbe) PrepareNetworkResource(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence, parents DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
+	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || (r.ResourceID != "router" && r.ResourceID != "address") || len(parents.JSON()) == 0 || !subnetStepUUID.MatchString(id) {
 		return nil, time.Time{}, errors.New("invalid preparation")
+	}
+	if p.fault == "tamper-router" {
+		if err := os.WriteFile(filepath.Join(p.directory, "deployment-router-"+p.operation+"-router.verified.json"), []byte("{}"), 0600); err != nil {
+			return nil, time.Time{}, err
+		}
 	}
 	if p.fault == "tamper-primary" {
 		if err := os.WriteFile(filepath.Join(p.directory, "deployment-subnet-"+p.operation+"-subnet.verified.json"), []byte("{}"), 0600); err != nil {
@@ -31,9 +36,9 @@ func (p *routerControllerProbe) PrepareRouter(ctx context.Context, scope Deploym
 	}
 	return []byte(`{"prepared":true}`), p.clock.Now().Add(time.Minute), nil
 }
-func (p *routerControllerProbe) InsertRouter(ctx context.Context, r provision.NetworkCreationRequest, id string, prep []byte) ([]byte, error) {
+func (p *routerControllerProbe) InsertNetworkResource(ctx context.Context, r provision.NetworkCreationRequest, id string, prep []byte) ([]byte, error) {
 	p.inserts++
-	raw, err := os.ReadFile(filepath.Join(p.directory, "deployment-router-"+p.operation+"-router.intent.json"))
+	raw, err := os.ReadFile(filepath.Join(p.directory, "deployment-"+r.ResourceID+"-"+p.operation+"-"+r.ResourceID+".intent.json"))
 	if err != nil || !bytes.Contains(raw, []byte(id)) || ctx.Err() != nil {
 		return nil, errors.New("intent missing")
 	}
@@ -43,7 +48,7 @@ func (p *routerControllerProbe) InsertRouter(ctx context.Context, r provision.Ne
 	}
 	return []byte(`{"id":"4001"}`), nil
 }
-func (p *routerControllerProbe) VerifyRouter(ctx context.Context, r provision.NetworkCreationRequest, id string, prep, response []byte, sent, received time.Time) ([]byte, error) {
+func (p *routerControllerProbe) VerifyNetworkResource(ctx context.Context, r provision.NetworkCreationRequest, id string, prep, response []byte, sent, received time.Time) ([]byte, error) {
 	return []byte(`{"verified":true}`), nil
 }
 func TestDeploymentRouterRequiresOriginalDependenciesAndSingleAttempt(t *testing.T) {
@@ -91,6 +96,71 @@ func TestDeploymentRouterRequiresOriginalDependenciesAndSingleAttempt(t *testing
 					t.Fatal("replayed original attempt")
 				}
 				if err := os.WriteFile(filepath.Join(directory.Path(), "deployment-router-"+probe.operation+"-router.verified.json"), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if len(result.JSON()) != 0 {
+					t.Fatal("changed router journal accepted")
+				}
+			} else if len(result.JSON()) != 0 {
+				t.Fatal("failed operation granted completion")
+			}
+		})
+	}
+}
+
+func TestDeploymentAddressRequiresOriginalDependenciesAndSingleAttempt(t *testing.T) {
+	for _, fault := range []string{"none", "tamper-primary", "tamper-router", "missing-router", "uncertain", "expired", "canceled", "missing-parents"} {
+		t.Run(fault, func(t *testing.T) {
+			seed, seedProbe, owner, _ := policySeedFixture(t, "")
+			directory := fixtureStateDirectory(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			network := &networkStepProvider{clock: seedProbe.clock, directory: directory.Path(), operation: seed.approval.Scope().OperationID, cancel: cancel}
+			subnet := &subnetStepProvider{clock: seedProbe.clock, directory: directory.Path(), operation: seed.approval.Scope().OperationID, resource: "subnet", cancel: cancel}
+			parents, _, err := CreateDeploymentPrivateNetwork(ctx, DeploymentPrivateNetworkOptions{Owner: owner, Approval: seed.approval, Provider: &privateNetworkProbe{network, subnet, ""}, Directory: directory, Clock: seedProbe.clock.Now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			prior, _, err := CreateDeploymentRouter(ctx, DeploymentRouterOptions{Owner: owner, Approval: seed.approval, Provider: &routerControllerProbe{clock: seedProbe.clock, directory: directory.Path(), operation: seed.approval.Scope().OperationID}, Directory: directory, Clock: seedProbe.clock.Now}, parents)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fault == "missing-router" {
+				prior = DeploymentRouterEvidence{}
+			}
+
+			probe := &routerControllerProbe{clock: seedProbe.clock, directory: directory.Path(), operation: seed.approval.Scope().OperationID, fault: fault}
+			switch fault {
+			case "expired":
+				seedProbe.clock.Advance(time.Hour)
+			case "canceled":
+				cancel()
+			case "missing-parents":
+				parents = DeploymentPrivateNetworkEvidence{}
+			}
+			opts := DeploymentRouterOptions{Owner: owner, Approval: seed.approval, Provider: probe, Directory: directory, Clock: seedProbe.clock.Now}
+			result, response, err := CreateDeploymentAddress(ctx, opts, parents, prior)
+			if (err == nil) != (fault == "none") {
+				t.Fatal("result", err)
+			}
+			want := 0
+			if fault == "none" || fault == "uncertain" {
+				want = 1
+			}
+			if probe.inserts != want {
+				t.Fatal("unexpected writes", probe.inserts)
+			}
+			if fault == "uncertain" && string(response) != `{"id":"4001"}` {
+				t.Fatal("lost uncertain response")
+			}
+			if fault == "none" {
+				if len(result.JSON()) == 0 {
+					t.Fatal("missing completion evidence")
+				}
+				if _, _, err := CreateDeploymentAddress(ctx, opts, parents, prior); err == nil || probe.inserts != 1 {
+					t.Fatal("replayed original attempt")
+				}
+				if err := os.WriteFile(filepath.Join(directory.Path(), "deployment-address-"+probe.operation+"-address.verified.json"), []byte("{}"), 0600); err != nil {
 					t.Fatal(err)
 				}
 				if len(result.JSON()) != 0 {

@@ -309,3 +309,14 @@ brackets the permission matrix with unchanged original guard reads and requires
 explicit denial of project/bucket deletion for the selected actor. This verifies
 provider response compatibility and observed enforcement; it does not create a
 lock, import production custody, or waive the trusted-administrator boundary.
+
+The next connected step reserves the reviewed private IPv4 address in the
+original primary subnet. It retains the original router and subnet controller
+handles, verifies their provider identities and records an intent before one
+regional address insertion. Verification requires the original operation and
+numeric address identity, the exact private address, and an unused `RESERVED`
+reservation. A lost response or failed readback remains an incomplete operation;
+there is no automatic retry or deletion. New address reviews include ownership
+metadata; older reviews remain readable but require regeneration for insertion.
+This internal integration does not enable public provision apply or establish
+live creation, host connectivity, or cleanup acceptance.

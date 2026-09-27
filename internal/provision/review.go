@@ -121,6 +121,7 @@ type BootImageReview struct {
 }
 
 type Review struct {
+	HostResourceReads        HostResourceReadRequirements   `json:"hostResourceReads"`
 	PolicySHA256             string                         `json:"policySha256"`
 	NetworkPermissions       []NetworkPermissionRequirement `json:"networkCreationPermissions,omitempty"`
 	MonthlyCostCeilingMicros int64                          `json:"monthlyCostCeilingMicros"`
@@ -149,6 +150,7 @@ type Review struct {
 // Plan escapes. Each Review verifies this in-process binding and independently
 // evaluates both time windows; no credential or provider observation is cached.
 type planReviewMetadata struct {
+	HostResourceReads        HostResourceReadRequirements
 	PolicySHA256             string
 	NetworkPermissions       []NetworkPermissionRequirement
 	MonthlyCostCeilingMicros int64
@@ -164,7 +166,7 @@ func makePlanReviewMetadata(c config.ProvisioningConfiguration, wire planWire) (
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(planReviewMetadata{policy.SHA256(), permissions, c.MonthlyCostCeilingMicros(), c.EnforceCostCeiling()})
+	return json.Marshal(planReviewMetadata{hostResourceReads(c), policy.SHA256(), permissions, c.MonthlyCostCeilingMicros(), c.EnforceCostCeiling()})
 }
 
 func sealPlanReview(encoded, metadata []byte) [sha256.Size]byte {
@@ -208,7 +210,7 @@ func (p Plan) Review(now time.Time) (Review, error) {
 			return Review{}, rejected("image review")
 		}
 	}
-	return Review{PolicySHA256: metadata.PolicySHA256, NetworkPermissions: metadata.NetworkPermissions, MonthlyCostCeilingMicros: metadata.MonthlyCostCeilingMicros, EnforceCostCeiling: metadata.EnforceCostCeiling, CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
+	return Review{HostResourceReads: metadata.HostResourceReads, PolicySHA256: metadata.PolicySHA256, NetworkPermissions: metadata.NetworkPermissions, MonthlyCostCeilingMicros: metadata.MonthlyCostCeilingMicros, EnforceCostCeiling: metadata.EnforceCostCeiling, CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
 }
 
 // PublicSourceInputs exposes detached review inputs only while the original

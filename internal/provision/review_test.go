@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -305,5 +306,38 @@ func TestPlanReviewSealRejectsChangedDocumentAndMetadata(t *testing.T) {
 	after, err := json.Marshal(again)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("returned review changed subsequent inspection", err)
+	}
+}
+
+func TestDeploymentReviewRequiresAttachedHostResourceReads(t *testing.T) {
+	request, _ := requestFixture(t)
+	plan, err := Compile(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse(plan.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := request.Configuration
+	want := []PermissionTarget{
+		{"compute.instances.get", "instance", c.Project(), c.Zone(), c.Instance(), "instance"},
+		{"compute.disks.get", "boot-disk", c.Project(), c.Zone(), c.Instance() + "-boot", "disk"},
+		{"compute.disks.get", "data-disk", c.Project(), c.Zone(), c.DataDisk(), "disk"},
+	}
+	for _, candidate := range []Plan{plan, parsed} {
+		view, err := candidate.Review(request.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.HostResourceReads.Principal != "serviceAccount:"+c.HostServiceAccount() || view.HostResourceReads.Principal == "user:"+request.Account || !reflect.DeepEqual(view.HostResourceReads.Targets, want) || view.ApprovalReady {
+			t.Fatal("host identity reads missing, misattributed or treated as authorization", view.HostResourceReads)
+		}
+		view.HostResourceReads.Principal = "user:" + request.Account
+		view.HostResourceReads.Targets[0].Name = "another-instance"
+		again, err := candidate.Review(request.Now)
+		if err != nil || again.HostResourceReads.Principal != "serviceAccount:"+c.HostServiceAccount() || !reflect.DeepEqual(again.HostResourceReads.Targets, want) {
+			t.Fatal("detached host requirements altered the sealed plan", err)
+		}
 	}
 }

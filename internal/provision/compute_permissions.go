@@ -73,3 +73,26 @@ func instanceCreationPermissions(c config.ProvisioningConfiguration) []Permissio
 	result = append(result, PermissionTarget{"iam.serviceAccounts.actAs", "host-identity", c.Project(), "global", c.HostServiceAccount(), "serviceAccount"})
 	return result
 }
+
+// HostResourceReadRequirements describes only the native host's resource-identity
+// reads. It is not the complete host IAM policy or proof of effective access.
+// The attached identity, rather than the operator, must have these permissions.
+type HostResourceReadRequirements struct {
+	Principal string             `json:"principal"`
+	Targets   []PermissionTarget `json:"targets"`
+}
+
+// The boot observer calls instances.get and disks.get with these exact targets:
+// https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/get
+// https://docs.cloud.google.com/compute/docs/reference/rest/v1/disks/get
+// Names identify review targets only; runtime must still match original IDs.
+func hostResourceReads(c config.ProvisioningConfiguration) HostResourceReadRequirements {
+	return HostResourceReadRequirements{
+		Principal: "serviceAccount:" + c.HostServiceAccount(),
+		Targets: []PermissionTarget{
+			{"compute.instances.get", "instance", c.Project(), c.Zone(), c.Instance(), "instance"},
+			{"compute.disks.get", "boot-disk", c.Project(), c.Zone(), c.Instance() + "-boot", "disk"},
+			{"compute.disks.get", "data-disk", c.Project(), c.Zone(), c.DataDisk(), "disk"},
+		},
+	}
+}

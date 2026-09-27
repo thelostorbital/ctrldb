@@ -38,6 +38,10 @@ func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hostConfig, err := config.ProvisioningConfigurationFromManifest(document)
+	if err != nil {
+		t.Fatal(err)
+	}
 	policy, err := config.BuildPolicySnapshot(document)
 	if err != nil {
 		t.Fatal(err)
@@ -56,10 +60,22 @@ func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
 		if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &review) != nil || review.Validity != test.state || review.EvidenceValidity != test.evidence || review.ApprovalReady || review.MonthlyCostCeilingMicros != 300000000 || !review.EnforceCostCeiling || review.DocumentSHA256 == "" || review.PolicySHA256 != policy.SHA256() || review.BootImage == nil || review.BootImage.Image.ID != "12345" {
 			t.Fatal("incorrect review", result)
 		}
+		if review.HostResourceReads.Principal != "serviceAccount:"+hostConfig.HostServiceAccount() || len(review.HostResourceReads.Targets) != 3 {
+			t.Fatal("host read requirements missing from JSON", result)
+		}
 	}
 	result = runCLI(t, offline, fixedNow, "provision", "show", "--plan", path)
 	if result.code != ExitOK || !strings.Contains(result.stdout, "Proposed policy SHA-256: "+policy.SHA256()+"; stored approval not verified") || !strings.Contains(result.stdout, "numeric ID 12345") || !strings.Contains(result.stdout, "ceiling USD 300.000000/month; enforce=true; deployment estimate unavailable") || !strings.Contains(result.stdout, "Execution unavailable") || !strings.Contains(result.stdout, "Resource instance:") || !strings.Contains(result.stdout, "Step backup-and-pitr:") || !strings.Contains(result.stdout, "Blocked:") {
 		t.Fatal(result)
+	}
+	for _, expected := range []string{
+		"Required host read for serviceAccount:" + hostConfig.HostServiceAccount() + ": compute.instances.get on instance " + hostConfig.Project() + "/" + hostConfig.Instance(),
+		"compute.disks.get on disk " + hostConfig.Project() + "/" + hostConfig.Instance() + "-boot",
+		"compute.disks.get on disk " + hostConfig.Project() + "/" + hostConfig.DataDisk(),
+	} {
+		if !strings.Contains(result.stdout, expected) {
+			t.Fatal("host read requirement missing from text", result)
+		}
 	}
 	result = runCLI(t, offline, time.Time{}, "provision", "show", "--plan", path)
 	if result.code != ExitPreconditionFailed || result.stdout != "" {

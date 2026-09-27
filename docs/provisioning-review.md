@@ -612,3 +612,18 @@ aggregate pricing check, not proof of allocation or sufficient concurrency.
 Higher concurrency requires a larger explicit count. `restoreCapacity` adds
 only VM/disk charges.
 The combined estimate remains incomplete and cannot authorize deployment.
+
+## Host resource identity reads
+
+`provision show` displays the attached host service account and its exact VM,
+boot-disk and data-disk read targets. JSON reports these in `hostResourceReads`.
+The native boot observer needs `compute.instances.get` on the VM and
+`compute.disks.get` on each disk, as specified by Google's
+[instance GET](https://docs.cloud.google.com/compute/docs/reference/rest/v1/instances/get)
+and [disk GET](https://docs.cloud.google.com/compute/docs/reference/rest/v1/disks/get)
+APIs. Operator access does not establish access for the attached host account.
+
+These requirements are reconstructed from the validated manifest and bound to
+the saved plan. They do not grant access, represent the complete host IAM
+policy, or prove effective permissions. Runtime still needs fresh permission
+checks and the original numeric resource identities. Live apply remains blocked.

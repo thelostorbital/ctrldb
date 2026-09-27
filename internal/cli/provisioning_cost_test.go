@@ -133,8 +133,8 @@ func TestProvisioningCostRejectsPartialNATAssumptionsBeforeProvider(t *testing.T
 	}
 }
 func TestProvisioningCombinedCostPreservesLimitsAndRefusesOverflow(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":1000000,"validUntil":"2026-09-01T12:02:00Z"}`)
-	nat := []byte(`{"planSha256":"same","cost":{"subtotalMicros":96400},"validUntil":"2026-09-01T12:01:00Z"}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":1000000,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	nat := []byte(`{"planSha256":"same","cost":{"subtotalMicros":96400,"usage":{"seconds":3600}},"validUntil":"2026-09-01T12:01:00Z","completeDeploymentEstimate":false}`)
 	var out bytes.Buffer
 	run := invocation{stdout: &out}
 	if code := run.writeProvisioningCombinedCost(compute, nat, 3600, true); code != ExitOK {
@@ -193,9 +193,9 @@ func TestProvisioningCostRejectsStorageForecastBeforeProvider(t *testing.T) {
 	}
 }
 func TestProvisioningStorageOutputPreservesComponentsAndLimits(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":1000000,"validUntil":"2026-09-01T12:02:00Z"}`)
-	storage := []byte(`{"planSha256":"same","subtotalMicros":123,"validUntil":"2026-09-01T12:00:30Z"}`)
-	nat := []byte(`{"planSha256":"same","cost":{"subtotalMicros":96400},"validUntil":"2026-09-01T12:01:00Z"}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":1000000,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	storage := []byte(`{"planSha256":"same","subtotalMicros":123,"validUntil":"2026-09-01T12:00:30Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	nat := []byte(`{"planSha256":"same","cost":{"subtotalMicros":96400,"usage":{"seconds":3600}},"validUntil":"2026-09-01T12:01:00Z","completeDeploymentEstimate":false}`)
 	var out bytes.Buffer
 	run := invocation{stdout: &out}
 	for _, n := range [][]byte{nil, nat} {
@@ -256,9 +256,9 @@ func TestProvisioningCopyRequiresExplicitNonnegativeBytesAndStorage(t *testing.T
 	}
 }
 func TestProvisioningCopyOutputAddsOnlyRequestedTransfer(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
-	storage := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z"}`)
-	copyCost := []byte(`{"planSha256":"same","subtotalMicros":20000,"validUntil":"2026-09-01T12:00:30Z"}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	storage := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	copyCost := []byte(`{"planSha256":"same","subtotalMicros":20000,"validUntil":"2026-09-01T12:00:30Z","completeDeploymentEstimate":false,"seconds":3600}`)
 	var out bytes.Buffer
 	run := invocation{stdout: &out}
 	if code := run.writeProvisioningStorageCost(compute, nil, storage, copyCost, 3600, true); code != ExitOK {
@@ -301,9 +301,9 @@ func TestProvisioningCostRequiresAllServiceAssumptions(t *testing.T) {
 	}
 }
 func TestProvisioningServiceOutputIncludesOnlySelectedComponents(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
-	services := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"accessOperations":10,"rotationNotifications":2}}`)
-	storage := []byte(`{"planSha256":"same","subtotalMicros":300,"validUntil":"2026-09-01T12:00:30Z"}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":60}`)
+	services := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"accessOperations":10,"rotationNotifications":2,"seconds":60},"completeDeploymentEstimate":false}`)
+	storage := []byte(`{"planSha256":"same","subtotalMicros":300,"validUntil":"2026-09-01T12:00:30Z","completeDeploymentEstimate":false,"seconds":60}`)
 	for _, s := range [][]byte{nil, storage} {
 		var out bytes.Buffer
 		run := invocation{stdout: &out}
@@ -364,9 +364,9 @@ func TestProvisioningCostRequiresBothMonitoringAssumptions(t *testing.T) {
 	}
 }
 func TestProvisioningMonitoringOutputKeepsCountsAndEarliestDeadline(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
-	monitoring := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"metricBytes":800,"queryUnits":10}}`)
-	services := []byte(`{"planSha256":"same","subtotalMicros":300,"validUntil":"2026-09-01T12:00:30Z"}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":60}`)
+	monitoring := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"metricBytes":800,"queryUnits":10,"seconds":60},"completeDeploymentEstimate":false}`)
+	services := []byte(`{"planSha256":"same","subtotalMicros":300,"validUntil":"2026-09-01T12:00:30Z","completeDeploymentEstimate":false,"usage":{"seconds":60}}`)
 	for _, svc := range [][]byte{nil, services} {
 		var out bytes.Buffer
 		run := invocation{stdout: &out}
@@ -423,8 +423,8 @@ func TestProvisioningCostRejectsArchiveForecastBeforeProvider(t *testing.T) {
 	}
 }
 func TestProvisioningArchiveOutputPreservesScopeUsageAndEarliestDeadline(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
-	archive := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"earlyDeletedBytes":100,"earlyDeleteRemainingSeconds":86400}}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":60}`)
+	archive := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"earlyDeletedBytes":100,"earlyDeleteRemainingSeconds":86400,"seconds":60},"completeDeploymentEstimate":false}`)
 	var out bytes.Buffer
 	run := invocation{stdout: &out}
 	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 60, true, nil, nil, archive); code != ExitOK {
@@ -460,8 +460,8 @@ func TestProvisioningInternetCostRejectsInvalidBytesBeforeProvider(t *testing.T)
 	}
 }
 func TestProvisioningInternetOutputIncludesMaximumAndEarliestDeadline(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
-	internet := []byte(`{"planSha256":"same","subtotalMicros":230000,"outboundBytes":1073741824,"validUntil":"2026-09-01T12:01:00Z","estimateBasis":"maximum-destination-charge-for-total-bytes"}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	internet := []byte(`{"planSha256":"same","subtotalMicros":230000,"outboundBytes":1073741824,"validUntil":"2026-09-01T12:01:00Z","estimateBasis":"maximum-destination-charge-for-total-bytes","completeDeploymentEstimate":false,"seconds":3600}`)
 	var out bytes.Buffer
 	run := invocation{stdout: &out}
 	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, internet); code != ExitOK {
@@ -504,8 +504,8 @@ func TestProvisioningCostRequiresAllNetworkLogAssumptions(t *testing.T) {
 	}
 }
 func TestProvisioningNetworkLogOutputPreservesExclusionAndCopies(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
-	logs := []byte(`{"planSha256":"same","subtotalMicros":734,"usage":{"seconds":3600,"generatedBytes":1048576,"storedBytes":2097152,"additionalRetentionBytes":0},"validUntil":"2026-09-01T12:01:00Z"}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	logs := []byte(`{"planSha256":"same","subtotalMicros":734,"usage":{"seconds":3600,"generatedBytes":1048576,"storedBytes":2097152,"additionalRetentionBytes":0},"validUntil":"2026-09-01T12:01:00Z","completeDeploymentEstimate":false}`)
 	var out bytes.Buffer
 	run := invocation{stdout: &out}
 	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, logs); code != ExitOK {
@@ -553,8 +553,8 @@ func TestProvisioningCostRejectsComputeTransferForecastBeforeProvider(t *testing
 }
 
 func TestProvisioningComputeTransferOutputIncludesScopeAndEarliestDeadline(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
-	transfer := []byte(`{"planSha256":"same","subtotalMicros":230000,"forecast":{"seconds":3600,"interzoneBytes":1073741824,"routes":[{"sourceRegion":"us-central1","destinationRegion":"us-east1","bytes":1024}]},"validUntil":"2026-09-01T12:01:00Z"}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	transfer := []byte(`{"planSha256":"same","subtotalMicros":230000,"forecast":{"seconds":3600,"interzoneBytes":1073741824,"routes":[{"sourceRegion":"us-central1","destinationRegion":"us-east1","bytes":1024}]},"validUntil":"2026-09-01T12:01:00Z","completeDeploymentEstimate":false}`)
 	var out bytes.Buffer
 	run := invocation{stdout: &out}
 	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, nil, transfer); code != ExitOK {
@@ -601,8 +601,8 @@ func TestProvisioningRestoreCostRequiresAllLifetimesAndNATCapacity(t *testing.T)
 	}
 }
 func TestProvisioningRestoreOutputRetainsUsageAndEarliestExpiry(t *testing.T) {
-	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z"}`)
-	restore := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"runs":2,"computeSecondsPerRun":300,"diskSecondsPerRun":600}}`)
+	compute := []byte(`{"planSha256":"same","subtotalMicros":100,"validUntil":"2026-09-01T12:02:00Z","completeDeploymentEstimate":false,"seconds":3600}`)
+	restore := []byte(`{"planSha256":"same","subtotalMicros":200,"validUntil":"2026-09-01T12:01:00Z","usage":{"runs":2,"computeSecondsPerRun":300,"diskSecondsPerRun":600},"completeDeploymentEstimate":false,"seconds":3600}`)
 	var out bytes.Buffer
 	run := invocation{stdout: &out}
 	if code := run.writeProvisioningStorageCost(compute, nil, nil, nil, 3600, true, nil, nil, nil, nil, nil, nil, restore); code != ExitOK {
@@ -632,6 +632,58 @@ func TestProvisioningBackupGrowthRequiresStorageAndCopyForecasts(t *testing.T) {
 		got := runCLI(t, Providers{}, fixedNow, append(append([]string{}, base...), flags...)...)
 		if got.code != ExitUsage || got.stdout != "" {
 			t.Fatal(got)
+		}
+	}
+}
+
+func TestProvisioningCostOutputsRejectPartialOrMismatchedReceipts(t *testing.T) {
+	for _, storageOutput := range []bool{false, true} {
+		for _, asJSON := range []bool{false, true} {
+			for _, fault := range []string{"short-compute", "short-nat", "missing-compute-amount", "missing-nat-amount", "missing-deadline", "missing-completeness", "complete", "foreign-plan", "overflow"} {
+				compute := map[string]any{"planSha256": "same", "seconds": 3600, "subtotalMicros": 100, "completeDeploymentEstimate": false, "validUntil": "2026-09-01T12:02:00Z"}
+				natCost := map[string]any{"subtotalMicros": 20, "usage": map[string]any{"seconds": 3600}}
+				nat := map[string]any{"planSha256": "same", "cost": natCost, "completeDeploymentEstimate": false, "validUntil": "2026-09-01T12:01:00Z"}
+				storage := []byte(`{"planSha256":"same","seconds":3600,"subtotalMicros":30,"completeDeploymentEstimate":false,"validUntil":"2026-09-01T12:01:00Z"}`)
+				switch fault {
+				case "short-compute":
+					compute["seconds"] = 60
+				case "short-nat":
+					natCost["usage"] = map[string]any{"seconds": 60}
+				case "missing-compute-amount":
+					delete(compute, "subtotalMicros")
+				case "missing-nat-amount":
+					delete(natCost, "subtotalMicros")
+				case "missing-deadline":
+					delete(nat, "validUntil")
+				case "missing-completeness":
+					delete(nat, "completeDeploymentEstimate")
+				case "complete":
+					nat["completeDeploymentEstimate"] = true
+				case "foreign-plan":
+					nat["planSha256"] = "different"
+				case "overflow":
+					natCost["subtotalMicros"] = int64(9223372036854775807)
+				}
+				primary, err := json.Marshal(compute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				secondary, err := json.Marshal(nat)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out bytes.Buffer
+				run := invocation{stdout: &out}
+				var code int
+				if storageOutput {
+					code = run.writeProvisioningStorageCost(primary, secondary, storage, nil, 3600, asJSON)
+				} else {
+					code = run.writeProvisioningCombinedCost(primary, secondary, 3600, asJSON)
+				}
+				if code != ExitError || out.Len() != 0 {
+					t.Fatal("invalid cost output", fault, storageOutput, asJSON, code)
+				}
+			}
 		}
 	}
 }

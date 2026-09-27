@@ -87,8 +87,17 @@ func (run *invocation) writeMonthlyCostComparison(plan provision.Plan, month str
 
 // Combine original opaque-provider receipts before any display redaction. No
 // saved or sanitized display document is used as spending evidence.
-func monthlyCostComponents(seconds int64, parts map[string][]byte) ([]byte, error) {
-	fail := func() ([]byte, error) { return nil, errors.New("invalid monthly cost components") }
+type provisioningCostTotal struct {
+	Plan       string
+	Subtotal   int64
+	Until      time.Time
+	Components map[string]json.RawMessage
+}
+
+func sumProvisioningCostComponents(seconds int64, parts map[string][]byte) (provisioningCostTotal, error) {
+	fail := func() (provisioningCostTotal, error) {
+		return provisioningCostTotal{}, errors.New("invalid deployment cost components")
+	}
 	if seconds < 60 || len(parts["computeAndDisks"]) == 0 {
 		return fail()
 	}
@@ -138,6 +147,14 @@ func monthlyCostComponents(seconds int64, parts map[string][]byte) ([]byte, erro
 		}
 		components[name] = raw
 	}
+	return provisioningCostTotal{plan, total, until, components}, nil
+}
+
+func monthlyCostComponents(seconds int64, parts map[string][]byte) ([]byte, error) {
+	total, err := sumProvisioningCostComponents(seconds, parts)
+	if err != nil {
+		return nil, err
+	}
 	return json.Marshal(struct {
 		Schema     string                     `json:"schema"`
 		Plan       string                     `json:"planSha256"`
@@ -147,7 +164,7 @@ func monthlyCostComponents(seconds int64, parts map[string][]byte) ([]byte, erro
 		Complete   bool                       `json:"completeDeploymentEstimate"`
 		Until      time.Time                  `json:"validUntil"`
 		Components map[string]json.RawMessage `json:"components"`
-	}{"MonthlyComponentForecastV1", plan, seconds, "USD", total, false, until, components})
+	}{"MonthlyComponentForecastV1", total.Plan, seconds, "USD", total.Subtotal, false, total.Until, total.Components})
 }
 
 // Each provider receipt places its interval in its own schema. Do not search

@@ -10,7 +10,6 @@ import (
 	"flag"
 	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
-	"math"
 	"strings"
 	"time"
 
@@ -458,26 +457,12 @@ func (run *invocation) costTime(notBefore time.Time) (time.Time, error) {
 }
 
 func (run *invocation) writeProvisioningCombinedCost(compute, nat []byte, seconds int64, asJSON bool) int {
-	var first struct {
-		Subtotal int64     `json:"subtotalMicros"`
-		Until    time.Time `json:"validUntil"`
-		Plan     string    `json:"planSha256"`
-	}
-	var second struct {
-		Cost struct {
-			Subtotal int64 `json:"subtotalMicros"`
-		} `json:"cost"`
-		Until time.Time `json:"validUntil"`
-		Plan  string    `json:"planSha256"`
-	}
-	if json.Unmarshal(compute, &first) != nil || json.Unmarshal(nat, &second) != nil || first.Plan == "" || first.Plan != second.Plan || first.Subtotal < 0 || second.Cost.Subtotal < 0 || first.Subtotal > math.MaxInt64-second.Cost.Subtotal {
+	totalCost, err := sumProvisioningCostComponents(seconds, map[string][]byte{"computeAndDisks": compute, "publicNAT": nat})
+	if err != nil || len(nat) == 0 {
 		return ExitError
 	}
-	total := first.Subtotal + second.Cost.Subtotal
-	until := first.Until
-	if second.Until.Before(until) {
-		until = second.Until
-	}
+	total, until := totalCost.Subtotal, totalCost.Until
+
 	if asJSON {
 		return run.writeJSON(struct {
 			Schema   string          `json:"schema"`
@@ -490,7 +475,7 @@ func (run *invocation) writeProvisioningCombinedCost(compute, nat []byte, second
 			Until    time.Time       `json:"validUntil"`
 			Compute  json.RawMessage `json:"computeAndDisks"`
 			NAT      json.RawMessage `json:"publicNAT"`
-		}{"PlannedComputeAndNATCostV1", first.Plan, false, "compute-disks-and-public-nat-only", "USD", seconds, total, until, compute, nat})
+		}{"PlannedComputeAndNATCostV1", totalCost.Plan, false, "compute-disks-and-public-nat-only", "USD", seconds, total, until, compute, nat})
 	}
 	run.outputf("Compute, disk and public NAT subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
 	run.outputf("NAT quantities are explicit forecast assumptions, not observed allocation. Incomplete deployment estimate: outbound transfer, backup storage, replication, logging, secrets and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")
@@ -528,71 +513,15 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 		return ExitError
 	}
 
-	type component struct {
-		Plan     string    `json:"planSha256"`
-		Subtotal int64     `json:"subtotalMicros"`
-		Until    time.Time `json:"validUntil"`
-		Cost     struct {
-			Subtotal int64 `json:"subtotalMicros"`
-		} `json:"cost"`
-	}
-	var base component
-	if json.Unmarshal(compute, &base) != nil || base.Plan == "" || base.Subtotal < 0 || base.Until.IsZero() {
+	totalCost, err := sumProvisioningCostComponents(seconds, map[string][]byte{
+		"computeAndDisks": compute, "publicNAT": nat, "storage": storage, "backupCopy": copyCost,
+		"protectionServices": services, "monitoring": monitoring, "auditArchive": archive,
+		"premiumInternet": internet, "networkLogs": networkLogs, "computeTransfer": transfer, "restoreCapacity": restore,
+	})
+	if err != nil {
 		return ExitError
 	}
-	total, until := base.Subtotal, base.Until
-	type part struct {
-		raw    []byte
-		nested bool
-	}
-	var parts []part
-	if len(storage) > 0 {
-		parts = append(parts, part{storage, false})
-	}
-	if len(services) > 0 {
-		parts = append(parts, part{services, false})
-	}
-	if len(monitoring) > 0 {
-		parts = append(parts, part{monitoring, false})
-	}
-	if len(archive) > 0 {
-		parts = append(parts, part{archive, false})
-	}
-	if len(internet) > 0 {
-		parts = append(parts, part{internet, false})
-	}
-	if len(networkLogs) > 0 {
-		parts = append(parts, part{networkLogs, false})
-	}
-	if len(transfer) > 0 {
-		parts = append(parts, part{transfer, false})
-	}
-	if len(restore) > 0 {
-		parts = append(parts, part{restore, false})
-	}
-	if len(nat) > 0 {
-		parts = append(parts, part{nat, true})
-	}
-	if len(copyCost) > 0 {
-		parts = append(parts, part{copyCost, false})
-	}
-	for _, p := range parts {
-		var c component
-		if json.Unmarshal(p.raw, &c) != nil || c.Plan != base.Plan || c.Until.IsZero() {
-			return ExitError
-		}
-		amount := c.Subtotal
-		if p.nested {
-			amount = c.Cost.Subtotal
-		}
-		if amount < 0 || total > math.MaxInt64-amount {
-			return ExitError
-		}
-		total += amount
-		if c.Until.Before(until) {
-			until = c.Until
-		}
-	}
+	total, until := totalCost.Subtotal, totalCost.Until
 	schema := "PlannedInfrastructureAndStorageCostV1"
 	scope := "compute-disks-standard-storage-and-optional-public-nat"
 	if len(storage) == 0 {
@@ -650,7 +579,7 @@ func (run *invocation) writeProvisioningStorageCost(compute, nat, storage, copyC
 			Restore     json.RawMessage `json:"restoreCapacity,omitempty"`
 			Transfer    json.RawMessage `json:"computeTransfer,omitempty"`
 			NetworkLogs json.RawMessage `json:"networkLogs,omitempty"`
-		}{schema, base.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost, services, monitoring, archive, internet, restore, transfer, networkLogs})
+		}{schema, totalCost.Plan, false, scope, "USD", seconds, total, until, compute, nat, storage, copyCost, services, monitoring, archive, internet, restore, transfer, networkLogs})
 	}
 	run.outputf("Compute, disk and requested service subtotal: USD %d.%06d for %d seconds; quote valid until %s", total/1000000, total%1000000, seconds, until.Format(time.RFC3339))
 	run.outputf("Workload quantities are explicit forecast assumptions, not observed usage. Include copy/list/metadata operations in bucket forecasts. Incomplete deployment estimate: other transfer routes, other storage classes and other services remain unpriced. This subtotal cannot authorize apply or establish compliance with the monthly cost ceiling.")

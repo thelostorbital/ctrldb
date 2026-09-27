@@ -208,7 +208,7 @@ func TestProvisioningApprovalRechecksClockAndCancellationAtWrite(t *testing.T) {
 }
 
 func TestProvisioningApprovalBindsReviewedCostAndRejectsChangedHash(t *testing.T) {
-	for _, fault := range []string{"none", "hash", "missing-hash", "expired", "expired-before-write", "plan-evidence-expired"} {
+	for _, fault := range []string{"none", "hash", "missing-hash", "expired", "expired-before-write", "plan-evidence-expired", "storage", "storage-incomplete"} {
 		t.Run(fault, func(t *testing.T) {
 			args, path, plan := provisioningApprovalArguments(t)
 			review, err := plan.Review(fixedNow)
@@ -242,6 +242,18 @@ func TestProvisioningApprovalBindsReviewedCostAndRejectsChangedHash(t *testing.T
 			if fault != "missing-hash" {
 				args = append(args, "--approve-cost", approvedHash)
 			}
+			if fault == "storage" || fault == "storage-incomplete" {
+				args = append(args, "--retain-bootstrap-buckets")
+				if fault == "storage" {
+					guard := []byte(`{"review":"guard"}`)
+					guardPath := filepath.Join(filepath.Dir(path), "guard.json")
+					if err := os.WriteFile(guardPath, guard, 0600); err != nil {
+						t.Fatal(err)
+					}
+					h := sha256.Sum256(guard)
+					args = append(args, "--guard-policy", guardPath, "--approve-guard", hex.EncodeToString(h[:]), "--trust-guard-administrators")
+				}
+			}
 			if fault == "expired-before-write" {
 				calls := 0
 				var out, errOut bytes.Buffer
@@ -262,7 +274,7 @@ func TestProvisioningApprovalBindsReviewedCostAndRejectsChangedHash(t *testing.T
 				return
 			}
 			got := runCLI(t, Providers{}, at, args...)
-			if fault != "none" && fault != "plan-evidence-expired" {
+			if fault != "none" && fault != "plan-evidence-expired" && fault != "storage" {
 				if got.code == ExitOK || got.stdout != "" {
 					t.Fatal("invalid attachment accepted", got)
 				}
@@ -287,6 +299,11 @@ func TestProvisioningApprovalBindsReviewedCostAndRejectsChangedHash(t *testing.T
 				t.Fatal(err)
 			}
 			a, err := control.ParseDeploymentApproval(saved)
+			if fault == "storage" {
+				if _, ok := a.StorageConsent(); err != nil || !ok {
+					t.Fatal("storage consent missing", err)
+				}
+			}
 			if err != nil || a.CostReviewSHA256() != hash || !bytes.Equal(a.CostReviewJSON(), raw) || !strings.Contains(got.stdout, hash) {
 				t.Fatal("review binding lost", err, got)
 			}

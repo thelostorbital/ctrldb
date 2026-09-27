@@ -22,9 +22,18 @@ func (run *invocation) approveProvisioning(args []string) int {
 	project := set.String("project", "", "explicit project matching the plan")
 	costPath := set.String("cost-review", "", "private forecast written by provision cost --review-out")
 	approvedCost := set.String("approve-cost", "", "SHA-256 of the exact reviewed forecast bytes")
+	guardPath := set.String("guard-policy", "", "private readback of the existing project deletion guard")
+	guardHash := set.String("approve-guard", "", "SHA-256 of the exact reviewed guard readback")
+	retain := set.Bool("retain-bootstrap-buckets", false, "accept retaining the planned audit/control buckets after failure; no automatic rollback deletion")
+	trust := set.Bool("trust-guard-administrators", false, "accept that trusted administrators preserve the guard throughout the operation")
 	output := set.String("approval-out", "", "create-only local consent artifact (0600)")
 	asJSON := set.Bool("json", false, "emit local consent summary")
 	if err := set.Parse(args); err != nil || set.NArg() != 0 || *input == "" || *approved == "" || *account == "" || *project == "" || *output == "" || (*costPath == "") != (*approvedCost == "") {
+		return ExitUsage
+	}
+	storageRequested := *guardPath != "" || *guardHash != "" || *retain || *trust
+	if storageRequested && (*guardPath == "" || *guardHash == "" || !*retain || !*trust || *costPath == "") {
+		run.errorf("storage consent requires --guard-policy, --approve-guard, --retain-bootstrap-buckets, --trust-guard-administrators and cost consent")
 		return ExitUsage
 	}
 	if run.environment.Context.Err() != nil {
@@ -58,7 +67,16 @@ func (run *invocation) approveProvisioning(args []string) int {
 			run.errorf("read cost review: %v", readErr)
 			return ExitPreconditionFailed
 		}
-		approval, err = control.PrepareDeploymentCostApproval(plan, operation, *account, *project, *approved, cost, *approvedCost, at)
+		if storageRequested {
+			guard, readErr := readLocalArtifact(*guardPath, 64<<10)
+			if readErr != nil {
+				run.errorf("read guard policy: %v", readErr)
+				return ExitPreconditionFailed
+			}
+			approval, err = control.PrepareDeploymentStorageApproval(plan, operation, *account, *project, *approved, cost, *approvedCost, control.DeploymentStorageConsent{GuardPolicy: guard, GuardSHA256: *guardHash, RetainBootstrapBuckets: *retain, TrustGuardAdministrators: *trust}, at)
+		} else {
+			approval, err = control.PrepareDeploymentCostApproval(plan, operation, *account, *project, *approved, cost, *approvedCost, at)
+		}
 	} else {
 		approval, err = control.PrepareDeploymentApproval(plan, operation, *account, *project, *approved, at)
 	}

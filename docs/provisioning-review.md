@@ -201,6 +201,25 @@ never edit timestamps. The approval binds the exact forecast bytes and hash to
 the operation. It does not import saved prices as live provider evidence, prove
 complete workload coverage, guarantee a final bill, or enable deployment apply.
 
+Storage bootstrap also requires an explicit consequence choice. With cost
+consent, `provision approve` accepts these four flags together:
+
+```sh
+--guard-policy reviewed-guard.json --approve-guard <exact-file-sha256> \
+--retain-bootstrap-buckets --trust-guard-administrators
+```
+
+The guard file is a private JSON readback of an existing project deletion-deny
+policy. The provider gate checks its exact identity and settings again; these
+flags neither install nor change that policy. The operator accepts that trusted
+administrators preserve it during the operation. Retention consent applies to
+the exact audit/control buckets in the approved plan, including indefinite
+retention after an interrupted or unsuccessful bootstrap. Preserve the operation
+records and investigate before any cleanup; this is not permission to delete
+an existing bucket or retry an uncertain insertion. Retained data can continue
+to incur storage charges. The later irreversible audit-retention lock requires
+its own checked execution step. Recording these choices does not enable apply.
+
 To check a later price observation against this approval, repeat the same
 `provision cost` command and forecast inputs with
 `--approval deployment-approval.json`. All eleven groups and `--cost-month`

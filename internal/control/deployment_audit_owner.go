@@ -31,6 +31,15 @@ func (p deploymentAuditOwnerPreparation) validFor(s *deploymentAuditBucketStep, 
 	if s == nil || p.identity == nil || len(p.document) == 0 || !s.approval.ValidAt(at) || p.scope != s.approval.Scope() || at.Before(p.preparedAt) || !at.Before(p.validUntil) || !p.validUntil.Equal(s.approval.ValidUntil()) {
 		return false
 	}
+	return p.unchangedFor(s)
+}
+
+// Persistence of an ambiguous response still requires original local custody,
+// even when the provider call exhausted its authority deadline.
+func (p deploymentAuditOwnerPreparation) unchangedFor(s *deploymentAuditBucketStep) bool {
+	if s == nil || p.identity == nil || len(p.document) == 0 || p.scope != s.approval.Scope() {
+		return false
+	}
 	evidence, err := s.creationEvidence(s.approval)
 	if err != nil {
 		return false

@@ -121,6 +121,17 @@ class DeploymentLockInsertSDKTest(unittest.TestCase):
                 with self.subTest(name=name, status=status):
                     self.run_bridge(status, 0, "policy/staging/" + name, content)
 
+    def test_audit_owner_uses_generation_zero_and_preserves_payload(self):
+        # Transport contract only; this cannot fabricate controller custody or
+        # establish deployment spending/cleanup admission.
+        content = json.dumps(dict(Schema="DeploymentAuditOwnerIntentV1",
+                                  ParticipantID="1" * 32), separators=(",", ":")).encode()
+        for status in (200, 403, 409, 412, 429, 500, 503, "transport"):
+            with self.subTest(status=status):
+                self.run_bridge(status, 0,
+                                "operations/staging/op-1111111111111111/deployment/owner.json",
+                                content)
+
     def test_no_retry_on_precondition_permission_or_transient_failure(self):
         for status in (403, 404, 409, 412, 429, 500, 503, "transport"):
             with self.subTest(status=status):

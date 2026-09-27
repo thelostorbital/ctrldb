@@ -629,7 +629,7 @@ func (boundary *processBoundary) insertDeploymentLock(ctx context.Context, runti
 	return boundary.insertDeploymentObject(ctx, runtime, data)
 }
 
-// Only closed lock and initial-policy target renderers call this transport.
+// Only closed lock, initial-policy and audit-owner target renderers call this transport.
 // Data is never accepted from a CLI, saved request, or arbitrary upload API.
 func (boundary *processBoundary) insertDeploymentObject(ctx context.Context, runtime sdkRuntime, data []byte) ([]byte, error) {
 	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) {
@@ -655,6 +655,21 @@ func (boundary *processBoundary) insertDeploymentPolicy(ctx context.Context, run
 	raw, err := boundary.insertDeploymentObject(ctx, runtime, data)
 	if err != nil {
 		return raw, errDeploymentPolicyInsert
+	}
+	return raw, nil
+}
+
+// insertDeploymentAuditOwner accepts only the original creation-bound owner
+// intent. Admission and durable intent belong to the controller/provider adapter;
+// this transport never retries and returns partial original output on failure.
+func (boundary *processBoundary) insertDeploymentAuditOwner(ctx context.Context, runtime sdkRuntime, target sdkDeploymentAuditOwnerInsertTarget, at time.Time) ([]byte, error) {
+	data, err := target.requestJSON(at)
+	if err != nil {
+		return nil, errDeploymentAuditOwnerInsert
+	}
+	raw, err := boundary.insertDeploymentObject(ctx, runtime, data)
+	if err != nil {
+		return raw, errDeploymentAuditOwnerInsert
 	}
 	return raw, nil
 }

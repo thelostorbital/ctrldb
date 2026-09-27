@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/pricing"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -86,12 +87,7 @@ func bindDeploymentCostEvidence(p provision.Plan, projectNumber string, seconds 
 	if parts.internet.outboundBytes < parts.nat.usage.OutboundBytes {
 		return fail()
 	}
-	// VM-seconds include full per-run lifetimes, including tails beyond the
-	// forecast window. This does not establish a concurrency or allocation cap.
-	needed := new(big.Int).Mul(big.NewInt(parts.restore.usage.Runs), big.NewInt(parts.restore.usage.ComputeSecondsPerRun))
-	needed.Add(needed, big.NewInt(seconds))
-	supplied := new(big.Int).Mul(big.NewInt(parts.nat.usage.AssignedVMs), big.NewInt(seconds))
-	if supplied.Cmp(needed) < 0 || (parts.restore.usage.Runs > 0 && parts.nat.usage.AssignedVMs < 2) {
+	if !parts.restore.usage.NATVMTimeCoveredBy(parts.nat.usage) {
 		return fail()
 	}
 	quotes := []PricingQuote{parts.copy.quote}
@@ -159,4 +155,21 @@ func bindDeploymentCostEvidence(p provision.Plan, projectNumber string, seconds 
 		return fail()
 	}
 	return v, nil
+}
+
+// NATVMTimeCoveredBy checks one forecast's assigned-VM seconds against the
+// primary interval plus every restore's full VM lifetime, including tails
+// beyond that interval. It is a necessary cost-coverage check, not evidence of
+// actual NAT allocation, concurrency limits, address lifetime or safe cleanup.
+func (u RestoreComputeUsage) NATVMTimeCoveredBy(nat pricing.PublicNATUsage) bool {
+	if !u.Valid() || nat.Seconds < 60 || nat.AssignedVMs < 1 || (u.Runs > 0 && nat.AssignedVMs < 2) {
+		return false
+	}
+	if _, _, err := nat.BaseQuantity(pricing.PublicNATGateway); err != nil {
+		return false
+	}
+	needed := new(big.Int).Mul(big.NewInt(u.Runs), big.NewInt(u.ComputeSecondsPerRun))
+	needed.Add(needed, big.NewInt(nat.Seconds))
+	supplied := new(big.Int).Mul(big.NewInt(nat.AssignedVMs), big.NewInt(nat.Seconds))
+	return supplied.Cmp(needed) >= 0
 }

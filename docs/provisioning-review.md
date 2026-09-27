@@ -603,6 +603,12 @@ receipts preserve the earliest evidence deadline.
 Include restore NAT, internet/private traffic, bucket requests/downloads,
 logging, monitoring and secret usage in the corresponding forecasts separately.
 When NAT is included and the run count is positive, `--nat-assigned-vms` must
-be at least two to cover the primary plus a restore VM; higher concurrency
-requires a larger explicit count. `restoreCapacity` adds only VM/disk charges.
+be at least two to cover the primary plus a restore VM. Its total assigned-VM
+seconds must also cover the primary interval plus every restore's full VM
+lifetime, including time beyond the forecast interval. For example, a one-hour
+interval plus one two-hour restore needs at least three assigned-VM hours;
+a two-VM, one-hour NAT forecast is rejected before provider reads. This is an
+aggregate pricing check, not proof of allocation or sufficient concurrency.
+Higher concurrency requires a larger explicit count. `restoreCapacity` adds
+only VM/disk charges.
 The combined estimate remains incomplete and cannot authorize deployment.

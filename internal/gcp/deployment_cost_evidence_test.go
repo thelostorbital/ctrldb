@@ -182,3 +182,34 @@ func TestDeploymentCostEvidenceRequiresAllGroupsAndCommonScope(t *testing.T) {
 		t.Fatal("component expiry widened", err)
 	}
 }
+
+func TestRestoreNATVMTimeCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name                               string
+		seconds, runs, compute, disks, vms int64
+		want                               bool
+	}{
+		{"primary only", 3600, 0, 60, 60, 1, true},
+		{"restore exactly covered", 3600, 1, 3600, 7200, 2, true},
+		{"restore exceeds window", 3600, 1, 7200, 7200, 2, false},
+		{"tail covered", 3600, 1, 7200, 10800, 3, true},
+		{"multiple runs exact", 3600, 2, 1800, 1800, 2, true},
+		{"multiple runs short", 3600, 2, 1801, 1801, 2, false},
+		{"restore needs second VM", 3600, 1, 60, 60, 1, false},
+		{"invalid restore", 3600, 1, 120, 60, 2, false},
+		{"no primary", 3600, 0, 60, 60, 0, false},
+		{"short interval", 59, 0, 60, 60, 1, false},
+		{"outside NAT profile", 3600, 1, 60, 60, 33, false},
+		{"above int64 exact", math.MaxInt64, 1, math.MaxInt64, math.MaxInt64, 2, true},
+		{"above int64 insufficient", math.MaxInt64, 32, math.MaxInt64, math.MaxInt64, 32, false},
+		{"multiplication overflow", 3600, math.MaxInt64, math.MaxInt64, math.MaxInt64, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restore := RestoreComputeUsage{Runs: tc.runs, ComputeSecondsPerRun: tc.compute, DiskSecondsPerRun: tc.disks}
+			nat := pricing.PublicNATUsage{Seconds: tc.seconds, AssignedVMs: tc.vms, ExternalIPs: 1}
+			if got := restore.NATVMTimeCoveredBy(nat); got != tc.want {
+				t.Fatal("incorrect primary/restore VM-time coverage", got)
+			}
+		})
+	}
+}

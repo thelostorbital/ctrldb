@@ -687,3 +687,32 @@ func TestProvisioningCostOutputsRejectPartialOrMismatchedReceipts(t *testing.T) 
 		}
 	}
 }
+
+func TestProvisioningRestoreNATCoversFullLifetimesBeforeProvider(t *testing.T) {
+	missingPlan := filepath.Join(t.TempDir(), "missing.json")
+	for _, tc := range []struct {
+		name               string
+		runs, compute, vms int64
+		valid              bool
+	}{
+		{"tail underpriced", 1, 7200, 2, false},
+		{"tail covered", 1, 7200, 3, true},
+		{"two runs exact", 2, 1800, 2, true},
+		{"two runs short", 2, 1801, 2, false},
+		{"explicit zero runs", 0, 60, 1, true},
+		{"overflow", 9223372036854775807, 9223372036854775807, 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runCLI(t, Providers{}, fixedNow, "provision", "cost", "--plan", missingPlan, "--account", fixtureAccount, "--gcloud", "/nonexistent/gcloud", "--seconds", "3600",
+				"--restore-runs", fmt.Sprint(tc.runs), "--restore-compute-seconds-per-run", fmt.Sprint(tc.compute), "--restore-disk-seconds-per-run", fmt.Sprint(tc.compute),
+				"--nat-assigned-vms", fmt.Sprint(tc.vms), "--nat-external-ips", "1", "--nat-inbound-bytes", "0", "--nat-outbound-bytes", "0")
+			if tc.valid {
+				if got.code != ExitPreconditionFailed || !strings.Contains(got.stderr, "read deployment plan") || got.stdout != "" {
+					t.Fatal("valid coverage rejected before plan read", got)
+				}
+			} else if got.code != ExitUsage || got.stdout != "" || !strings.Contains(got.stderr, "NAT assigned-VM time must cover") || strings.Contains(got.stderr, "read deployment plan") {
+				t.Fatal("undercoverage reached plan/provider boundary or lacks explanation", got)
+			}
+		})
+	}
+}

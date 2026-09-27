@@ -134,7 +134,11 @@ func (run *invocation) provisioningCost(args []string) int {
 	}
 	natUsage := pricing.PublicNATUsage{Seconds: *seconds, AssignedVMs: *natVMs, ExternalIPs: *natIPs, InboundBytes: *natInbound, OutboundBytes: *natOutbound}
 	if natRequested {
-		if _, _, err := natUsage.BaseQuantity(pricing.PublicNATGateway); err != nil || *natVMs < 1 || (restoreRequested && *restoreRuns > 0 && *natVMs < 2) || (internetRequested && *internetBytes > *natOutbound) {
+		if _, _, err := natUsage.BaseQuantity(pricing.PublicNATGateway); err != nil || *natVMs < 1 || (internetRequested && *internetBytes > *natOutbound) {
+			return ExitUsage
+		}
+		if restoreRequested && !restoreUsage.NATVMTimeCoveredBy(natUsage) {
+			run.errorf("NAT assigned-VM time must cover the primary interval and every restore's full VM lifetime")
 			return ExitUsage
 		}
 	}

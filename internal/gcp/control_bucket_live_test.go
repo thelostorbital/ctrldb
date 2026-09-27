@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -65,13 +66,41 @@ func TestLiveSDKControlBucketReadback(t *testing.T) {
 	if err != nil {
 		t.Fatal("SDK runtime unavailable")
 	}
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: in.Account, project: in.Project, projectNumber: in.ProjectNumber})
-	if err != nil || common.projectNumber != in.ProjectNumber {
-		t.Fatal("original project identity unavailable")
-	}
 	profile, request, err := controlBucketSubmissionRequest(s.target)
 	if err != nil {
 		t.Fatal("original target rejected")
+	}
+	var guard *deploymentDeletionGuardRequest
+	var originalGuard []byte
+	if guardPath := os.Getenv("CTRLDB_LIVE_DELETION_GUARD"); guardPath != "" {
+		if os.Getenv("CTRLDB_LIVE_CONTROL_LOCK_ENVIRONMENT") == "" {
+			t.Fatal("guard verification requires an explicit lock environment")
+		}
+		guardRaw, err := os.ReadFile(guardPath)
+		var request deploymentDeletionGuardRequest
+		if err != nil || len(guardRaw) > 128<<10 || decodeProviderJSON(guardRaw, &request, false) != nil || request.Account != in.Account || request.Project != in.Project || request.ProjectNumber != in.ProjectNumber {
+			t.Fatal("guard must match the original control project and actor")
+		}
+		originalGuard, err = parseDeploymentDeletionGuard(request.Original, request, time.Now().UTC())
+		if err != nil {
+			t.Fatal("original guard rejected")
+		}
+		guard = &request
+	}
+	readIdentity := func(expected commandContext) (commandContext, error) {
+		if guard == nil {
+			current, _, err := c.readSDKIdentity(ctx, runtime, expected)
+			return current, err
+		}
+		current, policy, err := c.readSDKGuardedIdentity(ctx, runtime, expected, *guard)
+		if err != nil || !bytes.Equal(policy, originalGuard) {
+			return commandContext{}, errBackupDeny
+		}
+		return current, nil
+	}
+	common, err := readIdentity(commandContext{account: in.Account, project: in.Project, projectNumber: in.ProjectNumber})
+	if err != nil || common.projectNumber != in.ProjectNumber {
+		t.Fatal("original project/guard identity unavailable")
 	}
 	checkBucket := func() {
 		metadata, err := c.run(ctx, "LiveOriginalControlBucket", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
@@ -96,13 +125,19 @@ func TestLiveSDKControlBucketReadback(t *testing.T) {
 			probe := backupAccessProbe{Probe: IAMProbe{StepID: "deployment-ownership", Principal: in.Account, Permission: permission, FullResourceName: "//storage.googleapis.com/" + bucket, ResourceName: bucket + "/objects/" + name.String(), ResourceType: "storage.googleapis.com/Object", ResourceService: "storage.googleapis.com"}, Expectation: backupAccessGranted}
 			probes = append(probes, probe)
 		}
+		if guard != nil {
+			probes = append(probes, deploymentControlDeletionProbes(*guard, s.original)...)
+		}
 		if _, err := reader.readDecisions(ctx, probes); err != nil {
 			t.Fatal("exact lock-object permission matrix not proven", err)
 		}
 		t.Log("exact lock get/create/overwrite permissions verified; no lock created or acquired")
 	}
 	checkBucket()
-	final, _, err := c.readSDKIdentity(ctx, runtime, common)
+	if guard != nil {
+		t.Log("original guard bracket and explicit current-actor project/bucket deletion denial verified; trusted-admin assumption, no mutation authority")
+	}
+	final, err := readIdentity(common)
 	if err != nil || final != common || ctx.Err() != nil {
 		t.Fatal("identity drift or expired readback")
 	}

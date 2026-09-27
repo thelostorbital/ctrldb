@@ -10,8 +10,9 @@ import (
 )
 
 // A readback pin is not creation custody or proof of propagation. Admission must
-// separately establish original ownership, effective denial and protection of
-// the guard itself. This reader never installs, repairs or deletes a policy.
+// separately establish original ownership and effective denial under the
+// documented trusted-administrator boundary. This reader never installs,
+// repairs or deletes a policy.
 type deploymentDeletionGuardRequest struct {
 	Account, Project, ProjectNumber, PolicyID string
 	Original                                  json.RawMessage

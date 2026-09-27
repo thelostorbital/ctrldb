@@ -114,6 +114,15 @@ func controlSubmissionFromCreation(raw []byte, approval control.DeploymentApprov
 // credentials, original incarnation and exact lock permissions. An expired
 // historical readback never extends approval or substitutes for these live reads.
 func (c *ReadClient) observeCreatedControlAccess(ctx context.Context, approval control.DeploymentApproval, evidence control.DeploymentControlBucketCreationEvidence) (deploymentControlAccess, error) {
+	return c.observeCreatedControlAccessWithGuard(ctx, approval, evidence, nil)
+}
+
+func (c *ReadClient) observeCreatedGuardedControlAccess(ctx context.Context, approval control.DeploymentApproval, evidence control.DeploymentControlBucketCreationEvidence, guard deploymentDeletionGuardRequest) (deploymentControlAccess, error) {
+	guard.Original = bytes.Clone(guard.Original)
+	return c.observeCreatedControlAccessWithGuard(ctx, approval, evidence, &guard)
+}
+
+func (c *ReadClient) observeCreatedControlAccessWithGuard(ctx context.Context, approval control.DeploymentApproval, evidence control.DeploymentControlBucketCreationEvidence, guard *deploymentDeletionGuardRequest) (deploymentControlAccess, error) {
 	fail := func() (deploymentControlAccess, error) { return deploymentControlAccess{}, errControlBucketInsert }
 	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil {
 		return fail()
@@ -123,7 +132,7 @@ func (c *ReadClient) observeCreatedControlAccess(ctx context.Context, approval c
 	if err != nil {
 		return fail()
 	}
-	access, err := c.observeDeploymentControlAccess(ctx, approval, submission.original)
+	access, err := c.observeDeploymentControlAccessWithGuard(ctx, approval, submission.original, guard)
 	at := c.clock().UTC()
 	if err != nil || ctx.Err() != nil || at.Before(started) || access.projectNumber != submission.projectNumber || !access.freshFor(approval, submission.original, at) {
 		return fail()

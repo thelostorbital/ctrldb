@@ -33,7 +33,7 @@ func backupAccessSDKRow(t *testing.T, common commandContext, probe IAMProbe, raw
 
 // A fake interpreter behind the real process boundary requires each exact JSON
 // target. Unknown tuples fail instead of returning a generic permission grant.
-func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []backupAccessSDKFixture) string {
+func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []backupAccessSDKFixture, guards ...deploymentDeletionGuardRequest) string {
 	t.Helper()
 	python := filepath.Join(t.TempDir(), "python")
 	script := "#!/bin/sh\n[ \"$1\" = '-I' ] || exit 9\n[ \"$2\" = '-S' ] || exit 9\n[ \"$3\" = '-c' ] || exit 9\nprintf 'sdk-context\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\ncase \"$6\" in\n"
@@ -74,6 +74,11 @@ func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []back
 			t.Fatal("unsafe fixture path")
 		}
 		script += "'" + string(identityTarget) + "') project=$('" + c.boundary.resolvedExecutable + "' projects describe " + first.Project + "); test $? -eq 0 || exit 9; printf '%s%s%s' '" + strings.TrimSuffix(string(prefix), "}") + ",\"project\":' \"$project\" '}';;\n"
+
+		for _, guard := range guards {
+			target, _ := json.Marshal(sdkIdentitySnapshotTarget{Account: first.Account, Project: first.Project, Guard: &sdkIdentityGuardTarget{guard.ProjectNumber, guard.PolicyID}})
+			script += "'" + string(target) + "') project=$('" + c.boundary.resolvedExecutable + "' projects describe " + first.Project + "); test $? -eq 0 || exit 9; guard=$('" + c.boundary.resolvedExecutable + "' iam policies get " + guard.PolicyID + "); test $? -eq 0 || exit 9; printf '%s%s%s%s%s' '{\"identity\":" + strings.TrimSuffix(string(prefix), "}") + ",\"project\":' \"$project\" '},\"guard\":' \"$guard\" '}';;\n"
+		}
 	}
 	script += "*) exit 9;;\nesac\n"
 	if err := os.WriteFile(python, []byte(script), 0700); err != nil {

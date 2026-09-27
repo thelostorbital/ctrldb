@@ -817,7 +817,8 @@ func (boundary *processBoundary) runSDKIAMContext(ctx context.Context, request r
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
-// runSDKIdentitySnapshot executes the fixed account/configuration/project reader.
+// runSDKIdentitySnapshot executes the fixed identity reader and optional exact
+// project-attached guard GET. Both variants are read-only and size-bounded.
 func (boundary *processBoundary) runSDKIdentitySnapshot(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkIdentitySnapshotTarget) (runner.Result, error) {
 	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
 		return runner.Result{}, &processFailure{kind: processFailureInvalid}

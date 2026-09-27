@@ -23,6 +23,7 @@ type deploymentControlAccess struct {
 	projectNumber          string
 	observedAt, validUntil time.Time
 	document               []byte
+	guardSHA256            string
 }
 
 func (v deploymentControlAccess) JSON() []byte { return bytes.Clone(v.document) }
@@ -165,6 +166,10 @@ func compareReviewedInitialBucket(raw []byte, profile provision.BucketStoragePro
 // Uniform access is required because Troubleshooter does not evaluate ACLs.
 // https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access
 func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a control.DeploymentApproval, original control.BucketDescriptor) (deploymentControlAccess, error) {
+	return c.observeDeploymentControlAccessWithGuard(ctx, a, original, nil)
+}
+
+func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context, a control.DeploymentApproval, original control.BucketDescriptor, guard *deploymentDeletionGuardRequest) (deploymentControlAccess, error) {
 	fail := func() (deploymentControlAccess, error) {
 		return deploymentControlAccess{}, storageError(StorageFailureIdentity, "deployment control access")
 	}
@@ -175,6 +180,14 @@ func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a contr
 	profile, probes, err := deploymentControlTarget(a, original, started)
 	if err != nil {
 		return fail()
+	}
+	var guardPolicy []byte
+	if guard != nil {
+		guardPolicy, err = parseDeploymentDeletionGuard(guard.Original, *guard, started)
+		if err != nil || guard.Account != a.Scope().Account || guard.Project != a.Scope().Project {
+			return fail()
+		}
+		probes = append(probes, deploymentControlDeletionProbes(*guard, original)...)
 	}
 	until := started.Add(c.evidenceTTL)
 	if a.ValidUntil().Before(until) {
@@ -193,7 +206,18 @@ func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a contr
 	if err != nil || !fresh() {
 		return fail()
 	}
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: a.Scope().Account, project: profile.Project})
+	readIdentity := func(common commandContext) (commandContext, error) {
+		if guard == nil {
+			identity, _, err := c.readSDKIdentity(ctx, runtime, common)
+			return identity, err
+		}
+		identity, current, err := c.readSDKGuardedIdentity(ctx, runtime, common, *guard)
+		if err != nil || !bytes.Equal(current, guardPolicy) {
+			return commandContext{}, errBackupDeny
+		}
+		return identity, nil
+	}
+	common, err := readIdentity(commandContext{account: a.Scope().Account, project: profile.Project})
 	if err != nil || !fresh() {
 		return fail()
 	}
@@ -233,7 +257,7 @@ func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a contr
 	if err != nil || before != after {
 		return fail()
 	}
-	identity, _, err := c.readSDKIdentity(ctx, runtime, common)
+	identity, err := readIdentity(common)
 	if err != nil || identity != common || !fresh() {
 		return fail()
 	}
@@ -244,9 +268,14 @@ func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a contr
 		ProjectNumber, BucketSettingsSHA256 string
 		ObservedAt, ValidUntil              time.Time
 		Rows                                []row
-	}{"DeploymentControlAccessV1", a.Scope(), original, common.projectNumber, before, started, until, rows})
+		Guard                               json.RawMessage `json:"Guard,omitempty"`
+	}{"DeploymentControlAccessV1", a.Scope(), original, common.projectNumber, before, started, until, rows, guardPolicy})
 	if err != nil || !fresh() {
 		return fail()
 	}
-	return deploymentControlAccess{a.Scope(), original, common.projectNumber, started, until, raw}, nil
+	guardHash := ""
+	if guard != nil {
+		guardHash = backupHash(guardPolicy)
+	}
+	return deploymentControlAccess{scope: a.Scope(), original: original, projectNumber: common.projectNumber, observedAt: started, validUntil: until, document: raw, guardSHA256: guardHash}, nil
 }

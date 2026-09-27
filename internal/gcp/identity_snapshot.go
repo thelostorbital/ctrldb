@@ -15,12 +15,13 @@ import (
 var sdkIdentitySnapshotProgram string
 
 type sdkIdentitySnapshotTarget struct {
-	Account string `json:"account"`
-	Project string `json:"project"`
+	Account string                  `json:"account"`
+	Project string                  `json:"project"`
+	Guard   *sdkIdentityGuardTarget `json:"guard,omitempty"`
 }
 
 func (t sdkIdentitySnapshotTarget) valid() bool {
-	return iamHumanAccountPattern.MatchString(t.Account) && runProjectPattern.MatchString(t.Project)
+	return iamHumanAccountPattern.MatchString(t.Account) && runProjectPattern.MatchString(t.Project) && (t.Guard == nil || (iamUniqueIDPattern.MatchString(t.Guard.ProjectNumber) && backupPolicyID.MatchString(t.Guard.PolicyID)))
 }
 func (c *ReadClient) identitySnapshotRequest() runner.Request {
 	return runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: readStderrLimit}
@@ -35,7 +36,7 @@ func (c *ReadClient) readSDKIdentity(ctx context.Context, runtime sdkRuntime, co
 	if c == nil || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
-	raw, err := c.boundary.runSDKIdentitySnapshot(ctx, c.identitySnapshotRequest(), runtime, sdkIdentitySnapshotTarget{common.account, common.project})
+	raw, err := c.boundary.runSDKIdentitySnapshot(ctx, c.identitySnapshotRequest(), runtime, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
 	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
 		return fail()
 	}

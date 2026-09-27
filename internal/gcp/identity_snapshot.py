@@ -44,12 +44,25 @@ try:
         response = client.projects.Get(m.CloudresourcemanagerProjectsGetRequest(projectId=target["project"]))
         from apitools.base.py import encoding
         raw = json.loads(encoding.MessageToJson(response))
-        print(json.dumps({
+        identity = {
             "version": {"Google Cloud SDK": config.CLOUD_SDK_VERSION},
             "accounts": [{"account": accounts[0].account}],
             "configuration": {"core": {"account": properties.VALUES.core.account.Get(), "project": properties.VALUES.core.project.Get()}, "auth": {"impersonate_service_account": properties.VALUES.auth.impersonate_service_account.Get() or ""}},
             "project": {key: raw[key] for key in ("projectId", "projectNumber", "lifecycleState")}
-        }))
+        }
+        if "guard" in target:
+            guard = target["guard"]
+            if str(raw["projectNumber"]) != guard["projectNumber"]:
+                raise ValueError("guard project mismatch")
+            from googlecloudsdk.generated_clients.apis.iam.v2 import iam_v2_messages as im
+            properties.VALUES.api_endpoint_overrides.iam.Set("https://iam.googleapis.com/")
+            iam = apis.GetClientInstance("iam", "v2", http_timeout_sec=30, skip_activation_prompt=True)
+            iam.num_retries = 0
+            name = "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F" + guard["projectNumber"] + "/denypolicies/" + guard["policyId"]
+            policy = iam.policies.Get(im.IamPoliciesGetRequest(name=name))
+            print(json.dumps({"identity": identity, "guard": json.loads(encoding.MessageToJson(policy))}))
+        else:
+            print(json.dumps(identity))
 except Exception:
     sys.stderr.write("SDK identity snapshot failed; no evidence available\n")
     sys.exit(1)

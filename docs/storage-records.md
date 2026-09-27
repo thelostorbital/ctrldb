@@ -240,4 +240,26 @@ credential material; authentication uses the existing SDK credential store.
 This check neither creates nor modifies a guard. Policy readback does not prove
 propagation, effective denial for every principal, protection of policy
 administration, original creation custody, or permission to mutate a bucket.
-Those remain separate admission requirements.
+The combined guarded control-access reader adds explicit deletion-denial
+checks for the current actor on the exact project and control bucket, together
+with the required lock-object permissions. Original guard and bucket reads
+bracket that permission matrix. Each identity snapshot reads the exact guard
+in the same authenticated SDK process; identity results are never reused across
+the two sides. This reduces process overhead without extending deadlines. Missing allow grants, unknown decisions, drift,
+expiry or missing original creation custody cannot satisfy guarded admission.
+This remains a prerequisite, not permission to create or acquire a lock.
+
+Guarded admission assumes trusted organization/IAM administrators preserve the
+guard and relevant protection during an active operation. CtrlDB detects
+observed changes and stops, but cannot prevent a privileged administrator from
+changing protection between checks and a write. It does not claim immutable
+policy administration or proof of effective denial for every principal.
+Original creation custody, spending and cleanup readiness remain separate
+requirements before mutation.
+
+For the read-only control-bucket check, setting both
+`CTRLDB_LIVE_CONTROL_LOCK_ENVIRONMENT` and `CTRLDB_LIVE_DELETION_GUARD` also
+brackets the permission matrix with unchanged original guard reads and requires
+explicit denial of project/bucket deletion for the selected actor. This verifies
+provider response compatibility and observed enforcement; it does not create a
+lock, import production custody, or waive the trusted-administrator boundary.

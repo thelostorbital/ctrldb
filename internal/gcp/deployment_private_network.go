@@ -17,27 +17,31 @@ import (
 // One ordered network/subnet attempt, bound to original storage, acquisition and
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
-	mu              sync.Mutex
-	owner           *approvedDeploymentOwnership
-	policy          *deploymentPolicyStore
-	seeds           []control.SeedOutcome
-	plan            provision.Plan
-	phase           string
-	stage           string
-	failed          bool
-	until           time.Time
-	network         plannedNetworkPreparation
-	networkReply    []byte
-	parent          networkSubmission
-	parentProof     []byte
-	subnetTarget    sdkSubnetInsertTarget
-	subnet          subnetPreparation
-	subnetReceipt   []byte
-	subnetReply     []byte
-	subnetKind      string
-	primary         subnetParentAttachment
-	primaryBaseline submittedSubnetRouteBaseline
-	children        []subnetParentAttachment
+	mu                                sync.Mutex
+	owner                             *approvedDeploymentOwnership
+	policy                            *deploymentPolicyStore
+	seeds                             []control.SeedOutcome
+	plan                              provision.Plan
+	phase                             string
+	stage                             string
+	failed                            bool
+	until                             time.Time
+	network                           plannedNetworkPreparation
+	networkReply                      []byte
+	parent                            networkSubmission
+	parentProof                       []byte
+	subnetTarget                      sdkSubnetInsertTarget
+	subnet                            subnetPreparation
+	subnetReceipt                     []byte
+	subnetReply                       []byte
+	subnetKind                        string
+	primary                           subnetParentAttachment
+	primaryBaseline                   submittedSubnetRouteBaseline
+	restore                           subnetParentAttachment
+	routerTarget                      sdkRouterInsertTarget
+	routerPreparation, routerResponse []byte
+	routerParents                     control.DeploymentPrivateNetworkEvidence
+	children                          []subnetParentAttachment
 }
 
 func (p *approvedPrivateNetwork) poison(err *error) {
@@ -263,19 +267,22 @@ func (p *approvedPrivateNetwork) VerifySubnet(ctx context.Context, r provision.N
 	p.stage = "subnet original operation verification"
 	raw, err = p.owner.store.read.verifyPlannedSubnetSubmission(ctx, p.plan, p.subnetKind, p.parent, p.children, p.subnetTarget, preparation, response, sent, received)
 	if err == nil {
-		p.phase = "complete"
+		var proof plannedSubnetVerification
+		if !canonicalDeploymentRecord(raw, &proof) {
+			return raw, errSubnetInsert
+		}
+		submission, parseErr := parseSubnetSubmission(response, p.subnetTarget, sent, received)
+		if parseErr != nil {
+			return raw, parseErr
+		}
+		child := subnetParentAttachment{submission, subnetSubmissionReadback{operation: bytes.Clone(proof.Operation), subnet: bytes.Clone(proof.Subnet), parent: bytes.Clone(proof.Parent), route: proof.Route, projectNumber: proof.ProjectNumber, observedAt: proof.ObservedAt, validUntil: proof.ValidUntil}}
 		if p.subnetKind == "subnet" {
-			var proof plannedSubnetVerification
-			if !canonicalDeploymentRecord(raw, &proof) {
-				return raw, errSubnetInsert
-			}
-			submission, parseErr := parseSubnetSubmission(response, p.subnetTarget, sent, received)
-			if parseErr != nil {
-				return raw, parseErr
-			}
-			p.primary = subnetParentAttachment{submission, subnetSubmissionReadback{operation: bytes.Clone(proof.Operation), subnet: bytes.Clone(proof.Subnet), parent: bytes.Clone(proof.Parent), route: proof.Route, projectNumber: proof.ProjectNumber, observedAt: proof.ObservedAt, validUntil: proof.ValidUntil}}
+			p.primary = child
 			p.primaryBaseline = p.subnet.baseline
 			p.phase = "primary-verified"
+		} else {
+			p.restore = child
+			p.phase = "complete"
 		}
 	}
 	return raw, err
@@ -284,9 +291,13 @@ func (p *approvedPrivateNetwork) VerifySubnet(ctx context.Context, r provision.N
 // Extend the original storage/ownership workflow: seed policies, then create
 // the exact private parent, primary subnet and restore subnet. Any failure preserves remote
 // ownership and all original operation records; it stops only local renewal.
-func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) (result control.DeploymentPrivateNetworkEvidence, response []byte, err error) {
+func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) (control.DeploymentPrivateNetworkEvidence, []byte, error) {
+	result, _, response, err := o.createNetworking(ctx, false)
+	return result, response, err
+}
+func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egress bool) (result control.DeploymentPrivateNetworkEvidence, router control.DeploymentRouterEvidence, response []byte, err error) {
 	if o == nil || o.store == nil || o.manager == nil || o.storage.gate == nil {
-		return result, nil, errNetworkInsert
+		return result, router, nil, errNetworkInsert
 	}
 	defer func() {
 		if err != nil {
@@ -295,12 +306,12 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 	}()
 	seeds, err := o.createPolicySeeds(ctx)
 	if err != nil {
-		return result, nil, err
+		return result, router, nil, err
 	}
 	g := o.storage.gate
 	plan, err := provision.Parse(g.approval.PlanJSON())
 	if err != nil || len(seeds) != 2 {
-		return result, nil, errNetworkInsert
+		return result, router, nil, errNetworkInsert
 	}
 	// The approved seed generator is authoritative; the original component
 	// review supplies the estimate, and admission compares it again before write.
@@ -311,16 +322,20 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 		Forecast struct{ SubtotalMicros int64 }
 	}
 	if reviewErr != nil || json.Unmarshal(review, &cost) != nil {
-		return result, nil, errNetworkInsert
+		return result, router, nil, errNetworkInsert
 	}
 	policy, err := newDeploymentPolicyStore(o.store, cost.Forecast.SubtotalMicros)
 	if err != nil {
-		return result, nil, err
+		return result, router, nil, err
 	}
 	provider := &approvedPrivateNetwork{owner: o, policy: policy, seeds: seeds, plan: plan}
 	result, response, err = control.CreateDeploymentPrivateNetwork(ctx, control.DeploymentPrivateNetworkOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock})
+	if err == nil && egress {
+		provider.routerParents = result
+		router, response, err = control.CreateDeploymentRouter(ctx, control.DeploymentRouterOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock}, result)
+	}
 	if err != nil {
 		err = fmt.Errorf("%w; %s", err, provider.stage)
 	}
-	return result, response, err
+	return result, router, response, err
 }

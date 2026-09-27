@@ -28,6 +28,7 @@ type storageFactorySDKState struct {
 	Lock                           map[string]any
 	Policies                       map[string]map[string]any
 	Network, Subnet, RestoreSubnet map[string]any
+	Router                         map[string]any
 	Routes                         []map[string]any
 	Events                         []string
 }
@@ -273,10 +274,12 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
+	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }
+			scriptResponse(t, sdk, "compute_routers_list", "[]", 0)
+			scriptResponse(t, sdk, "compute_operations_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
 			c.evidenceTTL = 2 * time.Minute

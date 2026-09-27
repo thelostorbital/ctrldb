@@ -42,7 +42,7 @@ func TestNetworkReviewPrivateScopeAndExactDependencies(t *testing.T) {
 	if err := json.Unmarshal(byID["router"].Body, &router); err != nil {
 		t.Fatal(err)
 	}
-	if len(router.NATs) != 1 || len(router.NATs[0].Subnetworks) != 2 || router.NATs[0].SourceRanges != "LIST_OF_SUBNETWORKS" || router.NATs[0].Allocation != "AUTO_ONLY" || router.NATs[0].Type != "PUBLIC" || router.NATs[0].MinPorts != 64 || router.NATs[0].DynamicPorts {
+	if router.Description == "" || router.Description != network.Description || len(router.NATs) != 1 || len(router.NATs[0].Subnetworks) != 2 || router.NATs[0].SourceRanges != "LIST_OF_SUBNETWORKS" || router.NATs[0].Allocation != "AUTO_ONLY" || router.NATs[0].Type != "PUBLIC" || router.NATs[0].MinPorts != 64 || router.NATs[0].DynamicPorts {
 		t.Fatal("NAT scope widened")
 	}
 	for _, subnet := range router.NATs[0].Subnetworks {
@@ -145,6 +145,14 @@ func TestNetworkReviewOwnershipIsBoundAndLegacyReadable(t *testing.T) {
 	}
 	wire.NetworkOwnership = ""
 	for i := range wire.NetworkRequests {
+		if wire.NetworkRequests[i].ResourceID == "router" {
+			var router routerInsertBody
+			if json.Unmarshal(wire.NetworkRequests[i].Body, &router) != nil {
+				t.Fatal("router")
+			}
+			router.Description = ""
+			wire.NetworkRequests[i].Body, _ = json.Marshal(router)
+		}
 		if wire.NetworkRequests[i].Collection == "subnetworks" {
 			var subnet subnetInsertBody
 			if err := json.Unmarshal(wire.NetworkRequests[i].Body, &subnet); err != nil {
@@ -299,5 +307,41 @@ func TestNetworkReviewPinsPremiumTierAndPreservesLegacyInspection(t *testing.T) 
 	requests, err := parsed.NetworkRequests(r.Now)
 	if err != nil || reviewIncludesNATTier(requests) {
 		t.Fatal("legacy review gained tier", err)
+	}
+}
+
+func TestRouterOwnershipPreservesLegacyReadWithoutAddingAuthority(t *testing.T) {
+	r, _ := requestFixture(t)
+	p, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire planWire
+	if json.Unmarshal(p.JSON(), &wire) != nil {
+		t.Fatal("fixture")
+	}
+	for i := range wire.NetworkRequests {
+		if wire.NetworkRequests[i].ResourceID == "router" {
+			var body routerInsertBody
+			if json.Unmarshal(wire.NetworkRequests[i].Body, &body) != nil {
+				t.Fatal("router")
+			}
+			body.Description = "ctrldb-provision/v1 review=" + strings.Repeat("a", 64)
+			wire.NetworkRequests[i].Body, _ = json.Marshal(body)
+			if _, err := Parse(rehashNetworkPlan(t, wire)); err == nil {
+				t.Fatal("foreign marker accepted")
+			}
+			body.Description = ""
+			wire.NetworkRequests[i].Body, _ = json.Marshal(body)
+		}
+	}
+	legacy := rehashNetworkPlan(t, wire)
+	parsed, err := Parse(legacy)
+	if err != nil || string(parsed.JSON()) != string(legacy) {
+		t.Fatal("legacy changed", err)
+	}
+	requests, err := parsed.NetworkRequests(r.Now)
+	if err != nil || reviewIncludesRouterOwnership(requests) {
+		t.Fatal("unreviewed ownership added", err)
 	}
 }

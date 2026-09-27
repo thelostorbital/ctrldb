@@ -166,10 +166,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, pricingShape)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, true, pricingShape)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier bool, pricingShape *observation.MachineType) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier, routerOwnership bool, pricingShape *observation.MachineType) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -314,7 +314,14 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			}
 			subnetMarker = wire.NetworkOwnership
 		}
-		requests, err := renderNetworkRequests(c, wire.NetworkOwnership, subnetMarker, premiumTier)
+		routerMarker := ""
+		if routerOwnership {
+			if wire.NetworkOwnership == "" {
+				return Plan{}, rejected("router ownership requires reviewed network context")
+			}
+			routerMarker = wire.NetworkOwnership
+		}
+		requests, err := renderNetworkRequests(c, wire.NetworkOwnership, subnetMarker, routerMarker, premiumTier)
 		if err != nil {
 			return Plan{}, err
 		}

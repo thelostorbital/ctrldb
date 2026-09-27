@@ -185,6 +185,18 @@ child journals invalidate the completion evidence. Failed or uncertain writes
 stop the chain and preserve the original responses for investigation without
 retry or cleanup.
 
+The connected egress step creates the exact reviewed router and NAT
+configuration with the primary and restore subnet ranges only. It retains both
+original subnet controllers, checks their original operations and routes, and
+records the router request before a single SDK dispatch. Verification binds
+the original operation to the router's numeric identity and records runtime
+automatic NAT addresses. Those address records are dependencies of that
+original router/NAT, not authority to delete independently discovered
+addresses. Denied, uncertain or replaced resources stop the chain and preserve
+investigation evidence. New reviews include a router ownership description;
+older reviews remain readable but must be regenerated before entering router
+creation.
+
 This internal integration does not enable CLI deployment apply. The remaining
 network resources, host provisioning, terminal records and verified quiescence
 must be connected before the complete workflow can be enabled. Concrete release

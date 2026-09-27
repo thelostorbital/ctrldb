@@ -58,9 +58,10 @@ type routerNAT struct {
 	DynamicPorts bool        `json:"enableDynamicPortAllocation"`
 }
 type routerInsertBody struct {
-	Name    string      `json:"name"`
-	Network string      `json:"network"`
-	NATs    []routerNAT `json:"nats"`
+	Description string      `json:"description,omitempty"`
+	Name        string      `json:"name"`
+	Network     string      `json:"network"`
+	NATs        []routerNAT `json:"nats"`
 }
 type privateAddressBody struct {
 	Name        string `json:"name"`
@@ -86,7 +87,7 @@ type iapFirewallBody struct {
 	} `json:"logConfig"`
 }
 
-func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
+func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership, routerOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
 	if c.Revision() == "" {
 		return nil, rejected("network manifest required")
 	}
@@ -116,7 +117,7 @@ func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnet
 		Ports    []string `json:"ports"`
 	}{"tcp", []string{"22"}})
 	firewall.LogConfig.Enable = true
-	router := routerInsertBody{Name: c.Router(), Network: network, NATs: []routerNAT{{Name: c.NAT(), Type: "PUBLIC", Allocation: "AUTO_ONLY", SourceRanges: "LIST_OF_SUBNETWORKS", Subnetworks: []natSubnet{{subnetPrefix + c.Subnet(), []string{"PRIMARY_IP_RANGE"}}, {subnetPrefix + restore.Subnet, []string{"PRIMARY_IP_RANGE"}}}, MinPorts: 64}}}
+	router := routerInsertBody{Description: routerOwnership, Name: c.Router(), Network: network, NATs: []routerNAT{{Name: c.NAT(), Type: "PUBLIC", Allocation: "AUTO_ONLY", SourceRanges: "LIST_OF_SUBNETWORKS", Subnetworks: []natSubnet{{subnetPrefix + c.Subnet(), []string{"PRIMARY_IP_RANGE"}}, {subnetPrefix + restore.Subnet, []string{"PRIMARY_IP_RANGE"}}}, MinPorts: 64}}}
 	if premiumTier {
 		router.NATs[0].Tier = "PREMIUM"
 	}
@@ -190,6 +191,16 @@ func reviewIncludesNATTier(requests []NetworkCreationRequest) bool {
 					return true
 				}
 			}
+		}
+	}
+	return false
+}
+
+func reviewIncludesRouterOwnership(requests []NetworkCreationRequest) bool {
+	for _, r := range requests {
+		if r.ResourceID == "router" {
+			var body routerInsertBody
+			return json.Unmarshal(r.Body, &body) == nil && body.Description != ""
 		}
 	}
 	return false

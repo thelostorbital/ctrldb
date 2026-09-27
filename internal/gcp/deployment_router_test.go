@@ -1,0 +1,109 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+)
+
+func routerSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
+	t.Helper()
+	encode := func(v any) string {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	switch program {
+	case sdkRouterPermissionsProgram:
+		var target routerPermissionsTarget
+		if json.Unmarshal(payload, &target) != nil || !target.valid() {
+			t.Fatal("router permissions target")
+		}
+		out, ok := privateNetworkSDKReply(t, state, sdkSubnetPermissionsProgram, payload, persist, exit)
+		if !ok {
+			t.Fatal("permission fixture")
+		}
+		wire := out.(subnetPermissionsWire)
+		wire.Create.Context.Resource.Name = "projects/" + target.Project + "/regions/" + target.Region + "/routers/" + target.Name
+		wire.Create.Context.Resource.Type = "compute.routers"
+		wire.Create.Decision.Tuple.Permission = "compute.routers.create"
+		if state.Fault == "network-egress-denied" {
+			wire.Create.Decision.Overall = "CANNOT_ACCESS"
+			wire.Create.Decision.Allow = "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		}
+		return routerPermissionsWire(wire), true
+	case routerInsertProgram:
+		var target sdkRouterInsertTarget
+		var body provisionedRouterBody
+		if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || state.Router != nil || state.RestoreSubnet == nil || target.NetworkID != "2001" || fmt.Sprint(target.SubnetIDs) != "[3001 3002]" {
+			t.Fatal("router target or replay")
+		}
+		at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+		region := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/regions/" + target.Region
+		path := region + "/routers/" + body.Name
+		state.Router = map[string]any{"id": "4001", "name": body.Name, "selfLink": path, "creationTimestamp": at, "region": region, "network": state.Network["selfLink"], "description": body.Description, "nats": body.NATs}
+		op := map[string]any{"kind": "compute#operation", "id": "9004", "name": "operation-example-router", "selfLink": region + "/operations/operation-example-router", "targetId": "4001", "targetLink": path, "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": at, "startTime": at, "endTime": at, "clientOperationId": target.RequestID, "progress": 100, "region": region}
+		scriptResponse(t, state.SDK, "compute_operations_describe_operation-example-router", encode(op), 0)
+		observed := map[string]any{}
+		for key, value := range state.Router {
+			observed[key] = value
+		}
+		if state.Fault == "network-egress-replaced" {
+			observed["id"] = "4999"
+		}
+		scriptResponse(t, state.SDK, "compute_routers_describe_4001", encode(observed), 0)
+		scriptResponse(t, state.SDK, "compute_routers_get-nat-ip-info_4001", encode(map[string]any{"result": []any{map[string]any{"natName": body.NATs[0].Name, "natIpInfoMappings": []any{map[string]string{"natIp": "203.0.113.11", "usage": "UNUSED", "mode": "AUTO"}}}}}), 0)
+		state.Events = append(state.Events, "router:4001", "nat:auto:203.0.113.11")
+		persist()
+		if state.Fault == "network-egress-uncertain" {
+			_, _ = os.Stdout.Write([]byte(encode(op)))
+			exit(23)
+		}
+		return op, true
+	}
+	return nil, false
+}
+func verifyRouterFactory(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path, fault string) {
+	t.Helper()
+	network, router, response, err := owner.createNetworking(context.Background(), true)
+	if stopErr := owner.manager.Stop(context.Background()); stopErr != nil {
+		t.Fatal(stopErr)
+	}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil || json.Unmarshal(raw, state) != nil {
+		t.Fatal("fixture state")
+	}
+	if (err == nil) != (fault == "network-egress") {
+		t.Fatal("router result", err, "events", state.Events)
+	}
+	if (state.Router != nil) != (fault != "network-egress-denied") || state.RestoreSubnet == nil {
+		t.Fatal("unexpected dependent writes", state.Events)
+	}
+	if fault == "network-egress-uncertain" && len(response) == 0 {
+		t.Fatal("original uncertain response lost")
+	}
+	if fault == "network-egress" {
+		proof := router.JSON()
+		if len(network.JSON()) == 0 || !bytes.Contains(proof, []byte("DeploymentRouterVerifiedV1")) || !bytes.Contains(proof, []byte("203.0.113.11")) {
+			t.Fatal("original router/NAT evidence absent")
+		}
+	} else if len(router.JSON()) != 0 {
+		t.Fatal("failed router marked verified")
+	}
+	before := fmt.Sprint(state.Events)
+	if _, _, _, again := owner.createNetworking(context.Background(), true); again == nil {
+		t.Fatal("egress replay")
+	}
+	raw, readErr = os.ReadFile(path)
+	if readErr != nil || json.Unmarshal(raw, state) != nil || before != fmt.Sprint(state.Events) {
+		t.Fatal("replay mutated provider")
+	}
+}

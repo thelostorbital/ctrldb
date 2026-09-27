@@ -140,11 +140,15 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 		}
 		return op, true
 	}
-	return nil, false
+	return routerSDKReply(t, state, program, payload, persist, exit)
 }
 
 func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path, fault string) {
 	t.Helper()
+	if strings.HasPrefix(fault, "network-egress") {
+		verifyRouterFactory(t, owner, state, path, fault)
+		return
+	}
 	result, response, err := owner.createPrivateNetwork(context.Background())
 	if err := owner.manager.Stop(context.Background()); err != nil {
 		t.Fatal("stop", err)

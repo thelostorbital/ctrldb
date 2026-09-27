@@ -4,6 +4,7 @@ package control
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 type DeploymentApproval struct {
 	record   deploymentApprovalRecord
 	document []byte
+	// Issued only after full construction/import validation; never serialized.
+	validatedSHA256 [sha256.Size]byte
 }
 type deploymentApprovalRecord struct {
 	Schema             string          `json:"schema"`
@@ -69,7 +72,7 @@ func PrepareDeploymentApproval(plan provision.Plan, operation, account, project,
 	if err != nil || len(raw) > MaxEnvelopeBytes {
 		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval size or encoding")
 	}
-	return DeploymentApproval{r, raw}, nil
+	return DeploymentApproval{record: r, document: raw, validatedSHA256: sha256.Sum256(raw)}, nil
 }
 
 func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
@@ -106,7 +109,15 @@ func (a DeploymentApproval) Scope() DeploymentOwnershipScope {
 func (a DeploymentApproval) ValidUntil() time.Time { return a.record.ValidUntil }
 
 // ValidAt validates exact consent and its fixed lifetime without asserting readiness.
+// Construction/import already fully validates the embedded plan and manifest.
+// Repeating that parse during every permission/lock check adds no evidence: the
+// private seal proves these are the same validated bytes. The record must also
+// encode to those exact bytes, so a mutated scope, plan or deadline is rejected.
+// This seal is neither a serialized credential nor provider readiness evidence.
 func (a DeploymentApproval) ValidAt(at time.Time) bool {
-	parsed, err := ParseDeploymentApproval(a.document)
-	return err == nil && equalCanonicalValue(parsed.record, a.record) && validUTC(at) && !at.Before(a.record.ApprovedAt) && at.Before(a.record.ValidUntil)
+	if a.validatedSHA256 == ([sha256.Size]byte{}) || len(a.document) == 0 || len(a.document) > MaxEnvelopeBytes || sha256.Sum256(a.document) != a.validatedSHA256 || !validUTC(at) || at.Before(a.record.ApprovedAt) || !at.Before(a.record.ValidUntil) {
+		return false
+	}
+	current, err := json.Marshal(a.record)
+	return err == nil && bytes.Equal(current, a.document)
 }

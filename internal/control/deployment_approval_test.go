@@ -19,7 +19,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-func deploymentApprovalFixture(t *testing.T) (provision.Plan, DeploymentApproval, *coordinatorClock) {
+func deploymentApprovalFixture(t testing.TB) (provision.Plan, DeploymentApproval, *coordinatorClock) {
 	t.Helper()
 	raw, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
 	if err != nil {
@@ -340,5 +340,72 @@ func TestApprovedDeploymentAcquisitionPreservesOriginalResponse(t *testing.T) {
 				t.Fatal("ambiguous acquisition retried")
 			}
 		})
+	}
+}
+
+func BenchmarkDeploymentApprovalValidAt(b *testing.B) {
+	_, approval, clock := deploymentApprovalFixture(b)
+	at := clock.Now()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !approval.ValidAt(at) {
+			b.Fatal("valid approval refused")
+		}
+	}
+}
+
+func TestDeploymentApprovalValidationSealCannotBlessChangedConsent(t *testing.T) {
+	_, original, clock := deploymentApprovalFixture(t)
+	for _, fault := range []string{"none", "no seal", "record scope", "record deadline", "record plan", "document bytes", "matching changed record and document", "borrowed seal", "before approval", "at expiry"} {
+		t.Run(fault, func(t *testing.T) {
+			a, err := ParseDeploymentApproval(original.JSON())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := clock.Now()
+			switch fault {
+			case "no seal":
+				a = DeploymentApproval{record: a.record, document: a.document}
+			case "record scope":
+				a.record.Account = "other@example.invalid"
+			case "record deadline":
+				a.record.ValidUntil = a.record.ValidUntil.Add(time.Second)
+			case "record plan":
+				a.record.Plan[0] = '!'
+			case "document bytes":
+				a.document[0] = '!'
+			case "matching changed record and document":
+				a.record.Project = "other-project"
+				a.document, err = json.Marshal(a.record)
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "borrowed seal":
+				plan, parseErr := provision.Parse(a.PlanJSON())
+				if parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				other, prepareErr := PrepareDeploymentApproval(plan, "op-2222222222222222", a.record.Account, a.record.Project, a.record.PlanDocumentSHA256, at)
+				if prepareErr != nil {
+					t.Fatal(prepareErr)
+				}
+				a.validatedSHA256 = other.validatedSHA256
+			case "before approval":
+				at = a.record.ApprovedAt.Add(-time.Nanosecond)
+			case "at expiry":
+				at = a.ValidUntil()
+			}
+			if a.ValidAt(at) != (fault == "none") {
+				t.Fatal("changed, unvalidated or expired consent accepted", fault)
+			}
+			if !original.ValidAt(clock.Now()) {
+				t.Fatal("detached imported approval mutated original")
+			}
+		})
+	}
+	exposed := original.PlanJSON()
+	exposed[0] = '!'
+	if !original.ValidAt(clock.Now()) {
+		t.Fatal("public plan bytes changed sealed approval")
 	}
 }

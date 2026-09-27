@@ -201,6 +201,18 @@ never edit timestamps. The approval binds the exact forecast bytes and hash to
 the operation. It does not import saved prices as live provider evidence, prove
 complete workload coverage, guarantee a final bill, or enable deployment apply.
 
+To check a later price observation against this approval, repeat the same
+`provision cost` command and forecast inputs with
+`--approval deployment-approval.json`. All eleven groups and `--cost-month`
+are required. CtrlDB obtains new provider prices and rejects changed workload
+quantities, a different project, expired approval, or a subtotal above the
+approved estimate (and any enforced monthly ceiling). Lower prices are allowed.
+The original quote may have expired; it remains a reviewed proposal, not current
+provider evidence. JSON output uses `DeploymentCostApprovalReviewV1`, includes
+the fresh forecast, and reports execution admission as `not-established`.
+A mismatch requires a new forecast review and approval. This read-only check
+neither changes infrastructure nor extends the approval deadline.
+
 Add `--cost-month 2026-09 --seconds 2592000` to compare the requested component
 forecast with the saved manifest's monthly ceiling. The duration must exactly
 match that UTC calendar month; February and leap years are handled explicitly.

@@ -738,8 +738,10 @@ func TestProvisioningAllComponentCostRequiresSharedCoverageBeforeIO(t *testing.T
 }
 
 func TestProvisioningCostReviewRequiresMonthlyAllComponentInputsBeforeIO(t *testing.T) {
-	got := runCLI(t, Providers{}, fixedNow, "provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "2592000", "--review-out", "/missing/review")
-	if got.code != ExitUsage || got.stdout != "" || !strings.Contains(got.stderr, "--review-out requires") {
-		t.Fatal(got)
+	for _, flag := range []string{"--review-out", "--approval"} {
+		got := runCLI(t, Providers{}, fixedNow, "provision", "cost", "--plan", "/missing/plan", "--account", fixtureAccount, "--gcloud", "/missing/gcloud", "--seconds", "2592000", flag, "/missing/artifact")
+		if got.code != ExitUsage || got.stdout != "" || !strings.Contains(got.stderr, "require --cost-month") {
+			t.Fatal(flag, got)
+		}
 	}
 }

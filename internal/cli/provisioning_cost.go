@@ -4,10 +4,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 	"strings"
@@ -22,6 +24,7 @@ func (run *invocation) provisioningCost(args []string) int {
 	path := set.String("plan", "", "saved deployment review artifact")
 	account := set.String("account", "", "explicit account matching the reviewed plan")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
+	approvalPath := set.String("approval", "", "compare fresh forecast with exact approved quantities and subtotal")
 	reviewOutput := set.String("review-out", "", "create-only private all-component monthly forecast for explicit consent")
 	month := set.String("cost-month", "", "UTC calendar month YYYY-MM for proposed-ceiling comparison; seconds must match exactly")
 	seconds := set.Int64("seconds", 0, "explicit continuous charged duration, at least 60 seconds")
@@ -103,8 +106,8 @@ func (run *invocation) provisioningCost(args []string) int {
 		}
 	})
 	allComponentsRequested := storageRequested && copyRequested && restoreRequested && transferRequested && internetRequested && networkLogsRequested && servicesRequested && monitoringRequested && archiveRequested && natRequested
-	if *reviewOutput != "" && (!allComponentsRequested || !monthRequested) {
-		run.errorf("--review-out requires --cost-month and all eleven pricing groups with backup growth")
+	if (*reviewOutput != "" || *approvalPath != "") && (!allComponentsRequested || !monthRequested) {
+		run.errorf("--review-out and --approval require --cost-month and all eleven pricing groups with backup growth")
 		return ExitUsage
 	}
 	if allComponentsRequested && (!growthRequested || *internetBytes < *natOutbound) {
@@ -171,6 +174,17 @@ func (run *invocation) provisioningCost(args []string) int {
 	if err != nil || review.Validity != "current" || review.Account != *account {
 		run.errorf("cost requires a current plan for the explicit account")
 		return ExitPreconditionFailed
+	}
+	var approval control.DeploymentApproval
+	if *approvalPath != "" {
+		raw, readErr := readLocalArtifact(*approvalPath, control.MaxEnvelopeBytes)
+		if readErr == nil {
+			approval, readErr = control.ParseDeploymentApproval(raw)
+		}
+		if readErr != nil || !approval.ValidAt(now) || approval.CostReviewSHA256() == "" || !bytes.Equal(approval.PlanJSON(), plan.JSON()) {
+			run.errorf("cost comparison requires current cost-bound approval for this exact plan")
+			return ExitPreconditionFailed
+		}
 	}
 	var forecast provision.StorageForecast
 	if storageRequested {
@@ -441,6 +455,13 @@ func (run *invocation) provisioningCost(args []string) int {
 					run.errorf("deployment component estimates do not share current project, plan, duration or required coverage")
 					return ExitPreconditionFailed
 				}
+				if *approvalPath != "" {
+					_, err = components.ReviewApproval(approval, *seconds, final)
+					if err != nil {
+						run.errorf("fresh forecast differs from approved quantities, project or ceiling; review and approve a new forecast")
+						return ExitPreconditionFailed
+					}
+				}
 				if *reviewOutput != "" {
 					checked, clockErr := run.costTime(final)
 					if clockErr != nil || ctx.Err() != nil || components.Check(plan, *seconds, checked) != nil {
@@ -451,6 +472,21 @@ func (run *invocation) provisioningCost(args []string) int {
 						run.errorf("write cost review: %v", err)
 						return ExitError
 					}
+				}
+				if *approvalPath != "" {
+					checked, clockErr := run.costTime(final)
+					if clockErr != nil || ctx.Err() != nil {
+						return ExitStalePlan
+					}
+					approvalReview, err := components.ReviewApproval(approval, *seconds, checked)
+					if err != nil {
+						run.errorf("cost approval or provider observations expired before output")
+						return ExitStalePlan
+					}
+					if *asJSON {
+						return run.writeJSON(json.RawMessage(approvalReview))
+					}
+					run.outputf("Fresh prices match approved quantities and do not exceed the approved subtotal. Execution admission remains separate.")
 				}
 			}
 			copyReceipt = copyCost.JSON()

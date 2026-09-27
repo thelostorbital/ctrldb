@@ -12,9 +12,16 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-func deploymentCostPartsFixture(t *testing.T) (provision.Plan, DeploymentCostComponents, string, time.Time) {
+func deploymentCostPartsFixture(t *testing.T, duration ...int64) (provision.Plan, DeploymentCostComponents, string, time.Time) {
 	t.Helper()
+	seconds := int64(3600)
+	if len(duration) > 0 {
+		seconds = duration[0]
+	}
 	p, inventory, compute := plannedCostFixture(t, func(m map[string]any) {
+		if len(duration) > 0 {
+			m["spec"].(map[string]any)["policy"].(map[string]any)["costCeilingUSDPerMonth"] = 10000
+		}
 		m["spec"].(map[string]any)["host"].(map[string]any)["secretsEscrow"].(map[string]any)["secretPrefix"] = "ctrldb-staging-escrow-"
 	})
 	at := fixedClock()
@@ -26,45 +33,51 @@ func deploymentCostPartsFixture(t *testing.T) (provision.Plan, DeploymentCostCom
 			t.Fatal(stage, err)
 		}
 	}
-	parts.Infrastructure, err = bindPlannedInfrastructureCost(p, inventory, compute, 3600, at, at.Add(time.Minute))
+	parts.Infrastructure, err = bindPlannedInfrastructureCost(p, inventory, compute, seconds, at, at.Add(time.Minute))
 	check("infrastructure")
 	forecast := fourBucketForecast(t, p, at, 20)
+	var forecastWire map[string]any
+	_ = json.Unmarshal(forecast.JSON(), &forecastWire)
+	forecastWire["seconds"] = seconds
+	forecastRaw, _ := json.Marshal(forecastWire)
+	forecast, err = provision.ParseStorageForecast(forecastRaw, p, at)
+	check("forecast duration")
 	_, home, _ := plannedStorageFixture(t)
-	parts.Storage, err = priceStorageForecast(p, forecast, 3600, storageForecastCatalogs(t, p, home, at), at)
+	parts.Storage, err = priceStorageForecast(p, forecast, seconds, storageForecastCatalogs(t, p, home, at), at)
 	check("storage")
 	review, err := p.Review(at)
 	check("review")
-	raw, err := json.Marshal(map[string]any{"schema": "BackupGrowthForecastV1", "planSha256": review.DocumentSHA256, "seconds": 3600, "startingHomeBytes": 0, "startingDRBytes": 0, "baseBackupCount": 1, "bytesPerBaseBackup": 1024, "pitrBytes": 1, "otherNewBytes": 0})
+	raw, err := json.Marshal(map[string]any{"schema": "BackupGrowthForecastV1", "planSha256": review.DocumentSHA256, "seconds": seconds, "startingHomeBytes": 0, "startingDRBytes": 0, "baseBackupCount": 1, "bytesPerBaseBackup": 1024, "pitrBytes": 1, "otherNewBytes": 0})
 	check("growth wire")
 	growth, err := provision.ParseBackupGrowthForecast(raw, p, at)
 	check("growth")
-	parts.Storage, err = parts.Storage.WithBackupGrowth(p, forecast, growth, 3600, 1025, at)
+	parts.Storage, err = parts.Storage.WithBackupGrowth(p, forecast, growth, seconds, 1025, at)
 	check("growth coverage")
 	_, copyCatalog, _ := plannedCopyFixture(t)
-	parts.Copy, err = copyCatalog.PricePlannedStorageCopy(p, 3600, 1025, at)
+	parts.Copy, err = copyCatalog.PricePlannedStorageCopy(p, seconds, 1025, at)
 	check("copy")
 	_, internetCatalog := internetCostFixture(t)
-	parts.Internet, err = internetCatalog.PricePlannedInternet(p, 3600, 1024, at)
+	parts.Internet, err = internetCatalog.PricePlannedInternet(p, seconds, 1024, at)
 	check("internet")
-	parts.Restore, err = compute.PricePlannedRestore(p, parts.Infrastructure, RestoreComputeUsage{Runs: 1, ComputeSecondsPerRun: 300, DiskSecondsPerRun: 600}, 3600, at)
+	parts.Restore, err = compute.PricePlannedRestore(p, parts.Infrastructure, RestoreComputeUsage{Runs: 1, ComputeSecondsPerRun: 300, DiskSecondsPerRun: 600}, seconds, at)
 	check("restore")
 	_, serviceCatalogs, _ := protectionCostFixture(t)
-	parts.Services, err = pricePlannedProtectionServices(p, pricing.ProtectionServiceUsage{Seconds: 3600, ActiveVersionReplicas: 4, LogIngestedBytes: 1024}, serviceCatalogs, at)
+	parts.Services, err = pricePlannedProtectionServices(p, pricing.ProtectionServiceUsage{Seconds: seconds, ActiveVersionReplicas: 4, LogIngestedBytes: 1024}, serviceCatalogs, at)
 	check("services")
 	_, monitoringCatalog, _ := monitoringCostFixture(t)
-	parts.Monitoring, err = pricePlannedMonitoring(p, pricing.MonitoringUsage{Seconds: 3600, MetricBytes: 1024, QueryUnits: 1}, monitoringCatalog, at)
+	parts.Monitoring, err = pricePlannedMonitoring(p, pricing.MonitoringUsage{Seconds: seconds, MetricBytes: 1024, QueryUnits: 1}, monitoringCatalog, at)
 	check("monitoring")
 	_, archiveCatalog, _ := archiveCostFixture(t)
-	parts.Archive, err = pricePlannedAuditArchive(p, pricing.RegionalArchiveUsage{Seconds: 3600}, archiveCatalog, at)
+	parts.Archive, err = pricePlannedAuditArchive(p, pricing.RegionalArchiveUsage{Seconds: seconds}, archiveCatalog, at)
 	check("archive")
 	_, networkCatalogs, _ := networkLogCostFixture(t)
-	parts.NetworkLogs, err = pricePlannedNetworkLogs(p, pricing.NetworkLogUsage{Seconds: 3600, GeneratedBytes: 1, StoredBytes: 1}, networkCatalogs, at)
+	parts.NetworkLogs, err = pricePlannedNetworkLogs(p, pricing.NetworkLogUsage{Seconds: seconds, GeneratedBytes: 1, StoredBytes: 1}, networkCatalogs, at)
 	check("network logs")
 	_, transferCatalog, _, _ := computeTransferCostFixture(t)
-	parts.Transfer, err = transferCatalog.PricePlannedComputeTransfer(p, computeTransferForecastForTest(t, p, 3600), 3600, at)
+	parts.Transfer, err = transferCatalog.PricePlannedComputeTransfer(p, computeTransferForecastForTest(t, p, seconds), seconds, at)
 	check("transfer")
 	_, natCatalog, _ := plannedNATFixture(t)
-	parts.NAT, err = natCatalog.PricePlannedPublicNAT(p, pricing.PublicNATUsage{Seconds: 3600, AssignedVMs: 2, ExternalIPs: 1, OutboundBytes: 1024}, at)
+	parts.NAT, err = natCatalog.PricePlannedPublicNAT(p, pricing.PublicNATUsage{Seconds: seconds, AssignedVMs: 2, ExternalIPs: 1, OutboundBytes: 1024}, at)
 	check("nat")
 	return p, parts, compute.projectNumber, at
 }

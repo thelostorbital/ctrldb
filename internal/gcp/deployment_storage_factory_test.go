@@ -19,17 +19,17 @@ import (
 )
 
 type storageFactorySDKState struct {
-	SDK, Fault            string
-	ClockStart, WallStart time.Time
-	Guard                 json.RawMessage
-	Buckets               map[string]json.RawMessage
-	Created               map[string]bool
-	Owner                 map[string]any
-	Lock                  map[string]any
-	Policies              map[string]map[string]any
-	Network, Subnet       map[string]any
-	Routes                []map[string]any
-	Events                []string
+	SDK, Fault                     string
+	ClockStart, WallStart          time.Time
+	Guard                          json.RawMessage
+	Buckets                        map[string]json.RawMessage
+	Created                        map[string]bool
+	Owner                          map[string]any
+	Lock                           map[string]any
+	Policies                       map[string]map[string]any
+	Network, Subnet, RestoreSubnet map[string]any
+	Routes                         []map[string]any
+	Events                         []string
 }
 
 // Child of the ordinary SDK process boundary. This uses the already-built Go
@@ -273,7 +273,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
+	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }

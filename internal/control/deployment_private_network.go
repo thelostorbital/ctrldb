@@ -28,46 +28,66 @@ type DeploymentPrivateNetworkOptions struct {
 }
 
 // DeploymentPrivateNetworkEvidence retains the original completed controllers.
-// It covers only the network and primary subnet, not firewalls or egress.
+// It covers the network and both private subnets, not firewalls or egress.
 // Saved JSON cannot recreate this handle or grant cleanup authority.
 type DeploymentPrivateNetworkEvidence struct {
 	owner   *DeploymentOwnership
 	network *deploymentNetworkStep
 	subnet  *deploymentSubnetStep
+	restore *deploymentSubnetStep
 }
 
-func (e DeploymentPrivateNetworkEvidence) JSON() []byte {
-	if e.owner == nil || e.network == nil || e.subnet == nil {
+func (s *deploymentSubnetStep) creationJSON() []byte {
+	if s == nil {
 		return nil
 	}
-	e.subnet.mu.Lock()
-	defer e.subnet.mu.Unlock()
-	parent, err := e.network.creationEvidence(e.owner)
-	if err != nil || e.subnet.checkDirectory() != nil || len(e.subnet.records) != 4 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.consumed || s.checkDirectory() != nil || len(s.records) != 4 {
 		return nil
 	}
 	parts := make([]json.RawMessage, 0, 4)
 	for _, kind := range []string{"intent", "result", "verification", "verified"} {
-		path := filepath.Join(e.subnet.directory.path, "deployment-subnet-"+e.subnet.scope.OperationID+"-subnet."+kind+".json")
-		record, ok := e.subnet.records[path]
+		path := filepath.Join(s.directory.path, "deployment-subnet-"+s.scope.OperationID+"-"+s.request.ResourceID+"."+kind+".json")
+		record, ok := s.records[path]
 		if !ok {
 			return nil
 		}
 		parts = append(parts, bytes.Clone(record.data))
 	}
 	raw, err := json.Marshal(struct {
-		Schema                                          string
-		Scope                                           DeploymentOwnershipScope
-		Network, Intent, Result, Verification, Verified json.RawMessage
-	}{"DeploymentPrivateNetworkEvidenceV1", e.subnet.scope, parent.JSON(), parts[0], parts[1], parts[2], parts[3]})
-	if err != nil || len(raw) > 4<<20 {
+		Schema                                 string
+		Scope                                  DeploymentOwnershipScope
+		Intent, Result, Verification, Verified json.RawMessage
+	}{"DeploymentSubnetCreationEvidenceV1", s.scope, parts[0], parts[1], parts[2], parts[3]})
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+func (e DeploymentPrivateNetworkEvidence) JSON() []byte {
+	if e.owner == nil || e.network == nil || e.subnet == nil || e.restore == nil {
+		return nil
+	}
+	parent, err := e.network.creationEvidence(e.owner)
+	primary, restore := e.subnet.creationJSON(), e.restore.creationJSON()
+	if err != nil || len(primary) == 0 || len(restore) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(struct {
+		Schema                         string
+		Scope                          DeploymentOwnershipScope
+		Network, Subnet, RestoreSubnet json.RawMessage
+	}{"DeploymentPrivateNetworkEvidenceV1", e.subnet.scope, parent.JSON(), primary, restore})
+	if err != nil || len(raw) > 6<<20 {
 		return nil
 	}
 	return raw
 }
 
 // CreateDeploymentPrivateNetwork creates the approved network followed by its
-// primary subnet, preserving the same original parent controller. It returns
+// primary and restore subnets, preserving the same original parent controller. It returns
 // original provider bytes on failure for investigation, never automatic retry.
 func CreateDeploymentPrivateNetwork(ctx context.Context, o DeploymentPrivateNetworkOptions) (DeploymentPrivateNetworkEvidence, []byte, error) {
 	fail := func(raw []byte, err error) (DeploymentPrivateNetworkEvidence, []byte, error) {
@@ -90,16 +110,18 @@ func CreateDeploymentPrivateNetwork(ctx context.Context, o DeploymentPrivateNetw
 	if err != nil {
 		return fail(nil, err)
 	}
-	var networkRequest, subnetRequest provision.NetworkCreationRequest
+	var networkRequest, subnetRequest, restoreRequest provision.NetworkCreationRequest
 	for _, request := range requests {
 		switch request.ResourceID {
 		case "network":
 			networkRequest = request
 		case "subnet":
 			subnetRequest = request
+		case "restore-subnet":
+			restoreRequest = request
 		}
 	}
-	if subnetRequest.ResourceID != "subnet" || subnetRequest.Project != o.Approval.Scope().Project {
+	if subnetRequest.ResourceID != "subnet" || subnetRequest.Project != o.Approval.Scope().Project || restoreRequest.ResourceID != "restore-subnet" || restoreRequest.Project != o.Approval.Scope().Project {
 		return fail(nil, invalidBootstrapRecord("approved primary subnet missing"))
 	}
 	network, err := newDeploymentNetworkStep(o.Owner, networkRequest, o.Directory, o.Provider, o.Clock)
@@ -118,7 +140,18 @@ func CreateDeploymentPrivateNetwork(ctx context.Context, o DeploymentPrivateNetw
 	if err != nil {
 		return fail(raw, err)
 	}
-	evidence := DeploymentPrivateNetworkEvidence{o.Owner, network, subnet}
+	restore, err := newDeploymentSubnetStep(o.Owner, network, restoreRequest, o.Directory, o.Provider, o.Clock)
+	if err != nil {
+		return fail(raw, err)
+	}
+	// The same original primary controller remains a checked dependency for
+	// every restore-subnet journal write and before its provider dispatch.
+	restore.prior = subnet
+	raw, err = restore.Execute(ctx)
+	if err != nil {
+		return fail(raw, err)
+	}
+	evidence := DeploymentPrivateNetworkEvidence{o.Owner, network, subnet, restore}
 	if len(evidence.JSON()) == 0 {
 		return fail(raw, invalidBootstrapRecord("private network completion records changed"))
 	}

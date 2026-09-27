@@ -173,14 +173,17 @@ observation, avoiding duplicate complete inspections under the same ownership
 window. A failure stops local renewal and preserves the remote held lock
 and investigation records. An uncertain upload is never retried automatically.
 
-The same acquisition can then create the reviewed private network and primary
-subnet. Each stage checks the original policy generations and current cost
-admission, records its exact request before dispatch, and verifies the original
-provider operation, numeric resource identity and automatic route. The subnet
-requires the original completed parent controller; saved JSON or a matching
-network name cannot replace that custody. Changed parent or child journals
-invalidate the completion evidence. Failed or uncertain writes stop the chain
-and preserve the original responses for investigation without retry or cleanup.
+The same acquisition can then create the reviewed private network, primary
+subnet and restore subnet. Each stage checks the original policy generations
+and current cost admission, records its exact request before dispatch, and
+verifies the original provider operation, numeric resource identity and
+automatic route. The subnet requires the original completed parent controller;
+saved JSON or a matching network name cannot replace that custody. Restore-
+subnet creation also requires the original primary-subnet controller and fresh
+verification of its original operation, profile and route. Changed parent or
+child journals invalidate the completion evidence. Failed or uncertain writes
+stop the chain and preserve the original responses for investigation without
+retry or cleanup.
 
 This internal integration does not enable CLI deployment apply. The remaining
 network resources, host provisioning, terminal records and verified quiescence

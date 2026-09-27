@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
@@ -16,10 +17,25 @@ import (
 type privateNetworkProbe struct {
 	*networkStepProvider
 	*subnetStepProvider
+	restoreFault string
+}
+
+func (p *privateNetworkProbe) PrepareSubnet(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence, parent DeploymentNetworkCreationEvidence) ([]byte, time.Time, error) {
+	p.resource = r.ResourceID
+	if r.ResourceID == "restore-subnet" {
+		p.subnetStepProvider.fault = p.restoreFault
+		if p.restoreFault == "primary-tamper" {
+			path := filepath.Join(p.subnetStepProvider.directory, "deployment-subnet-"+scope.OperationID+"-subnet.verified.json")
+			if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+				return nil, time.Time{}, err
+			}
+		}
+	}
+	return p.subnetStepProvider.PrepareSubnet(ctx, scope, r, id, e, parent)
 }
 
 func TestDeploymentPrivateNetworkKeepsOriginalParentAndStopsOnFailure(t *testing.T) {
-	for _, fault := range []string{"none", "network-denied", "subnet-denied", "subnet-uncertain", "canceled"} {
+	for _, fault := range []string{"none", "network-denied", "subnet-denied", "subnet-uncertain", "restore-denied", "restore-uncertain", "primary-tamper", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			seed, seedProbe, owner, _ := policySeedFixture(t, "")
 			directory := fixtureStateDirectory(t)
@@ -37,27 +53,38 @@ func TestDeploymentPrivateNetworkKeepsOriginalParentAndStopsOnFailure(t *testing
 			case "canceled":
 				cancel()
 			}
-			options := DeploymentPrivateNetworkOptions{Owner: owner, Approval: seed.approval, Provider: &privateNetworkProbe{network, subnet}, Directory: directory, Clock: seedProbe.clock.Now}
+			restoreFault := ""
+			switch fault {
+			case "restore-denied":
+				restoreFault = "denied"
+			case "restore-uncertain":
+				restoreFault = "transport"
+			case "primary-tamper":
+				restoreFault = fault
+			}
+			options := DeploymentPrivateNetworkOptions{Owner: owner, Approval: seed.approval, Provider: &privateNetworkProbe{network, subnet, restoreFault}, Directory: directory, Clock: seedProbe.clock.Now}
 			result, response, err := CreateDeploymentPrivateNetwork(ctx, options)
 			if (err == nil) != (fault == "none") {
 				t.Fatal("completion", err)
 			}
-			wantNetwork, wantSubnet := 1, 1
+			wantNetwork, wantSubnet := 1, 2
 			switch fault {
 			case "network-denied", "canceled":
 				wantNetwork, wantSubnet = 0, 0
 			case "subnet-denied":
 				wantSubnet = 0
+			case "subnet-uncertain", "restore-denied", "primary-tamper":
+				wantSubnet = 1
 			}
 			if network.inserts != wantNetwork || subnet.inserts != wantSubnet {
 				t.Fatal("dependency dispatched after failure", network.inserts, subnet.inserts)
 			}
-			if fault == "subnet-uncertain" && string(response) != `{"id":"5001"}` {
+			if (fault == "subnet-uncertain" || fault == "restore-uncertain") && string(response) != `{"id":"5001"}` {
 				t.Fatal("uncertain original response lost")
 			}
 			if fault == "none" {
 				raw := result.JSON()
-				if !bytes.Contains(raw, []byte("DeploymentNetworkCreationEvidenceV1")) || !bytes.Contains(raw, []byte("DeploymentSubnetVerifiedV1")) {
+				if !bytes.Contains(raw, []byte("DeploymentNetworkCreationEvidenceV1")) || !bytes.Contains(raw, []byte("DeploymentSubnetVerifiedV1")) || !bytes.Contains(raw, []byte("restore-subnet")) {
 					t.Fatal("original parent and child records missing")
 				}
 				raw[0] = '!'

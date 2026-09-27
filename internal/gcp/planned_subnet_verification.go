@@ -11,6 +11,27 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
+type plannedSubnetVerification struct {
+	Schema             string               `json:"schema"`
+	PlanSHA256         string               `json:"planSha256"`
+	ResourceID         string               `json:"resourceId"`
+	RequestID          string               `json:"requestId"`
+	PreparationSHA256  string               `json:"preparationSha256"`
+	ResponseSHA256     string               `json:"responseSha256"`
+	ParentResponseHash string               `json:"parentResponseSha256"`
+	ProjectNumber      string               `json:"projectNumber"`
+	OperationID        string               `json:"operationId"`
+	SubnetID           string               `json:"subnetId"`
+	Route              NetworkRouteEvidence `json:"route"`
+	Operation          json.RawMessage      `json:"operation"`
+	Subnet             json.RawMessage      `json:"subnet"`
+	Parent             json.RawMessage      `json:"parent"`
+	DispatchedAt       time.Time            `json:"dispatchedAt"`
+	ReceivedAt         time.Time            `json:"receivedAt"`
+	ObservedAt         time.Time            `json:"observedAt"`
+	ValidUntil         time.Time            `json:"validUntil"`
+}
+
 // Verify the one original insert response against its reviewed target and the
 // pre-dispatch route baseline. This read-only proof is not creation custody or
 // cleanup authority. In particular, a discovered subnet with the right name
@@ -79,26 +100,7 @@ func (c *ReadClient) verifyPlannedSubnetSubmission(ctx context.Context, plan pro
 		_, failure := fail("review")
 		return partial, failure
 	}
-	proof := struct {
-		Schema             string               `json:"schema"`
-		PlanSHA256         string               `json:"planSha256"`
-		ResourceID         string               `json:"resourceId"`
-		RequestID          string               `json:"requestId"`
-		PreparationSHA256  string               `json:"preparationSha256"`
-		ResponseSHA256     string               `json:"responseSha256"`
-		ParentResponseHash string               `json:"parentResponseSha256"`
-		ProjectNumber      string               `json:"projectNumber"`
-		OperationID        string               `json:"operationId"`
-		SubnetID           string               `json:"subnetId"`
-		Route              NetworkRouteEvidence `json:"route"`
-		Operation          json.RawMessage      `json:"operation"`
-		Subnet             json.RawMessage      `json:"subnet"`
-		Parent             json.RawMessage      `json:"parent"`
-		DispatchedAt       time.Time            `json:"dispatchedAt"`
-		ReceivedAt         time.Time            `json:"receivedAt"`
-		ObservedAt         time.Time            `json:"observedAt"`
-		ValidUntil         time.Time            `json:"validUntil"`
-	}{"DeploymentSubnetVerifiedV1", review.DocumentSHA256, resourceID, target.RequestID, subnetReceiptSHA(preparation), subnetReceiptSHA(response), subnetReceiptSHA(parent.response), readback.projectNumber, submission.operationID, submission.subnetID, readback.route, readback.operation, readback.subnet, readback.parent, dispatchedAt, receivedAt, readback.observedAt, prepared.baseline.validUntil}
+	proof := plannedSubnetVerification{"DeploymentSubnetVerifiedV1", review.DocumentSHA256, resourceID, target.RequestID, subnetReceiptSHA(preparation), subnetReceiptSHA(response), subnetReceiptSHA(parent.response), readback.projectNumber, submission.operationID, submission.subnetID, readback.route, readback.operation, readback.subnet, readback.parent, dispatchedAt, receivedAt, readback.observedAt, prepared.baseline.validUntil}
 	if readback.validUntil.Before(proof.ValidUntil) {
 		proof.ValidUntil = readback.validUntil
 	}

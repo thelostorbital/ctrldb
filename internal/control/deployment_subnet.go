@@ -33,6 +33,7 @@ type deploymentSubnetStep struct {
 	mu             sync.Mutex
 	owner          *DeploymentOwnership
 	parent         *deploymentNetworkStep
+	prior          *deploymentSubnetStep
 	parentEvidence DeploymentNetworkCreationEvidence
 	scope          DeploymentOwnershipScope
 	request        provision.NetworkCreationRequest
@@ -72,6 +73,9 @@ func newDeploymentSubnetStep(owner *DeploymentOwnership, parent *deploymentNetwo
 	return &deploymentSubnetStep{owner: owner, parent: parent, parentEvidence: parentEvidence, scope: scope, request: request, provider: provider, directory: directory, identity: identity, clock: clock, records: map[string]deploymentAdmissionFile{}}, nil
 }
 func (s *deploymentSubnetStep) checkDirectory() error {
+	if s.prior != nil && (s.request.ResourceID != "restore-subnet" || s.prior.owner != s.owner || s.prior.parent != s.parent || s.prior.request.ResourceID != "subnet" || len(s.prior.creationJSON()) == 0) {
+		return invalidBootstrapRecord("restore subnet original primary custody changed")
+	}
 	parent, err := s.parent.creationEvidence(s.owner)
 	if err != nil || !bytes.Equal(parent.document, s.parentEvidence.document) {
 		return invalidBootstrapRecord("subnet original network custody changed")

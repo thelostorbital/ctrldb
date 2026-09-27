@@ -17,23 +17,27 @@ import (
 // One ordered network/subnet attempt, bound to original storage, acquisition and
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
-	mu            sync.Mutex
-	owner         *approvedDeploymentOwnership
-	policy        *deploymentPolicyStore
-	seeds         []control.SeedOutcome
-	plan          provision.Plan
-	phase         string
-	stage         string
-	failed        bool
-	until         time.Time
-	network       plannedNetworkPreparation
-	networkReply  []byte
-	parent        networkSubmission
-	parentProof   []byte
-	subnetTarget  sdkSubnetInsertTarget
-	subnet        subnetPreparation
-	subnetReceipt []byte
-	subnetReply   []byte
+	mu              sync.Mutex
+	owner           *approvedDeploymentOwnership
+	policy          *deploymentPolicyStore
+	seeds           []control.SeedOutcome
+	plan            provision.Plan
+	phase           string
+	stage           string
+	failed          bool
+	until           time.Time
+	network         plannedNetworkPreparation
+	networkReply    []byte
+	parent          networkSubmission
+	parentProof     []byte
+	subnetTarget    sdkSubnetInsertTarget
+	subnet          subnetPreparation
+	subnetReceipt   []byte
+	subnetReply     []byte
+	subnetKind      string
+	primary         subnetParentAttachment
+	primaryBaseline submittedSubnetRouteBaseline
+	children        []subnetParentAttachment
 }
 
 func (p *approvedPrivateNetwork) poison(err *error) {
@@ -185,7 +189,7 @@ func (p *approvedPrivateNetwork) PrepareSubnet(ctx context.Context, scope contro
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.poison(&err)
-	if p.phase != "network-verified" || r.ResourceID != "subnet" {
+	if (p.phase != "network-verified" || r.ResourceID != "subnet") && (p.phase != "primary-verified" || r.ResourceID != "restore-subnet") {
 		return nil, time.Time{}, errSubnetInsert
 	}
 	read := p.owner.store.read
@@ -200,15 +204,38 @@ func (p *approvedPrivateNetwork) PrepareSubnet(ctx context.Context, scope contro
 		return nil, time.Time{}, err
 	}
 	p.stage = "subnet permissions and parent verification"
-	p.subnetTarget, p.subnet, err = read.observeDeploymentSubnetPreparation(ctx, p.plan, scope, parent, id, until)
+	p.children = nil
+	if r.ResourceID == "restore-subnet" {
+		// Refresh the original primary child, never discover or adopt one by
+		// name. Its original route and complete profile must be unchanged.
+		fresh, refreshErr := read.observeSubmittedSubnet(ctx, p.primary.submission, p.primaryBaseline)
+		if refreshErr != nil || fresh.route != p.primary.proof.route || !bytes.Equal(fresh.subnet, p.primary.proof.subnet) || !bytes.Equal(fresh.operation, p.primary.proof.operation) || !bytes.Equal(fresh.parent, p.primary.proof.parent) {
+			return nil, time.Time{}, errSubnetInsert
+		}
+		p.primary.proof = fresh
+		p.children = []subnetParentAttachment{p.primary}
+		p.subnetTarget, p.subnet, err = read.observePlannedSubnetPreparation(ctx, p.plan, r.ResourceID, p.parent, p.children, id, until)
+		if err == nil {
+			var operation subnetSubmissionWire
+			if json.Unmarshal(fresh.operation, &operation) != nil {
+				return nil, time.Time{}, errSubnetInsert
+			}
+			route, routeErr := parseSubnetRouteDelta(p.subnet.baseline.routes, p.primaryBaseline.routes, p.primary.submission.target, p.primary.submission.dispatchedAt, operation.EndTime)
+			if routeErr != nil || route != fresh.route {
+				return nil, time.Time{}, errSubnetInsert
+			}
+		}
+	} else {
+		p.subnetTarget, p.subnet, err = read.observeDeploymentSubnetPreparation(ctx, p.plan, scope, parent, id, until)
+	}
 	if err != nil || p.subnet.baseline.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, time.Time{}, errSubnetInsert
 	}
-	p.subnetReceipt, err = encodeSubnetPreparationReceipt(p.plan, "subnet", p.subnetTarget, p.parent, nil, p.subnet, read.clock().UTC())
+	p.subnetReceipt, err = encodeSubnetPreparationReceipt(p.plan, r.ResourceID, p.subnetTarget, p.parent, p.children, p.subnet, read.clock().UTC())
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	p.until, p.phase = p.subnet.baseline.validUntil, "subnet-prepared"
+	p.until, p.phase, p.subnetKind = p.subnet.baseline.validUntil, "subnet-prepared", r.ResourceID
 	return bytes.Clone(p.subnetReceipt), p.until, nil
 }
 
@@ -216,7 +243,7 @@ func (p *approvedPrivateNetwork) InsertSubnet(ctx context.Context, r provision.N
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.poison(&err)
-	if p.phase != "subnet-prepared" || id != p.subnetTarget.RequestID || !bytes.Equal(preparation, p.subnetReceipt) || !p.matches(r, "subnet", p.owner.store.read.clock().UTC()) || !p.current(ctx) {
+	if p.phase != "subnet-prepared" || id != p.subnetTarget.RequestID || !bytes.Equal(preparation, p.subnetReceipt) || !p.matches(r, p.subnetKind, p.owner.store.read.clock().UTC()) || !p.current(ctx) {
 		return nil, errSubnetInsert
 	}
 	p.stage = "subnet insert"
@@ -230,19 +257,32 @@ func (p *approvedPrivateNetwork) VerifySubnet(ctx context.Context, r provision.N
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.poison(&err)
-	if p.failed || p.phase != "subnet-sent" || id != p.subnetTarget.RequestID || !bytes.Equal(preparation, p.subnetReceipt) || !bytes.Equal(response, p.subnetReply) || !p.matches(r, "subnet", p.owner.store.read.clock().UTC()) {
+	if p.failed || p.phase != "subnet-sent" || id != p.subnetTarget.RequestID || !bytes.Equal(preparation, p.subnetReceipt) || !bytes.Equal(response, p.subnetReply) || !p.matches(r, p.subnetKind, p.owner.store.read.clock().UTC()) {
 		return nil, errSubnetInsert
 	}
 	p.stage = "subnet original operation verification"
-	raw, err = p.owner.store.read.verifyPlannedSubnetSubmission(ctx, p.plan, "subnet", p.parent, nil, p.subnetTarget, preparation, response, sent, received)
+	raw, err = p.owner.store.read.verifyPlannedSubnetSubmission(ctx, p.plan, p.subnetKind, p.parent, p.children, p.subnetTarget, preparation, response, sent, received)
 	if err == nil {
 		p.phase = "complete"
+		if p.subnetKind == "subnet" {
+			var proof plannedSubnetVerification
+			if !canonicalDeploymentRecord(raw, &proof) {
+				return raw, errSubnetInsert
+			}
+			submission, parseErr := parseSubnetSubmission(response, p.subnetTarget, sent, received)
+			if parseErr != nil {
+				return raw, parseErr
+			}
+			p.primary = subnetParentAttachment{submission, subnetSubmissionReadback{operation: bytes.Clone(proof.Operation), subnet: bytes.Clone(proof.Subnet), parent: bytes.Clone(proof.Parent), route: proof.Route, projectNumber: proof.ProjectNumber, observedAt: proof.ObservedAt, validUntil: proof.ValidUntil}}
+			p.primaryBaseline = p.subnet.baseline
+			p.phase = "primary-verified"
+		}
 	}
 	return raw, err
 }
 
 // Extend the original storage/ownership workflow: seed policies, then create
-// the exact private parent and primary subnet. Any failure preserves remote
+// the exact private parent, primary subnet and restore subnet. Any failure preserves remote
 // ownership and all original operation records; it stops only local renewal.
 func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) (result control.DeploymentPrivateNetworkEvidence, response []byte, err error) {
 	if o == nil || o.store == nil || o.manager == nil || o.storage.gate == nil {

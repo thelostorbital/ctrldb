@@ -53,9 +53,17 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 		parent.Context.Resource.Type = "compute.networks"
 		parent.Decision.Tuple.Resource = "//compute.googleapis.com/" + parent.Context.Resource.Name
 		parent.Decision.Tuple.Permission = "compute.networks.updatePolicy"
-		if state.Fault == "network-subnet-denied" {
+		if (state.Fault == "network-subnet-denied" && state.Subnet == nil) || (state.Fault == "network-restore-denied" && state.Subnet != nil) {
 			create.Decision.Overall = "CANNOT_ACCESS"
 			create.Decision.Allow = "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		}
+		if state.Fault == "network-restore-primary-drift" && state.Subnet != nil {
+			replaced := map[string]any{}
+			for key, value := range state.Subnet {
+				replaced[key] = value
+			}
+			replaced["id"] = "3999"
+			scriptResponse(t, state.SDK, "compute_networks_subnets_describe_3001", encode(replaced), 0)
 		}
 		return subnetPermissionsWire{create, parent}, true
 	case networkInsertProgram:
@@ -84,24 +92,49 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 	case subnetInsertProgram:
 		var target sdkSubnetInsertTarget
 		var body provisionedSubnetBody
-		if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || target.NetworkID != "2001" || state.Network == nil || state.Subnet != nil {
+		if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || target.NetworkID != "2001" || state.Network == nil || state.RestoreSubnet != nil {
 			t.Fatal("subnet insert scope or replay")
+		}
+		id, operationID, suffix := "3001", "9002", "subnet"
+		if state.Subnet != nil {
+			id, operationID, suffix = "3002", "9003", "restore-subnet"
+		}
+		opName := "operation-example-" + suffix
+		routeID := "8002"
+		if suffix == "restore-subnet" {
+			routeID = "8003"
 		}
 		at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
 		base := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/"
 		region := base + "regions/" + target.Region
 		path := region + "/subnetworks/" + body.Name
-		state.Subnet = map[string]any{"id": "3001", "name": body.Name, "selfLink": path, "region": region, "network": state.Network["selfLink"], "creationTimestamp": at, "description": body.Description, "ipCidrRange": body.CIDR, "privateIpGoogleAccess": true, "purpose": body.Purpose, "stackType": body.StackType}
-		state.Network["subnetworks"] = []string{path}
-		state.Routes = append(state.Routes, map[string]any{"id": "8002", "name": "default-route-example-subnet", "selfLink": base + "global/routes/default-route-example-subnet", "network": state.Network["selfLink"], "creationTimestamp": at, "destRange": body.CIDR, "nextHopNetwork": state.Network["selfLink"], "priority": 0, "tags": []string{}})
-		op := map[string]any{"kind": "compute#operation", "id": "9002", "name": "operation-example-subnet", "selfLink": region + "/operations/operation-example-subnet", "targetId": "3001", "targetLink": path, "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": at, "startTime": at, "endTime": at, "clientOperationId": target.RequestID, "progress": 100, "region": region}
-		scriptResponse(t, state.SDK, "compute_operations_describe_operation-example-subnet", encode(op), 0)
-		scriptResponse(t, state.SDK, "compute_networks_subnets_describe_3001", encode(state.Subnet), 0)
+		subnet := map[string]any{"id": id, "name": body.Name, "selfLink": path, "region": region, "network": state.Network["selfLink"], "creationTimestamp": at, "description": body.Description, "ipCidrRange": body.CIDR, "privateIpGoogleAccess": true, "purpose": body.Purpose, "stackType": body.StackType}
+		attachments := []string{path}
+		if state.Subnet != nil {
+			attachments = []string{state.Subnet["selfLink"].(string), path}
+		}
+		state.Network["subnetworks"] = attachments
+		state.Routes = append(state.Routes, map[string]any{"id": routeID, "name": "default-route-example-" + suffix, "selfLink": base + "global/routes/default-route-example-" + suffix, "network": state.Network["selfLink"], "creationTimestamp": at, "destRange": body.CIDR, "nextHopNetwork": state.Network["selfLink"], "priority": 0, "tags": []string{}})
+		op := map[string]any{"kind": "compute#operation", "id": operationID, "name": opName, "selfLink": region + "/operations/" + opName, "targetId": id, "targetLink": path, "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": at, "startTime": at, "endTime": at, "clientOperationId": target.RequestID, "progress": 100, "region": region}
+		scriptResponse(t, state.SDK, "compute_operations_describe_"+opName, encode(op), 0)
+		scriptResponse(t, state.SDK, "compute_networks_subnets_describe_"+id, encode(subnet), 0)
 		project("compute_networks_describe_2001", submittedNetworkFields, state.Network)
 		scriptResponse(t, state.SDK, "compute_routes_list", encode(state.Routes), 0)
-		state.Events = append(state.Events, "subnet:3001")
+		state.Events = append(state.Events, suffix+":"+id)
+		if suffix == "subnet" {
+			state.Subnet = subnet
+		} else {
+			state.RestoreSubnet = subnet
+		}
+		inventory := []map[string]any{}
+		for _, item := range []map[string]any{state.Subnet, state.RestoreSubnet} {
+			if item != nil {
+				inventory = append(inventory, map[string]any{"name": item["name"], "selfLink": item["selfLink"], "region": item["region"], "ipCidrRange": item["ipCidrRange"]})
+			}
+		}
+		scriptResponse(t, state.SDK, "compute_networks_subnets_list", encode(inventory), 0)
 		persist()
-		if state.Fault == "network-subnet-uncertain" {
+		if (state.Fault == "network-subnet-uncertain" && suffix == "subnet") || (state.Fault == "network-restore-uncertain" && suffix == "restore-subnet") {
 			_, _ = os.Stdout.Write([]byte(encode(op)))
 			exit(23)
 		}
@@ -131,18 +164,21 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 	if fault == "network-denied" {
 		networks = 0
 	}
-	if fault == "network" || fault == "network-subnet-uncertain" {
+	if fault == "network" || fault == "network-subnet-uncertain" || strings.HasPrefix(fault, "network-restore-") {
 		subnets = 1
 	}
 	if (state.Network != nil) != (networks == 1) || (state.Subnet != nil) != (subnets == 1) {
 		t.Fatal("unexpected dependency writes", state.Events)
+	}
+	if (state.RestoreSubnet != nil) != (fault == "network" || fault == "network-restore-uncertain") {
+		t.Fatal("unexpected restore subnet writes", state.Events)
 	}
 	if strings.HasSuffix(fault, "uncertain") && len(response) == 0 {
 		t.Fatal("original uncertain provider response lost")
 	}
 	if fault == "network" {
 		evidence := result.JSON()
-		if !bytes.Contains(evidence, []byte("DeploymentNetworkVerifiedV1")) || !bytes.Contains(evidence, []byte("DeploymentSubnetVerifiedV1")) || !bytes.Contains(evidence, []byte("8001")) || !bytes.Contains(evidence, []byte("8002")) {
+		if !bytes.Contains(evidence, []byte("DeploymentNetworkVerifiedV1")) || !bytes.Contains(evidence, []byte("DeploymentSubnetVerifiedV1")) || !bytes.Contains(evidence, []byte("8001")) || !bytes.Contains(evidence, []byte("8002")) || !bytes.Contains(evidence, []byte("8003")) || !bytes.Contains(evidence, []byte("restore-subnet")) {
 			t.Fatal("original resource/operation/route evidence missing")
 		}
 	} else if len(result.JSON()) != 0 {

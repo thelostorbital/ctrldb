@@ -1,0 +1,133 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package control
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+)
+
+func auditOwnerStepFixture(t *testing.T, complete bool) (*deploymentAuditBucketStep, *deploymentAuditProbe, *coordinatorClock, BootstrapHolderV1) {
+	t.Helper()
+	_, approval, clock := deploymentApprovalFixture(t)
+	probe := &deploymentAuditProbe{clock: clock, original: []byte(`{"syntheticInsertion":true}`)}
+	step, err := newDeploymentAuditBucketStep(approval, fixtureStateDirectory(t), probe, clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.step = step
+	if complete {
+		if _, err := step.Execute(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holder := fixtureHolderV2()
+	holder.Account = approval.Scope().Account
+	return step, probe, clock, holder
+}
+
+func TestDeploymentAuditOwnerIntentRequiresOriginalCompletedCreation(t *testing.T) {
+	for _, fault := range []string{"none", "incomplete", "foreign-holder", "impersonated", "expired", "rollback", "changed-creation"} {
+		t.Run(fault, func(t *testing.T) {
+			s, probe, clock, holder := auditOwnerStepFixture(t, fault != "incomplete")
+			switch fault {
+			case "foreign-holder":
+				holder.Account = "foreign@example.invalid"
+			case "impersonated":
+				holder.Impersonated = "service@example.invalid"
+			case "expired":
+				clock.Advance(time.Hour)
+			case "rollback":
+				clock.Advance(-time.Second)
+			case "changed-creation":
+				if err := os.WriteFile(s.journal.path("verified"), []byte(`{}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := probe.gates + probe.inserts + probe.verifies
+			p, err := s.prepareOwner(holder)
+			if (err == nil) != (fault == "none") {
+				t.Fatal("preparation result", err)
+			}
+			if probe.gates+probe.inserts+probe.verifies != before {
+				t.Fatal("local preparation contacted provider")
+			}
+			if fault != "none" {
+				if len(p.JSON()) != 0 {
+					t.Fatal("partial preparation escaped")
+				}
+				return
+			}
+			if !p.validFor(s, clock.Now()) || p.validFor(s, p.validUntil) || p.validFor(s, p.preparedAt.Add(-time.Nanosecond)) {
+				t.Fatal("preparation scope or expiry")
+			}
+			var saved struct {
+				Schema, ParticipantID, CreationSHA256 string
+				Scope                                 DeploymentOwnershipScope
+				Holder                                BootstrapHolderV1
+			}
+			if json.Unmarshal(p.JSON(), &saved) != nil || saved.Schema != "DeploymentAuditOwnerIntentV1" || len(saved.ParticipantID) != 32 || saved.CreationSHA256 != p.creationSHA256 || saved.Scope != s.approval.Scope() || saved.Holder != holder {
+				t.Fatal("intent binding")
+			}
+			copy := p.JSON()
+			copy[0] = '!'
+			if !p.validFor(s, clock.Now()) {
+				t.Fatal("returned bytes alias durable intent")
+			}
+			original := p.JSON()
+			if _, err := s.prepareOwner(holder); err == nil {
+				t.Fatal("second election intent accepted")
+			}
+			current, err := os.ReadFile(p.path)
+			if err != nil || !bytes.Equal(current, original) || !p.validFor(s, clock.Now()) {
+				t.Fatal("repeat changed original intent", err)
+			}
+			if err := os.WriteFile(p.path, []byte(`{}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if p.validFor(s, clock.Now()) {
+				t.Fatal("changed intent accepted")
+			}
+		})
+	}
+}
+
+func TestDeploymentAuditOwnerIntentSerializesLocalPreparationAndDetectsReplacement(t *testing.T) {
+	s, _, clock, holder := auditOwnerStepFixture(t, true)
+	type result struct {
+		prepared deploymentAuditOwnerPreparation
+		err      error
+	}
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	for i := 0; i < 2; i++ {
+		go func() { <-start; p, err := s.prepareOwner(holder); results <- result{p, err} }()
+	}
+	close(start)
+	count := 0
+	var winner deploymentAuditOwnerPreparation
+	for i := 0; i < 2; i++ {
+		r := <-results
+		if r.err == nil {
+			count++
+			winner = r.prepared
+		}
+	}
+	if count != 1 || !winner.validFor(s, clock.Now()) {
+		t.Fatal("local election intent was not exclusive", count)
+	}
+	replacement := winner.path + ".replacement"
+	if err := os.WriteFile(replacement, winner.JSON(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, winner.path); err != nil {
+		t.Fatal(err)
+	}
+	if winner.validFor(s, clock.Now()) {
+		t.Fatal("same-byte replacement accepted")
+	}
+}

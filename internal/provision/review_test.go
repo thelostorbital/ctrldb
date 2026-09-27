@@ -16,6 +16,21 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
+func BenchmarkDeploymentPlanReview(b *testing.B) {
+	request, _ := requestFixture(b)
+	plan, err := Compile(request)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		review, err := plan.Review(request.Now)
+		if err != nil || review.Validity != "current" {
+			b.Fatal("valid review refused", err)
+		}
+	}
+}
+
 func TestSavedDeploymentReviewRoundTripAndExpiry(t *testing.T) {
 	request, _ := requestFixture(t)
 	original, err := Compile(request)
@@ -220,5 +235,75 @@ func TestDeploymentReviewUsesCanonicalPolicySnapshot(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPlanReviewSealRejectsChangedDocumentAndMetadata(t *testing.T) {
+	request, _ := requestFixture(t)
+	original, err := Compile(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"unsealed", "document", "metadata", "borrowed metadata", "borrowed seal", "rehash deadline"} {
+		t.Run(fault, func(t *testing.T) {
+			plan, err := Parse(original.JSON())
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch fault {
+			case "unsealed":
+				plan = Plan{encoded: plan.JSON()}
+			case "document":
+				plan.encoded[0] = '!'
+			case "metadata":
+				plan.reviewMetadata[0] = '!'
+			case "borrowed metadata":
+				plan.reviewMetadata = []byte(`{"PolicySHA256":"other","NetworkPermissions":[],"MonthlyCostCeilingMicros":1,"EnforceCostCeiling":false}`)
+			case "borrowed seal":
+				other := request
+				other.Now = request.Now.Add(time.Second)
+				changed, err := Compile(other)
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan.reviewSeal = changed.reviewSeal
+			case "rehash deadline":
+				var wire planWire
+				if json.Unmarshal(plan.JSON(), &wire) != nil {
+					t.Fatal("fixture")
+				}
+				wire.ExpiresAt = wire.ExpiresAt.Add(time.Hour)
+				plan.encoded = rehashReview(t, wire)
+			}
+			if _, err := plan.Review(request.Now); err == nil {
+				t.Fatal("changed or unvalidated review accepted", fault)
+			}
+			if _, err := original.Review(request.Now); err != nil {
+				t.Fatal("import mutation affected original", err)
+			}
+		})
+	}
+	first, err := original.Review(request.Now)
+	if err != nil || len(first.NetworkPermissions) == 0 {
+		t.Fatal("fixture permissions", err)
+	}
+	before, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.NetworkPermissions[0].ResourceID = "changed"
+	first.NetworkPermissions[0].Targets = nil
+	first.NetworkPermissions = nil
+	first.PolicySHA256 = "changed"
+	first.MonthlyCostCeilingMicros = 0
+	first.EnforceCostCeiling = !first.EnforceCostCeiling
+	first.Plan[0] = '!'
+	again, err := original.Review(request.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := json.Marshal(again)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("returned review changed subsequent inspection", err)
 	}
 }

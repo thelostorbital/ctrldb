@@ -81,7 +81,13 @@ type planWire struct {
 
 // Plan is an immutable, expiring review artifact. It exposes no approval or
 // mutation capability. Blockers are included in the document hash.
-type Plan struct{ encoded []byte }
+type Plan struct {
+	encoded []byte
+	// Derived local review data, bound to the exact compiled/imported document.
+	// Neither the metadata nor its seal is serialized as provider evidence.
+	reviewMetadata []byte
+	reviewSeal     [sha256.Size]byte
+}
 
 func (p Plan) JSON() []byte { return append([]byte(nil), p.encoded...) }
 
@@ -339,7 +345,11 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 	if err != nil || len(encoded) > MaxPlanBytes {
 		return Plan{}, rejected("canonical plan encoding")
 	}
-	return Plan{encoded: encoded}, nil
+	reviewMetadata, err := makePlanReviewMetadata(c, wire)
+	if err != nil {
+		return Plan{}, err
+	}
+	return Plan{encoded: encoded, reviewMetadata: reviewMetadata, reviewSeal: sealPlanReview(encoded, reviewMetadata)}, nil
 }
 
 type deploymentResourceWire struct {

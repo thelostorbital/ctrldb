@@ -5,6 +5,7 @@ package provision
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -143,25 +144,46 @@ type Review struct {
 	Blockers                 []string                       `json:"blockers"`
 }
 
+// planReviewMetadata contains only deterministic projections of the manifest.
+// Parse still reconstructs and compares the entire saved document before a
+// Plan escapes. Each Review verifies this in-process binding and independently
+// evaluates both time windows; no credential or provider observation is cached.
+type planReviewMetadata struct {
+	PolicySHA256             string
+	NetworkPermissions       []NetworkPermissionRequirement
+	MonthlyCostCeilingMicros int64
+	EnforceCostCeiling       bool
+}
+
+func makePlanReviewMetadata(c config.ProvisioningConfiguration, wire planWire) ([]byte, error) {
+	policy, err := config.BuildPolicySnapshot(c.Manifest())
+	if err != nil {
+		return nil, rejected("review approval policy")
+	}
+	permissions, err := networkPermissionRequirements(c, wire.NetworkRequests, wire.ApplicationFirewall)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(planReviewMetadata{policy.SHA256(), permissions, c.MonthlyCostCeilingMicros(), c.EnforceCostCeiling()})
+}
+
+func sealPlanReview(encoded, metadata []byte) [sha256.Size]byte {
+	// Fixed-width digests make the binding independent of concatenation boundaries.
+	documentHash, metadataHash := sha256.Sum256(encoded), sha256.Sum256(metadata)
+	var pair [2 * sha256.Size]byte
+	copy(pair[:sha256.Size], documentHash[:])
+	copy(pair[sha256.Size:], metadataHash[:])
+	return sha256.Sum256(pair[:])
+}
+
 func (p Plan) Review(now time.Time) (Review, error) {
-	if now.IsZero() || len(p.encoded) == 0 {
-		return Review{}, rejected("inspection clock or plan unavailable")
+	if now.IsZero() || len(p.encoded) == 0 || len(p.encoded) > MaxPlanBytes || len(p.reviewMetadata) == 0 || p.reviewSeal == ([sha256.Size]byte{}) || p.reviewSeal != sealPlanReview(p.encoded, p.reviewMetadata) {
+		return Review{}, rejected("inspection clock or validated plan unavailable")
 	}
 	var wire planWire
-	if json.Unmarshal(p.encoded, &wire) != nil {
+	var metadata planReviewMetadata
+	if json.Unmarshal(p.encoded, &wire) != nil || json.Unmarshal(p.reviewMetadata, &metadata) != nil {
 		return Review{}, rejected("inspection document")
-	}
-	document, err := config.DecodeManifest(wire.Manifest)
-	if err != nil {
-		return Review{}, rejected("review cost policy")
-	}
-	configuration, err := config.ProvisioningConfigurationFromManifest(document)
-	if err != nil {
-		return Review{}, rejected("review cost policy")
-	}
-	policy, err := config.BuildPolicySnapshot(document)
-	if err != nil {
-		return Review{}, rejected("review approval policy")
 	}
 	validity := "current"
 	if now.Before(wire.CreatedAt) {
@@ -186,11 +208,7 @@ func (p Plan) Review(now time.Time) (Review, error) {
 			return Review{}, rejected("image review")
 		}
 	}
-	permissions, err := networkPermissionRequirements(configuration, wire.NetworkRequests, wire.ApplicationFirewall)
-	if err != nil {
-		return Review{}, err
-	}
-	return Review{PolicySHA256: policy.SHA256(), NetworkPermissions: permissions, MonthlyCostCeilingMicros: configuration.MonthlyCostCeilingMicros(), EnforceCostCeiling: configuration.EnforceCostCeiling(), CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
+	return Review{PolicySHA256: metadata.PolicySHA256, NetworkPermissions: metadata.NetworkPermissions, MonthlyCostCeilingMicros: metadata.MonthlyCostCeilingMicros, EnforceCostCeiling: metadata.EnforceCostCeiling, CreatedAt: wire.CreatedAt, EvidenceExpiresAt: evidenceUntil, EvidenceValidity: evidenceValidity, BootImage: image, Schema: "ProvisioningReviewV1", InspectedAt: now.UTC(), Validity: validity, DocumentSHA256: wire.DocumentSHA256, Plan: p.JSON(), Account: wire.Account, Project: wire.Project, Environment: wire.Environment, ExpiresAt: wire.ExpiresAt, Resources: wire.Resources, Steps: wire.Steps, Blockers: wire.Blockers}, nil
 }
 
 // PublicSourceInputs exposes detached review inputs only while the original

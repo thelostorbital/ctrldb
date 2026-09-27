@@ -18,7 +18,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
-func requestFixture(t *testing.T) (Request, observation.Seed) {
+func requestFixture(t testing.TB) (Request, observation.Seed) {
 	t.Helper()
 	content, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
 	if err != nil {

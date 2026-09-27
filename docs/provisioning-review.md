@@ -351,7 +351,7 @@ reviews above:
 ctrldb provision cost --plan deployment-review.json \
   --account operator@example.invalid --gcloud /absolute/path/to/gcloud \
   --seconds 2678400 --log-ingested-bytes 1073741824 \
-  --log-additional-retention-bytes 0 --secret-active-version-replicas 3 \
+  --log-additional-retention-bytes 0 --secret-active-version-replicas 4 \
   --secret-access-operations 1000 --secret-rotation-notifications 0 --json
 ```
 
@@ -366,6 +366,16 @@ automatic replication counts as one location. Access and rotation counts are tot
 for the interval. Rotation notification charges exclude Pub/Sub delivery. Destroyed
 versions and management operations are not billed by Secret Manager. See
 [Secret Manager pricing](https://cloud.google.com/secret-manager/pricing).
+
+The `protectionServices.initialEscrowCoverage` result compares the forecast with
+one initial version of each of the four reviewed recovery secrets in each
+configured replication region. It reports `covered`, `insufficient`, or
+`unavailable` when the plan lacks supported escrow configuration. A known floor
+appears as `minimumVersionReplicas`. For example, two replica locations require
+at least eight version replicas. An insufficient forecast remains visible as a
+partial estimate; it cannot establish escrow cost coverage. Later versions,
+retries, application secrets and retention beyond this interval need additional
+forecasts. This check does not cap usage or establish complete spending admission.
 
 The command reads both complete public catalogs and requires all five prices,
 even for zero usage. It uses the catalog's time-unit conversions, rounds each

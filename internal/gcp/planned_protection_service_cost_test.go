@@ -220,3 +220,50 @@ func TestObserveProtectionServicesRequiresBothCompleteCatalogs(t *testing.T) {
 		})
 	}
 }
+
+func TestProtectionCostInitialEscrowCoverage(t *testing.T) {
+	_, catalogs, at := protectionCostFixture(t)
+	plan, _, _ := plannedCostFixture(t, func(m map[string]any) {
+		e := m["spec"].(map[string]any)["host"].(map[string]any)["secretsEscrow"].(map[string]any)
+		e["secretPrefix"] = "ctrldb-staging-escrow-"
+		e["replicationRegions"] = []string{"us-central1", "us-east1"}
+	})
+	for _, replicas := range []int64{0, 4, 7, 8, 16} {
+		usage := pricing.ProtectionServiceUsage{Seconds: 3600, ActiveVersionReplicas: replicas}
+		cost, err := pricePlannedProtectionServices(plan, usage, catalogs, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire struct {
+			Complete bool                      `json:"completeDeploymentEstimate"`
+			Initial  initialEscrowCostCoverage `json:"initialEscrowCoverage"`
+		}
+		if json.Unmarshal(cost.JSON(), &wire) != nil || wire.Complete || wire.Initial.Minimum == nil || *wire.Initial.Minimum != 8 {
+			t.Fatal("missing plan-derived replica floor")
+		}
+		status := "insufficient"
+		if replicas >= 8 {
+			status = "covered"
+		}
+		if wire.Initial.Status != status || cost.CoversInitialEscrow(plan, usage, at) != (replicas >= 8) {
+			t.Fatal("incorrect coverage", replicas)
+		}
+		changed := usage
+		changed.ActiveVersionReplicas++
+		if cost.CoversInitialEscrow(plan, changed, at) || cost.CoversInitialEscrow(plan, usage, at.Add(time.Minute)) || cost.CoversInitialEscrow(provision.Plan{}, usage, at) {
+			t.Fatal("unbound coverage")
+		}
+	}
+	unsupported, _, _ := plannedCostFixture(t)
+	usage := pricing.ProtectionServiceUsage{Seconds: 3600, ActiveVersionReplicas: 100}
+	cost, err := pricePlannedProtectionServices(unsupported, usage, catalogs, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Initial initialEscrowCostCoverage `json:"initialEscrowCoverage"`
+	}
+	if json.Unmarshal(cost.JSON(), &wire) != nil || wire.Initial.Status != "unavailable" || wire.Initial.Minimum != nil || cost.CoversInitialEscrow(unsupported, usage, at) {
+		t.Fatal("unsupported escrow was treated as zero-cost coverage")
+	}
+}

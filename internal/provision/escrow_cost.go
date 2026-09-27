@@ -1,0 +1,47 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package provision
+
+import (
+	"bytes"
+	"encoding/json"
+	"math"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/host"
+)
+
+// InitialEscrowVersionReplicas derives the minimum for one initial version of
+// every reviewed recovery secret in every configured replica location. Charge
+// this capacity throughout the forecast interval; later versions, retries and
+// retained disabled versions require larger explicit forecasts. This is not a
+// usage limit, a complete Secret Manager estimate or mutation authority.
+func (p Plan) InitialEscrowVersionReplicas(at time.Time) (int64, error) {
+	r, err := p.Review(at)
+	if err != nil || r.Validity != "current" {
+		return 0, rejected("escrow cost requires current reviewed configuration")
+	}
+	var wire planWire
+	if json.Unmarshal(p.encoded, &wire) != nil || len(wire.Escrow) == 0 {
+		return 0, rejected("escrow cost configuration unavailable")
+	}
+	doc, err := config.DecodeManifest(wire.Manifest)
+	if err != nil {
+		return 0, err
+	}
+	c, err := config.ProvisioningConfigurationFromManifest(doc)
+	if err != nil {
+		return 0, err
+	}
+	escrow, err := host.RenderProvisionedEscrow(c)
+	if err != nil || escrow.SHA256() != wire.EscrowSHA256 || !bytes.Equal(escrow.JSON(), wire.Escrow) {
+		return 0, rejected("escrow cost differs from reviewed configuration")
+	}
+	secrets, regions := int64(len(escrow.Secrets())), int64(len(escrow.ReplicationRegions()))
+	if secrets == 0 || regions == 0 || secrets > math.MaxInt64/regions {
+		return 0, rejected("escrow cost replica count unavailable")
+	}
+	return secrets * regions, nil
+}

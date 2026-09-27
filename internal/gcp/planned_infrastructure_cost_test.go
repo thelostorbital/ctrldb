@@ -18,7 +18,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-func plannedCostFixture(t *testing.T) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
+func plannedCostFixture(t *testing.T, mutate ...func(map[string]any)) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
 	t.Helper()
 	client, _, request, _ := publicBootSourceClient(t)
 	source, err := client.ObservePublicBootSource(context.Background(), request)
@@ -33,6 +33,9 @@ func plannedCostFixture(t *testing.T) (provision.Plan, observation.ProvisioningI
 		t.Fatal(err)
 	}
 	saved.Manifest["spec"].(map[string]any)["host"].(map[string]any)["machineType"] = "e2-standard-2"
+	for _, change := range mutate {
+		change(saved.Manifest)
+	}
 	raw, err := json.Marshal(saved.Manifest)
 	if err != nil {
 		t.Fatal(err)

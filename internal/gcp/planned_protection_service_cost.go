@@ -25,6 +25,31 @@ type PlannedProtectionServiceCost struct {
 }
 
 func (v PlannedProtectionServiceCost) JSON() []byte { return bytes.Clone(v.document) }
+
+// CoversInitialEscrow checks only the initial recovery-secret replica floor.
+// A partial quote may remain useful for display when this check fails. Even a
+// true result cannot establish coverage of later versions or admit spending.
+func (v PlannedProtectionServiceCost) CoversInitialEscrow(plan provision.Plan, usage pricing.ProtectionServiceUsage, at time.Time) bool {
+	minimum, err := plan.InitialEscrowVersionReplicas(at)
+	return err == nil && v.FreshFor(plan, usage, at) && usage.ActiveVersionReplicas >= minimum
+}
+
+type initialEscrowCostCoverage struct {
+	Status  string `json:"status"`
+	Minimum *int64 `json:"minimumVersionReplicas,omitempty"`
+}
+
+func initialEscrowCoverage(plan provision.Plan, usage pricing.ProtectionServiceUsage, at time.Time) initialEscrowCostCoverage {
+	minimum, err := plan.InitialEscrowVersionReplicas(at)
+	if err != nil {
+		return initialEscrowCostCoverage{Status: "unavailable"}
+	}
+	status := "covered"
+	if usage.ActiveVersionReplicas < minimum {
+		status = "insufficient"
+	}
+	return initialEscrowCostCoverage{Status: status, Minimum: &minimum}
+}
 func (v PlannedProtectionServiceCost) FreshFor(plan provision.Plan, usage pricing.ProtectionServiceUsage, at time.Time) bool {
 	r, err := plan.Review(at)
 	if err != nil || r.Validity != "current" || r.DocumentSHA256 != v.planHash || usage != v.usage || len(v.document) == 0 || len(v.quotes) != 5 || at.Before(v.observedAt) || !at.Before(v.validUntil) {
@@ -96,16 +121,17 @@ func pricePlannedProtectionServices(plan provision.Plan, usage pricing.Protectio
 		}
 	}
 	v.document, err = json.Marshal(struct {
-		Schema     string                         `json:"schema"`
-		Plan       string                         `json:"planSha256"`
-		Complete   bool                           `json:"completeDeploymentEstimate"`
-		Scope      string                         `json:"scope"`
-		Currency   string                         `json:"currency"`
-		Usage      pricing.ProtectionServiceUsage `json:"usage"`
-		Subtotal   int64                          `json:"subtotalMicros"`
-		Until      time.Time                      `json:"validUntil"`
-		Components []component                    `json:"components"`
-	}{"PlannedProtectionServiceCostV1", v.planHash, false, "logging-and-secret-manager-only", "USD", usage, v.micros, v.validUntil, components})
+		Schema        string                         `json:"schema"`
+		Plan          string                         `json:"planSha256"`
+		Complete      bool                           `json:"completeDeploymentEstimate"`
+		Scope         string                         `json:"scope"`
+		Currency      string                         `json:"currency"`
+		Usage         pricing.ProtectionServiceUsage `json:"usage"`
+		Subtotal      int64                          `json:"subtotalMicros"`
+		Until         time.Time                      `json:"validUntil"`
+		Components    []component                    `json:"components"`
+		InitialEscrow initialEscrowCostCoverage      `json:"initialEscrowCoverage"`
+	}{"PlannedProtectionServiceCostV1", v.planHash, false, "logging-and-secret-manager-only", "USD", usage, v.micros, v.validUntil, components, initialEscrowCoverage(plan, usage, at)})
 	if err != nil {
 		return fail()
 	}

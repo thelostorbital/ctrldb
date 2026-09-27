@@ -1,0 +1,184 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"encoding/json"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/pricing"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+func deploymentCostPartsFixture(t *testing.T) (provision.Plan, deploymentCostParts, string, time.Time) {
+	t.Helper()
+	p, inventory, compute := plannedCostFixture(t, func(m map[string]any) {
+		m["spec"].(map[string]any)["host"].(map[string]any)["secretsEscrow"].(map[string]any)["secretPrefix"] = "ctrldb-staging-escrow-"
+	})
+	at := fixedClock()
+	var parts deploymentCostParts
+	var err error
+	check := func(stage string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(stage, err)
+		}
+	}
+	parts.infrastructure, err = bindPlannedInfrastructureCost(p, inventory, compute, 3600, at, at.Add(time.Minute))
+	check("infrastructure")
+	forecast := fourBucketForecast(t, p, at, 20)
+	_, home, _ := plannedStorageFixture(t)
+	parts.storage, err = priceStorageForecast(p, forecast, 3600, storageForecastCatalogs(t, p, home, at), at)
+	check("storage")
+	review, err := p.Review(at)
+	check("review")
+	raw, err := json.Marshal(map[string]any{"schema": "BackupGrowthForecastV1", "planSha256": review.DocumentSHA256, "seconds": 3600, "startingHomeBytes": 0, "startingDRBytes": 0, "baseBackupCount": 1, "bytesPerBaseBackup": 1024, "pitrBytes": 1, "otherNewBytes": 0})
+	check("growth wire")
+	growth, err := provision.ParseBackupGrowthForecast(raw, p, at)
+	check("growth")
+	parts.storage, err = parts.storage.WithBackupGrowth(p, forecast, growth, 3600, 1025, at)
+	check("growth coverage")
+	_, copyCatalog, _ := plannedCopyFixture(t)
+	parts.copy, err = copyCatalog.PricePlannedStorageCopy(p, 3600, 1025, at)
+	check("copy")
+	_, internetCatalog := internetCostFixture(t)
+	parts.internet, err = internetCatalog.PricePlannedInternet(p, 3600, 1024, at)
+	check("internet")
+	parts.restore, err = compute.PricePlannedRestore(p, parts.infrastructure, RestoreComputeUsage{Runs: 1, ComputeSecondsPerRun: 300, DiskSecondsPerRun: 600}, 3600, at)
+	check("restore")
+	_, serviceCatalogs, _ := protectionCostFixture(t)
+	parts.services, err = pricePlannedProtectionServices(p, pricing.ProtectionServiceUsage{Seconds: 3600, ActiveVersionReplicas: 4, LogIngestedBytes: 1024}, serviceCatalogs, at)
+	check("services")
+	_, monitoringCatalog, _ := monitoringCostFixture(t)
+	parts.monitoring, err = pricePlannedMonitoring(p, pricing.MonitoringUsage{Seconds: 3600, MetricBytes: 1024, QueryUnits: 1}, monitoringCatalog, at)
+	check("monitoring")
+	_, archiveCatalog, _ := archiveCostFixture(t)
+	parts.archive, err = pricePlannedAuditArchive(p, pricing.RegionalArchiveUsage{Seconds: 3600}, archiveCatalog, at)
+	check("archive")
+	_, networkCatalogs, _ := networkLogCostFixture(t)
+	parts.networkLogs, err = pricePlannedNetworkLogs(p, pricing.NetworkLogUsage{Seconds: 3600, GeneratedBytes: 1, StoredBytes: 1}, networkCatalogs, at)
+	check("network logs")
+	_, transferCatalog, _, _ := computeTransferCostFixture(t)
+	parts.transfer, err = transferCatalog.PricePlannedComputeTransfer(p, computeTransferForecastForTest(t, p, 3600), 3600, at)
+	check("transfer")
+	_, natCatalog, _ := plannedNATFixture(t)
+	parts.nat, err = natCatalog.PricePlannedPublicNAT(p, pricing.PublicNATUsage{Seconds: 3600, AssignedVMs: 2, ExternalIPs: 1, OutboundBytes: 1024}, at)
+	check("nat")
+	return p, parts, compute.projectNumber, at
+}
+
+func TestDeploymentCostEvidenceRequiresAllGroupsAndCommonScope(t *testing.T) {
+	p, parts, number, at := deploymentCostPartsFixture(t)
+	good, err := bindDeploymentCostEvidence(p, number, 3600, parts, at)
+	if err != nil || good.micros <= 0 || !good.freshFor(p, number, 3600, at) {
+		t.Fatal("complete component evidence", err)
+	}
+	var wire struct {
+		CompleteDeploymentEstimate bool
+		Components                 []json.RawMessage
+	}
+	if json.Unmarshal(good.JSON(), &wire) != nil || wire.CompleteDeploymentEstimate || len(wire.Components) != 11 {
+		t.Fatal("component evidence overclaimed completeness")
+	}
+	raw := good.JSON()
+	raw[0] = 0
+	if !json.Valid(good.JSON()) {
+		t.Fatal("aliased evidence")
+	}
+	if good.freshFor(p, number, 3601, at) || good.freshFor(p, "987654321", 3600, at) || good.freshFor(p, number, 3600, at.Add(-time.Nanosecond)) || good.freshFor(p, number, 3600, good.validUntil) {
+		t.Fatal("unbound evidence")
+	}
+	missing := map[string]func(*deploymentCostParts){
+		"compute":      func(v *deploymentCostParts) { v.infrastructure = PlannedInfrastructureCost{} },
+		"storage":      func(v *deploymentCostParts) { v.storage = StorageForecastCost{} },
+		"copy":         func(v *deploymentCostParts) { v.copy = PlannedStorageCopyCost{} },
+		"internet":     func(v *deploymentCostParts) { v.internet = PlannedInternetCost{} },
+		"restore":      func(v *deploymentCostParts) { v.restore = PlannedRestoreCost{} },
+		"services":     func(v *deploymentCostParts) { v.services = PlannedProtectionServiceCost{} },
+		"monitoring":   func(v *deploymentCostParts) { v.monitoring = PlannedMonitoringCost{} },
+		"archive":      func(v *deploymentCostParts) { v.archive = PlannedAuditArchiveCost{} },
+		"network logs": func(v *deploymentCostParts) { v.networkLogs = PlannedNetworkLogCost{} },
+		"transfer":     func(v *deploymentCostParts) { v.transfer = PlannedComputeTransferCost{} },
+		"nat":          func(v *deploymentCostParts) { v.nat = PlannedPublicNATCost{} },
+	}
+	for name, mutate := range missing {
+		t.Run("missing "+name, func(t *testing.T) {
+			v := parts
+			mutate(&v)
+			if got, err := bindDeploymentCostEvidence(p, number, 3600, v, at); err == nil || len(got.JSON()) > 0 {
+				t.Fatal("missing group admitted")
+			}
+		})
+	}
+	for _, fault := range []string{"project-number", "foreign-quote", "account", "plan", "duration", "service-duration", "missing-growth", "copy-undercoverage", "escrow-undercoverage", "nat-undercoverage", "restore-tail", "internet-undercoverage", "overflow", "stale", "future"} {
+		t.Run(fault, func(t *testing.T) {
+			v, n, seconds, now := parts, number, int64(3600), at
+			v.services.quotes = append([]PricingQuote(nil), parts.services.quotes...)
+			catalogs := map[string]PricingCatalog{}
+			for _, q := range parts.services.quotes {
+				catalogs[q.catalog.request.Service] = q.catalog
+			}
+			var priceErr error
+			switch fault {
+			case "project-number":
+				n = "987654321"
+			case "foreign-quote":
+				for key, c := range catalogs {
+					c.projectNumber = "987654321"
+					catalogs[key] = c
+				}
+				v.services, priceErr = pricePlannedProtectionServices(p, parts.services.usage, catalogs, at)
+			case "account":
+				v.services.quotes[0].catalog.request.Account = "other@example.invalid"
+			case "plan":
+				v.copy.planHash = "other"
+			case "duration":
+				seconds = 3601
+			case "service-duration":
+				usage := parts.services.usage
+				usage.Seconds = 60
+				v.services, priceErr = pricePlannedProtectionServices(p, usage, catalogs, at)
+			case "missing-growth":
+				v.storage.growth = nil
+			case "copy-undercoverage":
+				v.copy, priceErr = parts.copy.quote.catalog.PricePlannedStorageCopy(p, 3600, 1, at)
+			case "escrow-undercoverage":
+				usage := parts.services.usage
+				usage.ActiveVersionReplicas = 3
+				v.services, priceErr = pricePlannedProtectionServices(p, usage, catalogs, at)
+			case "nat-undercoverage":
+				usage := parts.nat.usage
+				usage.AssignedVMs = 1
+				v.nat, priceErr = parts.nat.cost.quotes[0].catalog.PricePlannedPublicNAT(p, usage, at)
+			case "restore-tail":
+				usage := parts.restore.usage
+				usage.ComputeSecondsPerRun = 7200
+				usage.DiskSecondsPerRun = 7200
+				v.restore, priceErr = parts.restore.costs[0].quote.catalog.PricePlannedRestore(p, parts.infrastructure, usage, 3600, at)
+			case "internet-undercoverage":
+				v.internet, priceErr = parts.internet.quotes[0].catalog.PricePlannedInternet(p, 3600, 1, at)
+			case "overflow":
+				v.monitoring.micros = math.MaxInt64
+			case "stale":
+				now = good.validUntil
+			case "future":
+				now = at.Add(-time.Second)
+			}
+			if priceErr != nil {
+				t.Fatal("individually valid component could not be constructed", priceErr)
+			}
+			if got, err := bindDeploymentCostEvidence(p, n, seconds, v, now); err == nil || len(got.JSON()) > 0 {
+				t.Fatal("invalid evidence admitted", fault)
+			}
+		})
+	}
+	// A narrower component lifetime must remain the bound on the whole evidence.
+	narrowed := parts
+	narrowed.monitoring.validUntil = at.Add(5 * time.Second)
+	got, err := bindDeploymentCostEvidence(p, number, 3600, narrowed, at)
+	if err != nil || !got.validUntil.Equal(narrowed.monitoring.validUntil) || got.freshFor(p, number, 3600, narrowed.monitoring.validUntil) {
+		t.Fatal("component expiry widened", err)
+	}
+}

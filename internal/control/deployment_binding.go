@@ -31,7 +31,10 @@ type DeploymentOwnership struct {
 }
 
 func BindDeploymentOwnership(ctx context.Context, manager *OwnershipManager, scope DeploymentOwnershipScope) (*DeploymentOwnership, error) {
-	return bindDeploymentOwnership(ctx, manager, scope, time.Now)
+	if manager == nil {
+		return nil, invalidBootstrapRecord("production ownership binding")
+	}
+	return bindDeploymentOwnership(ctx, manager, scope, manager.clock)
 }
 
 func bindDeploymentOwnership(ctx context.Context, manager *OwnershipManager, scope DeploymentOwnershipScope, clock func() time.Time) (*DeploymentOwnership, error) {

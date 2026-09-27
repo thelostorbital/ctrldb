@@ -45,8 +45,9 @@ type deploymentAcquisitionPreparer interface {
 // holder, or impersonate the disposable harness's bootstrap owner. Any failure
 // after the durable intent leaves the attempt visible for investigation.
 func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager, error) {
+	stage := "options"
 	fail := func() (*OwnershipManager, error) {
-		return nil, invalidBootstrapRecord("deployment ownership acquisition; preserve intent and investigate")
+		return nil, invalidBootstrapRecord("deployment ownership acquisition " + stage + "; preserve intent and investigate")
 	}
 	if o.Context == nil || o.Context.Err() != nil || o.Clock == nil || o.Store == nil {
 		return fail()
@@ -94,6 +95,7 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	if !fresh() || previousTime.Sub(*record.AcquiredAt) >= 30*time.Second {
 		return fail()
 	}
+	stage = "predecessor observation"
 	previous, readErr := o.Store.ReadExact(admissionCtx)
 	absent := errors.Is(readErr, ErrObjectNotFound)
 	if !absent {
@@ -104,6 +106,7 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	if !fresh() {
 		return fail()
 	}
+	stage = "provider preparation"
 	if preparer, ok := o.Store.(deploymentAcquisitionPreparer); ok {
 		draft := record
 		draft.AcquiredAt = timePointer(previousTime)
@@ -137,6 +140,7 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 		return fail()
 	}
 	prepared = true
+	stage = "durable intent"
 	intent, err := json.Marshal(struct {
 		Schema   string                 `json:"schema"`
 		Record   json.RawMessage        `json:"record"`
@@ -159,6 +163,7 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	if err != nil || !bytes.Equal(persisted, intent) || !fresh() {
 		return fail()
 	}
+	stage = "conditional write"
 	var acquired BootstrapLockHandleV2
 	if absent {
 		acquired, err = o.Store.CreateHeld(admissionCtx, record)
@@ -169,15 +174,18 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 		_, safe := fail()
 		return nil, preserveDeploymentResponse(safe, err)
 	}
+	stage = "write verification"
 	if !fresh() || !validDeploymentLockHandle(acquired) || !bytes.Equal(acquired.Bytes, encoded) || (!absent && acquired.Descriptor.Generation == previous.Descriptor.Generation) {
 		return fail()
 	}
+	stage = "provider readback"
 	observed, err := o.Store.ReadExact(admissionCtx)
 	if err != nil || !fresh() || !validDeploymentLockHandle(observed) || observed.Descriptor != acquired.Descriptor || !bytes.Equal(observed.Bytes, acquired.Bytes) {
 		return fail()
 	}
 	// Record exact creation/readback evidence before starting renewals. A failed
 	// result write never releases or re-acquires the remote lock.
+	stage = "durable result"
 	result, err := json.Marshal(struct {
 		Schema string                `json:"schema"`
 		Handle BootstrapLockHandleV2 `json:"handle"`
@@ -188,7 +196,7 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	if o.Ticker == nil {
 		o.Ticker = realManagerTicker{ticker: time.NewTicker(BootstrapHeartbeatInterval)}
 	}
-	manager := &OwnershipManager{requests: make(chan ownershipRequest), done: make(chan struct{})}
+	manager := &OwnershipManager{clock: o.Clock, requests: make(chan ownershipRequest), done: make(chan struct{})}
 	runtime := &ownershipRuntime{lockStore: o.Store, clock: o.Clock, ticker: o.Ticker, cliVersion: record.CLIVersion, mode: ownershipLockV2, lock: detachOwnershipHandle(acquired)}
 	go manager.run(o.Context, runtime)
 	return manager, nil

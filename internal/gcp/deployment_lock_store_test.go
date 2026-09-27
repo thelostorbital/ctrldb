@@ -492,6 +492,9 @@ func TestDeploymentLockRecordRequiresEveryApprovalBinding(t *testing.T) {
 			if deploymentLockMatchesApproval(r, f.store.approval, *f.now) {
 				t.Fatal("approval mismatch accepted", fault)
 			}
+			if deploymentLiveLockMatchesApproval(r, f.store.approval, *f.now) != (fault == "old-heartbeat") {
+				t.Fatal("owned predecessor must retain every binding and live lease; only new-write freshness differs", fault)
+			}
 		})
 	}
 }

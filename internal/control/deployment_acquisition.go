@@ -31,6 +31,9 @@ type DeploymentAcquisitionOptions struct {
 	Store       EnvironmentLockStore
 	Revalidator DeploymentOwnershipRevalidator
 	CLIVersion  string
+	// Use the provider clock for all admission and ownership deadlines.
+	// Nil selects the wall clock. It never extends reviewed deadlines.
+	Clock func() time.Time
 }
 
 // AcquireApprovedDeploymentOwnership records exact consent and fresh admission
@@ -38,11 +41,16 @@ type DeploymentAcquisitionOptions struct {
 // It never adopts a saved actor, releases an ambiguous lock, or resumes work.
 // No CLI apply path is enabled by exposing this controller/provider boundary.
 func AcquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions) (*OwnershipManager, error) {
-	return acquireApprovedDeploymentOwnership(o, time.Now, nil)
+	clock := o.Clock
+	if clock == nil {
+		clock = time.Now
+	}
+	return acquireApprovedDeploymentOwnership(o, clock, nil)
 }
 func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock func() time.Time, ticker OwnershipTicker) (*OwnershipManager, error) {
+	stage := "options"
 	fail := func() (*OwnershipManager, error) {
-		return nil, invalidBootstrapRecord("deployment approval admission; preserve evidence and investigate")
+		return nil, invalidBootstrapRecord("deployment approval admission " + stage + "; preserve evidence and investigate")
 	}
 	if clock == nil || o.Context == nil || o.Context.Err() != nil || o.Store == nil || o.Revalidator == nil || !validHolder(o.Holder) || o.Holder.Impersonated != "" || o.CLIVersion == "" {
 		return fail()
@@ -65,6 +73,7 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 	}
 	ctx, cancel := context.WithTimeout(o.Context, approval.ValidUntil().Sub(at))
 	defer cancel()
+	stage = "provider revalidation"
 	receipt, until, err := o.Revalidator.RevalidateDeploymentOwnership(ctx, approval)
 	receipt = bytes.Clone(receipt)
 	now := clock().UTC()
@@ -74,6 +83,7 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 	if approval.ValidUntil().Before(until) {
 		until = approval.ValidUntil()
 	}
+	stage = "durable admission"
 	approvalPath := filepath.Join(o.Directory.path, "deployment-approval-"+approval.record.OperationID+".json")
 	if writePrivateFileExclusive(approvalPath, approval.JSON()) != nil {
 		return fail()
@@ -117,6 +127,7 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 		}
 		return true
 	}
+	stage = "persisted admission verification"
 	started := clock().UTC()
 	if ctx.Err() != nil || started.Before(now) || !approval.ValidAt(started) || !started.Before(until) || !unchanged() {
 		return fail()
@@ -131,11 +142,12 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 	if err != nil {
 		return fail()
 	}
+	stage = "lock acquisition"
 	manager, err := acquireDeploymentOwnership(deploymentOwnershipOptions{Context: o.Context, Directory: o.Directory, Record: record, Store: o.Store, Clock: clock, Ticker: ticker, AdmissionValidUntil: until})
 	if err != nil {
-		_, safe := fail()
-		return nil, preserveDeploymentResponse(safe, err)
+		return nil, err // Acquisition already sanitizes errors and retains uncertain responses.
 	}
+	stage = "acquisition verification"
 	finished := clock().UTC()
 	if ctx.Err() != nil || finished.Before(started) || !approval.ValidAt(finished) || !finished.Before(until) || !unchanged() {
 		// Stop local renewal only. Preserve remote ownership on any ambiguity.

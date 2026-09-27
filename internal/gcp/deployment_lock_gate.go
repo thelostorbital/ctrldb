@@ -76,7 +76,7 @@ func (g *approvedDeploymentLockGate) RevalidateLockStore(ctx context.Context, a 
 		until = base.until
 		stage = "lease-acquisition"
 	} else {
-		if !deploymentLockMatchesApproval(owned.Record, a, at) || owned.Record.State != control.LockStateHeld || owned.Descriptor.Generation == 0 {
+		if !deploymentLiveLockMatchesApproval(owned.Record, a, at) || owned.Record.State != control.LockStateHeld || owned.Descriptor.Generation == 0 {
 			return fail()
 		}
 		parsed, err := control.ParseLockRecordV2(owned.Bytes)
@@ -111,3 +111,26 @@ func (g *approvedDeploymentLockGate) RevalidateDeploymentOwnership(ctx context.C
 
 var _ deploymentLockStoreGate = (*approvedDeploymentLockGate)(nil)
 var _ control.DeploymentOwnershipRevalidator = (*approvedDeploymentLockGate)(nil)
+
+// Continue from original storage custody into one live actor. A failed binding
+// stops renewal but preserves the remote held lock for investigation.
+func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentStorage, runtime sdkRuntime, holder control.BootstrapHolderV1, version string) (*control.OwnershipManager, *control.DeploymentOwnership, error) {
+	store, gate, err := newApprovedDeploymentLockStore(s, runtime)
+	if err != nil {
+		return nil, nil, err
+	}
+	base := s.gate
+	manager, err := control.AcquireApprovedDeploymentOwnership(control.DeploymentAcquisitionOptions{
+		Context: ctx, Approval: base.approval, Holder: holder, Directory: base.journal.directory,
+		Store: store, Revalidator: gate, CLIVersion: version, Clock: base.read.clock,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	binding, err := control.BindDeploymentOwnership(ctx, manager, base.approval.Scope())
+	if err != nil {
+		_ = manager.Stop(context.Background())
+		return nil, nil, err
+	}
+	return manager, binding, nil
+}

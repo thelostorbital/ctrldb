@@ -317,6 +317,14 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 }
 
 func deploymentLockMatchesApproval(r control.LockRecordV2, a control.DeploymentApproval, at time.Time) bool {
+	return deploymentLiveLockMatchesApproval(r, a, at) && (r.State == control.LockStateReleased || at.Sub(*r.HeartbeatAt) < 30*time.Second)
+}
+
+// The current owned predecessor may be older than the new-write freshness
+// window. Renewal requires its original live lease, exact acquisition and fresh
+// provider readback; it must not fail merely because the heartbeat interval is
+// itself 30 seconds. Proposed writes still use deploymentLockMatchesApproval.
+func deploymentLiveLockMatchesApproval(r control.LockRecordV2, a control.DeploymentApproval, at time.Time) bool {
 	if !a.ValidAt(at) || r.Project != a.Scope().Project || r.Environment != a.Scope().Environment {
 		return false
 	}
@@ -332,7 +340,7 @@ func deploymentLockMatchesApproval(r control.LockRecordV2, a control.DeploymentA
 	if json.Unmarshal(a.JSON(), &approval) != nil {
 		return false
 	}
-	return r.WorkflowID == approval.WorkflowID && r.OperationID == a.Scope().OperationID && r.PlanID == approval.PlanID && r.PlanV1Hash == approval.PlanBytesSHA256 && r.PlanDocumentSHA256 == a.Scope().PlanSHA256 && r.ContractHash == approval.StepsSHA256 && r.EnvelopeSHA256 == a.Scope().EnvelopeSHA256 && r.EnvelopeBindingSHA256 == a.Scope().EnvelopeSHA256 && r.Holder != nil && r.Holder.Account == a.Scope().Account && r.Holder.Impersonated == "" && r.AuthorizationValidUntil != nil && r.AuthorizationValidUntil.Equal(a.ValidUntil()) && r.HeartbeatAt != nil && !at.Before(*r.HeartbeatAt) && at.Sub(*r.HeartbeatAt) < 30*time.Second && r.LeaseUntil != nil && at.Before(*r.LeaseUntil)
+	return r.WorkflowID == approval.WorkflowID && r.OperationID == a.Scope().OperationID && r.PlanID == approval.PlanID && r.PlanV1Hash == approval.PlanBytesSHA256 && r.PlanDocumentSHA256 == a.Scope().PlanSHA256 && r.ContractHash == approval.StepsSHA256 && r.EnvelopeSHA256 == a.Scope().EnvelopeSHA256 && r.EnvelopeBindingSHA256 == a.Scope().EnvelopeSHA256 && r.Holder != nil && r.Holder.Account == a.Scope().Account && r.Holder.Impersonated == "" && r.AuthorizationValidUntil != nil && r.AuthorizationValidUntil.Equal(a.ValidUntil()) && r.HeartbeatAt != nil && !at.Before(*r.HeartbeatAt) && r.LeaseUntil != nil && at.Before(*r.LeaseUntil)
 }
 
 func (s *deploymentLockStore) transition(current deploymentLockObservation, generation uint64, next control.LockRecordV2, at time.Time) bool {

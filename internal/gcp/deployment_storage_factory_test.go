@@ -19,13 +19,14 @@ import (
 )
 
 type storageFactorySDKState struct {
-	SDK, Fault string
-	Guard      json.RawMessage
-	Buckets    map[string]json.RawMessage
-	Created    map[string]bool
-	Owner      map[string]any
-	Lock       map[string]any
-	Events     []string
+	SDK, Fault            string
+	ClockStart, WallStart time.Time
+	Guard                 json.RawMessage
+	Buckets               map[string]json.RawMessage
+	Created               map[string]bool
+	Owner                 map[string]any
+	Lock                  map[string]any
+	Events                []string
 }
 
 // Child of the ordinary SDK process boundary. This uses the already-built Go
@@ -119,11 +120,21 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		output = rows
 	case deploymentLockInsertProgram:
 		var request sdkDeploymentLockInsertTarget
-		if json.Unmarshal(payload, &request) != nil || request.ExpectedGeneration != 0 || !state.Created[request.Bucket] {
+		if json.Unmarshal(payload, &request) != nil || !state.Created[request.Bucket] {
 			os.Exit(95)
 		}
 		isLock := strings.HasPrefix(request.Object, "locks/")
-		if (isLock && state.Lock != nil) || (!isLock && state.Owner != nil) {
+		if !isLock && (state.Owner != nil || request.ExpectedGeneration != 0) {
+			os.Exit(95)
+		}
+		previous := uint64(0)
+		if isLock && state.Lock != nil {
+			previous, err = strconv.ParseUint(state.Lock["generation"].(string), 10, 64)
+			if err != nil {
+				os.Exit(95)
+			}
+		}
+		if isLock && request.ExpectedGeneration != previous {
 			os.Exit(95)
 		}
 		var checksum struct {
@@ -132,11 +143,24 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		_ = json.Unmarshal(payload, &checksum)
 		generation := "124"
 		event := "owner"
+		created := fixedClock()
 		if isLock {
 			generation = "125"
 			event = "lock"
+			if previous != 0 {
+				generation = strconv.FormatUint(previous+1, 10)
+				event = "renew"
+			}
+			record, err := control.ParseLockRecordV2(request.Content)
+			if err != nil || record.State != control.LockStateHeld {
+				os.Exit(95)
+			}
+			created = *record.HeartbeatAt
+			if !state.WallStart.IsZero() {
+				created = state.ClockStart.Add(time.Since(state.WallStart) / 10)
+			}
 		}
-		metadata := map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": generation, "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": fixedClock().Format(time.RFC3339Nano), "contentType": "application/json"}
+		metadata := map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": generation, "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": created.Format(time.RFC3339Nano), "contentType": "application/json"}
 		if isLock {
 			state.Lock = metadata
 		} else {
@@ -194,7 +218,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "owner-permission", "uncertain-control"} {
+	for _, fault := range []string{"none", "ownership", "owner-permission", "uncertain-control"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }
@@ -227,7 +251,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 			}
 			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 			python := filepath.Join(t.TempDir(), "python")
-			script := "#!/bin/sh\nexec " + quote(executable) + " -test.run='^TestStorageFactorySDKHelper$' -- --storage-factory-sdk " + quote(path) + " \"$@\"\n"
+			script := "#!/bin/sh\nexport GORACE=atexit_sleep_ms=0\nexec " + quote(executable) + " -test.run='^TestStorageFactorySDKHelper$' -- --storage-factory-sdk " + quote(path) + " \"$@\"\n"
 			if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -258,13 +282,92 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 			if fmt.Sprint(state.Events) != fmt.Sprint(want) {
 				t.Fatal("provider events", state.Events, "error", err)
 			}
-			if fault == "none" {
+			if fault == "none" || fault == "ownership" {
 				if err != nil {
 					t.Fatal("factory", err)
 				}
 				original, e := controlSubmissionFromCreation(value.JSON(), a, at)
 				if e != nil || original.original.Generation != 123456790 {
 					t.Fatal("custody", e)
+				}
+				if fault == "ownership" {
+					// The original acquisition and binding share provider time. Provider
+					// fixture clock advances slowly to keep the separate observation
+					// window live while waiting for the real automatic ticker.
+					start := time.Now().UTC()
+					state.ClockStart, state.WallStart = at, start
+					if err := os.WriteFile(path, marshalAuditCustody(t, state), 0600); err != nil {
+						t.Fatal(err)
+					}
+					c.clock = func() time.Time { return at.Add(time.Since(start) / 10) }
+					manager, binding, err := acquireApprovedStorageOwnership(context.Background(), value, runtime, holder, "0.1.1")
+					if err != nil {
+						t.Fatal("ownership factory", err)
+					}
+					defer func() {
+						if err := manager.Stop(context.Background()); err != nil {
+							t.Error("stop", err)
+						}
+					}()
+					first, _, _, err := manager.Snapshot(context.Background())
+					if err != nil || first.Record.Client.HeartbeatSequence < 2 {
+						t.Fatal("bound renewal", err)
+					}
+					// Quote expiry cannot prevent maintenance of the original live lease.
+					value.gate.mu.Lock()
+					value.gate.until = at.Add(-time.Nanosecond)
+					value.gate.mu.Unlock()
+					deadline := time.Now().Add(50 * time.Second)
+					var renewed control.BootstrapLockHandleV2
+					for time.Now().Before(deadline) {
+						renewed, _, _, err = manager.Snapshot(context.Background())
+						if err != nil {
+							t.Fatal("automatic heartbeat", err)
+						}
+						if renewed.Record.Client.HeartbeatSequence > first.Record.Client.HeartbeatSequence {
+							break
+						}
+						time.Sleep(100 * time.Millisecond)
+					}
+					if renewed.Record.Client.HeartbeatSequence <= first.Record.Client.HeartbeatSequence || renewed.Record.AcquisitionID != first.Record.AcquisitionID || renewed.Descriptor.Generation <= first.Descriptor.Generation {
+						t.Fatal("automatic renewal missing or changed acquisition")
+					}
+					evidence, err := binding.Observe(context.Background())
+					if err != nil || evidence.Record().AcquisitionID != first.Record.AcquisitionID {
+						t.Fatal("continuous observation", err)
+					}
+					// A provider-side guard mismatch must poison continuity. It cannot
+					// trigger a new acquisition, retry, release or resource mutation.
+					raw, err := os.ReadFile(path)
+					if err != nil || json.Unmarshal(raw, &state) != nil {
+						t.Fatal("guard fixture")
+					}
+					writesBeforeLoss := append([]string(nil), state.Events...)
+					state.Guard = json.RawMessage(`{"invalid":"guard"}`)
+					if err := os.WriteFile(path, marshalAuditCustody(t, state), 0600); err != nil {
+						t.Fatal(err)
+					}
+					for i := 0; i < 2; i++ {
+						if _, err := binding.Observe(context.Background()); err == nil {
+							t.Fatal("lost guard accepted")
+						}
+					}
+					if err := manager.Stop(context.Background()); err != nil {
+						t.Fatal(err)
+					}
+					raw, err = os.ReadFile(path)
+					if err != nil || json.Unmarshal(raw, &state) != nil {
+						t.Fatal("final state")
+					}
+					if fmt.Sprint(state.Events) != fmt.Sprint(writesBeforeLoss) || len(state.Events) < len(want)+4 || fmt.Sprint(state.Events[:len(want)+1]) != fmt.Sprint(append(want, "lock")) {
+						t.Fatal("unexpected writes", state.Events)
+					}
+					for _, event := range state.Events[len(want)+1:] {
+						if event != "renew" {
+							t.Fatal("unplanned write", event)
+						}
+					}
+					return
 				}
 				store, gate, e := newApprovedDeploymentLockStore(value, runtime)
 				if e != nil {

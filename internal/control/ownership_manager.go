@@ -75,6 +75,7 @@ type ownershipResponse struct {
 }
 
 type OwnershipManager struct {
+	clock    func() time.Time // Immutable; bindings use the same clock as the actor.
 	requests chan ownershipRequest
 	done     chan struct{}
 }
@@ -114,6 +115,7 @@ func NewOwnershipManager(options OwnershipManagerOptions) (*OwnershipManager, er
 		options.Ticker = realManagerTicker{ticker: time.NewTicker(BootstrapHeartbeatInterval)}
 	}
 	manager := &OwnershipManager{
+		clock:    options.Clock,
 		requests: make(chan ownershipRequest),
 		done:     make(chan struct{}),
 	}

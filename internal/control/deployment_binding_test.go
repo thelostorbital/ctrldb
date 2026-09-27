@@ -15,7 +15,7 @@ func deploymentScope(r LockRecordV2) DeploymentOwnershipScope {
 func TestDeploymentBindingRejectsWrongScopeBeforeRenewal(t *testing.T) {
 	for _, fault := range []string{"account", "project", "environment", "operation", "plan", "envelope", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
-			o, store, clock := deploymentOptions(t)
+			o, store, _ := deploymentOptions(t)
 			manager, err := acquireDeploymentOwnership(o)
 			if err != nil {
 				t.Fatal(err)
@@ -41,7 +41,7 @@ func TestDeploymentBindingRejectsWrongScopeBeforeRenewal(t *testing.T) {
 				cancel()
 			}
 			before := store.swaps
-			if binding, err := bindDeploymentOwnership(ctx, manager, scope, clock.Now); err == nil || binding != nil {
+			if binding, err := BindDeploymentOwnership(ctx, manager, scope); err == nil || binding != nil {
 				t.Fatal("wrong actor scope bound")
 			}
 			if store.swaps != before {
@@ -68,7 +68,7 @@ func TestDeploymentBindingKeepsOriginalActorAndRefusesGaps(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer stopDeploymentManager(t, manager)
-			binding, err := bindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record), clock.Now)
+			binding, err := BindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -923,3 +923,20 @@ func (boundary *processBoundary) hashBackupObject(ctx context.Context, target ba
 	}
 	return out.result(target.crc32c)
 }
+
+// runSDKMonitoringChannels admits only fixed read-only channel inventory.
+func (boundary *processBoundary) runSDKMonitoringChannels(ctx context.Context, request runner.Request, runtime sdkRuntime, target monitoringChannelsTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkMonitoringChannelsProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}

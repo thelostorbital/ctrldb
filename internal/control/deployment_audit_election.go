@@ -42,12 +42,11 @@ func (s *deploymentAuditBucketStep) electOwner(ctx context.Context, p deployment
 	if !p.validFor(s, started) {
 		return fail(nil)
 	}
-	base, err := bootstrapOperationBase(p.scope.Environment, p.scope.OperationID)
+	creation, err := s.creationEvidence(s.approval)
 	if err != nil {
 		return fail(err)
 	}
-	name := AuditObjectName{value: base + "/deployment/owner.json"}
-	creation, err := s.creationEvidence(s.approval)
+	name, err := creation.ValidateOwnerIntent(s.approval, p.JSON(), started)
 	if err != nil {
 		return fail(err)
 	}

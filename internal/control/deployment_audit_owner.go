@@ -12,6 +12,57 @@ import (
 	"time"
 )
 
+type deploymentAuditOwnerIntent struct {
+	Schema                              string
+	Scope                               DeploymentOwnershipScope
+	CreationSHA256                      string
+	Holder                              BootstrapHolderV1
+	ParticipantID                       string
+	PreparedAt, AuthorizationValidUntil time.Time
+}
+
+// ValidateOwnerIntent binds an owner document to original in-process creation
+// evidence and exact consent. It does not establish current provider admission,
+// a live lease, or permission to write; callers must independently prove those.
+func (e DeploymentAuditBucketCreationEvidence) ValidateOwnerIntent(a DeploymentApproval, content []byte, at time.Time) (AuditObjectName, error) {
+	fail := func() (AuditObjectName, error) {
+		return AuditObjectName{}, invalidBootstrapRecord("deployment audit owner binding invalid")
+	}
+	if !a.ValidAt(at) || len(e.document) == 0 || len(content) == 0 || len(content) > 128<<10 {
+		return fail()
+	}
+	var intent deploymentAuditOwnerIntent
+	if rejectDuplicateKeys(content) != nil || decodeStrictSeed(content, &intent) != nil {
+		return fail()
+	}
+	canonical, err := json.Marshal(intent)
+	if err != nil || !bytes.Equal(canonical, content) {
+		return fail()
+	}
+	nonce, err := hex.DecodeString(intent.ParticipantID)
+	if err != nil || len(nonce) != 16 || hex.EncodeToString(nonce) != intent.ParticipantID {
+		return fail()
+	}
+	var creation struct {
+		Schema       string
+		Scope        DeploymentOwnershipScope
+		Intent       struct{ Approval json.RawMessage }
+		Verification struct{ ObservedAt time.Time }
+	}
+	if json.Unmarshal(e.document, &creation) != nil || creation.Schema != "DeploymentAuditBucketCreationV1" || creation.Scope != a.Scope() || !bytes.Equal(creation.Intent.Approval, a.JSON()) || !validUTC(creation.Verification.ObservedAt) {
+		return fail()
+	}
+	digest, err := hashJSON(json.RawMessage(e.document))
+	if err != nil || intent.Schema != "DeploymentAuditOwnerIntentV1" || intent.Scope != a.Scope() || intent.CreationSHA256 != digest || !validHolder(intent.Holder) || intent.Holder.Account != a.Scope().Account || intent.Holder.Impersonated != "" || !validUTC(intent.PreparedAt) || intent.PreparedAt.Before(creation.Verification.ObservedAt) || at.Before(intent.PreparedAt) || !intent.AuthorizationValidUntil.Equal(a.ValidUntil()) || !validUTC(intent.AuthorizationValidUntil) {
+		return fail()
+	}
+	base, err := bootstrapOperationBase(a.Scope().Environment, a.Scope().OperationID)
+	if err != nil {
+		return fail()
+	}
+	return AuditObjectName{value: base + "/deployment/owner.json"}, nil
+}
+
 // A local election intent, not an elected owner or mutation capability. The
 // provider must still revalidate original custody, guard, permissions, spending
 // and cleanup, then conditionally create and verify the remote owner record.
@@ -89,14 +140,7 @@ func (s *deploymentAuditBucketStep) prepareOwner(holder BootstrapHolderV1) (depl
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return fail()
 	}
-	raw, err := json.Marshal(struct {
-		Schema                              string
-		Scope                               DeploymentOwnershipScope
-		CreationSHA256                      string
-		Holder                              BootstrapHolderV1
-		ParticipantID                       string
-		PreparedAt, AuthorizationValidUntil time.Time
-	}{"DeploymentAuditOwnerIntentV1", s.approval.Scope(), creationHash, holder, hex.EncodeToString(nonce[:]), at, s.approval.ValidUntil()})
+	raw, err := json.Marshal(deploymentAuditOwnerIntent{"DeploymentAuditOwnerIntentV1", s.approval.Scope(), creationHash, holder, hex.EncodeToString(nonce[:]), at, s.approval.ValidUntil()})
 	if err != nil {
 		return fail()
 	}

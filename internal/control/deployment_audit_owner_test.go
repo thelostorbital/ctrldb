@@ -131,3 +131,80 @@ func TestDeploymentAuditOwnerIntentSerializesLocalPreparationAndDetectsReplaceme
 		t.Fatal("same-byte replacement accepted")
 	}
 }
+
+func TestDeploymentAuditOwnerBindingRejectsSubstitution(t *testing.T) {
+	s, _, clock, holder := auditOwnerStepFixture(t, true)
+	p, err := s.prepareOwner(holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creation, err := s.creationEvidence(s.approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var original deploymentAuditOwnerIntent
+	if err := json.Unmarshal(p.JSON(), &original); err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"none", "missing-creation", "foreign-creation", "account", "impersonation", "scope", "creation-hash", "nonce", "future", "before-creation", "extended-consent", "expired", "unknown-field", "duplicate-field", "noncanonical", "case-alias"} {
+		t.Run(fault, func(t *testing.T) {
+			intent := original
+			evidence := creation
+			at := clock.Now()
+			switch fault {
+			case "missing-creation":
+				evidence = DeploymentAuditBucketCreationEvidence{}
+			case "foreign-creation":
+				other, probe, _, _ := auditOwnerStepFixture(t, false)
+				probe.original = []byte(`{"differentOriginalInsertion":true}`)
+				if _, err := other.Execute(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				evidence, err = other.creationEvidence(other.approval)
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "account":
+				intent.Holder.Account = "other@example.invalid"
+			case "impersonation":
+				intent.Holder.Impersonated = "other@example.invalid"
+			case "scope":
+				intent.Scope.Project = "other-synthetic-project"
+			case "creation-hash":
+				intent.CreationSHA256 = "wrong"
+			case "nonce":
+				intent.ParticipantID = "00"
+			case "future":
+				intent.PreparedAt = at.Add(time.Second)
+			case "before-creation":
+				intent.PreparedAt = at.Add(-time.Second)
+			case "extended-consent":
+				intent.AuthorizationValidUntil = intent.AuthorizationValidUntil.Add(time.Second)
+			case "expired":
+				at = s.approval.ValidUntil()
+			}
+			raw, err := json.Marshal(intent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch fault {
+			case "unknown-field":
+				raw = append([]byte(`{"Unknown":true,`), raw[1:]...)
+			case "duplicate-field":
+				raw = append([]byte(`{"Schema":"DeploymentAuditOwnerIntentV1",`), raw[1:]...)
+			case "noncanonical":
+				raw = append(raw, ' ')
+			case "case-alias":
+				raw = bytes.Replace(raw, []byte(`"Schema"`), []byte(`"schema"`), 1)
+			}
+			name, err := evidence.ValidateOwnerIntent(s.approval, raw, at)
+			if fault == "none" {
+				if err != nil || name.String() != "operations/"+s.approval.Scope().Environment+"/"+s.approval.Scope().OperationID+"/deployment/owner.json" {
+					t.Fatal("valid binding rejected", err)
+				}
+			} else if err == nil || name.String() != "" {
+				t.Fatal("invalid binding escaped", fault)
+			}
+		})
+	}
+}

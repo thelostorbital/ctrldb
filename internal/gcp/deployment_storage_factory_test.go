@@ -24,6 +24,7 @@ type storageFactorySDKState struct {
 	Buckets    map[string]json.RawMessage
 	Created    map[string]bool
 	Owner      map[string]any
+	Lock       map[string]any
 	Events     []string
 }
 
@@ -107,7 +108,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		rows := []json.RawMessage{}
 		for _, probe := range request.Probes {
 			overall, allow, deny := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED"
-			if strings.HasSuffix(probe.Permission, ".delete") {
+			if probe.Permission == "storage.buckets.delete" || probe.Permission == "resourcemanager.projects.delete" {
 				overall, deny = "CANNOT_ACCESS", "DENY_ACCESS_STATE_DENIED"
 			}
 			if state.Fault == "owner-permission" && probe.Permission == "storage.objects.create" {
@@ -118,26 +119,52 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		output = rows
 	case deploymentLockInsertProgram:
 		var request sdkDeploymentLockInsertTarget
-		if json.Unmarshal(payload, &request) != nil || request.ExpectedGeneration != 0 || state.Owner != nil || !state.Created[request.Bucket] {
+		if json.Unmarshal(payload, &request) != nil || request.ExpectedGeneration != 0 || !state.Created[request.Bucket] {
+			os.Exit(95)
+		}
+		isLock := strings.HasPrefix(request.Object, "locks/")
+		if (isLock && state.Lock != nil) || (!isLock && state.Owner != nil) {
 			os.Exit(95)
 		}
 		var checksum struct {
 			CRC string `json:"crc32c"`
 		}
 		_ = json.Unmarshal(payload, &checksum)
-		state.Owner = map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": "124", "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": fixedClock().Format(time.RFC3339Nano), "contentType": "application/json"}
-		state.Events = append(state.Events, "owner")
+		generation := "124"
+		event := "owner"
+		if isLock {
+			generation = "125"
+			event = "lock"
+		}
+		metadata := map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": generation, "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": fixedClock().Format(time.RFC3339Nano), "contentType": "application/json"}
+		if isLock {
+			state.Lock = metadata
+		} else {
+			state.Owner = metadata
+		}
+		state.Events = append(state.Events, event)
 		persist()
-		output = state.Owner
-		pinned := objectURL(request.Bucket, request.Object) + "#124"
+		output = metadata
+		pinned := objectURL(request.Bucket, request.Object) + "#" + generation
 		scriptResponse(t, state.SDK, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(request.Content), 0)
 	case sdkRecordReadProgram:
-		if state.Owner == nil {
+		var request sdkRecordReadTarget
+		if json.Unmarshal(payload, &request) != nil {
+			os.Exit(94)
+		}
+		metadata := state.Owner
+		if strings.HasPrefix(request.Object, "locks/") {
+			metadata = state.Lock
+		}
+		if metadata == nil {
 			output = []any{}
 			break
 		}
+		if metadata["bucket"] != request.Bucket || metadata["name"] != request.Object {
+			os.Exit(95)
+		}
 		row := map[string]any{}
-		for k, v := range state.Owner {
+		for k, v := range metadata {
 			row[k] = v
 		}
 		row["crc32c_hash"] = row["crc32c"]
@@ -239,6 +266,46 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 				if e != nil || original.original.Generation != 123456790 {
 					t.Fatal("custody", e)
 				}
+				store, gate, e := newApprovedDeploymentLockStore(value, runtime)
+				if e != nil {
+					t.Fatal("lock factory", e)
+				}
+				if _, _, e := gate.RevalidateDeploymentOwnership(context.Background(), a); e != nil {
+					t.Fatal("ownership admission", e)
+				}
+				if _, e := store.ReadExact(context.Background()); !errors.Is(e, control.ErrObjectNotFound) {
+					t.Fatal("initial lock absence", e)
+				}
+				held, e := store.CreateHeld(context.Background(), approvedStoreRecord(t, a, at))
+				if e != nil {
+					t.Fatal("lock acquisition", e)
+				}
+				if held.Descriptor.Generation != 125 {
+					t.Fatal("lock generation")
+				}
+				// Expire only the admission's price deadline. A verified owned
+				// lock read must still check current identity/guard/permissions.
+				value.gate.until = at.Add(-time.Nanosecond)
+				observed, e := store.ReadExact(context.Background())
+				if e != nil || observed.Descriptor != held.Descriptor {
+					t.Fatal("owned read after cost deadline", e)
+				}
+				// Releasing without terminal records/quiescence must fail before dispatch.
+				released, e := control.ReleasedLockRecordV2(held.Record, "0.1.1")
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, e := store.CompareAndSwap(context.Background(), held.Descriptor.Generation, released); e == nil {
+					t.Fatal("unverified release admitted")
+				}
+				raw, e = os.ReadFile(path)
+				if e != nil || json.Unmarshal(raw, &state) != nil {
+					t.Fatal("final provider state")
+				}
+				if fmt.Sprint(state.Events) != fmt.Sprint(append(want, "lock")) {
+					t.Fatal("unplanned writes", state.Events)
+				}
+
 			} else {
 				if err == nil || len(value.JSON()) != 0 {
 					t.Fatal("failure admitted")

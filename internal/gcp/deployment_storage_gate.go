@@ -161,13 +161,20 @@ func (g *approvedDeploymentStorageGate) RevalidateAuditOwner(ctx context.Context
 	return access, raw, until, err
 }
 
+// The connected result keeps the same admission and original creation custody
+// together for lease acquisition. It has no saved-document constructor.
+type approvedDeploymentStorage struct {
+	control.DeploymentControlBucketCreationEvidence
+	gate *approvedDeploymentStorageGate
+}
+
 // One private entry point connects the concrete gate and all original-custody
 // controllers. Later provisioning/lease stages must be connected before any
 // public apply command can call this. No test or CLI can supply a permissive
 // replacement gate through this path.
-func createApprovedDeploymentStorage(ctx context.Context, c *ReadClient, runtime sdkRuntime, a control.DeploymentApproval, parts DeploymentCostComponents, seconds int64, directory control.StateDirectory, holder control.BootstrapHolderV1) (control.DeploymentControlBucketCreationEvidence, error) {
-	fail := func() (control.DeploymentControlBucketCreationEvidence, error) {
-		return control.DeploymentControlBucketCreationEvidence{}, errAuditBucketInsert
+func createApprovedDeploymentStorage(ctx context.Context, c *ReadClient, runtime sdkRuntime, a control.DeploymentApproval, parts DeploymentCostComponents, seconds int64, directory control.StateDirectory, holder control.BootstrapHolderV1) (approvedDeploymentStorage, error) {
+	fail := func() (approvedDeploymentStorage, error) {
+		return approvedDeploymentStorage{}, errAuditBucketInsert
 	}
 	if ctx == nil || ctx.Err() != nil || c == nil || !runtime.matches(c.boundary) {
 		return fail()
@@ -188,7 +195,14 @@ func createApprovedDeploymentStorage(ctx context.Context, c *ReadClient, runtime
 	if err != nil {
 		return fail()
 	}
-	return control.CreateDeploymentStorage(ctx, control.DeploymentStorageOptions{Clock: c.clock, Approval: a, Directory: directory, Holder: holder, Audit: audit, Election: election, Control: bucket})
+	creation, err := control.CreateDeploymentStorage(ctx, control.DeploymentStorageOptions{Clock: c.clock, Approval: a, Directory: directory, Holder: holder, Audit: audit, Election: election, Control: bucket})
+	if err != nil {
+		return approvedDeploymentStorage{}, err
+	}
+	if gate.journal.write("creation", json.RawMessage(creation.JSON())) != nil {
+		return fail()
+	}
+	return approvedDeploymentStorage{creation, gate}, nil
 }
 
 var _ deploymentStorageGate = (*approvedDeploymentStorageGate)(nil)

@@ -51,6 +51,7 @@ type deploymentLockStore struct {
 	directory        control.StateDirectory
 	gate             deploymentLockStoreGate
 	original         control.BucketDescriptor
+	guardSHA256      string
 	owned            *control.BootstrapLockHandleV2
 	last             time.Time
 	prepared         *deploymentLockPreparation
@@ -81,7 +82,10 @@ func cloneDeploymentLockHandle(v control.BootstrapLockHandleV2) control.Bootstra
 	return v
 }
 
-// observe refreshes the caller's complete gate and then independently verifies
+// observe requires the gate's original deletion-guard binding even when its
+// bucket/permission observation is otherwise fresh. Read-only unguarded evidence
+// cannot be upgraded to lock-write authority by a gate implementation.
+// It refreshes the caller's complete gate and then independently verifies
 // provider state. Failed admission/readback permanently poisons this instance.
 func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRecordV2) (deploymentLockObservation, deploymentControlAccess, []byte, time.Time, error) {
 	fail := func() (deploymentLockObservation, deploymentControlAccess, []byte, time.Time, error) {
@@ -120,7 +124,7 @@ func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRec
 	access.document = bytes.Clone(access.document)
 	access.guard.Original = bytes.Clone(access.guard.Original)
 	now := s.read.clock().UTC()
-	if err != nil || gateCtx.Err() != nil || now.Before(at) || !s.approval.ValidAt(now) || !access.freshFor(s.approval, access.original, now) || !iamValidUTC(until) || !now.Before(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+	if err != nil || gateCtx.Err() != nil || now.Before(at) || !s.approval.ValidAt(now) || !access.guardedFor(s.approval, access.original, access.guard, now) || !iamValidUTC(until) || !now.Before(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
 		return fail()
 	}
 	if access.validUntil.Before(until) {
@@ -129,10 +133,11 @@ func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRec
 	if s.approval.ValidUntil().Before(until) {
 		until = s.approval.ValidUntil()
 	}
-	if s.original.Generation != 0 && s.original != access.original {
+	if s.original.Generation != 0 && (s.original != access.original || s.guardSHA256 != access.guardSHA256) {
 		return fail()
 	}
 	s.original = access.original
+	s.guardSHA256 = access.guardSHA256
 	callCtx, done := context.WithTimeout(ctx, until.Sub(now))
 	defer done()
 	observation, err := s.read.observeDeploymentLock(callCtx, s.runtime, s.approval, access)

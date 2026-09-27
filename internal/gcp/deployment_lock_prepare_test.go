@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"strconv"
@@ -42,7 +43,7 @@ func TestDeploymentPreparedAcquisitionUsesFreshTimestampAfterSlowAdmission(t *te
 	}
 }
 func TestDeploymentPreparedAcquisitionRejectsChangedExpiredOrRepeatedUse(t *testing.T) {
-	for _, fault := range []string{"changed acquisition", "caller mutates holder", "changed predecessor", "expired evidence", "clock rollback", "canceled", "preparation context canceled", "intervening read", "second preparation", "timestamp before preparation"} {
+	for _, fault := range []string{"rebound prepared guard", "missing prepared guard", "missing prepared guard binding", "changed acquisition", "caller mutates holder", "changed predecessor", "expired evidence", "clock rollback", "canceled", "preparation context canceled", "intervening read", "second preparation", "timestamp before preparation"} {
 		t.Run(fault, func(t *testing.T) {
 			f := newDeploymentStoreFixture(t, true)
 			draft := f.records[0]
@@ -56,6 +57,14 @@ func TestDeploymentPreparedAcquisitionRejectsChangedExpiredOrRepeatedUse(t *test
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			switch fault {
+			case "rebound prepared guard":
+				access := &f.store.prepared.access
+				access.guard.Original = bytes.ReplaceAll(access.guard.Original, []byte("YWJj"), []byte("ZGVm"))
+				access.guardSHA256 = backupHash(access.guard.Original)
+			case "missing prepared guard":
+				f.store.prepared.access.guard = deploymentDeletionGuardRequest{}
+			case "missing prepared guard binding":
+				f.store.prepared.access.guardSHA256 = ""
 			case "changed acquisition":
 				next.AcquisitionID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 			case "caller mutates holder":

@@ -13,7 +13,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 )
 
-func installPolicyAccessSDK(t *testing.T, c *ReadClient, sdk string, a control.DeploymentApproval, original control.BucketDescriptor, fault string) {
+func installPolicyAccessSDK(t *testing.T, c *ReadClient, sdk string, a control.DeploymentApproval, original control.BucketDescriptor, fault string, guards ...deploymentDeletionGuardRequest) {
 	t.Helper()
 	_, probes, err := deploymentPolicyAccessTarget(a, original, fixedClock())
 	if err != nil {
@@ -36,7 +36,7 @@ func installPolicyAccessSDK(t *testing.T, c *ReadClient, sdk string, a control.D
 		}
 		rows = append(rows, backupAccessSDKFixture{target, response})
 	}
-	installBackupAccessSDK(t, c, sdk, rows)
+	installBackupAccessSDK(t, c, sdk, rows, guards...)
 }
 
 func TestDeploymentPolicyAccessTargetsOnlyExactInitialSeeds(t *testing.T) {

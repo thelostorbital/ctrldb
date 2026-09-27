@@ -136,6 +136,13 @@ func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Du
 		t.Fatal(err)
 	}
 	records := []control.LockRecordV2{record, renewed, released}
+	guard := deletionGuardFixture(t)
+	canonicalGuard, err := parseDeploymentDeletionGuard(guard.Original, guard, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard.Original = canonicalGuard
+	access.guard, access.guardSHA256 = guard, backupHash(canonicalGuard)
 	gate := &syntheticDeploymentLockGate{access: access}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -179,7 +186,7 @@ func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Du
 	if err := os.WriteFile(metadataPath, initial, 0600); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\n" + lockFixtureIdentityScript("none") + "if [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\nn=0; if [ -f " + quote(count) + " ]; then n=$(cat " + quote(count) + "); fi\ncase \"$n\" in\n"
+	script := "#!/bin/sh\n" + lockFixtureIdentityScript("guard-valid", guard) + "if [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\nn=0; if [ -f " + quote(count) + " ]; then n=$(cat " + quote(count) + "); fi\ncase \"$n\" in\n"
 	for i, r := range records {
 		content := encode(r)
 		generation := uint64(125 + i)
@@ -550,7 +557,7 @@ func TestDeploymentLockStoreRefusesGuardDriftAfterWrite(t *testing.T) {
 	changed = strings.ReplaceAll(changed, "original-policy-uid", "replacement-policy-uid")
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	branch := "if [ -e " + quote(f.marker) + " ]; then\n" + changed + "else\n" + identity + "fi\n"
-	updated := strings.Replace(string(script), lockFixtureIdentityScript("none"), branch, 1)
+	updated := strings.Replace(string(script), identity, branch, 1)
 	if updated == string(script) {
 		t.Fatal("fixture identity route missing")
 	}
@@ -576,5 +583,64 @@ func TestDeploymentLockStoreRefusesGuardDriftAfterWrite(t *testing.T) {
 	after, err := os.ReadFile(f.marker)
 	if err != nil || !bytes.Equal(writes, after) {
 		t.Fatal("failed store wrote again", err)
+	}
+}
+
+func TestDeploymentLockStoreRejectsUnguardedAdmissionBeforeIO(t *testing.T) {
+	for _, fault := range []string{"missing guard", "missing binding", "wrong account", "wrong project", "changed guard"} {
+		t.Run(fault, func(t *testing.T) {
+			f := newDeploymentStoreFixture(t, true)
+			switch fault {
+			case "missing guard":
+				f.gate.access.guard = deploymentDeletionGuardRequest{}
+			case "missing binding":
+				f.gate.access.guardSHA256 = ""
+			case "wrong account":
+				f.gate.access.guard.Account = "another@example.invalid"
+			case "wrong project":
+				f.gate.access.guard.Project = "another-project"
+			case "changed guard":
+				f.gate.access.guard.Original = bytes.ReplaceAll(f.gate.access.guard.Original, []byte("YWJj"), []byte("ZGVm"))
+			}
+			before := len(commandLog(t, f.sdk))
+			got, err := f.store.CreateHeld(context.Background(), f.records[0])
+			if err == nil || len(got.Bytes) != 0 || !f.store.failed || f.store.owned != nil {
+				t.Fatal("unguarded admission accepted", err)
+			}
+			if len(commandLog(t, f.sdk)) != before {
+				t.Fatal("invalid admission reached provider")
+			}
+			if _, err := os.Stat(f.marker); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("invalid admission dispatched upload", err)
+			}
+			// Restoring a gate cannot revive a failed store or retry a dispatch.
+			if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err == nil {
+				t.Fatal("failed store revived")
+			}
+			if len(commandLog(t, f.sdk)) != before {
+				t.Fatal("failed store contacted provider")
+			}
+		})
+	}
+}
+
+func TestDeploymentLockStorePinsFirstGuardAcrossRevalidation(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	if _, err := f.store.ReadExact(context.Background()); !errors.Is(err, control.ErrObjectNotFound) {
+		t.Fatal("initial guarded absence", err)
+	}
+	originalHash := f.store.guardSHA256
+	changed := bytes.ReplaceAll(f.gate.access.guard.Original, []byte("YWJj"), []byte("ZGVm"))
+	f.gate.access.guard.Original = changed
+	f.gate.access.guardSHA256 = backupHash(changed)
+	before := len(commandLog(t, f.sdk))
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err == nil || !f.store.failed || f.store.guardSHA256 != originalHash {
+		t.Fatal("changed gate guard replaced the original admission", err)
+	}
+	if len(commandLog(t, f.sdk)) != before {
+		t.Fatal("changed guard reached provider")
+	}
+	if _, err := os.Stat(f.marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("changed guard dispatched", err)
 	}
 }

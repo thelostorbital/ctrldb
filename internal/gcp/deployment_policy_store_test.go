@@ -40,7 +40,8 @@ func newPolicyStoreFixture(t *testing.T, mode string) policyStoreFixture {
 	if mode == "policy-permission" {
 		permissionFault = "denied-4"
 	}
-	installPolicyAccessSDK(t, f.store.read, f.sdk, f.store.approval, f.store.original, permissionFault)
+	installPolicyAccessSDK(t, f.store.read, f.sdk, f.store.approval, f.store.original, permissionFault, f.gate.access.guard)
+	scriptResponse(t, f.sdk, "iam_policies_get_"+f.gate.access.guard.PolicyID, string(f.gate.access.guard.Original), 0)
 	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'" }
 	marker := filepath.Join(f.store.directory.Path(), "policy-writes")
 	fixture := policyStoreFixture{lock: f, store: s, marker: marker}
@@ -83,7 +84,7 @@ func newPolicyStoreFixture(t *testing.T, mode string) policyStoreFixture {
 			t.Fatal(err)
 		}
 	}
-	script := "#!/bin/sh\nif [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\n"
+	script := "#!/bin/sh\n" + lockFixtureIdentityScript("guard-valid", f.gate.access.guard) + "if [ \"$4\" = " + quote(deploymentLockInsertProgram) + " ]; then\n"
 	for i, target := range targets {
 		request, _ := target.requestJSON(*f.now)
 		script += "if [ \"$6\" = " + quote(string(request)) + " ]; then\n[ \"$(cat " + quote(fixture.metadata[i]) + ")\" = '[]' ] || exit 87\nprintf '%s' " + quote(fixture.rows[i]) + " > " + quote(fixture.metadata[i]) + "\nprintf x >> " + quote(marker) + "\nprintf '%s' " + quote(fixture.responses[i]) + "\n"

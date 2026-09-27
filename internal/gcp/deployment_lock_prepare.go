@@ -64,7 +64,7 @@ func (s *deploymentLockStore) observeWrite(ctx context.Context, generation uint6
 		return deploymentLockObservation{}, deploymentControlAccess{}, nil, time.Time{}, errDeploymentLockInsert
 	}
 	at := s.read.clock().UTC()
-	if s.failed || s.released || ctx == nil || ctx.Err() != nil || p.parent == nil || p.parent.Err() != nil || at.Before(s.last) || at.Before(p.preparedAt) || !at.Before(p.until) || generation != p.generation || !p.access.freshFor(s.approval, s.original, at) || !p.observation.freshFor(s.approval, s.original, at) || !deploymentLockMatchesApproval(next, s.approval, at) || next.HeartbeatAt == nil || next.HeartbeatAt.Before(p.preparedAt) {
+	if s.failed || s.released || ctx == nil || ctx.Err() != nil || p.parent == nil || p.parent.Err() != nil || at.Before(s.last) || at.Before(p.preparedAt) || !at.Before(p.until) || generation != p.generation || p.access.guardSHA256 != s.guardSHA256 || !p.access.guardedFor(s.approval, s.original, p.access.guard, at) || !p.observation.freshFor(s.approval, s.original, at) || !deploymentLockMatchesApproval(next, s.approval, at) || next.HeartbeatAt == nil || next.HeartbeatAt.Before(p.preparedAt) {
 		return fail()
 	}
 	// Bind every semantic field. Acquisition time is adjustable only for an

@@ -49,6 +49,16 @@ func scriptedHelperResponse(args []string) (string, int, bool) {
 		plain = append(plain, strings.ReplaceAll(arg, "/", "_"))
 	}
 	base := filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "responses", strings.Join(plain, "_"))
+	// An explicitly installed projection takes precedence; other fixtures keep
+	// their positional-argument response behavior.
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--format=") {
+			projected := base + "." + backupHash([]byte(arg))
+			if _, err := os.Stat(projected); err == nil {
+				base = projected
+			}
+		}
+	}
 	path := base
 	if _, err := os.Stat(base + ".1"); err == nil {
 		countData, _ := os.ReadFile(base + ".count")

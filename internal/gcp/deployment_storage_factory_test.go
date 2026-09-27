@@ -27,6 +27,8 @@ type storageFactorySDKState struct {
 	Owner                 map[string]any
 	Lock                  map[string]any
 	Policies              map[string]map[string]any
+	Network, Subnet       map[string]any
+	Routes                []map[string]any
 	Events                []string
 }
 
@@ -53,24 +55,39 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 	if args[0] != "-I" || args[1] != "-S" || args[2] != "-c" {
 		os.Exit(91)
 	}
+	// The ownership actor may renew while network API work is in flight.
+	// Serialize only the synthetic provider's shared state file, so child
+	// processes cannot overwrite each other's independent resource updates.
+	lockPath := path + ".sdk-lock"
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if err := os.Mkdir(lockPath, 0700); err == nil {
+			break
+		} else if !os.IsExist(err) || !time.Now().Before(deadline) {
+			os.Exit(98)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Cleanup(func() { _ = os.Remove(lockPath) })
+	exit := func(code int) { _ = os.Remove(lockPath); os.Exit(code) }
 	var state storageFactorySDKState
 	raw, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(raw, &state) != nil {
-		os.Exit(92)
+		exit(92)
 	}
 	payload := []byte(args[5])
 	var output any
 	persist := func() {
 		raw, err := json.Marshal(state)
 		if err != nil || os.WriteFile(path, raw, 0600) != nil {
-			os.Exit(93)
+			exit(93)
 		}
 	}
 	switch args[3] {
 	case sdkIdentitySnapshotProgram:
 		var request sdkIdentitySnapshotTarget
 		if json.Unmarshal(payload, &request) != nil {
-			os.Exit(94)
+			exit(94)
 		}
 		output = json.RawMessage(identitySnapshotFixture)
 		if request.Guard != nil {
@@ -79,20 +96,20 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 	case sdkProjectIAMProgram:
 		var request ProjectIAMRequest
 		if json.Unmarshal(payload, &request) != nil {
-			os.Exit(94)
+			exit(94)
 		}
 		output = json.RawMessage(strings.Replace(projectIAMResult("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED"), "compute.networks.create", request.Permission, 1))
 	case sdkBucketNameInventoryProgram:
 		var request bucketNameInventoryTarget
 		if json.Unmarshal(payload, &request) != nil || state.Created[request.Name] {
-			os.Exit(95)
+			exit(95)
 		}
 		output = map[string]any{"schema": "BucketNameInventoryV1", "account": request.Account, "project": request.Project, "projectNumber": request.ProjectNumber, "name": request.Name, "live": []any{}, "softDeleted": []any{}}
 	case controlBucketInsertProgram:
 		var request sdkControlBucketInsertTarget
 		var body provisionedControlBucketBody
 		if json.Unmarshal(payload, &request) != nil || json.Unmarshal(request.Body, &body) != nil || state.Created[body.Name] || state.Buckets[body.Name] == nil {
-			os.Exit(95)
+			exit(95)
 		}
 		state.Created[body.Name] = true
 		state.Events = append(state.Events, "bucket:"+body.Name)
@@ -100,12 +117,12 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		output = state.Buckets[body.Name]
 		if state.Fault == "uncertain-control" && len(state.Created) == 2 {
 			_, _ = os.Stdout.Write(output.(json.RawMessage))
-			os.Exit(23)
+			exit(23)
 		}
 	case sdkIAMContextProgram:
 		var request sdkIAMContextTarget
 		if json.Unmarshal(payload, &request) != nil {
-			os.Exit(94)
+			exit(94)
 		}
 		overall, allow := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED"
 		if state.Fault == "policy-permission" && request.Probe.Permission == "storage.objects.create" && strings.Contains(request.Probe.ResourceName, "/objects/policy/") {
@@ -115,7 +132,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 	case sdkIAMContextBatchProgram:
 		var request sdkIAMContextBatchTarget
 		if json.Unmarshal(payload, &request) != nil {
-			os.Exit(94)
+			exit(94)
 		}
 		rows := []json.RawMessage{}
 		for _, probe := range request.Probes {
@@ -132,25 +149,25 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 	case deploymentLockInsertProgram:
 		var request sdkDeploymentLockInsertTarget
 		if json.Unmarshal(payload, &request) != nil || !state.Created[request.Bucket] {
-			os.Exit(95)
+			exit(95)
 		}
 		isLock := strings.HasPrefix(request.Object, "locks/")
 		isPolicy := strings.HasPrefix(request.Object, "policy/")
 		if isPolicy && (request.ExpectedGeneration != 0 || state.Policies[request.Object] != nil) {
-			os.Exit(95)
+			exit(95)
 		}
 		if !isLock && !isPolicy && (state.Owner != nil || request.ExpectedGeneration != 0) {
-			os.Exit(95)
+			exit(95)
 		}
 		previous := uint64(0)
 		if isLock && state.Lock != nil {
 			previous, err = strconv.ParseUint(state.Lock["generation"].(string), 10, 64)
 			if err != nil {
-				os.Exit(95)
+				exit(95)
 			}
 		}
 		if isLock && request.ExpectedGeneration != previous {
-			os.Exit(95)
+			exit(95)
 		}
 		var checksum struct {
 			CRC string `json:"crc32c"`
@@ -168,7 +185,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			}
 			record, err := control.ParseLockRecordV2(request.Content)
 			if err != nil || record.State != control.LockStateHeld {
-				os.Exit(95)
+				exit(95)
 			}
 			created = *record.HeartbeatAt
 			if !state.WallStart.IsZero() {
@@ -201,12 +218,12 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		if isPolicy && state.Fault == "policy-uncertain" {
 			raw, _ := json.Marshal(metadata)
 			_, _ = os.Stdout.Write(raw)
-			os.Exit(23)
+			exit(23)
 		}
 	case sdkRecordReadProgram:
 		var request sdkRecordReadTarget
 		if json.Unmarshal(payload, &request) != nil {
-			os.Exit(94)
+			exit(94)
 		}
 		metadata := state.Owner
 		if strings.HasPrefix(request.Object, "locks/") {
@@ -219,7 +236,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			break
 		}
 		if metadata["bucket"] != request.Bucket || metadata["name"] != request.Object {
-			os.Exit(95)
+			exit(95)
 		}
 		row := map[string]any{}
 		for k, v := range metadata {
@@ -230,14 +247,18 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		delete(row, "contentType")
 		output = []any{row}
 	default:
-		os.Exit(96)
+		var handled bool
+		output, handled = privateNetworkSDKReply(t, &state, args[3], payload, persist, exit)
+		if !handled {
+			exit(96)
+		}
 	}
 	encoded, err := json.Marshal(output)
 	if err != nil {
-		os.Exit(97)
+		exit(97)
 	}
 	_, _ = os.Stdout.Write(encoded)
-	os.Exit(0)
+	exit(0)
 }
 
 func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
@@ -252,10 +273,12 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "custody-tamper", "ownership", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
+	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }
+			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
+			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
 			c.evidenceTTL = 2 * time.Minute
 			state := storageFactorySDKState{SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
 			audit, _ := p.AuditBucketRequest(at)
@@ -316,7 +339,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 			if fmt.Sprint(state.Events) != fmt.Sprint(want) {
 				t.Fatal("provider events", state.Events, "error", err)
 			}
-			if fault == "none" || fault == "custody-tamper" || fault == "ownership" || strings.HasPrefix(fault, "policy") {
+			if fault == "none" || fault == "custody-tamper" || fault == "ownership" || strings.HasPrefix(fault, "policy") || strings.HasPrefix(fault, "network") {
 				if err != nil {
 					t.Fatal("factory", err)
 				}
@@ -324,7 +347,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 				if e != nil || original.original.Generation != 123456790 {
 					t.Fatal("custody", e)
 				}
-				if fault == "ownership" || strings.HasPrefix(fault, "policy") {
+				if fault == "ownership" || strings.HasPrefix(fault, "policy") || strings.HasPrefix(fault, "network") {
 					// The original acquisition and binding share provider time. Provider
 					// fixture clock advances slowly to keep the separate observation
 					// window live while waiting for the real automatic ticker.
@@ -344,6 +367,10 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 							t.Error("stop", err)
 						}
 					}()
+					if strings.HasPrefix(fault, "network") {
+						verifyPrivateNetworkFactory(t, ownership, &state, path, fault)
+						return
+					}
 					if strings.HasPrefix(fault, "policy") {
 						if fault == "policy" || fault == "policy-admission" {
 							evidence, err := binding.Observe(context.Background())

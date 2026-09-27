@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -70,8 +71,8 @@ func newDeploymentNetworkStep(owner *DeploymentOwnership, request provision.Netw
 }
 func detachNetworkRequest(r provision.NetworkCreationRequest) provision.NetworkCreationRequest {
 	r.Body = bytes.Clone(r.Body)
-	r.DependsOn = append([]string(nil), r.DependsOn...)
-	r.IndirectResources = append([]string(nil), r.IndirectResources...)
+	r.DependsOn = slices.Clone(r.DependsOn)
+	r.IndirectResources = slices.Clone(r.IndirectResources)
 	return r
 }
 func (s *deploymentNetworkStep) checkDirectory() error {

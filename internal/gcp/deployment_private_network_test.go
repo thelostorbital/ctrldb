@@ -1,0 +1,159 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
+	t.Helper()
+	encode := func(v any) string {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	project := func(key, fields string, value any) {
+		scriptResponse(t, state.SDK, key+"."+backupHash([]byte("--format=json("+fields+")")), encode(value), 0)
+	}
+	switch program {
+	case sdkNetworkCreateIAMProgram:
+		var target networkCreateIAMTarget
+		if json.Unmarshal(payload, &target) != nil || !target.valid() {
+			t.Fatal("network IAM target")
+		}
+		overall, allow := "CAN_ACCESS", "GRANTED"
+		if state.Fault == "network-denied" {
+			overall, allow = "CANNOT_ACCESS", "NOT_GRANTED"
+		}
+		return json.RawMessage(networkCreateIAMFixture(t, target, overall, allow, "NOT_DENIED", "ALLOWED")), true
+	case sdkSubnetPermissionsProgram:
+		var target subnetPermissionsTarget
+		if json.Unmarshal(payload, &target) != nil {
+			t.Fatal("subnet IAM target")
+		}
+		var create diskLabelIAMWire
+		if json.Unmarshal([]byte(networkCreateIAMFixture(t, networkCreateIAMTarget{target.Account, target.Project, target.Name}, "CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED")), &create) != nil {
+			t.Fatal("IAM fixture")
+		}
+		create.Context.Resource.Name = "projects/" + target.Project + "/regions/" + target.Region + "/subnetworks/" + target.Name
+		create.Context.Resource.Type = "compute.subnetworks"
+		create.Decision.Tuple.Permission = "compute.subnetworks.create"
+		parent := create
+		parent.Context.Resource.Name = "projects/" + target.Project + "/global/networks/" + target.NetworkID
+		parent.Context.Resource.Type = "compute.networks"
+		parent.Decision.Tuple.Resource = "//compute.googleapis.com/" + parent.Context.Resource.Name
+		parent.Decision.Tuple.Permission = "compute.networks.updatePolicy"
+		if state.Fault == "network-subnet-denied" {
+			create.Decision.Overall = "CANNOT_ACCESS"
+			create.Decision.Allow = "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		}
+		return subnetPermissionsWire{create, parent}, true
+	case networkInsertProgram:
+		var target sdkNetworkInsertTarget
+		var body provisionedNetworkBody
+		if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || state.Network != nil {
+			t.Fatal("network insert scope or replay")
+		}
+		at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+		base := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/global/"
+		state.Network = map[string]any{"id": "2001", "name": body.Name, "selfLink": base + "networks/" + body.Name, "creationTimestamp": at, "description": body.Description, "autoCreateSubnetworks": false, "routingConfig": map[string]string{"routingMode": "REGIONAL"}, "mtu": 1460}
+		state.Routes = []map[string]any{{"id": "8001", "name": "default-route-example-parent", "selfLink": base + "routes/default-route-example-parent", "network": base + "networks/" + body.Name, "creationTimestamp": at, "destRange": "0.0.0.0/0", "nextHopGateway": base + "gateways/default-internet-gateway", "priority": 1000, "tags": []string{}}}
+		op := map[string]any{"kind": "compute#operation", "id": "9001", "name": "operation-example-network", "selfLink": base + "operations/operation-example-network", "targetId": "2001", "targetLink": base + "networks/" + body.Name, "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": at, "startTime": at, "endTime": at, "clientOperationId": target.RequestID, "progress": 100}
+		scriptResponse(t, state.SDK, "compute_operations_describe_operation-example-network", encode(op), 0)
+		project("compute_networks_describe_2001", submittedNetworkFields, state.Network)
+		project("compute_networks_describe_2001", "id,name,selfLink,creationTimestamp", map[string]any{"id": "2001", "name": body.Name, "selfLink": state.Network["selfLink"], "creationTimestamp": at})
+		scriptResponse(t, state.SDK, "compute_routes_list", encode(state.Routes), 0)
+		scriptResponse(t, state.SDK, "compute_networks_list", encode([]any{map[string]any{"name": body.Name, "selfLink": state.Network["selfLink"]}}), 0)
+		state.Events = append(state.Events, "network:2001")
+		persist()
+		if state.Fault == "network-uncertain" {
+			_, _ = os.Stdout.Write([]byte(encode(op)))
+			exit(23)
+		}
+		return op, true
+	case subnetInsertProgram:
+		var target sdkSubnetInsertTarget
+		var body provisionedSubnetBody
+		if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || target.NetworkID != "2001" || state.Network == nil || state.Subnet != nil {
+			t.Fatal("subnet insert scope or replay")
+		}
+		at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+		base := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/"
+		region := base + "regions/" + target.Region
+		path := region + "/subnetworks/" + body.Name
+		state.Subnet = map[string]any{"id": "3001", "name": body.Name, "selfLink": path, "region": region, "network": state.Network["selfLink"], "creationTimestamp": at, "description": body.Description, "ipCidrRange": body.CIDR, "privateIpGoogleAccess": true, "purpose": body.Purpose, "stackType": body.StackType}
+		state.Network["subnetworks"] = []string{path}
+		state.Routes = append(state.Routes, map[string]any{"id": "8002", "name": "default-route-example-subnet", "selfLink": base + "global/routes/default-route-example-subnet", "network": state.Network["selfLink"], "creationTimestamp": at, "destRange": body.CIDR, "nextHopNetwork": state.Network["selfLink"], "priority": 0, "tags": []string{}})
+		op := map[string]any{"kind": "compute#operation", "id": "9002", "name": "operation-example-subnet", "selfLink": region + "/operations/operation-example-subnet", "targetId": "3001", "targetLink": path, "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": at, "startTime": at, "endTime": at, "clientOperationId": target.RequestID, "progress": 100, "region": region}
+		scriptResponse(t, state.SDK, "compute_operations_describe_operation-example-subnet", encode(op), 0)
+		scriptResponse(t, state.SDK, "compute_networks_subnets_describe_3001", encode(state.Subnet), 0)
+		project("compute_networks_describe_2001", submittedNetworkFields, state.Network)
+		scriptResponse(t, state.SDK, "compute_routes_list", encode(state.Routes), 0)
+		state.Events = append(state.Events, "subnet:3001")
+		persist()
+		if state.Fault == "network-subnet-uncertain" {
+			_, _ = os.Stdout.Write([]byte(encode(op)))
+			exit(23)
+		}
+		return op, true
+	}
+	return nil, false
+}
+
+func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path, fault string) {
+	t.Helper()
+	result, response, err := owner.createPrivateNetwork(context.Background())
+	if err := owner.manager.Stop(context.Background()); err != nil {
+		t.Fatal("stop", err)
+	}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil || json.Unmarshal(raw, state) != nil {
+		t.Fatal("provider fixture state")
+	}
+	if (err == nil) != (fault == "network") {
+		calls := commandLog(t, state.SDK)
+		if len(calls) > 12 {
+			calls = calls[len(calls)-12:]
+		}
+		t.Fatal("private network result", err, "events", state.Events, "last commands", calls)
+	}
+	networks, subnets := 1, 0
+	if fault == "network-denied" {
+		networks = 0
+	}
+	if fault == "network" || fault == "network-subnet-uncertain" {
+		subnets = 1
+	}
+	if (state.Network != nil) != (networks == 1) || (state.Subnet != nil) != (subnets == 1) {
+		t.Fatal("unexpected dependency writes", state.Events)
+	}
+	if strings.HasSuffix(fault, "uncertain") && len(response) == 0 {
+		t.Fatal("original uncertain provider response lost")
+	}
+	if fault == "network" {
+		evidence := result.JSON()
+		if !bytes.Contains(evidence, []byte("DeploymentNetworkVerifiedV1")) || !bytes.Contains(evidence, []byte("DeploymentSubnetVerifiedV1")) || !bytes.Contains(evidence, []byte("8001")) || !bytes.Contains(evidence, []byte("8002")) {
+			t.Fatal("original resource/operation/route evidence missing")
+		}
+	} else if len(result.JSON()) != 0 {
+		t.Fatal("failure produced completion evidence")
+	}
+	before := fmt.Sprint(state.Events)
+	if _, _, err := owner.createPrivateNetwork(context.Background()); err == nil {
+		t.Fatal("private network replay")
+	}
+	raw, readErr = os.ReadFile(path)
+	if readErr != nil || json.Unmarshal(raw, state) != nil || before != fmt.Sprint(state.Events) {
+		t.Fatal("replay mutated provider")
+	}
+}

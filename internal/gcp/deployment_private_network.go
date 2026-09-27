@@ -1,0 +1,286 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+// One ordered network/subnet attempt, bound to original storage, acquisition and
+// policy generations. Serialized receipts cannot reconstruct this provider.
+type approvedPrivateNetwork struct {
+	mu            sync.Mutex
+	owner         *approvedDeploymentOwnership
+	policy        *deploymentPolicyStore
+	seeds         []control.SeedOutcome
+	plan          provision.Plan
+	phase         string
+	stage         string
+	failed        bool
+	until         time.Time
+	network       plannedNetworkPreparation
+	networkReply  []byte
+	parent        networkSubmission
+	parentProof   []byte
+	subnetTarget  sdkSubnetInsertTarget
+	subnet        subnetPreparation
+	subnetReceipt []byte
+	subnetReply   []byte
+}
+
+func (p *approvedPrivateNetwork) poison(err *error) {
+	if *err != nil {
+		p.failed = true
+	}
+}
+
+func (p *approvedPrivateNetwork) matches(r provision.NetworkCreationRequest, kind string, at time.Time) bool {
+	if r.ResourceID != kind {
+		return false
+	}
+	requests, err := p.plan.NetworkRequests(at)
+	if err != nil {
+		return false
+	}
+	want, _ := json.Marshal(r)
+	for _, candidate := range requests {
+		if candidate.ResourceID == kind {
+			actual, _ := json.Marshal(candidate)
+			return bytes.Equal(want, actual)
+		}
+	}
+	return false
+}
+
+// Check the original pair and preserve the cost/ownership admission separately
+// from the existing provider preparation format consumed by lineage readers.
+func (p *approvedPrivateNetwork) admit(ctx context.Context, scope control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, evidence control.OwnershipEvidence) (time.Time, error) {
+	g := p.owner.storage.gate
+	started := g.read.clock().UTC()
+	if p.failed || scope != g.approval.Scope() || !diskInsertRequestID.MatchString(id) || !p.matches(r, r.ResourceID, started) {
+		return time.Time{}, errNetworkInsert
+	}
+	p.stage = r.ResourceID + " cost admission"
+	cost, until, err := p.owner.RevalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if bound := started.Add(g.read.evidenceTTL); bound.Before(until) {
+		until = bound
+	}
+	p.stage = r.ResourceID + " original policy verification"
+	objects, err := p.policy.ReadPolicySeeds(ctx)
+	if err != nil || len(p.seeds) != len(objects) {
+		return time.Time{}, errNetworkInsert
+	}
+	type policyRecord struct {
+		Name, ContentSHA256 string
+		Descriptor          control.ObjectDescriptor
+	}
+	policies := make([]policyRecord, 0, len(objects))
+	for i, object := range objects {
+		if object == nil || p.seeds[i].Preexisting || object.Descriptor != p.seeds[i].Descriptor || p.seeds[i].Name.String() != p.policy.seeds[i].Name.String() || !bytes.Equal(object.Content, p.policy.seeds[i].Content) {
+			return time.Time{}, errNetworkInsert
+		}
+		policies = append(policies, policyRecord{p.seeds[i].Name.String(), backupHash(object.Content), object.Descriptor})
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.current(ctx, g.approval) || !g.last.Before(until) {
+		return time.Time{}, errNetworkInsert
+	}
+	if err := g.journal.write(r.ResourceID+"-admission", struct {
+		Schema, RequestID string
+		Scope             control.DeploymentOwnershipScope
+		Request           provision.NetworkCreationRequest
+		Cost              json.RawMessage
+		PolicySeeds       []policyRecord
+		ValidUntil        time.Time
+	}{"DeploymentNetworkStageAdmissionV1", id, scope, r, cost, policies, until}); err != nil {
+		return time.Time{}, err
+	}
+	return until, nil
+}
+
+// The continuous owner must still be current immediately before dispatch.
+// Quotes, exact journal contents and the fixed preparation deadline cannot be
+// refreshed or extended by this check.
+func (p *approvedPrivateNetwork) current(ctx context.Context) bool {
+	if p.failed || ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	g := p.owner.storage.gate
+	evidence, err := p.owner.binding.Observe(ctx)
+	if err != nil {
+		return false
+	}
+	_, _, err = p.owner.RevalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate)
+	at := g.read.clock().UTC()
+	return err == nil && at.Before(p.until) && evidence.FreshAt(at) && ctx.Err() == nil
+}
+
+func (p *approvedPrivateNetwork) RevalidateNetwork(ctx context.Context, scope control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, evidence control.OwnershipEvidence) (raw []byte, until time.Time, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.poison(&err)
+	if p.phase != "" || r.ResourceID != "network" {
+		return nil, time.Time{}, errNetworkInsert
+	}
+	until, err = p.admit(ctx, scope, r, id, evidence)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	p.stage = "network permission and absence verification"
+	p.network, err = p.owner.store.read.observePlannedNetworkPreparation(ctx, p.plan, id, until)
+	if err != nil || p.network.permissions.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
+		return nil, time.Time{}, errNetworkInsert
+	}
+	p.until, p.phase = p.network.validUntil, "network-prepared"
+	return p.network.JSON(), p.until, nil
+}
+
+func (p *approvedPrivateNetwork) InsertNetwork(ctx context.Context, r provision.NetworkCreationRequest, id string, preparation []byte) (raw []byte, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.poison(&err)
+	if p.phase != "network-prepared" || id != p.network.target.RequestID || !bytes.Equal(preparation, p.network.document) || !p.matches(r, "network", p.owner.store.read.clock().UTC()) || !p.current(ctx) {
+		return nil, errNetworkInsert
+	}
+	p.stage = "network insert"
+	p.phase = "network-sent"
+	raw, err = p.owner.store.read.boundary.insertProvisionedNetwork(ctx, p.owner.store.runtime, p.network.target)
+	p.networkReply = bytes.Clone(raw)
+	return raw, err
+}
+
+func (p *approvedPrivateNetwork) VerifyNetwork(ctx context.Context, r provision.NetworkCreationRequest, id string, preparation, response []byte, sent, received time.Time) (raw []byte, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.poison(&err)
+	if p.failed || p.phase != "network-sent" || id != p.network.target.RequestID || !bytes.Equal(preparation, p.network.document) || !bytes.Equal(response, p.networkReply) || !p.matches(r, "network", p.owner.store.read.clock().UTC()) {
+		return nil, errNetworkInsert
+	}
+	p.stage = "network original operation verification"
+	raw, err = p.owner.store.read.verifyPlannedNetworkSubmission(ctx, p.plan, p.network, response, sent, received)
+	if err != nil {
+		return raw, err
+	}
+	p.parent, err = parseNetworkSubmission(response, p.network.target, sent, received)
+	if err != nil {
+		return raw, err
+	}
+	p.parentProof, p.phase = bytes.Clone(raw), "network-verified"
+	return raw, nil
+}
+
+func (p *approvedPrivateNetwork) PrepareSubnet(ctx context.Context, scope control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, evidence control.OwnershipEvidence, parent control.DeploymentNetworkCreationEvidence) (raw []byte, until time.Time, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.poison(&err)
+	if p.phase != "network-verified" || r.ResourceID != "subnet" {
+		return nil, time.Time{}, errSubnetInsert
+	}
+	read := p.owner.store.read
+	p.stage = "subnet original parent custody"
+	original, proof, err := networkParentFromCreation(parent.JSON(), p.plan, scope, read.clock().UTC())
+	proofJSON, _ := json.Marshal(proof)
+	if err != nil || !bytes.Equal(original.response, p.parent.response) || !bytes.Equal(proofJSON, p.parentProof) {
+		return nil, time.Time{}, errSubnetInsert
+	}
+	until, err = p.admit(ctx, scope, r, id, evidence)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	p.stage = "subnet permissions and parent verification"
+	p.subnetTarget, p.subnet, err = read.observeDeploymentSubnetPreparation(ctx, p.plan, scope, parent, id, until)
+	if err != nil || p.subnet.baseline.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
+		return nil, time.Time{}, errSubnetInsert
+	}
+	p.subnetReceipt, err = encodeSubnetPreparationReceipt(p.plan, "subnet", p.subnetTarget, p.parent, nil, p.subnet, read.clock().UTC())
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	p.until, p.phase = p.subnet.baseline.validUntil, "subnet-prepared"
+	return bytes.Clone(p.subnetReceipt), p.until, nil
+}
+
+func (p *approvedPrivateNetwork) InsertSubnet(ctx context.Context, r provision.NetworkCreationRequest, id string, preparation []byte) (raw []byte, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.poison(&err)
+	if p.phase != "subnet-prepared" || id != p.subnetTarget.RequestID || !bytes.Equal(preparation, p.subnetReceipt) || !p.matches(r, "subnet", p.owner.store.read.clock().UTC()) || !p.current(ctx) {
+		return nil, errSubnetInsert
+	}
+	p.stage = "subnet insert"
+	p.phase = "subnet-sent"
+	raw, err = p.owner.store.read.boundary.insertProvisionedSubnet(ctx, p.owner.store.runtime, p.subnetTarget)
+	p.subnetReply = bytes.Clone(raw)
+	return raw, err
+}
+
+func (p *approvedPrivateNetwork) VerifySubnet(ctx context.Context, r provision.NetworkCreationRequest, id string, preparation, response []byte, sent, received time.Time) (raw []byte, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.poison(&err)
+	if p.failed || p.phase != "subnet-sent" || id != p.subnetTarget.RequestID || !bytes.Equal(preparation, p.subnetReceipt) || !bytes.Equal(response, p.subnetReply) || !p.matches(r, "subnet", p.owner.store.read.clock().UTC()) {
+		return nil, errSubnetInsert
+	}
+	p.stage = "subnet original operation verification"
+	raw, err = p.owner.store.read.verifyPlannedSubnetSubmission(ctx, p.plan, "subnet", p.parent, nil, p.subnetTarget, preparation, response, sent, received)
+	if err == nil {
+		p.phase = "complete"
+	}
+	return raw, err
+}
+
+// Extend the original storage/ownership workflow: seed policies, then create
+// the exact private parent and primary subnet. Any failure preserves remote
+// ownership and all original operation records; it stops only local renewal.
+func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) (result control.DeploymentPrivateNetworkEvidence, response []byte, err error) {
+	if o == nil || o.store == nil || o.manager == nil || o.storage.gate == nil {
+		return result, nil, errNetworkInsert
+	}
+	defer func() {
+		if err != nil {
+			_ = o.manager.Stop(context.Background())
+		}
+	}()
+	seeds, err := o.createPolicySeeds(ctx)
+	if err != nil {
+		return result, nil, err
+	}
+	g := o.storage.gate
+	plan, err := provision.Parse(g.approval.PlanJSON())
+	if err != nil || len(seeds) != 2 {
+		return result, nil, errNetworkInsert
+	}
+	// The approved seed generator is authoritative; the original component
+	// review supplies the estimate, and admission compares it again before write.
+	g.mu.Lock()
+	review, reviewErr := g.parts.ReviewApproval(g.approval, g.seconds, g.read.clock().UTC())
+	g.mu.Unlock()
+	var cost struct {
+		Forecast struct{ SubtotalMicros int64 }
+	}
+	if reviewErr != nil || json.Unmarshal(review, &cost) != nil {
+		return result, nil, errNetworkInsert
+	}
+	policy, err := newDeploymentPolicyStore(o.store, cost.Forecast.SubtotalMicros)
+	if err != nil {
+		return result, nil, err
+	}
+	provider := &approvedPrivateNetwork{owner: o, policy: policy, seeds: seeds, plan: plan}
+	result, response, err = control.CreateDeploymentPrivateNetwork(ctx, control.DeploymentPrivateNetworkOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock})
+	if err != nil {
+		err = fmt.Errorf("%w; %s", err, provider.stage)
+	}
+	return result, response, err
+}

@@ -41,7 +41,7 @@ func TestComputePermissionReviewScopes(t *testing.T) {
 	}
 	expected := []PermissionTarget{
 		{"compute.instances.create", "project", c.Project(), "global", c.Project(), "project"},
-		{"compute.instances.setMetadata", "project", c.Project(), "global", c.Project(), "project"},
+		{"compute.instances.setMetadata", "instance", c.Project(), c.Zone(), c.Instance(), "instance"},
 		{"compute.instances.setTags", "instance", c.Project(), c.Zone(), c.Instance(), "instance"},
 		{"compute.instances.setLabels", "instance", c.Project(), c.Zone(), c.Instance(), "instance"},
 		{"compute.instances.setServiceAccount", "instance", c.Project(), c.Zone(), c.Instance(), "instance"},
@@ -68,6 +68,9 @@ func TestComputePermissionReviewRejectsRehashedTampering(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := map[string]func(*planWire){
+		"legacy project metadata context": func(w *planWire) {
+			w.InstanceRequest.CreationPermissions[1] = projectComputePermission(r.Configuration, "compute.instances.setMetadata")
+		},
 		"missing labels":            func(w *planWire) { w.DiskRequests[1].CreationPermissions = w.DiskRequests[1].CreationPermissions[:1] },
 		"foreign image":             func(w *planWire) { w.DiskRequests[0].CreationPermissions[2].Project = "foreign-example" },
 		"external address":          func(w *planWire) { w.InstanceRequest.CreationPermissions[8].Permission = "compute.addresses.use" },

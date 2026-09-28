@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,7 +27,7 @@ func diskSDKReply(t *testing.T, state *storageFactorySDKState, program string, p
 		return json.RawMessage(diskLabelFixture(t, target, overall, allow, "NOT_DENIED", "ALLOWED")), true
 	}
 	if program != diskInsertProgram {
-		return nil, false
+		return instanceSDKReply(t, state, program, payload, persist, exit)
 	}
 	var target sdkDiskInsertTarget
 	var body provisionedDiskBody
@@ -93,6 +94,14 @@ func diskSDKReply(t *testing.T, state *storageFactorySDKState, program string, p
 func verifyDiskFactory(t *testing.T, owner *approvedDeploymentOwnership, result *approvedDeploymentPrerequisites, state *storageFactorySDKState, path, fault string) {
 	t.Helper()
 	response, err := result.createDisks(context.Background())
+	if strings.HasPrefix(fault, "network-instance") {
+		if err != nil {
+			t.Fatal("VM disk prerequisites", err)
+		}
+		verifyInstanceFactory(t, owner, result, state, path, fault)
+		return
+	}
+
 	if stopErr := owner.manager.Stop(context.Background()); stopErr != nil {
 		t.Fatal(stopErr)
 	}

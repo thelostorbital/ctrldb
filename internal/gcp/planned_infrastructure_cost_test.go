@@ -19,8 +19,11 @@ import (
 )
 
 func plannedCostFixture(t *testing.T, mutate ...func(map[string]any)) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
+	return plannedCostFixtureOptions(t, false, mutate...)
+}
+func plannedCostFixtureOptions(t *testing.T, withMetadata bool, mutate ...func(map[string]any)) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
 	t.Helper()
-	client, _, request, _ := publicBootSourceClient(t)
+	client, sdk, request, _ := publicBootSourceClient(t)
 	source, err := client.ObservePublicBootSource(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +63,17 @@ func plannedCostFixture(t *testing.T, mutate ...func(map[string]any)) (provision
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := provision.Compile(provision.Request{Configuration: cfg, Inventory: inventory, Account: request.Account, Now: fixedClock(), BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()})
+	var metadata json.RawMessage
+	if withMetadata {
+		scriptResponse(t, sdk, "compute_project-info_describe", projectBootFixture, 0)
+		scriptResponse(t, sdk, "compute_project-zonal-metadata_describe", `{"fingerprint":"YWJjZA==","zone":"https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a"}`, 0)
+		observed, err := client.ObserveBootMetadata(context.Background(), request.Account, cfg.Project(), cfg.Zone())
+		if err != nil {
+			t.Fatal(err)
+		}
+		metadata = observed.JSON()
+	}
+	plan, err := provision.Compile(provision.Request{BootMetadata: metadata, Configuration: cfg, Inventory: inventory, Account: request.Account, Now: fixedClock(), BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()})
 	if err != nil {
 		t.Fatal(err)
 	}

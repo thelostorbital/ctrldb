@@ -96,6 +96,45 @@ func TestDeploymentDiskPairRequiresOriginalFirewallAndBoot(t *testing.T) {
 			if err != nil || len(data.JSON()) == 0 || provider.inserts != 2 {
 				t.Fatal("data pair", err)
 			}
+			for _, vmFault := range []string{"none", "missing-data", "uncertain", "expired", "canceled"} {
+				t.Run("instance-"+vmFault, func(t *testing.T) {
+					vmDir := fixtureStateDirectory(t)
+					vmCtx, stop := context.WithCancel(context.Background())
+					defer stop()
+					vmClock := seedProbe.clock.Now
+					input := data
+					if vmFault == "missing-data" {
+						input = DeploymentDiskEvidence{}
+					}
+					if vmFault == "expired" {
+						vmClock = func() time.Time { return seed.approval.ValidUntil() }
+					}
+					if vmFault == "canceled" {
+						stop()
+					}
+					probe := &routerControllerProbe{clock: seedProbe.clock, directory: vmDir.Path(), operation: operation, fault: vmFault}
+					opts := DeploymentRouterOptions{Owner: owner, Approval: seed.approval, Provider: probe, Directory: vmDir, Clock: vmClock}
+					vm, response, err := CreateDeploymentInstance(vmCtx, opts, input)
+					if (err == nil) != (vmFault == "none") || (len(vm.JSON()) > 0) != (vmFault == "none") {
+						t.Fatal("VM outcome", err)
+					}
+					writes := 0
+					if vmFault == "none" || vmFault == "uncertain" {
+						writes = 1
+					}
+					if probe.inserts != writes {
+						t.Fatal("unauthorized VM write")
+					}
+					if vmFault == "uncertain" && len(response) == 0 {
+						t.Fatal("VM original response lost")
+					}
+					if vmFault == "none" {
+						if _, _, err := CreateDeploymentInstance(vmCtx, opts, input); err == nil || probe.inserts != 1 {
+							t.Fatal("VM replay")
+						}
+					}
+				})
+			}
 			path := filepath.Join(directory.Path(), "deployment-disk-"+operation+"-boot-disk.verified.json")
 			if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
 				t.Fatal(err)

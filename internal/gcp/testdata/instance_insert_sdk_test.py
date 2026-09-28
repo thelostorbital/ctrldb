@@ -58,17 +58,20 @@ class HTTP:
 
 
 class InstanceInsertSDKTest(unittest.TestCase):
-    def run_bridge(self, status):
+    def run_bridge(self, status, numeric=False):
+        target = json.loads(json.dumps(TARGET))
+        if numeric:
+            target.update(networkId="1001", subnetId="2001", bootDiskId="7101", dataDiskId="7102")
         http = HTTP(status)
         client = compute_v1_client.ComputeV1(get_credentials=False, http=http)
         with mock.patch.object(apis, "GetClientInstance", return_value=client) as get, mock.patch.object(
             creds_context_managers, "CredentialProvidersManager", return_value=contextlib.nullcontext()
         ):
             if status == 200:
-                self.assertEqual(json.loads(bridge.insert(ROOT, TARGET)), {"id": "3001", "name": "operation-example", "status": "RUNNING"})
+                self.assertEqual(json.loads(bridge.insert(ROOT, target)), {"id": "3001", "name": "operation-example", "status": "RUNNING"})
             else:
                 with self.assertRaises(Exception):
-                    bridge.insert(ROOT, TARGET)
+                    bridge.insert(ROOT, target)
             get.assert_called_once_with("compute", "v1", http_timeout_sec=20, skip_activation_prompt=True)
         self.assertEqual(client.num_retries, 0)
         self.assertEqual(len(http.calls), 1)
@@ -77,6 +80,11 @@ class InstanceInsertSDKTest(unittest.TestCase):
         self.assertEqual(method, "POST")
         expected = json.loads(json.dumps(TARGET["body"]))
         expected["networkInterfaces"][0].pop("accessConfigs")
+        if numeric:
+            expected["disks"][0]["source"] = f"projects/{PROJECT}/zones/{ZONE}/disks/7101"
+            expected["disks"][1]["source"] = f"projects/{PROJECT}/zones/{ZONE}/disks/7102"
+            expected["networkInterfaces"][0]["network"] = f"projects/{PROJECT}/global/networks/1001"
+            expected["networkInterfaces"][0]["subnetwork"] = f"projects/{PROJECT}/regions/us-central1/subnetworks/2001"
         # The generated SDK omits an empty repeated field. Compute's REST
         # contract treats no accessConfigs as no external IPv4 access.
         self.assertEqual(body, expected)
@@ -84,6 +92,9 @@ class InstanceInsertSDKTest(unittest.TestCase):
         self.assertNotIn("ipv6AccessConfigs", body["networkInterfaces"][0])
         from urllib.parse import parse_qs, urlsplit
         self.assertEqual(parse_qs(urlsplit(uri).query)["requestId"], [TARGET["requestId"]])
+
+    def test_original_numeric_attachment_request(self):
+        self.run_bridge(200, numeric=True)
 
     def test_success_exact_vm_insert_request(self):
         self.run_bridge(200)

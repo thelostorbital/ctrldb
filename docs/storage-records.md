@@ -350,5 +350,17 @@ permissions and absence, verifies the boot image's numeric identity, polls only
 the returned zonal operation, and verifies the original unattached disk by
 numeric ID. The data-disk step also rechecks the original boot disk. Failed
 readback retains completed-operation evidence without granting completion or
-cleanup authority. VM attachment, host activation and live acceptance remain
-unfinished; this connection does not enable public provision apply.
+cleanup authority.
+
+The original disk pair can continue into one reviewed private VM insertion under
+the same owner. The request binds the original numeric disk, network and subnet
+identities, the reserved private address and the original host service account.
+Preparation rechecks boot metadata, machine shape, absence and resource-scoped
+permissions. Verification binds the returned operation and numeric VM identity
+to the exact configuration and original disk/address attachments. Concurrent
+attempts and replay are refused; uncertain outcomes retain records for
+investigation. VM metadata permission reviews now require the exact future VM
+context; older project-context reviews must be regenerated.
+
+Host grants, activation and live VM attachment/cleanup acceptance remain
+unfinished. Public provision apply remains disabled.

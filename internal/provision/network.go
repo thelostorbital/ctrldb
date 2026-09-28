@@ -17,6 +17,7 @@ type ResourceCreationRequest struct {
 	Collection        string          `json:"collection"`
 	Project           string          `json:"project"`
 	Region            string          `json:"region,omitempty"`
+	Zone              string          `json:"zone,omitempty"`
 	DependsOn         []string        `json:"dependsOn"`
 	IndirectResources []string        `json:"indirectResources,omitempty"`
 	Body              json.RawMessage `json:"body"`
@@ -142,7 +143,7 @@ func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnet
 		if err != nil {
 			return nil, rejected("network request encoding")
 		}
-		requests = append(requests, NetworkCreationRequest{spec.id, spec.collection, c.Project(), spec.region, spec.deps, spec.indirect, encoded})
+		requests = append(requests, NetworkCreationRequest{ResourceID: spec.id, Collection: spec.collection, Project: c.Project(), Region: spec.region, DependsOn: spec.deps, IndirectResources: spec.indirect, Body: encoded})
 	}
 	return requests, nil
 }

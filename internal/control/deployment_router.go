@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,6 +39,8 @@ type deploymentNetworkResourceStep struct {
 	parentJSON     []byte
 	prior          *deploymentNetworkResourceStep
 	priorJSON      []byte
+	diskPrior      DeploymentDiskEvidence
+	diskJSON       []byte
 	schema         string
 	scope          DeploymentOwnershipScope
 	request        provision.NetworkCreationRequest
@@ -49,7 +52,7 @@ type deploymentNetworkResourceStep struct {
 	records        map[string]deploymentAdmissionFile
 }
 
-func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent DeploymentPrivateNetworkEvidence, prior *deploymentNetworkResourceStep, request provision.NetworkCreationRequest, directory StateDirectory, provider deploymentNetworkResourceProvider, clock func() time.Time) (*deploymentNetworkResourceStep, error) {
+func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent DeploymentPrivateNetworkEvidence, prior *deploymentNetworkResourceStep, request provision.NetworkCreationRequest, directory StateDirectory, provider deploymentNetworkResourceProvider, clock func() time.Time, disks ...DeploymentDiskEvidence) (*deploymentNetworkResourceStep, error) {
 	fail := func() (*deploymentNetworkResourceStep, error) {
 		return nil, invalidBootstrapRecord("deployment network resource admission")
 	}
@@ -58,7 +61,21 @@ func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent Deploym
 	parentJSON := parent.JSON()
 	priorJSON := prior.JSON()
 	schema := ""
+	var disk DeploymentDiskEvidence
+	if request.ResourceID != "instance" && (request.Zone != "" || len(disks) != 0) {
+		return fail()
+	}
 	switch request.ResourceID {
+	case "instance":
+		if len(disks) != 1 || disks[0].step == nil {
+			return fail()
+		}
+		disk = disks[0]
+		if request.Collection != "instances" || request.Zone == "" || request.Region != "" || !slices.Equal(request.DependsOn, []string{"boot-disk", "data-disk", "network", "subnet", "address", "host-identity", "admin-firewall"}) || len(request.IndirectResources) != 0 || prior == nil || prior.schema != "DeploymentAdminFirewall" || prior.owner != owner || !bytes.Equal(prior.parentJSON, parentJSON) || len(priorJSON) == 0 || disk.step.owner != owner || disk.step.firewall != prior || disk.step.request.ResourceID != "data-disk" || len(disk.JSON()) == 0 || !provision.ValidateInstanceTransportBody(request.Project, request.Zone, request.Body) {
+			return fail()
+		}
+		schema = "DeploymentInstance"
+
 	case "router":
 		if request.Collection != "routers" || len(request.DependsOn) != 3 || request.DependsOn[0] != "network" || request.DependsOn[1] != "subnet" || request.DependsOn[2] != "restore-subnet" || len(request.IndirectResources) != 2 || request.IndirectResources[0] != "nat" || request.IndirectResources[1] != "provider-allocated NAT external addresses" || prior != nil {
 			return fail()
@@ -86,7 +103,11 @@ func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent Deploym
 	default:
 		return fail()
 	}
-	if owner == nil || provider == nil || clock == nil || ((request.ResourceID == "router" || request.ResourceID == "address") && request.Region == "") || len(request.Body) == 0 || len(request.Body) > 16<<10 || !json.Valid(request.Body) {
+	limit := 16 << 10
+	if request.ResourceID == "instance" {
+		limit = 64 << 10
+	}
+	if owner == nil || provider == nil || clock == nil || ((request.ResourceID == "router" || request.ResourceID == "address") && request.Region == "") || len(request.Body) == 0 || len(request.Body) > limit || !json.Valid(request.Body) {
 		return fail()
 	}
 
@@ -108,9 +129,16 @@ func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent Deploym
 		return fail()
 	}
 	request = detachNetworkRequest(request)
-	return &deploymentNetworkResourceStep{owner: owner, parent: parent, prior: prior, priorJSON: bytes.Clone(priorJSON), schema: schema, parentEvidence: parentEvidence, parentJSON: bytes.Clone(parentJSON), scope: scope, request: request, provider: provider, directory: directory, identity: identity, clock: clock, records: map[string]deploymentAdmissionFile{}}, nil
+	return &deploymentNetworkResourceStep{diskPrior: disk, diskJSON: disk.JSON(), owner: owner, parent: parent, prior: prior, priorJSON: bytes.Clone(priorJSON), schema: schema, parentEvidence: parentEvidence, parentJSON: bytes.Clone(parentJSON), scope: scope, request: request, provider: provider, directory: directory, identity: identity, clock: clock, records: map[string]deploymentAdmissionFile{}}, nil
 }
 func (s *deploymentNetworkResourceStep) checkDirectory() error {
+	if s.diskPrior.step != nil {
+		current := s.diskPrior.JSON()
+		if len(current) == 0 || !bytes.Equal(current, s.diskJSON) {
+			return invalidBootstrapRecord("original VM disk custody changed")
+		}
+	}
+
 	if s.prior != nil {
 		prior := s.prior.JSON()
 		if len(prior) == 0 || !bytes.Equal(prior, s.priorJSON) {
@@ -246,6 +274,10 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 	if dispatchedAt.Before(validatedAt) || !dispatchedAt.Before(authorizedUntil) || !ownership.FreshAt(dispatchedAt) {
 		return fail(nil)
 	}
+	diskDigest := ""
+	if len(s.diskJSON) > 0 {
+		diskDigest = fmt.Sprintf("%x", sha256.Sum256(s.diskJSON))
+	}
 	_, err = s.write("intent", struct {
 		Schema              string
 		Scope               DeploymentOwnershipScope
@@ -257,7 +289,8 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 		Preparation         []byte
 		ParentCreation      json.RawMessage
 		PriorCreationSHA256 string `json:",omitempty"`
-	}{s.schema + "IntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation, s.parentEvidence.JSON(), s.priorDigest()})
+		DiskCreationSHA256  string `json:",omitempty"`
+	}{s.schema + "IntentV1", s.scope, s.request, requestID, dispatchedAt, authorizedUntil, ownership.JSON(), preparation, s.parentEvidence.JSON(), s.priorDigest(), diskDigest})
 	now := s.clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verification", "verified") {
 		return fail(nil)

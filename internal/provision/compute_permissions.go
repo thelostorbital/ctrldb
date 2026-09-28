@@ -59,10 +59,10 @@ func diskCreationPermissions(c config.ProvisioningConfiguration, id string, imag
 // https://docs.cloud.google.com/compute/docs/instance-groups/configuring-stateful-ip-addresses-in-migs
 func instanceCreationPermissions(c config.ProvisioningConfiguration) []PermissionTarget {
 	result := []PermissionTarget{}
-	for _, permission := range []string{"compute.instances.create", "compute.instances.setMetadata"} {
+	for _, permission := range []string{"compute.instances.create"} {
 		result = append(result, projectComputePermission(c, permission))
 	}
-	for _, permission := range []string{"compute.instances.setTags", "compute.instances.setLabels", "compute.instances.setServiceAccount", "compute.instances.setDeletionProtection"} {
+	for _, permission := range []string{"compute.instances.setMetadata", "compute.instances.setTags", "compute.instances.setLabels", "compute.instances.setServiceAccount", "compute.instances.setDeletionProtection"} {
 		result = append(result, PermissionTarget{permission, "instance", c.Project(), c.Zone(), c.Instance(), "instance"})
 	}
 	for _, disk := range [][2]string{{"boot-disk", c.Instance() + "-boot"}, {"data-disk", c.DataDisk()}} {

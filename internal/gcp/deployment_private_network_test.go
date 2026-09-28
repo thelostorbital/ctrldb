@@ -145,7 +145,7 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 
 func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path, fault string) {
 	t.Helper()
-	if strings.HasPrefix(fault, "network-firewall") || strings.HasPrefix(fault, "network-disks") {
+	if strings.HasPrefix(fault, "network-firewall") || (strings.HasPrefix(fault, "network-disks") || strings.HasPrefix(fault, "network-instance")) {
 		verifyFirewallFactory(t, owner, state, path, fault)
 		return
 	}

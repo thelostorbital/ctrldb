@@ -30,6 +30,7 @@ type storageFactorySDKState struct {
 	Policies                       map[string]map[string]any
 	Network, Subnet, RestoreSubnet map[string]any
 	Disks                          map[string]map[string]any
+	Instance                       map[string]any
 	Firewall                       map[string]any
 	Address                        map[string]any
 	Router                         map[string]any
@@ -154,6 +155,9 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if (state.Fault == "owner-permission" || (state.Fault == "policy-permission" && strings.Contains(probe.ResourceName, "/objects/policy/"))) && probe.Permission == "storage.objects.create" {
 				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 			}
+			if state.Fault == "network-instance-denied" && probe.Permission == "compute.instances.setServiceAccount" {
+				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+			}
 			rows = append(rows, json.RawMessage(iamContextFixture(t, sdkIAMContextTarget{Account: request.Account, Project: request.Project, ProjectNumber: request.ProjectNumber, Probe: probe}, overall, allow, deny, "PAB_ACCESS_STATE_ALLOWED")))
 		}
 		output = rows
@@ -273,7 +277,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 }
 
 func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
-	p, parts, _, at := deploymentCostPartsFixture(t, 2592000)
+	p, parts, _, at := deploymentCostPartsFixtureOptions(t, true, 2592000)
 	cost, err := parts.Review(p, 2592000, at)
 	if err != nil {
 		t.Fatal(err)
@@ -284,14 +288,19 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
+	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }
+			scriptResponse(t, sdk, "compute_project-info_describe", projectBootFixture, 0)
+			scriptResponse(t, sdk, "compute_project-zonal-metadata_describe", `{"fingerprint":"YWJjZA==","zone":"https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a"}`, 0)
+
 			scriptResponse(t, sdk, "compute_firewall-rules_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_routers_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_addresses_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_disks_list", "[]", 0)
+			scriptResponse(t, sdk, "compute_instances_list", "[]", 0)
+			scriptResponse(t, sdk, "compute_machine-types_list", `[{"name":"e2-standard-2","zone":"projects/example-project/zones/us-central1-a","guestCpus":2,"memoryMb":8192,"isSharedCpu":false,"selfLink":"projects/example-project/zones/us-central1-a/machineTypes/e2-standard-2"}]`, 0)
 			scriptResponse(t, sdk, "compute_operations_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)

@@ -9,6 +9,7 @@ import (
 	"net"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 )
@@ -216,4 +217,24 @@ func renderInstanceRequest(c config.ProvisioningConfiguration, disks []DiskCreat
 		return nil, rejected("instance request encoding")
 	}
 	return &InstanceCreationRequest{CreationPermissions: instanceCreationPermissions(c), Project: c.Project(), Zone: c.Zone(), DependsOn: []string{"boot-disk", "data-disk", "network", "subnet", "address", "host-identity", "admin-firewall"}, RequiredRevalidations: []string{"original dependency incarnations and unused disk attachments", "reserved private address ownership and subnet binding", "host identity incarnation and least-privilege IAM", "project metadata contains no startup or shutdown scripts", "machine, image, Shielded VM and SCSI compatibility", "creation permissions, cost approval and uninterrupted ownership"}, Body: encoded}, nil
+}
+
+// InstanceRequest returns the exact VM body and dependencies in the current
+// review. It conveys no execution or resource-attachment authority.
+func (p Plan) InstanceRequest(at time.Time) (InstanceCreationRequest, error) {
+	review, err := p.Review(at)
+	if err != nil || review.Validity != "current" {
+		return InstanceCreationRequest{}, rejected("instance review unavailable or expired")
+	}
+	var wire planWire
+	if json.Unmarshal(p.encoded, &wire) != nil || wire.InstanceRequest == nil {
+		return InstanceCreationRequest{}, rejected("instance review missing")
+	}
+	return *wire.InstanceRequest, nil
+}
+
+// ResourceRequest supplies the existing single-insert journal controller with
+// the VM's exact location, dependencies and body; permissions remain in review.
+func (r InstanceCreationRequest) ResourceRequest() ResourceCreationRequest {
+	return ResourceCreationRequest{ResourceID: "instance", Collection: "instances", Project: r.Project, Zone: r.Zone, DependsOn: append([]string(nil), r.DependsOn...), Body: bytes.Clone(r.Body)}
 }

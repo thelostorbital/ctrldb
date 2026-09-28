@@ -110,3 +110,20 @@ func TestInstanceInsertBridgeSingleDispatchAndAmbiguousResponse(t *testing.T) {
 		t.Fatal("ambiguous VM insert was retried")
 	}
 }
+
+func TestInstanceInsertNumericAttachmentsAreCompleteAndDistinct(t *testing.T) {
+	good := instanceInsertTargetFixture(t)
+	good.NetworkID, good.SubnetID, good.BootDiskID, good.DataDiskID = "1001", "2001", "7101", "7102"
+	if !good.valid() {
+		t.Fatal("original numeric attachment set rejected")
+	}
+	for _, change := range []func(*sdkInstanceInsertTarget){
+		func(v *sdkInstanceInsertTarget) { v.NetworkID = "" }, func(v *sdkInstanceInsertTarget) { v.SubnetID = "named-subnet" }, func(v *sdkInstanceInsertTarget) { v.BootDiskID = "07101" }, func(v *sdkInstanceInsertTarget) { v.DataDiskID = v.BootDiskID },
+	} {
+		bad := good
+		change(&bad)
+		if bad.valid() {
+			t.Fatal("partial or ambiguous attachment accepted")
+		}
+	}
+}

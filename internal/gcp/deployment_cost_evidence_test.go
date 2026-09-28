@@ -13,12 +13,15 @@ import (
 )
 
 func deploymentCostPartsFixture(t *testing.T, duration ...int64) (provision.Plan, DeploymentCostComponents, string, time.Time) {
+	return deploymentCostPartsFixtureOptions(t, false, duration...)
+}
+func deploymentCostPartsFixtureOptions(t *testing.T, withMetadata bool, duration ...int64) (provision.Plan, DeploymentCostComponents, string, time.Time) {
 	t.Helper()
 	seconds := int64(3600)
 	if len(duration) > 0 {
 		seconds = duration[0]
 	}
-	p, inventory, compute := plannedCostFixture(t, func(m map[string]any) {
+	p, inventory, compute := plannedCostFixtureOptions(t, withMetadata, func(m map[string]any) {
 		if len(duration) > 0 {
 			m["spec"].(map[string]any)["policy"].(map[string]any)["costCeilingUSDPerMonth"] = 10000
 		}

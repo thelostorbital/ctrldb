@@ -66,7 +66,7 @@ func verifyFirewallFactory(t *testing.T, owner *approvedDeploymentOwnership, sta
 		_ = json.Unmarshal(raw, state)
 		t.Fatal("firewall prerequisites", err, "synthetic provider events", state.Events)
 	}
-	if strings.HasPrefix(fault, "network-disks") {
+	if strings.HasPrefix(fault, "network-disks") || strings.HasPrefix(fault, "network-instance") {
 		if _, err := result.createAdminFirewall(context.Background()); err != nil {
 			t.Fatal("disk firewall prerequisite", err)
 		}

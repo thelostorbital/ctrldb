@@ -69,6 +69,9 @@ func (t sdkIAMContextTarget) valid() bool {
 		name := strings.TrimPrefix(p.ResourceName, "projects/"+t.Project+"/global/firewalls/")
 		return name != p.ResourceName && networkNamePattern.MatchString(name)
 	}
+	if validFutureInstanceContext(t) {
+		return true
+	}
 	// Secret Manager stores IAM on the Secret; the condition context identifies
 	// an exact numeric version. This is a closed lookup relation, not a fallback.
 	if p.ResourceService != "secretmanager.googleapis.com" || p.ResourceType != "secretmanager.googleapis.com/SecretVersion" {

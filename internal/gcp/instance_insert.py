@@ -30,6 +30,14 @@ def insert(root, target):
     properties.VALUES.billing.quota_project.Set(target["project"])
     properties.VALUES.api_endpoint_overrides.compute.Set("https://compute.googleapis.com/compute/v1/")
     body = encoding.JsonToMessage(m.Instance, json.dumps(target["body"]))
+    if target.get("networkId"):
+        base = "projects/" + target["project"]
+        zone = base + "/zones/" + target["zone"]
+        region = base + "/regions/" + target["zone"].rsplit("-", 1)[0]
+        body.disks[0].source = zone + "/disks/" + target["bootDiskId"]
+        body.disks[1].source = zone + "/disks/" + target["dataDiskId"]
+        body.networkInterfaces[0].network = base + "/global/networks/" + target["networkId"]
+        body.networkInterfaces[0].subnetwork = region + "/subnetworks/" + target["subnetId"]
     request = m.ComputeInstancesInsertRequest(
         project=target["project"], zone=target["zone"],
         requestId=target["requestId"], instance=body,

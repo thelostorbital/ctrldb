@@ -22,7 +22,7 @@ func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until t
 		return nil, errRouterInsert
 	}
 	p.stage = "network dependency identity"
-	common, _, err := c.readIdentity(ctx, commandContext{account: p.parent.target.Account, project: p.parent.target.Project, region: p.restore.submission.target.Region})
+	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: p.parent.target.Account, project: p.parent.target.Project, region: p.restore.submission.target.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errRouterInsert
 	}
@@ -117,7 +117,7 @@ func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until t
 		previous = encoded
 	}
 	p.stage = "network dependency final identity"
-	final, _, err := c.readIdentity(ctx, common)
+	final, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, common)
 	if err != nil || final != common || ctx.Err() != nil || !c.clock().UTC().Before(until) || len(p.routerParents.JSON()) == 0 {
 		return nil, errRouterInsert
 	}
@@ -154,7 +154,7 @@ func (p *approvedPrivateNetwork) PrepareRouter(ctx context.Context, scope contro
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: scope.Account, project: scope.Project, region: r.Region})
+	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project, region: r.Region})
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -236,7 +236,7 @@ func (p *approvedPrivateNetwork) VerifyRouter(ctx context.Context, r provision.N
 		ObservedAt                        time.Time
 	}{"DeploymentRouterVerifiedV1", p.owner.storage.gate.approval.Scope(), backupHash(preparation), backupHash(response), operation, readback, c.clock().UTC()})
 	if err == nil {
-		p.phase = "egress-verified"
+		p.phase, p.stage = "egress-verified", "router durable completion"
 		p.routerSubmission, p.routerOperation, p.routerReadback = submission, bytes.Clone(operation), bytes.Clone(readback)
 	}
 	return raw, err

@@ -114,7 +114,7 @@ func (p *approvedPrivateNetwork) verifyRouterReadback(ctx context.Context, s rou
 		return nil, errRouterInsert
 	}
 	p.stage = "router dependency identity"
-	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
+	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errRouterInsert
 	}
@@ -151,8 +151,24 @@ func (p *approvedPrivateNetwork) verifyRouterReadback(ctx context.Context, s rou
 		return nil, err
 	}
 	p.stage = "router dependency final identity"
-	final, _, err := c.readIdentity(ctx, common)
-	if err != nil || final != common || ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
+	final, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, common)
+	if err != nil {
+		p.stage += ": read failed"
+		if ctx.Err() != nil {
+			p.stage += ": observation context ended"
+		}
+		return nil, errRouterInsert
+	}
+	if final != common {
+		p.stage += ": identity changed"
+		return nil, errRouterInsert
+	}
+	if ctx.Err() != nil {
+		p.stage += ": observation context ended"
+		return nil, errRouterInsert
+	}
+	if !c.clock().UTC().Before(p.until) {
+		p.stage += ": preparation expired"
 		return nil, errRouterInsert
 	}
 	return json.Marshal(struct {

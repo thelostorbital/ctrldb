@@ -14,8 +14,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 // The production provider must establish original bucket custody/protection,
@@ -81,7 +79,7 @@ func DeploymentPolicySeedObjects(a DeploymentApproval, estimate int64, at time.T
 	if !a.ValidAt(at) || estimate < 0 {
 		return nil, ErrSeedIncompatible
 	}
-	plan, err := provision.Parse(a.PlanJSON())
+	plan, err := a.ReviewedPlan()
 	if err != nil {
 		return nil, ErrSeedIncompatible
 	}
@@ -225,6 +223,11 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 	var attempts []deploymentPolicySeedAttempt
 	stage := "initial admission"
 	fail := func(cause error) ([]SeedOutcome, error) {
+		if errors.Is(cause, context.DeadlineExceeded) {
+			stage += ": observation deadline exceeded"
+		} else if errors.Is(cause, context.Canceled) {
+			stage += ": observation canceled"
+		}
 		safe := preserveDeploymentResponse(fmt.Errorf("%w: %s; preserve records and investigate", ErrSeedIncompatible, stage), cause)
 		if len(attempts) == 0 {
 			return nil, safe

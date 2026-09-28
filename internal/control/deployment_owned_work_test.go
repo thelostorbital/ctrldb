@@ -171,6 +171,12 @@ func TestDeploymentOwnedWorkCancelsAndJoinsOnVerificationFailure(t *testing.T) {
 			case <-time.After(2 * time.Second):
 				t.Fatal("failed work not joined")
 			}
+			if fault == "wall deadline" && !errors.Is(got.err, context.DeadlineExceeded) {
+				t.Fatal("lost deadline cause", got.err)
+			}
+			if fault == "caller cancellation" && !errors.Is(got.err, context.Canceled) {
+				t.Fatal("lost cancellation cause", got.err)
+			}
 			if got.err == nil || got.e.SHA256() != "" || strings.Contains(got.err.Error(), "SYNTHETIC_SECRET") {
 				t.Fatal("failure promoted or leaked", got.err)
 			}
@@ -251,8 +257,8 @@ func TestDeploymentOwnedWorkCancelsWhileRenewalIsBlocked(t *testing.T) {
 	}
 	select {
 	case got := <-result:
-		if got.err == nil || got.e.SHA256() != "" {
-			t.Fatal("blocked renewal admitted work")
+		if !errors.Is(got.err, context.DeadlineExceeded) || got.e.SHA256() != "" {
+			t.Fatal("blocked renewal admitted work or lost expiry cause", got.err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("work not joined")

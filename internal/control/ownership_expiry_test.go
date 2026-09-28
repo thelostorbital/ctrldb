@@ -73,3 +73,41 @@ func TestQueuedHeartbeatCannotReviveExpiredOwnership(t *testing.T) {
 		t.Fatal("expired actor resumed")
 	}
 }
+
+// A manual observation already renews the original generation. Timer delivery
+// does not authorize a second immediate write, or hide an expired boundary.
+func TestOwnershipTimerRespectsRecentRenewalAndExpiry(t *testing.T) {
+	for _, fault := range []string{"recent", "due", "lease expired", "approval expired", "backwards", "canceled"} {
+		t.Run(fault, func(t *testing.T) {
+			r := fixtureHeldLockV2(t)
+			at := r.HeartbeatAt.Add(time.Second)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch fault {
+			case "due":
+				at = r.HeartbeatAt.Add(BootstrapHeartbeatInterval)
+			case "lease expired":
+				r.LeaseUntil = &at
+			case "approval expired":
+				r.AuthorizationValidUntil = &at
+			case "backwards":
+				at = r.HeartbeatAt.Add(-time.Second)
+			case "canceled":
+				cancel()
+			}
+			store := &failingOwnershipStore{failure: ErrPreconditionFailed}
+			runtime := &ownershipRuntime{lock: BootstrapLockHandleV2{Record: r}, lockStore: store, mode: ownershipLockV2, clock: func() time.Time { return at }, cliVersion: "v0.0.0-test"}
+			err := runtime.onTick(ctx, at)
+			if (err == nil) != (fault == "recent") {
+				t.Fatal("timer boundary", fault, err)
+			}
+			want := int32(0)
+			if fault == "due" {
+				want = 1
+			}
+			if store.calls.Load() != want {
+				t.Fatal("unexpected timer provider writes", store.calls.Load())
+			}
+		})
+	}
+}

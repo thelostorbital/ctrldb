@@ -69,6 +69,11 @@ func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent Deploym
 			return fail()
 		}
 		schema = "DeploymentAddress"
+	case "admin-firewall":
+		if request.Collection != "firewalls" || request.Region != "" || len(request.DependsOn) != 2 || request.DependsOn[0] != "network" || request.DependsOn[1] != "host-identity" || len(request.IndirectResources) != 0 || prior == nil || prior.schema != "DeploymentTransferIdentity" || prior.owner != owner || !bytes.Equal(prior.parentJSON, parentJSON) || len(priorJSON) == 0 {
+			return fail()
+		}
+		schema = "DeploymentAdminFirewall"
 	case "host-identity", "transfer-identity":
 		expected := "DeploymentAddress"
 		schema = "DeploymentHostIdentity"
@@ -181,8 +186,15 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	stage := "admission"
+	var ownedWorkErr error
 	fail := func(raw []byte) ([]byte, error) {
-		return bytes.Clone(raw), invalidBootstrapRecord("deployment network resource incomplete; preserve original evidence and investigate")
+		failure := invalidBootstrapRecord("deployment network resource incomplete at " + stage + "; preserve original evidence and investigate")
+		if ownedWorkErr != nil {
+			// duringWork supplies only fixed diagnostic text and context causes.
+			return bytes.Clone(raw), fmt.Errorf("%w: %w", failure, ownedWorkErr)
+		}
+		return bytes.Clone(raw), failure
 	}
 	if s.consumed {
 		return fail(nil)
@@ -192,6 +204,7 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 		return fail(nil)
 	}
 	started := s.clock().UTC()
+	stage = "initial ownership"
 	ownership, err := s.owner.Observe(ctx)
 	if err != nil {
 		return fail(nil)
@@ -210,12 +223,17 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 	initialOwnership := ownership
 	var authorizedUntil time.Time
 	var preparation []byte
+	stage = "preparation and ownership"
 	ownership, err = s.owner.duringWork(ctx, *approvalUntil, func(workCtx context.Context) error {
 		var revalidationErr error
 		preparation, authorizedUntil, revalidationErr = s.provider.PrepareDeploymentResource(workCtx, s.scope, detachNetworkRequest(s.request), requestID, initialOwnership, s.parentEvidence)
 		preparation = bytes.Clone(preparation)
 		return revalidationErr
 	})
+	ownedWorkErr = err
+	if err == nil {
+		stage = "preparation bounds and freshness"
+	}
 	validatedAt := s.clock().UTC()
 	if err != nil || len(preparation) == 0 || len(preparation) > 128<<10 || !json.Valid(preparation) || authorizedUntil.IsZero() || ctx.Err() != nil || validatedAt.Before(started) || !validatedAt.Before(authorizedUntil) || !ownership.FreshAt(validatedAt) {
 		return fail(nil)
@@ -223,6 +241,7 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 	if approvalUntil.Before(authorizedUntil) {
 		authorizedUntil = *approvalUntil
 	}
+	stage = "intent and dispatch admission"
 	dispatchedAt := s.clock().UTC()
 	if dispatchedAt.Before(validatedAt) || !dispatchedAt.Before(authorizedUntil) || !ownership.FreshAt(dispatchedAt) {
 		return fail(nil)
@@ -252,6 +271,7 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 	insertCanceled := callCtx.Err() != nil
 	cancel()
 	response = bytes.Clone(response)
+	stage = "insert response and result journal"
 	receivedAt := s.clock().UTC()
 	// Persist bounded original bytes even on cancellation or an ambiguous provider
 	// error. Never serialize raw provider error text into operational records.
@@ -272,6 +292,7 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 	if verificationStarted.Before(now) || !verificationStarted.Before(authorizedUntil) || !ownership.FreshAt(verificationStarted) {
 		return fail(response)
 	}
+	stage = "verification and ownership"
 	var proof []byte
 	current, err := s.owner.duringWork(ctx, authorizedUntil, func(verifyCtx context.Context) error {
 		var verifyErr error
@@ -279,8 +300,10 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 		proof = bytes.Clone(proof)
 		return verifyErr
 	})
+	ownedWorkErr = err
 	now = s.clock().UTC()
 	if len(proof) > 128<<10 || (len(proof) != 0 && !json.Valid(proof)) {
+		stage = "verification evidence bounds"
 		return fail(response)
 	}
 	// Preserve a completed original operation even if attachment readback fails.
@@ -291,6 +314,26 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 		Succeeded         bool
 		ObservedAt        time.Time
 	}{s.schema + "VerificationAttemptV1", requestID, proof, err == nil, now})
+	switch {
+	case journalErr != nil:
+		stage = "verification attempt journal"
+	case errors.Is(err, context.DeadlineExceeded):
+		stage = "verification deadline"
+	case errors.Is(err, context.Canceled):
+		stage = "verification cancellation"
+	case err != nil:
+		stage = "verification provider or ownership refusal"
+	case len(proof) == 0:
+		stage = "missing verification evidence"
+	case ctx.Err() != nil:
+		stage = "verification caller cancellation"
+	case now.Before(verificationStarted) || !now.Before(authorizedUntil):
+		stage = "verification authorization window"
+	case !current.FreshAt(now):
+		stage = "verification ownership freshness"
+	default:
+		stage = "verified journal and final custody"
+	}
 	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
 		return fail(response)
 	}
@@ -433,4 +476,16 @@ func CreateDeploymentHostIdentity(ctx context.Context, o DeploymentRouterOptions
 func CreateDeploymentTransferIdentity(ctx context.Context, o DeploymentRouterOptions, parent DeploymentPrivateNetworkEvidence, host DeploymentIdentityEvidence) (DeploymentIdentityEvidence, []byte, error) {
 	step, raw, err := createDeploymentNetworkResource(ctx, o, parent, host.step, "transfer-identity")
 	return DeploymentIdentityEvidence{step}, raw, err
+}
+
+// DeploymentAdminFirewallEvidence retains original operation and predecessor journals.
+// It does not authorize cleanup or prove end-to-end IAP/TLS connectivity.
+type DeploymentAdminFirewallEvidence struct {
+	step *deploymentNetworkResourceStep
+}
+
+func (e DeploymentAdminFirewallEvidence) JSON() []byte { return e.step.JSON() }
+func CreateDeploymentAdminFirewall(ctx context.Context, o DeploymentRouterOptions, parent DeploymentPrivateNetworkEvidence, transfer DeploymentIdentityEvidence) (DeploymentAdminFirewallEvidence, []byte, error) {
+	step, raw, err := createDeploymentNetworkResource(ctx, o, parent, transfer.step, "admin-firewall")
+	return DeploymentAdminFirewallEvidence{step}, raw, err
 }

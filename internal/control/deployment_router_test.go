@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,8 +22,13 @@ type routerControllerProbe struct {
 }
 
 func (p *routerControllerProbe) PrepareDeploymentResource(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence, parents DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
-	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || (r.ResourceID != "router" && r.ResourceID != "address" && r.ResourceID != "host-identity" && r.ResourceID != "transfer-identity") || len(parents.JSON()) == 0 || !subnetStepUUID.MatchString(id) {
+	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || (r.ResourceID != "router" && r.ResourceID != "address" && r.ResourceID != "host-identity" && r.ResourceID != "transfer-identity" && r.ResourceID != "admin-firewall") || len(parents.JSON()) == 0 || !subnetStepUUID.MatchString(id) {
 		return nil, time.Time{}, errors.New("invalid preparation")
+	}
+	if p.fault == "tamper-transfer" {
+		if err := os.WriteFile(filepath.Join(p.directory, "deployment-transfer-identity-"+p.operation+"-transfer-identity.verified.json"), []byte("{}"), 0600); err != nil {
+			return nil, time.Time{}, err
+		}
 	}
 	if p.fault == "tamper-address" {
 		if err := os.WriteFile(filepath.Join(p.directory, "deployment-address-"+p.operation+"-address.verified.json"), []byte("{}"), 0600); err != nil {
@@ -54,10 +60,13 @@ func (p *routerControllerProbe) InsertDeploymentResource(ctx context.Context, r 
 	return []byte(`{"id":"4001"}`), nil
 }
 func (p *routerControllerProbe) VerifyDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, prep, response []byte, sent, received time.Time) ([]byte, error) {
+	if p.fault == "verify-secret" {
+		return []byte(`{"operation":"4001"}`), errors.New("SYNTHETIC_SECRET")
+	}
 	return []byte(`{"verified":true}`), nil
 }
 func TestDeploymentRouterRequiresOriginalDependenciesAndSingleAttempt(t *testing.T) {
-	for _, fault := range []string{"none", "tamper-primary", "uncertain", "expired", "canceled", "missing-parents"} {
+	for _, fault := range []string{"none", "tamper-primary", "uncertain", "expired", "canceled", "missing-parents", "verify-secret"} {
 		t.Run(fault, func(t *testing.T) {
 			seed, seedProbe, owner, _ := policySeedFixture(t, "")
 			directory := fixtureStateDirectory(t)
@@ -84,11 +93,20 @@ func TestDeploymentRouterRequiresOriginalDependenciesAndSingleAttempt(t *testing
 				t.Fatal("result", err)
 			}
 			want := 0
-			if fault == "none" || fault == "uncertain" {
+			if fault == "none" || fault == "uncertain" || fault == "verify-secret" {
 				want = 1
 			}
 			if probe.inserts != want {
 				t.Fatal("unexpected writes", probe.inserts)
+			}
+			if fault == "verify-secret" {
+				if !strings.Contains(err.Error(), "provider callback") || strings.Contains(err.Error(), "SYNTHETIC_SECRET") || string(response) != `{"id":"4001"}` {
+					t.Fatal("verification diagnostic lost stage, response or secrecy", err)
+				}
+				attempt, readErr := os.ReadFile(filepath.Join(directory.Path(), "deployment-router-"+probe.operation+"-router.verification.json"))
+				if readErr != nil || !bytes.Contains(attempt, []byte(`"Succeeded":false`)) {
+					t.Fatal("failed verification attempt was not retained", readErr)
+				}
 			}
 			if fault == "uncertain" && string(response) != `{"id":"4001"}` {
 				t.Fatal("lost uncertain response")

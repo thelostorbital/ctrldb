@@ -1024,3 +1024,19 @@ func (boundary *processBoundary) insertProvisionedIdentity(ctx context.Context, 
 	}
 	return append([]byte(nil), result.Stdout...), nil
 }
+
+func (boundary *processBoundary) insertProvisionedFirewall(ctx context.Context, runtime sdkRuntime, target sdkFirewallInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", firewallInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errFirewallInsert
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}

@@ -29,6 +29,7 @@ type storageFactorySDKState struct {
 	Lock                           map[string]any
 	Policies                       map[string]map[string]any
 	Network, Subnet, RestoreSubnet map[string]any
+	Firewall                       map[string]any
 	Address                        map[string]any
 	Router                         map[string]any
 	Routes                         []map[string]any
@@ -128,6 +129,9 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			exit(94)
 		}
 		overall, allow := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED"
+		if state.Fault == "network-firewall-denied" && request.Probe.Permission == "compute.firewalls.create" {
+			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		}
 		if state.Fault == "network-identity-denied" && request.Probe.Permission == "iam.serviceAccounts.create" {
 			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 		}
@@ -279,10 +283,11 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
+	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }
+			scriptResponse(t, sdk, "compute_firewall-rules_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_routers_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_addresses_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_operations_list", "[]", 0)

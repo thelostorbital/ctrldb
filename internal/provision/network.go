@@ -73,6 +73,7 @@ type privateAddressBody struct {
 	Purpose     string `json:"purpose"`
 }
 type iapFirewallBody struct {
+	Description           string   `json:"description,omitempty"`
 	Name                  string   `json:"name"`
 	Network               string   `json:"network"`
 	Direction             string   `json:"direction"`
@@ -89,7 +90,7 @@ type iapFirewallBody struct {
 	} `json:"logConfig"`
 }
 
-func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership, routerOwnership, addressOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
+func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership, routerOwnership, addressOwnership, firewallOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
 	if c.Revision() == "" {
 		return nil, rejected("network manifest required")
 	}
@@ -113,7 +114,7 @@ func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnet
 	subnetPrefix := "projects/" + c.Project() + "/regions/" + c.Region() + "/subnetworks/"
 	body := networkInsertBody{Name: c.Network(), Description: ownership, MTU: 1460}
 	body.RoutingConfig.RoutingMode = "REGIONAL"
-	firewall := iapFirewallBody{Name: c.Instance() + "-iap", Network: network, Direction: "INGRESS", Priority: 1000, SourceRanges: []string{"35.235.240.0/20"}, TargetServiceAccounts: []string{c.HostServiceAccount()}}
+	firewall := iapFirewallBody{Description: firewallOwnership, Name: c.Instance() + "-iap", Network: network, Direction: "INGRESS", Priority: 1000, SourceRanges: []string{"35.235.240.0/20"}, TargetServiceAccounts: []string{c.HostServiceAccount()}}
 	firewall.Allowed = append(firewall.Allowed, struct {
 		Protocol string   `json:"IPProtocol"`
 		Ports    []string `json:"ports"`
@@ -212,6 +213,16 @@ func reviewIncludesAddressOwnership(requests []NetworkCreationRequest) bool {
 	for _, r := range requests {
 		if r.ResourceID == "address" {
 			var body privateAddressBody
+			return json.Unmarshal(r.Body, &body) == nil && body.Description != ""
+		}
+	}
+	return false
+}
+
+func reviewIncludesFirewallOwnership(requests []NetworkCreationRequest) bool {
+	for _, r := range requests {
+		if r.ResourceID == "admin-firewall" {
+			var body iapFirewallBody
 			return json.Unmarshal(r.Body, &body) == nil && body.Description != ""
 		}
 	}

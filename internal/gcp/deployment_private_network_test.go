@@ -145,6 +145,10 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 
 func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path, fault string) {
 	t.Helper()
+	if strings.HasPrefix(fault, "network-firewall") {
+		verifyFirewallFactory(t, owner, state, path, fault)
+		return
+	}
 	if strings.HasPrefix(fault, "network-identit") {
 		verifyIdentityFactory(t, owner, state, path, fault)
 		return

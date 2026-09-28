@@ -62,6 +62,13 @@ func (t sdkIAMContextTarget) valid() bool {
 	}) {
 		return true
 	}
+	// A firewall does not exist yet. Its create permission is evaluated on the
+	// project policy with the exact future firewall condition context. Admit only
+	// this closed relation, not arbitrary parent substitution.
+	if p.Permission == "compute.firewalls.create" && p.ResourceService == "compute.googleapis.com" && p.ResourceType == "compute.googleapis.com/Firewall" && p.FullResourceName == "//cloudresourcemanager.googleapis.com/projects/"+t.Project {
+		name := strings.TrimPrefix(p.ResourceName, "projects/"+t.Project+"/global/firewalls/")
+		return name != p.ResourceName && networkNamePattern.MatchString(name)
+	}
 	// Secret Manager stores IAM on the Secret; the condition context identifies
 	// an exact numeric version. This is a closed lookup relation, not a fallback.
 	if p.ResourceService != "secretmanager.googleapis.com" || p.ResourceType != "secretmanager.googleapis.com/SecretVersion" {

@@ -183,6 +183,14 @@ func (runtime *ownershipRuntime) onTick(ctx context.Context, at time.Time) error
 		}
 	}
 	if runtime.lock.Record.State == LockStateHeld {
+		// Explicit observations renew through this same actor. A queued timer
+		// must not immediately repeat that work and delay the next observation.
+		// This is scheduling only: it issues no ownership evidence and never
+		// skips an expired lease/authorization or a backwards clock.
+		r := runtime.lock.Record
+		if runtime.mode == ownershipLockV2 && r.HeartbeatAt != nil && r.LeaseUntil != nil && r.AuthorizationValidUntil != nil && !at.Before(*r.HeartbeatAt) && at.Before(r.HeartbeatAt.Add(BootstrapHeartbeatInterval)) && at.Before(*r.LeaseUntil) && at.Before(*r.AuthorizationValidUntil) {
+			return ctx.Err()
+		}
 		_, err := runtime.renew(ctx, at)
 		return err
 	}

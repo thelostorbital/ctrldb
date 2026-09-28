@@ -46,7 +46,7 @@ func (p *approvedPrivateNetwork) verifyAddressReadback(ctx context.Context, s ad
 	if json.Unmarshal(operation, &op) != nil {
 		return nil, errAddressInsert
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
+	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errAddressInsert
 	}
@@ -71,7 +71,7 @@ func (p *approvedPrivateNetwork) verifyAddressReadback(ctx context.Context, s ad
 	if err != nil {
 		return nil, err
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, common)
 	if err != nil || final != common || ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
 		return nil, errAddressInsert
 	}

@@ -17,6 +17,12 @@ import (
 // One ordered network/subnet attempt, bound to original storage, acquisition and
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
+	firewallStarted                       bool
+	firewallPrior                         control.DeploymentIdentityEvidence
+	firewallTarget                        sdkFirewallInsertTarget
+	firewallPreparation, firewallResponse []byte
+	firewallSubmission                    firewallSubmission
+	firewallOperation, firewallReadback   []byte
 	mu                                    sync.Mutex
 	owner                                 *approvedDeploymentOwnership
 	policy                                *deploymentPolicyStore
@@ -313,6 +319,7 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 }
 
 type approvedDeploymentPrerequisites struct {
+	Firewall       control.DeploymentAdminFirewallEvidence
 	Network        control.DeploymentPrivateNetworkEvidence
 	Router         control.DeploymentRouterEvidence
 	Address        control.DeploymentAddressEvidence
@@ -385,6 +392,8 @@ func (o *approvedDeploymentOwnership) createPrerequisites(ctx context.Context, e
 
 func (p *approvedPrivateNetwork) PrepareDeploymentResource(ctx context.Context, s control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e control.OwnershipEvidence, n control.DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
 	switch r.ResourceID {
+	case "admin-firewall":
+		return p.PrepareFirewall(ctx, s, r, id, e, n)
 	case "router":
 		return p.PrepareRouter(ctx, s, r, id, e, n)
 	case "address":
@@ -396,6 +405,8 @@ func (p *approvedPrivateNetwork) PrepareDeploymentResource(ctx context.Context, 
 }
 func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b []byte) ([]byte, error) {
 	switch r.ResourceID {
+	case "admin-firewall":
+		return p.InsertFirewall(ctx, r, id, b)
 	case "router":
 		return p.InsertRouter(ctx, r, id, b)
 	case "address":
@@ -407,6 +418,8 @@ func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r
 }
 func (p *approvedPrivateNetwork) VerifyDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b, v []byte, s, e time.Time) ([]byte, error) {
 	switch r.ResourceID {
+	case "admin-firewall":
+		return p.VerifyFirewall(ctx, r, id, b, v, s, e)
 	case "router":
 		return p.VerifyRouter(ctx, r, id, b, v, s, e)
 	case "address":

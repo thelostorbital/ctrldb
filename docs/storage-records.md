@@ -330,3 +330,15 @@ once; an uncertain response does not authorize a retry or namesake adoption.
 Saved reviews without exact identity bodies require regeneration. Scoped grants,
 VM attachment and live creation/cleanup acceptance remain separate unfinished
 steps; this integration does not enable public provision apply.
+
+The original account pair can next enter the reviewed administrative firewall
+step under the same continuous owner. It targets only the original host account,
+allows IAP's source range on TCP 22, and enables logging. Creation sends the
+original network's numeric ID; verification binds the returned global operation
+and numeric firewall ID to the exact reviewed rule and unchanged dependencies.
+Denied permission, a changed predecessor, or a broader rule stops the sequence.
+Uncertain results remain journaled for investigation without automatic retry.
+New reviews include firewall ownership metadata; old reviews remain inspectable
+but require regeneration before insertion. This internal connection does not
+establish live IAP/TLS connectivity, safe firewall deletion, VM provisioning,
+or release readiness. Public provision apply remains disabled.

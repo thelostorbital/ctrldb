@@ -13,7 +13,7 @@ import (
 func identitySDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
 	t.Helper()
 	if program != identityInsertProgram {
-		return nil, false
+		return firewallSDKReply(t, state, program, payload, persist, exit)
 	}
 	var target sdkIdentityInsertTarget
 	var body provisionedIdentityBody

@@ -21,7 +21,7 @@ func (p *approvedPrivateNetwork) addressDependencies(ctx context.Context, until 
 	}
 	c := p.owner.store.read
 	p.stage = "address dependency identity"
-	common, _, err := c.readIdentity(ctx, commandContext{account: p.routerTarget.Account, project: p.routerTarget.Project, region: p.routerTarget.Region})
+	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: p.routerTarget.Account, project: p.routerTarget.Project, region: p.routerTarget.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errAddressInsert
 	}
@@ -83,7 +83,7 @@ func (p *approvedPrivateNetwork) PrepareAddress(ctx context.Context, scope contr
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: scope.Account, project: scope.Project, region: r.Region})
+	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project, region: r.Region})
 	if err != nil {
 		return nil, time.Time{}, err
 	}

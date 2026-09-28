@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 var errDeploymentPolicyInsert = errors.New("deployment policy write outcome unknown; preserve original response and investigate before retrying")
@@ -32,7 +31,7 @@ func (t sdkDeploymentPolicyInsertTarget) requestJSON(at time.Time) ([]byte, erro
 	if err != nil || !storageBucketNamePattern.MatchString(t.Bucket) || !accountPattern.MatchString(t.Approval.Scope().Account) || !iamProjectIDPattern.MatchString(t.Approval.Scope().Project) {
 		return fail()
 	}
-	plan, err := provision.Parse(t.Approval.PlanJSON())
+	plan, err := t.Approval.ReviewedPlan()
 	if err != nil {
 		return fail()
 	}

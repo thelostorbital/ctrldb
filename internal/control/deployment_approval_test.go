@@ -20,7 +20,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-func deploymentApprovalFixture(t testing.TB) (provision.Plan, DeploymentApproval, *coordinatorClock) {
+func deploymentApprovalFixture(t testing.TB, withImage ...bool) (provision.Plan, DeploymentApproval, *coordinatorClock) {
 	t.Helper()
 	raw, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
 	if err != nil {
@@ -49,7 +49,11 @@ func deploymentApprovalFixture(t testing.TB) (provision.Plan, DeploymentApproval
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := provision.Compile(provision.Request{Configuration: cfg, Inventory: inventory, Account: seed.Account, Now: fixtureNow})
+	request := provision.Request{Configuration: cfg, Inventory: inventory, Account: seed.Account, Now: fixtureNow}
+	if len(withImage) == 1 && withImage[0] {
+		request.BootImage = deploymentDiskImageFixture(t, request)
+	}
+	plan, err := provision.Compile(request)
 	if err != nil {
 		t.Fatal(err)
 	}

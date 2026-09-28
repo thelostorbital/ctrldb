@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -14,7 +15,7 @@ import (
 func firewallSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
 	t.Helper()
 	if program != firewallInsertProgram {
-		return nil, false
+		return diskSDKReply(t, state, program, payload, persist, exit)
 	}
 	var target sdkFirewallInsertTarget
 	var body provisionedFirewallBody
@@ -64,6 +65,13 @@ func verifyFirewallFactory(t *testing.T, owner *approvedDeploymentOwnership, sta
 		raw, _ := os.ReadFile(path)
 		_ = json.Unmarshal(raw, state)
 		t.Fatal("firewall prerequisites", err, "synthetic provider events", state.Events)
+	}
+	if strings.HasPrefix(fault, "network-disks") {
+		if _, err := result.createAdminFirewall(context.Background()); err != nil {
+			t.Fatal("disk firewall prerequisite", err)
+		}
+		verifyDiskFactory(t, owner, &result, state, path, fault)
+		return
 	}
 	var response []byte
 	if fault == "network-firewall" {

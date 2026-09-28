@@ -147,9 +147,9 @@ func (p *policySeedProbe) Create(ctx context.Context, name ControlObjectName, ra
 	}
 	return descriptor, nil
 }
-func policySeedFixture(t *testing.T, fault string) (*deploymentPolicySeedStep, *policySeedProbe, *DeploymentOwnership, context.Context) {
+func policySeedFixture(t *testing.T, fault string, withImage ...bool) (*deploymentPolicySeedStep, *policySeedProbe, *DeploymentOwnership, context.Context) {
 	t.Helper()
-	_, a, clock := deploymentApprovalFixture(t)
+	_, a, clock := deploymentApprovalFixture(t, withImage...)
 	clock.Advance(time.Second)
 	lock, err := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(clock.Now), a.Scope().Environment)
 	if err != nil {

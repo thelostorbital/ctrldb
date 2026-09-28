@@ -342,3 +342,13 @@ New reviews include firewall ownership metadata; old reviews remain inspectable
 but require regeneration before insertion. This internal connection does not
 establish live IAP/TLS connectivity, safe firewall deletion, VM provisioning,
 or release readiness. Public provision apply remains disabled.
+
+The same internal provisioning sequence can continue from the original firewall
+through separate boot- and data-disk insertions. Each step journals its request
+UUID, predecessor digest, exact response and receipt time. It rechecks reviewed
+permissions and absence, verifies the boot image's numeric identity, polls only
+the returned zonal operation, and verifies the original unattached disk by
+numeric ID. The data-disk step also rechecks the original boot disk. Failed
+readback retains completed-operation evidence without granting completion or
+cleanup authority. VM attachment, host activation and live acceptance remain
+unfinished; this connection does not enable public provision apply.

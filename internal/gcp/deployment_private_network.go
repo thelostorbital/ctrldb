@@ -17,6 +17,11 @@ import (
 // One ordered network/subnet attempt, bound to original storage, acquisition and
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
+	disksStarted                          bool
+	diskFirewall                          control.DeploymentAdminFirewallEvidence
+	diskBoot                              control.DeploymentDiskEvidence
+	diskStage                             *deploymentDiskStage
+	disks                                 map[string]deploymentDiskResult
 	firewallStarted                       bool
 	firewallPrior                         control.DeploymentIdentityEvidence
 	firewallTarget                        sdkFirewallInsertTarget
@@ -98,7 +103,18 @@ func (p *approvedPrivateNetwork) admit(ctx context.Context, scope control.Deploy
 	if p.failed || scope != g.approval.Scope() || !diskInsertRequestID.MatchString(id) || !p.matches(r, r.ResourceID, started) {
 		return time.Time{}, errNetworkInsert
 	}
-	p.stage = r.ResourceID + " cost admission"
+	return p.admitResource(ctx, scope, r.ResourceID, id, r, evidence)
+}
+
+// Both network and disk callers validate their exact typed review before this
+// shared cost/policy admission. This helper alone grants no resource authority.
+func (p *approvedPrivateNetwork) admitResource(ctx context.Context, scope control.DeploymentOwnershipScope, kind, id string, request any, evidence control.OwnershipEvidence) (time.Time, error) {
+	g := p.owner.storage.gate
+	started := g.read.clock().UTC()
+	if p.failed || scope != g.approval.Scope() || !diskInsertRequestID.MatchString(id) {
+		return time.Time{}, errNetworkInsert
+	}
+	p.stage = kind + " cost admission"
 	cost, until, err := p.owner.RevalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate)
 	if err != nil {
 		return time.Time{}, err
@@ -106,7 +122,7 @@ func (p *approvedPrivateNetwork) admit(ctx context.Context, scope control.Deploy
 	if bound := started.Add(g.read.evidenceTTL); bound.Before(until) {
 		until = bound
 	}
-	p.stage = r.ResourceID + " original policy verification"
+	p.stage = kind + " original policy verification"
 	objects, err := p.policy.ReadPolicySeeds(ctx)
 	if err != nil || len(p.seeds) != len(objects) {
 		return time.Time{}, errNetworkInsert
@@ -127,14 +143,18 @@ func (p *approvedPrivateNetwork) admit(ctx context.Context, scope control.Deploy
 	if !g.current(ctx, g.approval) || !g.last.Before(until) {
 		return time.Time{}, errNetworkInsert
 	}
-	if err := g.journal.write(r.ResourceID+"-admission", struct {
+	schema := "DeploymentNetworkStageAdmissionV1"
+	if kind == "boot-disk" || kind == "data-disk" {
+		schema = "DeploymentDiskStageAdmissionV1"
+	}
+	if err := g.journal.write(kind+"-admission", struct {
 		Schema, RequestID string
 		Scope             control.DeploymentOwnershipScope
-		Request           provision.NetworkCreationRequest
+		Request           any
 		Cost              json.RawMessage
 		PolicySeeds       []policyRecord
 		ValidUntil        time.Time
-	}{"DeploymentNetworkStageAdmissionV1", id, scope, r, cost, policies, until}); err != nil {
+	}{schema, id, scope, request, cost, policies, until}); err != nil {
 		return time.Time{}, err
 	}
 	return until, nil
@@ -319,12 +339,13 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 }
 
 type approvedDeploymentPrerequisites struct {
-	Firewall       control.DeploymentAdminFirewallEvidence
-	Network        control.DeploymentPrivateNetworkEvidence
-	Router         control.DeploymentRouterEvidence
-	Address        control.DeploymentAddressEvidence
-	Host, Transfer control.DeploymentIdentityEvidence
-	provider       *approvedPrivateNetwork
+	BootDisk, DataDisk control.DeploymentDiskEvidence
+	Firewall           control.DeploymentAdminFirewallEvidence
+	Network            control.DeploymentPrivateNetworkEvidence
+	Router             control.DeploymentRouterEvidence
+	Address            control.DeploymentAddressEvidence
+	Host, Transfer     control.DeploymentIdentityEvidence
+	provider           *approvedPrivateNetwork
 }
 
 func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egress bool) (control.DeploymentPrivateNetworkEvidence, control.DeploymentRouterEvidence, control.DeploymentAddressEvidence, []byte, error) {

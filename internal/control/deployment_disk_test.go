@@ -24,7 +24,7 @@ type diskStepProvider struct {
 	cancel            context.CancelFunc
 }
 
-func (p *diskStepProvider) RevalidateDisk(_ context.Context, _ DeploymentOwnershipScope, r provision.DiskCreationRequest, e OwnershipEvidence) (time.Time, error) {
+func (p *diskStepProvider) RevalidateDisk(_ context.Context, _ DeploymentOwnershipScope, r provision.DiskCreationRequest, _ string, e OwnershipEvidence) (time.Time, error) {
 	if !e.FreshAt(p.clock.Now()) {
 		return time.Time{}, errors.New("stale")
 	}
@@ -55,7 +55,7 @@ func (p *diskStepProvider) InsertDisk(ctx context.Context, r provision.DiskCreat
 	if p.fault == "authorization-short" && time.Until(deadline) > 500*time.Millisecond {
 		return nil, errors.New("authorization deadline extended")
 	}
-	path := filepath.Join(p.directory, "deployment-disk-"+p.operation+"-data-disk.intent.json")
+	path := filepath.Join(p.directory, "deployment-disk-"+p.operation+"-"+r.ResourceID+".intent.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -87,14 +87,14 @@ func (p *diskStepProvider) InsertDisk(ctx context.Context, r provision.DiskCreat
 	}
 	return []byte(`{"id":"12345"}`), nil
 }
-func (p *diskStepProvider) VerifyDisk(_ context.Context, _ provision.DiskCreationRequest, _ string, raw []byte, _ time.Time) ([]byte, error) {
+func (p *diskStepProvider) VerifyDisk(_ context.Context, _ provision.DiskCreationRequest, _ string, raw []byte, _, _ time.Time) ([]byte, error) {
 	p.verifies++
 	if string(raw) != `{"id":"12345"}` {
 		return nil, errors.New("response changed")
 	}
 	raw[0] = '!'
 	if p.fault == "verification" {
-		return nil, errors.New("verification failed")
+		return []byte(`{"operation":"12345"}`), errors.New("verification failed")
 	}
 	if p.fault == "expired-verification" {
 		p.clock.Advance(time.Hour)
@@ -105,7 +105,7 @@ func (p *diskStepProvider) VerifyDisk(_ context.Context, _ provision.DiskCreatio
 	return []byte(`{"originalDiskId":"12345","verified":true}`), nil
 }
 func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
-	for _, fault := range []string{"none", "denied", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "existing-result", "existing-verified", "result-after-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
+	for _, fault := range []string{"none", "canceled-final-journal", "denied", "authorization-missing", "authorization-expired", "authorization-short", "authorization-during-journal", "expired-before", "existing-intent", "existing-result", "existing-verification", "existing-verified", "result-after-intent", "transport", "canceled", "expired-after", "intent-replaced", "verification", "expired-verification", "backward-verification"} {
 		t.Run(fault, func(t *testing.T) {
 			o, _, clock := deploymentOptions(t)
 			manager, err := acquireDeploymentOwnership(o)
@@ -142,6 +142,15 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 					return clock.Now()
 				}
 			}
+			if fault == "canceled-final-journal" {
+				stepClock = func() time.Time {
+					path := filepath.Join(directory.path, "deployment-disk-"+o.Record.OperationID+"-data-disk.verified.json")
+					if _, err := os.Stat(path); err == nil {
+						cancel()
+					}
+					return clock.Now()
+				}
+			}
 			step, err := newDeploymentDiskStep(owner, request, directory, provider, stepClock)
 			if err != nil {
 				t.Fatal(err)
@@ -164,7 +173,7 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 			} else if err == nil {
 				t.Fatal("failed step completed")
 			}
-			before := fault == "authorization-during-journal" || fault == "denied" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent" || fault == "existing-result" || fault == "existing-verified" || fault == "result-after-intent"
+			before := fault == "authorization-during-journal" || fault == "denied" || fault == "authorization-missing" || fault == "authorization-expired" || fault == "expired-before" || fault == "existing-intent" || fault == "existing-result" || fault == "existing-verification" || fault == "existing-verified" || fault == "result-after-intent"
 			expected := 1
 			if before {
 				expected = 0
@@ -181,7 +190,20 @@ func TestDeploymentDiskPersistsOriginalAttemptAndNeverResends(t *testing.T) {
 					t.Fatal("original result not safely saved", err)
 				}
 			}
-			if fault != "none" && fault != "existing-verified" {
+			if fault == "verification" {
+				attempt, readErr := os.ReadFile(prefix + "verification.json")
+				var record struct {
+					Evidence  []byte
+					Succeeded bool
+				}
+				if readErr != nil || json.Unmarshal(attempt, &record) != nil || record.Succeeded || string(record.Evidence) != `{"operation":"12345"}` {
+					t.Fatal("partial verification lost", readErr)
+				}
+			}
+			if fault != "none" && len(step.JSON()) != 0 {
+				t.Fatal("failed operation granted completion")
+			}
+			if fault != "none" && fault != "existing-verified" && fault != "canceled-final-journal" {
 				if _, err := os.Stat(prefix + "verified.json"); !os.IsNotExist(err) {
 					t.Fatal("failure marked verified")
 				}

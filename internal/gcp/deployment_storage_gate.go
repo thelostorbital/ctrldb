@@ -18,15 +18,19 @@ import (
 // explicit retained-on-failure consent. It cannot lock retention, create later
 // resources, release a lease, or convert saved pricing into provider evidence.
 type approvedDeploymentStorageGate struct {
-	mu          sync.Mutex
-	read        *ReadClient
-	approval    control.DeploymentApproval
-	parts       DeploymentCostComponents
-	seconds     int64
-	guard       deploymentDeletionGuardRequest
-	journal     *deploymentWriteJournalFiles
-	last, until time.Time
-	failed      bool
+	mu            sync.Mutex
+	pricingGate   chan struct{}
+	priceSequence uint32
+	estimate      int64
+	priceRecord   string
+	read          *ReadClient
+	approval      control.DeploymentApproval
+	parts         DeploymentCostComponents
+	seconds       int64
+	guard         deploymentDeletionGuardRequest
+	journal       *deploymentWriteJournalFiles
+	last, until   time.Time
+	failed        bool
 }
 
 func newApprovedDeploymentStorageGate(c *ReadClient, a control.DeploymentApproval, parts DeploymentCostComponents, seconds int64, directory control.StateDirectory) (*approvedDeploymentStorageGate, error) {
@@ -48,6 +52,10 @@ func newApprovedDeploymentStorageGate(c *ReadClient, a control.DeploymentApprova
 			ProjectNumber string
 			ValidUntil    time.Time
 		} `json:"forecast"`
+	}
+	var approvedCost struct{ SubtotalMicros int64 }
+	if json.Unmarshal(a.CostReviewJSON(), &approvedCost) != nil || approvedCost.SubtotalMicros < 0 {
+		return fail()
 	}
 	var policy deploymentDeletionGuardWire
 	if json.Unmarshal(review, &cost) != nil || json.Unmarshal(consent.GuardPolicy, &policy) != nil {
@@ -74,7 +82,7 @@ func newApprovedDeploymentStorageGate(c *ReadClient, a control.DeploymentApprova
 	if now.Before(at) || !a.ValidAt(now) || !now.Before(cost.Forecast.ValidUntil) || !journal.unchanged() {
 		return fail()
 	}
-	return &approvedDeploymentStorageGate{read: c, approval: a, parts: parts, seconds: seconds, guard: guard, journal: journal, last: now, until: cost.Forecast.ValidUntil}, nil
+	return &approvedDeploymentStorageGate{pricingGate: make(chan struct{}, 1), read: c, approval: a, parts: parts, seconds: seconds, estimate: approvedCost.SubtotalMicros, priceRecord: "review", guard: guard, journal: journal, last: now, until: cost.Forecast.ValidUntil}, nil
 }
 
 func (g *approvedDeploymentStorageGate) current(ctx context.Context, a control.DeploymentApproval) bool {
@@ -95,9 +103,9 @@ func (g *approvedDeploymentStorageGate) current(ctx context.Context, a control.D
 }
 func (g *approvedDeploymentStorageGate) receipt(stage string, until time.Time) ([]byte, time.Time, error) {
 	raw, err := json.Marshal(struct {
-		Schema, Stage, ApprovalSHA256, ReviewSHA256, GuardSHA256, FailureDisposition string
-		ValidUntil                                                                   time.Time
-	}{"DeploymentStorageAdmissionV1", stage, g.approval.Scope().EnvelopeSHA256, backupHash(g.journal.records["review"].data), backupHash(g.guard.Original), "retain-original-bootstrap-buckets-for-investigation", until})
+		Schema, Stage, ApprovalSHA256, ReviewSHA256, GuardSHA256, FailureDisposition, CostRecord, CostRecordSHA256 string
+		ValidUntil                                                                                                 time.Time
+	}{"DeploymentStorageAdmissionV1", stage, g.approval.Scope().EnvelopeSHA256, backupHash(g.journal.records["review"].data), backupHash(g.guard.Original), "retain-original-bootstrap-buckets-for-investigation", g.priceRecord, backupHash(g.journal.records[g.priceRecord].data), until})
 	if err != nil {
 		g.failed = true
 		return nil, time.Time{}, errAuditBucketInsert
@@ -107,6 +115,9 @@ func (g *approvedDeploymentStorageGate) receipt(stage string, until time.Time) (
 func (g *approvedDeploymentStorageGate) RevalidateAuditCreation(ctx context.Context, a control.DeploymentApproval, p deploymentBucketCreationPrerequisites) ([]byte, time.Time, error) {
 	if g == nil {
 		return nil, time.Time{}, errAuditBucketInsert
+	}
+	if _, err := g.refreshPrices(ctx, a, false); err != nil {
+		return nil, time.Time{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -132,6 +143,9 @@ func (g *approvedDeploymentStorageGate) RevalidateAuditCreation(ctx context.Cont
 func (g *approvedDeploymentStorageGate) RevalidateAuditOwner(ctx context.Context, a control.DeploymentApproval, creation control.DeploymentAuditBucketCreationEvidence, name control.AuditObjectName, content []byte) (deploymentAuditOwnerAccess, []byte, time.Time, error) {
 	if g == nil {
 		return deploymentAuditOwnerAccess{}, nil, time.Time{}, errDeploymentAuditOwnerInsert
+	}
+	if _, err := g.refreshPrices(ctx, a, false); err != nil {
+		return deploymentAuditOwnerAccess{}, nil, time.Time{}, err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

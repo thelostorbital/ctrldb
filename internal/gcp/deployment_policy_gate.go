@@ -15,8 +15,27 @@ import (
 // independently checks current identity, original bucket/guard, exact policy
 // permissions and object generations at every read and conditional create.
 func (o *approvedDeploymentOwnership) RevalidatePolicySeeds(ctx context.Context, a control.DeploymentApproval, evidence control.OwnershipEvidence, estimate int64) ([]byte, time.Time, error) {
+	return o.revalidatePolicySeeds(ctx, a, evidence, estimate, true)
+}
+func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context, a control.DeploymentApproval, evidence control.OwnershipEvidence, estimate int64, refresh bool) ([]byte, time.Time, error) {
 	if o == nil || o.store == nil || o.storage.gate == nil || o.binding == nil {
 		return nil, time.Time{}, errDeploymentPolicyInsert
+	}
+	if ctx == nil || ctx.Err() != nil || !evidence.FreshAt(o.store.read.clock().UTC()) {
+		return nil, time.Time{}, errDeploymentPolicyInsert
+	}
+	if refresh {
+		changed, err := o.storage.gate.refreshPrices(ctx, a, true)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		if changed {
+			original := evidence.Record()
+			evidence, err = o.binding.Observe(ctx)
+			if err != nil || evidence.Record().AcquisitionID != original.AcquisitionID {
+				return nil, time.Time{}, errDeploymentPolicyInsert
+			}
+		}
 	}
 	l := o.store
 	l.mu.Lock()
@@ -33,6 +52,7 @@ func (o *approvedDeploymentOwnership) RevalidatePolicySeeds(ctx context.Context,
 	if !deploymentLiveLockMatchesApproval(r, a, at) || !deploymentLiveLockMatchesApproval(l.owned.Record, a, at) || r.State != control.LockStateHeld || r.AcquisitionID != l.owned.Record.AcquisitionID || r.Holder == nil || l.owned.Record.Holder == nil || *r.Holder != *l.owned.Record.Holder || r.AcquiredAt == nil || l.owned.Record.AcquiredAt == nil || !r.AcquiredAt.Equal(*l.owned.Record.AcquiredAt) {
 		return fail()
 	}
+	at = g.read.clock().UTC()
 	review, err := g.parts.ReviewApproval(a, g.seconds, at)
 	var cost struct {
 		Forecast struct {
@@ -40,7 +60,7 @@ func (o *approvedDeploymentOwnership) RevalidatePolicySeeds(ctx context.Context,
 			ValidUntil     time.Time
 		}
 	}
-	if err != nil || json.Unmarshal(review, &cost) != nil || estimate != cost.Forecast.SubtotalMicros {
+	if err != nil || json.Unmarshal(review, &cost) != nil || estimate != g.estimate || cost.Forecast.SubtotalMicros > estimate {
 		return fail()
 	}
 	// This receipt bounds cost admission, not ownership freshness. The
@@ -58,11 +78,11 @@ func (o *approvedDeploymentOwnership) RevalidatePolicySeeds(ctx context.Context,
 	}
 	g.last = now
 	raw, err := json.Marshal(struct {
-		Schema, ApprovalSHA256, ReviewSHA256, OwnershipSHA256 string
-		Ownership                                             json.RawMessage
-		EstimatedRunMicros                                    int64
-		ValidUntil                                            time.Time
-	}{"DeploymentPolicySeedAdmissionV1", a.Scope().EnvelopeSHA256, backupHash(g.journal.records["review"].data), evidence.SHA256(), evidence.JSON(), estimate, until})
+		Schema, ApprovalSHA256, ReviewSHA256, OwnershipSHA256, CostRecord, CostRecordSHA256 string
+		Ownership                                                                           json.RawMessage
+		EstimatedRunMicros                                                                  int64
+		ValidUntil                                                                          time.Time
+	}{"DeploymentPolicySeedAdmissionV1", a.Scope().EnvelopeSHA256, backupHash(g.journal.records["review"].data), evidence.SHA256(), g.priceRecord, backupHash(g.journal.records[g.priceRecord].data), evidence.JSON(), estimate, until})
 	if err != nil {
 		return fail()
 	}
@@ -82,6 +102,9 @@ func (o *approvedDeploymentOwnership) createPolicySeeds(ctx context.Context) (ou
 		}
 	}()
 	g := o.storage.gate
+	if _, err = g.refreshPrices(ctx, g.approval, false); err != nil {
+		return nil, err
+	}
 	g.mu.Lock()
 	at := g.read.clock().UTC()
 	var review []byte
@@ -97,12 +120,12 @@ func (o *approvedDeploymentOwnership) createPolicySeeds(ctx context.Context) (ou
 	if err != nil || json.Unmarshal(review, &cost) != nil {
 		return nil, errDeploymentPolicyInsert
 	}
-	store, err := newDeploymentPolicyStore(o.store, cost.Forecast.SubtotalMicros)
+	store, err := newDeploymentPolicyStore(o.store, g.estimate)
 	if err != nil {
 		return nil, err
 	}
 	return control.CreateDeploymentPolicySeeds(ctx, control.DeploymentPolicySeedOptions{
-		Owner: o.binding, Approval: g.approval, EstimatedRunMicros: cost.Forecast.SubtotalMicros,
+		Owner: o.binding, Approval: g.approval, EstimatedRunMicros: g.estimate,
 		Store: store, Gate: o, Directory: g.journal.directory, Clock: g.read.clock,
 	})
 }

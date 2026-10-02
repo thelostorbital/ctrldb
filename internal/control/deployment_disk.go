@@ -152,8 +152,14 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	stage := "admission"
+	var ownedWorkErr error
 	fail := func(raw []byte) ([]byte, error) {
-		return bytes.Clone(raw), invalidBootstrapRecord("deployment disk incomplete; preserve original evidence and investigate")
+		failure := invalidBootstrapRecord("deployment disk incomplete at " + stage + "; preserve original evidence and investigate")
+		if ownedWorkErr != nil {
+			return bytes.Clone(raw), fmt.Errorf("%w: %w", failure, ownedWorkErr)
+		}
+		return bytes.Clone(raw), failure
 	}
 	if s.consumed {
 		return fail(nil)
@@ -180,11 +186,13 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 	requestID := fmt.Sprintf("%x-%x-%x-%x-%x", nonce[0:4], nonce[4:6], nonce[6:8], nonce[8:10], nonce[10:16])
 	initialOwnership := ownership
 	var authorizedUntil time.Time
+	stage = "preparation and ownership"
 	ownership, err = s.owner.duringWork(ctx, *approvalUntil, func(workCtx context.Context) error {
 		var revalidationErr error
 		authorizedUntil, revalidationErr = s.provider.RevalidateDisk(workCtx, s.scope, detachDiskRequest(s.request), requestID, initialOwnership)
 		return revalidationErr
 	})
+	ownedWorkErr = err
 	validatedAt := s.clock().UTC()
 	if err != nil || authorizedUntil.IsZero() || ctx.Err() != nil || validatedAt.Before(started) || !validatedAt.Before(authorizedUntil) || !ownership.FreshAt(validatedAt) {
 		return fail(nil)
@@ -192,6 +200,7 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 	if approvalUntil.Before(authorizedUntil) {
 		authorizedUntil = *approvalUntil
 	}
+	stage = "dispatch intent and authorization"
 	dispatchedAt := s.clock().UTC()
 	if dispatchedAt.Before(validatedAt) || !dispatchedAt.Before(authorizedUntil) || !ownership.FreshAt(dispatchedAt) {
 		return fail(nil)
@@ -219,6 +228,7 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 		dispatchUntil = ownership.ValidUntil()
 	}
 	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(now))
+	stage = "insert response and result journal"
 	response, insertErr := s.provider.InsertDisk(callCtx, detachDiskRequest(s.request), requestID)
 	insertCanceled := callCtx.Err() != nil
 	cancel()
@@ -244,14 +254,17 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 		return fail(response)
 	}
 	var proof []byte
+	stage = "verification and ownership"
 	current, err := s.owner.duringWork(ctx, authorizedUntil, func(verifyCtx context.Context) error {
 		var verifyErr error
 		proof, verifyErr = s.provider.VerifyDisk(verifyCtx, detachDiskRequest(s.request), requestID, bytes.Clone(response), dispatchedAt, receivedAt)
 		proof = bytes.Clone(proof)
 		return verifyErr
 	})
+	ownedWorkErr = err
 	now = s.clock().UTC()
 	if len(proof) > 128<<10 || (len(proof) != 0 && !json.Valid(proof)) {
+		stage = "verification evidence bounds"
 		return fail(response)
 	}
 	// Preserve the original completed operation even if disk readback fails.
@@ -261,6 +274,26 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 		Succeeded         bool
 		ObservedAt        time.Time
 	}{"DeploymentDiskVerificationAttemptV1", requestID, proof, err == nil, now})
+	switch {
+	case journalErr != nil:
+		stage = "verification attempt journal"
+	case errors.Is(err, context.DeadlineExceeded):
+		stage = "verification deadline"
+	case errors.Is(err, context.Canceled):
+		stage = "verification cancellation"
+	case err != nil:
+		stage = "verification provider or ownership refusal"
+	case len(proof) == 0:
+		stage = "missing verification evidence"
+	case ctx.Err() != nil:
+		stage = "verification caller cancellation"
+	case now.Before(verificationStarted) || !now.Before(authorizedUntil):
+		stage = "verification authorization window"
+	case !current.FreshAt(now):
+		stage = "verification ownership freshness"
+	default:
+		stage = "verified journal and final custody"
+	}
 	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
 		return fail(response)
 	}
@@ -270,11 +303,22 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 		Ownership         json.RawMessage
 	}{"DeploymentDiskVerifiedV1", requestID, proof, current.JSON()})
 	finished := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(authorizedUntil) || !current.FreshAt(finished) || s.checkDirectory() != nil {
-		return fail(response)
+	switch {
+	case err != nil:
+		stage = "verified journal"
+	case ctx.Err() != nil:
+		stage = "completion caller cancellation"
+	case finished.Before(now) || !finished.Before(authorizedUntil):
+		stage = "completion authorization window"
+	case !current.FreshAt(finished):
+		stage = "completion ownership freshness"
+	case s.checkDirectory() != nil:
+		stage = "completion journal custody"
+	default:
+		s.completed = true
+		return bytes.Clone(response), nil
 	}
-	s.completed = true
-	return bytes.Clone(response), nil
+	return fail(response)
 }
 
 // DeploymentDiskEvidence retains original journals, never deletion authority.

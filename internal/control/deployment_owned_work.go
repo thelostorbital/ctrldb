@@ -58,39 +58,32 @@ func (b *DeploymentOwnership) duringWorkWithTicker(ctx context.Context, until ti
 	if previous.Before(started) || !previous.Before(until) || !evidence.FreshAt(previous) || callCtx.Err() != nil {
 		return fail()
 	}
-	window := func(at time.Time) time.Duration {
-		end := evidence.ValidUntil()
-		if until.Before(end) {
-			end = until
-		}
-		return end.Sub(at)
-	}
-	// Independent cancellation remains active while a renewal blocks in the
-	// provider. A stuck renewal must never let work outlive the previous proof.
-	expiry := time.AfterFunc(window(previous), func() { cancelCause(context.DeadlineExceeded) })
-	defer expiry.Stop()
+	initialProof := evidence.SHA256()
+	// Callback revalidation and this monitor share one continuously verified
+	// proof chain. Its independent watcher cancels work without waiting on I/O.
+	stopWatch := b.watchWorkOwnership(callCtx, cancelCause)
+	defer stopWatch()
 	done := make(chan error, 1)
 	stage = "provider execution"
 	go func() { done <- work(callCtx) }()
 	stop := func() (OwnershipEvidence, error) { evidence, err := fail(); cancel(); <-done; return evidence, err }
 	fresh := func() bool {
 		now := b.clock().UTC()
-		ok := callCtx.Err() == nil && !now.Before(previous) && now.Before(until) && evidence.FreshAt(now)
+		window := b.window.Load()
+		if window.freshAt(now) && window.evidence.ObservedAt().After(evidence.ObservedAt()) {
+			evidence = window.evidence
+		}
+		ok := callCtx.Err() == nil && !now.Before(previous) && now.Before(until) && window.freshAt(now) && evidence.FreshAt(now)
 		previous = now
 		return ok
 	}
-	observe := func() bool {
+	observe := func(previousProof string) bool {
 		stage = "ownership freshness before renewal"
 		if !fresh() {
 			return false
 		}
-		renewalCtx, stopRenewal := context.WithTimeout(callCtx, window(previous))
 		stage = "ownership renewal"
-		next, err := b.Observe(renewalCtx)
-		if renewalCtx.Err() != nil {
-			failureContext = renewalCtx
-		}
-		stopRenewal()
+		next, err := b.observeAfter(callCtx, previousProof)
 		if err != nil {
 			return false
 		}
@@ -98,12 +91,7 @@ func (b *DeploymentOwnership) duringWorkWithTicker(ctx context.Context, until ti
 		if !fresh() || !next.FreshAt(previous) {
 			return false
 		}
-		stage = "ownership expiry timer"
-		if !expiry.Stop() {
-			return false
-		}
 		evidence = next
-		expiry.Reset(window(previous))
 		stage = "provider execution"
 		return true
 	}
@@ -111,12 +99,15 @@ func (b *DeploymentOwnership) duringWorkWithTicker(ctx context.Context, until ti
 		select {
 		case err := <-done:
 			stage = "provider callback"
-			if err != nil || !observe() {
+			// Either the callback or the monitor may already have supplied a
+			// newer actual proof during work. It must still pass every freshness
+			// check; if neither did, observeAfter performs the final provider read.
+			if err != nil || !observe(initialProof) {
 				return fail()
 			}
 			return evidence, nil
 		case _, open := <-ticker.Chan():
-			if !open || !observe() {
+			if !open || !observe(evidence.SHA256()) {
 				return stop()
 			}
 		case <-callCtx.Done():

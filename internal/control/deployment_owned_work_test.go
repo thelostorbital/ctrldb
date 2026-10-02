@@ -35,6 +35,7 @@ func TestDeploymentOwnedWorkMaintainsOneAcquisitionAcrossLongPreparation(t *test
 	result := make(chan ownedWorkResult, 1)
 	var calls atomic.Int32
 	until := clock.Now().Add(2 * time.Minute)
+	before := store.swaps
 	go func() {
 		e, err := owner.duringWorkWithTicker(ctx, until, func(workCtx context.Context) error {
 			calls.Add(1)
@@ -86,6 +87,9 @@ func TestDeploymentOwnedWorkMaintainsOneAcquisitionAcrossLongPreparation(t *test
 	}
 	if got.err != nil || !got.e.FreshAt(clock.Now()) || got.e.Record().AcquisitionID != acquisition || calls.Load() != 1 || store.creates != 1 {
 		t.Fatal("ownership continuity failed", got.err)
+	}
+	if store.swaps != before+10 {
+		t.Fatal("completion renewed again after the monitor supplied a fresh proof", store.swaps-before)
 	}
 	select {
 	case <-exited:
@@ -200,6 +204,26 @@ func TestDeploymentOwnedWorkInvalidAdmissionDoesNotStartWork(t *testing.T) {
 	}
 }
 
+func TestDeploymentOwnedWorkObservesCompletionWithoutInterveningProof(t *testing.T) {
+	o, store, clock := deploymentOptions(t)
+	manager, err := acquireDeploymentOwnership(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopDeploymentManager(t, manager)
+	owner, err := bindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record), clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Second)
+	before := store.swaps
+	ticker := &controllableTicker{ticks: make(chan time.Time), stopped: make(chan struct{})}
+	result, err := owner.duringWorkWithTicker(context.Background(), clock.Now().Add(time.Minute), func(context.Context) error { return nil }, ticker)
+	if err != nil || !result.FreshAt(clock.Now()) || store.swaps != before+2 {
+		t.Fatal("completion skipped the required provider observation", err, store.swaps-before)
+	}
+}
+
 func TestDeploymentOwnedWorkCancelsWhileRenewalIsBlocked(t *testing.T) {
 	o, store, clock := deploymentOptions(t)
 	var block atomic.Bool
@@ -262,5 +286,40 @@ func TestDeploymentOwnedWorkCancelsWhileRenewalIsBlocked(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("work not joined")
+	}
+}
+
+func TestDeploymentOwnedWorkAcceptsContinuousCallbackObservations(t *testing.T) {
+	o, store, clock := deploymentOptions(t)
+	manager, err := acquireDeploymentOwnership(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopDeploymentManager(t, manager) })
+	owner, err := bindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record), clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Second)
+	ticker := &controllableTicker{ticks: make(chan time.Time), stopped: make(chan struct{})}
+	until := clock.Now().Add(2 * time.Minute)
+	before := store.swaps
+	result, err := owner.duringWorkWithTicker(context.Background(), until, func(ctx context.Context) error {
+		// Model provider revalidation obtaining successive original-acquisition
+		// proofs while the separate work-monitor goroutine has not been scheduled.
+		// Every real provider observation must still finish within the prior proof.
+		for range 4 {
+			clock.Advance(10 * time.Second)
+			if _, err := owner.Observe(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, ticker)
+	if err != nil || !result.FreshAt(clock.Now()) || store.creates != 1 {
+		t.Fatal("continuous same-acquisition proof chain was ignored", err)
+	}
+	if store.swaps != before+5 {
+		t.Fatal("completion redundantly renewed after the callback supplied a fresh proof", store.swaps-before)
 	}
 }

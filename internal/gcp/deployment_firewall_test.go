@@ -64,6 +64,9 @@ func verifyFirewallFactory(t *testing.T, owner *approvedDeploymentOwnership, sta
 	if err != nil {
 		raw, _ := os.ReadFile(path)
 		_ = json.Unmarshal(raw, state)
+		if result.provider != nil {
+			t.Log("failure timing", "now", owner.store.read.clock().UTC(), "prepared until", result.provider.until, "price until", owner.storage.gate.until)
+		}
 		t.Fatal("firewall prerequisites", err, "synthetic provider events", state.Events)
 	}
 	if strings.HasPrefix(fault, "network-disks") || strings.HasPrefix(fault, "network-instance") {

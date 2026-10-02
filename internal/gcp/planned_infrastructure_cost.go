@@ -20,6 +20,7 @@ import (
 // PlannedInfrastructureCost is a read-only compute/disk subtotal for one plan.
 // It cannot authorize deployment or stand in for the complete cost forecast.
 type PlannedInfrastructureCost struct {
+	pricingShape           *deploymentPricingShape
 	planHash               string
 	inventory              observation.ProvisioningInventory
 	costs                  []InfrastructureCost
@@ -31,7 +32,7 @@ type PlannedInfrastructureCost struct {
 func (value PlannedInfrastructureCost) JSON() []byte { return bytes.Clone(value.document) }
 func (value PlannedInfrastructureCost) FreshFor(plan provision.Plan, at time.Time) bool {
 	review, err := plan.Review(at)
-	if err != nil || review.Validity != "current" || len(value.document) == 0 || review.DocumentSHA256 != value.planHash || at.Before(value.observedAt) || !at.Before(value.validUntil) || !value.inventory.FreshAt(at) {
+	if err != nil || review.Validity != "current" || len(value.document) == 0 || review.DocumentSHA256 != value.planHash || at.Before(value.observedAt) || !at.Before(value.validUntil) || !value.freshPricingBasis(plan, at) {
 		return false
 	}
 	for _, cost := range value.costs {
@@ -97,6 +98,10 @@ func (client *ReadClient) ObservePlannedInfrastructureCost(ctx context.Context, 
 }
 
 func bindPlannedInfrastructureCost(plan provision.Plan, inventory observation.ProvisioningInventory, catalog PricingCatalog, seconds int64, at, until time.Time) (PlannedInfrastructureCost, error) {
+	return priceInfrastructureCost(plan, inventory, nil, catalog, seconds, at, until)
+}
+
+func priceInfrastructureCost(plan provision.Plan, inventory observation.ProvisioningInventory, shape *deploymentPricingShape, catalog PricingCatalog, seconds int64, at, until time.Time) (PlannedInfrastructureCost, error) {
 	fail := func() (PlannedInfrastructureCost, error) {
 		return PlannedInfrastructureCost{}, catalogReadError(ReadFailureIdentity)
 	}
@@ -104,11 +109,16 @@ func bindPlannedInfrastructureCost(plan provision.Plan, inventory observation.Pr
 	if err != nil || review.Validity != "current" || !at.Before(until) || !catalog.FreshAt(at) || catalog.request.Account != inventory.Account() || catalog.request.Project != inventory.Project() || catalog.request.Region != inventory.Region() || catalog.request.Service != pricing.ComputeCatalogService {
 		return fail()
 	}
-	usage, err := plan.InfrastructureUsage(inventory, seconds, at)
-	if err != nil || len(usage) != 4 {
+	basis := PlannedInfrastructureCost{planHash: review.DocumentSHA256, inventory: inventory, pricingShape: shape}
+	usage, err := basis.infrastructureUsage(plan, seconds, at)
+	if err != nil || len(usage) != 4 || (shape != nil && shape.common.projectNumber != catalog.projectNumber) {
 		return fail()
 	}
-	for _, deadline := range []time.Time{review.ExpiresAt, inventory.ValidUntil(), catalog.validUntil} {
+	basisUntil := inventory.ValidUntil()
+	if shape != nil {
+		basisUntil = shape.validUntil
+	}
+	for _, deadline := range []time.Time{review.ExpiresAt, basisUntil, catalog.validUntil} {
 		if deadline.Before(until) {
 			until = deadline
 		}
@@ -134,20 +144,21 @@ func bindPlannedInfrastructureCost(plan provision.Plan, inventory observation.Pr
 		components = append(components, component{item.ResourceID, cost.JSON()})
 	}
 	encoded, err := json.Marshal(struct {
-		Schema                     string      `json:"schema"`
-		PlanSHA256                 string      `json:"planSha256"`
-		InventoryRevision          string      `json:"inventoryRevision"`
-		Scope                      string      `json:"scope"`
-		CompleteDeploymentEstimate bool        `json:"completeDeploymentEstimate"`
-		Currency                   string      `json:"currency"`
-		Seconds                    int64       `json:"seconds"`
-		ObservedAt                 time.Time   `json:"observedAt"`
-		ValidUntil                 time.Time   `json:"validUntil"`
-		SubtotalMicros             int64       `json:"subtotalMicros"`
-		Components                 []component `json:"components"`
-	}{"PlannedInfrastructureCostV1", review.DocumentSHA256, inventory.Revision(), "compute-and-disks-only", false, "USD", seconds, at, until, total, components})
+		Schema                     string          `json:"schema"`
+		PlanSHA256                 string          `json:"planSha256"`
+		InventoryRevision          string          `json:"inventoryRevision"`
+		Scope                      string          `json:"scope"`
+		CompleteDeploymentEstimate bool            `json:"completeDeploymentEstimate"`
+		Currency                   string          `json:"currency"`
+		Seconds                    int64           `json:"seconds"`
+		ObservedAt                 time.Time       `json:"observedAt"`
+		ValidUntil                 time.Time       `json:"validUntil"`
+		SubtotalMicros             int64           `json:"subtotalMicros"`
+		Components                 []component     `json:"components"`
+		PricingShape               json.RawMessage `json:"pricingShapeObservation,omitempty"`
+	}{"PlannedInfrastructureCostV1", review.DocumentSHA256, inventory.Revision(), "compute-and-disks-only", false, "USD", seconds, at, until, total, components, shape.JSON()})
 	if err != nil {
 		return fail()
 	}
-	return PlannedInfrastructureCost{review.DocumentSHA256, inventory, costs, at, until, total, encoded}, nil
+	return PlannedInfrastructureCost{pricingShape: shape, planHash: review.DocumentSHA256, inventory: inventory, costs: costs, observedAt: at, validUntil: until, subtotal: total, document: encoded}, nil
 }

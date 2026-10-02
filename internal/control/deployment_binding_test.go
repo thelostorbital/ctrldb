@@ -12,6 +12,41 @@ import (
 func deploymentScope(r LockRecordV2) DeploymentOwnershipScope {
 	return DeploymentOwnershipScope{r.Holder.Account, r.Project, r.Environment, r.OperationID, r.PlanDocumentSHA256, r.EnvelopeSHA256}
 }
+
+func TestDeploymentBindingMonitorConsumesOnlyFreshActualObservation(t *testing.T) {
+	o, store, clock := deploymentOptions(t)
+	manager, err := acquireDeploymentOwnership(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopDeploymentManager(t, manager)
+	binding, err := BindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := binding.last
+	clock.Advance(time.Second)
+	actual, err := binding.Observe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := store.swaps
+	consumed, err := binding.observeAfter(context.Background(), old.SHA256())
+	if err != nil || consumed.SHA256() != actual.SHA256() || consumed.ObservedAt() != actual.ObservedAt() || consumed.ValidUntil() != actual.ValidUntil() || store.swaps != before {
+		t.Fatal("monitor changed or renewed an already verified observation", err)
+	}
+	clock.Advance(time.Second)
+	next, err := binding.Observe(context.Background())
+	if err != nil || next.SHA256() == actual.SHA256() || store.swaps <= before {
+		t.Fatal("public observation skipped provider renewal", err)
+	}
+	before = store.swaps
+	clock.Advance(31 * time.Second)
+	if expired, err := binding.observeAfter(context.Background(), old.SHA256()); err == nil || expired.SHA256() != "" || store.swaps != before {
+		t.Fatal("monitor reused an expired newer observation", err)
+	}
+}
+
 func TestDeploymentBindingRejectsWrongScopeBeforeRenewal(t *testing.T) {
 	for _, fault := range []string{"account", "project", "environment", "operation", "plan", "envelope", "canceled"} {
 		t.Run(fault, func(t *testing.T) {

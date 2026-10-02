@@ -39,12 +39,9 @@ func deploymentCostPartsFixtureConfigured(t *testing.T, withMetadata bool, execu
 	})
 	at := fixedClock()
 	lifetime := time.Minute
-	if executor != nil {
-		lifetime = 5 * time.Minute
-	}
 	catalogLifetime := func(c PricingCatalog) PricingCatalog {
 		// Synthetic catalogs were parsed at this same fixture origin. Choose
-		// their supported maximum lifetime for the real-time integration test.
+		// a one-minute lifetime so real-time workflows must observe new prices.
 		if executor != nil {
 			c.validUntil = c.observedAt.Add(lifetime)
 		}

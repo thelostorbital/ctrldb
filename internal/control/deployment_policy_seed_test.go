@@ -31,6 +31,13 @@ func (p *policySeedProbe) RevalidatePolicySeeds(ctx context.Context, a Deploymen
 	}
 	until := p.clock.Now().Add(time.Minute)
 	switch p.fault {
+	case "fresh second admission":
+		if p.gates == 1 {
+			until = p.clock.Now().Add(2 * time.Second)
+		} else {
+			p.clock.Advance(2 * time.Second)
+			until = p.clock.Now().Add(time.Minute)
+		}
 	case "denied":
 		return nil, time.Time{}, errors.New("SYNTHETIC_SECRET")
 	case "second denied":
@@ -334,5 +341,25 @@ func TestDeploymentPolicySeedsBindApprovedPolicyAndRejectInvalidInputs(t *testin
 	}
 	if _, err := newDeploymentPolicySeedStep(owner, foreign, 123, p, p, step.directory, clock.Now); err == nil {
 		t.Fatal("foreign approval/ownership accepted")
+	}
+}
+
+func TestDeploymentPolicySeedsUseEachFreshAdmissionDeadline(t *testing.T) {
+	step, probe, _, ctx := policySeedFixture(t, "fresh second admission")
+	got, err := step.Execute(ctx)
+	if err != nil || len(got) != 2 || probe.creates != 2 || probe.gates != 2 {
+		t.Fatal("fresh second policy admission retained first price deadline", err, probe.creates, probe.gates)
+	}
+	var first, second struct{ ValidUntil time.Time }
+	a, err := os.ReadFile(step.path("0.intent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(step.path("1.intent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal(a, &first) != nil || json.Unmarshal(b, &second) != nil || !first.ValidUntil.Before(second.ValidUntil) || !first.ValidUntil.Before(probe.clock.Now()) || second.ValidUntil.After(step.approval.ValidUntil()) {
+		t.Fatal("distinct reviewed write windows not preserved")
 	}
 }

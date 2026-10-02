@@ -183,7 +183,7 @@ func (p *approvedPrivateNetwork) current(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	_, _, err = p.owner.RevalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate)
+	_, _, err = p.owner.revalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate, false)
 	at := g.read.clock().UTC()
 	return err == nil && at.Before(p.until) && evidence.FreshAt(at) && ctx.Err() == nil
 }
@@ -395,7 +395,7 @@ func (o *approvedDeploymentOwnership) createPrerequisites(ctx context.Context, e
 	if reviewErr != nil || json.Unmarshal(review, &cost) != nil {
 		return result, nil, errNetworkInsert
 	}
-	policy, err := newDeploymentPolicyStore(o.store, cost.Forecast.SubtotalMicros)
+	policy, err := newDeploymentPolicyStore(o.store, g.estimate)
 	if err != nil {
 		return result, nil, err
 	}

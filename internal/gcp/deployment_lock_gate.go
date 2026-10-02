@@ -130,6 +130,12 @@ type approvedDeploymentOwnership struct {
 }
 
 func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentStorage, runtime sdkRuntime, holder control.BootstrapHolderV1, version string) (*approvedDeploymentOwnership, error) {
+	if s.gate == nil {
+		return nil, errDeploymentLockInsert
+	}
+	if _, err := s.gate.refreshPrices(ctx, s.gate.approval, false); err != nil {
+		return nil, err
+	}
 	store, gate, err := newApprovedDeploymentLockStore(s, runtime)
 	if err != nil {
 		return nil, err

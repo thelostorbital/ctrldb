@@ -112,19 +112,7 @@ func bindDeploymentCostEvidence(p provision.Plan, projectNumber string, seconds 
 	if !parts.Restore.usage.NATVMTimeCoveredBy(parts.NAT.usage) {
 		return fail()
 	}
-	quotes := []PricingQuote{parts.Copy.quote}
-	for _, cost := range parts.Infrastructure.costs {
-		quotes = append(quotes, cost.quote)
-	}
-	for _, cost := range parts.Restore.costs {
-		quotes = append(quotes, cost.quote)
-	}
-	for _, cost := range parts.Storage.costs {
-		quotes = append(quotes, cost.cost.quotes...)
-	}
-	for _, group := range [][]PricingQuote{parts.Internet.quotes, parts.Services.quotes, parts.Monitoring.quotes, parts.Archive.quotes, parts.NetworkLogs.quotes, parts.Transfer.quotes, parts.NAT.cost.quotes} {
-		quotes = append(quotes, group...)
-	}
+	quotes := parts.quotes()
 	for _, q := range quotes {
 		if !q.FreshAt(at) || q.catalog.projectNumber != projectNumber || q.catalog.request.Account != r.Account || q.catalog.request.Project != r.Project {
 			return fail()
@@ -194,4 +182,21 @@ func (u RestoreComputeUsage) NATVMTimeCoveredBy(nat pricing.PublicNATUsage) bool
 	needed.Add(needed, big.NewInt(nat.Seconds))
 	supplied := new(big.Int).Mul(big.NewInt(nat.AssignedVMs), big.NewInt(nat.Seconds))
 	return supplied.Cmp(needed) >= 0
+}
+
+func (parts DeploymentCostComponents) quotes() []PricingQuote {
+	quotes := []PricingQuote{parts.Copy.quote}
+	for _, cost := range parts.Infrastructure.costs {
+		quotes = append(quotes, cost.quote)
+	}
+	for _, cost := range parts.Restore.costs {
+		quotes = append(quotes, cost.quote)
+	}
+	for _, cost := range parts.Storage.costs {
+		quotes = append(quotes, cost.cost.quotes...)
+	}
+	for _, group := range [][]PricingQuote{parts.Internet.quotes, parts.Services.quotes, parts.Monitoring.quotes, parts.Archive.quotes, parts.NetworkLogs.quotes, parts.Transfer.quotes, parts.NAT.cost.quotes} {
+		quotes = append(quotes, group...)
+	}
+	return quotes
 }

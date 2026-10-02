@@ -20,6 +20,8 @@ import (
 )
 
 type storageFactorySDKState struct {
+	PricingPages                   map[string]json.RawMessage
+	PricingReads                   int
 	Installation                   *deploymentHostFixture
 	RealClock                      bool
 	HostReadRole, HostReadPolicy   map[string]any
@@ -94,6 +96,18 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		}
 	}
 	switch args[3] {
+	case sdkPricingCatalogProgram:
+		var request sdkPricingCatalogTarget
+		if json.Unmarshal(payload, &request) != nil || request.Account != "operator@example.invalid" || request.Project != "example-project" || request.PageToken != "" || state.PricingPages[request.Service] == nil {
+			exit(94)
+		}
+		state.PricingReads++
+		persist()
+		if state.Fault == "price-read-failed" {
+			exit(23)
+		}
+		output = state.PricingPages[request.Service]
+
 	case osloginCertificateProgram:
 		output = hostInstallCertificateReply(t, &state, payload)
 		persist()
@@ -351,7 +365,7 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
 			c.evidenceTTL = 2 * time.Minute
-			state := storageFactorySDKState{Installation: artifacts, RealClock: artifacts != nil, SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
+			state := storageFactorySDKState{PricingPages: refreshedCostPages(t, parts), Installation: artifacts, RealClock: artifacts != nil, SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
 			audit, _ := p.AuditBucketRequest(at)
 			bucket, _ := p.ControlBucketRequest(at)
 			names := []string{}
@@ -374,19 +388,7 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 			if os.WriteFile(path, marshalAuditCustody(t, state), 0600) != nil {
 				t.Fatal("state")
 			}
-			executable, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-			python := filepath.Join(t.TempDir(), "python")
-			script := "#!/bin/sh\nexport GORACE=atexit_sleep_ms=0\nexec " + quote(executable) + " -test.run='^TestStorageFactorySDKHelper$' -- --storage-factory-sdk " + quote(path) + " \"$@\"\n"
-			if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
-			info, _ := os.Stat(python)
-			runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
-			scriptResponse(t, sdk, "info", string(marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})), 0)
+			runtime := installStorageFactorySDK(t, c, sdk, path)
 			local, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -448,6 +450,15 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 					}()
 					if strings.HasPrefix(fault, "network") {
 						verifyPrivateNetworkFactory(t, ownership, &state, path, fault)
+						if fault == "network-instance-access-install" {
+							raw, err := os.ReadFile(path)
+							if err != nil || json.Unmarshal(raw, &state) != nil {
+								t.Fatal("refresh provider evidence")
+							}
+							if state.PricingReads == 0 || value.gate.priceSequence == 0 || !time.Now().After(at.Add(time.Minute)) {
+								t.Fatal("successful host installation did not reobserve expired initial pricing")
+							}
+						}
 						return
 					}
 					if strings.HasPrefix(fault, "policy") {
@@ -661,4 +672,22 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 			}
 		})
 	}
+}
+
+func installStorageFactorySDK(t *testing.T, c *ReadClient, sdk, path string) sdkRuntime {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	python := filepath.Join(t.TempDir(), "python")
+	script := "#!/bin/sh\nexport GORACE=atexit_sleep_ms=0\nexec " + quote(executable) + " -test.run='^TestStorageFactorySDKHelper$' -- --storage-factory-sdk " + quote(path) + " \"$@\"\n"
+	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(python)
+	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
+	scriptResponse(t, sdk, "info", string(marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})), 0)
+	return runtime
 }

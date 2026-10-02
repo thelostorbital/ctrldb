@@ -70,7 +70,7 @@ func (c PricingCatalog) PricePlannedRestore(p provision.Plan, base PlannedInfras
 	if json.Unmarshal(base.JSON(), &baseWire) != nil || baseWire.Seconds != seconds {
 		return fail()
 	}
-	items, err := p.InfrastructureUsage(base.inventory, u.ComputeSecondsPerRun, at)
+	items, err := base.infrastructureUsage(p, u.ComputeSecondsPerRun, at)
 	if err != nil || len(items) != 4 {
 		return fail()
 	}

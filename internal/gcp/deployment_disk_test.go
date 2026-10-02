@@ -96,6 +96,7 @@ func verifyDiskFactory(t *testing.T, owner *approvedDeploymentOwnership, result 
 	response, err := result.createDisks(context.Background())
 	if strings.HasPrefix(fault, "network-instance") {
 		if err != nil {
+			t.Log("failure timing", "now", owner.store.read.clock().UTC(), "prepared until", result.provider.until, "price until", owner.storage.gate.until)
 			t.Fatal("VM disk prerequisites", err)
 		}
 		verifyInstanceFactory(t, owner, result, state, path, fault)

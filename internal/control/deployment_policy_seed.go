@@ -271,6 +271,10 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 	}
 	outcomes := make([]SeedOutcome, 0, len(seeds))
 	for i, seed := range seeds {
+		// Each write obtains a separate current admission. A completed earlier
+		// write retains its recorded deadline; it must not cap fresh evidence
+		// for the next write. Original operator consent still bounds both.
+		until = s.approval.ValidUntil()
 		stage = "policy cost admission"
 		ownership, err := s.owner.Observe(ctx)
 		if err != nil {

@@ -5,6 +5,7 @@ package control
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
@@ -21,6 +22,7 @@ type DeploymentOwnershipScope struct {
 // credentials, permissions, approval, VM custody or authority to initialize.
 // No saved record can reconstruct this handle. Any observed failure is terminal.
 type DeploymentOwnership struct {
+	window   atomic.Pointer[deploymentOwnershipWindow]
 	mu       sync.Mutex
 	manager  *OwnershipManager
 	scope    DeploymentOwnershipScope
@@ -65,6 +67,12 @@ func matchesDeploymentScope(r LockRecordV2, s DeploymentOwnershipScope) bool {
 // caller must use evidence before its expiry, and observe continuously without
 // a gap. Failed observations never release the remote lock or acquire another.
 func (b *DeploymentOwnership) Observe(ctx context.Context) (OwnershipEvidence, error) {
+	return b.observeAfter(ctx, "")
+}
+
+// A work monitor may consume a newer provider observation made by its callback.
+// Public Observe still always renews and independently reads the provider.
+func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string) (OwnershipEvidence, error) {
 	if b == nil {
 		return OwnershipEvidence{}, invalidBootstrapRecord("production ownership binding")
 	}
@@ -72,24 +80,29 @@ func (b *DeploymentOwnership) Observe(ctx context.Context) (OwnershipEvidence, e
 	defer b.mu.Unlock()
 	fail := func() (OwnershipEvidence, error) {
 		b.lost = true
+		b.publishWindow(OwnershipEvidence{}, time.Time{})
 		return OwnershipEvidence{}, invalidBootstrapRecord("production ownership continuity lost")
 	}
 	if b.lost || ctx == nil || ctx.Err() != nil || b.manager == nil || b.clock == nil {
 		return fail()
 	}
 	started := b.clock().UTC()
-	if started.IsZero() || (b.last.digest != "" && !b.last.FreshAt(started)) {
+	if started.IsZero() || (b.last.digest != "" && !b.window.Load().freshAt(started)) {
 		return fail()
+	}
+	if previous != "" && b.last.digest != "" && b.last.digest != previous {
+		return b.last, nil
 	}
 	evidence, err := b.manager.ObserveOwnership(ctx)
 	now := b.clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(started) || !evidence.FreshAt(now) || !matchesDeploymentScope(evidence.handle.Record, b.scope) || !sameDeploymentAcquisition(b.original.Record, evidence.handle.Record) {
 		return fail()
 	}
-	if b.last.digest != "" && (!b.last.FreshAt(now) || !evidence.observedAt.After(b.last.observedAt) || evidence.handle.Record.Client.HeartbeatSequence <= b.last.handle.Record.Client.HeartbeatSequence) {
+	if b.last.digest != "" && (!b.window.Load().freshAt(now) || !evidence.observedAt.After(b.last.observedAt) || evidence.handle.Record.Client.HeartbeatSequence <= b.last.handle.Record.Client.HeartbeatSequence) {
 		return fail()
 	}
 	b.last = evidence
+	b.publishWindow(evidence, now)
 	return evidence, nil
 }
 

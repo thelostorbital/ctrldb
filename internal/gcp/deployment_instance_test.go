@@ -16,7 +16,7 @@ import (
 func instanceSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
 	t.Helper()
 	if program != instanceInsertProgram {
-		return nil, false
+		return hostAccessSDKReply(t, state, program, payload, persist, exit)
 	}
 	var target sdkInstanceInsertTarget
 	var vm map[string]any
@@ -74,6 +74,10 @@ func instanceSDKReply(t *testing.T, state *storageFactorySDKState, program strin
 		encoded, _ = json.Marshal(map[string]any{"result": []any{map[string]any{"natName": nats[0].Name, "natIpInfoMappings": mappings}}})
 		scriptResponse(t, state.SDK, "compute_routers_get-nat-ip-info_4001", string(encoded), 0)
 	}
+	if strings.HasPrefix(state.Fault, "network-instance-access") {
+		scriptResponse(t, state.SDK, "iam_roles_list", "[]", 0)
+		scriptResponse(t, state.SDK, "projects_get-iam-policy_"+target.Project, `{"bindings":[{"role":"roles/viewer","members":["user:other@example.invalid"]}],"etag":"AQAB","version":3}`, 0)
+	}
 	state.Instance = vm
 	state.Events = append(state.Events, "instance:"+id)
 	observed := map[string]any{}
@@ -127,6 +131,13 @@ func verifyInstanceFactory(t *testing.T, owner *approvedDeploymentOwnership, res
 		response, err = result.createInstance(context.Background())
 	}
 
+	if strings.HasPrefix(fault, "network-instance-access") {
+		if err != nil || len(result.Instance.JSON()) == 0 {
+			t.Fatal("host access VM prerequisite", err)
+		}
+		verifyHostAccessFactory(t, owner, result, state, path, fault)
+		return
+	}
 	if stopErr := owner.manager.Stop(context.Background()); stopErr != nil {
 		t.Fatal(stopErr)
 	}

@@ -17,6 +17,8 @@ import (
 // One ordered network/subnet attempt, bound to original storage, acquisition and
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
+	hostAccess                            *deploymentHostAccessStage
+	hostVM                                control.DeploymentInstanceEvidence
 	instanceStarted                       bool
 	instanceDisks                         control.DeploymentDiskEvidence
 	instanceTarget                        sdkInstanceInsertTarget
@@ -347,14 +349,15 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 }
 
 type approvedDeploymentPrerequisites struct {
-	Instance           control.DeploymentInstanceEvidence
-	BootDisk, DataDisk control.DeploymentDiskEvidence
-	Firewall           control.DeploymentAdminFirewallEvidence
-	Network            control.DeploymentPrivateNetworkEvidence
-	Router             control.DeploymentRouterEvidence
-	Address            control.DeploymentAddressEvidence
-	Host, Transfer     control.DeploymentIdentityEvidence
-	provider           *approvedPrivateNetwork
+	HostReadRole, HostReadBinding control.DeploymentHostAccessEvidence
+	Instance                      control.DeploymentInstanceEvidence
+	BootDisk, DataDisk            control.DeploymentDiskEvidence
+	Firewall                      control.DeploymentAdminFirewallEvidence
+	Network                       control.DeploymentPrivateNetworkEvidence
+	Router                        control.DeploymentRouterEvidence
+	Address                       control.DeploymentAddressEvidence
+	Host, Transfer                control.DeploymentIdentityEvidence
+	provider                      *approvedPrivateNetwork
 }
 
 func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egress bool) (control.DeploymentPrivateNetworkEvidence, control.DeploymentRouterEvidence, control.DeploymentAddressEvidence, []byte, error) {
@@ -422,6 +425,8 @@ func (o *approvedDeploymentOwnership) createPrerequisites(ctx context.Context, e
 
 func (p *approvedPrivateNetwork) PrepareDeploymentResource(ctx context.Context, s control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e control.OwnershipEvidence, n control.DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
 	switch r.ResourceID {
+	case "host-read-role", "host-read-binding":
+		return p.PrepareHostAccess(ctx, s, r, id, e, n)
 	case "instance":
 		return p.PrepareInstance(ctx, s, r, id, e, n)
 	case "admin-firewall":
@@ -437,6 +442,8 @@ func (p *approvedPrivateNetwork) PrepareDeploymentResource(ctx context.Context, 
 }
 func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b []byte) ([]byte, error) {
 	switch r.ResourceID {
+	case "host-read-role", "host-read-binding":
+		return p.InsertHostAccess(ctx, r, id, b)
 	case "instance":
 		return p.InsertInstance(ctx, r, id, b)
 	case "admin-firewall":
@@ -452,6 +459,8 @@ func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r
 }
 func (p *approvedPrivateNetwork) VerifyDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b, v []byte, s, e time.Time) ([]byte, error) {
 	switch r.ResourceID {
+	case "host-read-role", "host-read-binding":
+		return p.VerifyHostAccess(ctx, r, id, b, v, s, e)
 	case "instance":
 		return p.VerifyInstance(ctx, r, id, b, v, s, e)
 	case "admin-firewall":

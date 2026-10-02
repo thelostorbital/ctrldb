@@ -364,3 +364,14 @@ context; older project-context reviews must be regenerated.
 
 Host grants, activation and live VM attachment/cleanup acceptance remain
 unfinished. Public provision apply remains disabled.
+
+The internal VM continuation can create a dedicated host observer role containing
+only `compute.instances.get` and `compute.disks.get`. Its reviewed project binding
+is limited by resource service, type, zone and the exact VM/two disk names. The
+controller refuses an existing role or host project grant, preserves unrelated
+project bindings, and uses the observed policy etag and a bindings-only update
+(with policy version) so audit settings are not overwritten. It rechecks the
+original role immediately before the write, then verifies the returned policy,
+effective host permissions and original VM/disk identities. Unknown outcomes
+remain incomplete; neither retry nor cleanup is inferred from matching state.
+This does not yet establish live host installation or enable public apply.

@@ -98,7 +98,7 @@ func Parse(encoded []byte) (Plan, error) {
 			return Plan{}, rejected("boot metadata review validity")
 		}
 	}
-	expected, err := encodeReview(c, resources, wire.Account, wire.InventoryRevision, wire.CreatedAt, evidenceUntil, wire.BootImage, wire.BootMetadata, wire.PublicBootSource, legacy, wire.NetworkRequests != nil, wire.ApplicationFirewall != nil, wire.StorageProfiles != nil, wire.NetworkOwnership != "", reviewIncludesSubnetOwnership(wire.NetworkRequests), wire.ControlBucketRequest != nil, wire.AuditBucketRequest != nil, reviewIncludesNATTier(wire.NetworkRequests), reviewIncludesRouterOwnership(wire.NetworkRequests), reviewIncludesAddressOwnership(wire.NetworkRequests), wire.IdentityRequests != nil, reviewIncludesFirewallOwnership(wire.NetworkRequests), wire.PricingShape)
+	expected, err := encodeReview(c, resources, wire.Account, wire.InventoryRevision, wire.CreatedAt, evidenceUntil, wire.BootImage, wire.BootMetadata, wire.PublicBootSource, legacy, wire.NetworkRequests != nil, wire.ApplicationFirewall != nil, wire.StorageProfiles != nil, wire.NetworkOwnership != "", reviewIncludesSubnetOwnership(wire.NetworkRequests), wire.ControlBucketRequest != nil, wire.AuditBucketRequest != nil, reviewIncludesNATTier(wire.NetworkRequests), reviewIncludesRouterOwnership(wire.NetworkRequests), reviewIncludesAddressOwnership(wire.NetworkRequests), wire.IdentityRequests != nil, reviewIncludesFirewallOwnership(wire.NetworkRequests), wire.HostAccessRequests != nil, wire.PricingShape)
 	if err != nil || !bytes.Equal(encoded, expected.encoded) {
 		return Plan{}, rejected("review is noncanonical, corrupt or differs from supported workflow")
 	}

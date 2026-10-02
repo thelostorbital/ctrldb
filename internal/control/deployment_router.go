@@ -66,6 +66,23 @@ func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent Deploym
 		return fail()
 	}
 	switch request.ResourceID {
+	case "host-read-role", "host-read-binding":
+		wantPrior, collection := "DeploymentInstance", "roles"
+		deps := []string{"instance", "host-identity"}
+		indirect := []string{"Google-managed deleted-role metadata"}
+		if request.ResourceID == "host-read-binding" {
+			wantPrior, collection = "DeploymentHostReadRole", "projectIamPolicy"
+			deps = []string{"host-read-role", "instance", "boot-disk", "data-disk", "host-identity"}
+			indirect = nil
+		}
+		if prior == nil || prior.schema != wantPrior || prior.owner != owner || len(priorJSON) == 0 || !bytes.Equal(prior.parentJSON, parentJSON) || request.Collection != collection || request.Region != "" || !slices.Equal(request.DependsOn, deps) || !slices.Equal(request.IndirectResources, indirect) {
+			return fail()
+		}
+		schema = "DeploymentHostReadRole"
+		if request.ResourceID == "host-read-binding" {
+			schema = "DeploymentHostReadBinding"
+		}
+
 	case "instance":
 		if len(disks) != 1 || disks[0].step == nil {
 			return fail()
@@ -460,6 +477,9 @@ func createDeploymentNetworkResource(ctx context.Context, o DeploymentRouterOpti
 		return fail(nil, err)
 	}
 	requests, err := plan.NetworkRequests(o.Clock().UTC())
+	if kind == "host-read-role" || kind == "host-read-binding" {
+		requests, err = plan.HostAccessRequests(o.Clock().UTC())
+	}
 	if kind == "host-identity" || kind == "transfer-identity" {
 		requests, err = plan.IdentityRequests(o.Clock().UTC())
 	}

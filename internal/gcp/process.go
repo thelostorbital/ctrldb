@@ -1040,3 +1040,21 @@ func (boundary *processBoundary) insertProvisionedFirewall(ctx context.Context, 
 	}
 	return append([]byte(nil), result.Stdout...), nil
 }
+
+// Both calls dispatch once. IAM role creation has no idempotency token; the
+// binding uses the observed project policy etag and an explicit update mask.
+func (boundary *processBoundary) insertHostAccess(ctx context.Context, runtime sdkRuntime, target sdkHostAccessTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		return nil, errHostAccess
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", hostAccessInsertProgram, runtime.root, string(raw)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errHostAccess
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}

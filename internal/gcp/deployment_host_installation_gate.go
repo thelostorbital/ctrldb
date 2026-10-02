@@ -24,6 +24,10 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
 		kind = "host-volume"
 		validStage = p.phase == "host-installed" && p.hostVolume.priorUnchanged()
 	}
+	if p.hostEnrollment != nil && p.hostEnrollment.access == s {
+		kind = "host-enrollment"
+		validStage = p.phase == "host-volume-verified" && p.hostEnrollment.priorUnchanged()
+	}
 	if p.failed || !validStage || ctx == nil || ctx.Err() != nil || s.journal == nil || !s.journal.unchanged() {
 		return errDeploymentHostInstallation
 	}

@@ -27,8 +27,24 @@ import (
 func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payload []byte) any {
 	t.Helper()
 	var target osloginCertificateTarget
-	if s.Installation == nil || s.HostReadPolicy == nil || json.Unmarshal(payload, &target) != nil || !target.valid() || target.InstanceID != s.Instance["id"] || (slices.Contains(s.Events, "host-certificate") && (!strings.HasPrefix(s.Fault, "network-instance-access-install-volume") || slices.Contains(s.Events, "volume-certificate"))) {
+	if s.Installation == nil || s.HostReadPolicy == nil || json.Unmarshal(payload, &target) != nil || !target.valid() || target.InstanceID != s.Instance["id"] {
 		t.Fatal("invalid or duplicate certificate request")
+	}
+	event := "host-certificate"
+	if slices.Contains(s.Events, event) {
+		if !strings.HasPrefix(s.Fault, "network-instance-access-install-volume") {
+			t.Fatal("duplicate certificate")
+		}
+		event = "volume-certificate"
+		if slices.Contains(s.Events, event) {
+			if !strings.HasPrefix(s.Fault, "network-instance-access-install-volume-enroll") {
+				t.Fatal("duplicate volume certificate")
+			}
+			event = "enrollment-certificate"
+			if slices.Contains(s.Events, event) {
+				t.Fatal("duplicate enrollment certificate")
+			}
+		}
 	}
 	ca, err := ssh.NewSignerFromKey(ed25519.PrivateKey(s.Installation.LoginCA))
 	if err != nil {
@@ -42,10 +58,6 @@ func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payloa
 	cert := &ssh.Certificate{Key: key, CertType: ssh.UserCert, KeyId: "synthetic-oslogin", ValidPrincipals: []string{"operator_example_invalid"}, ValidAfter: uint64(now.Add(-time.Second).Unix()), ValidBefore: uint64(now.Add(4 * time.Minute).Unix())}
 	if err := cert.SignCert(rand.Reader, ca); err != nil {
 		t.Fatal(err)
-	}
-	event := "host-certificate"
-	if slices.Contains(s.Events, event) {
-		event = "volume-certificate"
 	}
 	s.Events = append(s.Events, event)
 	return map[string]string{"signedSshPublicKey": string(ssh.MarshalAuthorizedKey(cert))}

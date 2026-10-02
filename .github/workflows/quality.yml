@@ -53,6 +53,8 @@ jobs:
 
       - name: Test fixed data volume preparation guards
         run: python3 -B internal/hosttransport/volume_test.py
+      - name: Test fixed guest metadata reader
+        run: python3 -B internal/hosttransport/identity_test.py
 
       - name: Test independent host installation verifier
         run: python3 -B internal/gcp/bootstrap_install_verify_test.py

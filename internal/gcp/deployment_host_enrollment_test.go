@@ -1,0 +1,227 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"golang.org/x/crypto/ssh"
+)
+
+func TestApprovedHostEnrollmentThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"})
+}
+func TestApprovedHostEnrollmentUncertainThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll-uncertain"})
+}
+func TestHostEnrollmentRequiresOriginalCustody(t *testing.T) {
+	for _, r := range []*approvedDeploymentPrerequisites{nil, {}, {provider: &approvedPrivateNetwork{phase: "host-installed"}}} {
+		if raw, err := r.enrollHost(context.Background()); err == nil || len(raw) != 0 {
+			t.Fatal("enrollment without custody")
+		}
+	}
+}
+
+func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrerequisites, state *storageFactorySDKState, path string, server *ssh.ServerConfig) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	inputs, err := result.provider.plan.HostBootstrap(time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan struct {
+		Manifest json.RawMessage `json:"manifest"`
+	}
+	if json.Unmarshal(result.provider.plan.JSON(), &plan) != nil {
+		t.Fatal("plan")
+	}
+	doc, err := config.DecodeManifest(plan.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ProvisioningConfigurationFromManifest(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, _ := json.Marshal(hostInstallIAPFixture{listener.Addr().String(), inputs.Instance})
+	if os.WriteFile(filepath.Join(state.SDK, "host-install-iap.json"), fixture, 0600) != nil {
+		t.Fatal("IAP fixture")
+	}
+	guest := hosttransport.GuestIdentity{Schema: "HostGuestIdentityV1", Project: inputs.Project, Zone: "projects/12345/zones/" + inputs.Zone, InstanceID: result.provider.instanceObservation.identity.ID, Instance: inputs.Instance, PrivateAddress: cfg.PrivateAddress(), Hostname: inputs.Instance + "." + inputs.Zone + ".c." + inputs.Project + ".internal"}
+	uncertain := strings.HasSuffix(state.Fault, "-uncertain")
+	done := make(chan error, 1)
+	observed := make(chan hostoperation.RunnerInput, 1)
+	go func() {
+		var payload hostoperation.SessionEnrollmentInput
+		var receipt hostoperation.SessionEnrollmentReceipt
+		for pass := 0; pass < 3; pass++ {
+			conn, err := listener.Accept()
+			if err != nil {
+				done <- err
+				return
+			}
+			err = serveHostEnrollment(conn, server, pass, uncertain, guest, &payload, &receipt, observed)
+			if err != nil || (uncertain && pass == 1) {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	raw, enrollErr := result.enrollHost(context.Background())
+	_ = listener.Close()
+	select {
+	case serverErr := <-done:
+		if serverErr != nil && enrollErr == nil {
+			t.Fatal(serverErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("enrollment server did not finish")
+	}
+	s := result.provider.hostEnrollment
+	if s == nil || s.access.journal == nil {
+		t.Fatal("missing enrollment attempt", enrollErr)
+	}
+	if enrollErr != nil && !uncertain {
+		var stages []string
+		for kind := range s.access.journal.records {
+			stages = append(stages, kind)
+		}
+		slices.Sort(stages)
+		t.Fatal("enrollment failed", enrollErr, "stages", stages)
+	}
+	if (enrollErr != nil) != uncertain || !s.outcome.DispatchAttempted {
+		t.Fatal("enrollment dispatch/outcome", enrollErr)
+	}
+	var input hostoperation.RunnerInput
+	select {
+	case input = <-observed:
+	default:
+		t.Fatal("enrollment not reached")
+	}
+	if input.Request.MemberDNS != guest.Hostname || input.Request.InstanceID != guest.InstanceID || input.Request.FilesystemUUID != result.provider.hostVolume.request.FilesystemUUID || input.Request.PlanSHA256 != result.provider.owner.storage.gate.approval.Scope().PlanSHA256 || input.Request.EscrowControllerKeySHA256 != backupHash(s.public) || input.Request.PBMControllerKeySHA256 != backupHash(s.public) {
+		t.Fatal("runner not bound to original inputs")
+	}
+	if uncertain {
+		if len(result.HostEnrollment) != 0 || s.outcome.Receipt != nil || len(s.access.journal.records["verified"].data) != 0 || s.controllerKey != nil {
+			t.Fatal("uncertain enrollment retained authority")
+		}
+	} else {
+		if len(raw) == 0 || !bytes.Equal(raw, result.HostEnrollment) || result.provider.phase != "host-enrolled" || s.controllerKey == nil || s.verification.Schema != "HostEnrollmentVerificationV1" {
+			t.Fatal("missing verified enrollment")
+		}
+		for _, kind := range []string{"intent", "sign-intent", "sign-result", "guest", "inputs", "dispatch", "receipt", "outcome", "readback", "verified"} {
+			if len(s.access.journal.records[kind].data) == 0 {
+				t.Fatal("missing enrollment record", kind)
+			}
+		}
+	}
+	before, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(before, state) != nil || !slices.Contains(state.Events, "enrollment-certificate") {
+		t.Fatal("fresh certificate not observed")
+	}
+	if _, err := result.enrollHost(context.Background()); err == nil {
+		t.Fatal("enrollment replay")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("enrollment replay mutated provider state")
+	}
+}
+
+func serveHostEnrollment(raw net.Conn, config *ssh.ServerConfig, pass int, uncertain bool, guest hosttransport.GuestIdentity, payload *hostoperation.SessionEnrollmentInput, receipt *hostoperation.SessionEnrollmentReceipt, observed chan<- hostoperation.RunnerInput) error {
+	defer func() { _ = raw.Close() }()
+	_ = raw.SetDeadline(time.Now().Add(time.Minute))
+	conn, channels, requests, err := ssh.NewServerConn(raw, config)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	go ssh.DiscardRequests(requests)
+	incoming, ok := <-channels
+	if !ok || incoming.ChannelType() != "session" {
+		return errors.New("missing enrollment session")
+	}
+	channel, reqs, err := incoming.Accept()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = channel.Close() }()
+	exec, ok := <-reqs
+	var command struct{ Command string }
+	if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &command) != nil {
+		return errors.New("missing enrollment command")
+	}
+	_ = exec.Reply(true, nil)
+	data, err := io.ReadAll(io.LimitReader(channel, 3<<20))
+	if err != nil {
+		return err
+	}
+	var response []byte
+	switch pass {
+	case 0:
+		if len(data) != 0 || !strings.HasPrefix(command.Command, "/usr/bin/python3 -I -c ") {
+			return errors.New("guest query")
+		}
+		response, _ = json.Marshal(guest)
+	case 1:
+		if json.Unmarshal(data, payload) != nil {
+			return errors.New("enrollment payload")
+		}
+		var input hostoperation.RunnerInput
+		if json.Unmarshal(payload.RunnerInput, &input) != nil {
+			return errors.New("runner input")
+		}
+		observed <- input
+		expected := "/usr/bin/sudo -n -- " + inputStack(payload.RunnerInput) + "/.release-" + input.Request.BundleSHA256 + "/ctrldb-agent enroll-session --stack " + inputStack(payload.RunnerInput) + " --session-key-sha256 " + backupHash(payload.PublicKey)
+		if command.Command != expected {
+			return errors.New("enrollment command")
+		}
+		if uncertain {
+			return nil
+		}
+		*receipt = hostoperation.SessionEnrollmentReceipt{Schema: "HostSessionEnrollmentResultV1", OperationID: input.Request.OperationID, SessionKeySHA256: backupHash(payload.PublicKey), InputSHA256: backupHash(payload.RunnerInput), BundleSHA256: input.Request.BundleSHA256, RecordedAt: time.Now().UTC(), ExpiresAt: input.Request.ExpiresAt}
+		response, _ = json.Marshal(receipt)
+	case 2:
+		result, _ := json.Marshal(receipt)
+		intent := *receipt
+		intent.Schema = "HostSessionEnrollmentIntentV1"
+		encoded, _ := json.Marshal(intent)
+		if len(data) != 0 || !strings.HasSuffix(command.Command, " "+backupHash(payload.PublicKey)+" "+backupHash(payload.RunnerInput)+" "+backupHash(result)) {
+			return errors.New("enrollment verification command")
+		}
+		response, _ = json.Marshal(hosttransport.EnrollmentVerification{Schema: "HostEnrollmentVerificationV1", SessionKeySHA256: backupHash(payload.PublicKey), InputSHA256: backupHash(payload.RunnerInput), Intent: encoded, Result: result})
+	}
+	if _, err := channel.Write(append(response, '\n')); err != nil {
+		return err
+	}
+	_, err = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
+	return err
+}
+func inputStack(raw []byte) string {
+	input, err := hostoperation.ParseRunnerInput(raw, time.Now().UTC())
+	if err != nil {
+		return ""
+	}
+	return input.StackDirectory()
+}

@@ -131,6 +131,9 @@ func verifyConnectedHostVolume(t *testing.T, result *approvedDeploymentPrerequis
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("formatting replay changed provider state")
 	}
+	if strings.HasPrefix(state.Fault, "network-instance-access-install-volume-enroll") {
+		verifyConnectedHostEnrollment(t, result, state, path, config)
+	}
 }
 
 func serveHostVolume(raw net.Conn, config *ssh.ServerConfig, pass int, uncertain bool, observed chan<- hosttransport.VolumeRequest, receipt *hosttransport.VolumeReceipt) error {

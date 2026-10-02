@@ -19,6 +19,7 @@ import (
 type approvedPrivateNetwork struct {
 	hostInstaller                         *deploymentHostInstaller
 	hostVolume                            *deploymentHostVolume
+	hostEnrollment                        *deploymentHostEnrollment
 	hostAccess                            *deploymentHostAccessStage
 	hostVM                                control.DeploymentInstanceEvidence
 	instanceStarted                       bool
@@ -351,16 +352,16 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 }
 
 type approvedDeploymentPrerequisites struct {
-	HostInstallation, HostVolume  []byte
-	HostReadRole, HostReadBinding control.DeploymentHostAccessEvidence
-	Instance                      control.DeploymentInstanceEvidence
-	BootDisk, DataDisk            control.DeploymentDiskEvidence
-	Firewall                      control.DeploymentAdminFirewallEvidence
-	Network                       control.DeploymentPrivateNetworkEvidence
-	Router                        control.DeploymentRouterEvidence
-	Address                       control.DeploymentAddressEvidence
-	Host, Transfer                control.DeploymentIdentityEvidence
-	provider                      *approvedPrivateNetwork
+	HostInstallation, HostVolume, HostEnrollment []byte
+	HostReadRole, HostReadBinding                control.DeploymentHostAccessEvidence
+	Instance                                     control.DeploymentInstanceEvidence
+	BootDisk, DataDisk                           control.DeploymentDiskEvidence
+	Firewall                                     control.DeploymentAdminFirewallEvidence
+	Network                                      control.DeploymentPrivateNetworkEvidence
+	Router                                       control.DeploymentRouterEvidence
+	Address                                      control.DeploymentAddressEvidence
+	Host, Transfer                               control.DeploymentIdentityEvidence
+	provider                                     *approvedPrivateNetwork
 }
 
 func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egress bool) (control.DeploymentPrivateNetworkEvidence, control.DeploymentRouterEvidence, control.DeploymentAddressEvidence, []byte, error) {

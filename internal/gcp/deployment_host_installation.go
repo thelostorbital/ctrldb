@@ -113,7 +113,6 @@ func (r *approvedDeploymentPrerequisites) installHost(ctx context.Context, execu
 
 func (s *deploymentHostInstaller) install(ctx context.Context, executable, archive, key []byte, grant []byte) error {
 	p := s.p
-	c := p.owner.store.read
 	directory := p.owner.storage.gate.journal.directory
 	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
 		return err
@@ -140,6 +139,42 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if err = s.revalidate(ctx); err != nil {
 		return err
 	}
+	if err = s.authorize(ctx); err != nil {
+		return err
+	}
+	stream, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	s.outcome, err = hosttransport.InstallBootstrap(ctx, stream, s.request, executable, archive, key, s)
+	if writeErr := s.journal.write("outcome", s.outcome); writeErr != nil {
+		return writeErr
+	}
+	if err != nil || s.outcome.Receipt == nil {
+		return errDeploymentHostInstallation
+	}
+	stream, err = s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	s.verification, err = hosttransport.VerifyBootstrapInstallation(ctx, stream, s.request, *s.outcome.Receipt, s.inputs.Executor.ReleaseKeySHA256, s.inputs.Executor.SignatureSHA256, s.inputs.Executor.Files)
+	if writeErr := s.journal.write("readback", struct {
+		Verification hosttransport.BootstrapVerification
+		Succeeded    bool
+	}{s.verification, err == nil}); writeErr != nil {
+		return writeErr
+	}
+	if err != nil {
+		return err
+	}
+	return s.revalidate(ctx)
+}
+
+// Each host preparation stage issues one fresh scoped certificate. The shared
+// sign-intent/result journal prevents a second dispatch after any uncertainty.
+func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
+	p := s.p
+	c := p.owner.store.read
 	profile, err := c.ObserveOSLoginProfile(ctx, s.inputs.Account, s.inputs.Project)
 	if err != nil {
 		return err
@@ -148,10 +183,14 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if err != nil {
 		return err
 	}
-	s.host, err = pin.PublicKey()
+	host, err := pin.PublicKey()
 	if err != nil {
 		return err
 	}
+	if s.host != nil && !bytes.Equal(s.host.Marshal(), host.Marshal()) {
+		return errDeploymentHostInstallation
+	}
+	s.host = host
 	login, err := hosttransport.NewLoginKey()
 	if err != nil {
 		return err
@@ -196,32 +235,7 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 		expires = end
 	}
 	s.request = hosttransport.BootstrapRequest{OperationID: p.owner.storage.gate.approval.Scope().OperationID, Project: s.inputs.Project, Zone: s.inputs.Zone, InstanceID: s.pin.InstanceID, BootstrapSHA256: s.inputs.Executor.BootstrapSHA256, SSH: hosttransport.Request{User: profile.Username(), Stack: s.inputs.StackDirectory, ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: s.host, Signer: signer, ExpiresAt: expires.UTC().Truncate(time.Second)}}
-	stream, err := s.connect(ctx)
-	if err != nil {
-		return err
-	}
-	s.outcome, err = hosttransport.InstallBootstrap(ctx, stream, s.request, executable, archive, key, s)
-	if writeErr := s.journal.write("outcome", s.outcome); writeErr != nil {
-		return writeErr
-	}
-	if err != nil || s.outcome.Receipt == nil {
-		return errDeploymentHostInstallation
-	}
-	stream, err = s.connect(ctx)
-	if err != nil {
-		return err
-	}
-	s.verification, err = hosttransport.VerifyBootstrapInstallation(ctx, stream, s.request, *s.outcome.Receipt, s.inputs.Executor.ReleaseKeySHA256, s.inputs.Executor.SignatureSHA256, s.inputs.Executor.Files)
-	if writeErr := s.journal.write("readback", struct {
-		Verification hosttransport.BootstrapVerification
-		Succeeded    bool
-	}{s.verification, err == nil}); writeErr != nil {
-		return writeErr
-	}
-	if err != nil {
-		return err
-	}
-	return s.revalidate(ctx)
+	return nil
 }
 
 func (s *deploymentHostInstaller) connect(ctx context.Context) (net.Conn, error) {

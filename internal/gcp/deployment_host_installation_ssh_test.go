@@ -27,7 +27,7 @@ import (
 func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payload []byte) any {
 	t.Helper()
 	var target osloginCertificateTarget
-	if s.Installation == nil || s.HostReadPolicy == nil || json.Unmarshal(payload, &target) != nil || !target.valid() || target.InstanceID != s.Instance["id"] || slices.Contains(s.Events, "host-certificate") {
+	if s.Installation == nil || s.HostReadPolicy == nil || json.Unmarshal(payload, &target) != nil || !target.valid() || target.InstanceID != s.Instance["id"] || (slices.Contains(s.Events, "host-certificate") && (!strings.HasPrefix(s.Fault, "network-instance-access-install-volume") || slices.Contains(s.Events, "volume-certificate"))) {
 		t.Fatal("invalid or duplicate certificate request")
 	}
 	ca, err := ssh.NewSignerFromKey(ed25519.PrivateKey(s.Installation.LoginCA))
@@ -43,7 +43,11 @@ func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payloa
 	if err := cert.SignCert(rand.Reader, ca); err != nil {
 		t.Fatal(err)
 	}
-	s.Events = append(s.Events, "host-certificate")
+	event := "host-certificate"
+	if slices.Contains(s.Events, event) {
+		event = "volume-certificate"
+	}
+	s.Events = append(s.Events, event)
 	return map[string]string{"signedSshPublicKey": string(ssh.MarshalAuthorizedKey(cert))}
 }
 
@@ -217,6 +221,9 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	}
 	if _, err := result.installHost(context.Background(), f.Executable, f.Archive, f.Key); err == nil {
 		t.Fatal("installation replay")
+	}
+	if strings.HasPrefix(state.Fault, "network-instance-access-install-volume") {
+		verifyConnectedHostVolume(t, result, state, path, server)
 	}
 }
 

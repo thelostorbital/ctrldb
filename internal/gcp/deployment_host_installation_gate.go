@@ -18,7 +18,13 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.poison(&err)
-	if p.failed || p.hostInstaller != s || p.phase != "host-read-binding-verified" || ctx == nil || ctx.Err() != nil || s.journal == nil || !s.journal.unchanged() {
+	kind := "host-installation"
+	validStage := p.hostInstaller == s && p.phase == "host-read-binding-verified"
+	if p.hostVolume != nil && p.hostVolume.access == s {
+		kind = "host-volume"
+		validStage = p.phase == "host-installed" && p.hostVolume.priorUnchanged()
+	}
+	if p.failed || !validStage || ctx == nil || ctx.Err() != nil || s.journal == nil || !s.journal.unchanged() {
 		return errDeploymentHostInstallation
 	}
 	c := p.owner.store.read
@@ -34,7 +40,7 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
 		return errDeploymentHostInstallation
 	}
 	s.revalidations++
-	stage := fmt.Sprintf("host-installation-%d", s.revalidations)
+	stage := fmt.Sprintf("%s-%d", kind, s.revalidations)
 	until, err := p.admitResource(ctx, p.owner.storage.gate.approval.Scope(), stage, s.requestID, s.inputs, evidence)
 	if err != nil {
 		return err
@@ -62,10 +68,10 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
 	var probes []backupAccessProbe
 	vm := "projects/" + s.inputs.Project + "/zones/" + s.inputs.Zone + "/instances/" + s.inputs.Instance
 	for _, permission := range []string{"compute.instances.osAdminLogin", "compute.instances.getSerialPortOutput"} {
-		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-installation", Principal: s.inputs.Account, Permission: permission, FullResourceName: "//compute.googleapis.com/" + vm, ResourceName: vm, ResourceType: "compute.googleapis.com/Instance", ResourceService: "compute.googleapis.com"}, Expectation: backupAccessGranted})
+		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: kind, Principal: s.inputs.Account, Permission: permission, FullResourceName: "//compute.googleapis.com/" + vm, ResourceName: vm, ResourceType: "compute.googleapis.com/Instance", ResourceService: "compute.googleapis.com"}, Expectation: backupAccessGranted})
 	}
 	sa := "projects/" + s.inputs.Project + "/serviceAccounts/" + s.inputs.ServiceAccount
-	probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-installation", Principal: s.inputs.Account, Permission: "iam.serviceAccounts.actAs", FullResourceName: "//iam.googleapis.com/" + sa, ResourceName: sa, ResourceType: "iam.googleapis.com/ServiceAccount", ResourceService: "iam.googleapis.com"}, Expectation: backupAccessGranted})
+	probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: kind, Principal: s.inputs.Account, Permission: "iam.serviceAccounts.actAs", FullResourceName: "//iam.googleapis.com/" + sa, ResourceName: sa, ResourceType: "iam.googleapis.com/ServiceAccount", ResourceService: "iam.googleapis.com"}, Expectation: backupAccessGranted})
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
 		decisions, err := reader.readDecisions(ctx, probes)
@@ -86,7 +92,7 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
 		Schema                                      string
 		Dependencies, Grant, Permissions, Ownership json.RawMessage
 		ValidUntil                                  time.Time
-	}{"DeploymentHostInstallationAdmissionV1", after, grant, previous, evidence.JSON(), until}); err != nil {
+	}{"DeploymentHostPreparationAdmissionV1", after, grant, previous, evidence.JSON(), until}); err != nil {
 		return err
 	}
 	if ctx.Err() != nil || !c.clock().UTC().Before(until) {

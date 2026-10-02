@@ -53,7 +53,7 @@ func dataMount(data, target, device string) (mount, bool) {
 		if m.point != target {
 			continue
 		}
-		if selected.id != "" || m.root != "/" || m.device != device || m.fs != "ext4" || !writable(m.options) || !writable(m.super) {
+		if selected.id != "" || m.root != "/" || m.device != device || m.fs != "xfs" || !writable(m.options) || !writable(m.super) {
 			return mount{}, false
 		}
 		selected = m

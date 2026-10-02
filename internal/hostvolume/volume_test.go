@@ -14,7 +14,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 )
 
-const mounted = "20 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n21 20 8:16 / /srv/example-data rw,relatime - ext4 /dev/sdb rw,errors=remount-ro\n"
+const mounted = "20 1 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n21 20 8:16 / /srv/example-data rw,relatime - xfs /dev/sdb rw\n"
 
 func TestMountedDeviceRejectsFallbackAliasesAndNestedMounts(t *testing.T) {
 	good, ok := dataMount(mounted, "/srv/example-data", "8:16")
@@ -27,11 +27,11 @@ func TestMountedDeviceRejectsFallbackAliasesAndNestedMounts(t *testing.T) {
 		"boot filesystem":       strings.ReplaceAll(mounted, "8:16", "8:1"),
 		"read only mount":       strings.Replace(mounted, "/srv/example-data rw", "/srv/example-data ro", 1),
 		"read only super":       strings.Replace(mounted, "/dev/sdb rw", "/dev/sdb ro", 1),
-		"wrong filesystem":      strings.Replace(mounted, "ext4 /dev/sdb", "xfs /dev/sdb", 1),
+		"wrong filesystem":      strings.Replace(mounted, "xfs /dev/sdb", "ext4 /dev/sdb", 1),
 		"subdirectory bind":     strings.Replace(mounted, "8:16 / /srv", "8:16 /subdir /srv", 1),
-		"duplicate target":      mounted + "22 20 8:32 / /srv/example-data rw - ext4 /dev/sdc rw\n",
-		"duplicate mount id":    mounted + "21 20 8:32 / /other rw - ext4 /dev/sdc rw\n",
-		"alias":                 mounted + "22 20 8:16 / /other rw - ext4 /dev/sdb rw\n",
+		"duplicate target":      mounted + "22 20 8:32 / /srv/example-data rw - xfs /dev/sdc rw\n",
+		"duplicate mount id":    mounted + "21 20 8:32 / /other rw - xfs /dev/sdc rw\n",
+		"alias":                 mounted + "22 20 8:16 / /other rw - xfs /dev/sdb rw\n",
 		"child mount":           mounted + "22 21 0:42 / /srv/example-data/mongod rw - tmpfs tmpfs rw\n",
 		"contradictory options": strings.Replace(mounted, "/srv/example-data rw", "/srv/example-data rw,ro", 1),
 		"duplicate options":     strings.Replace(mounted, "/srv/example-data rw", "/srv/example-data rw,rw", 1),
@@ -48,7 +48,7 @@ func TestMountedDeviceRejectsFallbackAliasesAndNestedMounts(t *testing.T) {
 	}
 	// Other unrelated device mounts and documented optional propagation fields
 	// do not turn a valid dedicated data mount into a false conflict.
-	data := strings.Replace(mounted, "rw,relatime - ext4 /dev/sdb", "rw,relatime shared:7 - ext4 /dev/sdb", 1)
+	data := strings.Replace(mounted, "rw,relatime - xfs /dev/sdb", "rw,relatime shared:7 - xfs /dev/sdb", 1)
 	if _, ok := dataMount(data+"22 20 0:42 / /unrelated rw - tmpfs tmpfs rw\n", "/srv/example-data", "8:16"); !ok {
 		t.Fatal("unrelated mount rejected")
 	}
@@ -75,26 +75,25 @@ func TestLinuxDeviceNumbers(t *testing.T) {
 }
 func TestSuperblockUUIDMustMatchApprovedValue(t *testing.T) {
 	const uuid = "12345678-1234-4567-89ab-123456789abc"
-	block := make([]byte, 1024)
-	block[0x38] = 0x53
-	block[0x39] = 0xef
+	block := make([]byte, 512)
+	copy(block[:4], "XFSB")
 	bytes, err := hex.DecodeString(strings.ReplaceAll(uuid, "-", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	copy(block[0x68:], bytes)
+	copy(block[32:48], bytes)
 	if !matchesSuperblock(block, uuid) {
-		t.Fatal("approved ext4 identity rejected")
+		t.Fatal("approved XFS identity rejected")
 	}
 	for _, wrong := range []string{"", strings.ToUpper(uuid), "00000000-0000-0000-0000-000000000000", "12345678-1234-4567-89ab-123456789abd"} {
 		if matchesSuperblock(block, wrong) {
 			t.Fatal("wrong UUID accepted")
 		}
 	}
-	if matchesSuperblock(block[:1023], uuid) {
+	if matchesSuperblock(block[:511], uuid) {
 		t.Fatal("truncated block accepted")
 	}
-	block[0x38] = 0
+	block[0] = 0
 	if matchesSuperblock(block, uuid) {
 		t.Fatal("wrong filesystem magic accepted")
 	}

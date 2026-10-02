@@ -81,6 +81,8 @@ func (p Plan) HostExecutor(at time.Time) (HostExecutorReview, error) {
 // reviewed first-boot producer and installation profile. It is not VM custody.
 type HostBootstrapInputs struct {
 	Account, Project, Region, Zone, Instance, ServiceAccount, StackDirectory, Nonce string
+	DataDisk, DataDevice, DataMount                                                 string
+	DataSizeGiB                                                                     int64
 	Executor                                                                        HostExecutorReview
 }
 
@@ -103,13 +105,31 @@ func (p Plan) HostBootstrap(at time.Time) (HostBootstrapInputs, error) {
 	}
 	var installation struct {
 		StackDirectory string `json:"stackDirectory"`
+		DataMount      string `json:"dataMount"`
 	}
-	if json.Unmarshal(wire.HostInstallation, &installation) != nil || installation.StackDirectory == "" {
+	if json.Unmarshal(wire.HostInstallation, &installation) != nil || installation.StackDirectory == "" || installation.DataMount == "" {
 		return HostBootstrapInputs{}, rejected("installation stack missing")
 	}
 	nonce, err := bootAnnouncementNonce(c, wire.Account, wire.InventoryRevision, wire.CreatedAt)
 	if err != nil {
 		return HostBootstrapInputs{}, err
 	}
-	return HostBootstrapInputs{wire.Account, c.Project(), c.Region(), c.Zone(), c.Instance(), c.HostServiceAccount(), installation.StackDirectory, nonce, executor}, nil
+	var host struct {
+		Spec struct {
+			Host struct {
+				DataDisk struct {
+					DeviceName string `json:"deviceName"`
+				} `json:"dataDisk"`
+			} `json:"host"`
+		} `json:"spec"`
+	}
+	if json.Unmarshal(wire.Manifest, &host) != nil || host.Spec.Host.DataDisk.DeviceName == "" {
+		return HostBootstrapInputs{}, rejected("approved data device missing")
+	}
+	return HostBootstrapInputs{
+		Account: wire.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(),
+		Instance: c.Instance(), ServiceAccount: c.HostServiceAccount(), StackDirectory: installation.StackDirectory,
+		Nonce: nonce, DataDisk: c.DataDisk(), DataDevice: host.Spec.Host.DataDisk.DeviceName,
+		DataMount: installation.DataMount, DataSizeGiB: c.DataDiskGiB(), Executor: executor,
+	}, nil
 }

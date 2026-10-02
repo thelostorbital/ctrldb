@@ -157,6 +157,10 @@ func bootstrapSSH(t *testing.T, digest string, mode string, reply ...func(string
 		}
 		commands <- command.Command
 		_ = req.Reply(true, nil)
+		if strings.HasPrefix(mode, "volume-") {
+			payload <- volumeSSHReply(ch, conn, mode)
+			return
+		}
 		data, err := io.ReadAll(io.LimitReader(ch, 1<<20))
 		if err != nil {
 			return

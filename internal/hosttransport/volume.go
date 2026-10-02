@@ -1,0 +1,200 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package hosttransport
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+)
+
+//go:embed volume.py
+var volumeProgram []byte
+
+var errHostVolume = errors.New("host volume preparation refused or incomplete; preserve original intent and investigate; do not retry")
+var volumeDevice = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var volumeKernelDevice = regexp.MustCompile(`^(?:0|[1-9][0-9]*):(?:0|[1-9][0-9]*)$`)
+
+// VolumeRequest must come from a currently approved manifest and the original
+// new disk/VM custody. Neither a matching name nor an existing filesystem
+// permits formatting. The UUID is generated and durably recorded before use.
+type VolumeRequest struct {
+	Schema         string    `json:"schema"`
+	OperationID    string    `json:"operationId"`
+	Project        string    `json:"project"`
+	Zone           string    `json:"zone"`
+	InstanceID     string    `json:"instanceId"`
+	DiskID         string    `json:"diskId"`
+	DeviceName     string    `json:"deviceName"`
+	SizeBytes      int64     `json:"sizeBytes"`
+	Stack          string    `json:"stack"`
+	MountPoint     string    `json:"mountPoint"`
+	FilesystemUUID string    `json:"filesystemUUID"`
+	ExpiresAt      time.Time `json:"expiresAt"`
+}
+
+type VolumeReview struct {
+	Request       VolumeRequest
+	ProgramSHA256 string
+}
+
+type VolumeReceipt struct {
+	Schema         string `json:"schema"`
+	RequestSHA256  string `json:"requestSHA256"`
+	UnitSHA256     string `json:"unitSHA256"`
+	FilesystemUUID string `json:"filesystemUUID"`
+	Device         string `json:"device"`
+	MountID        string `json:"mountId"`
+}
+
+type VolumeOutcome struct {
+	DispatchAttempted bool
+	Receipt           *VolumeReceipt
+}
+
+type VolumeRecorder interface {
+	BeforeVolume(context.Context, VolumeReview) error
+	RecordVolumeResult(context.Context, VolumeReview, VolumeReceipt) error
+}
+
+func (r VolumeRequest) valid(at time.Time) bool {
+	_, layoutErr := hostlayout.New(r.Stack, r.MountPoint)
+	return r.Schema == "HostVolumeRequestV1" && bootstrapOperation.MatchString(r.OperationID) && bootstrapProject.MatchString(r.Project) && bootstrapZone.MatchString(r.Zone) && positiveVolumeNumber(r.InstanceID) && positiveVolumeNumber(r.DiskID) && volumeDevice.MatchString(r.DeviceName) && r.SizeBytes >= 1<<30 && r.SizeBytes <= 65536<<30 && r.SizeBytes%(1<<30) == 0 && layoutErr == nil && hostvolume.ValidUUID(r.FilesystemUUID) && r.ExpiresAt.Location() == time.UTC && r.ExpiresAt.Nanosecond() == 0 && at.Before(r.ExpiresAt) && r.ExpiresAt.Sub(at) <= 5*time.Minute
+}
+
+func positiveVolumeNumber(value string) bool {
+	n, err := strconv.ParseUint(value, 10, 64)
+	return err == nil && n != 0 && strconv.FormatUint(n, 10) == value
+}
+
+func volumeUnit(r VolumeRequest) []byte {
+	return []byte("[Unit]\nDescription=CtrlDB approved data volume\n\n[Mount]\nWhat=/dev/disk/by-uuid/" + r.FilesystemUUID + "\nWhere=" + r.MountPoint + "\nType=xfs\nOptions=defaults,nodev,nosuid\n\n[Install]\nWantedBy=multi-user.target\n")
+}
+
+// PrepareVolume owns conn and dispatches at most once. The recorder must retain
+// original cloud custody, fresh approval and continuous ownership. EOF or a
+// missing heartbeat interrupts the remote child; incomplete outcomes preserve
+// the create-only intent and never authorize a second formatting attempt.
+func PrepareVolume(ctx context.Context, conn net.Conn, access Request, request VolumeRequest, recorder VolumeRecorder) (outcome VolumeOutcome, err error) {
+	if conn == nil {
+		return outcome, errHostVolume
+	}
+	defer func() { _ = conn.Close() }()
+	now := time.Now().UTC()
+	if ctx == nil || ctx.Err() != nil || recorder == nil || !request.valid(now) || !validBootstrapSSH(access, now) || access.Stack != request.Stack || !access.ExpiresAt.Equal(request.ExpiresAt) {
+		return outcome, errHostVolume
+	}
+	review := VolumeReview{request, bootstrapDigest(volumeProgram)}
+	if recorder.BeforeVolume(ctx, review) != nil || ctx.Err() != nil || !request.valid(time.Now().UTC()) {
+		return outcome, errHostVolume
+	}
+	outcome.DispatchAttempted = true
+	receipt, err := runVolume(ctx, conn, access, request, "prepare", "-")
+	if receipt.Schema != "" {
+		outcome.Receipt = &receipt
+		if recorder.RecordVolumeResult(ctx, review, receipt) != nil {
+			return outcome, errHostVolume
+		}
+	}
+	return outcome, err
+}
+
+// VerifyVolume uses a separately connected pinned SSH session. It reads the
+// original intent/result, current mounted device and persistent mount unit;
+// it cannot dispatch formatting or repair.
+func VerifyVolume(ctx context.Context, conn net.Conn, access Request, request VolumeRequest, receipt VolumeReceipt) (VolumeReceipt, error) {
+	if conn == nil {
+		return VolumeReceipt{}, errHostVolume
+	}
+	defer func() { _ = conn.Close() }()
+	if !validVolumeReceipt(receipt, request, "HostVolumePreparedV1") {
+		return VolumeReceipt{}, errHostVolume
+	}
+	raw, _ := json.Marshal(receipt)
+	verified, err := runVolume(ctx, conn, access, request, "verify", bootstrapDigest(raw))
+	expected := receipt
+	expected.Schema = "HostVolumeVerifiedV1"
+	if err != nil || verified != expected {
+		return VolumeReceipt{}, errHostVolume
+	}
+	return verified, nil
+}
+
+func validVolumeReceipt(receipt VolumeReceipt, request VolumeRequest, schema string) bool {
+	raw, err := json.Marshal(request)
+	return err == nil && receipt.Schema == schema && receipt.RequestSHA256 == bootstrapDigest(raw) && receipt.UnitSHA256 == bootstrapDigest(volumeUnit(request)) && receipt.FilesystemUUID == request.FilesystemUUID && volumeKernelDevice.MatchString(receipt.Device) && positiveVolumeNumber(receipt.MountID)
+}
+
+func runVolume(ctx context.Context, conn net.Conn, access Request, request VolumeRequest, mode, expected string) (VolumeReceipt, error) {
+	fail := func() (VolumeReceipt, error) { return VolumeReceipt{}, errHostVolume }
+	now := time.Now().UTC()
+	if ctx == nil || ctx.Err() != nil || !request.valid(now) || !validBootstrapSSH(access, now) || access.Stack != request.Stack || !access.ExpiresAt.Equal(request.ExpiresAt) || (mode != "prepare" && mode != "verify") || (mode == "prepare" && expected != "-") || (mode == "verify" && !digestPattern.MatchString(expected)) {
+		return fail()
+	}
+	ctx, cancel := context.WithDeadline(ctx, request.ExpiresAt)
+	defer cancel()
+	access.SessionKeySHA256 = bootstrapDigest(volumeProgram)
+	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(volumeProgram) + `"))' ` + mode + " " + expected
+	session, err := openCommand(ctx, conn, access, command)
+	if err != nil {
+		return fail()
+	}
+	defer func() { _ = session.Close() }()
+	raw, _ := json.Marshal(request)
+	if _, err := io.Copy(session, bytes.NewReader(append(raw, '\n'))); err != nil {
+		return fail()
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				_ = session.Close()
+				return
+			case <-ticker.C:
+				if _, err := io.WriteString(session, "."); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() { close(stop); _ = session.Close(); <-stopped }()
+	response, readErr := io.ReadAll(io.LimitReader(session, 8193))
+	if readErr != nil || len(response) > 8192 {
+		return fail()
+	}
+	waitErr := session.Wait()
+	var receipt VolumeReceipt
+	if json.Unmarshal(response, &receipt) != nil {
+		return fail()
+	}
+	canonical, err := json.Marshal(receipt)
+	schema := "HostVolumePreparedV1"
+	if mode == "verify" {
+		schema = "HostVolumeVerifiedV1"
+	}
+	if err != nil || !bytes.Equal(response, append(canonical, '\n')) || !validVolumeReceipt(receipt, request, schema) {
+		return fail()
+	}
+	if waitErr != nil || ctx.Err() != nil || !time.Now().Before(request.ExpiresAt) {
+		return receipt, errHostVolume
+	}
+	return receipt, nil
+}

@@ -18,6 +18,7 @@ import (
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
 	hostInstaller                         *deploymentHostInstaller
+	hostVolume                            *deploymentHostVolume
 	hostAccess                            *deploymentHostAccessStage
 	hostVM                                control.DeploymentInstanceEvidence
 	instanceStarted                       bool
@@ -350,7 +351,7 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 }
 
 type approvedDeploymentPrerequisites struct {
-	HostInstallation              []byte
+	HostInstallation, HostVolume  []byte
 	HostReadRole, HostReadBinding control.DeploymentHostAccessEvidence
 	Instance                      control.DeploymentInstanceEvidence
 	BootDisk, DataDisk            control.DeploymentDiskEvidence

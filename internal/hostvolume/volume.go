@@ -8,7 +8,6 @@ package hostvolume
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -161,8 +160,8 @@ func (s *volume) observe(ctx context.Context) (Receipt, error) {
 	if err != nil || !ok || id != selected.id {
 		return Receipt{}, errVolume
 	}
-	superblock := make([]byte, 1024)
-	if _, err := s.device.ReadAt(superblock, 1024); err != nil || !matchesSuperblock(superblock, s.receipt.FilesystemUUID) || ctx.Err() != nil {
+	superblock := make([]byte, 512)
+	if _, err := s.device.ReadAt(superblock, 0); err != nil || !matchesSuperblock(superblock, s.receipt.FilesystemUUID) || ctx.Err() != nil {
 		return Receipt{}, errVolume
 	}
 	if s.confirmMount(ctx, selected) != nil {
@@ -218,15 +217,16 @@ func readBounded(root *os.Root, name string, limit int64) (string, error) {
 	return string(data), nil
 }
 
-// Read only the identifying fields of an already mounted ext4 superblock. This
-// is not a filesystem health check. The kernel remains responsible for ext4
-// feature handling, and no corrupted-volume repair is attempted here.
-// https://docs.kernel.org/filesystems/ext4/super.html
+// Read only the identifying fields of an already mounted XFS superblock. This
+// is not a filesystem health check. The kernel handles filesystem features;
+// this observer never attempts repair. The primary superblock begins at byte
+// zero, with the filesystem UUID at byte 32.
+// https://kernel.googlesource.com/pub/scm/fs/xfs/xfs-documentation/+/master/design/XFS_Filesystem_Structure/superblock.asciidoc
 func matchesSuperblock(data []byte, uuid string) bool {
-	if len(data) != 1024 || !ValidUUID(uuid) || binary.LittleEndian.Uint16(data[0x38:0x3a]) != 0xef53 {
+	if len(data) != 512 || !ValidUUID(uuid) || string(data[:4]) != "XFSB" {
 		return false
 	}
-	return hex.EncodeToString(data[0x68:0x78]) == strings.ReplaceAll(uuid, "-", "")
+	return hex.EncodeToString(data[32:48]) == strings.ReplaceAll(uuid, "-", "")
 }
 func (v *Volume) Receipt() Receipt {
 	if v == nil || v.state == nil {

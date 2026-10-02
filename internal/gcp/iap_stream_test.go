@@ -16,6 +16,9 @@ import (
 )
 
 func runIAPStreamHelper() {
+	if runHostInstallIAPFixture() {
+		return
+	}
 	if len(os.Args) != 11 {
 		os.Exit(11)
 	}

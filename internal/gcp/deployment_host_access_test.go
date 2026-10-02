@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -94,6 +95,13 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 		response, err = finished.raw, finished.err
 	} else {
 		response, err = result.createHostAccess(context.Background())
+	}
+	if strings.HasPrefix(fault, "network-instance-access-install") {
+		if err != nil || len(result.HostReadBinding.JSON()) == 0 {
+			t.Fatal("installer host grant prerequisite", err)
+		}
+		verifyHostInstallerFactory(t, result, state, path)
+		return
 	}
 	if stopErr := owner.manager.Stop(context.Background()); stopErr != nil {
 		t.Fatal(stopErr)

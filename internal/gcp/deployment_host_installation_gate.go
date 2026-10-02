@@ -1,0 +1,96 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// Revalidation refreshes evidence for this one installation attempt without
+// extending operator consent, its outer deadline, or permitting another sign or
+// install dispatch. IAP and SSH also enforce their current provider authorization.
+func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
+	p := s.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.poison(&err)
+	if p.failed || p.hostInstaller != s || p.phase != "host-read-binding-verified" || ctx == nil || ctx.Err() != nil || s.journal == nil || !s.journal.unchanged() {
+		return errDeploymentHostInstallation
+	}
+	c := p.owner.store.read
+	inputs, err := p.plan.HostBootstrap(c.clock().UTC())
+	if err != nil || inputs != s.inputs || !c.clock().UTC().Before(s.deadline) {
+		return errDeploymentHostInstallation
+	}
+	evidence, err := p.owner.binding.Observe(ctx)
+	if err != nil {
+		return err
+	}
+	if s.revalidations >= 8 {
+		return errDeploymentHostInstallation
+	}
+	s.revalidations++
+	stage := fmt.Sprintf("host-installation-%d", s.revalidations)
+	until, err := p.admitResource(ctx, p.owner.storage.gate.approval.Scope(), stage, s.requestID, s.inputs, evidence)
+	if err != nil {
+		return err
+	}
+	if s.deadline.Before(until) {
+		until = s.deadline
+	}
+	p.until = until
+	before, err := p.hostAccessDependencies(ctx)
+	if err != nil {
+		return err
+	}
+	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project, zone: s.inputs.Zone})
+	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
+		return errDeploymentHostInstallation
+	}
+	grant, err := p.verifyHostBinding(ctx, common, p.hostAccess.response)
+	if err != nil {
+		return err
+	}
+	reader, err := c.prepareBackupAccessReader(ctx, common)
+	if err != nil {
+		return err
+	}
+	var probes []backupAccessProbe
+	vm := "projects/" + s.inputs.Project + "/zones/" + s.inputs.Zone + "/instances/" + s.inputs.Instance
+	for _, permission := range []string{"compute.instances.osAdminLogin", "compute.instances.getSerialPortOutput"} {
+		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-installation", Principal: s.inputs.Account, Permission: permission, FullResourceName: "//compute.googleapis.com/" + vm, ResourceName: vm, ResourceType: "compute.googleapis.com/Instance", ResourceService: "compute.googleapis.com"}, Expectation: backupAccessGranted})
+	}
+	sa := "projects/" + s.inputs.Project + "/serviceAccounts/" + s.inputs.ServiceAccount
+	probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-installation", Principal: s.inputs.Account, Permission: "iam.serviceAccounts.actAs", FullResourceName: "//iam.googleapis.com/" + sa, ResourceName: sa, ResourceType: "iam.googleapis.com/ServiceAccount", ResourceService: "iam.googleapis.com"}, Expectation: backupAccessGranted})
+	var previous []byte
+	for pass := 0; pass < 2; pass++ {
+		decisions, err := reader.readDecisions(ctx, probes)
+		if err != nil {
+			return err
+		}
+		raw, _ := json.Marshal(decisions)
+		if pass > 0 && !bytes.Equal(previous, raw) {
+			return errDeploymentHostInstallation
+		}
+		previous = raw
+	}
+	after, err := p.hostAccessDependencies(ctx)
+	if err != nil || !bytes.Equal(before, after) || !s.journal.unchanged() || !p.current(ctx) {
+		return errDeploymentHostInstallation
+	}
+	if err := s.journal.write(stage, struct {
+		Schema                                      string
+		Dependencies, Grant, Permissions, Ownership json.RawMessage
+		ValidUntil                                  time.Time
+	}{"DeploymentHostInstallationAdmissionV1", after, grant, previous, evidence.JSON(), until}); err != nil {
+		return err
+	}
+	if ctx.Err() != nil || !c.clock().UTC().Before(until) {
+		return errDeploymentHostInstallation
+	}
+	return nil
+}

@@ -41,7 +41,7 @@ func diskSDKReply(t *testing.T, state *storageFactorySDKState, program string, p
 	if (kind == "boot-disk" && len(state.Disks) != 0) || (kind == "data-disk" && len(state.Disks) != 1) {
 		t.Fatal("disk order")
 	}
-	at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+	at := state.now()
 	zone := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/zones/" + target.Zone
 	encoded, _ := json.Marshal(body)
 	disk := map[string]any{}

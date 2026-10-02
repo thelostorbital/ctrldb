@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
@@ -74,4 +75,41 @@ func (p Plan) HostExecutor(at time.Time) (HostExecutorReview, error) {
 		return HostExecutorReview{}, rejected("current host executor review required; regenerate plan with release artifacts")
 	}
 	return *wire.HostExecutor, nil
+}
+
+// HostBootstrapInputs derives the exact login/installation scope from the
+// reviewed first-boot producer and installation profile. It is not VM custody.
+type HostBootstrapInputs struct {
+	Account, Project, Region, Zone, Instance, ServiceAccount, StackDirectory, Nonce string
+	Executor                                                                        HostExecutorReview
+}
+
+func (p Plan) HostBootstrap(at time.Time) (HostBootstrapInputs, error) {
+	executor, err := p.HostExecutor(at)
+	if err != nil {
+		return HostBootstrapInputs{}, err
+	}
+	var wire planWire
+	if json.Unmarshal(p.encoded, &wire) != nil || wire.InstanceRequest == nil || len(wire.HostInstallation) == 0 {
+		return HostBootstrapInputs{}, rejected("reviewed host installation missing")
+	}
+	manifest, err := config.DecodeManifest(wire.Manifest)
+	if err != nil {
+		return HostBootstrapInputs{}, err
+	}
+	c, err := config.ProvisioningConfigurationFromManifest(manifest)
+	if err != nil {
+		return HostBootstrapInputs{}, err
+	}
+	var installation struct {
+		StackDirectory string `json:"stackDirectory"`
+	}
+	if json.Unmarshal(wire.HostInstallation, &installation) != nil || installation.StackDirectory == "" {
+		return HostBootstrapInputs{}, rejected("installation stack missing")
+	}
+	nonce, err := bootAnnouncementNonce(c, wire.Account, wire.InventoryRevision, wire.CreatedAt)
+	if err != nil {
+		return HostBootstrapInputs{}, err
+	}
+	return HostBootstrapInputs{wire.Account, c.Project(), c.Region(), c.Zone(), c.Instance(), c.HostServiceAccount(), installation.StackDirectory, nonce, executor}, nil
 }

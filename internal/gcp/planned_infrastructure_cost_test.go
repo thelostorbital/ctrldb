@@ -22,6 +22,9 @@ func plannedCostFixture(t *testing.T, mutate ...func(map[string]any)) (provision
 	return plannedCostFixtureOptions(t, false, mutate...)
 }
 func plannedCostFixtureOptions(t *testing.T, withMetadata bool, mutate ...func(map[string]any)) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
+	return plannedCostFixtureWithExecutor(t, withMetadata, nil, mutate...)
+}
+func plannedCostFixtureWithExecutor(t *testing.T, withMetadata bool, executor *provision.HostExecutorReview, mutate ...func(map[string]any)) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
 	t.Helper()
 	client, sdk, request, _ := publicBootSourceClient(t)
 	source, err := client.ObservePublicBootSource(context.Background(), request)
@@ -73,7 +76,7 @@ func plannedCostFixtureOptions(t *testing.T, withMetadata bool, mutate ...func(m
 		}
 		metadata = observed.JSON()
 	}
-	plan, err := provision.Compile(provision.Request{BootMetadata: metadata, Configuration: cfg, Inventory: inventory, Account: request.Account, Now: fixedClock(), BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()})
+	plan, err := provision.Compile(provision.Request{HostExecutor: executor, BootMetadata: metadata, Configuration: cfg, Inventory: inventory, Account: request.Account, Now: fixedClock(), BootImage: source.Pin().JSON(), PublicBootSource: source.JSON()})
 	if err != nil {
 		t.Fatal(err)
 	}

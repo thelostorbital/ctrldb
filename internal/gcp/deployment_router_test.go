@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func routerSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
@@ -48,7 +47,7 @@ func routerSDKReply(t *testing.T, state *storageFactorySDKState, program string,
 		if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || state.Router != nil || state.RestoreSubnet == nil || target.NetworkID != "2001" || fmt.Sprint(target.SubnetIDs) != "[3001 3002]" {
 			t.Fatal("router target or replay")
 		}
-		at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+		at := state.now()
 		region := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/regions/" + target.Region
 		path := region + "/routers/" + body.Name
 		state.Router = map[string]any{"id": "4001", "name": body.Name, "selfLink": path, "creationTimestamp": at, "region": region, "network": state.Network["selfLink"], "description": body.Description, "nats": body.NATs}

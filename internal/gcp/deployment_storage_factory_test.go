@@ -16,9 +16,12 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 type storageFactorySDKState struct {
+	Installation                   *deploymentHostFixture
+	RealClock                      bool
 	HostReadRole, HostReadPolicy   map[string]any
 	Identities                     map[string]provisionedIdentityWire
 	SDK, Fault                     string
@@ -91,6 +94,14 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		}
 	}
 	switch args[3] {
+	case osloginCertificateProgram:
+		output = hostInstallCertificateReply(t, &state, payload)
+		persist()
+		if state.Fault == "network-instance-access-install-certificate-uncertain" {
+			encoded, _ := json.Marshal(output)
+			_, _ = os.Stdout.Write(encoded)
+			exit(23)
+		}
 	case sdkIdentitySnapshotProgram:
 		var request sdkIdentitySnapshotTarget
 		if json.Unmarshal(payload, &request) != nil {
@@ -117,6 +128,17 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		var body provisionedControlBucketBody
 		if json.Unmarshal(payload, &request) != nil || json.Unmarshal(request.Body, &body) != nil || state.Created[body.Name] || state.Buckets[body.Name] == nil {
 			exit(95)
+		}
+		if state.RealClock {
+			var bucket map[string]any
+			if json.Unmarshal(state.Buckets[body.Name], &bucket) != nil {
+				exit(95)
+			}
+			now := state.now().Format(time.RFC3339Nano)
+			bucket["timeCreated"], bucket["updated"] = now, now
+			bucket["softDeletePolicy"].(map[string]any)["effectiveTime"] = now
+			state.Buckets[body.Name], _ = json.Marshal(bucket)
+			scriptResponse(t, state.SDK, "storage_buckets_describe_gs:__"+body.Name, string(state.Buckets[body.Name]), 0)
 		}
 		state.Created[body.Name] = true
 		state.Events = append(state.Events, "bucket:"+body.Name)
@@ -161,6 +183,11 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			}
 			if state.Fault == "network-instance-denied" && probe.Permission == "compute.instances.setServiceAccount" {
 				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+			}
+			if state.Fault == "network-instance-access-install-denied" && probe.Permission == "compute.instances.osAdminLogin" {
+				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+				state.Events = append(state.Events, "installer-login-denied")
+				persist()
 			}
 			rows = append(rows, json.RawMessage(iamContextFixture(t, sdkIAMContextTarget{Account: request.Account, Project: request.Project, ProjectNumber: request.ProjectNumber, Probe: probe}, overall, allow, deny, "PAB_ACCESS_STATE_ALLOWED")))
 		}
@@ -207,16 +234,16 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 				exit(95)
 			}
 			created = *record.HeartbeatAt
-			if !state.WallStart.IsZero() {
-				created = state.ClockStart.Add(time.Since(state.WallStart) / 10)
+			if state.RealClock || !state.WallStart.IsZero() {
+				created = state.now()
 			}
 		}
 		if isPolicy {
 			generation = strconv.Itoa(201 + len(state.Policies))
 			event = "policy:" + request.Object
 		}
-		if !state.WallStart.IsZero() {
-			created = state.ClockStart.Add(time.Since(state.WallStart) / 10)
+		if state.RealClock || !state.WallStart.IsZero() {
+			created = state.now()
 		}
 		metadata := map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": generation, "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": created.Format(time.RFC3339Nano), "contentType": "application/json"}
 		if isLock {
@@ -281,7 +308,19 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 }
 
 func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
-	p, parts, _, at := deploymentCostPartsFixtureOptions(t, true, 2592000)
+	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"})
+}
+func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, faults []string) {
+	var executor *provision.HostExecutorReview
+	if artifacts != nil {
+		executor = &artifacts.Review
+	}
+	p, parts, _, at := deploymentCostPartsFixtureConfigured(t, true, executor, 2592000)
+	if executor != nil {
+		if _, err := p.HostBootstrap(at); err != nil {
+			t.Fatal("host fixture plan", err)
+		}
+	}
 	cost, err := parts.Review(p, 2592000, at)
 	if err != nil {
 		t.Fatal(err)
@@ -292,10 +331,13 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"} {
+	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _, wire := deploymentControlAccessFixture(t)
 			c.clock = func() time.Time { return at }
+			if artifacts != nil {
+				c.clock = time.Now
+			}
 			scriptResponse(t, sdk, "compute_project-info_describe", projectBootFixture, 0)
 			scriptResponse(t, sdk, "compute_project-zonal-metadata_describe", `{"fingerprint":"YWJjZA==","zone":"https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a"}`, 0)
 
@@ -309,7 +351,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
 			c.evidenceTTL = 2 * time.Minute
-			state := storageFactorySDKState{SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
+			state := storageFactorySDKState{Installation: artifacts, RealClock: artifacts != nil, SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
 			audit, _ := p.AuditBucketRequest(at)
 			bucket, _ := p.ControlBucketRequest(at)
 			names := []string{}
@@ -373,7 +415,7 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 				if err != nil {
 					t.Fatal("factory", err)
 				}
-				original, e := controlSubmissionFromCreation(value.JSON(), a, at)
+				original, e := controlSubmissionFromCreation(value.JSON(), a, c.clock().UTC())
 				if e != nil || original.original.Generation != 123456790 {
 					t.Fatal("custody", e)
 				}
@@ -387,6 +429,13 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 						t.Fatal(err)
 					}
 					c.clock = func() time.Time { return at.Add(time.Since(start) / 10) }
+					if artifacts != nil {
+						state.ClockStart = start
+						c.clock = time.Now
+						if err := os.WriteFile(path, marshalAuditCustody(t, state), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
 					ownership, err := acquireApprovedStorageOwnership(context.Background(), value, runtime, holder, "0.1.1")
 					if err != nil {
 						t.Fatal("ownership factory", err)

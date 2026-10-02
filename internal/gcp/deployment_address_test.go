@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
-	"time"
 )
 
 func addressSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
@@ -49,7 +48,7 @@ func addressSDKReply(t *testing.T, state *storageFactorySDKState, program string
 		if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || target.SubnetID != "3001" || state.Router == nil || state.Address != nil {
 			t.Fatal("address target or replay")
 		}
-		at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+		at := state.now()
 		region := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/regions/" + target.Region
 		path := region + "/addresses/" + body.Name
 		state.Address = map[string]any{"id": "5001", "name": body.Name, "selfLink": path, "creationTimestamp": at, "region": region, "description": body.Description, "address": body.Address, "addressType": "INTERNAL", "subnetwork": state.Subnet["selfLink"], "purpose": "GCE_ENDPOINT", "status": "RESERVED", "networkTier": "PREMIUM", "ipVersion": "IPV4"}

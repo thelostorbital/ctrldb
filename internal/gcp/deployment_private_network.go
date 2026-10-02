@@ -17,6 +17,7 @@ import (
 // One ordered network/subnet attempt, bound to original storage, acquisition and
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
+	hostInstaller                         *deploymentHostInstaller
 	hostAccess                            *deploymentHostAccessStage
 	hostVM                                control.DeploymentInstanceEvidence
 	instanceStarted                       bool
@@ -349,6 +350,7 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 }
 
 type approvedDeploymentPrerequisites struct {
+	HostInstallation              []byte
 	HostReadRole, HostReadBinding control.DeploymentHostAccessEvidence
 	Instance                      control.DeploymentInstanceEvidence
 	BootDisk, DataDisk            control.DeploymentDiskEvidence

@@ -23,7 +23,7 @@ func instanceSDKReply(t *testing.T, state *storageFactorySDKState, program strin
 	if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &vm) != nil || len(state.Disks) != 2 || state.Instance != nil || target.NetworkID != fmt.Sprint(state.Network["id"]) || target.SubnetID != fmt.Sprint(state.Subnet["id"]) {
 		t.Fatal("VM original insertion target")
 	}
-	at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+	at := state.now()
 	base := "https://www.googleapis.com/compute/v1/"
 	zone := base + "projects/" + target.Project + "/zones/" + target.Zone
 	name := vm["name"].(string)

@@ -4,7 +4,9 @@ package gcp
 
 import (
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/host"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,18 +18,45 @@ func deploymentCostPartsFixture(t *testing.T, duration ...int64) (provision.Plan
 	return deploymentCostPartsFixtureOptions(t, false, duration...)
 }
 func deploymentCostPartsFixtureOptions(t *testing.T, withMetadata bool, duration ...int64) (provision.Plan, DeploymentCostComponents, string, time.Time) {
+	return deploymentCostPartsFixtureConfigured(t, withMetadata, nil, duration...)
+}
+func deploymentCostPartsFixtureConfigured(t *testing.T, withMetadata bool, executor *provision.HostExecutorReview, duration ...int64) (provision.Plan, DeploymentCostComponents, string, time.Time) {
 	t.Helper()
 	seconds := int64(3600)
 	if len(duration) > 0 {
 		seconds = duration[0]
 	}
-	p, inventory, compute := plannedCostFixtureOptions(t, withMetadata, func(m map[string]any) {
+	p, inventory, compute := plannedCostFixtureWithExecutor(t, withMetadata, executor, func(m map[string]any) {
+		if executor != nil {
+			spec := m["spec"].(map[string]any)
+			spec["mongodb"].(map[string]any)["imageDigest"] = strings.SplitN(host.MongoImage, "@", 2)[1]
+			spec["pbm"].(map[string]any)["imageDigest"] = strings.SplitN(host.PBMImage, "@", 2)[1]
+		}
 		if len(duration) > 0 {
 			m["spec"].(map[string]any)["policy"].(map[string]any)["costCeilingUSDPerMonth"] = 10000
 		}
 		m["spec"].(map[string]any)["host"].(map[string]any)["secretsEscrow"].(map[string]any)["secretPrefix"] = "ctrldb-staging-escrow-"
 	})
 	at := fixedClock()
+	lifetime := time.Minute
+	if executor != nil {
+		lifetime = 5 * time.Minute
+	}
+	catalogLifetime := func(c PricingCatalog) PricingCatalog {
+		// Synthetic catalogs were parsed at this same fixture origin. Choose
+		// their supported maximum lifetime for the real-time integration test.
+		if executor != nil {
+			c.validUntil = c.observedAt.Add(lifetime)
+		}
+		return c
+	}
+	catalogLifetimes := func(values map[string]PricingCatalog) map[string]PricingCatalog {
+		for name, c := range values {
+			values[name] = catalogLifetime(c)
+		}
+		return values
+	}
+	compute = catalogLifetime(compute)
 	var parts DeploymentCostComponents
 	var err error
 	check := func(stage string) {
@@ -36,7 +65,7 @@ func deploymentCostPartsFixtureOptions(t *testing.T, withMetadata bool, duration
 			t.Fatal(stage, err)
 		}
 	}
-	parts.Infrastructure, err = bindPlannedInfrastructureCost(p, inventory, compute, seconds, at, at.Add(time.Minute))
+	parts.Infrastructure, err = bindPlannedInfrastructureCost(p, inventory, compute, seconds, at, at.Add(lifetime))
 	check("infrastructure")
 	forecast := fourBucketForecast(t, p, at, 20)
 	var forecastWire map[string]any
@@ -46,7 +75,7 @@ func deploymentCostPartsFixtureOptions(t *testing.T, withMetadata bool, duration
 	forecast, err = provision.ParseStorageForecast(forecastRaw, p, at)
 	check("forecast duration")
 	_, home, _ := plannedStorageFixture(t)
-	parts.Storage, err = priceStorageForecast(p, forecast, seconds, storageForecastCatalogs(t, p, home, at), at)
+	parts.Storage, err = priceStorageForecast(p, forecast, seconds, catalogLifetimes(storageForecastCatalogs(t, p, home, at)), at)
 	check("storage")
 	review, err := p.Review(at)
 	check("review")
@@ -57,29 +86,37 @@ func deploymentCostPartsFixtureOptions(t *testing.T, withMetadata bool, duration
 	parts.Storage, err = parts.Storage.WithBackupGrowth(p, forecast, growth, seconds, 1025, at)
 	check("growth coverage")
 	_, copyCatalog, _ := plannedCopyFixture(t)
+	copyCatalog = catalogLifetime(copyCatalog)
 	parts.Copy, err = copyCatalog.PricePlannedStorageCopy(p, seconds, 1025, at)
 	check("copy")
 	_, internetCatalog := internetCostFixture(t)
+	internetCatalog = catalogLifetime(internetCatalog)
 	parts.Internet, err = internetCatalog.PricePlannedInternet(p, seconds, 1024, at)
 	check("internet")
 	parts.Restore, err = compute.PricePlannedRestore(p, parts.Infrastructure, RestoreComputeUsage{Runs: 1, ComputeSecondsPerRun: 300, DiskSecondsPerRun: 600}, seconds, at)
 	check("restore")
 	_, serviceCatalogs, _ := protectionCostFixture(t)
+	serviceCatalogs = catalogLifetimes(serviceCatalogs)
 	parts.Services, err = pricePlannedProtectionServices(p, pricing.ProtectionServiceUsage{Seconds: seconds, ActiveVersionReplicas: 4, LogIngestedBytes: 1024}, serviceCatalogs, at)
 	check("services")
 	_, monitoringCatalog, _ := monitoringCostFixture(t)
+	monitoringCatalog = catalogLifetime(monitoringCatalog)
 	parts.Monitoring, err = pricePlannedMonitoring(p, pricing.MonitoringUsage{Seconds: seconds, MetricBytes: 1024, QueryUnits: 1}, monitoringCatalog, at)
 	check("monitoring")
 	_, archiveCatalog, _ := archiveCostFixture(t)
+	archiveCatalog = catalogLifetime(archiveCatalog)
 	parts.Archive, err = pricePlannedAuditArchive(p, pricing.RegionalArchiveUsage{Seconds: seconds}, archiveCatalog, at)
 	check("archive")
 	_, networkCatalogs, _ := networkLogCostFixture(t)
+	networkCatalogs = catalogLifetimes(networkCatalogs)
 	parts.NetworkLogs, err = pricePlannedNetworkLogs(p, pricing.NetworkLogUsage{Seconds: seconds, GeneratedBytes: 1, StoredBytes: 1}, networkCatalogs, at)
 	check("network logs")
 	_, transferCatalog, _, _ := computeTransferCostFixture(t)
+	transferCatalog = catalogLifetime(transferCatalog)
 	parts.Transfer, err = transferCatalog.PricePlannedComputeTransfer(p, computeTransferForecastForTest(t, p, seconds), seconds, at)
 	check("transfer")
 	_, natCatalog, _ := plannedNATFixture(t)
+	natCatalog = catalogLifetime(natCatalog)
 	parts.NAT, err = natCatalog.PricePlannedPublicNAT(p, pricing.PublicNATUsage{Seconds: seconds, AssignedVMs: 2, ExternalIPs: 1, OutboundBytes: 1024}, at)
 	check("nat")
 	return p, parts, compute.projectNumber, at

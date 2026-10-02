@@ -22,7 +22,7 @@ func firewallSDKReply(t *testing.T, state *storageFactorySDKState, program strin
 	if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || target.NetworkID != "2001" || state.Identities["host-identity"].Email != body.TargetServiceAccounts[0] || state.Identities["transfer-identity"].UniqueID != "6002" || state.Firewall != nil {
 		t.Fatal("firewall target or replay")
 	}
-	at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+	at := state.now()
 	prefix := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/global"
 	raw, _ := json.Marshal(body)
 	if json.Unmarshal(raw, &state.Firewall) != nil {

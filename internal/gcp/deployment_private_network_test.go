@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
@@ -72,7 +71,7 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 		if json.Unmarshal(payload, &target) != nil || !target.valid() || json.Unmarshal(target.Body, &body) != nil || state.Network != nil {
 			t.Fatal("network insert scope or replay")
 		}
-		at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+		at := state.now()
 		base := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/global/"
 		state.Network = map[string]any{"id": "2001", "name": body.Name, "selfLink": base + "networks/" + body.Name, "creationTimestamp": at, "description": body.Description, "autoCreateSubnetworks": false, "routingConfig": map[string]string{"routingMode": "REGIONAL"}, "mtu": 1460}
 		state.Routes = []map[string]any{{"id": "8001", "name": "default-route-example-parent", "selfLink": base + "routes/default-route-example-parent", "network": base + "networks/" + body.Name, "creationTimestamp": at, "destRange": "0.0.0.0/0", "nextHopGateway": base + "gateways/default-internet-gateway", "priority": 1000, "tags": []string{}}}
@@ -104,7 +103,7 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 		if suffix == "restore-subnet" {
 			routeID = "8003"
 		}
-		at := state.ClockStart.Add(time.Since(state.WallStart) / 10).UTC()
+		at := state.now()
 		base := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/"
 		region := base + "regions/" + target.Region
 		path := region + "/subnetworks/" + body.Name

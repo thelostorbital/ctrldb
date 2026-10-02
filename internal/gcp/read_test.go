@@ -344,7 +344,18 @@ func validHarnessConfiguration(t *testing.T, prefixes ...string) config.HarnessC
 	return configuration
 }
 
-func fixedClock() time.Time { return time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC) }
+func fixedClock() time.Time {
+	// The connected SSH fixture chooses one real-time origin. Setenv prevents
+	// parallel use; ordinary fixtures retain their deterministic historical time.
+	if value := os.Getenv("CTRLDB_TEST_FIXTURE_TIME"); value != "" {
+		at, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			panic("invalid test fixture time")
+		}
+		return at
+	}
+	return time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+}
 
 func assertReadFailure(t *testing.T, name string, err error, kind ReadFailureKind) {
 	t.Helper()

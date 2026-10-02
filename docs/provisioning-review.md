@@ -43,6 +43,27 @@ installation profile appear as explicit blockers. The output is created exclusiv
 with mode `0600`; an existing file is never overwritten. Ctrl-C cancels provider
 reads, and observed cancellation prevents saving a successful review.
 
+To include the signed host executor in the review, add all five flags to
+`provision plan`:
+
+```sh
+  --host-bootstrap /absolute/path/to/ctrldb-bootstrap \
+  --host-bootstrap-sha256 <trusted-installer-sha256> \
+  --host-release /absolute/path/to/host-release.tar \
+  --host-release-key /absolute/path/to/release-public.pem \
+  --host-release-key-sha256 <trusted-public-key-sha256>
+```
+
+Obtain the installer and public-key hashes from independently trusted release
+metadata. The planner checks the exact installer bytes and the archive signature
+locally before reading GCP. The saved plan binds the installer, archive, signed
+manifest, public key, signature, version, and file count. It contains no artifact
+paths or payload bytes. All flags are required together; invalid input produces
+no plan. Omitting them permits infrastructure review but provides no host
+installation authorization. A changed artifact requires a new plan and consent.
+Only `0.1.1` and `0.1.1-dev` host bundles are accepted; development bundles do not
+establish release readiness. This review does not install software.
+
 `show` works offline. It verifies the saved document and reports whether its
 original validity window is current, expired, or not yet valid. It does not
 refresh observations or approvals. Create a new plan after expiry or a manifest
@@ -187,7 +208,8 @@ shasum -a 256 deployment-cost-review.json
 ctrldb provision approve --plan deployment-review.json \
   --approve-plan <reviewed-plan-sha256> \
   --account operator@example.invalid --project example-project \
-  --cost-review deployment-cost-review.json --approve-cost <reviewed-cost-sha256> \
+  --cost-review deployment-cost-review.json \
+  --approve-cost <reviewed-cost-sha256> \
   --approval-out deployment-approval.json
 ```
 

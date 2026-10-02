@@ -44,6 +44,16 @@ type Bundle struct {
 func (b Bundle) Digest() string  { return b.digest }
 func (b Bundle) Version() string { return b.version }
 
+// VerificationMetadata identifies independently verified files for the remote
+// installation readback. It carries no installation or dispatch authority.
+func (b Bundle) VerificationMetadata() (signatureSHA256 string, files int) {
+	if b.digest == "" {
+		return "", 0
+	}
+	sum := sha256.Sum256(b.signature)
+	return hex.EncodeToString(sum[:]), len(b.files)
+}
+
 var versionPattern = regexp.MustCompile(`^0\.[1-9][0-9]?\.([1-9]|10)(-dev)?$`)
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var scriptPattern = regexp.MustCompile(`^scripts/(mdb|host)-[a-z0-9-]{1,60}\.js$`)

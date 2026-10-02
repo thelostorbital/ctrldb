@@ -144,6 +144,7 @@ func (run *invocation) usage() {
 		"  ctrldb version [--json]\n" +
 		"  ctrldb validate --manifest <path> [--provisioning] [--json]\n" +
 		"  ctrldb provision plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>\n" +
+		"    [--host-bootstrap <path> --host-bootstrap-sha256 <sha256> --host-release <tar> --host-release-key <path> --host-release-key-sha256 <sha256>]\n" +
 		"  ctrldb provision notification-channels --project <project> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision show --plan <path> [--json]\n" +
 		"  ctrldb provision approve --plan <path> --approve-plan <sha256> --account <account> --project <project> --approval-out <path> [--json]\n" +

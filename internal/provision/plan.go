@@ -44,6 +44,7 @@ type Step struct {
 }
 
 type planWire struct {
+	HostExecutor           *HostExecutorReview           `json:"hostExecutor,omitempty"`
 	HostAccessRequests     []ResourceCreationRequest     `json:"hostAccessRequests,omitempty"`
 	IdentityRequests       []ResourceCreationRequest     `json:"identityRequests,omitempty"`
 	AuditBucketRequest     *AuditBucketCreationRequest   `json:"auditBucketRequest,omitempty"`
@@ -95,6 +96,7 @@ type Plan struct {
 func (p Plan) JSON() []byte { return append([]byte(nil), p.encoded...) }
 
 type Request struct {
+	HostExecutor *HostExecutorReview
 	// PublicBootSource is saved review data; apply must observe its exact bindings again.
 	PublicBootSource json.RawMessage
 	// BootMetadata is a saved review receipt, not reconstituted live evidence.
@@ -168,10 +170,10 @@ func Compile(r Request) (Plan, error) {
 			expires = until
 		}
 	}
-	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, true, true, true, true, true, pricingShape)
+	return encodeReview(c, resources, r.Account, v.Revision(), r.Now.UTC(), expires, r.BootImage, r.BootMetadata, r.PublicBootSource, false, true, true, true, true, true, true, true, true, true, true, true, true, true, pricingShape, r.HostExecutor)
 }
 
-func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier, routerOwnership, addressOwnership, identityReview, firewallOwnership, hostAccessReview bool, pricingShape *observation.MachineType) (Plan, error) {
+func encodeReview(c config.ProvisioningConfiguration, resources []Resource, account, inventory string, created, expires time.Time, image, metadata, source json.RawMessage, legacy, networkReview, applicationReview, storageReview, networkOwnership, subnetOwnership, controlReview, auditReview, premiumTier, routerOwnership, addressOwnership, identityReview, firewallOwnership, hostAccessReview bool, pricingShape *observation.MachineType, executor *HostExecutorReview) (Plan, error) {
 	planExpires := created.Add(c.PlanValidity())
 	if legacy {
 		planExpires = expires
@@ -265,6 +267,13 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 		}
 		instance.RequiredRevalidations = append(instance.RequiredRevalidations, "reviewed first-boot producer on a fresh trusted image before any untrusted workload; original numeric VM serial port 4 announcement")
 		wire.InstanceRequest = instance
+	}
+	if executor != nil {
+		if !executor.valid() {
+			return Plan{}, rejected("host executor review")
+		}
+		copy := *executor
+		wire.HostExecutor = &copy
 	}
 	installation, installationErr := host.RenderProvisionedInstallation(c)
 	if installationErr != nil {

@@ -53,7 +53,9 @@ func (run *invocation) provisioning(args []string) int {
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
 	asJSON := set.Bool("json", false, "emit scoped ProvisioningInventoryV1 JSON")
 	var planOutput string
+	var executorFlags hostExecutorFlags
 	if args[0] == "plan" {
+		executorFlags.register(set)
 		set.StringVar(&planOutput, "plan-out", "", "create-only local deployment review artifact (not executable)")
 	}
 	if err := set.Parse(args[1:]); err != nil || set.NArg() != 0 || *path == "" || *account == "" || (args[0] == "plan" && planOutput == "") {
@@ -67,6 +69,11 @@ func (run *invocation) provisioning(args []string) int {
 	target, err := config.ProvisioningConfigurationFromManifest(document)
 	if err != nil {
 		run.errorf("provisioning inputs rejected: %v", err)
+		return ExitPreconditionFailed
+	}
+	executor, err := executorFlags.review(run.environment.Context)
+	if err != nil {
+		run.errorf("host release inputs rejected: %v", err)
 		return ExitPreconditionFailed
 	}
 	reader := run.providers.Provisioning
@@ -125,7 +132,7 @@ func (run *invocation) provisioning(args []string) int {
 			return ExitStalePlan
 		}
 		now = metadataAt
-		plan, err := provision.Compile(provision.Request{Configuration: target, Inventory: observed, Account: *account, Now: now, BootImage: image.JSON(), BootMetadata: metadata.JSON(), PublicBootSource: image.SourceJSON()})
+		plan, err := provision.Compile(provision.Request{HostExecutor: executor, Configuration: target, Inventory: observed, Account: *account, Now: now, BootImage: image.JSON(), BootMetadata: metadata.JSON(), PublicBootSource: image.SourceJSON()})
 		if err != nil {
 			run.errorf("deployment plan rejected: %v", err)
 			return ExitPreconditionFailed

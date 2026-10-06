@@ -6,12 +6,23 @@ Every kind deletes exactly one resource addressed by its recorded identity with 
 provider precondition (etag, generation or metageneration) where the API offers
 one. Nothing is listed, selected by name pattern or retried here.
 """
+import base64
 import json
 import sys
 
-KINDS = (
-    "alert-channel", "alert-policy", "bucket", "deny-policy", "metric-descriptor",
-    "object", "secret", "tag-binding", "tag-key", "tag-value", "transfer-job",
+COMPUTE = {
+    "compute-firewall": ("firewalls", "ComputeFirewallsDeleteRequest", "firewall", None),
+    "compute-network": ("networks", "ComputeNetworksDeleteRequest", "network", None),
+    "compute-address": ("addresses", "ComputeAddressesDeleteRequest", "address", "region"),
+    "compute-router": ("routers", "ComputeRoutersDeleteRequest", "router", "region"),
+    "compute-subnetwork": ("subnetworks", "ComputeSubnetworksDeleteRequest", "subnetwork", "region"),
+    "compute-instance": ("instances", "ComputeInstancesDeleteRequest", "instance", "zone"),
+    "compute-disk": ("disks", "ComputeDisksDeleteRequest", "disk", "zone"),
+}
+KINDS = tuple(COMPUTE) + (
+    "alert-channel", "alert-policy", "bucket", "deny-policy", "iam-role", "metric-descriptor",
+    "object", "project-binding", "secret", "service-account", "tag-binding", "tag-key", "tag-value",
+    "transfer-job",
 )
 
 
@@ -75,6 +86,32 @@ def request_for(target, properties):
         if kind == "tag-key":
             return "cloudresourcemanager", "v3", ("tagKeys", "Delete"), m.CloudresourcemanagerTagKeysDeleteRequest(name=name, etag=target["etag"]), m
         return "cloudresourcemanager", "v3", ("tagValues", "Delete"), m.CloudresourcemanagerTagValuesDeleteRequest(name=name, etag=target["etag"]), m
+    if kind in COMPUTE:
+        from googlecloudsdk.generated_clients.apis.compute.v1 import compute_v1_messages as m
+        properties.VALUES.api_endpoint_overrides.compute.Set("https://compute.googleapis.com/compute/v1/")
+        collection, request, field, scope = COMPUTE[kind]
+        # Compute addresses the original incarnation by its numeric ID; the
+        # request ID makes the single dispatch idempotent on the provider.
+        fields = {"project": target["project"], field: name, "requestId": target["requestId"]}
+        if scope:
+            fields[scope] = target["scope"]
+        return "compute", "v1", (collection, "Delete"), getattr(m, request)(**fields), m
+    if kind in ("service-account", "iam-role"):
+        from googlecloudsdk.generated_clients.apis.iam.v1 import iam_v1_messages as m
+        properties.VALUES.api_endpoint_overrides.iam.Set("https://iam.googleapis.com/")
+        if kind == "service-account":
+            return "iam", "v1", ("projects_serviceAccounts", "Delete"), m.IamProjectsServiceAccountsDeleteRequest(name="projects/-/serviceAccounts/" + name), m
+        etag = base64.b64decode(target["etag"], validate=True)
+        return "iam", "v1", ("projects_roles", "Delete"), m.IamProjectsRolesDeleteRequest(name=name, etag=etag), m
+    if kind == "project-binding":
+        from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v1 import cloudresourcemanager_v1_messages as m
+        from apitools.base.py import encoding
+        properties.VALUES.api_endpoint_overrides.cloudresourcemanager.Set("https://cloudresourcemanager.googleapis.com/")
+        # The complete reviewed policy carries the observed etag, so a concurrent
+        # change fails instead of being overwritten.
+        policy = encoding.JsonToMessage(m.Policy, json.dumps(target["body"]))
+        body = m.SetIamPolicyRequest(policy=policy, updateMask="bindings,etag")
+        return "cloudresourcemanager", "v1", ("projects", "SetIamPolicy"), m.CloudresourcemanagerProjectsSetIamPolicyRequest(resource=name, setIamPolicyRequest=body), m
     if kind == "transfer-job":
         from googlecloudsdk.generated_clients.apis.storagetransfer.v1 import storagetransfer_v1_messages as m
         properties.VALUES.api_endpoint_overrides.transfer.Set("https://storagetransfer.googleapis.com/")
@@ -87,8 +124,19 @@ def request_for(target, properties):
 def validate(target):
     if not isinstance(target, dict) or target.get("kind") not in KINDS or not target.get("name") or not target.get("project") or not target.get("account"):
         raise ValueError("invalid target")
-    if target["kind"] in ("secret", "deny-policy", "tag-key", "tag-value") and not target.get("etag"):
+    if target["kind"] in ("secret", "deny-policy", "iam-role", "tag-key", "tag-value") and not target.get("etag"):
         raise ValueError("missing etag")
+    if target["kind"] in COMPUTE:
+        if not str(target["name"]).isdigit() or len(str(target.get("requestId", ""))) != 36:
+            raise ValueError("compute deletion requires numeric identity and request id")
+        if COMPUTE[target["kind"]][3] and not target.get("scope"):
+            raise ValueError("missing location")
+    if target["kind"] == "service-account" and not str(target["name"]).isdigit():
+        raise ValueError("service accounts are deleted by unique id")
+    if target["kind"] == "project-binding":
+        body = target.get("body")
+        if not isinstance(body, dict) or not body.get("etag") or body.get("version") != 3 or not isinstance(body.get("bindings"), list):
+            raise ValueError("project policy must be complete and etag-bound")
     if target["kind"] == "bucket" and not str(target.get("metageneration", "")).isdigit():
         raise ValueError("missing metageneration")
     if target["kind"] == "object" and (not str(target.get("generation", "")).isdigit() or not target.get("bucket")):

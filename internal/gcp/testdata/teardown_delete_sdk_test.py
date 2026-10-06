@@ -15,7 +15,10 @@ sys.path[:0] = [ROOT + "/lib/third_party", ROOT + "/lib"]
 import httplib2
 from googlecloudsdk.api_lib.util import apis
 from googlecloudsdk.core.credentials import creds_context_managers
+from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v1 import cloudresourcemanager_v1_client
 from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_client
+from googlecloudsdk.generated_clients.apis.compute.v1 import compute_v1_client
+from googlecloudsdk.generated_clients.apis.iam.v1 import iam_v1_client
 from googlecloudsdk.generated_clients.apis.iam.v2 import iam_v2_client
 from googlecloudsdk.generated_clients.apis.monitoring.v3 import monitoring_v3_client
 from googlecloudsdk.generated_clients.apis.secretmanager.v1 import secretmanager_v1_client
@@ -31,14 +34,19 @@ def load(name):
 
 
 teardown = load("teardown_delete")
+RID = "11111111-2222-4333-8444-555555555555"
+POLICY = dict(etag="BwX0", version=3, bindings=[dict(role="roles/viewer", members=["user:keep@example.invalid"])])
 BASE = dict(account="operator@example.invalid", project="example-project")
 CLIENTS = {
-    "cloudresourcemanager": cloudresourcemanager_v3_client.CloudresourcemanagerV3,
-    "iam": iam_v2_client.IamV2,
-    "monitoring": monitoring_v3_client.MonitoringV3,
-    "secretmanager": secretmanager_v1_client.SecretmanagerV1,
-    "storage": storage_v1_client.StorageV1,
-    "storagetransfer": storagetransfer_v1_client.StoragetransferV1,
+    ("cloudresourcemanager", "v1"): cloudresourcemanager_v1_client.CloudresourcemanagerV1,
+    ("cloudresourcemanager", "v3"): cloudresourcemanager_v3_client.CloudresourcemanagerV3,
+    ("compute", "v1"): compute_v1_client.ComputeV1,
+    ("iam", "v1"): iam_v1_client.IamV1,
+    ("iam", "v2"): iam_v2_client.IamV2,
+    ("monitoring", "v3"): monitoring_v3_client.MonitoringV3,
+    ("secretmanager", "v1"): secretmanager_v1_client.SecretmanagerV1,
+    ("storage", "v1"): storage_v1_client.StorageV1,
+    ("storagetransfer", "v1"): storagetransfer_v1_client.StoragetransferV1,
 }
 
 
@@ -57,7 +65,7 @@ def sdk(http):
     made = []
 
     def get(api, version, **kwargs):
-        client = CLIENTS[api](get_credentials=False, http=http)
+        client = CLIENTS[(api, version)](get_credentials=False, http=http)
         made.append(client)
         return client
     with mock.patch.object(apis, "GetClientInstance", side_effect=get), mock.patch.object(creds_context_managers, "CredentialProvidersManager", return_value=contextlib.nullcontext()):
@@ -79,6 +87,16 @@ CASES = {
     "tag-binding": (dict(name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fb/tagValues/456", location="asia-south1"), "DELETE", "/v3/tagBindings/%252F%252Fstorage.googleapis.com%252Fprojects%252F_%252Fbuckets%252Fb/tagValues/456", {}, None),
     "tag-key": (dict(name="tagKeys/111", etag="k1"), "DELETE", "/v3/tagKeys/111", {"etag": ["k1"]}, None),
     "tag-value": (dict(name="tagValues/222", etag="v1"), "DELETE", "/v3/tagValues/222", {"etag": ["v1"]}, None),
+    "compute-firewall": (dict(name="7001", requestId=RID), "DELETE", "/projects/example-project/global/firewalls/7001", {"requestId": [RID]}, None),
+    "compute-network": (dict(name="7002", requestId=RID), "DELETE", "/projects/example-project/global/networks/7002", {"requestId": [RID]}, None),
+    "compute-address": (dict(name="7003", requestId=RID, scope="asia-south1"), "DELETE", "/projects/example-project/regions/asia-south1/addresses/7003", {"requestId": [RID]}, None),
+    "compute-router": (dict(name="7004", requestId=RID, scope="asia-south1"), "DELETE", "/projects/example-project/regions/asia-south1/routers/7004", {"requestId": [RID]}, None),
+    "compute-subnetwork": (dict(name="7005", requestId=RID, scope="asia-south1"), "DELETE", "/projects/example-project/regions/asia-south1/subnetworks/7005", {"requestId": [RID]}, None),
+    "compute-instance": (dict(name="7006", requestId=RID, scope="asia-south1-a"), "DELETE", "/projects/example-project/zones/asia-south1-a/instances/7006", {"requestId": [RID]}, None),
+    "compute-disk": (dict(name="7007", requestId=RID, scope="asia-south1-a"), "DELETE", "/projects/example-project/zones/asia-south1-a/disks/7007", {"requestId": [RID]}, None),
+    "service-account": (dict(name="104000000000000000001"), "DELETE", "/v1/projects/-/serviceAccounts/104000000000000000001", {}, None),
+    "iam-role": (dict(name="projects/example-project/roles/ctrldbHostMetrics_x", etag="BwX0"), "DELETE", "/v1/projects/example-project/roles/ctrldbHostMetrics_x", {"etag": ["BwX0"]}, None),
+    "project-binding": (dict(name="example-project", body=POLICY), "POST", "/v1/projects/example-project:setIamPolicy", {}, dict(policy=POLICY, updateMask="bindings,etag")),
     "transfer-job": (dict(name="transferJobs/ctrldb-staging-dr-0a1b2c3d4e5f"), "PATCH", "/v1/transferJobs/ctrldb-staging-dr-0a1b2c3d4e5f", {}, dict(projectId="example-project", transferJob=dict(status="DELETED"), updateTransferJobFieldMask="status")),
 }
 
@@ -122,6 +140,13 @@ class TeardownDeleteTest(unittest.TestCase):
             dict(kind="object", name="o", generation="1"),
             dict(kind="tag-binding", name="tagBindings/x"),
             dict(kind="instance", name="i"),
+            dict(kind="compute-disk", name="data", requestId=RID, scope="z"),
+            dict(kind="compute-disk", name="7007", scope="z"),
+            dict(kind="compute-disk", name="7007", requestId=RID),
+            dict(kind="service-account", name="host@example-project.iam.gserviceaccount.com"),
+            dict(kind="iam-role", name="projects/p/roles/r"),
+            dict(kind="project-binding", name="example-project", body=dict(bindings=[])),
+            dict(kind="project-binding", name="example-project", body=dict(etag="e", version=1, bindings=[])),
             dict(kind="secret", etag="e"),
         ]
         for extra in refused:

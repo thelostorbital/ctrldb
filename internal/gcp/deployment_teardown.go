@@ -1,0 +1,402 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+// teardownOperations isolates provider effects so ordering, identity,
+// single-dispatch and absence rules are testable without GCP.
+type teardownOperations struct {
+	now   func() time.Time
+	wait  func(context.Context, time.Duration) error
+	stage func(string)
+	read  func(teardownTarget) (teardownObservation, error)
+	// remove proves current ownership, records intent, dispatches the single
+	// deletion and records its raw result. It never retries.
+	remove func(step string, target teardownTarget) ([]byte, error)
+	record func(kind string, value any) error
+}
+
+// TeardownOutcome is the verified end state of one reviewed resource.
+type TeardownOutcome struct {
+	Step  string `json:"step"`
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+const (
+	teardownPoll       = 5 * time.Second
+	teardownOperationT = 10 * time.Minute
+	teardownAbsenceT   = 5 * time.Minute
+)
+
+// runTeardown deletes every reviewed resource in dependency order. A resource
+// already absent is verified absent twice and recorded; a present resource
+// must match its recorded identity exactly, is deleted once with a fresh
+// precondition and must then be observed absent twice. Any foreign identity,
+// failed dispatch or unconfirmed absence stops the teardown.
+func runTeardown(ctx context.Context, ops teardownOperations, review provision.TeardownReview) ([]TeardownOutcome, error) {
+	base := teardownTarget{Account: review.Account, Project: review.Project}
+	var outcomes []TeardownOutcome
+	for _, r := range review.Resources {
+		if ctx.Err() != nil {
+			return outcomes, errTeardown
+		}
+		ops.stage(r.Step)
+		state, err := teardownResource(ctx, ops, base, r)
+		if err != nil {
+			return outcomes, fmt.Errorf("%w: %s", errTeardown, r.Step)
+		}
+		outcomes = append(outcomes, TeardownOutcome{Step: r.Step, Kind: r.Kind, Name: r.Name, State: state})
+	}
+	return outcomes, nil
+}
+
+func teardownReadTarget(base teardownTarget, r provision.TeardownResource) (teardownTarget, error) {
+	t := base
+	t.Kind, t.Name = r.Kind, r.Name
+	switch r.Kind {
+	case "compute-firewall-application", "compute-firewall-admin":
+		t.Kind, t.Name = "compute-firewall", r.ID
+	case "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-instance", "compute-disk":
+		t.Name, t.Scope = r.ID, r.Location
+	case "service-account":
+		t.Name = r.ID
+	case "project-binding":
+		t.Kind, t.Name = "project-policy", base.Project
+	case "tag-binding":
+		parent, err := teardownBindingParent(r.Name)
+		if err != nil {
+			return teardownTarget{}, err
+		}
+		t.Location, t.Parent = r.Location, parent
+	}
+	if !t.validRead() {
+		return teardownTarget{}, errTeardown
+	}
+	return t, nil
+}
+
+// teardownBindingParent recovers the bound resource from a binding name
+// tagBindings/<escaped parent>/tagValues/<id>.
+func teardownBindingParent(name string) (string, error) {
+	rest, ok := strings.CutPrefix(name, "tagBindings/")
+	escaped, _, found := strings.Cut(rest, "/tagValues/")
+	if !ok || !found {
+		return "", errTeardown
+	}
+	parent, err := url.PathUnescape(escaped)
+	if err != nil || !strings.HasPrefix(parent, "//storage.googleapis.com/projects/_/buckets/") {
+		return "", errTeardown
+	}
+	return parent, nil
+}
+
+// teardownCurrent reports whether the observed resource is the recorded
+// incarnation, and returns the fresh precondition fields for deletion. Any
+// other identity at the recorded name refuses.
+type teardownCurrent struct {
+	present                       bool
+	etag, metageneration, opScope string
+	policy                        json.RawMessage
+}
+
+func teardownIdentify(r provision.TeardownResource, o teardownObservation) (teardownCurrent, error) {
+	if !o.Exists {
+		return teardownCurrent{}, nil
+	}
+	var v struct {
+		ID             string            `json:"id"`
+		Name           string            `json:"name"`
+		UniqueID       string            `json:"uniqueId"`
+		Email          string            `json:"email"`
+		Deleted        bool              `json:"deleted"`
+		Etag           string            `json:"etag"`
+		UID            string            `json:"uid"`
+		CreateTime     string            `json:"createTime"`
+		Generation     json.Number       `json:"generation"`
+		Metageneration json.Number       `json:"metageneration"`
+		Type           string            `json:"type"`
+		Status         string            `json:"status"`
+		CreationTime   string            `json:"creationTime"`
+		Bindings       []json.RawMessage `json:"bindings"`
+		Version        int               `json:"version"`
+	}
+	if json.Unmarshal(o.Resource, &v) != nil {
+		return teardownCurrent{}, errTeardown
+	}
+	c := teardownCurrent{present: true, etag: v.Etag, metageneration: v.Metageneration.String()}
+	same := false
+	switch r.Kind {
+	case "compute-firewall-application", "compute-firewall-admin", "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-instance", "compute-disk":
+		same = v.ID == r.ID && v.Name == r.Name
+	case "service-account":
+		same = v.UniqueID == r.ID && v.Email == r.Name
+	case "iam-role":
+		if v.Name == r.Name && v.Deleted {
+			return teardownCurrent{}, nil
+		}
+		same = v.Name == r.Name
+	case "secret":
+		same = teardownSameSecret(v.Name, r.Name) && teardownSameTime(v.CreateTime, r.ID)
+	case "deny-policy":
+		same = v.UID == r.ID
+	case "tag-key", "tag-value", "tag-binding", "alert-policy", "alert-channel":
+		same = v.Name == r.Name
+	case "metric-descriptor":
+		same = v.Type == r.ID
+	case "bucket":
+		same = v.Name == r.Name && v.Generation.String() == r.ID
+	case "transfer-job":
+		if v.Name == r.Name && v.Status == "DELETED" {
+			return teardownCurrent{}, nil
+		}
+		same = v.Name == r.Name && teardownSameTime(v.CreationTime, r.ID)
+	case "project-binding":
+		updated, found, err := teardownWithoutMember(o.Resource, r.Name, r.ID)
+		if err != nil || v.Version != 3 || v.Etag == "" {
+			return teardownCurrent{}, errTeardown
+		}
+		if !found {
+			return teardownCurrent{}, nil
+		}
+		c.policy = updated
+		same = true
+	}
+	if !same {
+		return teardownCurrent{}, errTeardown
+	}
+	return c, nil
+}
+
+func teardownSameSecret(observed, recorded string) bool {
+	_, a, okA := strings.Cut(observed, "/secrets/")
+	_, b, okB := strings.Cut(recorded, "/secrets/")
+	return okA && okB && a == b
+}
+
+func teardownSameTime(observed, recorded string) bool {
+	a, errA := time.Parse(time.RFC3339Nano, observed)
+	b, errB := time.Parse(time.RFC3339Nano, recorded)
+	return errA == nil && errB == nil && a.Equal(b)
+}
+
+// teardownWithoutMember returns the complete policy with exactly one member
+// removed from the bindings of one role, dropping a binding left empty. The
+// etag and every other binding are kept, so the write fails on any race.
+func teardownWithoutMember(raw []byte, role, member string) (json.RawMessage, bool, error) {
+	var policy map[string]any
+	if json.Unmarshal(raw, &policy) != nil {
+		return nil, false, errTeardown
+	}
+	bindings, _ := policy["bindings"].([]any)
+	found := false
+	kept := []any{}
+	for _, entry := range bindings {
+		binding, ok := entry.(map[string]any)
+		if !ok {
+			return nil, false, errTeardown
+		}
+		members, _ := binding["members"].([]any)
+		if binding["role"] == role && slices.Contains(members, any(member)) {
+			found = true
+			remaining := slices.DeleteFunc(slices.Clone(members), func(m any) bool { return m == member })
+			if len(remaining) == 0 {
+				continue
+			}
+			binding["members"] = remaining
+		}
+		kept = append(kept, binding)
+	}
+	policy["bindings"] = kept
+	updated, err := json.Marshal(policy)
+	return updated, found, err
+}
+
+func teardownDeleteTarget(read teardownTarget, r provision.TeardownResource, c teardownCurrent) (teardownTarget, error) {
+	t := read
+	switch t.Kind {
+	case "compute-firewall", "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-instance", "compute-disk":
+		id, err := newMonitoringRequestID()
+		if err != nil {
+			return teardownTarget{}, errTeardown
+		}
+		t.RequestID = id
+	case "project-policy":
+		t.Kind, t.Body = "project-binding", c.policy
+	case "secret", "deny-policy", "iam-role", "tag-key", "tag-value":
+		t.Etag = c.etag
+	case "bucket":
+		t.Metageneration = c.metageneration
+	case "tag-binding":
+		t.Parent = ""
+	}
+	if !t.validDelete() {
+		return teardownTarget{}, errTeardown
+	}
+	return t, nil
+}
+
+func teardownResource(ctx context.Context, ops teardownOperations, base teardownTarget, r provision.TeardownResource) (string, error) {
+	read, err := teardownReadTarget(base, r)
+	if err != nil {
+		return "", err
+	}
+	observe := func() (teardownCurrent, error) {
+		o, err := ops.read(read)
+		if err != nil {
+			return teardownCurrent{}, errTeardown
+		}
+		return teardownIdentify(r, o)
+	}
+	current, err := observe()
+	if err != nil {
+		return "", err
+	}
+	if !current.present {
+		if again, err := observe(); err != nil || again.present {
+			return "", errTeardown
+		}
+		if ops.record(r.Step+"-absent", struct {
+			Schema   string
+			Resource provision.TeardownResource
+		}{"DeploymentTeardownAbsentV1", r}) != nil {
+			return "", errTeardown
+		}
+		return "absent", nil
+	}
+	if r.Kind == "bucket" {
+		if err := teardownBucketObjects(ctx, ops, base, r); err != nil {
+			return "", err
+		}
+		if current, err = observe(); err != nil || !current.present {
+			return "", errTeardown
+		}
+	}
+	target, err := teardownDeleteTarget(read, r, current)
+	if err != nil {
+		return "", err
+	}
+	raw, err := ops.remove(r.Step, target)
+	if err != nil {
+		return "", errTeardown
+	}
+	if _, compute := teardownComputeScope[target.Kind]; compute {
+		if err := teardownComputeOperation(ctx, ops, base, target, raw); err != nil {
+			return "", err
+		}
+	}
+	// Some deletions complete asynchronously; require two consecutive absent
+	// observations within a bounded window.
+	deadline := ops.now().Add(teardownAbsenceT)
+	absent := 0
+	for absent < 2 {
+		current, err := observe()
+		switch {
+		case err != nil:
+			return "", errTeardown
+		case !current.present:
+			absent++
+			continue
+		}
+		absent = 0
+		if !ops.now().Add(teardownPoll).Before(deadline) || ops.wait(ctx, teardownPoll) != nil {
+			return "", errTeardown
+		}
+	}
+	if ops.record(r.Step+"-verified", struct {
+		Schema   string
+		Resource provision.TeardownResource
+		Response json.RawMessage
+	}{"DeploymentTeardownVerifiedV1", r, json.RawMessage(validJSONOrNull(raw))}) != nil {
+		return "", errTeardown
+	}
+	return "deleted", nil
+}
+
+// teardownComputeOperation waits for the original deletion operation.
+func teardownComputeOperation(ctx context.Context, ops teardownOperations, base teardownTarget, deleted teardownTarget, raw []byte) error {
+	var operation struct {
+		Name     string `json:"name"`
+		TargetID string `json:"targetId"`
+	}
+	if json.Unmarshal(raw, &operation) != nil || operation.Name == "" || operation.TargetID != deleted.Name {
+		return errTeardown
+	}
+	t := base
+	t.Kind, t.Name = "compute-operation", operation.Name
+	t.ScopeKind, t.Scope = teardownComputeScope[deleted.Kind], deleted.Scope
+	deadline := ops.now().Add(teardownOperationT)
+	for {
+		o, err := ops.read(t)
+		var op struct {
+			Name   string          `json:"name"`
+			Status string          `json:"status"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if err != nil || !o.Exists || json.Unmarshal(o.Resource, &op) != nil || op.Name != operation.Name || (len(op.Error) != 0 && !bytes.Equal(op.Error, []byte("null"))) {
+			return errTeardown
+		}
+		if op.Status == "DONE" {
+			return nil
+		}
+		if !ops.now().Add(teardownPoll).Before(deadline) || ops.wait(ctx, teardownPoll) != nil {
+			return errTeardown
+		}
+	}
+}
+
+// teardownBucketObjects removes every live and noncurrent object generation
+// of one recorded bucket, each by its exact generation, then requires the
+// listing to be empty. Soft-deleted objects remain billed until expiry.
+func teardownBucketObjects(ctx context.Context, ops teardownOperations, base teardownTarget, r provision.TeardownResource) error {
+	list := base
+	list.Kind, list.Name = "objects", r.Name
+	o, err := ops.read(list)
+	var listing struct {
+		Objects []struct {
+			Name       string      `json:"name"`
+			Generation json.Number `json:"generation"`
+		} `json:"objects"`
+	}
+	if err != nil || !o.Exists || json.Unmarshal(o.Resource, &listing) != nil {
+		return errTeardown
+	}
+	if ops.record(r.Step+"-objects", struct {
+		Schema  string
+		Bucket  string
+		Objects json.RawMessage
+	}{"DeploymentTeardownObjectsV1", r.Name, o.Resource}) != nil {
+		return errTeardown
+	}
+	for i, object := range listing.Objects {
+		if ctx.Err() != nil {
+			return errTeardown
+		}
+		t := base
+		t.Kind, t.Bucket, t.Name, t.Generation = "object", r.Name, object.Name, object.Generation.String()
+		if !t.validDelete() {
+			return errTeardown
+		}
+		if _, err := ops.remove(fmt.Sprintf("%s-object-%05d", r.Step, i+1), t); err != nil {
+			return errTeardown
+		}
+	}
+	o, err = ops.read(list)
+	if err != nil || !o.Exists || json.Unmarshal(o.Resource, &listing) != nil || len(listing.Objects) != 0 {
+		return errTeardown
+	}
+	return nil
+}

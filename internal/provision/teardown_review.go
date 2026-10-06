@@ -13,8 +13,10 @@ import (
 )
 
 // TeardownReviewValidity bounds how long a reviewed deletion inventory may be
-// approved and executed; every resource is re-read before its deletion anyway.
-const TeardownReviewValidity = 30 * time.Minute
+// approved and executed. It also bounds the teardown lock's authorization, so
+// it covers the provider waits of a complete teardown; every resource is
+// re-read immediately before its deletion regardless.
+const TeardownReviewValidity = 2 * time.Hour
 
 // TeardownKinds is the closed deletion vocabulary in dependency order. A kind
 // absent from this list cannot be represented in a review, so an unsupported
@@ -48,11 +50,12 @@ func TeardownKinds() []string {
 // TeardownResource names one original resource by the identity recorded when
 // apply verified it. Step is the apply step that created it.
 type TeardownResource struct {
-	Kind    string `json:"kind"`
-	Step    string `json:"step"`
-	Name    string `json:"name"`
-	ID      string `json:"id"`
-	Created string `json:"created,omitempty"`
+	Kind     string `json:"kind"`
+	Step     string `json:"step"`
+	Name     string `json:"name"`
+	ID       string `json:"id"`
+	Location string `json:"location,omitempty"`
+	Created  string `json:"created,omitempty"`
 }
 
 // TeardownRetained lists what teardown deliberately leaves in place and why.
@@ -88,6 +91,7 @@ var (
 	teardownStepID      = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	teardownProjectNum  = regexp.MustCompile(`^[1-9][0-9]{5,18}$`)
 	teardownSHA256      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	teardownLocation    = regexp.MustCompile(`^[a-z]+-[a-z]+[0-9]+(-[a-z])?$`)
 )
 
 // ParseTeardownReview accepts only canonical bytes of a complete review in
@@ -142,7 +146,8 @@ func (r TeardownReview) validate() error {
 	for _, resource := range r.Resources {
 		rank := slices.Index(kinds, resource.Kind)
 		key := resource.Kind + "\x00" + resource.Name
-		if rank < last || rank < 0 || !teardownStepID.MatchString(resource.Step) || resource.Name == "" || resource.ID == "" || len(resource.Name) > 1024 || len(resource.ID) > 256 || seen[key] {
+		located := slices.Contains([]string{"compute-address", "compute-router", "compute-subnetwork", "compute-instance", "compute-disk", "tag-binding"}, resource.Kind)
+		if rank < last || rank < 0 || !teardownStepID.MatchString(resource.Step) || resource.Name == "" || resource.ID == "" || len(resource.Name) > 1024 || len(resource.ID) > 256 || seen[key] || located != teardownLocation.MatchString(resource.Location) {
 			return rejected("teardown review resources unordered, unsupported or duplicated")
 		}
 		last = rank

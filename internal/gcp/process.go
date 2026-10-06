@@ -1208,3 +1208,33 @@ func (boundary *processBoundary) insertApplicationFirewall(ctx context.Context, 
 	}
 	return append([]byte(nil), result.Stdout...), nil
 }
+
+// runSDKTeardownRead observes one recorded teardown resource; read-only.
+func (boundary *processBoundary) runSDKTeardownRead(ctx context.Context, request runner.Request, runtime sdkRuntime, target teardownTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.validRead() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkTeardownReadProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
+// deleteTeardownResource dispatches one preconditioned deletion; no retries.
+func (boundary *processBoundary) deleteTeardownResource(ctx context.Context, runtime sdkRuntime, target teardownTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.validDelete() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", teardownDeleteProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errTeardown
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}

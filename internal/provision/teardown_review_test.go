@@ -33,7 +33,7 @@ func teardownReviewFixture(t *testing.T) TeardownReview {
 		CreatedAt: at, ValidUntil: at.Add(TeardownReviewValidity),
 		Resources: []TeardownResource{
 			{Kind: "compute-firewall-application", Step: "application-firewall", Name: "ctrldb-test-app", ID: "111"},
-			{Kind: "compute-instance", Step: "instance", Name: "projects/example-project/zones/asia-south1-a/instances/ctrldb-test", ID: "222", Created: "2026-10-07T02:00:00Z"},
+			{Kind: "compute-instance", Step: "instance", Name: "ctrldb-test", ID: "222", Location: "asia-south1-a", Created: "2026-10-07T02:00:00Z"},
 			{Kind: "compute-network", Step: "network", Name: "ctrldb-test-vpc", ID: "333"},
 		},
 		Retained: []TeardownRetained{{Name: "example-project-ctrldb-control", Reason: "permanent control storage"}},
@@ -70,6 +70,8 @@ func TestTeardownReviewRefusesUnsupportedOrUnsafeInventories(t *testing.T) {
 		"unsupported kind":     func(r *TeardownReview) { r.Resources[1].Kind = "control-bucket" },
 		"dependency order":     func(r *TeardownReview) { r.Resources[0], r.Resources[2] = r.Resources[2], r.Resources[0] },
 		"missing identity":     func(r *TeardownReview) { r.Resources[1].ID = "" },
+		"missing zone":         func(r *TeardownReview) { r.Resources[1].Location = "" },
+		"global with location": func(r *TeardownReview) { r.Resources[2].Location = "asia-south1" },
 		"duplicate":            func(r *TeardownReview) { r.Resources[2] = r.Resources[1] },
 		"bad project number":   func(r *TeardownReview) { r.ProjectNumber = "example" },
 		"incomplete retention": func(r *TeardownReview) { r.Retained[0].Reason = "" },

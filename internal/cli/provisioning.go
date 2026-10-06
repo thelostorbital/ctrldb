@@ -37,6 +37,12 @@ func (run *invocation) provisioning(args []string) int {
 	if len(args) > 0 && args[0] == "apply" {
 		return run.provisioningApply(args[1:])
 	}
+	if len(args) > 0 && args[0] == "teardown-review" {
+		return run.provisioningTeardownReview(args[1:])
+	}
+	if len(args) > 0 && args[0] == "teardown" {
+		return run.provisioningTeardown(args[1:])
+	}
 	if len(args) > 0 && args[0] == "escrow-readers" {
 		return run.escrowReaders(args[1:])
 	}

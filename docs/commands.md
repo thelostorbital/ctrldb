@@ -269,6 +269,48 @@ fixture provider and loopback host transports. Live acceptance in a disposable
 project, including reboot, delivered-alert proof and a connection from a real
 application VM, is still required.
 
+## Delete a disposable deployment
+
+Teardown removes one completed deployment whose manifest class is
+`disposable`. It never selects anything by name alone: every resource comes
+from the original apply's own verified records in its `--state-dir`.
+
+```sh
+ctrldb provision teardown-review --state-dir /abs/state --apply-operation op-<id> \
+  --gcloud /abs/path/to/gcloud --output /abs/teardown-review.json
+```
+
+The review lists each recorded resource with its original identity (numeric
+ID, unique ID, generation, UID or creation time) and its current state. A
+resource whose current identity differs from the record stops the review. The
+review is valid for two hours and states what is retained: the permanent
+control and audit buckets, enabled APIs, and soft-deleted backup objects, which
+remain billed until their soft-delete period ends.
+
+```sh
+ctrldb provision teardown --review /abs/teardown-review.json --state-dir /abs/state \
+  --gcloud /abs/path/to/gcloud --confirm-review <sha256> \
+  --confirm-environment <environment> --confirm-operation op-<id>
+```
+
+Deletion is a live mutation and is refused unless live apply is enabled for the
+build. It reopens the original control storage from the apply's records and
+takes the environment lock as a new operation. It then deletes in dependency
+order: application firewall, DR transfer job, alert policies, channel and
+metric descriptors, VM, disks, project bindings, custom roles, deny policies,
+tag bindings, buckets (every object generation first), tag values and key,
+secrets, service accounts, administrative firewall, address, router, subnets
+and network. Each resource is re-read immediately before its single deletion
+and must still be the recorded incarnation. Afterwards it must be observed
+absent twice. An already-absent resource is recorded as absent. Any mismatch,
+failed dispatch or unconfirmed absence stops with the lock held and every
+record kept. The lock is released only after the teardown's terminal intent
+is recorded.
+
+**Verification status:** exercised against the fixture provider only. Deleting
+the deny policies that protect backup storage needs an owner decision before
+live use.
+
 ## Inspect a disposable harness
 
 ```sh

@@ -22,6 +22,9 @@ func hostAccessSDKReply(t *testing.T, state *storageFactorySDKState, program str
 	if json.Unmarshal(payload, &target) != nil || !target.valid() || state.Instance == nil {
 		t.Fatal("host access target")
 	}
+	if strings.HasPrefix(target.Kind, "host-metrics-") {
+		return hostMetricsSDKReply(t, state, target, persist), true
+	}
 	if target.Kind == "host-read-role" {
 		if state.HostReadRole != nil {
 			t.Fatal("role replay")

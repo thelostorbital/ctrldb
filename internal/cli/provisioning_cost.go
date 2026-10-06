@@ -20,6 +20,15 @@ import (
 )
 
 func (run *invocation) provisioningCost(args []string) int {
+	return run.provisioningCostWith(args, nil)
+}
+
+// approvedCostAction receives the plan, approval and freshly observed cost
+// components only after they matched the exact approved quantities and
+// subtotal. The pricing context remains valid for the callback's admission.
+type approvedCostAction func(ctx context.Context, client *gcp.ReadClient, plan provision.Plan, approval control.DeploymentApproval, components gcp.DeploymentCostComponents, seconds int64) int
+
+func (run *invocation) provisioningCostWith(args []string, action approvedCostAction) int {
 	set := newFlagSet("provision cost", run.stderr)
 	path := set.String("plan", "", "saved deployment review artifact")
 	account := set.String("account", "", "explicit account matching the reviewed plan")
@@ -482,6 +491,9 @@ func (run *invocation) provisioningCost(args []string) int {
 					if err != nil {
 						run.errorf("cost approval or provider observations expired before output")
 						return ExitStalePlan
+					}
+					if action != nil {
+						return action(ctx, client, plan, approval, components, *seconds)
 					}
 					if *asJSON {
 						return run.writeJSON(json.RawMessage(approvalReview))

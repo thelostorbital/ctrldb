@@ -121,5 +121,8 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 	if channel.ServeProtection(initialized, input.Configuration()) != nil {
 		return fail("controller session ended without terminal closure; preserve claim and receipts")
 	}
-	return fail("terminal operation closure is not implemented; preserve claim and receipts")
+	// The signed boot grant is installed and self-verified for this claim. The
+	// controller still verifies quiescence before releasing cloud ownership.
+	_, _ = fmt.Fprintln(diagnostics, "normal-operation grant installed")
+	return 0
 }

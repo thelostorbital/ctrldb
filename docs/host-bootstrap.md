@@ -66,12 +66,13 @@ existing links, unsafe directories, drift, and repeated or concurrent attempts.
 An ambiguous result preserves effects; the adapter never retries or disables
 units to compensate.
 
-The returned observation permits checking the enabled state. It does not reuse
-the disabled bootstrap state, release ownership, or certify reboot safety.
-This boundary is not yet connected to CLI apply: completed backup protection,
-boot-time disk/configuration verification, a durable normal-operation handoff,
-and disposable reboot acceptance are still required. Container restart policy
-alone does not satisfy those requirements.
+Activation does **not** use that path. The engine stays disabled. Instead the
+same single boot-transition attempt installs a verified boot guard and the
+health and backup timers (see [host automation](host-automation.md)): at boot
+the guard runs the full `inspect-boot` verification of the signed grant,
+configuration files, disk, release, runtime, original resources and TLS, and
+starts the engine only if it passes. Container restart policy alone is not
+relied on. Disposable reboot acceptance is still required.
 
 The request and reply follow the
 [systemd v255 Manager API](https://github.com/systemd/systemd/blob/v255/man/org.freedesktop.systemd1.xml).
@@ -232,7 +233,8 @@ A shared attempt flag and create-only records prevent copied handles from
 repeating dispatch. Partial results are recorded under original claim custody
 even after cancellation; a replaced claim refuses that write.
 
-The command channel orders escrow, storage, then one backup dispatch while
+The command channel orders escrow, storage, application access (see
+[application access](application-access.md)), then one backup dispatch while
 ownership refreshes continue. Both controller layers bind the backup permit to
 the exact previously verified storage receipt. Report validation reconstructs
 the original fixed command bytes and retains valid partial failures without

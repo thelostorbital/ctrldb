@@ -18,7 +18,9 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 )
 
 type protectionExchangeAuthority struct {
@@ -31,7 +33,15 @@ type protectionExchangeAuthority struct {
 
 func (a *protectionExchangeAuthority) RecordOwnership(_ context.Context, _ ControllerOwnershipAcknowledgement) error {
 	a.recorded++
-	if len(a.results) == 3 && (a.fault != "observations" || a.observations == 7) {
+	switch {
+	case a.fault == "activation-before-pitr":
+		// Stop only after the proposal was observed and a refresh passed.
+		if a.continuity.activationReady != nil {
+			a.cancel()
+		}
+	case strings.HasPrefix(a.fault, "activation"):
+		// The exchange itself ends on the activation result.
+	case len(a.results) == 4 && (a.fault != "observations" || a.observations == 7):
 		a.cancel()
 	}
 	return nil
@@ -52,6 +62,9 @@ func (a *protectionExchangeAuthority) ObserveHostFrame(_ context.Context, f Cont
 }
 func (a *protectionExchangeAuthority) IssueProtection(ctx context.Context, kind string) ([]byte, []byte, error) {
 	a.issuedKinds = append(a.issuedKinds, kind)
+	if a.fault == "pending-escrow" && kind == "escrow" && len(a.issuedKinds) <= 2 {
+		return nil, nil, ErrProtectionPending
+	}
 	if a.fault == "stalled-issuer" {
 		<-ctx.Done()
 		return nil, nil, ctx.Err()
@@ -83,6 +96,13 @@ func (a *protectionExchangeAuthority) IssueProtection(ctx context.Context, kind 
 			return nil, nil, err
 		}
 		permit = PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ExpiresAt: r.ExpiresAt}, ProtectionSHA256: strings.Repeat("c", 64), ObservedAt: now, ValidUntil: until}
+	}
+	if kind == "access" {
+		desired, err := host.RenderProvisionedAccess(c.input.configuration)
+		if err != nil {
+			return nil, nil, err
+		}
+		permit = AccessProtectionPermit{Schema: "HostAccessProtectionV1", ClaimSHA256: c.claim, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: strings.Repeat("c", 64), ProjectNumber: "12345", ObservedAt: now, ValidUntil: until}
 	}
 	if kind == "backup" {
 		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
@@ -119,7 +139,7 @@ func (a *protectionExchangeAuthority) BeforeProtection(_ context.Context, kind s
 func protectionPeer(server net.Conn, c *controllerContinuity, fault string, commands chan<- string, timeout time.Duration) {
 	defer func() { _ = server.Close() }()
 	_ = server.SetDeadline(time.Now().Add(timeout))
-	initialized, pending := false, false
+	initialized, pending, readyPending := false, false, false
 	var escrowReceipt json.RawMessage
 	for {
 		frame, err := readControllerFrame(server)
@@ -136,6 +156,12 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			ack := ControllerOwnershipAcknowledgement{"HostControllerOwnershipRecordedV1", c.claim, p.Sequence, hex.EncodeToString(sum[:])}
 			if writeControllerFrame(server, "ownership-recorded", ack) != nil {
 				return
+			}
+			if readyPending {
+				readyPending = false
+				if writeControllerFrame(server, "activation-ready", ActivationReady{"HostActivationReadyV1", c.claim, activationDigests(c.input)}) != nil {
+					return
+				}
 			}
 			if !initialized {
 				initialized = true
@@ -198,6 +224,20 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "storage", receipt, true, false}) != nil {
 				return
 			}
+		case "access":
+			commands <- frame.Kind
+			var permit AccessProtectionPermit
+			if json.Unmarshal(frame.Document, &permit) != nil {
+				return
+			}
+			desired, err := host.RenderProvisionedAccess(c.input.configuration)
+			if err != nil {
+				return
+			}
+			receipt, _ := json.Marshal(testAccessReceipt(permit, desired, time.Now().UTC()))
+			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "access", receipt, true, false}) != nil {
+				return
+			}
 		case "backup":
 			commands <- frame.Kind
 			var permit PBMBackupPermit
@@ -216,7 +256,7 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "backup", receipt, fault != "backup-partial", false}) != nil {
 				return
 			}
-			if fault == "observations" {
+			if fault == "observations" || strings.HasPrefix(fault, "activation") {
 				for i, status := range []string{"not-observed", "running", "done"} {
 					report := backupProgressReport(c.claim, r, uint64(i+1), status, time.Now().UTC())
 					if writeControllerFrame(server, "backup-observation", report) != nil {
@@ -237,12 +277,72 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 				if writeControllerFrame(server, "backup-observation", window) != nil {
 					return
 				}
+				// Respect the controller's bounded frame queue: propose after the
+				// next refresh rather than in the same burst as the observations.
+				readyPending = strings.HasPrefix(fault, "activation")
 
+			}
+		case "activate":
+			commands <- frame.Kind
+			sum := sha256.Sum256(frame.Document)
+			result := activationResultEvent{"HostControllerActivationResultV1", ActivationResult{"HostActivationResultV1", c.claim, hex.EncodeToString(sum[:]), automationFor(frame.Document, keyPin(c.key)), time.Now().UTC()}, fault != "activation-failed"}
+			// A host claiming success without a verified boot guard and timers
+			// would not survive a reboot; the controller must reject the report.
+			result.Receipt.Automation.Verified = fault != "activation-unbooted"
+			if writeControllerFrame(server, "activation-result", result) != nil {
+				return
 			}
 		default:
 			return
 		}
 	}
+}
+
+// activationDigests returns valid boot file digests for the runner input: the
+// derivable entries are recomputed and every private file shares one CA digest.
+func activationDigests(input ValidatedRunnerInput) []BootFileDigest {
+	layout, _ := hostlayout.New(input.engine.StackDirectory(), input.engine.DataMount())
+	stack, _ := host.RenderStack(input.address, input.input.Request.ReplicaSet, layout)
+	var files []BootFileDigest
+	for _, path := range bootFilePaths() {
+		data := []byte(activationSecret)
+		switch path {
+		case "config/mongod.json":
+			data = stack.MongodJSON()
+		case "engine/containerd.toml":
+			data = input.engine.ContainerdTOML()
+		case "engine/daemon.json":
+			data = input.engine.DaemonJSON()
+		}
+		sum := sha256.Sum256(data)
+		files = append(files, BootFileDigest{path, hex.EncodeToString(sum[:])})
+	}
+	return files
+}
+
+func (a *protectionExchangeAuthority) IssueActivation(_ context.Context, ready ActivationReady) ([]byte, []byte, error) {
+	a.issuedKinds = append(a.issuedKinds, "activate")
+	c := a.continuity
+	r := c.admission.Request
+	in := c.input
+	now := time.Now().UTC()
+	grant := BootAuthorization{Schema: "HostBootAuthorizationV1", OperationID: r.OperationID, ClaimSHA256: c.claim, ProtectionSHA256: strings.Repeat("e", 64), CompletionSHA256: strings.Repeat("f", 64), IssuedAt: now, InstallBefore: now.Add(30 * time.Second)}
+	g := &grant.Configuration
+	g.Resources, g.RuntimeSHA256 = bootIdentityFixture(), hostruntime.CatalogSHA256()
+	g.PrivateAddress, g.ReplicaSet, g.MemberDNS = in.address.String(), r.ReplicaSet, r.MemberDNS
+	g.ManifestSHA256, g.BundleSHA256, g.EngineSHA256, g.FilesystemUUID = r.ManifestSHA256, r.BundleSHA256, r.EngineSHA256, r.FilesystemUUID
+	g.StackDirectory, g.DataMount, g.Files = in.engine.StackDirectory(), in.engine.DataMount(), ready.Files
+	raw, err := json.Marshal(grant)
+	if err != nil {
+		return nil, nil, err
+	}
+	return raw, ed25519.Sign(a.key, raw), nil
+}
+func (a *protectionExchangeAuthority) BeforeActivation(_ context.Context, document, signature []byte) error {
+	a.beforeKinds = append(a.beforeKinds, "activate")
+	document[0] ^= 1
+	signature[0] ^= 1
+	return nil
 }
 func protectionInputFixture(t *testing.T) (ValidatedRunnerInput, RunnerInput, ed25519.PublicKey, ed25519.PrivateKey) {
 	t.Helper()
@@ -293,10 +393,10 @@ func protectionInputFixture(t *testing.T) (ValidatedRunnerInput, RunnerInput, ed
 
 func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 	input, runner, public, key := protectionInputFixture(t)
-	for _, fault := range []string{"valid", "observations", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
+	for _, fault := range []string{"valid", "pending-escrow", "observations", "activation", "activation-failed", "activation-unbooted", "activation-before-pitr", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
-			commands := make(chan string, 4)
+			commands := make(chan string, len(protectionKinds)+4)
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			request := runner.Request
@@ -306,9 +406,12 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 			a := &protectionExchangeAuthority{ownershipExchangeAuthority: &ownershipExchangeAuthority{key: key, cancel: cancel}, continuity: c, fault: fault}
 			done := make(chan struct{})
 			go func() { defer close(done); protectionPeer(server, c, fault, commands, 8*time.Second) }()
+			// The PITR byte verifier is exercised separately; activation faults
+			// start from its durably recorded result unless testing its absence.
+			c.pitrRecorded = fault == "activation" || fault == "activation-failed" || fault == "activation-unbooted"
 			out := AdmissionExchangeOutcome{continuity: c}
-			if out.MaintainOwnership(ctx, a) == nil {
-				t.Fatal("protection exchange claimed completion")
+			if err := out.MaintainOwnership(ctx, a); (err == nil) != (fault == "activation") {
+				t.Fatal("completion reported without exactly one verified activation", err)
 			}
 			<-done
 			close(commands)
@@ -316,24 +419,40 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 			for kind := range commands {
 				sent = append(sent, kind)
 			}
-			if fault == "valid" || fault == "observations" {
+			if fault == "pending-escrow" && (len(a.issuedKinds) < 3 || !slices.Equal(a.issuedKinds[:3], []string{"escrow", "escrow", "escrow"}) || a.recorded < 3) {
+				t.Fatal("pending evidence was not retried on later refreshes", a.issuedKinds, a.recorded)
+			}
+			if strings.HasPrefix(fault, "activation") {
+				want := []string{"escrow", "storage", "access", "backup", "activate"}
+				if fault == "activation-before-pitr" {
+					want = want[:4]
+				}
+				if !slices.Equal(sent, want) || c.protectionCompleted != 4 || (fault == "activation") != c.activated {
+					t.Fatal("activation dispatch", sent, c.activated, c.protectionCompleted)
+				}
+				return
+			}
+			if fault == "valid" || fault == "pending-escrow" || fault == "observations" {
 				if fault == "observations" && (!c.backupState.Complete() || !c.backupState.BridgeObserved() || !c.backupState.WindowObserved() || a.observations != 7) {
 					t.Fatal("backup observations not accepted", a.observations)
 				}
-				if !slices.Equal(sent, []string{"escrow", "storage", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 3 {
+				// Later commands also dispatch on result frames, so refreshes do not
+				// scale with kinds: escrow's deferred receipt needs a second refresh
+				// and completion is observed on a third, which proves continuity.
+				if !slices.Equal(sent, []string{"escrow", "storage", "access", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 4 {
 					t.Fatalf("missing sequential dispatch or continued ownership: %v %v %d %d", sent, a.results, a.recorded, c.protectionCompleted)
 				}
 			} else if strings.HasPrefix(fault, "backup-") {
-				expected := []string{"escrow", "storage", "backup"}
+				expected := []string{"escrow", "storage", "access", "backup"}
 				if fault == "backup-storage" {
-					expected = expected[:2]
+					expected = expected[:3]
 				}
-				if !slices.Equal(sent, expected) || c.protectionCompleted != 2 {
+				if !slices.Equal(sent, expected) || c.protectionCompleted != 3 {
 					t.Fatal("backup failure dispatched or advanced", sent, c.protectionCompleted)
 				}
-				resultCount := 2
+				resultCount := 3
 				if fault == "backup-partial" {
-					resultCount = 3
+					resultCount = 4
 				}
 				if len(a.results) != resultCount {
 					t.Fatal("partial evidence lost or corrupt receipt persisted", a.results)

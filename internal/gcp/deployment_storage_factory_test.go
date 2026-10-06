@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +26,10 @@ type storageFactorySDKState struct {
 	Installation                   *deploymentHostFixture
 	RealClock                      bool
 	HostReadRole, HostReadPolicy   map[string]any
+	HostMetricsRole, MetricsPolicy map[string]any
+	EscrowRole                     map[string]any
+	EscrowSecrets, EscrowPolicies  map[string]map[string]any
+	Backup                         map[string]json.RawMessage
 	Identities                     map[string]provisionedIdentityWire
 	SDK, Fault                     string
 	ClockStart, WallStart          time.Time
@@ -42,6 +47,8 @@ type storageFactorySDKState struct {
 	Router                         map[string]any
 	Routes                         []map[string]any
 	Events                         []string
+	DisabledServices               []string
+	ServiceOperationReads          int
 }
 
 // Child of the ordinary SDK process boundary. This uses the already-built Go
@@ -96,6 +103,45 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		}
 	}
 	switch args[3] {
+	case sdkServiceUsageReadProgram:
+		var request serviceUsageReadTarget
+		if json.Unmarshal(payload, &request) != nil || !request.valid() {
+			exit(94)
+		}
+		reply := map[string]any{"schema": "ServiceUsageV1", "account": request.Account, "project": request.Project, "projectNumber": request.ProjectNumber}
+		if request.Operation != "" {
+			reply["operation"] = request.Operation
+			state.ServiceOperationReads++
+			reply["done"], reply["failed"] = state.ServiceOperationReads > 1, state.Fault == "network-services-failed"
+		} else {
+			reply["services"] = request.Services
+			states := map[string]string{}
+			for _, s := range request.Services {
+				states[s] = "ENABLED"
+				if slices.Contains(state.DisabledServices, s) {
+					states[s] = "DISABLED"
+				}
+			}
+			reply["states"] = states
+		}
+		persist()
+		output = reply
+	case serviceUsageEnableProgram:
+		var request serviceUsageEnableTarget
+		if json.Unmarshal(payload, &request) != nil || !request.valid() || !slices.Equal(request.Services, state.DisabledServices) {
+			exit(95)
+		}
+		state.Events = append(state.Events, "services:"+strings.Join(request.Services, ","))
+		if state.Fault != "network-services-failed" {
+			state.DisabledServices = nil
+		}
+		persist()
+		output = map[string]any{"name": "operations/acf.p2-1072-synthetic", "metadata": map[string]any{}}
+		if state.Fault == "network-services-uncertain" {
+			encoded, _ := json.Marshal(output)
+			_, _ = os.Stdout.Write(encoded)
+			exit(23)
+		}
 	case sdkPricingCatalogProgram:
 		var request sdkPricingCatalogTarget
 		if json.Unmarshal(payload, &request) != nil || request.Account != "operator@example.invalid" || request.Project != "example-project" || request.PageToken != "" || state.PricingPages[request.Service] == nil {
@@ -322,7 +368,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 }
 
 func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
-	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"})
+	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"})
 }
 func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, faults []string) {
 	var executor *provision.HostExecutorReview
@@ -366,6 +412,9 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
 			c.evidenceTTL = 2 * time.Minute
 			state := storageFactorySDKState{PricingPages: refreshedCostPages(t, parts), Installation: artifacts, RealClock: artifacts != nil, SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
+			if strings.HasPrefix(fault, "network-services") {
+				state.DisabledServices = []string{"monitoring.googleapis.com", "storagetransfer.googleapis.com"}
+			}
 			audit, _ := p.AuditBucketRequest(at)
 			bucket, _ := p.ControlBucketRequest(at)
 			names := []string{}

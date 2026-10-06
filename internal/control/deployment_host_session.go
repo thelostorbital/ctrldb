@@ -1,0 +1,88 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package control
+
+import (
+	"context"
+	"crypto/ed25519"
+	"io"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+)
+
+// DeploymentHostGate is the production provider boundary for one enrolled host
+// session. Implementations must freshly verify approval, credentials, exact
+// permissions, original VM custody, installed release and enrollment readback
+// before answering, and must answer within an ownership window: long provider
+// reads belong in separately bounded collection, never inside these calls.
+type DeploymentHostGate interface {
+	deploymentHostRevalidator
+	deploymentHostProtectionGate
+	deploymentHostActivationGate
+}
+
+// DeploymentHostSessionOptions binds one runner input, controller key and
+// authenticated stream to the original continuous environment owner.
+type DeploymentHostSessionOptions struct {
+	Owner         *DeploymentOwnership
+	RunnerInput   []byte
+	ControllerKey ed25519.PrivateKey
+	Directory     StateDirectory
+	Gate          DeploymentHostGate
+	Clock         func() time.Time
+	Stream        io.ReadWriteCloser
+	PITR          hostoperation.PITRByteVerifier
+}
+
+// DeploymentHostSessionProgress reports only durably recorded milestones. None
+// of these values proves protected backups, quiescence or permission to
+// release the original environment lock.
+type DeploymentHostSessionProgress struct {
+	AdmissionDispatched, ClaimRecorded bool
+	Initialized, ProtectionReady       bool
+	PITRBytesRecorded, Activated       bool
+	ProtectionCompleted                int
+	BackupObservations                 uint64
+}
+
+// RunDeploymentHostSession performs one admission exchange and maintains the
+// original ownership over the stream until it ends. It never retries,
+// reconnects, clears host claims or releases ownership; any return requires the
+// caller to preserve every record and investigate before another attempt.
+func RunDeploymentHostSession(ctx context.Context, o DeploymentHostSessionOptions) (DeploymentHostSessionProgress, error) {
+	var progress DeploymentHostSessionProgress
+	if o.Stream == nil {
+		return progress, invalidBootstrapRecord("host session stream unavailable")
+	}
+	if ctx == nil || ctx.Err() != nil || o.Owner == nil || o.Gate == nil || o.Clock == nil {
+		_ = o.Stream.Close()
+		return progress, invalidBootstrapRecord("host session admission unavailable")
+	}
+	a, err := newDeploymentHostAdmission(o.Owner, o.RunnerInput, o.ControllerKey, o.Directory, o.Gate, o.Clock)
+	if err != nil {
+		_ = o.Stream.Close()
+		return progress, err
+	}
+	input, err := hostoperation.ParseRunnerInput(o.RunnerInput, o.Clock().UTC())
+	if err != nil {
+		_ = o.Stream.Close()
+		return progress, invalidBootstrapRecord("host session runner input")
+	}
+	public := ed25519.PublicKey(a.public)
+	out, err := input.ExchangeAdmission(ctx, o.Stream, public, a)
+	if err == nil {
+		if o.PITR != nil {
+			err = out.MaintainOwnershipWithPITRBytes(ctx, a, o.PITR)
+		} else {
+			err = out.MaintainOwnership(ctx, a)
+		}
+	}
+	a.mu.Lock()
+	progress = DeploymentHostSessionProgress{AdmissionDispatched: a.dispatched, ClaimRecorded: a.recorded, Initialized: a.initialized, ProtectionReady: a.protectionReady, ProtectionCompleted: a.protectionCompleted, BackupObservations: a.backupState.Sequence(), PITRBytesRecorded: a.backupBytesRecorded, Activated: a.activation.done}
+	a.mu.Unlock()
+	if err == nil && !progress.Activated {
+		err = invalidBootstrapRecord("host session ended without verified activation; preserve records and investigate")
+	}
+	return progress, err
+}

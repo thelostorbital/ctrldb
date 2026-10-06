@@ -39,7 +39,7 @@ func TestObserverOptionsPinPrivateTransportAndCredentials(t *testing.T) {
 	if *opts.RetryReads || *opts.RetryWrites || *opts.MaxAdaptiveRetries != 0 || *opts.MaxPoolSize != 1 || *opts.MaxConnecting != 1 || *opts.ConnectTimeout != 5*time.Second || *opts.ServerSelectionTimeout != 5*time.Second || *opts.Timeout != 5*time.Second {
 		t.Fatal("connection/retry bounds changed")
 	}
-	if _, ok := opts.Dialer.(loopbackDialer); !ok {
+	if d, ok := opts.Dialer.(fixedDialer); !ok || d.endpoint != "127.0.0.1:27017" {
 		t.Fatal("unrestricted dialer")
 	}
 	if _, ok := opts.LoggerOptions.Sink.(discardLog); !ok {
@@ -129,13 +129,13 @@ func TestObserverTLSRejectsWrongAuthorityAndServerIdentity(t *testing.T) {
 
 func TestObserverDialerCannotEscapeLoopbackOrUseCancelledContext(t *testing.T) {
 	for _, target := range []string{"localhost:27017", "127.0.0.1:27018", "10.20.0.2:27017", "[::1]:27017", "db.example.internal:27017"} {
-		if conn, err := (loopbackDialer{}).DialContext(context.Background(), "tcp", target); err == nil || conn != nil {
+		if conn, err := (fixedDialer{"127.0.0.1:27017"}).DialContext(context.Background(), "tcp", target); err == nil || conn != nil {
 			t.Fatal("unapproved destination admitted")
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if conn, err := (loopbackDialer{}).DialContext(ctx, "tcp", "127.0.0.1:27017"); !errors.Is(err, errObservation) || conn != nil {
+	if conn, err := (fixedDialer{"127.0.0.1:27017"}).DialContext(ctx, "tcp", "127.0.0.1:27017"); !errors.Is(err, errObservation) || conn != nil {
 		t.Fatal("cancelled dial not refused")
 	}
 	if _, err := ObservePBM(ctx, Identity{}, nil, host.Secret{}); !errors.Is(err, errObservation) {

@@ -925,7 +925,14 @@
         "criticalOverride": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,62}$" }
+          "items": {
+            "type": "string",
+            "enum": [
+              "vm_heartbeat", "cpu_pressure", "memory_pressure", "filesystem_full", "mongodb_primary",
+              "pbm_agent", "pitr_stopped", "backup_stale", "pitr_lag", "backup_failed", "backup_missed",
+              "health_probe_failed", "tls_expiring_60", "tls_expiring_30", "tls_expiring_14"
+            ]
+          }
         }
       }
     },

@@ -20,7 +20,17 @@ type approvedPrivateNetwork struct {
 	hostInstaller                         *deploymentHostInstaller
 	hostVolume                            *deploymentHostVolume
 	hostEnrollment                        *deploymentHostEnrollment
+	hostRuntime                           *deploymentHostRuntime
+	escrow                                *deploymentEscrowStage
+	hostSession                           *deploymentHostSession
+	backup                                *deploymentBackupStage
 	hostAccess                            *deploymentHostAccessStage
+	hostMetrics                           *deploymentHostAccessStage
+	closing                               bool
+	monitoringStarted                     bool
+	servicesStarted, servicesVerified     bool
+	drStarted                             bool
+	applicationFirewallStarted            bool
 	hostVM                                control.DeploymentInstanceEvidence
 	instanceStarted                       bool
 	instanceDisks                         control.DeploymentDiskEvidence
@@ -194,7 +204,7 @@ func (p *approvedPrivateNetwork) RevalidateNetwork(ctx context.Context, scope co
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.poison(&err)
-	if p.phase != "" || r.ResourceID != "network" {
+	if p.phase != "" || !p.servicesVerified || r.ResourceID != "network" {
 		return nil, time.Time{}, errNetworkInsert
 	}
 	until, err = p.admit(ctx, scope, r, id, evidence)
@@ -352,16 +362,19 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 }
 
 type approvedDeploymentPrerequisites struct {
-	HostInstallation, HostVolume, HostEnrollment []byte
-	HostReadRole, HostReadBinding                control.DeploymentHostAccessEvidence
-	Instance                                     control.DeploymentInstanceEvidence
-	BootDisk, DataDisk                           control.DeploymentDiskEvidence
-	Firewall                                     control.DeploymentAdminFirewallEvidence
-	Network                                      control.DeploymentPrivateNetworkEvidence
-	Router                                       control.DeploymentRouterEvidence
-	Address                                      control.DeploymentAddressEvidence
-	Host, Transfer                               control.DeploymentIdentityEvidence
-	provider                                     *approvedPrivateNetwork
+	HostInstallation, HostVolume, HostRuntime, HostEnrollment []byte
+	HostReadRole, HostReadBinding                             control.DeploymentHostAccessEvidence
+	Escrow                                                    control.DeploymentEscrowEvidence
+	BackupStorage                                             control.DeploymentBackupStorageEvidence
+	HostMetrics                                               control.DeploymentHostMetricsEvidence
+	Instance                                                  control.DeploymentInstanceEvidence
+	BootDisk, DataDisk                                        control.DeploymentDiskEvidence
+	Firewall                                                  control.DeploymentAdminFirewallEvidence
+	Network                                                   control.DeploymentPrivateNetworkEvidence
+	Router                                                    control.DeploymentRouterEvidence
+	Address                                                   control.DeploymentAddressEvidence
+	Host, Transfer                                            control.DeploymentIdentityEvidence
+	provider                                                  *approvedPrivateNetwork
 }
 
 func (o *approvedDeploymentOwnership) createNetworking(ctx context.Context, egress bool) (control.DeploymentPrivateNetworkEvidence, control.DeploymentRouterEvidence, control.DeploymentAddressEvidence, []byte, error) {
@@ -402,6 +415,9 @@ func (o *approvedDeploymentOwnership) createPrerequisites(ctx context.Context, e
 		return result, nil, err
 	}
 	provider := &approvedPrivateNetwork{owner: o, policy: policy, seeds: seeds, plan: plan}
+	if _, err = provider.enableDeploymentServices(ctx); err != nil {
+		return result, nil, err
+	}
 	result.Network, response, err = control.CreateDeploymentPrivateNetwork(ctx, control.DeploymentPrivateNetworkOptions{Owner: o.binding, Approval: g.approval, Provider: provider, Directory: g.journal.directory, Clock: g.read.clock})
 	if err == nil && egress {
 		provider.routerParents = result.Network
@@ -428,9 +444,18 @@ func (o *approvedDeploymentOwnership) createPrerequisites(ctx context.Context, e
 }
 
 func (p *approvedPrivateNetwork) PrepareDeploymentResource(ctx context.Context, s control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e control.OwnershipEvidence, n control.DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
+	if accessSecretKind(r.ResourceID) || accessBindingKind(r.ResourceID) {
+		return p.PrepareEscrow(ctx, s, r, id, e, n)
+	}
 	switch r.ResourceID {
+	case "backup-tag-key", "backup-tag-home", "backup-tag-dr", "backup", "dr-backup", "backup-iam", "dr-backup-iam", "backup-tag-binding", "dr-backup-tag-binding", "backup-deny", "dr-backup-deny":
+		return p.PrepareBackupStorage(ctx, s, r, id, e, n)
+	case "escrow-writer", "escrow-root", "escrow-root-binding", "escrow-pbm", "escrow-pbm-binding", "escrow-keyfile", "escrow-keyfile-binding", "escrow-cakey", "escrow-cakey-binding":
+		return p.PrepareEscrow(ctx, s, r, id, e, n)
 	case "host-read-role", "host-read-binding":
 		return p.PrepareHostAccess(ctx, s, r, id, e, n)
+	case "host-metrics-role", "host-metrics-binding":
+		return p.PrepareHostMetrics(ctx, s, r, id, e, n)
 	case "instance":
 		return p.PrepareInstance(ctx, s, r, id, e, n)
 	case "admin-firewall":
@@ -445,9 +470,18 @@ func (p *approvedPrivateNetwork) PrepareDeploymentResource(ctx context.Context, 
 	return nil, time.Time{}, errNetworkInsert
 }
 func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b []byte) ([]byte, error) {
+	if accessSecretKind(r.ResourceID) || accessBindingKind(r.ResourceID) {
+		return p.InsertEscrow(ctx, r, id, b)
+	}
 	switch r.ResourceID {
+	case "backup-tag-key", "backup-tag-home", "backup-tag-dr", "backup", "dr-backup", "backup-iam", "dr-backup-iam", "backup-tag-binding", "dr-backup-tag-binding", "backup-deny", "dr-backup-deny":
+		return p.InsertBackupStorage(ctx, r, id, b)
+	case "escrow-writer", "escrow-root", "escrow-root-binding", "escrow-pbm", "escrow-pbm-binding", "escrow-keyfile", "escrow-keyfile-binding", "escrow-cakey", "escrow-cakey-binding":
+		return p.InsertEscrow(ctx, r, id, b)
 	case "host-read-role", "host-read-binding":
 		return p.InsertHostAccess(ctx, r, id, b)
+	case "host-metrics-role", "host-metrics-binding":
+		return p.InsertHostMetrics(ctx, r, id, b)
 	case "instance":
 		return p.InsertInstance(ctx, r, id, b)
 	case "admin-firewall":
@@ -462,9 +496,18 @@ func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r
 	return nil, errNetworkInsert
 }
 func (p *approvedPrivateNetwork) VerifyDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b, v []byte, s, e time.Time) ([]byte, error) {
+	if accessSecretKind(r.ResourceID) || accessBindingKind(r.ResourceID) {
+		return p.VerifyEscrow(ctx, r, id, b, v, s, e)
+	}
 	switch r.ResourceID {
+	case "backup-tag-key", "backup-tag-home", "backup-tag-dr", "backup", "dr-backup", "backup-iam", "dr-backup-iam", "backup-tag-binding", "dr-backup-tag-binding", "backup-deny", "dr-backup-deny":
+		return p.VerifyBackupStorage(ctx, r, id, b, v, s, e)
+	case "escrow-writer", "escrow-root", "escrow-root-binding", "escrow-pbm", "escrow-pbm-binding", "escrow-keyfile", "escrow-keyfile-binding", "escrow-cakey", "escrow-cakey-binding":
+		return p.VerifyEscrow(ctx, r, id, b, v, s, e)
 	case "host-read-role", "host-read-binding":
 		return p.VerifyHostAccess(ctx, r, id, b, v, s, e)
+	case "host-metrics-role", "host-metrics-binding":
+		return p.VerifyHostMetrics(ctx, r, id, b, v, s, e)
 	case "instance":
 		return p.VerifyInstance(ctx, r, id, b, v, s, e)
 	case "admin-firewall":

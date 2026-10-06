@@ -106,7 +106,7 @@ func TestPITRByteVerificationKeepsOwnershipRefreshingAndJoins(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			input, runner, public, key := protectionInputFixture(t)
 			server, client := net.Pipe()
-			commands := make(chan string, 4)
+			commands := make(chan string, len(protectionKinds)+4)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			request := runner.Request

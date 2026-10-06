@@ -28,7 +28,7 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 	frame.Document = bytes.Clone(frame.Document)
 	switch frame.Kind {
 	case "backup-observation":
-		if a.protectionCompleted != 3 || a.protection != nil {
+		if a.protectionCompleted != len(hostoperation.ProtectionKinds()) || a.protection != nil {
 			return a.fail()
 		}
 		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
@@ -52,6 +52,10 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 		return nil
 	case "protection-result":
 		return a.recordProtectionResult(ctx, frame)
+	case "activation-ready":
+		return a.recordActivationReady(frame)
+	case "activation-result":
+		return a.recordActivationResult(frame)
 	case "initialized":
 		if a.initialized || a.protectionReady || !a.validInitializationReport(frame.Document) {
 			return a.fail()

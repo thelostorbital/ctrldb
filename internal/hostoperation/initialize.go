@@ -40,6 +40,8 @@ type InitializedHost struct {
 	mu              sync.Mutex
 	closed          bool
 	escrowAttempted bool
+	accessAttempted bool
+	privateIP       netip.Addr
 	closeHandles    []func()
 	claim           *Claim
 	runtimeSHA256   string
@@ -67,7 +69,7 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 	if err := c.admitInitialization(ctx, input); err != nil {
 		return nil, err
 	}
-	state := &InitializedHost{claim: c}
+	state := &InitializedHost{claim: c, privateIP: input.PrivateIP}
 	defer func() {
 		if returnErr != nil {
 			state.Close()

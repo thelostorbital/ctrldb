@@ -49,6 +49,15 @@ func scriptedHelperResponse(args []string) (string, int, bool) {
 		plain = append(plain, strings.ReplaceAll(arg, "/", "_"))
 	}
 	base := filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "responses", strings.Join(plain, "_"))
+	// A response installed for one exact --parent value distinguishes listings
+	// that share positional arguments, such as tag bindings of two buckets.
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--parent=") {
+			if _, err := os.Stat(base + ".parent." + backupHash([]byte(arg))); err == nil {
+				base += ".parent." + backupHash([]byte(arg))
+			}
+		}
+	}
 	// An explicitly installed projection takes precedence; other fixtures keep
 	// their positional-argument response behavior.
 	for _, arg := range args {
@@ -78,6 +87,12 @@ func scriptedHelperResponse(args []string) (string, int, bool) {
 		exitCode, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
 	}
 	return string(output), exitCode, true
+}
+
+// scriptParentResponse installs a response used only for one exact --parent.
+func scriptParentResponse(t *testing.T, sdkConfig, key, parent, output string) {
+	t.Helper()
+	scriptResponse(t, sdkConfig, key+".parent."+backupHash([]byte("--parent="+parent)), output, 0)
 }
 
 func scriptResponseSequence(t *testing.T, sdkConfig, key string, outputs ...string) {

@@ -38,3 +38,17 @@ func Devices(file *os.File) (uint64, uint64, error) {
 	}
 	return uint64(stat.Dev), uint64(stat.Rdev), nil
 }
+
+// Space observes the filesystem holding an open descriptor, in blocks: total,
+// free, and available to an unprivileged writer. Block size is omitted; only
+// ratios are meaningful to callers.
+func Space(file *os.File) (total, free, available uint64, err error) {
+	if file == nil {
+		return 0, 0, 0, errors.New("filesystem space unavailable")
+	}
+	var stat unix.Statfs_t
+	if unix.Fstatfs(int(file.Fd()), &stat) != nil {
+		return 0, 0, 0, errors.New("filesystem space unavailable")
+	}
+	return uint64(stat.Blocks), uint64(stat.Bfree), uint64(stat.Bavail), nil
+}

@@ -118,11 +118,14 @@ func EnrollControllerSession(ctx context.Context, conn net.Conn, r EnrollmentReq
 	review := EnrollmentReview{"HostControllerEnrollmentDispatchV1", r.OperationID, r.Project, r.Zone, r.InstanceID, r.SSH.Stack, r.SSH.User, bootstrapDigest(pinned.Marshal()), r.SSH.SessionKeySHA256, r.SSH.ReleaseSHA256, runner.Request.ManifestSHA256, runner.Request.PlanSHA256, bootstrapDigest(enrollment.RunnerInput), bootstrapDigest(raw), r.SSH.ExpiresAt}
 	ctx, cancel := context.WithDeadline(ctx, r.SSH.ExpiresAt)
 	defer cancel()
-	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
-	defer stop()
+	// Provider revalidation is bounded by the caller's stage deadline; the fixed
+	// command budget starts only after it, so revalidation latency cannot leave
+	// a recorded dispatch with too little time to receive its receipt.
 	if recorder.BeforeEnrollment(ctx, review) != nil || ctx.Err() != nil || !time.Now().Before(r.SSH.ExpiresAt) {
 		return outcome, errEnrollment
 	}
+	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
 	command := "/usr/bin/sudo -n -- " + r.SSH.Stack + "/.release-" + r.SSH.ReleaseSHA256 + "/ctrldb-agent enroll-session --stack " + r.SSH.Stack + " --session-key-sha256 " + r.SSH.SessionKeySHA256
 	outcome.DispatchAttempted = true
 	session, err := openCommand(ctx, conn, r.SSH, command)

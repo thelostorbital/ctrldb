@@ -125,7 +125,7 @@ func (p *approvedPrivateNetwork) PrepareHostAccess(ctx context.Context, scope co
 		}
 		decisions = encoded
 		if r.ResourceID == "host-read-role" {
-			err = p.prepareHostRole(ctx, common, r)
+			err = p.prepareHostRole(ctx, common, p.hostAccess, r)
 		} else {
 			err = p.prepareHostBinding(ctx, common, r, pass, &target)
 		}
@@ -160,7 +160,7 @@ func (p *approvedPrivateNetwork) InsertHostAccess(ctx context.Context, r provisi
 	}
 	if r.ResourceID == "host-read-binding" {
 		common := commandContext{account: s.target.Account, project: s.target.Project, zone: p.instanceTarget.Zone}
-		if _, err = p.readOriginalHostRole(ctx, common); err != nil {
+		if _, err = p.readOriginalHostRole(ctx, common, s); err != nil {
 			return nil, err
 		}
 		if ctx.Err() != nil || !p.owner.store.read.clock().UTC().Before(p.until) {
@@ -188,7 +188,7 @@ func (p *approvedPrivateNetwork) VerifyHostAccess(ctx context.Context, r provisi
 	p.stage = r.ResourceID + " original response and independent readback"
 	var observed []byte
 	if r.ResourceID == "host-read-role" {
-		observed, err = p.verifyHostRole(ctx, common, response)
+		observed, err = p.verifyHostRole(ctx, common, s, response)
 	} else {
 		observed, err = p.verifyHostBinding(ctx, common, response)
 	}

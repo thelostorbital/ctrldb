@@ -52,7 +52,12 @@ type controllerContinuity struct {
 	storageReceipt      PBMStorageReceipt
 	backupReceipt       hostmongo.BackupDispatchReceipt
 	backupState         BackupObservationState
+	protectionAccess    *SignedAccessProtection
 	protectionCompleted int
+	pitrRecorded        bool
+	activationReady     *ActivationReady
+	activationPending   []byte
+	activated           bool
 }
 
 // MaintainOwnership starts immediately after ExchangeAdmission. Only its live,
@@ -119,7 +124,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 			return errControllerOwnership
 		}
 		previous, until = proof.ObservedAt, proof.ValidUntil
-		if c.dispatchNextProtection(ctx, authority, until) != nil {
+		if c.dispatchNextProtection(ctx, authority, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
 			return errControllerOwnership
 		}
 		work.start(ctx, c.backupState)
@@ -138,14 +143,24 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 				timer.Stop()
 				return errControllerOwnership
 			case result := <-work.results():
-				if c.recordPITRBytes(ctx, work, result, until) != nil {
+				if c.recordPITRBytes(ctx, work, result, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
 					timer.Stop()
 					return errControllerOwnership
 				}
 			case <-timer.C:
 				waiting = false
 			case frame := <-frames:
-				if c.observe(ctx, authority, frame, until) != nil || c.dispatchNextProtection(ctx, authority, until) != nil {
+				if c.observe(ctx, authority, frame, until) != nil {
+					timer.Stop()
+					return errControllerOwnership
+				}
+				if c.activated {
+					// The host durably installed and self-verified the signed
+					// grant. Quiescence and lock release remain the caller's.
+					timer.Stop()
+					return nil
+				}
+				if c.dispatchNextProtection(ctx, authority, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
 					timer.Stop()
 					return errControllerOwnership
 				}
@@ -227,8 +242,9 @@ func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchan
 	if len(frame.Signature) != 0 {
 		return errControllerOwnership
 	}
+	activation := frame.Kind == "activation-ready" || frame.Kind == "activation-result"
 	switch frame.Kind {
-	case "initialized", "protection-ready", "protection-result", "backup-observation":
+	case "initialized", "protection-ready", "protection-result", "backup-observation", "activation-ready", "activation-result":
 	default:
 		return errControllerOwnership
 	}
@@ -236,7 +252,11 @@ func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchan
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
 	defer stop()
-	if ctx.Err() != nil || c.reviewProtectionEvent(frame) != nil {
+	review, accept := c.reviewProtectionEvent, c.acceptProtectionEvent
+	if activation {
+		review, accept = c.reviewActivationEvent, c.acceptActivationEvent
+	}
+	if ctx.Err() != nil || review(frame) != nil {
 		return errControllerOwnership
 	}
 	detached := frame
@@ -244,7 +264,7 @@ func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchan
 	if a.ObserveHostFrame(ctx, detached) != nil || ctx.Err() != nil {
 		return errControllerOwnership
 	}
-	if c.acceptProtectionEvent(frame) != nil {
+	if accept(frame) != nil {
 		return errControllerOwnership
 	}
 	if !stop() || ctx.Err() != nil {

@@ -35,7 +35,7 @@ class HTTP:
 
 class HostAccessSDKTest(unittest.TestCase):
     def check_request(self, kind, status):
-        role = kind == "host-read-role"
+        role = kind in ("host-read-role", "host-metrics-role")
         service = "iam" if role else "cloudresourcemanager"
         payload = ROLE if role else POLICY
         response = dict(ROLE["role"], name="projects/example-project/roles/ctrldbHostRead_example", etag="AQAB") if role else dict(POLICY, etag="AgAC")
@@ -61,11 +61,15 @@ class HostAccessSDKTest(unittest.TestCase):
         self.assertFalse(properties.VALUES.auth.disable_ssl_validation.GetBool())
         self.assertFalse(properties.VALUES.auth.impersonate_service_account.Get())
     def test_exact_role_and_conditional_policy_request(self):
-        for kind in ("host-read-role", "host-read-binding"):
+        for kind in ("host-read-role", "host-read-binding", "host-metrics-role", "host-metrics-binding"):
             with self.subTest(kind=kind):
                 self.check_request(kind, 200)
+    def test_unknown_kind_dispatches_nothing(self):
+        with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(ValueError):
+            bridge.insert(ROOT, dict(account="operator@example.invalid", project="example-project", kind="host-metrics-delete", requestId="11111111-2222-4333-8444-555555555555", body={}))
+        get.assert_not_called()
     def test_no_retry_for_denied_conflict_throttling_or_uncertainty(self):
-        for kind in ("host-read-role", "host-read-binding"):
+        for kind in ("host-read-role", "host-read-binding", "host-metrics-role", "host-metrics-binding"):
             for status in (403, 409, 429, 500, 503):
                 with self.subTest(kind=kind, status=status):
                     self.check_request(kind, status)

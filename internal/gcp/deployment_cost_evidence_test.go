@@ -30,7 +30,11 @@ func deploymentCostPartsFixtureConfigured(t *testing.T, withMetadata bool, execu
 		if executor != nil {
 			spec := m["spec"].(map[string]any)
 			spec["mongodb"].(map[string]any)["imageDigest"] = strings.SplitN(host.MongoImage, "@", 2)[1]
-			spec["pbm"].(map[string]any)["imageDigest"] = strings.SplitN(host.PBMImage, "@", 2)[1]
+			pbm := spec["pbm"].(map[string]any)
+			pbm["imageDigest"] = strings.SplitN(host.PBMImage, "@", 2)[1]
+			// The supported PBM profile is required for protected storage review.
+			pbm["backup"].(map[string]any)["parallelCollections"] = 1
+			pbm["replication"].(map[string]any)["drVersioning"].(map[string]any)["noncurrentRetentionDays"] = 60
 		}
 		if len(duration) > 0 {
 			m["spec"].(map[string]any)["policy"].(map[string]any)["costCeilingUSDPerMonth"] = 10000

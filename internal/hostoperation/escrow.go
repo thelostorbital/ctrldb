@@ -129,7 +129,7 @@ func (a *escrowAuthority) writeRecordLocked(name string, value any) error {
 // Recording an already received provider acknowledgement is not another cloud
 // mutation. Preserve it after cancellation/expiry while original local custody
 // remains valid; fail closed before any subsequent dispatch.
-func (a *escrowAuthority) recordAcknowledgement(name string, value EscrowVersionWrite) error {
+func (a *escrowAuthority) recordAcknowledgement(name string, value any) error {
 	c := a.state.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()

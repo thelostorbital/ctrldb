@@ -144,5 +144,6 @@ func (c *controllerContinuity) recordPITRBytes(parent context.Context, w *pitrVe
 		return errControllerOwnership
 	}
 	w.result = nil // One verification and one durable result; never redispatch.
+	c.pitrRecorded = true
 	return nil
 }

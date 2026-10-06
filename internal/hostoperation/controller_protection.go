@@ -17,7 +17,8 @@ import (
 func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
 	c.operationMu.Lock()
 	defer c.operationMu.Unlock()
-	if !c.protectionReady || (frame.Kind != "escrow" && frame.Kind != "storage" && frame.Kind != "backup") {
+	allowed := frame.Kind == "escrow" || frame.Kind == "storage" || frame.Kind == "access" || frame.Kind == "backup" || (frame.Kind == "activate" && c.activationProposed)
+	if !c.protectionReady || !allowed {
 		return false
 	}
 	select {
@@ -29,7 +30,7 @@ func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
 }
 
 // ServeProtection keeps the ORIGINAL initialized host and claim alive for
-// separately signed escrow/storage/backup commands. Ownership refreshes continue on
+// separately signed escrow/storage/access/backup commands. Ownership refreshes continue on
 // the reader goroutine while one operation runs. Configuration is derived from
 // the exact approved manifest, never supplied by a command frame. This phase
 // does not certify final protection, quiescence, or terminal operation success.
@@ -42,6 +43,10 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 		return errControllerChannel
 	}
 	storage, err := host.RenderProvisionedPBMStorage(configuration)
+	if err != nil {
+		return errControllerChannel
+	}
+	access, err := host.RenderProvisionedAccess(configuration)
 	if err != nil {
 		return errControllerChannel
 	}
@@ -83,7 +88,19 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 		case <-c.ctx.Done():
 			return errControllerChannel
 		case frame := <-c.commands:
-			receipt, err := dispatchProtection(c, state, key, escrow, storage, frame)
+			if frame.Kind == "activate" {
+				// Exactly one signed grant is accepted; failure keeps the claim.
+				result, err := state.Activate(c.ctx, key, frame.Document, frame.Signature)
+				if c.send("activation-result", struct {
+					Schema    string           `json:"schema"`
+					Receipt   ActivationResult `json:"receipt"`
+					Succeeded bool             `json:"succeeded"`
+				}{"HostControllerActivationResultV1", result, err == nil}) != nil || err != nil {
+					return errControllerChannel
+				}
+				return nil
+			}
+			receipt, err := dispatchProtection(c, state, key, escrow, storage, access, frame)
 			report := struct {
 				Schema    string `json:"schema"`
 				Kind      string `json:"kind"`
@@ -100,11 +117,21 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 				if !ok || c.monitorBackup(state, storage, dispatched) != nil {
 					return errControllerChannel
 				}
+				ready, err := state.activationReady()
+				if err != nil {
+					return errControllerChannel
+				}
+				c.operationMu.Lock()
+				c.activationProposed = true
+				c.operationMu.Unlock()
+				if c.send("activation-ready", ready) != nil {
+					return errControllerChannel
+				}
 			}
 		}
 	}
 }
-func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte, escrow host.EscrowConfiguration, storage host.PBMStorageConfiguration, frame ControllerFrame) (any, error) {
+func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte, escrow host.EscrowConfiguration, storage host.PBMStorageConfiguration, access host.AccessConfiguration, frame ControllerFrame) (any, error) {
 	if c == nil || c.ctx == nil || c.ctx.Err() != nil || c.claim == nil || state == nil || state.claim != c.claim {
 		return nil, errControllerChannel
 	}
@@ -121,6 +148,12 @@ func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte
 			return nil, err
 		}
 		return state.ConfigureStorage(c.ctx, storage, permit)
+	case "access":
+		permit, err := VerifyAccessPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		if err != nil {
+			return nil, err
+		}
+		return state.GrantAccess(c.ctx, access, permit)
 	case "backup":
 		permit, err := VerifyPBMBackupPermit(key, frame.Document, frame.Signature, time.Now().UTC())
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -39,7 +40,7 @@ func (a *deploymentHostAdmission) protectionRequest() (hostoperation.Request, er
 	return p.Request, nil
 }
 func (a *deploymentHostAdmission) protectionAvailable(kind string) bool {
-	return !a.lost && a.recorded && a.protectionReady && sha256Pattern.MatchString(a.container) && a.refresh == nil && a.milestoneCurrent() && a.protectionCompleted >= 0 && a.protectionCompleted < 3 && kind == []string{"escrow", "storage", "backup"}[a.protectionCompleted]
+	return !a.lost && a.recorded && a.protectionReady && sha256Pattern.MatchString(a.container) && a.refresh == nil && a.milestoneCurrent() && a.protectionCompleted >= 0 && a.protectionCompleted < len(hostoperation.ProtectionKinds()) && kind == hostoperation.ProtectionKinds()[a.protectionCompleted]
 }
 func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind string) ([]byte, []byte, error) {
 	a.mu.Lock()
@@ -57,6 +58,11 @@ func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind stri
 		return nil, nil, err
 	}
 	document, err := gate.IssueHostProtection(ctx, kind, request, a.claim, a.container, evidence)
+	if errors.Is(err, hostoperation.ErrProtectionPending) && len(document) == 0 && ctx.Err() == nil {
+		// Evidence collection continues outside the ownership window; this
+		// issues and records nothing, so the next refresh may ask again.
+		return nil, nil, hostoperation.ErrProtectionPending
+	}
 	if err != nil || ctx.Err() != nil || len(document) == 0 || len(document) > 4096 || !evidence.FreshAt(a.clock().UTC()) || !a.protectionAvailable(kind) {
 		return nil, nil, a.fail()
 	}
@@ -103,6 +109,19 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 			return fail()
 		}
 		return p.ValidUntil, nil
+	case "access":
+		if _, err := hostoperation.VerifyAccessPermit(a.public, document, signature, now); err != nil {
+			return fail()
+		}
+		var p hostoperation.AccessProtectionPermit
+		if json.Unmarshal(document, &p) != nil {
+			return fail()
+		}
+		desired, err := host.RenderProvisionedAccess(a.input.Configuration())
+		if err != nil || a.protectionCompleted != 2 || p.ClaimSHA256 != a.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(a.expires) {
+			return fail()
+		}
+		return p.ValidUntil, nil
 	case "backup":
 		if _, err := hostoperation.VerifyPBMBackupPermit(a.public, document, signature, now); err != nil {
 			return fail()
@@ -114,7 +133,7 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
 		expected := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: a.claim, ContainerID: a.container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
 		o := a.storageReceipt.Observed
-		if err != nil || a.protectionCompleted != 2 || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
+		if err != nil || a.protectionCompleted != 3 || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
 			return fail()
 		}
 		return p.ValidUntil, nil
@@ -198,6 +217,16 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		verified, err := hostoperation.VerifyPBMStoragePermit(a.public, p.document, p.signature, permit.ObservedAt)
 		desired, configErr := host.RenderProvisionedPBMStorage(a.input.Configuration())
 		if err != nil || configErr != nil || verified.ValidateStorageReceipt(result.Receipt, desired, result.Succeeded, now) != nil {
+			return a.fail()
+		}
+	case "access":
+		var permit hostoperation.AccessProtectionPermit
+		if json.Unmarshal(p.document, &permit) != nil {
+			return a.fail()
+		}
+		verified, err := hostoperation.VerifyAccessPermit(a.public, p.document, p.signature, permit.ObservedAt)
+		desired, configErr := host.RenderProvisionedAccess(a.input.Configuration())
+		if err != nil || configErr != nil || verified.ValidateAccessReceipt(result.Receipt, desired, result.Succeeded, now) != nil {
 			return a.fail()
 		}
 	case "backup":

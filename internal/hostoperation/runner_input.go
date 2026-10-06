@@ -102,6 +102,7 @@ func ParseRunnerInput(raw []byte, now time.Time) (ValidatedRunnerInput, error) {
 	return ValidatedRunnerInput{input, bytes.Clone(raw), configuration, engine, address, time.Duration(projection.Spec.MongoDB.TLS.ServerCertDays) * 24 * time.Hour}, nil
 }
 func (v ValidatedRunnerInput) StackDirectory() string { return v.engine.StackDirectory() }
+func (v ValidatedRunnerInput) DataMount() string      { return v.engine.DataMount() }
 func (v ValidatedRunnerInput) BundleSHA256() string   { return v.input.Request.BundleSHA256 }
 func (v ValidatedRunnerInput) Configuration() config.ProvisioningConfiguration {
 	return v.configuration

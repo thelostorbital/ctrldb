@@ -1,6 +1,6 @@
 # Copyright 2026 CtrlBoard.dev
 # SPDX-License-Identifier: Apache-2.0
-"""Fixed host observer role creation or conditional project binding; no retries."""
+"""Fixed host observer or metric-writer role creation, or its project binding; no retries."""
 import json
 import sys
 
@@ -27,7 +27,10 @@ def insert(root, target):
     properties.VALUES.auth.disable_ssl_validation.Set(False)
     properties.VALUES.auth.authorization_token_file.Set("")
     properties.VALUES.billing.quota_project.Set(target["project"])
-    if target["kind"] == "host-read-role":
+    role = target["kind"] in ("host-read-role", "host-metrics-role")
+    if target["kind"] not in ("host-read-role", "host-metrics-role", "host-read-binding", "host-metrics-binding"):
+        raise ValueError("unsupported host access kind")
+    if role:
         from googlecloudsdk.generated_clients.apis.iam.v1 import iam_v1_messages as m
         service = "iam"
         properties.VALUES.api_endpoint_overrides.iam.Set("https://iam.googleapis.com/")
@@ -42,7 +45,7 @@ def insert(root, target):
     with CredentialProvidersManager():
         client = apis.GetClientInstance(service, "v1", http_timeout_sec=20, skip_activation_prompt=True)
         client.num_retries = 0
-        if target["kind"] == "host-read-role":
+        if role:
             result = client.projects_roles.Create(request)
         else:
             result = client.projects.SetIamPolicy(request)

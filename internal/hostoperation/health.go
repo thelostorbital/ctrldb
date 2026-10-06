@@ -35,55 +35,170 @@ type DatabaseHealthObservation struct {
 // resources before and after the database reads. It grants no standing service
 // activation or metric-writing authority and performs no repairs.
 func InspectEnrolledDatabaseHealth(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string) (DatabaseHealthObservation, error) {
-	fail := func() (DatabaseHealthObservation, error) { return DatabaseHealthObservation{}, errDatabaseHealth }
+	observation, err := inspectEnrolledDatabase(ctx, root, releaseKey, version, pin, false)
+	return observation.Health, err
+}
+
+// MonitoringObservation adds best-effort PBM protection metadata and the
+// grant's original resource identity to one bracketed health read. A nil
+// Protection means it was unavailable, never that protection is healthy.
+type MonitoringObservation struct {
+	Health      DatabaseHealthObservation   `json:"health"`
+	Protection  *hostmongo.ProtectionStatus `json:"protection,omitempty"`
+	Resources   BootResourceIdentity        `json:"resources"`
+	PITREnabled bool                        `json:"pitrEnabled"`
+	PITRSpan    time.Duration               `json:"pitrSpan"`
+	// BackupRunAt is the newest scheduled-run intent; ActivatedAt bounds the
+	// age before the first run. RunKnown is false when the records are
+	// unreadable, which publishes no age rather than a falsely recent one.
+	BackupRunAt time.Time `json:"backupRunAt"`
+	ActivatedAt time.Time `json:"activatedAt"`
+	RunKnown    bool      `json:"runKnown"`
+	// Usage is nil when space or memory could not be observed.
+	Usage *ResourceUsage `json:"usage,omitempty"`
+}
+
+// InspectEnrolledMonitoring is InspectEnrolledDatabaseHealth plus one bounded
+// protection-status read inside the same enrollment and boot bracket.
+func InspectEnrolledMonitoring(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string) (MonitoringObservation, error) {
+	return inspectEnrolledDatabase(ctx, root, releaseKey, version, pin, true)
+}
+
+// enrolledDatabase holds verified local access to the activated stack. The CA
+// bytes are cleared by close; the credential is never serialized.
+type enrolledDatabase struct {
+	root        *os.Root
+	releaseKey  []byte
+	version     string
+	pin         string
+	before      BootHostObservation
+	proof       *SignedBootAuthorization
+	records     map[string]enrollmentFileRecord
+	desired     host.PBMStorageConfiguration
+	id          hostmongo.Identity
+	ca          []byte
+	password    host.Secret
+	pitrEnabled bool
+	pitrSpan    time.Duration
+}
+
+// openEnrolledDatabase verifies the installed grant, files, release and live
+// resources, then reads only the PBM CA and agent credential named by the grant.
+func openEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string) (*enrolledDatabase, error) {
 	if ctx == nil || ctx.Err() != nil || root == nil {
-		return fail()
+		return nil, errDatabaseHealth
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	before, err := InspectEnrolledBoot(ctx, root, releaseKey, version, pin)
 	if err != nil {
-		return fail()
+		return nil, errDatabaseHealth
 	}
 	proof, records, err := loadEnrolledBoot(root, pin, time.Now().UTC())
 	if err != nil || proof.SHA256() != before.AuthorizationSHA256 {
-		return fail()
+		return nil, errDatabaseHealth
 	}
 	config := proof.Configuration()
 	desired, err := enrolledHealthStorage(proof, records)
 	if err != nil {
-		return fail()
+		return nil, errDatabaseHealth
 	}
-	var ca, agent []byte
-	defer func() { clear(ca); clear(agent) }()
+	var pitr struct {
+		PITR struct {
+			Enabled bool  `json:"enabled"`
+			Span    int64 `json:"oplogSpanMin"`
+		} `json:"pitr"`
+	}
+	if json.Unmarshal(desired.JSON(), &pitr) != nil || pitr.PITR.Span < 1 || pitr.PITR.Span > 24*60 {
+		return nil, errDatabaseHealth
+	}
+	d := &enrolledDatabase{root: root, releaseKey: releaseKey, version: version, pin: pin, before: before, proof: proof, records: records, desired: desired,
+		id: hostmongo.Identity{ReplicaSet: config.ReplicaSet, MemberDNS: config.MemberDNS}, pitrEnabled: pitr.PITR.Enabled, pitrSpan: time.Duration(pitr.PITR.Span) * time.Minute}
+	var agent []byte
+	defer func() { clear(agent) }()
 	for _, file := range config.Files {
 		switch file.Path {
 		case "tls/pbm/ca.pem":
-			ca, err = readBootMaterial(root, file)
+			d.ca, err = readBootMaterial(root, file)
 		case "secrets/pbm-agent.yaml":
 			agent, err = readBootMaterial(root, file)
 		default:
 			continue
 		}
 		if err != nil {
-			return fail()
+			d.close()
+			return nil, errDatabaseHealth
 		}
 	}
-	password, err := host.PBMCredentialFromAgentConfig(agent, config.ReplicaSet)
-	if err != nil || len(ca) == 0 || proof.CheckConfigurationFiles(ctx, root) != nil || revalidateBootEnrollment(root, records) != nil {
+	d.password, err = host.PBMCredentialFromAgentConfig(agent, config.ReplicaSet)
+	if err != nil || len(d.ca) == 0 || d.recheck(ctx) != nil {
+		d.close()
+		return nil, errDatabaseHealth
+	}
+	return d, nil
+}
+
+func (d *enrolledDatabase) close() { clear(d.ca) }
+
+// recheck confirms the signed files and enrollment records are unchanged.
+func (d *enrolledDatabase) recheck(ctx context.Context) error {
+	if ctx == nil || ctx.Err() != nil || d.proof.CheckConfigurationFiles(ctx, d.root) != nil || revalidateBootEnrollment(d.root, d.records) != nil {
+		return errDatabaseHealth
+	}
+	return nil
+}
+
+// after repeats the full boot inspection that bracketed the database reads.
+func (d *enrolledDatabase) after(ctx context.Context) (BootHostObservation, error) {
+	after, err := InspectEnrolledBoot(ctx, d.root, d.releaseKey, d.version, d.pin)
+	if err != nil || after.AuthorizationSHA256 != d.before.AuthorizationSHA256 || d.recheck(ctx) != nil {
+		return BootHostObservation{}, errDatabaseHealth
+	}
+	return after, nil
+}
+
+func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string, protection bool) (MonitoringObservation, error) {
+	fail := func() (MonitoringObservation, error) { return MonitoringObservation{}, errDatabaseHealth }
+	if ctx == nil || ctx.Err() != nil || root == nil {
 		return fail()
 	}
-	id := hostmongo.Identity{ReplicaSet: config.ReplicaSet, MemberDNS: config.MemberDNS}
-	result, err := readConfiguredDatabaseHealth(ctx, id, ca, password, desired, hostmongo.ObservePrimary, hostmongo.ObservePBM, hostmongo.ObservePBMStorage, time.Now)
+	limit := 30 * time.Second
+	if protection {
+		limit = 50 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	d, err := openEnrolledDatabase(ctx, root, releaseKey, version, pin)
 	if err != nil {
 		return fail()
 	}
-	after, err := InspectEnrolledBoot(ctx, root, releaseKey, version, pin)
-	now := time.Now().UTC()
-	if err != nil || revalidateBootEnrollment(root, records) != nil || ctx.Err() != nil {
+	defer d.close()
+	result, err := readConfiguredDatabaseHealth(ctx, d.id, d.ca, d.password, d.desired, hostmongo.ObservePrimary, hostmongo.ObservePBM, hostmongo.ObservePBMStorage, time.Now)
+	if err != nil {
 		return fail()
 	}
-	return bindDatabaseHealth(before, after, result, now)
+	observation := MonitoringObservation{Resources: d.proof.Configuration().Resources, PITREnabled: d.pitrEnabled, PITRSpan: d.pitrSpan, ActivatedAt: d.proof.grant.IssuedAt}
+	if run, err := latestBackupRun(root, time.Now().UTC()); err == nil {
+		observation.BackupRunAt, observation.RunKnown = run, true
+	}
+	if usage, err := observeResourceUsage("/", d.proof.Configuration().DataMount, readProcMeminfo); err == nil {
+		observation.Usage = &usage
+	}
+	if protection {
+		// Unavailable protection metadata is reported, not hidden by failing the
+		// whole observation: the caller publishes it as an unhealthy check.
+		if status, err := hostmongo.ObservePBMProtectionStatus(ctx, d.id, d.ca, d.password, d.desired); err == nil {
+			observation.Protection = &status
+		}
+	}
+	after, err := d.after(ctx)
+	now := time.Now().UTC()
+	if err != nil || ctx.Err() != nil {
+		return fail()
+	}
+	observation.Health, err = bindDatabaseHealth(d.before, after, result, now)
+	if err != nil {
+		return fail()
+	}
+	return observation, nil
 }
 
 // The loader has already verified these exact enrollment records against the

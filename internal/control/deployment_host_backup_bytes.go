@@ -16,7 +16,7 @@ import (
 func (a *deploymentHostAdmission) RecordPITRBytes(ctx context.Context, input hostoperation.PITRVerificationInput, receipt hostoperation.PITRByteVerification) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.lost || a.backupBytesRecorded || !a.recorded || a.protectionCompleted != 3 || a.protection != nil || a.refresh != nil || ctx == nil || ctx.Err() != nil || !a.milestoneCurrent() || a.checkRecords() != nil {
+	if a.lost || a.backupBytesRecorded || !a.recorded || a.protectionCompleted != len(hostoperation.ProtectionKinds()) || a.protection != nil || a.refresh != nil || ctx == nil || ctx.Err() != nil || !a.milestoneCurrent() || a.checkRecords() != nil {
 		return a.fail()
 	}
 	expected, ok := a.backupState.PITRVerificationInput()

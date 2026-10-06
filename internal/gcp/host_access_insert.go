@@ -48,6 +48,20 @@ func (t sdkHostAccessTarget) valid() bool {
 		}
 		raw, err := iamRenderPolicyDocument(wanted)
 		return err == nil && bytes.Equal(raw, t.Body)
+	case "host-metrics-role":
+		var b provision.HostReadRoleBody
+		if len(t.PriorPolicy) != 0 || len(t.Binding) != 0 || decodeProviderJSON(t.Body, &b, false) != nil || !validHostMetricsRole(b) {
+			return false
+		}
+		raw, _ := json.Marshal(b)
+		return bytes.Equal(raw, t.Body)
+	case "host-metrics-binding":
+		_, wanted, err := hostMetricsMergedPolicy(t.Project, t.PriorPolicy, t.Binding)
+		if err != nil {
+			return false
+		}
+		raw, err := iamRenderPolicyDocument(wanted)
+		return err == nil && bytes.Equal(raw, t.Body)
 	}
 	return false
 }

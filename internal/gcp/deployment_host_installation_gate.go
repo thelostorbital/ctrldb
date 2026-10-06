@@ -13,7 +13,13 @@ import (
 // Revalidation refreshes evidence for this one installation attempt without
 // extending operator consent, its outer deadline, or permitting another sign or
 // install dispatch. IAP and SSH also enforce their current provider authorization.
-func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
+func (s *deploymentHostInstaller) revalidate(ctx context.Context) error {
+	_, err := s.revalidateUntil(ctx)
+	return err
+}
+
+// revalidateUntil also returns the earliest expiry of the evidence it recorded.
+func (s *deploymentHostInstaller) revalidateUntil(ctx context.Context) (_ time.Time, err error) {
 	p := s.p
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -24,30 +30,41 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
 		kind = "host-volume"
 		validStage = p.phase == "host-installed" && p.hostVolume.priorUnchanged()
 	}
+	if p.hostRuntime != nil && p.hostRuntime.access == s {
+		kind = "host-runtime"
+		validStage = p.phase == "host-volume-verified" && p.hostRuntime.priorUnchanged()
+	}
 	if p.hostEnrollment != nil && p.hostEnrollment.access == s {
 		kind = "host-enrollment"
-		validStage = p.phase == "host-volume-verified" && p.hostEnrollment.priorUnchanged()
+		validStage = p.phase == "host-metrics-verified" && p.hostEnrollment.priorUnchanged()
+	}
+	limit := uint32(8)
+	if p.hostSession != nil && p.hostSession.access == s {
+		// A session refreshes provider evidence at most every few minutes for its
+		// bounded lifetime, rather than a few times within one short stage.
+		kind, limit = "host-session", 128
+		validStage = p.phase == "host-enrolled" && p.hostSession.priorUnchanged()
 	}
 	if p.failed || !validStage || ctx == nil || ctx.Err() != nil || s.journal == nil || !s.journal.unchanged() {
-		return errDeploymentHostInstallation
+		return time.Time{}, errDeploymentHostInstallation
 	}
 	c := p.owner.store.read
 	inputs, err := p.plan.HostBootstrap(c.clock().UTC())
 	if err != nil || inputs != s.inputs || !c.clock().UTC().Before(s.deadline) {
-		return errDeploymentHostInstallation
+		return time.Time{}, errDeploymentHostInstallation
 	}
 	evidence, err := p.owner.binding.Observe(ctx)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	if s.revalidations >= 8 {
-		return errDeploymentHostInstallation
+	if s.revalidations >= limit {
+		return time.Time{}, errDeploymentHostInstallation
 	}
 	s.revalidations++
 	stage := fmt.Sprintf("%s-%d", kind, s.revalidations)
 	until, err := p.admitResource(ctx, p.owner.storage.gate.approval.Scope(), stage, s.requestID, s.inputs, evidence)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	if s.deadline.Before(until) {
 		until = s.deadline
@@ -55,19 +72,19 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
 	p.until = until
 	before, err := p.hostAccessDependencies(ctx)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project, zone: s.inputs.Zone})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
-		return errDeploymentHostInstallation
+		return time.Time{}, errDeploymentHostInstallation
 	}
 	grant, err := p.verifyHostBinding(ctx, common, p.hostAccess.response)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	reader, err := c.prepareBackupAccessReader(ctx, common)
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 	var probes []backupAccessProbe
 	vm := "projects/" + s.inputs.Project + "/zones/" + s.inputs.Zone + "/instances/" + s.inputs.Instance
@@ -80,27 +97,27 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) (err error) {
 	for pass := 0; pass < 2; pass++ {
 		decisions, err := reader.readDecisions(ctx, probes)
 		if err != nil {
-			return err
+			return time.Time{}, err
 		}
 		raw, _ := json.Marshal(decisions)
 		if pass > 0 && !bytes.Equal(previous, raw) {
-			return errDeploymentHostInstallation
+			return time.Time{}, errDeploymentHostInstallation
 		}
 		previous = raw
 	}
 	after, err := p.hostAccessDependencies(ctx)
 	if err != nil || !bytes.Equal(before, after) || !s.journal.unchanged() || !p.current(ctx) {
-		return errDeploymentHostInstallation
+		return time.Time{}, errDeploymentHostInstallation
 	}
 	if err := s.journal.write(stage, struct {
 		Schema                                      string
 		Dependencies, Grant, Permissions, Ownership json.RawMessage
 		ValidUntil                                  time.Time
 	}{"DeploymentHostPreparationAdmissionV1", after, grant, previous, evidence.JSON(), until}); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	if ctx.Err() != nil || !c.clock().UTC().Before(until) {
-		return errDeploymentHostInstallation
+		return time.Time{}, errDeploymentHostInstallation
 	}
-	return nil
+	return until, nil
 }

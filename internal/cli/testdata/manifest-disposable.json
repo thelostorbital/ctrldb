@@ -342,7 +342,7 @@
         "mobileApp": "google-cloud"
       },
       "criticalOverride": [
-        "mongodb_down",
+        "pitr_lag",
         "backup_stale"
       ]
     },
@@ -412,7 +412,7 @@
         "regions": [
           "us-east1"
         ],
-        "schedule": "15m",
+        "schedule": "1h",
         "transferServiceAccount": "ctrldb-transfer@example-project.iam.gserviceaccount.com"
       },
       "retention": {

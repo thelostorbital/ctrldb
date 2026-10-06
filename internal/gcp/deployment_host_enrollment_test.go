@@ -119,7 +119,7 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 	default:
 		t.Fatal("enrollment not reached")
 	}
-	if input.Request.MemberDNS != guest.Hostname || input.Request.InstanceID != guest.InstanceID || input.Request.FilesystemUUID != result.provider.hostVolume.request.FilesystemUUID || input.Request.PlanSHA256 != result.provider.owner.storage.gate.approval.Scope().PlanSHA256 || input.Request.EscrowControllerKeySHA256 != backupHash(s.public) || input.Request.PBMControllerKeySHA256 != backupHash(s.public) {
+	if input.RuntimeDirectory != result.provider.hostRuntime.verification.SourceDirectory || input.Request.MemberDNS != guest.Hostname || input.Request.InstanceID != guest.InstanceID || input.Request.FilesystemUUID != result.provider.hostVolume.request.FilesystemUUID || input.Request.PlanSHA256 != result.provider.owner.storage.gate.approval.Scope().PlanSHA256 || input.Request.EscrowControllerKeySHA256 != backupHash(s.public) || input.Request.PBMControllerKeySHA256 != backupHash(s.public) {
 		t.Fatal("runner not bound to original inputs")
 	}
 	if uncertain {
@@ -146,6 +146,9 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("enrollment replay mutated provider state")
+	}
+	if !uncertain {
+		verifyConnectedHostSession(t, result, state, path, server)
 	}
 }
 

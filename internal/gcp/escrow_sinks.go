@@ -117,6 +117,12 @@ func (client *ReadClient) ObserveEscrowSinks(ctx context.Context, account string
 }
 
 func parseEscrowSink(raw []byte, expected EscrowSinkIdentity, number, environment string, regions []string) (escrowSinkMetadata, error) {
+	return parseHostSecretSink(raw, expected, number, environment, "escrow", regions)
+}
+
+// parseHostSecretSink checks one host-written secret's metadata: original
+// name and creation time, exact labels for the purpose, and residency.
+func parseHostSecretSink(raw []byte, expected EscrowSinkIdentity, number, environment, purpose string, regions []string) (escrowSinkMetadata, error) {
 	var wire struct {
 		Name        string            `json:"name"`
 		Created     time.Time         `json:"createTime"`
@@ -140,7 +146,7 @@ func parseEscrowSink(raw []byte, expected EscrowSinkIdentity, number, environmen
 	if wire.Name != "projects/"+number+"/secrets/"+pieces[3] || expected.CreatedAt.IsZero() || !wire.Created.Equal(expected.CreatedAt) || wire.Created.Location() != time.UTC || len(wire.Etag) < 3 || len(wire.Etag) > 256 || wire.Etag[0] != '"' || wire.Etag[len(wire.Etag)-1] != '"' || strings.ContainsAny(wire.Etag, "\r\n\t") {
 		return escrowSinkMetadata{}, errEscrowSinks
 	}
-	if len(wire.Labels) != 3 || wire.Labels["managed-by"] != "ctrldb" || wire.Labels["environment"] != environment || wire.Labels["purpose"] != "escrow" {
+	if len(wire.Labels) != 3 || wire.Labels["managed-by"] != "ctrldb" || wire.Labels["environment"] != environment || wire.Labels["purpose"] != purpose {
 		return escrowSinkMetadata{}, errEscrowSinks
 	}
 	actual := []string{}

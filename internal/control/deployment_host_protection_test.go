@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,13 +17,17 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hostruntime"
+	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 type protectionGateFixture struct {
 	*hostAdmissionGate
+	t                             *testing.T
 	a                             *deploymentHostAdmission
 	fault                         string
 	issued, revalidated, verified int
@@ -32,6 +37,9 @@ func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind stri
 	g.issued++
 	if g.fault == "denied" {
 		return nil, errors.New("protection unavailable")
+	}
+	if g.fault == "pending" {
+		return nil, hostoperation.ErrProtectionPending
 	}
 	now := g.a.clock().UTC()
 	until := now.Add(20 * time.Second)
@@ -50,6 +58,13 @@ func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind stri
 			return nil, err
 		}
 		return json.Marshal(hostoperation.EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: claim, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: strings.Repeat("e", 64), ProjectNumber: "123456789", ObservedAt: now, ValidUntil: until})
+	}
+	if kind == "access" {
+		desired, err := host.RenderProvisionedAccess(g.a.input.Configuration())
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(hostoperation.AccessProtectionPermit{Schema: "HostAccessProtectionV1", ClaimSHA256: claim, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: strings.Repeat("e", 64), ProjectNumber: "123456789", ObservedAt: now, ValidUntil: until})
 	}
 	desired, err := host.RenderProvisionedPBMStorage(g.a.input.Configuration())
 	if err != nil {
@@ -126,6 +141,26 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 		o := hostmongo.PBMStorageSnapshot{ConfigID: i.ConfigID, DocumentSHA256: i.DocumentSHA256, ManifestSHA256: i.ManifestSHA256, ConfigurationSHA256: i.ConfigurationSHA256, Epoch: epoch, ClusterTime: epoch, ObservedAt: now}
 		receipt = hostoperation.PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: a.claim, ContainerID: a.container, ProtectionSHA256: p.ProtectionSHA256, Intent: i, Observed: o}
 	}
+	if kind == "access" {
+		var p hostoperation.AccessProtectionPermit
+		if json.Unmarshal(a.protection.document, &p) != nil {
+			t.Fatal("permit")
+		}
+		desired, err := host.RenderProvisionedAccess(a.input.Configuration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		version := func(parent, key string) hostoperation.EscrowVersionWrite {
+			parts := strings.Split(parent, "/")
+			return hostoperation.EscrowVersionWrite{Key: key, Version: "projects/" + p.ProjectNumber + "/secrets/" + parts[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`}
+		}
+		r := hostoperation.AccessReceipt{Schema: "HostAccessWriteV1", ClaimSHA256: a.claim, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: p.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []hostoperation.AccessProfileReceipt{}, Complete: success}
+		for _, profile := range desired.Profiles() {
+			proof := hostmongo.ApplicationAccessProof{User: profile.User, Address: "10.20.0.2", Database: profile.Databases[0], Authenticated: success, WriteReadVerified: success && profile.Role == "readWrite", WrongPasswordRefused: success, AdminReadRefused: success, ObservedAt: now}
+			r.Profiles = append(r.Profiles, hostoperation.AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: success, Proof: proof})
+		}
+		receipt = r
+	}
 	if kind == "backup" {
 		var p hostoperation.PBMBackupPermit
 		if json.Unmarshal(a.protection.document, &p) != nil {
@@ -165,6 +200,22 @@ func TestDeploymentProtectionRecordsBothStagesWithoutRelease(t *testing.T) {
 	}
 	if _, _, err := a.IssueProtection(context.Background(), "storage"); err == nil {
 		t.Fatal("completed command repeated")
+	}
+}
+func TestDeploymentProtectionPendingEvidenceIssuesNothingAndStaysAvailable(t *testing.T) {
+	a, g := protectionAdmissionFixture(t)
+	records := len(a.records)
+	g.fault = "pending"
+	if document, signature, err := a.IssueProtection(context.Background(), "escrow"); !errors.Is(err, hostoperation.ErrProtectionPending) || document != nil || signature != nil {
+		t.Fatal("pending evidence produced a command", err)
+	}
+	if a.lost || a.protection != nil || len(a.records) != records {
+		t.Fatal("pending evidence consumed or recorded authority")
+	}
+	g.fault = ""
+	document, signature, err := a.IssueProtection(context.Background(), "escrow")
+	if err != nil || a.BeforeProtection(context.Background(), "escrow", document, signature) != nil || g.issued != 2 {
+		t.Fatal("protection unavailable after evidence became current", err)
 	}
 }
 func TestDeploymentProtectionRefusesInvalidAuthorityAndPreservesFailure(t *testing.T) {
@@ -240,7 +291,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 				}
 				return
 			}
-			for _, kind := range []string{"escrow", "storage"} {
+			for _, kind := range []string{"escrow", "storage", "access"} {
 				d, s, err := a.IssueProtection(context.Background(), kind)
 				if err != nil || a.BeforeProtection(context.Background(), kind, d, s) != nil || a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)) != nil {
 					t.Fatal("prerequisite failed", err)
@@ -249,7 +300,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 			g.fault = fault
 			d, s, err := a.IssueProtection(context.Background(), "backup")
 			if fault == "foreign-storage" {
-				if err == nil || len(a.records) != 10 {
+				if err == nil || len(a.records) != 13 {
 					t.Fatal("foreign storage issued")
 				}
 				return
@@ -259,10 +310,10 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 			}
 			err = a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, "backup", fault != "partial"))
 			if fault == "success" {
-				if err != nil || a.protectionCompleted != 3 || len(a.records) != 13 || a.lost {
+				if err != nil || a.protectionCompleted != 4 || len(a.records) != 16 || a.lost {
 					t.Fatal("backup stage failed", err)
 				}
-			} else if err == nil || a.protectionCompleted != 2 || len(a.records) != 12 || !a.lost {
+			} else if err == nil || a.protectionCompleted != 3 || len(a.records) != 15 || !a.lost {
 				t.Fatal("uncertainty not preserved")
 			}
 			before := g.issued
@@ -274,10 +325,10 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 }
 
 func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
-	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign", "window foreign", "window regressed", "byte valid", "byte wrong-input", "byte wrong-bucket", "byte expired", "byte canceled", "byte tampered-record", "byte duplicate", "byte owner-lost"} {
+	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign", "window foreign", "window regressed", "byte valid", "byte wrong-input", "byte wrong-bucket", "byte expired", "byte canceled", "byte tampered-record", "byte duplicate", "byte owner-lost", "byte activation", "byte activation-unrecorded", "byte activation-foreign", "byte activation-failed", "byte activation-unbooted"} {
 		t.Run(fault, func(t *testing.T) {
 			a, _ := protectionAdmissionFixture(t)
-			for _, kind := range []string{"escrow", "storage", "backup"} {
+			for _, kind := range []string{"escrow", "storage", "access", "backup"} {
 				d, s, err := a.IssueProtection(context.Background(), kind)
 				if err != nil || a.BeforeProtection(context.Background(), kind, d, s) != nil || a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)) != nil {
 					t.Fatal("prerequisite", err)
@@ -297,22 +348,22 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			frame := milestoneFrame(t, "backup-observation", report)
 			err := a.ObserveHostFrame(context.Background(), frame)
 			if fault == "foreign" {
-				if err == nil || len(a.records) != 13 || !a.lost {
+				if err == nil || len(a.records) != 16 || !a.lost {
 					t.Fatal("foreign observation persisted")
 				}
 				return
 			}
 			if fault == "failed" {
-				if err == nil || len(a.records) != 14 || !a.backupState.Failed() || !a.lost {
+				if err == nil || len(a.records) != 17 || !a.backupState.Failed() || !a.lost {
 					t.Fatal("failure evidence lost")
 				}
 				return
 			}
-			if err != nil || len(a.records) != 14 || a.lost || a.backupState.Complete() {
+			if err != nil || len(a.records) != 17 || a.lost || a.backupState.Complete() {
 				t.Fatal("progress incorrectly completes", err)
 			}
 			if fault == "duplicate" {
-				if a.ObserveHostFrame(context.Background(), frame) == nil || len(a.records) != 14 {
+				if a.ObserveHostFrame(context.Background(), frame) == nil || len(a.records) != 17 {
 					t.Fatal("duplicate persisted")
 				}
 				return
@@ -320,7 +371,7 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			now = now.Add(time.Second)
 			completion := hostmongo.BackupSnapshot{MetadataID: p.MetadataID, Name: r.Intent.Backup.Name, OperationID: r.Intent.Backup.OperationID, MetadataSHA256: strings.Repeat("b", 64), ConfigurationSHA256: r.Intent.ConfigurationSHA256, FirstWrite: hostmongo.Timestamp{Seconds: uint32(r.Intent.Timestamp), Increment: 1}, LastWrite: p.Heartbeat, Size: 1024, StartedAt: time.Unix(r.Intent.Timestamp, 0).UTC(), CompletedAt: now.Truncate(time.Second), ObservedAt: now}
 			report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 2, Completion: &completion}
-			if err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)); err != nil || len(a.records) != 15 || !a.backupState.Complete() || a.lost {
+			if err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)); err != nil || len(a.records) != 18 || !a.backupState.Complete() || a.lost {
 				t.Fatal("completion metadata not persisted", err)
 			}
 			for i, found := range []bool{false, true} {
@@ -343,12 +394,12 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 				report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: uint64(3 + i), PITR: &bridge}
 				err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report))
 				if fault == "bridge foreign" && found {
-					if err == nil || len(a.records) != 16 || !a.lost || a.backupState.BridgeObserved() {
+					if err == nil || len(a.records) != 19 || !a.lost || a.backupState.BridgeObserved() {
 						t.Fatal("foreign bridge persisted")
 					}
 					return
 				}
-				if err != nil || len(a.records) != 16+i || a.backupState.BridgeObserved() != found {
+				if err != nil || len(a.records) != 19+i || a.backupState.BridgeObserved() != found {
 					t.Fatal("bridge persistence", err)
 				}
 			}
@@ -364,12 +415,12 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 5, Window: &window}
 			err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report))
 			if fault == "window foreign" || fault == "window regressed" {
-				if err == nil || len(a.records) != 17 || !a.lost || a.backupState.WindowObserved() {
+				if err == nil || len(a.records) != 20 || !a.lost || a.backupState.WindowObserved() {
 					t.Fatal("invalid window persisted")
 				}
 				return
 			}
-			if err != nil || len(a.records) != 18 || !a.backupState.WindowObserved() || a.lost {
+			if err != nil || len(a.records) != 21 || !a.backupState.WindowObserved() || a.lost {
 				t.Fatal("window not persisted", err)
 			}
 			if !a.owner.last.FreshAt(now) {
@@ -410,26 +461,164 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 						break
 					}
 				}
+				if strings.HasPrefix(fault, "byte activation") {
+					verifyDeploymentActivation(t, a, ctx, in, proof, fault)
+					return
+				}
 				err := a.RecordPITRBytes(ctx, in, proof)
 				success := fault == "byte valid" || fault == "byte duplicate"
 				if (err == nil) != success {
 					t.Fatal("byte persistence decision", err)
 				}
-				count := 18
+				count := 21
 				if success {
-					count = 19
+					count = 22
 				}
 				if len(a.records) != count || a.backupBytesRecorded != success {
 					t.Fatal("missing receipt or invalid evidence persisted")
 				}
-				if fault == "byte duplicate" && (a.RecordPITRBytes(ctx, in, proof) == nil || len(a.records) != 19) {
+				if fault == "byte duplicate" && (a.RecordPITRBytes(ctx, in, proof) == nil || len(a.records) != 22) {
 					t.Fatal("duplicate receipt accepted")
 				}
 				return
 			}
-			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 18 {
+			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 21 {
 				t.Fatal("window replay persisted")
 			}
 		})
 	}
+}
+
+// activationReadyFixture proposes valid digests: derivable files are rendered
+// from the admitted input and every private file shares one CA digest.
+func activationReadyFixture(t *testing.T, a *deploymentHostAdmission) (hostoperation.ActivationReady, hostoperation.BootConfiguration) {
+	t.Helper()
+	request, err := a.protectionRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := a.input.Configuration()
+	layout, err := hostlayout.New(a.input.StackDirectory(), a.input.DataMount())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := host.RenderEngine(layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stack, err := host.RenderStack(netip.MustParseAddr(cfg.PrivateAddress()), request.ReplicaSet, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := hostoperation.ActivationReady{Schema: "HostActivationReadyV1", ClaimSHA256: a.claim}
+	for _, path := range []string{"config/mongod.json", "engine/containerd.toml", "engine/daemon.json", "secrets/mongod-keyfile", "secrets/pbm-agent.yaml", "tls/mongod/ca.pem", "tls/mongod/mongod.pem", "tls/pbm/ca.pem"} {
+		data := []byte("synthetic")
+		switch path {
+		case "config/mongod.json":
+			data = stack.MongodJSON()
+		case "engine/containerd.toml":
+			data = engine.ContainerdTOML()
+		case "engine/daemon.json":
+			data = engine.DaemonJSON()
+		}
+		sum := sha256.Sum256(data)
+		ready.Files = append(ready.Files, hostoperation.BootFileDigest{Path: path, SHA256: hex.EncodeToString(sum[:])})
+	}
+	b := hostoperation.BootConfiguration{PrivateAddress: cfg.PrivateAddress(), ReplicaSet: request.ReplicaSet, MemberDNS: request.MemberDNS, StackDirectory: layout.StackDirectory(), DataMount: layout.DataMount(), FilesystemUUID: request.FilesystemUUID, ManifestSHA256: request.ManifestSHA256, BundleSHA256: request.BundleSHA256, EngineSHA256: engine.SHA256(), RuntimeSHA256: hostruntime.CatalogSHA256(), Files: ready.Files}
+	b.Resources = hostoperation.BootResourceIdentity{Project: request.Project, ProjectNumber: "123456789", Zone: request.Zone, InstanceName: cfg.Instance(), InstanceID: request.InstanceID, ServiceAccount: cfg.HostServiceAccount(), BootDisk: hostoperation.BootDiskIdentity{Name: cfg.Instance() + "-boot", ID: "9001", DeviceName: request.BootDevice}, DataDisk: hostoperation.BootDiskIdentity{Name: cfg.DataDisk(), ID: "9002", DeviceName: request.DataDevice}}
+	return ready, b
+}
+
+func (g *protectionGateFixture) IssueHostActivation(_ context.Context, request hostoperation.Request, claim string, ready hostoperation.ActivationReady, completion string, e OwnershipEvidence) ([]byte, error) {
+	g.issued++
+	if e.SHA256() == "" || !sha256Pattern.MatchString(completion) {
+		return nil, errors.New("no owner or completion")
+	}
+	_, b := activationReadyFixture(g.t, g.a)
+	b.Files = ready.Files
+	now := g.a.clock().UTC()
+	return json.Marshal(hostoperation.BootAuthorization{Schema: "HostBootAuthorizationV1", OperationID: request.OperationID, ClaimSHA256: claim, Configuration: b, ProtectionSHA256: strings.Repeat("e", 64), CompletionSHA256: completion, IssuedAt: now, InstallBefore: now.Add(20 * time.Second)})
+}
+func (g *protectionGateFixture) RevalidateHostActivation(_ context.Context, _ hostoperation.Request, e OwnershipEvidence, document []byte) error {
+	g.revalidated++
+	if e.SHA256() == "" || g.fault == "revoked" {
+		return errors.New("revoked")
+	}
+	document[0] ^= 1
+	return nil
+}
+
+// verifyDeploymentActivation continues from complete backup evidence: only a
+// recorded PITR byte receipt and the host's own proposal can yield one grant.
+func verifyDeploymentActivation(t *testing.T, a *deploymentHostAdmission, ctx context.Context, in hostoperation.PITRVerificationInput, proof hostoperation.PITRByteVerification, fault string) {
+	t.Helper()
+	g := a.gate.(*protectionGateFixture)
+	g.t = t
+	if fault != "byte activation-unrecorded" {
+		if err := a.RecordPITRBytes(ctx, in, proof); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready, _ := activationReadyFixture(t, a)
+	if fault == "byte activation-foreign" {
+		ready.ClaimSHA256 = strings.Repeat("0", 64)
+	}
+	err := a.ObserveHostFrame(ctx, milestoneFrame(t, "activation-ready", ready))
+	if fault == "byte activation-foreign" {
+		if err == nil || !a.lost || a.activation.ready != nil {
+			t.Fatal("foreign activation proposal accepted")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal("activation proposal", err)
+	}
+	document, signature, err := a.IssueActivation(ctx, ready)
+	if fault == "byte activation-unrecorded" {
+		if err == nil || document != nil || !a.lost {
+			t.Fatal("grant signed without recorded PITR bytes")
+		}
+		return
+	}
+	if err != nil || a.BeforeActivation(ctx, document, signature) != nil {
+		t.Fatal("activation", err)
+	}
+	grant, err := hostoperation.VerifyBootAuthorization(a.public, document, signature, a.clock().UTC())
+	completion := a.records["host-admission-"+a.operation+".backup.pitr.bytes.json"].data
+	sum := sha256.Sum256(completion)
+	if err != nil || grant.SHA256() == "" || !strings.Contains(string(document), hex.EncodeToString(sum[:])) {
+		t.Fatal("grant not bound to recorded PITR evidence", err)
+	}
+	digest := sha256.Sum256(document)
+	result := struct {
+		Schema    string                         `json:"schema"`
+		Receipt   hostoperation.ActivationResult `json:"receipt"`
+		Succeeded bool                           `json:"succeeded"`
+	}{"HostControllerActivationResultV1", hostoperation.ActivationResult{Schema: "HostActivationResultV1", ClaimSHA256: a.claim, AuthorizationSHA256: hex.EncodeToString(digest[:]), Automation: automationFixture(grant.Configuration(), a.pin(), a.clock().UTC()), RecordedAt: a.clock().UTC()}, fault != "byte activation-failed"}
+	if fault == "byte activation-unbooted" {
+		// A grant installed without a verified boot guard and timers would not
+		// survive a reboot and is never accepted as activation.
+		result.Receipt.Automation.Verified = false
+	}
+	err = a.ObserveHostFrame(ctx, milestoneFrame(t, "activation-result", result))
+	if fault == "byte activation-failed" || fault == "byte activation-unbooted" {
+		if err == nil || a.activation.done || !a.lost {
+			t.Fatal("failed activation reported as complete")
+		}
+		if _, ok := a.records["host-admission-"+a.operation+".activation.result.json"]; !ok {
+			t.Fatal("failed activation evidence lost")
+		}
+		return
+	}
+	if err != nil || !a.activation.done || a.lost {
+		t.Fatal("verified activation not recorded", err)
+	}
+	if _, _, err := a.IssueActivation(ctx, ready); err == nil || !a.lost {
+		t.Fatal("second grant issued after activation")
+	}
+}
+
+func automationFixture(c hostoperation.BootConfiguration, pin string, at time.Time) hostsystemd.AutomationReceipt {
+	units, _ := hostsystemd.RenderAutomation(c.StackDirectory, c.DataMount, c.BundleSHA256, pin)
+	return hostsystemd.AutomationReceipt{Schema: "HostAutomationUnitsV1", UnitsSHA256: units.SHA256(), Manager: ":1.7", Written: units.Names(), Changes: []hostsystemd.UnitFileChange{}, ReplyAccepted: true, Started: units.Timers(), Verified: true, ObservedAt: at}
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -117,8 +118,33 @@ func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent Deploym
 		if request.Collection != "serviceAccounts" || request.Region != "" || len(request.DependsOn) != 0 || len(request.IndirectResources) != 2 || request.IndirectResources[0] != "Google-managed service-account keys" || request.IndirectResources[1] != "deleted-identity recovery metadata" || prior == nil || prior.schema != expected || prior.owner != owner || !bytes.Equal(prior.parentJSON, parentJSON) || len(priorJSON) == 0 {
 			return fail()
 		}
+	case "escrow-writer", "escrow-root", "escrow-root-binding", "escrow-pbm", "escrow-pbm-binding", "escrow-keyfile", "escrow-keyfile-binding", "escrow-cakey", "escrow-cakey-binding":
+		var ok bool
+		schema, ok = validEscrowStep(request, prior, priorJSON, parentJSON, owner)
+		if !ok {
+			return fail()
+		}
+	case "backup-tag-key", "backup-tag-home", "backup-tag-dr", "backup", "dr-backup", "backup-iam", "dr-backup-iam", "backup-tag-binding", "dr-backup-tag-binding", "backup-deny", "dr-backup-deny":
+		var ok bool
+		schema, ok = validBackupStorageStep(request, prior, priorJSON, parentJSON, owner)
+		if !ok {
+			return fail()
+		}
+	case "host-metrics-role", "host-metrics-binding":
+		var ok bool
+		schema, ok = validHostMetricsStep(request, prior, priorJSON, parentJSON, owner)
+		if !ok {
+			return fail()
+		}
 	default:
-		return fail()
+		if !strings.HasPrefix(request.ResourceID, "access-") {
+			return fail()
+		}
+		var ok bool
+		schema, ok = validEscrowStep(request, prior, priorJSON, parentJSON, owner)
+		if !ok {
+			return fail()
+		}
 	}
 	limit := 16 << 10
 	if request.ResourceID == "instance" {
@@ -482,6 +508,18 @@ func createDeploymentNetworkResource(ctx context.Context, o DeploymentRouterOpti
 	}
 	if kind == "host-identity" || kind == "transfer-identity" {
 		requests, err = plan.IdentityRequests(o.Clock().UTC())
+	}
+	if len(kind) > 7 && kind[:7] == "escrow-" {
+		requests, err = plan.EscrowRequests(o.Clock().UTC())
+	}
+	if strings.HasPrefix(kind, "access-") {
+		requests, err = plan.AccessRequests(o.Clock().UTC())
+	}
+	if slices.Contains(provision.BackupStorageKinds, kind) {
+		requests, err = plan.BackupStorageRequests(o.Clock().UTC())
+	}
+	if kind == "host-metrics-role" || kind == "host-metrics-binding" {
+		requests, err = plan.HostMetricsRequests(o.Clock().UTC())
 	}
 	if err != nil {
 		return fail(nil, err)

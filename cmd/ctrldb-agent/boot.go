@@ -22,10 +22,23 @@ import (
 // inspect-boot is a diagnostic, not an ExecStartPre or activation command.
 // Success reports prerequisites only; it never starts services or removes fences.
 func inspectBoot(ctx context.Context, args []string, output, diagnostics io.Writer) int {
-	return inspectInstalled(ctx, args, output, diagnostics, false)
+	return inspectInstalled(ctx, args, output, diagnostics, "boot")
 }
 
-func inspectInstalled(ctx context.Context, args []string, output, diagnostics io.Writer, databaseHealth bool) int {
+// publish-health is the health timer's only command: one bounded observation
+// and one metric write. It never repairs, restarts or backs up anything.
+func publishHealth(ctx context.Context, args []string, output, diagnostics io.Writer) int {
+	return inspectInstalled(ctx, args, output, diagnostics, "publish")
+}
+
+// scheduled-backup is the backup timer's only command: at most one PBM base
+// backup per UTC day, followed to a terminal state and reported. It is never
+// retried; an existing record for the day is authoritative.
+func scheduledBackup(ctx context.Context, args []string, output, diagnostics io.Writer) int {
+	return inspectInstalled(ctx, args, output, diagnostics, "backup")
+}
+
+func inspectInstalled(ctx context.Context, args []string, output, diagnostics io.Writer, mode string) int {
 	fail := func(message string) int { _, _ = fmt.Fprintln(diagnostics, message); return 1 }
 	flags := flag.NewFlagSet("inspect-boot", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -58,7 +71,30 @@ func inspectInstalled(ctx context.Context, args []string, output, diagnostics io
 	if err != nil || !os.SameFile(before, opened) {
 		return fail("installed stack identity changed")
 	}
-	if databaseHealth {
+	if mode == "backup" {
+		result, err := hostoperation.RunEnrolledScheduledBackup(ctx, root, releaseKey, releaseVersion, *pin)
+		if json.NewEncoder(output).Encode(result) != nil {
+			return fail("scheduled backup output failed; inspect durable records")
+		}
+		if err != nil {
+			return fail("scheduled backup refused, failed or uncertain; preserve records and investigate")
+		}
+		return 0
+	}
+	if mode == "publish" {
+		publication, err := hostoperation.PublishEnrolledHealth(ctx, root, releaseKey, releaseVersion, *pin)
+		if err != nil {
+			return fail("health publication incomplete; absence alerts report the gap")
+		}
+		if json.NewEncoder(output).Encode(publication) != nil {
+			return fail("health publication output failed")
+		}
+		if !publication.Complete {
+			return 1
+		}
+		return 0
+	}
+	if mode == "health" {
 		observation, err := hostoperation.InspectEnrolledDatabaseHealth(ctx, root, releaseKey, releaseVersion, *pin)
 		if err != nil {
 			return fail("database health prerequisites unverified")

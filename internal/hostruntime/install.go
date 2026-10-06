@@ -180,6 +180,11 @@ func copyRuntimeFile(ctx context.Context, source, target *installation, expected
 		return errRuntime
 	}
 	defer func() { _ = input.Close() }()
+	return writeRuntimeFile(ctx, io.LimitReader(input, expected.Size+1), target, expected, a)
+}
+
+func writeRuntimeFile(ctx context.Context, input io.Reader, target *installation, expected executable, a InstallAuthority) error {
+	name := strings.TrimPrefix(expected.Path, "/")
 	// Keep incomplete or unverified bytes non-executable. Exclusive creation
 	// refuses an existing file, including an equal-hash file or dangling symlink.
 	output, err := target.root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -188,7 +193,7 @@ func copyRuntimeFile(ctx context.Context, source, target *installation, expected
 	}
 	defer func() { _ = output.Close() }()
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(output, h), io.LimitReader(&contextReader{ctx, input}, expected.Size+1))
+	n, err := io.Copy(io.MultiWriter(output, h), &contextReader{ctx, input})
 	if err != nil || n != expected.Size || hex.EncodeToString(h.Sum(nil)) != expected.SHA256 || output.Sync() != nil || syncRuntimeDirectory(target.root, path.Dir(name)) != nil {
 		return errRuntime
 	}

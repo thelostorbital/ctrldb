@@ -49,7 +49,7 @@ func TestBackupTransferRenderPreservesSourceAndDelegatesIdentity(t *testing.T) {
 	if json.Unmarshal(p.SchedulerJSON(), &schedule) != nil {
 		t.Fatal("invalid scheduler")
 	}
-	if schedule.Schedule != "*/15 * * * *" || schedule.TimeZone != "utc" || schedule.HTTPTarget.OAuthToken.ServiceAccountEmail != r.DR.Writer.Email || schedule.HTTPTarget.HTTPMethod != "POST" || schedule.HTTPTarget.URI != "https://storagetransfer.googleapis.com/v1/transferJobs/ctrldb-example-transfer:run" {
+	if schedule.Schedule != "0 */1 * * *" || schedule.TimeZone != "utc" || schedule.HTTPTarget.OAuthToken.ServiceAccountEmail != r.DR.Writer.Email || schedule.HTTPTarget.HTTPMethod != "POST" || schedule.HTTPTarget.URI != "https://storagetransfer.googleapis.com/v1/transferJobs/ctrldb-example-transfer:run" {
 		t.Fatal("wrong invocation")
 	}
 	raw, err := base64.StdEncoding.DecodeString(schedule.HTTPTarget.Body)

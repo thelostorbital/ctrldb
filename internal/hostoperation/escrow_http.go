@@ -21,7 +21,10 @@ import (
 	"unicode/utf8"
 )
 
-var escrowSecretPattern = regexp.MustCompile(`^ctrldb-[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?-escrow-(?:root|pbm|keyfile|cakey)$`)
+// Host-written secrets: the four escrow sinks, application URI secrets and
+// the environment CA secret. Each parent still comes only from a signed,
+// manifest-derived configuration.
+var escrowSecretPattern = regexp.MustCompile(`^ctrldb-[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?-(?:escrow-(?:root|pbm|keyfile|cakey)|app-[a-z][a-z0-9-]{0,29}[a-z0-9]|mongodb-ca)$`)
 
 func validEscrowParent(parent, number string) bool {
 	parts := strings.Split(parent, "/")

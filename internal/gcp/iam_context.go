@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
@@ -23,6 +24,8 @@ type sdkIAMContextTarget struct {
 	Probe         IAMProbe `json:"probe"`
 	ProjectNumber string   `json:"projectNumber,omitempty"`
 }
+
+var iamTagKeyPattern = regexp.MustCompile(`^tagKeys/[1-9][0-9]{0,19}$`)
 
 func (t sdkIAMContextTarget) valid() bool {
 	p := t.Probe
@@ -52,6 +55,11 @@ func (t sdkIAMContextTarget) valid() bool {
 		path := strings.TrimPrefix(p.ResourceName, "projects/_/buckets/")
 		bucket, _, _ := strings.Cut(path, "/")
 		scoped = storageBucketNamePattern.MatchString(bucket)
+	}
+	// Tag keys are named by global numeric ID. Only the value-create check on a
+	// key is admitted; its project custody comes from the original creation.
+	if p.ResourceService == "cloudresourcemanager.googleapis.com" && p.ResourceType == "cloudresourcemanager.googleapis.com/TagKey" && p.Permission == "resourcemanager.tagValues.create" {
+		scoped = iamTagKeyPattern.MatchString(p.ResourceName)
 	}
 	if !scoped {
 		return false

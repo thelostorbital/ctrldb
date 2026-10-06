@@ -1,0 +1,80 @@
+# Application access
+
+`provision apply` gives each declared application private, scoped database
+access during the same operation that creates the deployment. Access is part of
+phase 1; a manifest without a valid `vpc-app` profile produces a plan blocker.
+
+## What the manifest declares
+
+Each `spec.access.profiles[]` entry must have:
+
+- `kind: vpc-app`;
+- `role: read` or `readWrite`;
+- one or more `databases`, excluding `admin`, `config` and `local`;
+- one or more `sources` of kind `service-account` in the same project.
+
+CIDR sources, cluster roles and system databases are refused rather than
+narrowed. `spec.access.firewallLogging.application` must be `true`.
+
+## What apply creates
+
+After the escrow secrets, the same environment lock continues with, in order:
+
+1. `ctrldb-<env>-mongodb-ca`, which holds the private CA certificate. Every
+   declared application identity can read it.
+2. One `ctrldb-<env>-app-<profile>` secret per profile, which holds the
+   connection URI. Only that profile's service accounts can read it.
+
+Each secret uses the escrow residency regions. Its complete direct policy grants
+the host identity the add-only escrow writer role
+(`secretmanager.versions.add`) and grants the consumers
+`roles/secretmanager.secretAccessor`. Nothing else is granted, and the
+workstation account never reads a payload.
+
+After the DR copy is verified, apply creates the application firewall
+`<instance>-app`. It allows only the declared service accounts to reach the
+database host's service account on TCP 27017, with logging enabled. Before
+dispatch, the rule's sources must equal the CA secret's readers and its target
+must be the original host identity on the original network. The rule must be
+absent. Apply then inserts it once, waits for that operation, and reads it back
+twice. A source range, tag, deny entry, other port or disabled logging fails
+the stage. Closure requires this stage.
+
+## What the host does
+
+After PBM storage is configured and before the first backup, the controller
+issues a signed, short-lived access permit. Before issuing it, the controller
+re-reads every access secret: the original creation metadata, the exact
+recorded policy, and no existing versions. On the host, for each profile:
+
+1. Generate a 256-bit password.
+2. Add one secret version containing
+   `mongodb://<profile>-a:<password>@<private-ip>:27017/<first-db>?tls=true&authSource=admin&authMechanism=SCRAM-SHA-256&replicaSet=<rs>`.
+   The password exists only in that version.
+3. Create the user `<profile>-a` as `rootAdmin`, with the role on exactly the
+   listed databases. An existing user of that name is never modified.
+4. Connect as the new user to the private address, verifying the server
+   certificate for that IP. A `readWrite` user writes, reads back and removes a
+   probe document; a `read` user lists it. The host then requires a wrong
+   password to fail with `AuthenticationFailed` and a read of
+   `admin.system.users` to be refused.
+
+The receipt contains version names, payload digests and the proof results,
+never a password or URI. The controller validates it, then re-reads every
+secret and requires exactly the one reported enabled version before it signs
+activation.
+
+## Connecting an application
+
+Give the application VM the declared service account. At startup, read the URI
+secret and the CA secret, write the CA to a private file, and connect with
+`tlsCAFile` pointing to it. Hostname verification must stay enabled; the server
+certificate covers the private IP. Never use `tlsAllowInvalidCertificates` or
+`directConnection`.
+
+## Not covered yet
+
+- Credential rotation: the alternating `<profile>-b` slot.
+- Revocation and later profile changes. These need a post-activation operation.
+- An end-to-end connection from a real application VM, which is part of
+  disposable live acceptance.

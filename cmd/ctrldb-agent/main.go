@@ -35,8 +35,17 @@ func main() {
 	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 func run(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer) int {
+	if len(args) > 0 && (args[0] == "stage-runtime" || args[0] == "verify-runtime") {
+		return runRuntimeTransfer(parent, args, input, output, diagnostics)
+	}
 	if len(args) > 0 && args[0] == "inspect-health" {
-		return inspectInstalled(parent, args[1:], output, diagnostics, true)
+		return inspectInstalled(parent, args[1:], output, diagnostics, "health")
+	}
+	if len(args) > 0 && args[0] == "scheduled-backup" {
+		return scheduledBackup(parent, args[1:], output, diagnostics)
+	}
+	if len(args) > 0 && args[0] == "publish-health" {
+		return publishHealth(parent, args[1:], output, diagnostics)
 	}
 	if len(args) > 0 && args[0] == "inspect-boot" {
 		return inspectBoot(parent, args[1:], output, diagnostics)

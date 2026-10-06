@@ -37,12 +37,21 @@ func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payloa
 		}
 		event = "volume-certificate"
 		if slices.Contains(s.Events, event) {
-			if !strings.HasPrefix(s.Fault, "network-instance-access-install-volume-enroll") {
+			if !strings.HasPrefix(s.Fault, "network-instance-access-install-volume-enroll") && !strings.HasPrefix(s.Fault, "network-instance-access-install-volume-runtime") && !strings.HasPrefix(s.Fault, "network-instance-access-install-volume-escrow") && !strings.HasPrefix(s.Fault, "network-instance-access-install-volume-backup") {
 				t.Fatal("duplicate volume certificate")
 			}
-			event = "enrollment-certificate"
+			event = "runtime-certificate"
 			if slices.Contains(s.Events, event) {
-				t.Fatal("duplicate enrollment certificate")
+				if !strings.HasPrefix(s.Fault, "network-instance-access-install-volume-enroll") {
+					t.Fatal("duplicate runtime certificate")
+				}
+				event = "enrollment-certificate"
+				if slices.Contains(s.Events, event) {
+					event = "session-certificate"
+					if slices.Contains(s.Events, event) {
+						t.Fatal("duplicate session certificate")
+					}
+				}
 			}
 		}
 	}

@@ -16,6 +16,12 @@ import (
 func instanceSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
 	t.Helper()
 	if program != instanceInsertProgram {
+		if output, ok := escrowSDKReply(t, state, program, payload, persist, exit); ok {
+			return output, true
+		}
+		if output, ok := backupStorageSDKReply(t, state, program, payload, persist, exit); ok {
+			return output, true
+		}
 		return hostAccessSDKReply(t, state, program, payload, persist, exit)
 	}
 	var target sdkInstanceInsertTarget

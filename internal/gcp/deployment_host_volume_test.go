@@ -131,8 +131,8 @@ func verifyConnectedHostVolume(t *testing.T, result *approvedDeploymentPrerequis
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("formatting replay changed provider state")
 	}
-	if strings.HasPrefix(state.Fault, "network-instance-access-install-volume-enroll") {
-		verifyConnectedHostEnrollment(t, result, state, path, config)
+	if strings.HasPrefix(state.Fault, "network-instance-access-install-volume-enroll") || strings.HasPrefix(state.Fault, "network-instance-access-install-volume-runtime") || strings.HasPrefix(state.Fault, "network-instance-access-install-volume-escrow") || strings.HasPrefix(state.Fault, "network-instance-access-install-volume-backup") {
+		verifyConnectedHostRuntime(t, result, state, path, config)
 	}
 }
 

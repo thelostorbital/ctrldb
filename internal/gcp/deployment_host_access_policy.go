@@ -12,12 +12,11 @@ import (
 	"strings"
 )
 
-func (p *approvedPrivateNetwork) prepareHostRole(ctx context.Context, common commandContext, r provision.ResourceCreationRequest) error {
-	s := p.hostAccess
+func (p *approvedPrivateNetwork) prepareHostRole(ctx context.Context, common commandContext, s *deploymentHostAccessStage, r provision.ResourceCreationRequest) error {
 	if json.Unmarshal(r.Body, &s.roleRequest) != nil {
 		return errHostAccess
 	}
-	raw, err := p.owner.store.read.run(ctx, "host read role absence", globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,etag,deleted)"))
+	raw, err := p.owner.store.read.run(ctx, "host role absence", globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,etag,deleted)"))
 	var rows []struct {
 		Name    string `json:"name"`
 		Etag    string `json:"etag"`
@@ -36,8 +35,7 @@ func (p *approvedPrivateNetwork) prepareHostRole(ctx context.Context, common com
 	}
 	return nil
 }
-func (p *approvedPrivateNetwork) matchHostRole(raw []byte) (IAMRoleObservation, error) {
-	s := p.hostAccess
+func (p *approvedPrivateNetwork) matchHostRole(s *deploymentHostAccessStage, raw []byte) (IAMRoleObservation, error) {
 	r := s.roleRequest
 	observed, err := iamParseRole(raw, p.instanceTarget.Project, r.RoleID)
 	if err != nil || !iamRoleMatches(observed, IAMRoleDefinition{ID: r.RoleID, Title: r.Role.Title, Description: r.Role.Description, Stage: r.Role.Stage, Permissions: r.Role.IncludedPermissions}) {
@@ -45,13 +43,12 @@ func (p *approvedPrivateNetwork) matchHostRole(raw []byte) (IAMRoleObservation, 
 	}
 	return observed, nil
 }
-func (p *approvedPrivateNetwork) readOriginalHostRole(ctx context.Context, common commandContext) ([]byte, error) {
-	s := p.hostAccess
-	raw, err := p.owner.store.read.run(ctx, "original host read role", iamRoleDescribeArguments(common, s.roleRequest.RoleID).arguments)
+func (p *approvedPrivateNetwork) readOriginalHostRole(ctx context.Context, common commandContext, s *deploymentHostAccessStage) ([]byte, error) {
+	raw, err := p.owner.store.read.run(ctx, "original host role", iamRoleDescribeArguments(common, s.roleRequest.RoleID).arguments)
 	if err != nil {
 		return nil, err
 	}
-	observed, err := p.matchHostRole(raw)
+	observed, err := p.matchHostRole(s, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -61,16 +58,15 @@ func (p *approvedPrivateNetwork) readOriginalHostRole(ctx context.Context, commo
 	}
 	return canonical, nil
 }
-func (p *approvedPrivateNetwork) verifyHostRole(ctx context.Context, common commandContext, response []byte) ([]byte, error) {
-	original, err := p.matchHostRole(response)
+func (p *approvedPrivateNetwork) verifyHostRole(ctx context.Context, common commandContext, s *deploymentHostAccessStage, response []byte) ([]byte, error) {
+	original, err := p.matchHostRole(s, response)
 	if err != nil {
 		return nil, err
 	}
-	s := p.hostAccess
 	s.role = original
 	s.roleJSON, _ = json.Marshal(original)
 	for pass := 0; pass < 2; pass++ {
-		if _, err := p.readOriginalHostRole(ctx, common); err != nil {
+		if _, err := p.readOriginalHostRole(ctx, common, s); err != nil {
 			return bytes.Clone(s.roleJSON), err
 		}
 	}
@@ -112,7 +108,7 @@ func hostReadMergedPolicy(project string, raw, binding []byte) (iamPolicy, iamPo
 	return before, wanted, nil
 }
 func (p *approvedPrivateNetwork) prepareHostBinding(ctx context.Context, common commandContext, r provision.ResourceCreationRequest, pass int, target *sdkHostAccessTarget) error {
-	if _, err := p.readOriginalHostRole(ctx, common); err != nil {
+	if _, err := p.readOriginalHostRole(ctx, common, p.hostAccess); err != nil {
 		return err
 	}
 	raw, err := p.owner.store.read.run(ctx, "host access project policy", iamProjectPolicyGetArguments(common).arguments)
@@ -147,7 +143,7 @@ func (p *approvedPrivateNetwork) verifyHostBinding(ctx context.Context, common c
 		return nil, err
 	}
 	for pass := 0; pass < 2; pass++ {
-		if _, err := p.readOriginalHostRole(ctx, common); err != nil {
+		if _, err := p.readOriginalHostRole(ctx, common, s); err != nil {
 			return canonical, err
 		}
 		raw, err := p.owner.store.read.run(ctx, "host access binding readback", iamProjectPolicyGetArguments(common).arguments)

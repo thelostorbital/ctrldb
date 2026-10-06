@@ -21,6 +21,32 @@ import (
 
 func enrolledBootFixture(t *testing.T, configure ...func(*RunnerInput)) (*os.Root, string, time.Time, ed25519.PrivateKey) {
 	t.Helper()
+	f := enrolledClaimFixture(t, strings.Repeat("c", 64), configure...)
+	grant := f.grant(t)
+	raw, sig := signBootFixture(t, grant, f.key)
+	if err := writeEnrollmentFile(f.root, "host.boot.authorization.json", raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEnrollmentFile(f.root, "host.boot.authorization.sig", sig); err != nil {
+		t.Fatal(err)
+	}
+	return f.root, f.pin, grant.IssuedAt, f.key
+}
+
+type enrolledClaim struct {
+	root      *os.Root
+	pin       string
+	public    ed25519.PublicKey
+	key       ed25519.PrivateKey
+	claim     *Claim
+	request   Request
+	validated ValidatedRunnerInput
+}
+
+// enrolledClaimFixture enrolls a controller key and acquires the original
+// admitted claim; ca binds the request's CA digest.
+func enrolledClaimFixture(t *testing.T, ca string, configure ...func(*RunnerInput)) enrolledClaim {
+	t.Helper()
 	root, data, release, _, client := enrollmentFixture(t)
 	var enrollment SessionEnrollmentInput
 	if json.Unmarshal(data, &enrollment) != nil {
@@ -55,7 +81,7 @@ func enrolledBootFixture(t *testing.T, configure ...func(*RunnerInput)) (*os.Roo
 	}
 	now := time.Now().UTC()
 	request := input.Request
-	request.CASHA256 = strings.Repeat("c", 64)
+	request.CASHA256 = ca
 	a := InitializationAdmission{"HostInitializationAdmissionV1", request, strings.Repeat("a", 64), now, now.Add(30 * time.Second)}
 	raw, err := json.Marshal(a)
 	if err != nil {
@@ -74,8 +100,15 @@ func enrolledBootFixture(t *testing.T, configure ...func(*RunnerInput)) (*os.Roo
 	if err != nil {
 		t.Fatal(err)
 	}
+	return enrolledClaim{root, pin, public, key, claim, request, validated}
+}
+
+// grant renders a boot grant for the original claim from its request.
+func (f enrolledClaim) grant(t *testing.T) BootAuthorization {
+	t.Helper()
 	grant, _, _, _ := bootAuthorizationFixture(t)
-	grant.ClaimSHA256 = claim.Digest()
+	request, validated := f.request, f.validated
+	grant.ClaimSHA256 = f.claim.Digest()
 	grant.OperationID = request.OperationID
 	grant.IssuedAt = time.Now().UTC()
 	grant.InstallBefore = grant.IssuedAt.Add(30 * time.Second)
@@ -101,16 +134,8 @@ func enrolledBootFixture(t *testing.T, configure ...func(*RunnerInput)) (*os.Roo
 		sum := sha256.Sum256(content)
 		c.Files[index].SHA256 = hex.EncodeToString(sum[:])
 	}
-	raw, sig := signBootFixture(t, grant, key)
-	if err := writeEnrollmentFile(root, "host.boot.authorization.json", raw); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeEnrollmentFile(root, "host.boot.authorization.sig", sig); err != nil {
-		t.Fatal(err)
-	}
-	return root, pin, grant.IssuedAt, key
+	return grant
 }
-
 func TestEnrolledBootReadsProvenanceAfterInstallationExpiry(t *testing.T) {
 	root, pin, at, _ := enrolledBootFixture(t)
 	later := at.Add(time.Hour)

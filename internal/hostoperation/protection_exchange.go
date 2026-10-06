@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -22,6 +23,18 @@ type ControllerProtectionAuthority interface {
 	IssueProtection(context.Context, string) ([]byte, []byte, error)
 	BeforeProtection(context.Context, string, []byte, []byte) error
 }
+
+// protectionKinds is the only issuance order. Access follows storage so the
+// new users exist before the first backup; backup leads to activation.
+var protectionKinds = []string{"escrow", "storage", "access", "backup"}
+
+// ProtectionKinds returns the fixed issuance order shared with the controller.
+func ProtectionKinds() []string { return append([]string(nil), protectionKinds...) }
+
+// ErrProtectionPending means the controller has not yet collected fresh
+// protection evidence. Nothing is signed, recorded or sent; the next ownership
+// refresh asks again. Every other issuance error still ends the session.
+var ErrProtectionPending = errors.New("protection evidence pending")
 
 type initializationEvent struct {
 	Schema                   string              `json:"schema"`
@@ -41,18 +54,21 @@ type protectionResultEvent struct {
 // is acknowledged. A host operation may remain in flight across many refreshes.
 func (c *controllerContinuity) dispatchNextProtection(parent context.Context, authority OwnershipExchangeAuthority, until time.Time) error {
 	a, ok := authority.(ControllerProtectionAuthority)
-	if !ok || !c.protectionReady || c.protectionPending != "" || c.protectionCompleted == 3 {
+	if !ok || !c.protectionReady || c.protectionPending != "" || c.protectionCompleted == len(protectionKinds) {
 		return nil
 	}
-	if c.protectionCompleted < 0 || c.protectionCompleted > 3 {
+	if c.protectionCompleted < 0 || c.protectionCompleted > len(protectionKinds) {
 		return errControllerChannel
 	}
-	kind := []string{"escrow", "storage", "backup"}[c.protectionCompleted]
+	kind := protectionKinds[c.protectionCompleted]
 	ctx, cancel := context.WithDeadline(parent, until)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
 	defer stop()
 	document, signature, err := a.IssueProtection(ctx, kind)
+	if errors.Is(err, ErrProtectionPending) && len(document) == 0 && len(signature) == 0 && ctx.Err() == nil {
+		return nil
+	}
 	if err != nil || ctx.Err() != nil || len(document) > 4096 || len(signature) != 64 {
 		return errControllerChannel
 	}
@@ -68,6 +84,8 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 		c.protectionEscrow, err = VerifyEscrowPermit(c.key, document, signature, time.Now().UTC())
 	case "storage":
 		c.protectionStorage, err = VerifyPBMStoragePermit(c.key, document, signature, time.Now().UTC())
+	case "access":
+		c.protectionAccess, err = VerifyAccessPermit(c.key, document, signature, time.Now().UTC())
 	case "backup":
 		c.protectionBackup, err = VerifyPBMBackupPermit(c.key, document, signature, time.Now().UTC())
 	default:
@@ -111,6 +129,16 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 		if err != nil || verified.permit.Request != expected {
 			return errControllerChannel
 		}
+	case "access":
+		verified, err := VerifyAccessPermit(c.key, document, signature, now)
+		if err != nil {
+			return errControllerChannel
+		}
+		desired, err := host.RenderProvisionedAccess(c.input.configuration)
+		p := verified.permit
+		if err != nil || c.protectionCompleted != 2 || p.ClaimSHA256 != c.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(request.ExpiresAt) {
+			return errControllerChannel
+		}
 	case "backup":
 		verified, err := VerifyPBMBackupPermit(c.key, document, signature, now)
 		if err != nil {
@@ -119,7 +147,7 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
 		expected := PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ExpiresAt: request.ExpiresAt}
 		p, o := verified.permit, c.storageReceipt.Observed
-		if err != nil || c.protectionCompleted != 2 || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
+		if err != nil || c.protectionCompleted != 3 || p.Request != expected || o.ConfigID == "" || p.StorageConfigID != o.ConfigID || p.StorageDocumentSHA256 != o.DocumentSHA256 || p.StorageEpoch != o.Epoch {
 			return errControllerChannel
 		}
 	default:
@@ -132,7 +160,7 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 	now := time.Now().UTC()
 	switch frame.Kind {
 	case "backup-observation":
-		if c.protectionCompleted != 3 || c.protectionPending != "" {
+		if c.protectionCompleted != len(protectionKinds) || c.protectionPending != "" {
 			return errControllerChannel
 		}
 		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
@@ -184,6 +212,11 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 		case "storage":
 			desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
 			if err != nil || c.protectionStorage.ValidateStorageReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
+				return errControllerChannel
+			}
+		case "access":
+			desired, err := host.RenderProvisionedAccess(c.input.configuration)
+			if err != nil || c.protectionAccess.ValidateAccessReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
 				return errControllerChannel
 			}
 		case "backup":

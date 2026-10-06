@@ -148,6 +148,10 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 		verifyFirewallFactory(t, owner, state, path, fault)
 		return
 	}
+	if strings.HasPrefix(fault, "network-services") {
+		verifyServicesFactory(t, owner, state, path, fault)
+		return
+	}
 	if strings.HasPrefix(fault, "network-identit") {
 		verifyIdentityFactory(t, owner, state, path, fault)
 		return
@@ -202,5 +206,45 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 	raw, readErr = os.ReadFile(path)
 	if readErr != nil || json.Unmarshal(raw, state) != nil || before != fmt.Sprint(state.Events) {
 		t.Fatal("replay mutated provider")
+	}
+}
+
+// Missing reviewed APIs are enabled once, before any network resource; an
+// uncertain or failed enable stops with nothing created and is never retried.
+func verifyServicesFactory(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path, fault string) {
+	t.Helper()
+	_, _, err := owner.createPrerequisites(context.Background(), false, false)
+	if stopErr := owner.manager.Stop(context.Background()); stopErr != nil {
+		t.Fatal(stopErr)
+	}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil || json.Unmarshal(raw, state) != nil {
+		t.Fatal("state")
+	}
+	if (err == nil) != (fault == "network-services") {
+		t.Fatal("service enablement outcome", err, state.Events)
+	}
+	enables, networks := 0, 0
+	for _, event := range state.Events {
+		if event == "services:monitoring.googleapis.com,storagetransfer.googleapis.com" {
+			enables++
+		}
+		if strings.HasPrefix(event, "network:") {
+			networks++
+		}
+	}
+	if enables != 1 || (fault == "network-services") != (networks == 1) || (fault != "network-services" && state.Network != nil) {
+		t.Fatal("unexpected provider mutations", state.Events)
+	}
+	if fault == "network-services" && len(state.DisabledServices) != 0 {
+		t.Fatal("services not enabled")
+	}
+	before := fmt.Sprint(state.Events)
+	if _, _, again := owner.createPrerequisites(context.Background(), false, false); again == nil {
+		t.Fatal("replayed enablement")
+	}
+	raw, readErr = os.ReadFile(path)
+	if readErr != nil || json.Unmarshal(raw, state) != nil || before != fmt.Sprint(state.Events) {
+		t.Fatal("retry mutated provider")
 	}
 }

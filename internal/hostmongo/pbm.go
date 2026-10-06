@@ -139,7 +139,17 @@ func pbmFindCommand() bson.D {
 }
 
 func clientOptions(id Identity, ca []byte, password host.Secret, now time.Time) (*options.ClientOptions, error) {
-	if !id.valid() || len(ca) == 0 || len(ca) > 16<<10 {
+	return credentialOptions(id, ca, "pbmUser", password, loopbackAddress, "ctrldb-pbm-observer", now)
+}
+
+const loopbackAddress = "127.0.0.1"
+
+// credentialOptions is the only client configuration: one fixed TLS endpoint
+// verified against the private CA by its IP SAN, direct, no retries, no pool
+// growth and no driver diagnostics. The dialer cannot reach another address.
+func credentialOptions(id Identity, ca []byte, username string, password host.Secret, address, appName string, now time.Time) (*options.ClientOptions, error) {
+	ip := net.ParseIP(address)
+	if !id.valid() || len(ca) == 0 || len(ca) > 16<<10 || ip == nil || ip.To4() == nil || ip.String() != address || (address != loopbackAddress && !ip.IsPrivate()) || username == "" || len(username) > 64 {
 		return nil, errObservation
 	}
 	block, rest := pem.Decode(ca)
@@ -162,24 +172,25 @@ func clientOptions(id Identity, ca []byte, password host.Secret, now time.Time) 
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
-	return options.Client().SetHosts([]string{"127.0.0.1:27017"}).SetDirect(true).
-		SetReplicaSet(id.ReplicaSet).SetAppName("ctrldb-pbm-observer").
-		SetAuth(options.Credential{AuthMechanism: "SCRAM-SHA-256", AuthSource: "admin", Username: "pbmUser", Password: string(value), PasswordSet: true}).
-		SetTLSConfig(&tls.Config{RootCAs: pool, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}).
-		SetDialer(loopbackDialer{}).SetConnectTimeout(5 * time.Second).SetServerSelectionTimeout(5 * time.Second).SetTimeout(5 * time.Second).
+	endpoint := address + ":27017"
+	return options.Client().SetHosts([]string{endpoint}).SetDirect(true).
+		SetReplicaSet(id.ReplicaSet).SetAppName(appName).
+		SetAuth(options.Credential{AuthMechanism: "SCRAM-SHA-256", AuthSource: "admin", Username: username, Password: string(value), PasswordSet: true}).
+		SetTLSConfig(&tls.Config{RootCAs: pool, ServerName: address, MinVersion: tls.VersionTLS12}).
+		SetDialer(fixedDialer{endpoint}).SetConnectTimeout(5 * time.Second).SetServerSelectionTimeout(5 * time.Second).SetTimeout(5 * time.Second).
 		SetMaxPoolSize(1).SetMinPoolSize(0).SetMaxConnecting(1).
 		SetRetryReads(false).SetRetryWrites(false).SetMaxAdaptiveRetries(0).
 		SetLoggerOptions(options.Logger().SetSink(discardLog{})), nil
 }
 
-type loopbackDialer struct{}
+type fixedDialer struct{ endpoint string }
 
-func (loopbackDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	if ctx == nil || ctx.Err() != nil || network != "tcp" || address != "127.0.0.1:27017" {
+func (d fixedDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if ctx == nil || ctx.Err() != nil || network != "tcp" || address != d.endpoint {
 		return nil, errObservation
 	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
-	return dialer.DialContext(ctx, "tcp", "127.0.0.1:27017")
+	return dialer.DialContext(ctx, "tcp", d.endpoint)
 }
 
 // Driver diagnostics can include server-returned text; suppress them even if

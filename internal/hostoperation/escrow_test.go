@@ -20,7 +20,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 )
 
-func escrowPermitFixture(t *testing.T) (*Claim, host.EscrowConfiguration, ed25519.PublicKey, ed25519.PrivateKey, EscrowProtectionPermit, time.Time) {
+// protectedConfiguration is the single-member manifest with escrow (and so
+// application access secrets) enabled.
+func protectedConfiguration(t *testing.T) config.ProvisioningConfiguration {
 	t.Helper()
 	data, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
 	if err != nil {
@@ -37,7 +39,12 @@ func escrowPermitFixture(t *testing.T) (*Claim, host.EscrowConfiguration, ed2551
 	if err != nil {
 		t.Fatal(err)
 	}
-	desired, err := host.RenderProvisionedEscrow(configuration)
+	return configuration
+}
+
+func escrowPermitFixture(t *testing.T) (*Claim, host.EscrowConfiguration, ed25519.PublicKey, ed25519.PrivateKey, EscrowProtectionPermit, time.Time) {
+	t.Helper()
+	desired, err := host.RenderProvisionedEscrow(protectedConfiguration(t))
 	if err != nil {
 		t.Fatal(err)
 	}

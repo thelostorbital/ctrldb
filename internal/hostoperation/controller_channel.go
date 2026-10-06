@@ -19,17 +19,18 @@ import (
 // independently supply the trusted session key; no frame may choose its key.
 // Closing or losing the stream cancels native work but never clears its claim.
 type ControllerChannel struct {
-	ctx               context.Context
-	cancel            context.CancelFunc
-	conn              net.Conn
-	claim             *Claim
-	done              chan struct{}
-	writeMu           sync.Mutex
-	closeOnce         sync.Once
-	operationMu       sync.Mutex
-	protectionReady   bool
-	protectionStarted bool
-	commands          chan ControllerFrame
+	activationProposed bool
+	ctx                context.Context
+	cancel             context.CancelFunc
+	conn               net.Conn
+	claim              *Claim
+	done               chan struct{}
+	writeMu            sync.Mutex
+	closeOnce          sync.Once
+	operationMu        sync.Mutex
+	protectionReady    bool
+	protectionStarted  bool
+	commands           chan ControllerFrame
 }
 
 // OpenControllerChannel sends only the prepared public CA/request, requires

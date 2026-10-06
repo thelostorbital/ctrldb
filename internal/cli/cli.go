@@ -149,6 +149,7 @@ func (run *invocation) usage() {
 		"  ctrldb provision show --plan <path> [--json]\n" +
 		"  ctrldb provision approve --plan <path> --approve-plan <sha256> --account <account> --project <project> --approval-out <path> [--json]\n" +
 		"  ctrldb provision cost --plan <path> --account <account> --gcloud <path> --seconds <duration> [--json]\n" +
+		"  ctrldb provision apply --state-dir <dir> --host-runtime <dir> --confirm-operation <id> <host release flags> <approved cost flags> --approval <path>\n" +
 		"  ctrldb provision check-network --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision check-disks --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision escrow-readers --manifest <path> --account <account> --gcloud <path> [--json]\n" +
@@ -260,12 +261,16 @@ func (run *invocation) version(args []string) int {
 		return ExitUsage
 	}
 	if *asJSON {
-		if _, err := fmt.Fprintf(run.stdout, "{\"schema\":\"VersionV1\",\"version\":%q,\"liveApply\":false}\n", Version); err != nil {
+		if _, err := fmt.Fprintf(run.stdout, "{\"schema\":\"VersionV1\",\"version\":%q,\"liveApply\":%t}\n", Version, liveApply == "enabled"); err != nil {
 			return ExitError
 		}
 		return ExitOK
 	}
-	if _, err := fmt.Fprintf(run.stdout, "ctrldb %s (live apply not authorized in this build)\n", Version); err != nil {
+	note := LiveApplyRefusal
+	if liveApply == "enabled" {
+		note = "live apply authorized in this build"
+	}
+	if _, err := fmt.Fprintf(run.stdout, "ctrldb %s (%s)\n", Version, note); err != nil {
 		return ExitError
 	}
 	return ExitOK

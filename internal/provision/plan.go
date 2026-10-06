@@ -46,6 +46,10 @@ type Step struct {
 type planWire struct {
 	HostExecutor           *HostExecutorReview           `json:"hostExecutor,omitempty"`
 	HostAccessRequests     []ResourceCreationRequest     `json:"hostAccessRequests,omitempty"`
+	EscrowRequests         []ResourceCreationRequest     `json:"escrowRequests,omitempty"`
+	AccessRequests         []ResourceCreationRequest     `json:"accessRequests,omitempty"`
+	BackupStorageRequests  []ResourceCreationRequest     `json:"backupStorageRequests,omitempty"`
+	HostMetricsRequests    []ResourceCreationRequest     `json:"hostMetricsRequests,omitempty"`
 	IdentityRequests       []ResourceCreationRequest     `json:"identityRequests,omitempty"`
 	AuditBucketRequest     *AuditBucketCreationRequest   `json:"auditBucketRequest,omitempty"`
 	ControlBucketRequest   *ControlBucketCreationRequest `json:"controlBucketRequest,omitempty"`
@@ -364,6 +368,34 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 		wire.HostAccessRequests, err = renderHostAccessRequests(c, wire.NetworkOwnership)
 		if err != nil {
 			return Plan{}, err
+		}
+		if len(wire.Escrow) != 0 {
+			wire.EscrowRequests, err = renderEscrowRequests(c, wire.NetworkOwnership)
+			if err != nil {
+				return Plan{}, err
+			}
+			// Application access continues the escrow chain; an unsupported
+			// profile is a visible blocker, never silently omitted access.
+			if requests, accessErr := renderAccessRequests(c, wire.NetworkOwnership); accessErr == nil {
+				wire.AccessRequests = requests
+			} else {
+				wire.Blockers = append(wire.Blockers, "application access requires logged vpc-app profiles with scoped non-system databases and distinct same-project service accounts")
+			}
+		}
+		if len(wire.PBMStorage) != 0 {
+			// Unsupported protection stays a visible review blocker; it is never
+			// silently downgraded to unprotected backup storage.
+			if requests, backupErr := renderBackupStorageRequests(c, wire.NetworkOwnership); backupErr == nil {
+				wire.BackupStorageRequests = requests
+				// Health alerts depend on host-published metrics; the writer
+				// grant is reviewed with the protection it reports on.
+				wire.HostMetricsRequests, err = renderHostMetricsRequests(c, wire.NetworkOwnership)
+				if err != nil {
+					return Plan{}, err
+				}
+			} else {
+				wire.Blockers = append(wire.Blockers, "protected backup storage requires deny protection, a separate DR region and bucket, versioned DR retention of at least 60 days, a distinct transfer identity and a whole-hour copy schedule of 1h to 24h")
+			}
 		}
 	}
 	if applicationReview {

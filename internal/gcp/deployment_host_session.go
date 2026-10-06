@@ -1,0 +1,686 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hostruntime"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+)
+
+var errDeploymentHostSession = errors.New("host initialization session incomplete; preserve original records and investigate; do not retry")
+
+// Provider revalidation runs outside every ownership window. Inline gate calls
+// only compare the current snapshot with its fixed expiry and fresh ownership;
+// collection refreshes evidence at half of its configured lifetime.
+type deploymentHostSession struct {
+	access     *deploymentHostInstaller
+	enrollment *deploymentHostEnrollment
+	enrolled   []byte
+
+	mu       sync.Mutex
+	failed   bool
+	until    time.Time
+	request  *hostoperation.Request
+	escrow   *EscrowReadinessObservation
+	storage  *PBMProtectionObservation
+	custody  *backupCustodyCheck
+	granted  *accessCustodyCheck
+	readback *accessCustodyCheck
+	receipt  *hostoperation.PBMStorageReceipt
+	budget   string
+	issued   map[string][]byte
+	verified map[string][]byte
+	wake     chan struct{}
+}
+
+func (s *deploymentHostSession) priorUnchanged() bool {
+	if s == nil || s.enrollment == nil || !s.enrollment.priorUnchanged() || s.enrollment.access.journal == nil || !s.enrollment.access.journal.unchanged() {
+		return false
+	}
+	return len(s.enrolled) != 0 && bytes.Equal(s.enrollment.access.journal.records["verified"].data, s.enrolled)
+}
+
+// runHostSession starts the enrolled runner over a fresh authenticated stream
+// and drives initialization and protection under the original owner. Any end
+// poisons this provider; no claim is cleared and ownership is not released.
+func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (progress control.DeploymentHostSessionProgress, err error) {
+	if r == nil || r.provider == nil || ctx == nil || ctx.Err() != nil || len(r.HostEnrollment) == 0 {
+		return progress, errDeploymentHostSession
+	}
+	p := r.provider
+	p.mu.Lock()
+	e := p.hostEnrollment
+	if p.failed || p.hostSession != nil || p.phase != "host-enrolled" || e == nil || e.controllerKey == nil || p.escrow == nil || p.backup == nil || len(p.backup.deny) != 2 {
+		p.mu.Unlock()
+		return progress, errDeploymentHostSession
+	}
+	s := &deploymentHostSession{access: &deploymentHostInstaller{p: p, host: p.hostInstaller.host, pin: p.hostInstaller.pin, inputs: p.hostInstaller.inputs}, enrollment: e, enrolled: bytes.Clone(r.HostEnrollment), issued: map[string][]byte{}, verified: map[string][]byte{}, wake: make(chan struct{}, 1)}
+	p.hostSession = s
+	p.mu.Unlock()
+	defer func() {
+		if err != nil {
+			p.mu.Lock()
+			p.failed = true
+			p.mu.Unlock()
+			s.mu.Lock()
+			s.failed = true
+			s.mu.Unlock()
+			_ = p.owner.manager.Stop(context.Background())
+		}
+	}()
+	if !s.priorUnchanged() || !bytes.Equal(e.access.journal.records["verified"].data, r.HostEnrollment) {
+		return progress, errDeploymentHostSession
+	}
+	c, a := p.owner.store.read, s.access
+	approval := p.owner.storage.gate.approval
+	// The runner and stream share the enrolled expiry; authentication still uses
+	// a separately issued short-lived certificate checked at connection time.
+	a.deadline = e.expires
+	if approval.ValidUntil().Before(a.deadline) {
+		a.deadline = approval.ValidUntil()
+	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return progress, err
+	}
+	nonce[6], nonce[8] = (nonce[6]&15)|64, (nonce[8]&63)|128
+	a.requestID = fmt.Sprintf("%x-%x-%x-%x-%x", nonce[:4], nonce[4:6], nonce[6:8], nonce[8:10], nonce[10:])
+	directory := p.owner.storage.gate.journal.directory
+	info, err := os.Lstat(directory.Path())
+	if err != nil {
+		return progress, errDeploymentHostSession
+	}
+	a.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-session-" + approval.Scope().OperationID, records: map[string]deploymentLockJournalFile{}}
+	for _, kind := range []string{"intent", "sign-intent", "sign-result", "outcome"} {
+		if _, err := os.Lstat(a.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
+			return progress, errDeploymentHostSession
+		}
+	}
+	if err := a.journal.write("intent", struct {
+		Schema, EnrollmentSHA256 string
+		ExpiresAt                time.Time
+	}{"DeploymentHostSessionIntentV1", backupHash(r.HostEnrollment), a.deadline}); err != nil {
+		return progress, err
+	}
+	if err := s.refresh(ctx); err != nil {
+		return progress, err
+	}
+	if err := a.authorize(ctx); err != nil {
+		return progress, err
+	}
+	access := a.request.SSH
+	access.ExpiresAt, access.SessionKeySHA256 = a.deadline.Truncate(time.Second), backupHash(e.public)
+	if err := s.refresh(ctx); err != nil {
+		return progress, err
+	}
+	conn, err := c.boundary.startIAP(ctx, iapTarget{a.inputs.Account, a.inputs.Project, a.inputs.Zone, a.inputs.Instance}, access.ExpiresAt)
+	if err != nil {
+		return progress, err
+	}
+	stream, err := hosttransport.Open(ctx, conn, access)
+	if err != nil {
+		return progress, err
+	}
+	sessionCtx, cancel := context.WithDeadline(ctx, access.ExpiresAt)
+	defer cancel()
+	collected := make(chan struct{})
+	go func() { defer close(collected); s.collect(sessionCtx) }()
+	// PITR objects are read back only from the original home bucket, with a
+	// fixed per-object cap so a corrupt listing cannot force unbounded reads.
+	p.mu.Lock()
+	home, homeErr := p.denyRequest(BackupHome, "")
+	bucket := p.backup.buckets[BackupHome]
+	p.mu.Unlock()
+	if homeErr != nil {
+		_ = stream.Close()
+		return progress, homeErr
+	}
+	verifier, err := c.NewPITRByteVerifier(a.inputs.Account, home, bucket, 64<<20)
+	if err != nil {
+		_ = stream.Close()
+		return progress, err
+	}
+	key := e.controllerKey()
+	progress, err = control.RunDeploymentHostSession(sessionCtx, control.DeploymentHostSessionOptions{Owner: p.owner.binding, RunnerInput: e.runner, ControllerKey: key, Directory: directory, Gate: s, Clock: c.clock, Stream: stream, PITR: verifier})
+	clear(key)
+	cancel()
+	<-collected
+	outcomeErr := a.journal.write("outcome", struct {
+		Schema   string
+		Progress control.DeploymentHostSessionProgress
+		Verified map[string][]byte
+	}{"DeploymentHostSessionOutcomeV1", progress, s.verified})
+	if err != nil {
+		return progress, err
+	}
+	if outcomeErr != nil || !progress.Activated || !progress.PITRBytesRecorded || progress.ProtectionCompleted != len(hostoperation.ProtectionKinds()) {
+		return progress, errDeploymentHostSession
+	}
+	// Activation is a milestone, not closure: ownership is still held until
+	// terminal quiescence and release are verified separately.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failed || p.phase != "host-enrolled" {
+		return progress, errDeploymentHostSession
+	}
+	p.phase = "host-activated"
+	return progress, nil
+}
+
+// refresh performs the full original-custody provider revalidation. It writes
+// the shared preparation-admission record and is the only source of expiry.
+func (s *deploymentHostSession) refresh(ctx context.Context) error {
+	until, err := s.access.revalidateUntil(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil || s.failed {
+		s.failed, s.until = true, time.Time{}
+		return errDeploymentHostSession
+	}
+	s.until = until
+	stage := fmt.Sprintf("host-session-%d", s.access.revalidations)
+	s.budget = backupHash(s.access.journal.records[stage].data)
+	return nil
+}
+
+// collect keeps provider evidence fresh outside ownership windows. Any refresh
+// failure clears the snapshot, so the next inline call refuses the session.
+func (s *deploymentHostSession) collect(ctx context.Context) {
+	clock := s.access.p.owner.store.read.clock
+	margin := s.access.p.owner.store.read.evidenceTTL / 2
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		until, request, failed := s.until, s.request, s.failed
+		needEscrow := request != nil && s.escrow == nil && len(s.verified["escrow"]) == 0
+		escrowStale := s.escrow != nil && len(s.verified["escrow"]) == 0 && !clock().UTC().Before(s.escrow.ValidUntil().Add(-margin))
+		s.mu.Unlock()
+		if failed {
+			return
+		}
+		if !clock().UTC().Before(until.Add(-margin)) {
+			if s.refresh(ctx) != nil {
+				return
+			}
+			continue
+		}
+		s.mu.Lock()
+		escrowDone, storageDone := len(s.verified["escrow"]) != 0, len(s.verified["storage"]) != 0
+		needStorage := request != nil && escrowDone && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-margin)))
+		accessDone := len(s.verified["access"]) != 0
+		needGrant := request != nil && storageDone && !accessDone && len(s.issued["access"]) == 0
+		needReadback := request != nil && accessDone && s.readback == nil
+		needCustody := request != nil && accessDone && s.readback != nil && len(s.issued["backup"]) == 0
+		var accessReceipt *hostoperation.AccessReceipt
+		if needReadback {
+			var r hostoperation.AccessReceipt
+			if json.Unmarshal(s.verified["access"], &r) == nil {
+				accessReceipt = &r
+			}
+		}
+		s.mu.Unlock()
+		if needGrant || needReadback {
+			if needReadback && accessReceipt == nil {
+				return
+			}
+			check, err := s.observeAccess(ctx, accessReceipt)
+			s.mu.Lock()
+			if needGrant {
+				s.granted = nil
+				if err == nil {
+					s.granted = &check
+				}
+			} else if err == nil {
+				s.readback = &check
+			}
+			s.mu.Unlock()
+			// An access permit lives at most 30 seconds from its observation.
+			s.pause(ctx, 2*time.Second)
+			continue
+		}
+		if needStorage {
+			observation, err := s.observeStorage(ctx, *request)
+			s.mu.Lock()
+			s.storage = nil
+			if err == nil {
+				s.storage = &observation
+			}
+			s.mu.Unlock()
+			if err != nil {
+				s.pause(ctx, 15*time.Second)
+			}
+			continue
+		}
+		if needCustody {
+			check, err := s.observeCustody(ctx)
+			s.mu.Lock()
+			s.custody = nil
+			if err == nil {
+				s.custody = &check
+			}
+			s.mu.Unlock()
+			// A backup permit lives at most 30 seconds from its observation, so
+			// custody is rechecked continuously while that permit is pending.
+			s.pause(ctx, 2*time.Second)
+			continue
+		}
+		if needEscrow || escrowStale {
+			observation, err := s.observeEscrow(ctx, *request)
+			s.mu.Lock()
+			if err != nil {
+				// Refuse issuance until a later complete observation; an expired
+				// observation is never reused.
+				s.escrow = nil
+			} else {
+				s.escrow = &observation
+			}
+			s.mu.Unlock()
+			if err != nil {
+				s.pause(ctx, 15*time.Second)
+			}
+			continue
+		}
+		timer := time.NewTimer(10 * time.Second)
+		select {
+		case <-ctx.Done():
+		case <-s.wake:
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+}
+
+func (s *deploymentHostSession) pause(ctx context.Context, d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-s.wake:
+	case <-timer.C:
+	}
+}
+
+// backupCustodyCheck is a short recheck of the original protected storage: both
+// buckets' settings and direct policies, both deny policies and tag bindings.
+type backupCustodyCheck struct {
+	digest     string
+	observedAt time.Time
+}
+
+func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCustodyCheck, error) {
+	p := s.access.p
+	c := p.owner.store.read
+	started := c.clock().UTC()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.backup == nil || len(p.backup.deny) != 2 {
+		return backupCustodyCheck{}, errDeploymentHostSession
+	}
+	common := commandContext{account: s.access.inputs.Account, project: s.access.inputs.Project, projectNumber: p.backup.number, zone: s.access.inputs.Zone}
+	var parts []json.RawMessage
+	for _, class := range []string{BackupHome, BackupDR} {
+		settings, err := p.readOriginalBackupBucket(ctx, common, class)
+		if err != nil {
+			return backupCustodyCheck{}, err
+		}
+		request, err := p.denyRequest(class, "")
+		if err != nil {
+			return backupCustodyCheck{}, err
+		}
+		raw, err := c.run(ctx, "protected bucket policy", globalArguments(common, "storage", "buckets", "get-iam-policy", "gs://"+p.backup.buckets[class].Identity.Name, "--format=json"))
+		if err != nil {
+			return backupCustodyCheck{}, err
+		}
+		etag, digest, err := compareBackupIAM(raw, request)
+		if err != nil || etag != p.backup.iam[class] {
+			return backupCustodyCheck{}, errDeploymentHostSession
+		}
+		policy, err := RenderBackupDenyPolicy(request)
+		if err != nil {
+			return backupCustodyCheck{}, err
+		}
+		raw, err = c.run(ctx, "protected deny policy", globalArguments(common, "iam", "policies", "get", request.PolicyID, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+p.backup.number, "--kind=denypolicies", "--format=json"))
+		if err != nil {
+			return backupCustodyCheck{}, err
+		}
+		deny, err := policy.Compare(raw, p.backup.deny[class], c.clock().UTC())
+		if err != nil {
+			return backupCustodyCheck{}, err
+		}
+		tags, err := c.observeBackupTags(ctx, common, request)
+		if err != nil {
+			return backupCustodyCheck{}, err
+		}
+		part, _ := json.Marshal(struct {
+			Class, IAM, Deny, Tags string
+			Settings               json.RawMessage
+		}{class, digest, deny.PolicySHA256, tags.SHA256, settings})
+		parts = append(parts, part)
+	}
+	raw, _ := json.Marshal(parts)
+	if ctx.Err() != nil || !c.clock().UTC().Before(started.Add(20*time.Second)) {
+		return backupCustodyCheck{}, errDeploymentHostSession
+	}
+	return backupCustodyCheck{digest: backupHash(raw), observedAt: started}, nil
+}
+
+func (s *deploymentHostSession) observeStorage(ctx context.Context, request hostoperation.Request) (PBMProtectionObservation, error) {
+	p := s.access.p
+	p.mu.Lock()
+	target, _, err := p.hostSessionTargets(s.access.inputs.Account)
+	var configuration BackupConfigurationRequest
+	if err == nil && p.backup != nil && len(p.backup.deny) == 2 {
+		home, homeErr := p.denyRequest(BackupHome, "")
+		dr, drErr := p.denyRequest(BackupDR, "")
+		err = errors.Join(homeErr, drErr)
+		configuration = BackupConfigurationRequest{Home: home, DR: dr, HomeBucket: p.backup.buckets[BackupHome], DRBucket: p.backup.buckets[BackupDR], HomePolicyUID: p.backup.deny[BackupHome], DRPolicyUID: p.backup.deny[BackupDR]}
+	} else if err == nil {
+		err = errDeploymentHostSession
+	}
+	p.mu.Unlock()
+	if err != nil {
+		return PBMProtectionObservation{}, err
+	}
+	return p.owner.store.read.ObservePBMProtection(ctx, s.access.inputs.Account, configuration, target, request)
+}
+
+func (s *deploymentHostSession) observeEscrow(ctx context.Context, request hostoperation.Request) (EscrowReadinessObservation, error) {
+	p := s.access.p
+	p.mu.Lock()
+	target, writer, err := p.hostSessionTargets(s.access.inputs.Account)
+	sinks := p.escrow.Sinks()
+	configuration := p.escrow.configuration
+	p.mu.Unlock()
+	if err != nil {
+		return EscrowReadinessObservation{}, err
+	}
+	return p.owner.store.read.ObserveEscrowReadiness(ctx, s.access.inputs.Account, EscrowReadinessRequest{Configuration: configuration, Sinks: sinks, Writer: writer, Host: target, Request: request})
+}
+
+// hostSessionTargets binds readiness reads to original creation evidence only.
+func (p *approvedPrivateNetwork) hostSessionTargets(account string) (HostDiskTarget, IAMServiceAccountObservation, error) {
+	identity, ok := p.identities["host-identity"]
+	if !ok || len(p.instanceObservation.instance) == 0 {
+		return HostDiskTarget{}, IAMServiceAccountObservation{}, errDeploymentHostSession
+	}
+	target := HostDiskTarget{Account: account, Project: p.instanceTarget.Project, Zone: p.instanceTarget.Zone, Instance: p.instanceObservation.identity}
+	for _, kind := range []string{"boot-disk", "data-disk"} {
+		original, ok := p.disks[kind]
+		var saved struct{ Disk json.RawMessage }
+		var disk provisionedDiskWire
+		if !ok || json.Unmarshal(original.observation.disk.JSON(), &saved) != nil || json.Unmarshal(saved.Disk, &disk) != nil {
+			return HostDiskTarget{}, IAMServiceAccountObservation{}, errDeploymentHostSession
+		}
+		created, err := time.Parse(time.RFC3339Nano, disk.Created)
+		if err != nil {
+			return HostDiskTarget{}, IAMServiceAccountObservation{}, errDeploymentHostSession
+		}
+		id := HostDiskIdentity{ComputeIdentity: ComputeIdentity{Name: disk.Name, ID: disk.ID, CreatedAt: created.UTC()}}
+		if kind == "boot-disk" {
+			id.Device, target.Boot = p.hostInstaller.inputs.Instance+"-boot", id
+		} else {
+			id.Device, target.Data = p.hostInstaller.inputs.DataDevice, id
+		}
+	}
+	return target, identity.IAMServiceAccountObservation, nil
+}
+
+func (s *deploymentHostSession) current(evidence control.OwnershipEvidence) (time.Time, bool) {
+	p := s.access.p
+	now := p.owner.store.read.clock().UTC()
+	until := s.until
+	if approval := p.owner.storage.gate.approval.ValidUntil(); approval.Before(until) {
+		until = approval
+	}
+	return until, !s.failed && now.Before(until) && evidence.FreshAt(now) && s.priorUnchanged()
+}
+
+// RevalidateHostAdmission answers from the current provider snapshot and fresh
+// ownership only. It records the admitted request so collection can begin.
+func (s *deploymentHostSession) RevalidateHostAdmission(ctx context.Context, prepared []byte, evidence control.OwnershipEvidence) (time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.current(evidence)
+	if ctx == nil || ctx.Err() != nil || !ok {
+		return time.Time{}, errDeploymentHostSession
+	}
+	input, err := hostoperation.ParseRunnerInput(s.enrollment.runner, s.access.p.owner.store.read.clock().UTC())
+	if err != nil {
+		return time.Time{}, errDeploymentHostSession
+	}
+	public, err := input.VerifyPreparedInitialization(prepared, s.access.p.owner.store.read.clock().UTC())
+	if err != nil || (s.request != nil && !sameHostRequest(*s.request, public.Request)) {
+		return time.Time{}, errDeploymentHostSession
+	}
+	if s.request == nil {
+		request := public.Request
+		s.request = &request
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+	return until, nil
+}
+
+func sameHostRequest(a, b hostoperation.Request) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
+}
+
+// IssueHostProtection signs nothing; it returns the permit document only when
+// fresh collected evidence covers it, otherwise the caller waits.
+func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind string, request hostoperation.Request, claim, container string, evidence control.OwnershipEvidence) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.current(evidence)
+	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[kind]) != 0 {
+		return nil, errDeploymentHostSession
+	}
+	switch kind {
+	case "escrow":
+		p := s.access.p
+		now := p.owner.store.read.clock().UTC()
+		if s.escrow == nil || !s.escrow.MatchesHostRequest(s.access.inputs.Account, request, p.escrow.desired, now) || !now.Before(s.escrow.ValidUntil().Add(-p.owner.store.read.evidenceTTL/4)) {
+			return nil, hostoperation.ErrProtectionPending
+		}
+		valid := s.escrow.ValidUntil()
+		for _, limit := range []time.Time{until, request.ExpiresAt, s.escrow.ObservedAt().Add(5 * time.Minute)} {
+			if limit.Before(valid) {
+				valid = limit
+			}
+		}
+		document, err := json.Marshal(hostoperation.EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: claim, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: p.escrow.desired.SHA256(), ProtectionSHA256: s.escrow.SHA256(), ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, ObservedAt: s.escrow.ObservedAt(), ValidUntil: valid})
+		if err != nil {
+			return nil, errDeploymentHostSession
+		}
+		s.issued[kind] = document
+		return bytes.Clone(document), nil
+	case "access":
+		p := s.access.p
+		now := p.owner.store.read.clock().UTC()
+		if p.escrow == nil {
+			return nil, errDeploymentHostSession
+		}
+		if s.granted == nil || now.Before(s.granted.observedAt) || !now.Before(s.granted.observedAt.Add(20*time.Second)) {
+			return nil, hostoperation.ErrProtectionPending
+		}
+		valid := s.granted.observedAt.Add(30 * time.Second)
+		for _, limit := range []time.Time{until, request.ExpiresAt} {
+			if limit.Before(valid) {
+				valid = limit
+			}
+		}
+		document, err := json.Marshal(hostoperation.AccessProtectionPermit{Schema: "HostAccessProtectionV1", ClaimSHA256: claim, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: p.escrow.access.SHA256(), ProtectionSHA256: s.granted.digest, ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, ObservedAt: s.granted.observedAt, ValidUntil: valid})
+		if err != nil {
+			return nil, errDeploymentHostSession
+		}
+		s.issued[kind] = document
+		return bytes.Clone(document), nil
+	case "storage", "backup":
+		p := s.access.p
+		now := p.owner.store.read.clock().UTC()
+		desired, err := hostPBMStorage(p)
+		if err != nil {
+			return nil, err
+		}
+		storage := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
+		if kind == "storage" {
+			if s.storage == nil || !s.storage.MatchesHostRequest(s.access.inputs.Account, request, desired, now) || !now.Before(s.storage.ValidUntil().Add(-p.owner.store.read.evidenceTTL/4)) {
+				return nil, hostoperation.ErrProtectionPending
+			}
+			valid := s.storage.ValidUntil()
+			for _, limit := range []time.Time{until, request.ExpiresAt, s.storage.ObservedAt().Add(5 * time.Minute)} {
+				if limit.Before(valid) {
+					valid = limit
+				}
+			}
+			document, err := json.Marshal(hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: storage, ProtectionSHA256: s.storage.SHA256(), ObservedAt: s.storage.ObservedAt(), ValidUntil: valid})
+			if err != nil {
+				return nil, errDeploymentHostSession
+			}
+			s.issued[kind] = document
+			return bytes.Clone(document), nil
+		}
+		if s.receipt == nil || s.storage == nil || s.budget == "" {
+			return nil, errDeploymentHostSession
+		}
+		if s.custody == nil || now.Before(s.custody.observedAt) || !now.Before(s.custody.observedAt.Add(20*time.Second)) {
+			return nil, hostoperation.ErrProtectionPending
+		}
+		valid := s.custody.observedAt.Add(30 * time.Second)
+		for _, limit := range []time.Time{until, request.ExpiresAt} {
+			if limit.Before(valid) {
+				valid = limit
+			}
+		}
+		o := s.receipt.Observed
+		protection, _ := json.Marshal(struct{ Storage, Custody string }{s.storage.SHA256(), s.custody.digest})
+		document, err := json.Marshal(hostoperation.PBMBackupPermit{Schema: "HostPBMBackupProtectionV1", Request: storage, StorageConfigID: o.ConfigID, StorageDocumentSHA256: o.DocumentSHA256, StorageEpoch: o.Epoch, ProtectionSHA256: backupHash(protection), BudgetSHA256: s.budget, ObservedAt: s.custody.observedAt, ValidUntil: valid})
+		if err != nil {
+			return nil, errDeploymentHostSession
+		}
+		s.issued[kind] = document
+		return bytes.Clone(document), nil
+	}
+	return nil, errDeploymentHostSession
+}
+
+func (s *deploymentHostSession) RevalidateHostProtection(ctx context.Context, kind string, request hostoperation.Request, evidence control.OwnershipEvidence, document []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.current(evidence)
+	now := s.access.p.owner.store.read.clock().UTC()
+	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[kind]) == 0 || !bytes.Equal(document, s.issued[kind]) {
+		return errDeploymentHostSession
+	}
+	if kind == "escrow" && (s.escrow == nil || !s.escrow.MatchesHostRequest(s.access.inputs.Account, request, s.access.p.escrow.desired, now)) {
+		return errDeploymentHostSession
+	}
+	if kind == "storage" {
+		desired, err := hostPBMStorage(s.access.p)
+		if err != nil || s.storage == nil || !s.storage.MatchesHostRequest(s.access.inputs.Account, request, desired, now) {
+			return errDeploymentHostSession
+		}
+	}
+	if kind == "backup" && (s.custody == nil || !now.Before(s.custody.observedAt.Add(30*time.Second))) {
+		return errDeploymentHostSession
+	}
+	if kind == "access" && (s.granted == nil || !now.Before(s.granted.observedAt.Add(30*time.Second))) {
+		return errDeploymentHostSession
+	}
+	return nil
+}
+
+func hostPBMStorage(p *approvedPrivateNetwork) (host.PBMStorageConfiguration, error) {
+	if p.escrow == nil {
+		return host.PBMStorageConfiguration{}, errDeploymentHostSession
+	}
+	return host.RenderProvisionedPBMStorage(p.escrow.configuration)
+}
+
+// VerifyHostProtectionResult records the host receipt after control has
+// validated its structure. Independent provider readback of the escrowed
+// versions remains a separate completion requirement.
+func (s *deploymentHostSession) VerifyHostProtectionResult(ctx context.Context, kind string, request hostoperation.Request, evidence control.OwnershipEvidence, document, result []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || len(s.issued[kind]) == 0 || !bytes.Equal(document, s.issued[kind]) || len(result) == 0 || len(s.verified[kind]) != 0 {
+		return errDeploymentHostSession
+	}
+	if kind == "storage" {
+		var receipt hostoperation.PBMStorageReceipt
+		if json.Unmarshal(result, &receipt) != nil || receipt.Observed.ConfigID == "" {
+			return errDeploymentHostSession
+		}
+		s.receipt = &receipt
+	}
+	if kind == "access" {
+		var receipt hostoperation.AccessReceipt
+		if json.Unmarshal(result, &receipt) != nil || !receipt.Complete {
+			return errDeploymentHostSession
+		}
+	}
+	s.verified[kind] = bytes.Clone(result)
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+var _ control.DeploymentHostGate = (*deploymentHostSession)(nil)
+
+// IssueHostActivation renders the boot grant. Resource identities come only
+// from this operation's original creations; the host contributes only file
+// digests, whose derivable entries the grant verifier recomputes.
+func (s *deploymentHostSession) IssueHostActivation(ctx context.Context, request hostoperation.Request, claim string, ready hostoperation.ActivationReady, completion string, evidence control.OwnershipEvidence) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.current(evidence)
+	p := s.access.p
+	now := p.owner.store.read.clock().UTC()
+	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued["activation"]) != 0 || len(s.verified["backup"]) == 0 || s.storage == nil || s.escrow == nil || s.readback == nil || len(s.issued["backup"]) == 0 || ready.ClaimSHA256 != claim || !backupUID.MatchString(completion) {
+		return nil, errDeploymentHostSession
+	}
+	target, writer, err := p.hostSessionTargets(s.access.inputs.Account)
+	if err != nil {
+		return nil, err
+	}
+	in := s.access.inputs
+	resources := hostoperation.BootResourceIdentity{Project: in.Project, ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, Zone: in.Zone, InstanceName: target.Instance.Name, InstanceID: target.Instance.ID, ServiceAccount: writer.Email, BootDisk: hostoperation.BootDiskIdentity{Name: target.Boot.Name, ID: target.Boot.ID, DeviceName: target.Boot.Device}, DataDisk: hostoperation.BootDiskIdentity{Name: target.Data.Name, ID: target.Data.ID, DeviceName: target.Data.Device}}
+	configuration := hostoperation.BootConfiguration{PrivateAddress: p.escrow.configuration.PrivateAddress(), ReplicaSet: request.ReplicaSet, MemberDNS: request.MemberDNS, Resources: resources, StackDirectory: in.StackDirectory, DataMount: in.DataMount, FilesystemUUID: request.FilesystemUUID, ManifestSHA256: request.ManifestSHA256, BundleSHA256: request.BundleSHA256, EngineSHA256: request.EngineSHA256, RuntimeSHA256: hostruntime.CatalogSHA256(), Files: append([]hostoperation.BootFileDigest(nil), ready.Files...)}
+	protection, _ := json.Marshal(struct{ Escrow, Storage, Access, Backup string }{s.escrow.SHA256(), s.storage.SHA256(), s.readback.digest, backupHash(s.issued["backup"])})
+	install := now.Add(30 * time.Second)
+	if until.Before(install) {
+		install = until
+	}
+	document, err := json.Marshal(hostoperation.BootAuthorization{Schema: "HostBootAuthorizationV1", OperationID: request.OperationID, ClaimSHA256: claim, Configuration: configuration, ProtectionSHA256: backupHash(protection), CompletionSHA256: completion, IssuedAt: now, InstallBefore: install})
+	if err != nil || !install.After(now) {
+		return nil, errDeploymentHostSession
+	}
+	s.issued["activation"] = document
+	return bytes.Clone(document), nil
+}
+
+func (s *deploymentHostSession) RevalidateHostActivation(ctx context.Context, request hostoperation.Request, evidence control.OwnershipEvidence, document []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || !bytes.Equal(document, s.issued["activation"]) {
+		return errDeploymentHostSession
+	}
+	return nil
+}

@@ -18,14 +18,21 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
 var errDeploymentHostEnrollment = errors.New("controller enrollment incomplete; preserve original records and investigate; do not retry")
 
 type deploymentHostEnrollment struct {
-	access          *deploymentHostInstaller
-	volume          []byte
+	access  *deploymentHostInstaller
+	volume  []byte
+	runtime []byte
+	// Protected storage chains every escrow record through its predecessors.
+	protected       control.DeploymentBackupStorageEvidence
+	protectedJSON   []byte
+	metrics         control.DeploymentHostMetricsEvidence
+	metricsJSON     []byte
 	expires         time.Time
 	controllerKey   func() ed25519.PrivateKey
 	public          []byte
@@ -42,6 +49,16 @@ func (s *deploymentHostEnrollment) priorUnchanged() bool {
 		return false
 	}
 	v := s.access.p.hostVolume
+	r := s.access.p.hostRuntime
+	if current := s.protected.JSON(); len(current) == 0 || !bytes.Equal(current, s.protectedJSON) {
+		return false
+	}
+	if current := s.metrics.JSON(); len(current) == 0 || !bytes.Equal(current, s.metricsJSON) {
+		return false
+	}
+	if r == nil || !r.priorUnchanged() || r.access.journal == nil || !r.access.journal.unchanged() || len(s.runtime) == 0 || !bytes.Equal(r.access.journal.records["verified"].data, s.runtime) {
+		return false
+	}
 	return v != nil && v.priorUnchanged() && v.access.journal != nil && v.access.journal.unchanged() && len(s.volume) != 0 && bytes.Equal(v.access.journal.records["verified"].data, s.volume)
 }
 
@@ -54,11 +71,11 @@ func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context) (respo
 	}
 	p := r.provider
 	p.mu.Lock()
-	if p.failed || p.hostEnrollment != nil || p.phase != "host-volume-verified" || p.hostVolume == nil || len(r.HostReadBinding.JSON()) == 0 {
+	if p.failed || p.hostEnrollment != nil || p.phase != "host-metrics-verified" || p.hostVolume == nil || p.hostRuntime == nil || p.escrow == nil || p.backup == nil || p.hostMetrics == nil || len(r.HostReadBinding.JSON()) == 0 || len(r.BackupStorage.JSON()) == 0 || len(r.HostMetrics.JSON()) == 0 {
 		p.mu.Unlock()
 		return nil, errDeploymentHostEnrollment
 	}
-	s := &deploymentHostEnrollment{access: &deploymentHostInstaller{p: p, host: p.hostInstaller.host}, volume: bytes.Clone(r.HostVolume)}
+	s := &deploymentHostEnrollment{access: &deploymentHostInstaller{p: p, host: p.hostInstaller.host}, volume: bytes.Clone(r.HostVolume), runtime: bytes.Clone(r.HostRuntime), protected: r.BackupStorage, protectedJSON: r.BackupStorage.JSON(), metrics: r.HostMetrics, metricsJSON: r.HostMetrics.JSON()}
 	p.hostEnrollment = s
 	p.mu.Unlock()
 	defer func() {
@@ -141,9 +158,9 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 		}
 	}
 	if err := a.journal.write("intent", struct {
-		Schema, VolumeSHA256, ControllerKeySHA256 string
-		Deadline, SessionExpiresAt                time.Time
-	}{"DeploymentHostEnrollmentIntentV1", backupHash(s.volume), backupHash(s.public), a.deadline, s.expires}); err != nil {
+		Schema, VolumeSHA256, RuntimeSHA256, ControllerKeySHA256 string
+		Deadline, SessionExpiresAt                               time.Time
+	}{"DeploymentHostEnrollmentIntentV1", backupHash(s.volume), backupHash(s.runtime), backupHash(s.public), a.deadline, s.expires}); err != nil {
 		return err
 	}
 	if err := a.revalidate(ctx); err != nil {
@@ -233,7 +250,11 @@ func (s *deploymentHostEnrollment) makeInput(manifest []byte, revision string) e
 	}
 	pin := backupHash(s.public)
 	request := hostoperation.Request{OperationID: p.owner.storage.gate.approval.Scope().OperationID, Project: a.inputs.Project, Zone: a.inputs.Zone, InstanceID: a.pin.InstanceID, FilesystemUUID: p.hostVolume.request.FilesystemUUID, BootDevice: a.inputs.Instance + "-boot", DataDevice: a.inputs.DataDevice, ManifestSHA256: revision, PlanSHA256: p.owner.storage.gate.approval.Scope().PlanSHA256, BundleSHA256: a.inputs.Executor.BundleSHA256, EngineSHA256: engine.SHA256(), ReplicaSet: projection.Spec.MongoDB.ReplicaSet, MemberDNS: s.guest.Hostname, Scripts: []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}, ExpiresAt: s.expires, EscrowControllerKeySHA256: pin, PBMControllerKeySHA256: pin}
-	s.runner, err = json.Marshal(hostoperation.RunnerInput{Schema: "HostRunnerInputV1", Request: request, Manifest: manifest, RuntimeDirectory: "/opt/ctrldb-runtime"})
+	runtimeDirectory, err := hostruntime.SourceDirectory(a.inputs.StackDirectory)
+	if err != nil || runtimeDirectory != p.hostRuntime.verification.SourceDirectory {
+		return errDeploymentHostEnrollment
+	}
+	s.runner, err = json.Marshal(hostoperation.RunnerInput{Schema: "HostRunnerInputV1", Request: request, Manifest: manifest, RuntimeDirectory: runtimeDirectory})
 	if err != nil {
 		return err
 	}

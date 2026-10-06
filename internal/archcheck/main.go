@@ -674,11 +674,12 @@ func findFileMetadataSelectorViolations(files *token.FileSet, parsed *ast.File) 
 		if !ok || qualifier.Name != "unix" {
 			return true
 		}
-		if selector.Sel.Name == "Fstat" || selector.Sel.Name == "Stat_t" {
+		switch selector.Sel.Name {
+		case "Fstat", "Stat_t", "Fstatfs", "Statfs_t":
 			return true
 		}
 		position := files.Position(selector.Sel.Pos())
-		findings = append(findings, finding{filename: position.Filename, line: position.Line, column: position.Column, message: "the file metadata boundary may use unix only for descriptor Fstat and Stat_t"})
+		findings = append(findings, finding{filename: position.Filename, line: position.Line, column: position.Column, message: "the file metadata boundary may use unix only for descriptor Fstat/Fstatfs and their Stat_t/Statfs_t results"})
 		return true
 	})
 	return findings

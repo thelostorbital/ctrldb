@@ -24,6 +24,7 @@ import (
 )
 
 type fakeBus struct {
+	automation                              *automationBus
 	boot                                    *enableBus
 	runner                                  *runnerBus
 	startup                                 *startBus
@@ -135,6 +136,11 @@ func (b *fakeBus) reply(t *testing.T, r *dbus.Message) *dbus.Message {
 	}}
 	if b.runner != nil {
 		if reply, handled := b.runner.reply(t, b, r, m, method); handled {
+			return reply
+		}
+	}
+	if b.automation != nil {
+		if reply, handled := b.automation.reply(t, b, r, m, method); handled {
 			return reply
 		}
 	}

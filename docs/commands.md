@@ -218,6 +218,57 @@ the boot image where applicable. Their short-lived receipts set
 `mutationAuthorized: false`; neither command reserves names or enables apply.
 See [provisioning review](provisioning-review.md) for their flags and limits.
 
+## Apply an approved deployment
+
+```sh
+ctrldb provision apply \
+  --state-dir /absolute/private/operation-records \
+  --host-runtime /absolute/path/to/reviewed-runtime-tree \
+  --confirm-operation <operation ID from the approval> \
+  --host-bootstrap <installer> --host-bootstrap-sha256 <sha256> \
+  --host-release <release.tar> --host-release-key <key> \
+  --host-release-key-sha256 <sha256> \
+  --plan deployment-plan.json --approval approval.json \
+  --account operator@example.invalid --gcloud /absolute/path/to/gcloud \
+  --seconds <approved duration> --cost-month <YYYY-MM> \
+  <every other forecast flag given to provision cost>
+```
+
+Apply is refused unless the binary was built with live apply authorized
+(`ctrldb version` reports it). It re-runs the complete `provision cost`
+observation with the same forecast inputs and continues only if fresh prices
+match the approved quantities and do not exceed the approved subtotal. The
+typed operation ID must equal the approval's.
+
+One continuous environment lock covers every stage, in this order: control
+storage and ownership; enabling any missing reviewed Google APIs (Resource
+Manager, Compute, IAM, IAP, Monitoring, OS Login, Secret Manager, Storage and
+Storage Transfer; never disabled by CtrlDB); network, router, address and identities; administrative
+firewall; boot and data disks; private VM; host resource access; signed host
+installation; data volume; host runtime; credential escrow; protected home and
+DR backup storage with deny policies; the host metric-writer grant; controller
+enrollment; initialization with escrow, storage, application access and backup protection and the
+independent PITR byte check; activation; host metric descriptors, the first
+host heartbeat and the reviewed alert policies; the verified hourly DR copy
+([details](backup-protection-evidence.md#independent-dr-copy)); the logged
+application firewall ([details](application-access.md)); and closure. Each stage revalidates
+approval, ownership, permissions, cost and the original resource identities,
+records intent before dispatch, and verifies its result independently. Progress
+prints each stage name; a stopped apply prints the completed stages.
+
+Activation installs a controller-signed normal-operation grant and the host
+automation described in [host automation](host-automation.md). Closure then
+re-reads the original VM and its dependencies twice, records intent, releases
+the environment lock exactly once and records the released lock. A stopped,
+failed or ambiguous apply is never retried or resumed: the lock stays held and
+every record under `--state-dir` is preserved. Follow the
+[incident procedure](incident-recovery.md) before any new operation.
+
+**Verification status:** the full apply has been exercised only against the
+fixture provider and loopback host transports. Live acceptance in a disposable
+project, including reboot, delivered-alert proof and a connection from a real
+application VM, is still required.
+
 ## Inspect a disposable harness
 
 ```sh

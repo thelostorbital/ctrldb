@@ -185,6 +185,13 @@ jobs:
             internal/gcp/testdata/instance_insert_sdk_test.py \
             internal/gcp/testdata/instance_delete_id_sdk_test.py \
             internal/gcp/testdata/oslogin_certificate_sdk_test.py \
-            internal/gcp/testdata/storage_sdk_shape_test.py; do
+            internal/gcp/testdata/storage_sdk_shape_test.py \
+            internal/gcp/testdata/host_access_sdk_test.py \
+            internal/gcp/testdata/escrow_insert_sdk_test.py \
+            internal/gcp/testdata/backup_storage_insert_sdk_test.py \
+            internal/gcp/testdata/monitoring_insert_sdk_test.py \
+            internal/gcp/testdata/monitoring_reads_sdk_test.py \
+            internal/gcp/testdata/service_usage_sdk_test.py \
+            internal/gcp/testdata/storage_transfer_sdk_test.py; do
             "$sdk_python" -I -S "$check" "$sdk_root"
           done

@@ -1041,6 +1041,42 @@ func (boundary *processBoundary) insertProvisionedFirewall(ctx context.Context, 
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// Each protected storage mutation dispatches once. Tags, deny policies and
+// buckets have no idempotency token; bucket IAM uses the observed policy etag.
+func (boundary *processBoundary) insertBackupStorage(ctx context.Context, runtime sdkRuntime, target sdkBackupStorageTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		return nil, errDeploymentBackupStorage
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", backupStorageInsertProgram, runtime.root, string(raw)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errDeploymentBackupStorage
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
+// Each escrow mutation dispatches once. Role and secret creation have no
+// idempotency token; the direct grant uses the observed empty-policy etag.
+func (boundary *processBoundary) insertEscrow(ctx context.Context, runtime sdkRuntime, target sdkEscrowTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		return nil, errDeploymentEscrow
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", escrowInsertProgram, runtime.root, string(raw)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errDeploymentEscrow
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // Both calls dispatch once. IAM role creation has no idempotency token; the
 // binding uses the observed project policy etag and an explicit update mask.
 func (boundary *processBoundary) insertHostAccess(ctx context.Context, runtime sdkRuntime, target sdkHostAccessTarget) ([]byte, error) {
@@ -1055,6 +1091,120 @@ func (boundary *processBoundary) insertHostAccess(ctx context.Context, runtime s
 	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errHostAccess
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
+func (boundary *processBoundary) insertMonitoring(ctx context.Context, runtime sdkRuntime, target sdkMonitoringInsertTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		return nil, errDeploymentMonitoring
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", monitoringInsertProgram, runtime.root, string(raw)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errDeploymentMonitoring
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
+func (boundary *processBoundary) runSDKMonitoringPolicies(ctx context.Context, request runner.Request, runtime sdkRuntime, target monitoringPoliciesTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkMonitoringPoliciesProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
+func (boundary *processBoundary) runSDKMonitoringPublished(ctx context.Context, request runner.Request, runtime sdkRuntime, target monitoringPublishedTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkMonitoringPublishedProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
+func (boundary *processBoundary) runSDKServiceUsage(ctx context.Context, request runner.Request, runtime sdkRuntime, target serviceUsageReadTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkServiceUsageReadProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
+func (boundary *processBoundary) enableServices(ctx context.Context, runtime sdkRuntime, target serviceUsageEnableTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		return nil, errDeploymentServices
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", serviceUsageEnableProgram, runtime.root, string(raw)}, Timeout: 30 * time.Second, StdoutLimitBytes: 64 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errDeploymentServices
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
+func (boundary *processBoundary) runSDKStorageTransferRead(ctx context.Context, request runner.Request, runtime sdkRuntime, target drTransferReadTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkStorageTransferReadProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
+func (boundary *processBoundary) mutateStorageTransfer(ctx context.Context, runtime sdkRuntime, target drTransferWriteTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	raw, err := json.Marshal(target)
+	if err != nil {
+		return nil, errDeploymentDRTransfer
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", storageTransferWriteProgram, runtime.root, string(raw)}, Timeout: 30 * time.Second, StdoutLimitBytes: 64 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errDeploymentDRTransfer
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
+// insertApplicationFirewall reuses the fixed firewall insert program with the
+// application rule's own validity; one dispatch, no retries.
+func (boundary *processBoundary) insertApplicationFirewall(ctx context.Context, runtime sdkRuntime, target sdkApplicationFirewallTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", firewallInsertProgram, runtime.root, string(data)}, Timeout: 30 * time.Second, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errApplicationFirewall
 	}
 	return append([]byte(nil), result.Stdout...), nil
 }

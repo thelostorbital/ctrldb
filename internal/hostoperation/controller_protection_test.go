@@ -36,8 +36,8 @@ func TestControllerProtectionRefusesInvalidPermitsWithoutWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"escrow", "storage", "backup", "unknown"} {
-		if _, err := dispatchProtection(c, state, claim.controller.key, host.EscrowConfiguration{}, host.PBMStorageConfiguration{}, ControllerFrame{Kind: kind, Document: []byte("invalid")}); err == nil {
+	for _, kind := range []string{"escrow", "storage", "access", "backup", "unknown"} {
+		if _, err := dispatchProtection(c, state, claim.controller.key, host.EscrowConfiguration{}, host.PBMStorageConfiguration{}, host.AccessConfiguration{}, ControllerFrame{Kind: kind, Document: []byte("invalid")}); err == nil {
 			t.Fatal("unverified permit dispatched", kind)
 		}
 	}
@@ -45,7 +45,7 @@ func TestControllerProtectionRefusesInvalidPermitsWithoutWrites(t *testing.T) {
 		t.Fatal("unbound manifest accepted")
 	}
 	after, err := os.ReadDir(claim.root.Name())
-	if err != nil || len(before) != len(after) || state.escrowAttempted {
+	if err != nil || len(before) != len(after) || state.escrowAttempted || state.accessAttempted {
 		t.Fatal("refused protection changed host state", err)
 	}
 }

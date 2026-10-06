@@ -20,11 +20,16 @@ import (
 
 func requestFixture(t testing.TB) (Request, observation.Seed) {
 	t.Helper()
+	return requestFixtureWith(t, func(text string) string { return text })
+}
+
+func requestFixtureWith(t testing.TB, edit func(string) string) (Request, observation.Seed) {
+	t.Helper()
 	content, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Replace(string(content), "    target: three-member", "    target: single-member", 1)
+	text := strings.Replace(edit(string(content)), "    target: three-member", "    target: single-member", 1)
 	text = strings.Replace(text, "    subnet: ctrldb-staging\n", "    subnet: ctrldb-staging\n    networkProvisioning: {cidr: 10.20.0.0/24, router: ctrldb-staging-router, nat: ctrldb-staging-nat}\n", 1)
 	doc, err := config.DecodeManifest([]byte(text))
 	if err != nil {

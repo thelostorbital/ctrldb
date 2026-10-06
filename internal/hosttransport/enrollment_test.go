@@ -27,11 +27,13 @@ type enrollmentJournal struct {
 	refuse, loseResult bool
 	hook               func()
 	review             EnrollmentReview
+	deadline           time.Time
 }
 
-func (j *enrollmentJournal) BeforeEnrollment(_ context.Context, r EnrollmentReview) error {
+func (j *enrollmentJournal) BeforeEnrollment(ctx context.Context, r EnrollmentReview) error {
 	j.before++
 	j.review = r
+	j.deadline, _ = ctx.Deadline()
 	if j.hook != nil {
 		j.hook()
 	}
@@ -162,6 +164,11 @@ func TestEnrollmentTransportBindsExactPayloadAndRecordsAcknowledgement(t *testin
 	}
 	if journal.review.HostKeySHA256 != bootstrapDigest(r.SSH.HostKey.Marshal()) || journal.review.InstanceID != r.InstanceID || journal.review.InputSHA256 != outcome.Receipt.InputSHA256 {
 		t.Fatal("review lost original identity")
+	}
+	// Provider revalidation in the recorder must not consume the fixed command
+	// budget; it remains bounded by the session expiry and the caller's context.
+	if !journal.deadline.Equal(r.SSH.ExpiresAt) {
+		t.Fatal("intent recorder bounded by the command budget instead of the session expiry", journal.deadline, r.SSH.ExpiresAt)
 	}
 }
 func TestEnrollmentTransportRefusesBeforeDispatch(t *testing.T) {

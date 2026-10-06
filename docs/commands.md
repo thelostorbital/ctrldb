@@ -307,9 +307,12 @@ failed dispatch or unconfirmed absence stops with the lock held and every
 record kept. The lock is released only after the teardown's terminal intent
 is recorded.
 
-**Verification status:** exercised against the fixture provider only. Deleting
-the deny policies that protect backup storage needs an owner decision before
-live use.
+Deleting the backup deny policies is permitted only here, for the disposable
+class after typed confirmation, by their recorded UID and current etag (owner
+decision, 2026-10-07); production deny policies are never amended or removed
+(D-118).
+
+**Verification status:** exercised against the fixture provider only.
 
 ## Inspect a disposable harness
 

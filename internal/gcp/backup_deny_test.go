@@ -81,7 +81,16 @@ func TestBackupDenyProtectsObjectsFromEveryPrincipalIncludingWriters(t *testing.
 				}
 				for _, permission := range d.DeniedPermissions {
 					seen[permission] = true
-					if len(d.ExceptionPrincipals) != 0 {
+					// Only the class writer may delete objects (D-095/D-118); nobody
+					// is excepted from bucket deletion or administration.
+					want := 0
+					if permission == "storage.googleapis.com/objects.delete" {
+						want = 1
+						if len(d.ExceptionPrincipals) != 1 || d.ExceptionPrincipals[0] != "principal://iam.googleapis.com/projects/-/serviceAccounts/"+r.Writer.Email {
+							t.Fatal("object deletion exception is not exactly the class writer", d.ExceptionPrincipals)
+						}
+					}
+					if len(d.ExceptionPrincipals) != want {
 						t.Fatal("principal can delete objects or administer bucket")
 					}
 				}
@@ -168,7 +177,7 @@ func TestActiveBackupDenyComparisonIsExactAndNeverRepairs(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
-	for _, fault := range []string{"none", "reordered", "name", "uid", "kind", "etag", "deleted", "future", "missing time", "rule", "permission", "condition", "admin exception", "writer exception", "duplicate principal", "unknown", "wrong case", "duplicate key", "trailing"} {
+	for _, fault := range []string{"none", "reordered", "name", "uid", "kind", "etag", "deleted", "future", "missing time", "rule", "permission", "condition", "admin exception", "foreign writer exception", "missing writer exception", "duplicate principal", "unknown", "wrong case", "duplicate key", "trailing"} {
 		t.Run(fault, func(t *testing.T) {
 			w := backupPolicyResponse(t, p)
 			rules := w["rules"].([]any)
@@ -202,12 +211,15 @@ func TestActiveBackupDenyComparisonIsExactAndNeverRepairs(t *testing.T) {
 				rule["denialCondition"].(map[string]any)["expression"] = "false"
 			case "admin exception":
 				rule["exceptionPrincipals"] = []any{"principal://goog/subject/owner@example.invalid"}
-			case "writer exception":
+			case "foreign writer exception", "missing writer exception":
 				for _, value := range rules {
 					candidate := value.(map[string]any)["denyRule"].(map[string]any)
 					for _, permission := range candidate["deniedPermissions"].([]any) {
 						if permission == "storage.googleapis.com/objects.delete" {
-							candidate["exceptionPrincipals"] = []any{"principal://iam.googleapis.com/projects/-/serviceAccounts/ctrldb-transfer@example-project.iam.gserviceaccount.com"}
+							candidate["exceptionPrincipals"] = []any{"principal://iam.googleapis.com/projects/-/serviceAccounts/ctrldb-other@example-project.iam.gserviceaccount.com"}
+							if fault == "missing writer exception" {
+								delete(candidate, "exceptionPrincipals")
+							}
 						}
 					}
 				}

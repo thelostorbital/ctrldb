@@ -13,6 +13,18 @@ ends at the earliest source expiry or the original outer request deadline.
 A changed scope, failed read, unknown permission decision, cancellation, clock
 regression or expired evidence returns no usable protection observation.
 
+## Deny policies
+
+Each protected bucket has one project-attached deny policy, conditioned on its
+protection tag. It denies bucket deletion, update, IAM changes and tag-binding
+removal to every principal, with no exceptions. It also denies object deletion
+to every principal except that bucket's one keyless writer: the host identity
+on home, for PBM, and the transfer identity on DR, for faithful mirroring.
+Overwriting an existing object requires `storage.objects.delete`. No
+workstation or control identity is excepted (D-095, D-118). The permission
+matrix requires exactly that writer to be granted object deletion on its own
+bucket, and every other identity, including the other writer, to be denied.
+
 The older observation adapters for a Cloud Scheduler-triggered transfer job,
 run role and delegation policy remain read-only. Apply does not create that
 design; it uses the native hourly job described below.

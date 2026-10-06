@@ -94,9 +94,14 @@ func backupAccessProbes(account string, r BackupConfigurationRequest) ([]backupA
 			for _, permission := range []string{"storage.buckets.delete", "storage.buckets.update", "storage.buckets.setIamPolicy", "storage.buckets.deleteTagBinding"} {
 				add(principal, permission, bucket, "Bucket", backupAccessDenied)
 			}
-			// Phase 1 never grants vendor cleanup/retention deletion. Denying
-			// delete also prevents replacing an existing object via create.
-			add(principal, "storage.objects.delete", bucket+"/objects/"+prefix+"/ctrldb-permission-probe", "Object", backupAccessDenied)
+			// Only the class writer is excepted from object deletion (D-095/D-118):
+			// PBM on home and faithful mirroring on DR, where an overwrite needs
+			// delete. Every other identity, including the other writer, is denied.
+			expectation := backupAccessDenied
+			if principal == request.Writer.Email {
+				expectation = backupAccessGranted
+			}
+			add(principal, "storage.objects.delete", bucket+"/objects/"+prefix+"/ctrldb-permission-probe", "Object", expectation)
 		}
 		for _, permission := range []string{"storage.objects.create", "storage.objects.get", "storage.objects.update"} {
 			add(request.Writer.Email, permission, bucket+"/objects/"+prefix+"/ctrldb-permission-probe", "Object", backupAccessGranted)

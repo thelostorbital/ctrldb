@@ -40,9 +40,12 @@ type BackupDenyRequest struct {
 }
 
 // BackupDenyPolicy exposes a create body and compare-only observation. It has
-// no update, delete, activation or bypass operation. Phase-1 writers have no
-// deletion exception: vendor cleanup and overwrite must not bypass ownership.
-// Writer incarnation is still bound to the corresponding allow-policy evidence.
+// no update, delete, activation or bypass operation. Per D-095/D-118 the one
+// keyless data-path writer of each class (home: host identity for PBM; DR:
+// transfer identity for faithful mirroring, since a GCS overwrite needs
+// objects.delete) is excepted from object deletion only. Bucket deletion and
+// administration stay denied to everyone. Writer incarnation is still bound
+// to the corresponding allow-policy evidence.
 type BackupDenyPolicy struct {
 	body       []byte
 	name       string
@@ -128,7 +131,7 @@ func RenderBackupDenyPolicy(r BackupDenyRequest) (BackupDenyPolicy, error) {
 		DisplayName: "CtrlDB " + r.Class + " protection",
 		Annotations: map[string]string{"ctrldb-environment": c.Environment(), "ctrldb-bucket-class": r.Class},
 		Rules: []backupPolicyRule{
-			{backupDenyRule{DeniedPrincipals: []string{"principalSet://goog/public:all"}, DeniedPermissions: []string{"storage.googleapis.com/objects.delete"}, DenialCondition: condition}},
+			{backupDenyRule{DeniedPrincipals: []string{"principalSet://goog/public:all"}, ExceptionPrincipals: []string{backupDenyWriterPrincipal(writer)}, DeniedPermissions: []string{"storage.googleapis.com/objects.delete"}, DenialCondition: condition}},
 			{backupDenyRule{DeniedPrincipals: []string{"principalSet://goog/public:all"}, DeniedPermissions: []string{"storage.googleapis.com/buckets.delete", "storage.googleapis.com/buckets.update", "storage.googleapis.com/buckets.setIamPolicy", "storage.googleapis.com/buckets.deleteTagBinding"}, DenialCondition: condition}},
 		},
 	}
@@ -142,6 +145,12 @@ func RenderBackupDenyPolicy(r BackupDenyRequest) (BackupDenyPolicy, error) {
 		return BackupDenyPolicy{}, errBackupDeny
 	}
 	return BackupDenyPolicy{data, name, backupHash(data), backupHash(binding)}, nil
+}
+
+// backupDenyWriterPrincipal is the IAM v2 deny-policy identifier of one
+// service account (cloud.google.com/iam/docs/principal-identifiers).
+func backupDenyWriterPrincipal(email string) string {
+	return "principal://iam.googleapis.com/projects/-/serviceAccounts/" + email
 }
 
 func canonicalBackupPolicy(p backupPolicyBody) ([]byte, error) {

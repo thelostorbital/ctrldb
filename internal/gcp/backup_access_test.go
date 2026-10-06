@@ -53,7 +53,7 @@ func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
 }
 
 func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
-	for _, fault := range []string{"none", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "writer deletion granted"} {
+	for _, fault := range []string{"none", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
 		t.Run(fault, func(t *testing.T) {
 			client, sdk := testReadClient(t, "valid", 5*time.Second)
 			client.evidenceTTL = 5 * time.Minute
@@ -80,10 +80,15 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 					wire = backupAccessWire("CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED")
 				}
 				if probe.Probe.Permission == "storage.objects.delete" {
-					if probe.Expectation != backupAccessDenied {
-						t.Fatal("writer deletion exemption remains")
+					// Only the bucket's own writer may delete objects (D-095/D-118).
+					own := r.DR.Writer.Email
+					if probe.Probe.StepID == BackupHome {
+						own = r.Home.Writer.Email
 					}
-					if fault == "writer deletion granted" && (probe.Probe.Principal == r.Home.Writer.Email || probe.Probe.Principal == r.DR.Writer.Email) {
+					if (probe.Probe.Principal == own) != (probe.Expectation == backupAccessGranted) {
+						t.Fatal("object deletion expectation is not exactly the class writer", probe.Probe.StepID, probe.Probe.Principal)
+					}
+					if fault == "other writer deletion granted" && probe.Probe.Principal != own && (probe.Probe.Principal == r.Home.Writer.Email || probe.Probe.Principal == r.DR.Writer.Email) {
 						wire = backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED")
 					}
 				}

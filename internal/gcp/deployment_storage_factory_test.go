@@ -449,6 +449,7 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 			if err != nil {
 				t.Fatal(err)
 			}
+			keepStateDirectory(t, local)
 			holder := control.BootstrapHolderV1{Account: r.Account, WorkstationID: "ws-" + strings.Repeat("a", 32), Hostname: "example-host", PID: 123, SessionID: strings.Repeat("b", 32)}
 			value, err := createApprovedDeploymentStorage(context.Background(), c, runtime, a, parts, 2592000, directory, holder)
 			raw, readErr := os.ReadFile(path)
@@ -739,4 +740,32 @@ func installStorageFactorySDK(t *testing.T, c *ReadClient, sdk, path string) sdk
 	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
 	scriptResponse(t, sdk, "info", string(marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})), 0)
 	return runtime
+}
+
+// keepStateDirectory copies a connected run's records to
+// $CTRLDB_KEEP_STATE_DIR/<test name> before cleanup, so record shapes can be
+// inspected or turned into fixtures. It never runs unless explicitly set.
+func keepStateDirectory(t *testing.T, local string) {
+	t.Helper()
+	keep := os.Getenv("CTRLDB_KEEP_STATE_DIR")
+	if keep == "" {
+		return
+	}
+	t.Cleanup(func() {
+		target := filepath.Join(keep, strings.NewReplacer("/", "_", " ", "_").Replace(t.Name()))
+		entries, err := os.ReadDir(local)
+		if err != nil || os.MkdirAll(target, 0700) != nil {
+			t.Log("state directory not kept")
+			return
+		}
+		for _, entry := range entries {
+			if !entry.Type().IsRegular() {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(local, entry.Name()))
+			if err != nil || os.WriteFile(filepath.Join(target, entry.Name()), raw, 0600) != nil {
+				t.Log("state file not kept")
+			}
+		}
+	})
 }

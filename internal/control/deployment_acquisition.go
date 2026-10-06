@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/thelostorbital/ctrldb/internal/domain"
 )
 
 // This read-only port must independently bind current credentials, exact
@@ -137,7 +135,7 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 	// the complete plan bytes and ContractHash pins the reviewed step sequence.
 	// The seed acquisition ID satisfies the wire validator; the acquisition
 	// protocol replaces it with fresh randomness before recording or dispatch.
-	record := LockRecordV2{Schema: LockRecordSchemaV2, Project: r.Project, Environment: r.Environment, State: LockStateHeld, WorkflowID: domain.ProvisioningWorkflowID, OperationID: r.OperationID, PlanID: r.PlanID, PlanV1Hash: r.PlanBytesSHA256, PlanDocumentSHA256: r.PlanDocumentSHA256, ContractHash: r.StepsSHA256, EnvelopeSHA256: r.ApprovalSHA256, EnvelopeBindingSHA256: r.ApprovalSHA256, AcquisitionID: strings.Repeat("1", 32), Holder: &o.Holder, AcquiredAt: timePointer(started), HeartbeatAt: timePointer(started), LeaseUntil: timePointer(started.Add(EnvironmentLockLease)), AuthorizationValidUntil: timePointer(approval.ValidUntil()), ExcludesHostAutomations: true, Readers: []string{}, Client: &LockClientV1{Schema: LockClientSchemaV1, HeartbeatSequence: 1}, CLIVersion: o.CLIVersion}
+	record := LockRecordV2{Schema: LockRecordSchemaV2, Project: r.Project, Environment: r.Environment, State: LockStateHeld, WorkflowID: r.WorkflowID, OperationID: r.OperationID, PlanID: r.PlanID, PlanV1Hash: r.PlanBytesSHA256, PlanDocumentSHA256: r.PlanDocumentSHA256, ContractHash: r.StepsSHA256, EnvelopeSHA256: r.ApprovalSHA256, EnvelopeBindingSHA256: r.ApprovalSHA256, AcquisitionID: strings.Repeat("1", 32), Holder: &o.Holder, AcquiredAt: timePointer(started), HeartbeatAt: timePointer(started), LeaseUntil: timePointer(started.Add(EnvironmentLockLease)), AuthorizationValidUntil: timePointer(approval.ValidUntil()), ExcludesHostAutomations: true, Readers: []string{}, Client: &LockClientV1{Schema: LockClientSchemaV1, HeartbeatSequence: 1}, CLIVersion: o.CLIVersion}
 	record, _, err = SealLockRecordV2(record)
 	if err != nil {
 		return fail()

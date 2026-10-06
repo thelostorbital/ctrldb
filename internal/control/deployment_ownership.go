@@ -60,7 +60,7 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 		return fail()
 	}
 	record, err := ParseLockRecordV2(encoded)
-	if err != nil || record.WorkflowID != domain.ProvisioningWorkflowID || record.State != LockStateHeld || record.Client.HeartbeatSequence != 1 || !record.AcquiredAt.Equal(*record.HeartbeatAt) {
+	if err != nil || !domain.DeploymentWorkflowID(record.WorkflowID) || record.State != LockStateHeld || record.Client.HeartbeatSequence != 1 || !record.AcquiredAt.Equal(*record.HeartbeatAt) {
 		return fail()
 	}
 	// Never reuse a supplied acquisition identity, including one copied from a

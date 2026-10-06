@@ -60,7 +60,7 @@ func bindDeploymentOwnership(ctx context.Context, manager *OwnershipManager, sco
 }
 
 func matchesDeploymentScope(r LockRecordV2, s DeploymentOwnershipScope) bool {
-	return r.State == LockStateHeld && r.WorkflowID == domain.ProvisioningWorkflowID && r.Holder != nil && r.Holder.Impersonated == "" && s.Account != "" && r.Holder.Account == s.Account && r.Project == s.Project && r.Environment == s.Environment && r.OperationID == s.OperationID && r.PlanDocumentSHA256 == s.PlanSHA256 && r.EnvelopeSHA256 == s.EnvelopeSHA256
+	return r.State == LockStateHeld && domain.DeploymentWorkflowID(r.WorkflowID) && r.Holder != nil && r.Holder.Impersonated == "" && s.Account != "" && r.Holder.Account == s.Account && r.Project == s.Project && r.Environment == s.Environment && r.OperationID == s.OperationID && r.PlanDocumentSHA256 == s.PlanSHA256 && r.EnvelopeSHA256 == s.EnvelopeSHA256
 }
 
 // Observe renews and independently reads the same actor's provider record. A

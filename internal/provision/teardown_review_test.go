@@ -10,11 +10,27 @@ import (
 	"time"
 )
 
-func teardownReviewFixture() TeardownReview {
-	at := time.Date(2026, 10, 7, 3, 0, 0, 0, time.UTC)
+// TeardownReviewFixture binds a review to a real compiled plan approved at its
+// creation instant; the teardown itself happens an hour later.
+func teardownReviewFixture(t *testing.T) TeardownReview {
+	t.Helper()
+	plan, _ := backupStoragePlanFixture(t, nil)
+	var wire struct {
+		CreatedAt time.Time `json:"createdAt"`
+	}
+	if json.Unmarshal(plan.JSON(), &wire) != nil {
+		t.Fatal("plan")
+	}
+	review, err := plan.Review(wire.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := wire.CreatedAt.Add(time.Hour).UTC()
 	return TeardownReview{
-		Schema: "TeardownReviewV1", Class: "disposable", Account: "operator@example.com", Project: "example-project", ProjectNumber: "123456789012",
-		Environment: "disposable-test", ApplyOperationID: "op-apply-0001", OperationID: "op-teardown-0001", CreatedAt: at, ValidUntil: at.Add(TeardownReviewValidity),
+		Schema: "TeardownReviewV1", Class: "disposable", Account: review.Account, Project: review.Project, ProjectNumber: "123456789012",
+		Environment: review.Environment, ApplyOperationID: "op-0123456789abcdef", OperationID: "op-fedcba9876543210",
+		ApplyApprovalSHA256: strings.Repeat("c", 64), ApplyApprovedAt: wire.CreatedAt.UTC(), ApplyPlan: plan.JSON(),
+		CreatedAt: at, ValidUntil: at.Add(TeardownReviewValidity),
 		Resources: []TeardownResource{
 			{Kind: "compute-firewall-application", Step: "application-firewall", Name: "ctrldb-test-app", ID: "111"},
 			{Kind: "compute-instance", Step: "instance", Name: "projects/example-project/zones/asia-south1-a/instances/ctrldb-test", ID: "222", Created: "2026-10-07T02:00:00Z"},
@@ -25,7 +41,7 @@ func teardownReviewFixture() TeardownReview {
 }
 
 func TestTeardownReviewRoundTripsCanonicalOrderedInventory(t *testing.T) {
-	r := teardownReviewFixture()
+	r := teardownReviewFixture(t)
 	raw, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
@@ -33,6 +49,10 @@ func TestTeardownReviewRoundTripsCanonicalOrderedInventory(t *testing.T) {
 	parsed, err := ParseTeardownReview(raw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	plan, at, err := parsed.ApplyPlanAt()
+	if err != nil || !at.Equal(r.ApplyApprovedAt) || string(plan.JSON()) != string(r.ApplyPlan) {
+		t.Fatal("apply plan binding", err)
 	}
 	sum, err := parsed.SHA256()
 	if err != nil || len(sum) != 64 || !parsed.ValidAt(r.CreatedAt) || parsed.ValidAt(r.ValidUntil) || parsed.ValidAt(r.CreatedAt.Add(-time.Second)) {
@@ -53,16 +73,25 @@ func TestTeardownReviewRefusesUnsupportedOrUnsafeInventories(t *testing.T) {
 		"duplicate":            func(r *TeardownReview) { r.Resources[2] = r.Resources[1] },
 		"bad project number":   func(r *TeardownReview) { r.ProjectNumber = "example" },
 		"incomplete retention": func(r *TeardownReview) { r.Retained[0].Reason = "" },
+		"foreign environment":  func(r *TeardownReview) { r.Environment = "production" },
+		"plan not yet approved": func(r *TeardownReview) {
+			r.ApplyApprovedAt = r.ApplyApprovedAt.Add(-24 * time.Hour)
+		},
+		"approval after teardown": func(r *TeardownReview) { r.ApplyApprovedAt = r.CreatedAt },
+		"missing apply digest":    func(r *TeardownReview) { r.ApplyApprovalSHA256 = "" },
+		"tampered plan": func(r *TeardownReview) {
+			r.ApplyPlan = []byte(strings.Replace(string(r.ApplyPlan), `"ProvisioningPlanV2"`, `"ProvisioningPlanV3"`, 1))
+		},
 	}
 	for name, mutate := range cases {
-		r := teardownReviewFixture()
+		r := teardownReviewFixture(t)
 		mutate(&r)
 		raw, _ := json.Marshal(r)
 		if _, err := ParseTeardownReview(raw); !errors.Is(err, ErrPlanRejected) {
 			t.Fatal(name, err)
 		}
 	}
-	raw, _ := json.Marshal(teardownReviewFixture())
+	raw, _ := json.Marshal(teardownReviewFixture(t))
 	for name, tampered := range map[string][]byte{
 		"whitespace":    append([]byte(" "), raw...),
 		"unknown field": []byte(strings.Replace(string(raw), `"schema"`, `"extra":1,"schema"`, 1)),

@@ -64,31 +64,37 @@ type TeardownRetained struct {
 // TeardownReview is the reviewed, hash-approved inventory of one completed
 // disposable deployment. It authorizes nothing by itself.
 type TeardownReview struct {
-	Schema           string             `json:"schema"`
-	Class            string             `json:"class"`
-	Account          string             `json:"account"`
-	Project          string             `json:"project"`
-	ProjectNumber    string             `json:"projectNumber"`
-	Environment      string             `json:"environment"`
-	ApplyOperationID string             `json:"applyOperationId"`
-	OperationID      string             `json:"operationId"`
-	CreatedAt        time.Time          `json:"createdAt"`
-	ValidUntil       time.Time          `json:"validUntil"`
-	Resources        []TeardownResource `json:"resources"`
-	Retained         []TeardownRetained `json:"retained"`
+	Schema           string `json:"schema"`
+	Class            string `json:"class"`
+	Account          string `json:"account"`
+	Project          string `json:"project"`
+	ProjectNumber    string `json:"projectNumber"`
+	Environment      string `json:"environment"`
+	ApplyOperationID string `json:"applyOperationId"`
+	OperationID      string `json:"operationId"`
+	// The original apply approval digest and plan bind every resource name to
+	// the reviewed deployment; the plan is evaluated only at ApplyApprovedAt.
+	ApplyApprovalSHA256 string             `json:"applyApprovalSha256"`
+	ApplyApprovedAt     time.Time          `json:"applyApprovedAt"`
+	ApplyPlan           json.RawMessage    `json:"applyPlan"`
+	CreatedAt           time.Time          `json:"createdAt"`
+	ValidUntil          time.Time          `json:"validUntil"`
+	Resources           []TeardownResource `json:"resources"`
+	Retained            []TeardownRetained `json:"retained"`
 }
 
 var (
-	teardownOperationID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{7,62}$`)
+	teardownOperationID = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
 	teardownStepID      = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	teardownProjectNum  = regexp.MustCompile(`^[1-9][0-9]{5,18}$`)
+	teardownSHA256      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // ParseTeardownReview accepts only canonical bytes of a complete review in
 // dependency order with unique resources.
 func ParseTeardownReview(raw []byte) (TeardownReview, error) {
 	var r TeardownReview
-	if len(raw) == 0 || len(raw) > 256<<10 {
+	if len(raw) == 0 || len(raw) > MaxPlanBytes+(512<<10) {
 		return r, rejected("teardown review missing or oversized")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -112,6 +118,17 @@ func (r TeardownReview) validate() error {
 	}
 	if !teardownOperationID.MatchString(r.ApplyOperationID) || !teardownOperationID.MatchString(r.OperationID) || r.ApplyOperationID == r.OperationID {
 		return rejected("teardown review operation identities invalid")
+	}
+	if !teardownSHA256.MatchString(r.ApplyApprovalSHA256) || r.ApplyApprovedAt.IsZero() || r.ApplyApprovedAt.Location() != time.UTC || !r.ApplyApprovedAt.Before(r.CreatedAt) {
+		return rejected("teardown review apply binding invalid")
+	}
+	plan, err := Parse(r.ApplyPlan)
+	if err != nil {
+		return rejected("teardown review apply plan invalid")
+	}
+	review, err := plan.Review(r.ApplyApprovedAt)
+	if err != nil || review.Validity != "current" || review.Account != r.Account || review.Project != r.Project || review.Environment != r.Environment {
+		return rejected("teardown review apply plan does not match the deployment")
 	}
 	if r.CreatedAt.IsZero() || !r.ValidUntil.After(r.CreatedAt) || r.ValidUntil.Sub(r.CreatedAt) > TeardownReviewValidity || r.CreatedAt.Location() != time.UTC || r.ValidUntil.Location() != time.UTC {
 		return rejected("teardown review validity invalid")
@@ -152,4 +169,18 @@ func (r TeardownReview) SHA256() (string, error) {
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// ApplyPlanAt returns the original apply plan and the instant at which it was
+// approved. Callers evaluate plan-derived resource shapes only at that
+// instant; a historical plan never authorizes new resources.
+func (r TeardownReview) ApplyPlanAt() (Plan, time.Time, error) {
+	plan, err := Parse(r.ApplyPlan)
+	if err != nil {
+		return Plan{}, time.Time{}, rejected("teardown review apply plan invalid")
+	}
+	if review, err := plan.Review(r.ApplyApprovedAt); err != nil || review.Validity != "current" {
+		return Plan{}, time.Time{}, rejected("teardown review apply plan invalid")
+	}
+	return plan, r.ApplyApprovedAt, nil
 }

@@ -22,6 +22,7 @@ type DeploymentApproval struct {
 	// Issued only after full construction/import validation; never serialized.
 	validatedSHA256 [sha256.Size]byte
 	reviewedPlan    provision.Plan
+	teardown        *provision.TeardownReview
 }
 type deploymentApprovalRecord struct {
 	Schema             string                    `json:"schema"`
@@ -107,6 +108,38 @@ func prepareDeploymentApproval(plan provision.Plan, operation, account, project,
 	return DeploymentApproval{record: r, document: raw, validatedSHA256: sha256.Sum256(raw), reviewedPlan: plan}, nil
 }
 
+// PrepareTeardownApproval binds consent to one exact, current disposable
+// teardown review. The operator supplies the full review digest and the
+// environment name. It carries no cost or storage consent, and its plan
+// accessors refuse, so it can never drive a provisioning stage.
+func PrepareTeardownApproval(review []byte, operation, account, approvedHash, environment string, at time.Time) (DeploymentApproval, error) {
+	fail := func() (DeploymentApproval, error) {
+		return DeploymentApproval{}, invalidBootstrapRecord("teardown approval binding")
+	}
+	r, err := provision.ParseTeardownReview(review)
+	if err != nil {
+		return fail()
+	}
+	digest, err := r.SHA256()
+	if err != nil || !validUTC(at) || !r.ValidAt(at) || operation != r.OperationID || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != r.Account || approvedHash != digest || environment != r.Environment {
+		return fail()
+	}
+	stepsHash, err := hashJSON(r.Resources)
+	if err != nil {
+		return fail()
+	}
+	record := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.TeardownWorkflowID, OperationID: operation, Account: account, Project: r.Project, Environment: r.Environment, PlanID: "teardown-" + digest[:16], PlanDocumentSHA256: digest, PlanBytesSHA256: digest, StepsSHA256: stepsHash, Plan: bytes.Clone(review), ApprovedAt: at, ValidUntil: r.ValidUntil}
+	record.ApprovalSHA256, err = hashJSON(record)
+	if err != nil {
+		return fail()
+	}
+	raw, err := json.Marshal(record)
+	if err != nil || len(raw) > MaxEnvelopeBytes {
+		return fail()
+	}
+	return DeploymentApproval{record: record, document: raw, validatedSHA256: sha256.Sum256(raw), teardown: &r}, nil
+}
+
 func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 	fail := func() (DeploymentApproval, error) {
 		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval document")
@@ -119,6 +152,16 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&r) != nil {
 		return fail()
+	}
+	if r.WorkflowID == domain.TeardownWorkflowID {
+		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
+			return fail()
+		}
+		expected, err := PrepareTeardownApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
+		if err != nil || !bytes.Equal(expected.document, raw) {
+			return fail()
+		}
+		return expected, nil
 	}
 	plan, err := provision.Parse(r.Plan)
 	if err != nil {
@@ -162,8 +205,24 @@ func (a DeploymentApproval) ValidAt(at time.Time) bool {
 // Exact consent and plan bytes are checked on every call. This does not assert
 // current approval, credentials, permissions, resource state or execution readiness.
 func (a DeploymentApproval) ReviewedPlan() (provision.Plan, error) {
-	if !a.ValidAt(a.record.ApprovedAt) || !bytes.Equal(a.reviewedPlan.JSON(), a.record.Plan) {
+	if a.record.WorkflowID != domain.ProvisioningWorkflowID || !a.ValidAt(a.record.ApprovedAt) || !bytes.Equal(a.reviewedPlan.JSON(), a.record.Plan) {
 		return provision.Plan{}, invalidBootstrapRecord("reviewed deployment plan changed")
 	}
 	return a.reviewedPlan, nil
+}
+
+// WorkflowID names the approved operation kind; it is part of the sealed bytes.
+func (a DeploymentApproval) WorkflowID() string { return a.record.WorkflowID }
+
+// ReviewedTeardown returns the immutable teardown review validated at
+// construction/import. Provisioning approvals refuse.
+func (a DeploymentApproval) ReviewedTeardown() (provision.TeardownReview, error) {
+	if a.record.WorkflowID != domain.TeardownWorkflowID || a.teardown == nil || !a.ValidAt(a.record.ApprovedAt) {
+		return provision.TeardownReview{}, invalidBootstrapRecord("reviewed teardown changed")
+	}
+	raw, err := json.Marshal(*a.teardown)
+	if err != nil || !bytes.Equal(raw, a.record.Plan) {
+		return provision.TeardownReview{}, invalidBootstrapRecord("reviewed teardown changed")
+	}
+	return *a.teardown, nil
 }

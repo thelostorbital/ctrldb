@@ -90,11 +90,11 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 	if err != nil {
 		return fail()
 	}
-	plan, err := a.ReviewedPlan()
+	plan, when, err := controlPlan(a)
 	if err != nil {
 		return fail()
 	}
-	creation, err := plan.ControlBucketRequest(started)
+	creation, err := plan.ControlBucketRequest(when(started))
 	if err != nil {
 		return fail()
 	}

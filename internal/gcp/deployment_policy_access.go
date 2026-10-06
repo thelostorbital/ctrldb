@@ -92,11 +92,11 @@ func (c *ReadClient) observeDeploymentPolicyAccess(ctx context.Context, a contro
 	if err != nil || !fresh() {
 		return fail()
 	}
-	plan, err := a.ReviewedPlan()
+	plan, when, err := controlPlan(a)
 	if err != nil {
 		return fail()
 	}
-	creation, err := plan.ControlBucketRequest(previous)
+	creation, err := plan.ControlBucketRequest(when(previous))
 	if err != nil {
 		return fail()
 	}

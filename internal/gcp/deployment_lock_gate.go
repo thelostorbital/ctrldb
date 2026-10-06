@@ -115,6 +115,7 @@ func (g *approvedDeploymentLockGate) RevalidateLockStore(ctx context.Context, a 
 	}
 	return access, receipt, until, nil
 }
+
 // leaseTransitionAdmitted admits acquisition and held renewals. A release is
 // admitted only for the owned held acquisition, after closure durably recorded
 // its terminal intent for this operation in the gate's own journal: closure

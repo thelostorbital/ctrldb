@@ -55,7 +55,7 @@ func (t sdkDeploymentLockInsertTarget) valid() bool {
 	if r.State == control.LockStateReleased {
 		return t.ExpectedGeneration > 0
 	}
-	return r.State == control.LockStateHeld && r.WorkflowID == domain.ProvisioningWorkflowID && r.Holder != nil && r.Holder.Account == t.Account && r.Holder.Impersonated == ""
+	return r.State == control.LockStateHeld && domain.DeploymentWorkflowID(r.WorkflowID) && r.Holder != nil && r.Holder.Account == t.Account && r.Holder.Impersonated == ""
 }
 
 func (t sdkDeploymentLockInsertTarget) requestJSON() ([]byte, error) {

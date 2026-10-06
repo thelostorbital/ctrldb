@@ -67,6 +67,19 @@ func NewStateDirectory(path string) (StateDirectory, error) {
 // Path returns the validated directory path.
 func (directory StateDirectory) Path() string { return directory.path }
 
+// ReadRecord returns one existing private record by its plain file name in
+// this directory. Names with separators, traversal or hidden prefixes are
+// refused; the file must be a non-empty private regular file within limit.
+func (directory StateDirectory) ReadRecord(name string, limit int64) ([]byte, error) {
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") || limit <= 0 {
+		return nil, fmt.Errorf("%w: record name", ErrInvalidStateFile)
+	}
+	if _, err := NewStateDirectory(directory.path); err != nil {
+		return nil, err
+	}
+	return readPrivateFile(filepath.Join(directory.path, name), limit)
+}
+
 func (directory StateDirectory) envelopePath(operationID string) (string, error) {
 	if directory.path == "" || !operationIDPattern.MatchString(operationID) {
 		return "", fmt.Errorf("%w: envelope path", ErrInvalidStateDirectory)

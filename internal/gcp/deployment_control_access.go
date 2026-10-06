@@ -39,11 +39,11 @@ func deploymentControlTarget(a control.DeploymentApproval, original control.Buck
 	if !a.ValidAt(at) || original.Generation <= 0 || !validStorageProviderTime(original.TimeCreated) || original.TimeCreated.After(at) {
 		return fail()
 	}
-	plan, err := a.ReviewedPlan()
+	plan, when, err := controlPlan(a)
 	if err != nil {
 		return fail()
 	}
-	creation, err := plan.ControlBucketRequest(at)
+	creation, err := plan.ControlBucketRequest(when(at))
 	if err != nil || creation.ResourceID != "control" || creation.Project != original.Identity.Project || creation.Location != original.Identity.Location {
 		return fail()
 	}
@@ -53,7 +53,7 @@ func deploymentControlTarget(a control.DeploymentApproval, original control.Buck
 	if json.Unmarshal(creation.Body, &createdName) != nil || createdName.Name != original.Identity.Name {
 		return fail()
 	}
-	profiles, err := plan.StorageProfiles(at)
+	profiles, err := plan.StorageProfiles(when(at))
 	if err != nil {
 		return fail()
 	}
@@ -86,6 +86,26 @@ func deploymentControlTarget(a control.DeploymentApproval, original control.Buck
 		add(permission, bucket+"/objects/"+name.String(), "Object")
 	}
 	return profile, probes, nil
+}
+
+// controlPlan returns the plan that defines the deployment's control bucket
+// and the instant at which its plan-derived shapes are evaluated. A
+// provisioning approval uses its own reviewed plan at the caller's time. A
+// teardown approval uses the original apply plan only at its recorded
+// approval instant, so an expired plan never becomes current authority.
+func controlPlan(a control.DeploymentApproval) (provision.Plan, func(time.Time) time.Time, error) {
+	if plan, err := a.ReviewedPlan(); err == nil {
+		return plan, func(at time.Time) time.Time { return at }, nil
+	}
+	review, err := a.ReviewedTeardown()
+	if err != nil {
+		return provision.Plan{}, nil, err
+	}
+	plan, approvedAt, err := review.ApplyPlanAt()
+	if err != nil {
+		return provision.Plan{}, nil, err
+	}
+	return plan, func(time.Time) time.Time { return approvedAt }, nil
 }
 
 // Compare raw bucket metadata, including the authoritative owning project.
@@ -222,11 +242,11 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 	if err != nil || !fresh() {
 		return fail()
 	}
-	plan, err := a.ReviewedPlan()
+	plan, when, err := controlPlan(a)
 	if err != nil {
 		return fail()
 	}
-	creation, err := plan.ControlBucketRequest(previous)
+	creation, err := plan.ControlBucketRequest(when(previous))
 	if err != nil {
 		return fail()
 	}

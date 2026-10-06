@@ -94,11 +94,11 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if err != nil {
 		return fail()
 	}
-	plan, err := a.ReviewedPlan()
+	plan, when, err := controlPlan(a)
 	if err != nil {
 		return fail()
 	}
-	creation, err := plan.ControlBucketRequest(started)
+	creation, err := plan.ControlBucketRequest(when(started))
 	if err != nil {
 		return fail()
 	}
@@ -145,7 +145,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 			return fail()
 		}
 		record, err := control.ParseLockRecordV2(content)
-		if err != nil || record.Project != common.project || record.Environment != a.Scope().Environment || (record.State == control.LockStateHeld && record.WorkflowID != domain.ProvisioningWorkflowID) {
+		if err != nil || record.Project != common.project || record.Environment != a.Scope().Environment || (record.State == control.LockStateHeld && !domain.DeploymentWorkflowID(record.WorkflowID)) {
 			return fail()
 		}
 		canonical, err := json.Marshal(record)

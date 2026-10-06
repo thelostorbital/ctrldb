@@ -72,6 +72,7 @@ func (t sdkApplicationFirewallTarget) valid() bool {
 type DeploymentApplicationFirewall struct {
 	Schema    string          `json:"schema"`
 	Name      string          `json:"name"`
+	ID        string          `json:"id"`
 	Operation string          `json:"operation"`
 	Readback  json.RawMessage `json:"readback"`
 }
@@ -203,8 +204,9 @@ func installApplicationFirewall(ctx context.Context, ops applicationFirewallOper
 	var operation struct {
 		Name       string `json:"name"`
 		TargetLink string `json:"targetLink"`
+		TargetID   string `json:"targetId"`
 	}
-	if json.Unmarshal(raw, &operation) != nil || operation.Name == "" || !strings.HasSuffix(operation.TargetLink, "/projects/"+project+"/global/firewalls/"+body.Name) {
+	if json.Unmarshal(raw, &operation) != nil || operation.Name == "" || !strings.HasSuffix(operation.TargetLink, "/projects/"+project+"/global/firewalls/"+body.Name) || !validNetworkID(operation.TargetID) {
 		return result, errApplicationFirewall
 	}
 	ops.stage("application firewall original operation")
@@ -232,17 +234,17 @@ func installApplicationFirewall(ctx context.Context, ops applicationFirewallOper
 	ops.stage("application firewall readback")
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
-		out, err := ops.read("original application firewall", "compute", "firewall-rules", "describe", body.Name, "--format=json(name,network,direction,priority,disabled,sourceServiceAccounts,targetServiceAccounts,allowed,logConfig,sourceRanges,sourceTags,targetTags,denied)")
+		out, err := ops.read("original application firewall", "compute", "firewall-rules", "describe", body.Name, "--format=json(id,name,network,direction,priority,disabled,sourceServiceAccounts,targetServiceAccounts,allowed,logConfig,sourceRanges,sourceTags,targetTags,denied)")
 		if err != nil {
 			return result, errApplicationFirewall
 		}
-		current, err := matchApplicationFirewall(out, body)
+		current, err := matchApplicationFirewall(out, body, operation.TargetID)
 		if err != nil || (pass > 0 && !bytes.Equal(previous, current)) {
 			return result, errApplicationFirewall
 		}
 		previous = current
 	}
-	return DeploymentApplicationFirewall{Schema: "DeploymentApplicationFirewallV1", Name: body.Name, Operation: operation.Name, Readback: previous}, nil
+	return DeploymentApplicationFirewall{Schema: "DeploymentApplicationFirewallV1", Name: body.Name, ID: operation.TargetID, Operation: operation.Name, Readback: previous}, nil
 }
 
 // applicationFirewallMatchesAccess binds the reviewed rule to the access
@@ -262,10 +264,12 @@ func applicationFirewallMatchesAccess(body applicationFirewallBody, access host.
 	return nil
 }
 
-// matchApplicationFirewall accepts only the exact reviewed rule; any source
-// range, tag or deny entry would widen or change the reviewed boundary.
-func matchApplicationFirewall(raw []byte, want applicationFirewallBody) ([]byte, error) {
+// matchApplicationFirewall accepts only the exact reviewed rule created by
+// the original operation; any source range, tag or deny entry would widen or
+// change the reviewed boundary.
+func matchApplicationFirewall(raw []byte, want applicationFirewallBody, id string) ([]byte, error) {
 	var got struct {
+		ID                    string   `json:"id"`
 		Name                  string   `json:"name"`
 		Network               string   `json:"network"`
 		Direction             string   `json:"direction"`
@@ -285,7 +289,7 @@ func matchApplicationFirewall(raw []byte, want applicationFirewallBody) ([]byte,
 			Enable bool `json:"enable"`
 		} `json:"logConfig"`
 	}
-	if json.Unmarshal(raw, &got) != nil || got.Name != want.Name || !strings.HasSuffix(got.Network, "/"+want.Network) || got.Direction != want.Direction || got.Priority != want.Priority || got.Disabled || len(got.SourceRanges) != 0 || len(got.SourceTags) != 0 || len(got.TargetTags) != 0 || len(got.Denied) != 0 || !got.LogConfig.Enable || len(got.Allowed) != 1 || got.Allowed[0].Protocol != "tcp" || !slices.Equal(got.Allowed[0].Ports, []string{"27017"}) {
+	if json.Unmarshal(raw, &got) != nil || got.ID != id || got.Name != want.Name || !strings.HasSuffix(got.Network, "/"+want.Network) || got.Direction != want.Direction || got.Priority != want.Priority || got.Disabled || len(got.SourceRanges) != 0 || len(got.SourceTags) != 0 || len(got.TargetTags) != 0 || len(got.Denied) != 0 || !got.LogConfig.Enable || len(got.Allowed) != 1 || got.Allowed[0].Protocol != "tcp" || !slices.Equal(got.Allowed[0].Ports, []string{"27017"}) {
 		return nil, errApplicationFirewall
 	}
 	sources := slices.Clone(got.SourceServiceAccounts)

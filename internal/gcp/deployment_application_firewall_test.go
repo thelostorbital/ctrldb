@@ -71,7 +71,8 @@ func (m *appFirewallProvider) ops() applicationFirewallOperations {
 			_ = json.Unmarshal(body, &m.rule)
 			m.rule["network"] = "https://www.googleapis.com/compute/v1/" + m.rule["network"].(string)
 			delete(m.rule, "disabled")
-			return []byte(`{"name":"operation-1","targetLink":"https://www.googleapis.com/compute/v1/projects/example-project/global/firewalls/` + m.rule["name"].(string) + `"}`), nil
+			m.rule["id"] = "7001000000000000001"
+			return []byte(`{"name":"operation-1","targetId":"7001000000000000001","targetLink":"https://www.googleapis.com/compute/v1/projects/example-project/global/firewalls/` + m.rule["name"].(string) + `"}`), nil
 		},
 	}
 }
@@ -109,7 +110,7 @@ func TestApplicationFirewallChecksAbsenceInsertsOnceAndReadsBackTwice(t *testing
 	if !strings.HasPrefix(order, "read:firewall-rules:list,insert,") || strings.Count(order, "insert") != 1 || strings.Count(order, "wait") != 2 || !strings.HasSuffix(order, "read:firewall-rules:describe,read:firewall-rules:describe") {
 		t.Fatal(order)
 	}
-	if got.Schema != "DeploymentApplicationFirewallV1" || got.Operation != "operation-1" || got.Name != body.Name || !strings.Contains(string(got.Readback), `"sourceServiceAccounts"`) {
+	if got.Schema != "DeploymentApplicationFirewallV1" || got.ID != "7001000000000000001" || got.Operation != "operation-1" || got.Name != body.Name || !strings.Contains(string(got.Readback), `"sourceServiceAccounts"`) {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -134,7 +135,8 @@ func TestApplicationFirewallRefusesWithoutRetry(t *testing.T) {
 		"logging off": {func(m *appFirewallProvider) {
 			m.widen = func(r map[string]any) { r["logConfig"] = map[string]any{"enable": false} }
 		}, 1},
-		"target tag": {func(m *appFirewallProvider) { m.widen = func(r map[string]any) { r["targetTags"] = []string{"db"} } }, 1},
+		"replaced rule": {func(m *appFirewallProvider) { m.widen = func(r map[string]any) { r["id"] = "7001000000000000002" } }, 1},
+		"target tag":    {func(m *appFirewallProvider) { m.widen = func(r map[string]any) { r["targetTags"] = []string{"db"} } }, 1},
 		"port drift": {func(m *appFirewallProvider) {
 			m.widen = func(r map[string]any) {
 				r["allowed"] = []any{map[string]any{"IPProtocol": "tcp", "ports": []string{"27017-27019"}}}

@@ -67,12 +67,15 @@ func (g *approvedDeploymentLockGate) RevalidateLockStore(ctx context.Context, a 
 	if at.Before(base.last) || !a.ValidAt(at) || !base.journal.unchanged() {
 		return fail()
 	}
-	// Release is refused until final records and provider quiescence are connected.
-	if next != nil && next.State != control.LockStateHeld {
+	// Release follows only closure's durable terminal intent for this operation.
+	if !leaseTransitionAdmitted(base.journal, a.Scope().OperationID, owned, next) {
 		return fail()
 	}
 	until := a.ValidUntil()
 	stage := "lease-maintenance"
+	if next != nil && next.State == control.LockStateReleased {
+		stage = "lease-release"
+	}
 	if owned == nil {
 		if !base.current(ctx, a) {
 			return fail()
@@ -112,6 +115,23 @@ func (g *approvedDeploymentLockGate) RevalidateLockStore(ctx context.Context, a 
 	}
 	return access, receipt, until, nil
 }
+// leaseTransitionAdmitted admits acquisition and held renewals. A release is
+// admitted only for the owned held acquisition, after closure durably recorded
+// its terminal intent for this operation in the gate's own journal: closure
+// writes it only after re-reading the original VM dependencies twice with
+// every journal unchanged. Any other state is refused.
+func leaseTransitionAdmitted(journal *deploymentWriteJournalFiles, operation string, owned *control.BootstrapLockHandleV2, next *control.LockRecordV2) bool {
+	if next == nil || next.State == control.LockStateHeld {
+		return true
+	}
+	if journal == nil || next.State != control.LockStateReleased || owned == nil || owned.Record.State != control.LockStateHeld {
+		return false
+	}
+	record, ok := journal.records["deployment-terminal-intent"]
+	var intent struct{ Schema, OperationID string }
+	return ok && json.Unmarshal(record.data, &intent) == nil && intent.Schema == "DeploymentTerminalIntentV1" && intent.OperationID == operation
+}
+
 func (g *approvedDeploymentLockGate) RevalidateDeploymentOwnership(ctx context.Context, a control.DeploymentApproval) ([]byte, time.Time, error) {
 	_, receipt, until, err := g.RevalidateLockStore(ctx, a, nil, nil)
 	return receipt, until, err

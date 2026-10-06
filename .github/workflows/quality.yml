@@ -192,6 +192,7 @@ jobs:
             internal/gcp/testdata/monitoring_insert_sdk_test.py \
             internal/gcp/testdata/monitoring_reads_sdk_test.py \
             internal/gcp/testdata/service_usage_sdk_test.py \
-            internal/gcp/testdata/storage_transfer_sdk_test.py; do
+            internal/gcp/testdata/storage_transfer_sdk_test.py \
+            internal/gcp/testdata/teardown_delete_sdk_test.py; do
             "$sdk_python" -I -S "$check" "$sdk_root"
           done

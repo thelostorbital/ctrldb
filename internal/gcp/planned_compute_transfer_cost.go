@@ -117,7 +117,7 @@ func (c *ReadClient) ObservePlannedComputeTransferCost(ctx context.Context, p pr
 	if err != nil || !f.ForPlan(p, seconds, started) {
 		return fail()
 	}
-	until := started.Add(c.evidenceTTL)
+	until := started.Add(c.pricingLifetime())
 	if r.ExpiresAt.Before(until) {
 		until = r.ExpiresAt
 	}

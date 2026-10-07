@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"strings"
 	"testing"
 	"time"
@@ -244,12 +245,12 @@ func TestCatalogObservationFreshness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, at := range []time.Time{catalogNow.Add(-time.Nanosecond), catalogNow.Add(5 * time.Minute)} {
+	for _, at := range []time.Time{catalogNow.Add(-time.Nanosecond), catalogNow.Add(observation.MaxPricingEvidenceLifetime)} {
 		if _, err := catalog.Select(fictionalSKUName, "us-central1", fictionalCategory, at); !errors.Is(err, ErrInvalidCatalog) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := catalog.Select(fictionalSKUName, "us-central1", fictionalCategory, catalogNow.Add(5*time.Minute-time.Nanosecond)); err != nil {
+	if _, err := catalog.Select(fictionalSKUName, "us-central1", fictionalCategory, catalogNow.Add(observation.MaxPricingEvidenceLifetime-time.Nanosecond)); err != nil {
 		t.Fatal(err)
 	}
 	for _, at := range []time.Time{time.Time{}, catalogNow.In(time.FixedZone("non-UTC", 3600))} {
@@ -261,7 +262,7 @@ func TestCatalogObservationFreshness(t *testing.T) {
 	}
 	first := fictionalPage(t, "", "next")
 	second := fictionalPage(t, "next", "", fictionalSKU(t, "DDDD-EEEE-FFFF"))
-	for _, at := range []time.Time{catalogNow.Add(-time.Nanosecond), catalogNow.Add(5 * time.Minute)} {
+	for _, at := range []time.Time{catalogNow.Add(-time.Nanosecond), catalogNow.Add(observation.MaxPricingEvidenceLifetime)} {
 		second.ObservedAt = at
 		if _, err := ParseCatalog(fictionalService, []CatalogPage{first, second}); !errors.Is(err, ErrInvalidCatalog) {
 			t.Fatal(err)

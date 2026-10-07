@@ -6,8 +6,8 @@ package pricing
 import (
 	"encoding/json"
 	"errors"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"testing"
-	"time"
 )
 
 func infrastructureSKU(t *testing.T, product InfrastructureProduct, id string) map[string]any {
@@ -56,7 +56,7 @@ func TestInfrastructureRateSelectionExactProfile(t *testing.T) {
 			if _, err := catalog.SelectInfrastructure(product, "us-east1", catalogNow); !errors.Is(err, ErrUnpricedSelection) {
 				t.Fatal("region fallback", err)
 			}
-			if _, err := catalog.SelectInfrastructure(product, "us-central1", catalogNow.Add(5*time.Minute)); !errors.Is(err, ErrInvalidCatalog) {
+			if _, err := catalog.SelectInfrastructure(product, "us-central1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); !errors.Is(err, ErrInvalidCatalog) {
 				t.Fatal("stale catalog", err)
 			}
 		})

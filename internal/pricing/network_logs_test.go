@@ -3,9 +3,9 @@
 package pricing
 
 import (
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"math"
 	"testing"
-	"time"
 )
 
 func networkLogSKU(t *testing.T, p NetworkLogProduct) map[string]any {
@@ -61,7 +61,7 @@ func TestNetworkLogRatesAndQuantities(t *testing.T) {
 		if err != nil || amount != 1000000 {
 			t.Fatal("free tier or dimension error", p, amount, err)
 		}
-		if _, err := c.SelectNetworkLog(p, "asia-south1", catalogNow.Add(5*time.Minute)); err == nil {
+		if _, err := c.SelectNetworkLog(p, "asia-south1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 			t.Fatal("stale rate")
 		}
 	}

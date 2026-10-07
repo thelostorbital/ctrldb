@@ -165,7 +165,7 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 		seen[request] = true
 	}
 	started := client.clock().UTC()
-	until := started.Add(client.evidenceTTL)
+	until := started.Add(client.pricingLifetime())
 	if started.IsZero() {
 		return invalid()
 	}

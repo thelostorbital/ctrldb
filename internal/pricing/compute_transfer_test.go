@@ -3,8 +3,8 @@
 package pricing
 
 import (
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"testing"
-	"time"
 )
 
 func computeTransferSKUs(t *testing.T) []map[string]any {
@@ -45,7 +45,7 @@ func TestComputeTransferBindsDirectionalGeographyAndBothQuotes(t *testing.T) {
 			t.Fatal("foreign or same-region route accepted", pair)
 		}
 	}
-	if _, err := c.SelectRegionalComputeTransfer("us-central1", "us-east1", catalogNow.Add(5*time.Minute)); err == nil {
+	if _, err := c.SelectRegionalComputeTransfer("us-central1", "us-east1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 		t.Fatal("expired route accepted")
 	}
 	if _, err := c.SelectComputeInterzone("us-central1", catalogNow); err != nil {

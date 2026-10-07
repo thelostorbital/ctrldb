@@ -3,9 +3,9 @@
 package pricing
 
 import (
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"math"
 	"testing"
-	"time"
 )
 
 func archiveSKU(t *testing.T, p RegionalArchiveProduct) map[string]any {
@@ -51,7 +51,7 @@ func TestArchiveRatesDistinguishCapacityEarlyDeleteOperationsAndRetrieval(t *tes
 		if err != nil || amount != want {
 			t.Fatal(p, amount, err)
 		}
-		if _, err := storageCatalog(t, archiveSKU(t, p)).SelectRegionalArchiveStorage(p, "us-central1", catalogNow.Add(5*time.Minute)); err == nil {
+		if _, err := storageCatalog(t, archiveSKU(t, p)).SelectRegionalArchiveStorage(p, "us-central1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 			t.Fatal("expired")
 		}
 	}

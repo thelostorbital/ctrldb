@@ -30,7 +30,10 @@ func (s *deploymentPricingShape) JSON() []byte {
 }
 func (v PlannedInfrastructureCost) freshPricingBasis(p provision.Plan, at time.Time) bool {
 	if v.pricingShape == nil {
-		return v.inventory.FreshAt(at)
+		// The inventory is the pricing basis as observed; its quantities
+		// stay valid with the quote, not with resource-evidence freshness.
+		observed := v.inventory.ObservedAt()
+		return v.inventory.FreshAt(observed) && !at.Before(observed)
 	}
 	s := v.pricingShape
 	if len(s.document) == 0 || s.planHash != v.planHash || at.Before(s.observedAt) || !at.Before(s.validUntil) || s.common.account != v.inventory.Account() || s.common.project != v.inventory.Project() || s.common.region != v.inventory.Region() || s.common.zone != v.inventory.Zone() {
@@ -49,7 +52,10 @@ func (v PlannedInfrastructureCost) infrastructureUsage(p provision.Plan, seconds
 	if v.pricingShape != nil {
 		return p.InfrastructureUsageForShape(v.pricingShape.machine, seconds, at)
 	}
-	return p.InfrastructureUsage(v.inventory, seconds, at)
+	if _, err := p.Review(at); err != nil {
+		return nil, catalogReadError(ReadFailureInvalid)
+	}
+	return p.InfrastructureUsage(v.inventory, seconds, v.inventory.ObservedAt())
 }
 func (c *ReadClient) observeDeploymentPricingShape(ctx context.Context, p provision.Plan, original PlannedInfrastructureCost, until time.Time) (*deploymentPricingShape, error) {
 	fail := func() (*deploymentPricingShape, error) { return nil, catalogReadError(ReadFailureIdentity) }

@@ -33,7 +33,7 @@ func (c *ReadClient) ReusePricingCatalogs(ctx context.Context) (context.Context,
 	if at.IsZero() {
 		return nil, catalogReadError(ReadFailureInvalid)
 	}
-	s := &pricingCatalogSession{gate: make(chan struct{}, 1), client: c, until: at.Add(c.evidenceTTL), previous: at, catalogs: map[PricingCatalogRequest]PricingCatalog{}}
+	s := &pricingCatalogSession{gate: make(chan struct{}, 1), client: c, until: at.Add(c.pricingLifetime()), previous: at, catalogs: map[PricingCatalogRequest]PricingCatalog{}}
 	return context.WithValue(ctx, pricingCatalogSessionKey{}, s), nil
 }
 

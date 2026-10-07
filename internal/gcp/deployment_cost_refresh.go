@@ -29,7 +29,7 @@ func (c *ReadClient) refreshDeploymentCost(ctx context.Context, approval control
 	if err != nil {
 		return fail()
 	}
-	until := started.Add(c.evidenceTTL)
+	until := started.Add(c.pricingLifetime())
 	if approval.ValidUntil().Before(until) {
 		until = approval.ValidUntil()
 	}

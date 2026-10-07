@@ -69,7 +69,7 @@ func (client *ReadClient) ObservePlannedInfrastructureCost(ctx context.Context, 
 	if err != nil {
 		return PlannedInfrastructureCost{}, catalogReadError(ReadFailureSchema)
 	}
-	until := started.Add(client.evidenceTTL)
+	until := started.Add(client.pricingLifetime())
 	if review.ExpiresAt.Before(until) {
 		until = review.ExpiresAt
 	}
@@ -114,7 +114,7 @@ func priceInfrastructureCost(plan provision.Plan, inventory observation.Provisio
 	if err != nil || len(usage) != 4 || (shape != nil && shape.common.projectNumber != catalog.projectNumber) {
 		return fail()
 	}
-	basisUntil := inventory.ValidUntil()
+	basisUntil := until
 	if shape != nil {
 		basisUntil = shape.validUntil
 	}

@@ -3,9 +3,9 @@
 package pricing
 
 import (
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"math"
 	"testing"
-	"time"
 )
 
 func protectionSKU(t *testing.T, p ProtectionServiceProduct) map[string]any {
@@ -68,7 +68,7 @@ func TestProtectionServiceRatesAndQuantities(t *testing.T) {
 		if err != nil || amount != 1000000 {
 			t.Fatal("free tier or dimension error", p, amount, err)
 		}
-		if _, err := c.SelectProtectionService(p, "asia-south1", catalogNow.Add(5*time.Minute)); err == nil {
+		if _, err := c.SelectProtectionService(p, "asia-south1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 			t.Fatal("stale rate")
 		}
 	}

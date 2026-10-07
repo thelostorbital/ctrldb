@@ -5,8 +5,8 @@ package pricing
 
 import (
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"testing"
-	"time"
 )
 
 func storageSKU(t *testing.T, product RegionalStorageProduct) map[string]any {
@@ -64,7 +64,7 @@ func TestRegionalStandardStorageSelectsCapacityAndOperationsWithoutFreeAllowance
 				t.Fatal("free allowance incorrectly assumed", amount, err)
 			}
 		}
-		if _, err := c.SelectRegionalStandardStorage(product, "us-central1", catalogNow.Add(5*time.Minute)); err == nil {
+		if _, err := c.SelectRegionalStandardStorage(product, "us-central1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 			t.Fatal("expired rate accepted")
 		}
 	}

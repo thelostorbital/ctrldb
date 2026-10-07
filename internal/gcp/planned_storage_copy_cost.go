@@ -109,7 +109,7 @@ func (client *ReadClient) ObservePlannedStorageCopyCost(ctx context.Context, pla
 	if err != nil {
 		return fail()
 	}
-	until := started.Add(client.evidenceTTL)
+	until := started.Add(client.pricingLifetime())
 	if review.ExpiresAt.Before(until) {
 		until = review.ExpiresAt
 	}

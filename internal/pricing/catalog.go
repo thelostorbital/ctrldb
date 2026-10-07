@@ -152,7 +152,7 @@ func ParseCatalog(service string, pages []CatalogPage) (Catalog, error) {
 			firstObservedAt = page.ObservedAt
 		}
 		lastObservedAt = page.ObservedAt
-		if !lastObservedAt.Before(firstObservedAt.Add(observation.MaxEvidenceLifetime)) {
+		if !lastObservedAt.Before(firstObservedAt.Add(observation.MaxPricingEvidenceLifetime)) {
 			return Catalog{}, ErrInvalidCatalog
 		}
 		total += len(page.Response)
@@ -195,7 +195,7 @@ func ParseCatalog(service string, pages []CatalogPage) (Catalog, error) {
 // provider reader must attest to an unfiltered request without a time range.
 func (catalog Catalog) Select(name, region string, category CatalogCategory, at time.Time) (CatalogQuote, error) {
 	entry, ok := catalog.entries[name]
-	if !ok || entry.wire.Provider != "Google" || at.IsZero() || at.Before(catalog.lastObservedAt) || !at.Before(catalog.firstObservedAt.Add(observation.MaxEvidenceLifetime)) || !regionPattern.MatchString(region) || !validCatalogCategory(category) || entry.wire.Category != category || !catalogRegionMatches(entry.wire, region) || len(entry.wire.Pricing) != 1 {
+	if !ok || entry.wire.Provider != "Google" || at.IsZero() || at.Before(catalog.lastObservedAt) || !at.Before(catalog.firstObservedAt.Add(observation.MaxPricingEvidenceLifetime)) || !regionPattern.MatchString(region) || !validCatalogCategory(category) || entry.wire.Category != category || !catalogRegionMatches(entry.wire, region) || len(entry.wire.Pricing) != 1 {
 		return CatalogQuote{}, ErrInvalidCatalog
 	}
 	price := entry.wire.Pricing[0]

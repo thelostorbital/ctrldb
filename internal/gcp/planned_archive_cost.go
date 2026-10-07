@@ -128,7 +128,7 @@ func (c *ReadClient) ObservePlannedAuditArchiveCost(ctx context.Context, plan pr
 	if err != nil {
 		return fail()
 	}
-	until := started.Add(c.evidenceTTL)
+	until := started.Add(c.pricingLifetime())
 	if r.ExpiresAt.Before(until) {
 		until = r.ExpiresAt
 	}

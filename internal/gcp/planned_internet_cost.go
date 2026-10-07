@@ -152,7 +152,7 @@ func (c *ReadClient) ObservePlannedInternetCost(ctx context.Context, p provision
 	if err != nil {
 		return fail()
 	}
-	until := started.Add(c.evidenceTTL)
+	until := started.Add(c.pricingLifetime())
 	if r.ExpiresAt.Before(until) {
 		until = r.ExpiresAt
 	}

@@ -4,8 +4,8 @@ package pricing
 
 import (
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"testing"
-	"time"
 )
 
 func transferSKU(t *testing.T, description string) map[string]any {
@@ -40,7 +40,7 @@ func TestStorageTransferSelectsBothDirectionsAndNoFreeAllowance(t *testing.T) {
 				t.Fatal("free tier or unit assumption", amount, err)
 			}
 		}
-		if _, err := c.SelectInterRegionalStorageTransfer(tc.source, tc.destination, "us-central1", catalogNow.Add(5*time.Minute)); err == nil {
+		if _, err := c.SelectInterRegionalStorageTransfer(tc.source, tc.destination, "us-central1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 			t.Fatal("expired tariff accepted")
 		}
 	}

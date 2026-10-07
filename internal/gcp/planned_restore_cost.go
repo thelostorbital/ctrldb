@@ -134,7 +134,7 @@ func (c *ReadClient) ObservePlannedRestoreCost(ctx context.Context, p provision.
 	if err != nil || !base.FreshFor(p, started) {
 		return fail()
 	}
-	until := started.Add(c.evidenceTTL)
+	until := started.Add(c.pricingLifetime())
 	if base.validUntil.Before(until) {
 		until = base.validUntil
 	}

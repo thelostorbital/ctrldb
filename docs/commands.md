@@ -238,7 +238,10 @@ Apply is refused unless the binary was built with live apply authorized
 (`ctrldb version` reports it). It re-runs the complete `provision cost`
 observation with the same forecast inputs and continues only if fresh prices
 match the approved quantities and do not exceed the approved subtotal. The
-typed operation ID must equal the approval's.
+typed operation ID must equal the approval's. Price quotes, and the inventory
+quantities they were computed from, stay valid for 60 minutes, never past the
+approval or plan expiry; a stage re-prices only when its quote is about to
+expire. Resource and permission evidence keeps the five-minute bound below.
 
 One continuous environment lock covers every stage, in this order: control
 storage and ownership; enabling any missing reviewed Google APIs (Resource

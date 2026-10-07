@@ -3,8 +3,8 @@
 package pricing
 
 import (
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"testing"
-	"time"
 )
 
 func monitoringSKU(t *testing.T, p MonitoringProduct) map[string]any {
@@ -50,7 +50,7 @@ func TestMonitoringRatesUseBillableTotalsWithoutFreeAllowance(t *testing.T) {
 		if err != nil || got != want {
 			t.Fatal(got, err)
 		}
-		if _, err := monitoringCatalog(t, monitoringSKU(t, p)).SelectMonitoring(p, "asia-south1", catalogNow.Add(5*time.Minute)); err == nil {
+		if _, err := monitoringCatalog(t, monitoringSKU(t, p)).SelectMonitoring(p, "asia-south1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 			t.Fatal("stale")
 		}
 	}

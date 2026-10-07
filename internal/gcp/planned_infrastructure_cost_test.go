@@ -184,3 +184,34 @@ func TestPlannedInfrastructureCostExplainsInventoryRejectionBeforePricing(t *tes
 		t.Fatal("rejected inventory reached pricing catalog")
 	}
 }
+
+// The inventory is the pricing basis as observed: its derived quantities stay
+// valid with the price quote, past the inventory's own resource-evidence
+// window, but never past the quote or the plan.
+func TestPlannedInfrastructureCostOutlivesInventoryWindowWithQuote(t *testing.T) {
+	plan, inventory, catalog := plannedCostFixture(t)
+	at := fixedClock()
+	later := inventory.ValidUntil().Add(time.Minute)
+	catalog.validUntil = later.Add(time.Minute)
+	cost, err := bindPlannedInfrastructureCost(plan, inventory, catalog, 3600, at, catalog.validUntil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inventory.FreshAt(later) || !cost.FreshFor(plan, later) || cost.FreshFor(plan, catalog.validUntil) {
+		t.Fatal("pricing basis bound to the wrong deadline")
+	}
+}
+
+func TestReadClientPricingLifetimeBounds(t *testing.T) {
+	base := ReadClientOptions{GcloudPath: "/bin/false", SearchPath: "/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(), Locale: "C.UTF-8", CommandTimeout: time.Second, EvidenceTTL: time.Minute, Clock: fixedClock}
+	for name, ttl := range map[string]time.Duration{"negative": -time.Second, "below evidence": time.Second, "above maximum": observation.MaxPricingEvidenceLifetime + time.Second} {
+		options := base
+		options.PricingEvidenceTTL = ttl
+		if _, err := NewReadClient(options); err == nil {
+			t.Fatalf("%s pricing lifetime accepted", name)
+		}
+	}
+	if (&ReadClient{evidenceTTL: time.Minute}).pricingLifetime() != time.Minute || (&ReadClient{evidenceTTL: time.Minute, pricingTTL: time.Hour}).pricingLifetime() != time.Hour {
+		t.Fatal("pricing lifetime fallback")
+	}
+}

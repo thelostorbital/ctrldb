@@ -22,6 +22,10 @@ const (
 	SupportedGcloudVersion   = "560.0.0"
 	GcloudCompletenessPolicy = "gcloud-auto-pagination/unlimited"
 	MaxEvidenceLifetime      = 5 * time.Minute
+	// MaxPricingEvidenceLifetime bounds published-price quotes and the
+	// quantities derived for them (owner decision 2026-10-07). Resource and
+	// permission evidence keeps MaxEvidenceLifetime.
+	MaxPricingEvidenceLifetime = 60 * time.Minute
 )
 
 // SupportedGcloudVersion is the original verified baseline. Later SDK releases

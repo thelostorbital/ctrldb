@@ -4,8 +4,8 @@
 package pricing
 
 import (
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"testing"
-	"time"
 )
 
 func natSKU(t *testing.T, product PublicNATProduct) map[string]any {
@@ -43,7 +43,7 @@ func TestPublicNATExactPublishedProducts(t *testing.T) {
 				t.Fatal(product, region, err)
 			}
 		}
-		if _, err := catalog.SelectPublicNAT(product, "us-central1", catalogNow.Add(5*time.Minute)); err == nil {
+		if _, err := catalog.SelectPublicNAT(product, "us-central1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 			t.Fatal("expired rate accepted")
 		}
 	}

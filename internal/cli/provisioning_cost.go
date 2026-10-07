@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -27,6 +26,9 @@ func (run *invocation) provisioningCost(args []string) int {
 // components only after they matched the exact approved quantities and
 // subtotal. The pricing context remains valid for the callback's admission.
 type approvedCostAction func(ctx context.Context, client *gcp.ReadClient, plan provision.Plan, approval control.DeploymentApproval, components gcp.DeploymentCostComponents, seconds int64) int
+
+// costReadTimeout bounds one complete pricing read.
+const costReadTimeout = 15 * time.Minute
 
 func (run *invocation) provisioningCostWith(args []string, action approvedCostAction) int {
 	set := newFlagSet("provision cost", run.stderr)
@@ -252,7 +254,9 @@ func (run *invocation) provisioningCostWith(args []string, action approvedCostAc
 		run.errorf("cost reader unavailable: %v", err)
 		return ExitPreconditionFailed
 	}
-	ctx, cancel := context.WithTimeout(run.environment.Context, observation.MaxEvidenceLifetime)
+	// Quotes live MaxPricingEvidenceLifetime; the whole read is bounded more
+	// tightly so a stalled provider cannot hold the command open.
+	ctx, cancel := context.WithTimeout(run.environment.Context, costReadTimeout)
 	defer cancel()
 	ctx, err = client.ReusePricingCatalogs(ctx)
 	if err != nil {

@@ -5,8 +5,8 @@ package pricing
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"testing"
-	"time"
 )
 
 func internetSKUs(t *testing.T) []map[string]any {
@@ -53,7 +53,7 @@ func TestPremiumInternetRequiresCompleteUnambiguousDestinationRates(t *testing.T
 			t.Fatal("foreign source accepted")
 		}
 	}
-	if _, err := c.SelectPremiumInternetDestinations("us-central1", catalogNow.Add(5*time.Minute)); err == nil {
+	if _, err := c.SelectPremiumInternetDestinations("us-central1", catalogNow.Add(observation.MaxPricingEvidenceLifetime)); err == nil {
 		t.Fatal("expired accepted")
 	}
 	for name, mutate := range map[string]func([]map[string]any) []map[string]any{

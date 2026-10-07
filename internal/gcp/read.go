@@ -72,7 +72,9 @@ type ReadClientOptions struct {
 	Locale         string
 	CommandTimeout time.Duration
 	EvidenceTTL    time.Duration
-	Clock          func() time.Time
+	// PricingEvidenceTTL is the price-quote lifetime; zero uses EvidenceTTL.
+	PricingEvidenceTTL time.Duration
+	Clock              func() time.Time
 }
 
 // ReadClient exposes closed read-only inventory and identity operations. It
@@ -82,13 +84,24 @@ type ReadClient struct {
 	executable     string
 	environment    []runner.EnvironmentVariable
 	evidenceTTL    time.Duration
+	pricingTTL     time.Duration
 	commandTimeout time.Duration
 	clock          func() time.Time
 }
 
+// pricingLifetime is how long price quotes and their derived quantities stay
+// valid. It never applies to resource or permission evidence.
+func (client *ReadClient) pricingLifetime() time.Duration {
+	if client.pricingTTL > 0 {
+		return client.pricingTTL
+	}
+	return client.evidenceTTL
+}
+
 func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 	if options.CommandTimeout <= 0 || options.CommandTimeout > readTimeout ||
-		options.EvidenceTTL <= 0 || options.EvidenceTTL > observation.MaxEvidenceLifetime || options.Clock == nil {
+		options.EvidenceTTL <= 0 || options.EvidenceTTL > observation.MaxEvidenceLifetime || options.Clock == nil ||
+		options.PricingEvidenceTTL < 0 || options.PricingEvidenceTTL > observation.MaxPricingEvidenceLifetime || (options.PricingEvidenceTTL > 0 && options.PricingEvidenceTTL < options.EvidenceTTL) {
 		return nil, &ReadError{kind: ReadFailureInvalid, source: "client options"}
 	}
 	if options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
@@ -110,7 +123,7 @@ func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 	return &ReadClient{
 		boundary: boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
-		evidenceTTL: options.EvidenceTTL, commandTimeout: options.CommandTimeout, clock: options.Clock,
+		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, commandTimeout: options.CommandTimeout, clock: options.Clock,
 	}, nil
 }
 

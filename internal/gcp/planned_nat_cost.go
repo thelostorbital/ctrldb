@@ -109,7 +109,7 @@ func (client *ReadClient) ObservePlannedPublicNATCost(ctx context.Context, plan 
 	if region == "" {
 		return PlannedPublicNATCost{}, catalogReadError(ReadFailureIdentity)
 	}
-	until := started.Add(client.evidenceTTL)
+	until := started.Add(client.pricingLifetime())
 	if review.ExpiresAt.Before(until) {
 		until = review.ExpiresAt
 	}

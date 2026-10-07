@@ -80,15 +80,18 @@ func (c EscrowConfiguration) TrustedProjectReaders() []TrustedProjectReader {
 
 // RenderProvisionedEscrow derives exactly the four recovery sinks from the
 // validated manifest. Never silently repair a prefix or enable disabled escrow.
-// A disposable harness has no escrow permission, even if enabled in its input.
+// A disposable test-isolation harness has no escrow permission, even if
+// enabled in its input. A disposable deployment applied by its operator (no
+// testIsolation) is a full rehearsal and escrows like any other deployment.
 func RenderProvisionedEscrow(c config.ProvisioningConfiguration) (EscrowConfiguration, error) {
 	invalid := errors.New("unsupported host escrow configuration")
-	if c.Revision() == "" || c.Manifest().Identity().Metadata.Class == domain.EnvironmentDisposable {
+	if c.Revision() == "" {
 		return EscrowConfiguration{}, invalid
 	}
 	var manifest struct {
 		Spec struct {
-			Host struct {
+			TestIsolation json.RawMessage `json:"testIsolation"`
+			Host          struct {
 				Escrow struct {
 					Enabled               bool                   `json:"enabled"`
 					Prefix                string                 `json:"secretPrefix"`
@@ -98,7 +101,7 @@ func RenderProvisionedEscrow(c config.ProvisioningConfiguration) (EscrowConfigur
 			} `json:"host"`
 		} `json:"spec"`
 	}
-	if json.Unmarshal(c.Manifest().JSON(), &manifest) != nil {
+	if json.Unmarshal(c.Manifest().JSON(), &manifest) != nil || (c.Manifest().Identity().Metadata.Class == domain.EnvironmentDisposable && len(manifest.Spec.TestIsolation) != 0) {
 		return EscrowConfiguration{}, invalid
 	}
 	e := manifest.Spec.Host.Escrow

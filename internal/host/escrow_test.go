@@ -6,6 +6,7 @@ package host
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -130,6 +131,17 @@ func TestEscrowRefusesDisposableEvenWithSupportedSinks(t *testing.T) {
 	metadata["name"], metadata["class"] = "test-staging", "disposable"
 	e := manifest["spec"].(map[string]any)["host"].(map[string]any)["secretsEscrow"].(map[string]any)
 	e["secretPrefix"] = "ctrldb-test-staging-escrow-"
+	// An operator-applied disposable deployment is a full rehearsal.
+	if got, err := RenderProvisionedEscrow(stackConfiguration(t, manifest)); err != nil || len(got.Secrets()) != 4 {
+		t.Fatal("disposable deployment lost escrow", err)
+	}
+	// A test-isolation harness never escrows.
+	raw, err := os.ReadFile("../cli/testdata/manifest-disposable.json")
+	var harness map[string]any
+	if err != nil || json.Unmarshal(raw, &harness) != nil {
+		t.Fatal("harness fixture")
+	}
+	manifest["spec"].(map[string]any)["testIsolation"] = harness["spec"].(map[string]any)["testIsolation"]
 	c := stackConfiguration(t, manifest)
 	if got, err := RenderProvisionedEscrow(c); err == nil || len(got.JSON()) != 0 {
 		t.Fatal("disposable harness gained escrow capability")

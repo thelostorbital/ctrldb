@@ -259,6 +259,18 @@ func (run *invocation) provisioningCostWith(args []string, action approvedCostAc
 		run.errorf("pricing session unavailable: %v", err)
 		return ExitPreconditionFailed
 	}
+	if *approvalPath != "" {
+		// The approved forecast names every catalog scope; read them in one
+		// identity-bracketed batch so the full re-pricing fits its window.
+		requests, err := gcp.ApprovedPricingCatalogRequests(approval.CostReviewJSON())
+		if err == nil {
+			err = client.PrefetchPricingCatalogs(ctx, requests)
+		}
+		if err != nil {
+			run.errorf("approved pricing catalogs unavailable: %v", err)
+			return ExitPreconditionFailed
+		}
+	}
 	cost, err := client.ObservePlannedInfrastructureCost(ctx, plan, *seconds)
 	if err != nil {
 		run.errorf("infrastructure cost observation failed: %v", err)

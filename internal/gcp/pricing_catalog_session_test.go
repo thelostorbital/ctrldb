@@ -282,3 +282,54 @@ func TestPricingCatalogBatchSharesOneIdentityBracket(t *testing.T) {
 		}
 	}
 }
+
+func TestPricingSessionPrefetchServesLaterRequestsWithoutProviderReads(t *testing.T) {
+	c, sdk, r := pricingSessionFixture(t)
+	other := r
+	other.Region = "us-east1"
+	if err := c.PrefetchPricingCatalogs(context.Background(), []PricingCatalogRequest{r}); err == nil {
+		t.Fatal("prefetch outside a session accepted")
+	}
+	ctx, err := c.ReusePricingCatalogs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PrefetchPricingCatalogs(ctx, []PricingCatalogRequest{r, other}); err != nil {
+		t.Fatal(err)
+	}
+	count := len(commandLog(t, sdk))
+	first, err := c.ObservePricingCatalog(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.ObservePricingCatalog(ctx, other)
+	if err != nil || len(commandLog(t, sdk)) != count {
+		t.Fatal("prefetched catalog read again", err)
+	}
+	if first.request != r || second.request != other || !first.observedAt.Equal(second.observedAt) || !first.validUntil.Equal(fixedClock().Add(c.evidenceTTL)) {
+		t.Fatal("prefetch evidence changed", first.observedAt, second.observedAt)
+	}
+	// Already cached scopes are refused and invalidate the session.
+	if err := c.PrefetchPricingCatalogs(ctx, []PricingCatalogRequest{r}); err == nil {
+		t.Fatal("repeated prefetch accepted")
+	}
+	if _, err := c.ObservePricingCatalog(ctx, r); err == nil {
+		t.Fatal("session survived a refused prefetch")
+	}
+}
+
+func TestApprovedPricingCatalogRequestsReadsQuotedScopes(t *testing.T) {
+	quote := func(region, service string) string {
+		return `{"schema":"ctrldb.ctrlboard.dev/provider-pricing-quote/v1","scope":{"account":"operator@example.invalid","project":"example-project","region":"` + region + `","service":"` + service + `"}}`
+	}
+	review := []byte(`{"Components":[{"Receipt":{"quotes":[` + quote("us-east1", "services/B") + `,` + quote("us-central1", "services/A") + `]}},{"Receipt":` + quote("us-central1", "services/A") + `}]}`)
+	requests, err := ApprovedPricingCatalogRequests(review)
+	if err != nil || len(requests) != 2 || requests[0].Service != "services/A" || requests[1].Region != "us-east1" || requests[0].Account != "operator@example.invalid" {
+		t.Fatal("scopes", requests, err)
+	}
+	for _, bad := range []string{`{}`, `not json`, `{"scope":{"account":"a"}}`} {
+		if _, err := ApprovedPricingCatalogRequests([]byte(bad)); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}

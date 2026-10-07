@@ -4,6 +4,8 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
+	"sort"
 	"time"
 )
 
@@ -84,4 +86,113 @@ func (s *pricingCatalogSession) observe(ctx context.Context, c *ReadClient, r Pr
 	s.account, s.project, s.projectNumber = r.Account, r.Project, v.projectNumber
 	s.catalogs[r] = v
 	return v, nil
+}
+
+// PrefetchPricingCatalogs fills the context's reuse session with one
+// identity-bracketed batch read of the given distinct catalogs, so later exact
+// requests share that observation instead of each reading identity and pages
+// again. Nothing is renewed: the batch keeps the session deadline and its own
+// evidence origin. Requests outside the batch are still read on demand. Any
+// failure invalidates the whole session.
+func (c *ReadClient) PrefetchPricingCatalogs(ctx context.Context, requests []PricingCatalogRequest) error {
+	if ctx == nil {
+		return catalogReadError(ReadFailureInvalid)
+	}
+	s, ok := ctx.Value(pricingCatalogSessionKey{}).(*pricingCatalogSession)
+	if !ok {
+		return catalogReadError(ReadFailureInvalid)
+	}
+	select {
+	case s.gate <- struct{}{}:
+		defer func() { <-s.gate }()
+	case <-ctx.Done():
+		return catalogReadError(ReadFailureInvalid)
+	}
+	fail := func() error {
+		s.failed = true
+		return catalogReadError(ReadFailureInvalid)
+	}
+	if c == nil || c != s.client || c.clock == nil || ctx.Err() != nil || s.failed || len(requests) == 0 || len(s.catalogs)+len(requests) > 16 {
+		return fail()
+	}
+	at := c.clock().UTC()
+	if at.Before(s.previous) || !at.Before(s.until) {
+		return fail()
+	}
+	for _, r := range requests {
+		if _, cached := s.catalogs[r]; cached || (s.account != "" && (r.Account != s.account || r.Project != s.project)) {
+			return fail()
+		}
+	}
+	catalogs, err := c.observePricingCatalogs(ctx, requests)
+	if err != nil {
+		s.failed = true
+		return err
+	}
+	ended := c.clock().UTC()
+	if ctx.Err() != nil || ended.Before(at) || !ended.Before(s.until) {
+		return fail()
+	}
+	for _, r := range requests {
+		v, ok := catalogs[r]
+		if !ok || !v.FreshAt(ended) || v.request != r || (s.projectNumber != "" && s.projectNumber != v.projectNumber) {
+			return fail()
+		}
+		if s.until.Before(v.validUntil) {
+			v.validUntil = s.until
+		}
+		s.catalogs[r] = v
+		s.account, s.project, s.projectNumber = r.Account, r.Project, v.projectNumber
+	}
+	s.previous = ended
+	return nil
+}
+
+// ApprovedPricingCatalogRequests lists the distinct catalog scopes quoted in an
+// approved cost review, in a stable order, for PrefetchPricingCatalogs. It
+// reads scope labels only; every price is still observed fresh.
+func ApprovedPricingCatalogRequests(review []byte) ([]PricingCatalogRequest, error) {
+	var document any
+	if err := json.Unmarshal(review, &document); err != nil {
+		return nil, catalogReadError(ReadFailureSchema)
+	}
+	seen := map[PricingCatalogRequest]bool{}
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if scope, ok := v["scope"].(map[string]any); ok {
+				var r PricingCatalogRequest
+				r.Account, _ = scope["account"].(string)
+				r.Project, _ = scope["project"].(string)
+				r.Region, _ = scope["region"].(string)
+				r.Service, _ = scope["service"].(string)
+				if r.Account != "" && r.Project != "" && r.Region != "" && r.Service != "" {
+					seen[r] = true
+				}
+			}
+			for _, child := range v {
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	walk(document)
+	if len(seen) == 0 || len(seen) > 16 {
+		return nil, catalogReadError(ReadFailureSchema)
+	}
+	requests := make([]PricingCatalogRequest, 0, len(seen))
+	for r := range seen {
+		requests = append(requests, r)
+	}
+	sort.Slice(requests, func(i, j int) bool {
+		if requests[i].Service != requests[j].Service {
+			return requests[i].Service < requests[j].Service
+		}
+		return requests[i].Region < requests[j].Region
+	})
+	return requests, nil
 }

@@ -194,10 +194,22 @@ func TestPricingCatalogQuotesExpireAndKeepScope(t *testing.T) {
 
 func TestPricingCatalogTimedOutPageIsDiscarded(t *testing.T) {
 	client, runtime, request := pricingBridgeFixture(t, "printf '%s' '{\"skus\":[]}'\nexec sleep 5\n")
-	request.Timeout = 20 * time.Millisecond
+	// The page process is bounded by the remaining evidence window, not by
+	// the general read timeout the request arrived with.
+	request.Timeout = time.Minute
 	now := client.clock()
-	pages, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now.Add(time.Minute))
+	pages, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now.Add(20*time.Millisecond))
 	if err == nil || pages != nil {
 		t.Fatal("timed-out page escaped", err)
+	}
+}
+
+func TestPricingCatalogPageMayOutlastGeneralReadTimeout(t *testing.T) {
+	client, runtime, request := pricingBridgeFixture(t, "sleep 1\nprintf '%s' '{\"skus\":[]}'\n")
+	request.Timeout = 100 * time.Millisecond
+	now := client.clock()
+	pages, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now.Add(time.Minute))
+	if err != nil || len(pages) != 1 {
+		t.Fatal("slow page inside the evidence window refused", err)
 	}
 }

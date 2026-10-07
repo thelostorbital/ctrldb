@@ -18,7 +18,12 @@ import (
 )
 
 const (
-	readTimeout     = 30 * time.Second
+	// sdkCallTimeout bounds one gcloud or pinned-SDK process. gcloud is a
+	// Python program whose start-up is CPU-bound; on a loaded workstation a
+	// normally 2-3 s call can exceed 30 s. Evidence windows still bound every
+	// step independently.
+	sdkCallTimeout  = 120 * time.Second
+	readTimeout     = sdkCallTimeout
 	readStdoutLimit = 8 << 20
 	readStderrLimit = 64 << 10
 )

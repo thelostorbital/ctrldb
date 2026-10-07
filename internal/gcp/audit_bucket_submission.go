@@ -38,7 +38,7 @@ func auditBucketSubmissionRequest(target sdkAuditBucketInsertTarget) (provision.
 
 func parseAuditBucketSubmission(raw []byte, target sdkAuditBucketInsertTarget, projectNumber string, dispatchedAt, receivedAt time.Time) (auditBucketSubmission, error) {
 	fail := func() (auditBucketSubmission, error) { return auditBucketSubmission{}, errAuditBucketInsert }
-	if !iamValidUTC(dispatchedAt) || !iamValidUTC(receivedAt) || receivedAt.Before(dispatchedAt) || receivedAt.Sub(dispatchedAt) > 30*time.Second || len(raw) == 0 || len(raw) > 64<<10 {
+	if !iamValidUTC(dispatchedAt) || !iamValidUTC(receivedAt) || receivedAt.Before(dispatchedAt) || receivedAt.Sub(dispatchedAt) > sdkCallTimeout || len(raw) == 0 || len(raw) > 64<<10 {
 		return fail()
 	}
 	profile, request, err := auditBucketSubmissionRequest(target)

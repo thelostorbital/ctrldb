@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	readCommandTimeout       = 30 * time.Second
-	permissionCommandTimeout = 60 * time.Second
+	readCommandTimeout       = 120 * time.Second
+	permissionCommandTimeout = 120 * time.Second
 	readEvidenceTTL          = observation.MaxEvidenceLifetime
 	maximumPriceTableBytes   = 8 << 20
 )

@@ -127,7 +127,7 @@ func (p *deploymentAuditBucketProvider) InsertAuditBucket(ctx context.Context, r
 		return nil, errAuditBucketInsert
 	}
 	p.dispatched = p.last
-	until := p.dispatched.Add(30 * time.Second)
+	until := p.dispatched.Add(sdkCallTimeout)
 	if p.until.Before(until) {
 		until = p.until
 	}
@@ -152,7 +152,7 @@ func (p *deploymentAuditBucketProvider) VerifyAuditBucket(ctx context.Context, r
 	defer p.mu.Unlock()
 	prior := p.state
 	p.state = "failed"
-	if prior != "inserted" || !p.requestMatches(request) || !bytes.Equal(admission, p.admission) || !bytes.Equal(response, p.response) || !iamValidUTC(dispatched) || !iamValidUTC(received) || dispatched.After(p.dispatched) || received.Before(p.received) || received.Sub(dispatched) > 30*time.Second || !p.fresh(ctx) || received.After(p.last) {
+	if prior != "inserted" || !p.requestMatches(request) || !bytes.Equal(admission, p.admission) || !bytes.Equal(response, p.response) || !iamValidUTC(dispatched) || !iamValidUTC(received) || dispatched.After(p.dispatched) || received.Before(p.received) || received.Sub(dispatched) > sdkCallTimeout || !p.fresh(ctx) || received.After(p.last) {
 		return fail()
 	}
 	// Validate against our actual transport interval before accepting the wider

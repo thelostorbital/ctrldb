@@ -148,7 +148,7 @@ func (p *deploymentAuditOwnerProvider) InsertOwner(ctx context.Context, name con
 		return nil, errDeploymentAuditOwnerInsert
 	}
 	p.dispatched = p.last
-	until := p.dispatched.Add(30 * time.Second)
+	until := p.dispatched.Add(sdkCallTimeout)
 	if p.until.Before(until) {
 		until = p.until
 	}
@@ -175,7 +175,7 @@ func (p *deploymentAuditOwnerProvider) VerifyOwner(ctx context.Context, name con
 	defer p.mu.Unlock()
 	prior := p.state
 	p.state = "failed"
-	if prior != "inserted" || name.String() != p.target.Object || !bytes.Equal(content, p.target.Content) || !bytes.Equal(response, p.response) || !iamValidUTC(dispatched) || !iamValidUTC(received) || dispatched.After(p.dispatched) || received.Before(p.received) || received.Sub(dispatched) > 30*time.Second || !p.fresh(ctx) || received.After(p.last) {
+	if prior != "inserted" || name.String() != p.target.Object || !bytes.Equal(content, p.target.Content) || !bytes.Equal(response, p.response) || !iamValidUTC(dispatched) || !iamValidUTC(received) || dispatched.After(p.dispatched) || received.Before(p.received) || received.Sub(dispatched) > sdkCallTimeout || !p.fresh(ctx) || received.After(p.last) {
 		return fail()
 	}
 	call, cancel := context.WithTimeout(ctx, p.until.Sub(p.last))

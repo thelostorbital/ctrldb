@@ -109,7 +109,7 @@ func (j *deploymentPolicyWriteJournal) execute(ctx context.Context, boundary *pr
 		return fail(nil)
 	}
 	dispatched = beforeCall
-	dispatchUntil := dispatched.Add(30 * time.Second)
+	dispatchUntil := dispatched.Add(sdkCallTimeout)
 	if j.until.Before(dispatchUntil) {
 		dispatchUntil = j.until
 	}

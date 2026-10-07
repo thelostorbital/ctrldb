@@ -38,7 +38,7 @@ func controlBucketSubmissionRequest(target sdkControlBucketInsertTarget) (provis
 
 func parseControlBucketSubmission(raw []byte, target sdkControlBucketInsertTarget, projectNumber string, dispatchedAt, receivedAt time.Time) (controlBucketSubmission, error) {
 	fail := func() (controlBucketSubmission, error) { return controlBucketSubmission{}, errControlBucketInsert }
-	if !iamValidUTC(dispatchedAt) || !iamValidUTC(receivedAt) || receivedAt.Before(dispatchedAt) || receivedAt.Sub(dispatchedAt) > 30*time.Second || len(raw) == 0 || len(raw) > 64<<10 {
+	if !iamValidUTC(dispatchedAt) || !iamValidUTC(receivedAt) || receivedAt.Before(dispatchedAt) || receivedAt.Sub(dispatchedAt) > sdkCallTimeout || len(raw) == 0 || len(raw) > 64<<10 {
 		return fail()
 	}
 	profile, request, err := controlBucketSubmissionRequest(target)

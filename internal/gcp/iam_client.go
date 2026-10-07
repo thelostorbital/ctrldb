@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	iamMaxCommandTimeout = 60 * time.Second
+	iamMaxCommandTimeout = sdkCallTimeout
 	iamStdoutLimit       = 8 << 20
 	iamStderrLimit       = 64 << 10
 	iamEtagAttempts      = 5

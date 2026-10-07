@@ -43,8 +43,8 @@ func (client *NetworkClient) deleteClaimedSubnetByID(ctx context.Context, item c
 		return nil, networkError(NetworkFailureProcess, "numeric subnet cleanup SDK")
 	}
 	readTimeout := client.commandTimeout
-	if readTimeout > 30*time.Second {
-		readTimeout = 30 * time.Second
+	if readTimeout > sdkCallTimeout {
+		readTimeout = sdkCallTimeout
 	}
 	reader := &ReadClient{boundary: boundary, executable: client.executable,
 		environment: append([]runner.EnvironmentVariable(nil), client.environment...), commandTimeout: readTimeout, clock: client.clock}

@@ -247,7 +247,7 @@ draft and preparation interval as forensic evidence, never reusable authority.
 
 Stale supplied input is still refused before
 discovery, approval/admission deadlines remain fixed, and the subsequent write
-and readback retain their 30-second freshness window. This does not renew an
+and readback retain their 120-second call window. This does not renew an
 existing holder or permit taking over an expired held lock.
 
 Renewal uses a separate single-use preparation under the exact currently owned

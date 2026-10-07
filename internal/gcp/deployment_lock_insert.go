@@ -85,7 +85,7 @@ func parseDeploymentLockSubmission(raw []byte, target sdkDeploymentLockInsertTar
 // request type first and independently verify current generation and content.
 func parseDeploymentObjectSubmission(raw []byte, bucket, object string, expected uint64, content []byte, dispatched, received time.Time) (control.ObjectDescriptor, error) {
 	fail := func() (control.ObjectDescriptor, error) { return control.ObjectDescriptor{}, errDeploymentLockInsert }
-	if !iamValidUTC(dispatched) || !iamValidUTC(received) || received.Before(dispatched) || received.Sub(dispatched) > 30*time.Second || len(raw) > 16<<10 {
+	if !iamValidUTC(dispatched) || !iamValidUTC(received) || received.Before(dispatched) || received.Sub(dispatched) > sdkCallTimeout || len(raw) > 16<<10 {
 		return fail()
 	}
 	var fields map[string]json.RawMessage

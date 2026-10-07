@@ -251,7 +251,7 @@ func (client *ReadClient) readPricingPages(ctx context.Context, request runner.R
 }
 
 // pricingPageTimeout bounds one catalog page process.
-const pricingPageTimeout = 90 * time.Second
+const pricingPageTimeout = sdkCallTimeout
 
 func catalogReadError(kind ReadFailureKind) error {
 	return &ReadError{kind: kind, source: "pricing catalog"}

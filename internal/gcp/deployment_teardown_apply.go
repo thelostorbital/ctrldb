@@ -59,7 +59,7 @@ func (c *ReadClient) ReviewDisposableTeardown(ctx context.Context, o TeardownRev
 	if json.Unmarshal(apply.PlanJSON(), &plan) != nil || plan.Manifest.Metadata.Class != "disposable" || json.Unmarshal(apply.CostReviewJSON(), &cost) != nil {
 		return fail()
 	}
-	inventory, err := readTeardownInventory(o.Directory, o.ApplyOperationID)
+	inventory, protected, err := readTeardownInventory(o.Directory, o.ApplyOperationID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -109,9 +109,9 @@ func (c *ReadClient) ReviewDisposableTeardown(ctx context.Context, o TeardownRev
 			{Name: original.original.Identity.Name, Reason: "permanent control storage holding the released lock and operation records"},
 			{Name: "audit storage", Reason: "permanent audit storage with a locked retention policy"},
 			{Name: "enabled Google APIs", Reason: "never disabled by CtrlDB"},
-			{Name: "soft-deleted backup objects", Reason: "billed until the soft-delete period of the deleted buckets expires"},
 		},
 	}
+	review.Retained = append(review.Retained, protected...)
 	encoded, err := json.Marshal(review)
 	if err != nil {
 		return fail()
@@ -176,7 +176,7 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 	if err != nil || !o.Approval.ValidAt(c.clock().UTC()) {
 		return result, errTeardown
 	}
-	inventory, err := readTeardownInventory(o.Directory, review.ApplyOperationID)
+	inventory, _, err := readTeardownInventory(o.Directory, review.ApplyOperationID)
 	left, _ := json.Marshal(inventory)
 	right, _ := json.Marshal(review.Resources)
 	if err != nil || !bytes.Equal(left, right) {

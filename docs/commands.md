@@ -284,8 +284,7 @@ The review lists each recorded resource with its original identity (numeric
 ID, unique ID, generation, UID or creation time) and its current state. A
 resource whose current identity differs from the record stops the review. The
 review is valid for two hours and states what is retained: the permanent
-control and audit buckets, enabled APIs, and soft-deleted backup objects, which
-remain billed until their soft-delete period ends.
+control and audit buckets, enabled APIs, and the protected backup storage.
 
 ```sh
 ctrldb provision teardown --review /abs/teardown-review.json --state-dir /abs/state \
@@ -297,20 +296,19 @@ Deletion is a live mutation and is refused unless live apply is enabled for the
 build. It reopens the original control storage from the apply's records and
 takes the environment lock as a new operation. It then deletes in dependency
 order: application firewall, DR transfer job, alert policies, channel and
-metric descriptors, VM, disks, project bindings, custom roles, deny policies,
-tag bindings, buckets (every object generation first), tag values and key,
-secrets, service accounts, administrative firewall, address, router, subnets
-and network. Each resource is re-read immediately before its single deletion
+metric descriptors, VM, disks, project bindings, custom roles, secrets, service
+accounts, administrative firewall, address, router, subnets and network.
+
+The protected home and DR backup buckets are retained with their deny policies,
+tag bindings and tags. Apply requires a project deletion guard that denies
+bucket deletion to every principal, and CtrlDB never removes it. The review
+lists these as retained. Their backups stay protected and cost little at test
+size; the DR copy job is deleted, so copying stops. Each resource is re-read immediately before its single deletion
 and must still be the recorded incarnation. Afterwards it must be observed
 absent twice. An already-absent resource is recorded as absent. Any mismatch,
 failed dispatch or unconfirmed absence stops with the lock held and every
 record kept. The lock is released only after the teardown's terminal intent
 is recorded.
-
-Deleting the backup deny policies is permitted only here, for the disposable
-class after typed confirmation, by their recorded UID and current etag (owner
-decision, 2026-10-07); production deny policies are never amended or removed
-(D-118).
 
 **Verification status:** exercised against the fixture provider only.
 

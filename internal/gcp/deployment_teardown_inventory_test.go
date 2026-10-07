@@ -104,19 +104,22 @@ func writeTeardownRecords(t *testing.T) (control.StateDirectory, string) {
 
 func TestTeardownInventoryReadsEveryRecordedResourceInDependencyOrder(t *testing.T) {
 	directory, _ := writeTeardownRecords(t)
-	got, err := readTeardownInventory(directory, tdOperation)
+	got, retained, err := readTeardownInventory(directory, tdOperation)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(retained) != 9 || !strings.HasPrefix(retained[0].Name, "deny-policy ") || !strings.Contains(retained[0].Reason, "deletion guard") {
+		t.Fatal("protected backup storage not retained", retained)
 	}
 	var steps []string
 	for _, r := range got {
 		steps = append(steps, r.Kind+":"+r.Step)
 	}
-	want := "compute-firewall-application:application-firewall,transfer-job:dr-transfer-job,alert-policy:monitoring-policy-backup_missed,alert-policy:monitoring-policy-mongodb_down,alert-channel:monitoring-channel-01,metric-descriptor:monitoring-descriptor-01,compute-instance:instance,compute-disk:data-disk,compute-disk:boot-disk,project-binding:host-metrics-binding,project-binding:host-read-binding,iam-role:host-metrics-role,iam-role:escrow-writer,iam-role:host-read-role,deny-policy:backup-deny,deny-policy:dr-backup-deny,tag-binding:backup-tag-binding,tag-binding:dr-backup-tag-binding,bucket:backup,bucket:dr-backup,tag-value:backup-tag-home,tag-value:backup-tag-dr,tag-key:backup-tag-key,secret:access-application,secret:access-ca,secret:escrow-cakey,secret:escrow-keyfile,secret:escrow-pbm,secret:escrow-root,service-account:host-identity,service-account:transfer-identity,compute-firewall-admin:admin-firewall,compute-address:address,compute-router:router,compute-subnetwork:restore-subnet,compute-subnetwork:subnet,compute-network:network"
+	want := "compute-firewall-application:application-firewall,transfer-job:dr-transfer-job,alert-policy:monitoring-policy-backup_missed,alert-policy:monitoring-policy-mongodb_down,alert-channel:monitoring-channel-01,metric-descriptor:monitoring-descriptor-01,compute-instance:instance,compute-disk:data-disk,compute-disk:boot-disk,project-binding:host-metrics-binding,project-binding:host-read-binding,iam-role:host-metrics-role,iam-role:escrow-writer,iam-role:host-read-role,secret:access-application,secret:access-ca,secret:escrow-cakey,secret:escrow-keyfile,secret:escrow-pbm,secret:escrow-root,service-account:host-identity,service-account:transfer-identity,compute-firewall-admin:admin-firewall,compute-address:address,compute-router:router,compute-subnetwork:restore-subnet,compute-subnetwork:subnet,compute-network:network"
 	if strings.Join(steps, ",") != want {
 		t.Fatal(strings.Join(steps, ","))
 	}
-	located := map[string]string{"instance": "asia-south1-a", "data-disk": "asia-south1-a", "router": "asia-south1", "subnet": "asia-south1", "backup-tag-binding": "asia-south1", "network": ""}
+	located := map[string]string{"instance": "asia-south1-a", "data-disk": "asia-south1-a", "router": "asia-south1", "subnet": "asia-south1", "network": ""}
 	for _, r := range got {
 		if want, ok := located[r.Step]; ok && r.Location != want {
 			t.Fatal(r.Step, r.Location)
@@ -156,7 +159,7 @@ func TestTeardownInventoryRefusesIncompleteOrUnsuccessfulRecords(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			directory, local := writeTeardownRecords(t)
 			mutate(local)
-			if _, err := readTeardownInventory(directory, tdOperation); err == nil {
+			if _, _, err := readTeardownInventory(directory, tdOperation); err == nil {
 				t.Fatal("incomplete inventory accepted")
 			}
 		})

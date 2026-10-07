@@ -24,12 +24,39 @@ var (
 	teardownDecimalID        = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 )
 
+// teardownProtectedKinds are the protected backup storage kinds. Apply always
+// requires the project deletion guard, which denies bucket deletion to every
+// principal and is never removed by CtrlDB, so the backup buckets cannot be
+// deleted while it exists. Their deny policies, tag bindings and tags stay
+// with them, keeping the retained backups protected.
+var teardownProtectedKinds = []string{"deny-policy", "tag-binding", "bucket", "tag-value", "tag-key"}
+
+const teardownProtectedReason = "protected backup storage: the project deletion guard required by apply denies bucket deletion to every principal, so the bucket and its deny policy and tags are retained"
+
 // readTeardownInventory returns the original identity of every resource one
 // completed apply created, in teardown dependency order, read only from that
-// apply's own verified records in the state directory. Enabled APIs and the
+// apply's own verified records in the state directory, and separately the
+// protected backup storage that teardown retains. Enabled APIs and the
 // permanent control and audit buckets are never part of it. A missing,
 // malformed or unsuccessful record refuses: nothing is selected by name alone.
-func readTeardownInventory(directory control.StateDirectory, operation string) ([]provision.TeardownResource, error) {
+func readTeardownInventory(directory control.StateDirectory, operation string) ([]provision.TeardownResource, []provision.TeardownRetained, error) {
+	resources, err := readTeardownRecords(directory, operation)
+	if err != nil {
+		return nil, nil, err
+	}
+	var deletable []provision.TeardownResource
+	var retained []provision.TeardownRetained
+	for _, r := range resources {
+		if slices.Contains(teardownProtectedKinds, r.Kind) {
+			retained = append(retained, provision.TeardownRetained{Name: r.Kind + " " + r.Name, Reason: teardownProtectedReason})
+			continue
+		}
+		deletable = append(deletable, r)
+	}
+	return deletable, retained, nil
+}
+
+func readTeardownRecords(directory control.StateDirectory, operation string) ([]provision.TeardownResource, error) {
 	fail := func() ([]provision.TeardownResource, error) { return nil, errTeardownInventory }
 	gate := "deployment-storage-admission-" + operation
 	read := func(name string, out any) bool {

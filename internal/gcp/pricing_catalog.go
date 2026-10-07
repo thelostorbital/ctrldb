@@ -137,41 +137,75 @@ func (client *ReadClient) ObservePricingCatalog(ctx context.Context, request Pri
 }
 
 func (client *ReadClient) observePricingCatalog(ctx context.Context, request PricingCatalogRequest) (PricingCatalog, error) {
-	target := sdkPricingCatalogTarget{Account: request.Account, Project: request.Project, Service: request.Service}
-	if client == nil || client.clock == nil || client.boundary == nil || client.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !target.valid() || !runRegionPattern.MatchString(request.Region) {
-		return PricingCatalog{}, catalogReadError(ReadFailureInvalid)
+	catalogs, err := client.observePricingCatalogs(ctx, []PricingCatalogRequest{request})
+	if err != nil {
+		return PricingCatalog{}, err
+	}
+	return catalogs[request], nil
+}
+
+// observePricingCatalogs reads distinct catalogs of one account and project
+// between a single pair of identity checks and one pinned SDK discovery.
+// Pages are read sequentially. Every catalog shares the batch start as its
+// evidence origin, so the batch expires as one observation; any failure
+// discards all of it.
+func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests []PricingCatalogRequest) (map[PricingCatalogRequest]PricingCatalog, error) {
+	invalid := func() (map[PricingCatalogRequest]PricingCatalog, error) {
+		return nil, catalogReadError(ReadFailureInvalid)
+	}
+	if client == nil || client.clock == nil || client.boundary == nil || client.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || len(requests) == 0 || len(requests) > 16 {
+		return invalid()
+	}
+	seen := map[PricingCatalogRequest]bool{}
+	for _, request := range requests {
+		target := sdkPricingCatalogTarget{Account: request.Account, Project: request.Project, Service: request.Service}
+		if seen[request] || !target.valid() || !runRegionPattern.MatchString(request.Region) || request.Account != requests[0].Account || request.Project != requests[0].Project {
+			return invalid()
+		}
+		seen[request] = true
 	}
 	started := client.clock().UTC()
 	until := started.Add(client.evidenceTTL)
 	if started.IsZero() {
-		return PricingCatalog{}, catalogReadError(ReadFailureInvalid)
+		return invalid()
 	}
-	common, _, err := client.readIdentity(ctx, commandContext{account: request.Account, project: request.Project, region: request.Region})
+	common, _, err := client.readIdentity(ctx, commandContext{account: requests[0].Account, project: requests[0].Project, region: requests[0].Region})
 	if err != nil {
-		return PricingCatalog{}, err
+		return nil, err
 	}
 	processRequest := runner.Request{Executable: client.executable, Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
 	runtime, err := discoverSDKRuntime(ctx, client.boundary, processRequest)
 	if err != nil {
-		return PricingCatalog{}, catalogReadError(ReadFailureProcess)
+		return nil, catalogReadError(ReadFailureProcess)
 	}
-	pages, err := client.readPricingPages(ctx, processRequest, runtime, target, started, until)
-	if err != nil {
-		return PricingCatalog{}, err
-	}
-	catalog, err := pricing.ParseCatalog(request.Service, pages)
-	if err != nil {
-		return PricingCatalog{}, catalogReadError(ReadFailureSchema)
+	parsed := make(map[PricingCatalogRequest]pricing.Catalog, len(requests))
+	var last time.Time
+	for _, request := range requests {
+		target := sdkPricingCatalogTarget{Account: request.Account, Project: request.Project, Service: request.Service}
+		pages, err := client.readPricingPages(ctx, processRequest, runtime, target, started, until)
+		if err != nil {
+			return nil, err
+		}
+		catalog, err := pricing.ParseCatalog(request.Service, pages)
+		if err != nil {
+			return nil, catalogReadError(ReadFailureSchema)
+		}
+		parsed[request] = catalog
+		last = pages[len(pages)-1].ObservedAt
 	}
 	final, _, err := client.readIdentity(ctx, common)
 	if err != nil {
-		return PricingCatalog{}, err
+		return nil, err
 	}
 	ended := client.clock().UTC()
-	if ctx.Err() != nil || ended.Before(pages[len(pages)-1].ObservedAt) || !ended.Before(until) || final.projectNumber != common.projectNumber {
-		return PricingCatalog{}, catalogReadError(ReadFailureIdentity)
+	if ctx.Err() != nil || ended.Before(last) || !ended.Before(until) || final.projectNumber != common.projectNumber {
+		return nil, catalogReadError(ReadFailureIdentity)
 	}
-	return PricingCatalog{catalog: catalog, request: request, projectNumber: common.projectNumber, observedAt: ended, validUntil: until}, nil
+	catalogs := make(map[PricingCatalogRequest]PricingCatalog, len(requests))
+	for request, catalog := range parsed {
+		catalogs[request] = PricingCatalog{catalog: catalog, request: request, projectNumber: common.projectNumber, observedAt: ended, validUntil: until}
+	}
+	return catalogs, nil
 }
 
 func (client *ReadClient) readPricingPages(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkPricingCatalogTarget, started, until time.Time) ([]pricing.CatalogPage, error) {

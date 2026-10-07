@@ -245,3 +245,40 @@ func TestPricingSessionRejectsProjectIncarnationDriftAcrossCatalogs(t *testing.T
 		t.Fatal("identity failure reused earlier evidence")
 	}
 }
+
+func TestPricingCatalogBatchSharesOneIdentityBracket(t *testing.T) {
+	c, sdk, r := pricingSessionFixture(t)
+	other := r
+	other.Region = "us-east1"
+	count := func(prefix string) int {
+		n := 0
+		for _, line := range commandLog(t, sdk) {
+			if strings.HasPrefix(line, prefix) {
+				n++
+			}
+		}
+		return n
+	}
+	catalogs, err := c.observePricingCatalogs(context.Background(), []PricingCatalogRequest{r, other})
+	if err != nil || len(catalogs) != 2 {
+		t.Fatal("batch refused", err)
+	}
+	// One identity check before and one after the whole batch, one discovery.
+	if count("projects describe") != 2 || count("auth list") != 2 || count("info") != 1 {
+		t.Fatal("identity not bracketed once", commandLog(t, sdk))
+	}
+	a, b := catalogs[r], catalogs[other]
+	if a.request != r || b.request != other || !a.observedAt.Equal(b.observedAt) || !a.validUntil.Equal(b.validUntil) || !a.validUntil.Equal(fixedClock().Add(c.evidenceTTL)) {
+		t.Fatal("batch evidence not shared", a.observedAt, b.observedAt)
+	}
+	foreign := other
+	foreign.Project = "other-project"
+	for name, requests := range map[string][]PricingCatalogRequest{
+		"empty": nil, "duplicate": {r, r}, "foreign project": {r, foreign},
+	} {
+		before := len(commandLog(t, sdk))
+		if _, err := c.observePricingCatalogs(context.Background(), requests); err == nil || len(commandLog(t, sdk)) != before {
+			t.Fatalf("%s: accepted or read the provider", name)
+		}
+	}
+}

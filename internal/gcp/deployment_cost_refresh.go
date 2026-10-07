@@ -59,12 +59,17 @@ func (c *ReadClient) refreshDeploymentCost(ctx context.Context, approval control
 		}
 		return ordered[i].Region < ordered[j].Region
 	})
-	catalogs := map[PricingCatalogRequest]PricingCatalog{}
 	previous := c.clock().UTC()
+	// One batch: a single identity bracket and SDK discovery for every
+	// catalog, so a refresh fits well inside the window it must renew.
+	catalogs, err := c.observePricingCatalogs(ctx, ordered)
+	if err != nil {
+		return fail()
+	}
 	for _, request := range ordered {
-		catalog, err := c.observePricingCatalog(ctx, request)
+		catalog, ok := catalogs[request]
 		now := c.clock().UTC()
-		if err != nil || now.Before(previous) || !now.Before(until) || ctx.Err() != nil || !catalog.FreshAt(now) || catalog.request != request || catalog.projectNumber != shape.common.projectNumber {
+		if !ok || now.Before(previous) || !now.Before(until) || ctx.Err() != nil || !catalog.FreshAt(now) || catalog.request != request || catalog.projectNumber != shape.common.projectNumber {
 			return fail()
 		}
 		if until.Before(catalog.validUntil) {

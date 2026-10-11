@@ -174,7 +174,7 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 		return nil, err
 	}
 	processRequest := runner.Request{Executable: client.executable, Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, client.boundary, processRequest)
+	runtime, err := client.sdkRuntime(ctx)
 	if err != nil {
 		return nil, catalogReadError(ReadFailureProcess)
 	}
@@ -221,7 +221,7 @@ func (client *ReadClient) readPricingPages(ctx context.Context, request runner.R
 		previous = at
 		// Catalog pages are multi-megabyte; one page may outlast the general
 		// read cap, but never the evidence window of the whole observation.
-		request.Timeout = min(pricingPageTimeout, until.Sub(at))
+		request.Timeout = min(sdkCallTimeout, until.Sub(at))
 		result, err := client.boundary.runSDKPricingCatalog(ctx, request, runtime, target)
 		if err != nil || result.Stderr.String() != "" {
 			return nil, catalogReadError(ReadFailureProcess)
@@ -249,9 +249,6 @@ func (client *ReadClient) readPricingPages(ctx context.Context, request runner.R
 	}
 	return nil, catalogReadError(ReadFailureSchema)
 }
-
-// pricingPageTimeout bounds one catalog page process.
-const pricingPageTimeout = sdkCallTimeout
 
 func catalogReadError(kind ReadFailureKind) error {
 	return &ReadError{kind: kind, source: "pricing catalog"}

@@ -86,7 +86,7 @@ func (c *ReadClient) readAddressPermissions(ctx context.Context, common commandC
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil {
 		return addressPermissionsWire{}, projectIAMError(ReadFailureProcess)
 	}

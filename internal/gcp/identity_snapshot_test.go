@@ -21,7 +21,7 @@ func installIdentitySnapshotSDK(t *testing.T, c *ReadClient, sdk string, fault s
 	if fault == "foreign account" {
 		raw = strings.ReplaceAll(raw, "operator@example.invalid", "foreign@example.invalid")
 	}
-	script := "#!/bin/sh\n[ \"$1\" = '-I' ] || exit 9\n[ \"$2\" = '-S' ] || exit 9\nprintf 'sdk-identity\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\nprintf '%s' '" + raw + "'\n"
+	script := "#!/bin/sh\n" + sdkIdentityFixtureMarker + "\n[ \"$1\" = '-I' ] || exit 9\n[ \"$2\" = '-S' ] || exit 9\nprintf 'sdk-identity\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\nprintf '%s' '" + raw + "'\n"
 	if fault == "warning" || fault == "failure" {
 		script += "printf 'SYNTHETIC_SECRET' >&2\n"
 	}
@@ -61,7 +61,12 @@ func TestSDKIdentitySnapshotProcessRefusesFaults(t *testing.T) {
 				t.Fatal(err)
 			}
 			if fault == "replacement" {
-				if os.WriteFile(python+"-new", []byte("#!/bin/sh\nexit 0\n"), 0700) != nil || os.Rename(python+"-new", python) != nil {
+				// Replace the interpreter the discovered runtime pinned (the
+				// fixture dispatcher), keeping its exact content: only its
+				// file identity changes, which alone must refuse the run.
+				pinned := runtime.python
+				content, err := os.ReadFile(pinned)
+				if err != nil || pinned == python || os.WriteFile(pinned+"-new", content, 0700) != nil || os.Rename(pinned+"-new", pinned) != nil {
 					t.Fatal("fixture")
 				}
 			}

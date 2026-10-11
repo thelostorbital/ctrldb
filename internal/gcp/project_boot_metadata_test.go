@@ -32,7 +32,7 @@ func TestProjectBootMetadataReadsKeysOnlyAndBindsDistinctComputeID(t *testing.T)
 	if !p.FreshFor("operator@example.invalid", "example-project", fixedClock()) || p.FreshFor("operator@example.invalid", "foreign-project", fixedClock()) || p.FreshFor("operator@example.invalid", "example-project", fixedClock().Add(time.Minute)) {
 		t.Fatal("unbound metadata evidence")
 	}
-	calls := commandLog(t, sdk)
+	calls := providerCommandLog(t, sdk)
 	if len(calls) != 6 {
 		t.Fatal("missing repeated metadata reads", calls)
 	}

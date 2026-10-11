@@ -81,7 +81,7 @@ func TestTrustedImagePolicyBindsScopeAndRereadsEffectivePolicy(t *testing.T) {
 	if string(p.JSON()) != original {
 		t.Fatal("mutable evidence")
 	}
-	calls := commandLog(t, sdk)
+	calls := providerCommandLog(t, sdk)
 	if len(calls) != 6 {
 		t.Fatal("missing effective-policy reread", calls)
 	}

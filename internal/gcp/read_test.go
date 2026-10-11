@@ -5,12 +5,14 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +37,9 @@ func TestMain(m *testing.M) {
 		runReadHelper()
 		os.Exit(0)
 	}
+	// Stalled fixtures run until the per-call limit; keep the 30 s the
+	// fixtures were written against instead of the 120 s production value.
+	sdkCallTimeout = 30 * time.Second
 	os.Exit(m.Run())
 }
 
@@ -367,7 +372,18 @@ func assertReadFailure(t *testing.T, name string, err error, kind ReadFailureKin
 
 func assertReadOnlyCommands(t *testing.T, log string, request HarnessReadRequest) {
 	t.Helper()
-	lines := strings.Split(strings.TrimSpace(log), "\n")
+	var lines []string
+	discoveries := 0
+	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
+		if strings.HasPrefix(line, "info ") {
+			discoveries++
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if discoveries > 1 {
+		t.Fatalf("SDK runtime discovered %d times", discoveries)
+	}
 	if len(lines) != len(observation.RequiredSchemas())*2 { // the test performs two complete observations
 		t.Fatalf("command count = %d, want %d", len(lines), len(observation.RequiredSchemas())*2)
 	}
@@ -390,8 +406,119 @@ func assertReadOnlyCommands(t *testing.T, log string, request HarnessReadRequest
 }
 
 func runReadHelper() {
-	scenario := filepath.Base(os.Getenv("CLOUDSDK_CONFIG"))
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == sdkHelperMode {
+		runSDKHelper(args[1:])
+		return
+	}
+	output, stderr, exitCode := readHelperResponse(args)
+	_, _ = io.WriteString(os.Stderr, stderr)
+	_, _ = io.WriteString(os.Stdout, output)
+	os.Exit(exitCode)
+}
+
+// sdkHelperMode marks a fake pinned-SDK interpreter invocation of this helper.
+const sdkHelperMode = "__sdk"
+
+// sdkIdentityFixtureMarker in a fake interpreter script means the fixture
+// answers identity snapshots itself and must not be routed to the helper.
+const sdkIdentityFixtureMarker = "# answers-sdk-identity"
+
+// runSDKHelper answers the identity snapshot program from the same per-command
+// fixtures, scripted responses and scenarios the four former gcloud identity
+// commands used, logging those commands so call accounting stays comparable.
+// Other programs have no default fake and fail.
+func runSDKHelper(args []string) {
+	if len(args) != 6 || args[0] != "-I" || args[1] != "-S" || args[2] != "-c" || args[3] != sdkIdentitySnapshotProgram {
+		_, _ = io.WriteString(os.Stderr, "no fake SDK program")
+		os.Exit(9)
+	}
+	var target sdkIdentitySnapshotTarget
+	if json.Unmarshal([]byte(args[5]), &target) != nil {
+		os.Exit(9)
+	}
+	common := commandContext{account: target.Account, project: target.Project}
+	parts := []string{}
+	for _, call := range []struct {
+		name string
+		args []string
+	}{
+		{"version", []string{"version", "--format=json"}},
+		{"accounts", authArguments(common)},
+		{"configuration", configurationArguments(common)},
+		{"project", projectArguments(common)},
+	} {
+		output, stderr, exitCode := readHelperResponse(call.args)
+		if exitCode != 0 || stderr != "" {
+			_, _ = io.WriteString(os.Stderr, stderr)
+			if exitCode == 0 {
+				exitCode = 1
+			}
+			os.Exit(exitCode)
+		}
+		parts = append(parts, strconv.Quote(call.name)+":"+output)
+	}
+	_, _ = io.WriteString(os.Stdout, "{"+strings.Join(parts, ",")+"}")
+}
+
+// sdkHelperRoot is the SDK root a boundary resolves for this helper's
+// executable layout (plain hard link, or the instrumented wrapper layout).
+func sdkHelperRoot() string {
+	self := os.Args[0]
+	if filepath.Base(filepath.Dir(self)) == "instrumented" {
+		return filepath.Dir(filepath.Dir(filepath.Dir(self)))
+	}
+	return filepath.Dir(filepath.Dir(self))
+}
+
+// writeSDKDispatcher installs the one stable fake interpreter of this SDK
+// config. Each run resolves the fixture's currently scripted interpreter, so a
+// cached runtime keeps honoring fixtures that are replaced mid-test. Plain
+// identity snapshots go to this helper unless that interpreter carries
+// sdkIdentityFixtureMarker; every other program goes to the interpreter.
+func writeSDKDispatcher() string {
+	path := filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "fake-python")
+	helper := strconv.Quote(os.Args[0])
+	// Resolve the scripted interpreter in the shell (no extra helper start-up
+	// per SDK call); fixtures marshal `info` compactly with encoding/json.
+	script := "#!/bin/sh\npy=$(sed -n 's/.*\"python_location\":\"\\([^\"]*\\)\".*/\\1/p' \"$CLOUDSDK_CONFIG/responses/info\" 2>/dev/null)\n" +
+		"case \"$4\" in *\"SDK identity snapshot failed\"*) case \"$6\" in *'\"guard\"'*) ;; *)\n" +
+		"  if [ -z \"$py\" ] || ! grep -q '" + sdkIdentityFixtureMarker + "' \"$py\"; then exec " + helper + " " + sdkHelperMode + " \"$@\"; fi;;\n" +
+		"esac;; esac\n" +
+		"[ -n \"$py\" ] || { echo 'no fake SDK program' >&2; exit 9; }\n" +
+		"exec \"$py\" \"$@\"\n"
+	if os.WriteFile(path, []byte(script), 0o700) != nil {
+		os.Exit(9)
+	}
+	return path
+}
+
+func defaultSDKInfo() string {
+	raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": writeSDKDispatcher(), "version": "560.0.0"}, "installation": map[string]string{"sdk_root": sdkHelperRoot()}})
+	return string(raw)
+}
+
+func wrapScriptedSDKInfo(output string) string {
+	var info map[string]any
+	if json.Unmarshal([]byte(output), &info) != nil {
+		return output
+	}
+	basic, ok := info["basic"].(map[string]any)
+	python, _ := basic["python_location"].(string)
+	if !ok || !filepath.IsAbs(python) {
+		return output
+	}
+	basic["python_location"] = writeSDKDispatcher()
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return output
+	}
+	return string(raw)
+}
+
+func readHelperResponse(args []string) (string, string, int) {
+	scenario := filepath.Base(os.Getenv("CLOUDSDK_CONFIG"))
+	stderr := ""
 	logPath := filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "commands.log")
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err == nil {
@@ -400,34 +527,37 @@ func runReadHelper() {
 	}
 	if output, exitCode, ok := scriptedHelperResponse(args); ok {
 		if scenario == "pitr-byte-diagnostics" {
-			_, _ = io.WriteString(os.Stderr, "SYNTHETIC_PRIVATE_DIAGNOSTIC")
+			stderr = "SYNTHETIC_PRIVATE_DIAGNOSTIC"
 		}
-		_, _ = io.WriteString(os.Stdout, output)
-		os.Exit(exitCode)
+		if len(args) > 0 && args[0] == "info" && exitCode == 0 {
+			output = wrapScriptedSDKInfo(output)
+		}
+		return output, stderr, exitCode
+	}
+	if len(args) > 0 && args[0] == "info" {
+		return defaultSDKInfo(), "", 0
 	}
 	key := commandKey(args)
 	if scenario == "pitr-byte-stall" && len(args) >= 2 && args[0] == "storage" && args[1] == "cat" {
 		_, _ = io.WriteString(os.Stdout, "x")
 		_ = os.WriteFile(filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "byte-stream-started"), []byte("started"), 0600)
 		time.Sleep(time.Minute)
-		return
+		os.Exit(0)
 	}
 	if scenario == "timeout" && key == "version" {
 		time.Sleep(time.Second)
 	}
 	if scenario == "nonzero-secret" && key == "version" {
-		_, _ = io.WriteString(os.Stderr, "token=SYNTHETIC_SECRET_VALUE")
-		os.Exit(17)
+		return "", "token=SYNTHETIC_SECRET_VALUE", 17
 	}
 	if scenario == "oversized" && key == "version" {
-		_, _ = io.WriteString(os.Stdout, strings.Repeat("x", int(readStdoutLimit)+1))
-		return
+		return strings.Repeat("x", int(readStdoutLimit)+1), "", 0
 	}
 	if scenario == "missing-page" && key == "compute regions list" {
-		os.Exit(18)
+		return "", "", 18
 	}
 	if scenario == "partial-success-diagnostic" && key == "compute instances list" {
-		_, _ = io.WriteString(os.Stderr, "Some requests did not succeed")
+		stderr = "Some requests did not succeed"
 	}
 	output := helperOutput(key)
 	if scenario == "oslogin-profile-drift" && key == "compute os-login describe-profile" {
@@ -492,7 +622,7 @@ func runReadHelper() {
 	if scenario == "malformed-api-name" && key == "services list" {
 		output = `[{"config":{"name":"Compute.googleapis.com"},"state":"ENABLED"}]`
 	}
-	_, _ = io.WriteString(os.Stdout, output)
+	return output, stderr, 0
 }
 
 func commandKey(args []string) string {
@@ -566,5 +696,11 @@ func helperOutput(key string) string {
 		return `[{"config":{"name":"compute.googleapis.com"},"state":"ENABLED"}]`
 	default:
 		return `[]`
+	}
+}
+
+func TestSDKCallTimeoutDefaultsTo120Seconds(t *testing.T) {
+	if defaultSDKCallTimeout != 120*time.Second || readTimeout != defaultSDKCallTimeout || iamMaxCommandTimeout != defaultSDKCallTimeout || networkStepTimeout != defaultSDKCallTimeout {
+		t.Fatal("per-call SDK limit is not the reviewed 120 s")
 	}
 }

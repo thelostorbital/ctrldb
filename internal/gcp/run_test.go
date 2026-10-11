@@ -125,6 +125,35 @@ func testRunClientWithClock(t *testing.T, clock func() time.Time) (*RunClient, s
 	return client, sdkConfig
 }
 
+// scriptedInterpreter is the fixture interpreter behind the stable fake
+// dispatcher that `info` reports, for tests that edit the fixture in place.
+func scriptedInterpreter(t *testing.T, sdkConfig string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(sdkConfig, "responses", "info"))
+	var info struct {
+		Basic struct {
+			Python string `json:"python_location"`
+		} `json:"basic"`
+	}
+	if err != nil || json.Unmarshal(raw, &info) != nil || !filepath.IsAbs(info.Basic.Python) {
+		t.Fatal("no scripted SDK interpreter")
+	}
+	return info.Basic.Python
+}
+
+// providerCommandLog is commandLog without the pinned-SDK runtime discovery
+// (`gcloud info`), which a client performs once and then re-verifies locally.
+func providerCommandLog(t *testing.T, sdkConfig string) []string {
+	t.Helper()
+	var commands []string
+	for _, line := range commandLog(t, sdkConfig) {
+		if !strings.HasPrefix(line, "info ") {
+			commands = append(commands, line)
+		}
+	}
+	return commands
+}
+
 func scriptResponse(t *testing.T, sdkConfig, key, output string, exitCode int) {
 	t.Helper()
 	path := filepath.Join(sdkConfig, "responses", key)

@@ -156,8 +156,7 @@ func TestControlCreationPrerequisitesUseExactReviewedControlName(t *testing.T) {
 	for _, fault := range []string{"none", "occupied", "storage.buckets.create"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, a := auditAdmissionFixture(t, fault)
-			runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-			if err != nil {
+			if _, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest()); err != nil {
 				t.Fatal(err)
 			}
 			plan, err := provision.Parse(a.PlanJSON())
@@ -176,12 +175,13 @@ func TestControlCreationPrerequisitesUseExactReviewedControlName(t *testing.T) {
 			if json.Unmarshal(audit.Body, &auditBody) != nil || json.Unmarshal(request.Body, &controlBody) != nil {
 				t.Fatal("requests")
 			}
-			script, err := os.ReadFile(runtime.python)
+			fixture := scriptedInterpreter(t, sdk)
+			script, err := os.ReadFile(fixture)
 			if err != nil {
 				t.Fatal(err)
 			}
 			script = []byte(strings.ReplaceAll(string(script), auditBody.Name, controlBody.Name))
-			if err := os.WriteFile(runtime.python, script, 0700); err != nil {
+			if err := os.WriteFile(fixture, script, 0700); err != nil {
 				t.Fatal(err)
 			}
 			got, err := c.observeBucketCreationPrerequisites(context.Background(), a, "control")

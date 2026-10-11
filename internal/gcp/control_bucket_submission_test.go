@@ -76,7 +76,7 @@ func TestControlBucketSubmissionBindsOriginalResponse(t *testing.T) {
 			case "reversed window":
 				end = start.Add(-time.Second)
 			case "unbounded window":
-				end = start.Add(31 * time.Second)
+				end = start.Add(sdkCallTimeout + time.Second)
 			case "missing number":
 				number = ""
 			}

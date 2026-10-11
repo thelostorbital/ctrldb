@@ -97,8 +97,11 @@ func TestEscrowWriteAccessConnectedEvaluation(t *testing.T) {
 			if fault == "canceled" && delta != "" {
 				t.Fatal("canceled evaluation dispatched")
 			}
-			if fault == "none" && strings.Count(delta, "sdk-context") != 20 {
-				t.Fatal("incomplete matrix dispatched")
+			// 20 IAM-context probes plus the three identity snapshots of the
+			// evaluation, the sink re-read and the resource IAM re-read, which
+			// this fixture's interpreter answers itself.
+			if fault == "none" && strings.Count(delta, "sdk-context") != 23 {
+				t.Fatal("incomplete matrix dispatched", strings.Count(delta, "sdk-context"))
 			}
 			for _, verb := range []string{"versions access", "versions add", "versions destroy", "set-iam-policy"} {
 				if strings.Contains(delta, verb) {

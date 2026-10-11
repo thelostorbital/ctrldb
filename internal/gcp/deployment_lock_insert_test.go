@@ -323,7 +323,7 @@ func TestDeploymentLockSubmissionRequiresOriginalIdentityAndExactBytes(t *testin
 			case "rollback":
 				end = start.Add(-time.Second)
 			case "late":
-				end = start.Add(31 * time.Second)
+				end = start.Add(sdkCallTimeout + time.Second)
 			case "before":
 				v["timeCreated"] = start.Add(-time.Nanosecond).Format(time.RFC3339Nano)
 			case "after":

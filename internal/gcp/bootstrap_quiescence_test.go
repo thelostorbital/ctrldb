@@ -95,7 +95,7 @@ func TestBootstrapActivityUsesCompleteExplicitReadPath(t *testing.T) {
 						t.Fatalf("forbidden command: %s", command)
 					}
 				}
-				if !strings.HasPrefix(command, "version ") && (!strings.Contains(command, "--project=example-project") || !strings.Contains(command, "--account=operator@example.invalid")) {
+				if !strings.HasPrefix(command, "version ") && !strings.HasPrefix(command, "info ") && (!strings.Contains(command, "--project=example-project") || !strings.Contains(command, "--account=operator@example.invalid")) {
 					t.Fatalf("implicit identity: %s", command)
 				}
 			}

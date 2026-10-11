@@ -39,7 +39,7 @@ func TestBootImagePinsNumericIdentityAndDetectsFamilyDrift(t *testing.T) {
 	if string(original) != string(pin.JSON()) {
 		t.Fatal("mutable image pin")
 	}
-	log := commandLog(t, sdk)
+	log := providerCommandLog(t, sdk)
 	if len(log) != 7 {
 		t.Fatal("missing image rereads", log)
 	}

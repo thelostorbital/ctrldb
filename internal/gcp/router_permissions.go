@@ -86,7 +86,7 @@ func (c *ReadClient) readRouterPermissions(ctx context.Context, common commandCo
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil {
 		return routerPermissionsWire{}, projectIAMError(ReadFailureProcess)
 	}

@@ -102,7 +102,7 @@ func TestProvisionedDiskReadback(t *testing.T) {
 			if got.JSON()[0] == '!' {
 				t.Fatal("mutable evidence")
 			}
-			log := commandLog(t, sdk)
+			log := providerCommandLog(t, sdk)
 			if len(log) != 6 {
 				t.Fatal("missing repeated read", log)
 			}

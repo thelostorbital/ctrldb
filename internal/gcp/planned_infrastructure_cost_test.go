@@ -180,8 +180,10 @@ func TestPlannedInfrastructureCostExplainsInventoryRejectionBeforePricing(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(commands), "info --format=json(basic.python_location") || strings.Count(string(commands), "projects describe") != 1 {
-		t.Fatal("rejected inventory reached pricing catalog")
+	// The inventory rejection above is returned before any catalog program
+	// (which the default fake interpreter would refuse); identity ran once.
+	if strings.Count(string(commands), "projects describe") != 1 {
+		t.Fatal("rejected inventory reached pricing catalog", strings.Count(string(commands), "projects describe"))
 	}
 }
 

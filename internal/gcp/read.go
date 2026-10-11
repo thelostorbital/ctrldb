@@ -5,11 +5,13 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
@@ -17,15 +19,19 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
+// sdkCallTimeout bounds one gcloud or pinned-SDK process and the matching
+// dispatch/receipt windows. It is defaultSDKCallTimeout in every build; the
+// package tests shorten it so deliberately stalled fixtures fail fast.
+var sdkCallTimeout = defaultSDKCallTimeout
+
 const (
-	// sdkCallTimeout bounds one gcloud or pinned-SDK process. gcloud is a
-	// Python program whose start-up is CPU-bound; on a loaded workstation a
-	// normally 2-3 s call can exceed 30 s. Evidence windows still bound every
-	// step independently.
-	sdkCallTimeout  = 120 * time.Second
-	readTimeout     = sdkCallTimeout
-	readStdoutLimit = 8 << 20
-	readStderrLimit = 64 << 10
+	// defaultSDKCallTimeout: gcloud is a Python program whose start-up is
+	// CPU-bound; on a loaded workstation a normally 2-3 s call can exceed
+	// 30 s. Evidence windows still bound every step independently.
+	defaultSDKCallTimeout = 120 * time.Second
+	readTimeout           = defaultSDKCallTimeout
+	readStdoutLimit       = 8 << 20
+	readStderrLimit       = 64 << 10
 )
 
 var (
@@ -90,6 +96,7 @@ type ReadClient struct {
 	environment    []runner.EnvironmentVariable
 	evidenceTTL    time.Duration
 	pricingTTL     time.Duration
+	runtimes       *sdkRuntimeCache
 	commandTimeout time.Duration
 	clock          func() time.Time
 }
@@ -128,7 +135,7 @@ func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 	return &ReadClient{
 		boundary: boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
-		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, commandTimeout: options.CommandTimeout, clock: options.Clock,
+		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, runtimes: &sdkRuntimeCache{}, commandTimeout: options.CommandTimeout, clock: options.Clock,
 	}, nil
 }
 
@@ -218,43 +225,77 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 }
 
 // readIdentity verifies SDK compatibility, selected credentials, effective
-// configuration and the authoritative project identity without inventory.
+// configuration and the authoritative project identity without inventory. One
+// pinned-SDK process reads all four (identity_snapshot.py) instead of four
+// gcloud start-ups; nothing is cached between calls except the re-verified
+// SDK runtime location.
 func (client *ReadClient) readIdentity(ctx context.Context, common commandContext) (commandContext, string, error) {
-	versionOutput, err := client.run(ctx, schemaVersion, []string{"version", "--format=json"})
+	runtime, err := client.sdkRuntime(ctx)
 	if err != nil {
 		return commandContext{}, "", err
 	}
-	version, err := parseVersion(versionOutput)
+	result, err := client.boundary.runSDKIdentitySnapshot(ctx, client.identitySnapshotRequest(), runtime, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
+	if err != nil || result.Stderr.String() != "" {
+		failure := &ReadError{kind: ReadFailureProcess, source: schemaIdentity}
+		var processErr *processFailure
+		if errors.As(err, &processErr) {
+			failure.processReason = processErr.Error()
+		}
+		return commandContext{}, "", failure
+	}
+	var wire map[string]json.RawMessage
+	if decodeProviderJSON(result.Stdout, &wire, false) != nil || len(wire) != 4 {
+		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaIdentity}
+	}
+	version, err := parseVersion(wire["version"])
 	if err != nil || !observation.IsSupportedGcloudVersion(version) {
 		return commandContext{}, "", &ReadError{kind: ReadFailureUnsupported, source: schemaVersion}
 	}
-
-	authOutput, err := client.run(ctx, schemaAuth, authArguments(common))
-	if err != nil {
-		return commandContext{}, "", err
-	}
-	if err := verifyAuth(authOutput, common.account); err != nil {
+	if verifyAuth(wire["accounts"], common.account) != nil {
 		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaAuth}
 	}
-	configurationOutput, err := client.run(ctx, schemaConfiguration, configurationArguments(common))
-	if err != nil {
-		return commandContext{}, "", err
-	}
-	if err := verifyConfiguration(configurationOutput, common.account, common.project); err != nil {
+	if verifyConfiguration(wire["configuration"], common.account, common.project) != nil {
 		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaConfiguration}
 	}
-	projectOutput, err := client.run(ctx, schemaProject, projectArguments(common))
-	if err != nil {
-		return commandContext{}, "", err
-	}
-	projectNumber, err := verifiedProjectNumber(projectOutput, common.project)
+	projectNumber, err := verifiedProjectNumber(wire["project"], common.project)
 	if err != nil {
 		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaProject}
 	}
-
 	common.projectNumber = projectNumber
-
 	return common, version, nil
+}
+
+// sdkRuntime returns the pinned SDK runtime, discovered once per client and
+// re-verified (executable and interpreter identity) on every use.
+func (client *ReadClient) sdkRuntime(ctx context.Context) (sdkRuntime, error) {
+	fail := &ReadError{kind: ReadFailureProcess, source: "sdk runtime"}
+	if client == nil || client.boundary == nil || ctx == nil || ctx.Err() != nil {
+		return sdkRuntime{}, fail
+	}
+	if client.runtimes != nil {
+		client.runtimes.mu.Lock()
+		defer client.runtimes.mu.Unlock()
+		if client.runtimes.runtime != nil && client.runtimes.runtime.matches(client.boundary) {
+			return *client.runtimes.runtime, nil
+		}
+	}
+	runtime, err := discoverSDKRuntime(ctx, client.boundary, client.identitySnapshotRequest())
+	if err != nil {
+		var processErr *processFailure
+		if errors.As(err, &processErr) {
+			fail.processReason = processErr.Error()
+		}
+		return sdkRuntime{}, fail
+	}
+	if client.runtimes != nil {
+		client.runtimes.runtime = &runtime
+	}
+	return runtime, nil
+}
+
+type sdkRuntimeCache struct {
+	mu      sync.Mutex
+	runtime *sdkRuntime
 }
 
 func (client *ReadClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {

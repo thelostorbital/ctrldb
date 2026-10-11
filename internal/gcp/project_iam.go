@@ -144,7 +144,7 @@ func (c *ReadClient) ObserveProjectIAM(ctx context.Context, r ProjectIAMRequest)
 		return ProjectIAMObservation{}, err
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil {
 		return ProjectIAMObservation{}, projectIAMError(ReadFailureProcess)
 	}

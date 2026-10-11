@@ -82,7 +82,7 @@ func TestDiskInsertionReadbackRetainsOriginalOperation(t *testing.T) {
 					t.Fatal("lost disk investigation evidence")
 				}
 			}
-			log := commandLog(t, sdk)
+			log := providerCommandLog(t, sdk)
 			if fault == "none" && len(log) != 12 {
 				t.Fatal("missing bracketing reads", log)
 			}

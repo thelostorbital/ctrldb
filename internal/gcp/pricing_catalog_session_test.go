@@ -167,11 +167,11 @@ func TestPricingSessionConcurrentRequestsShareOneCompleteRead(t *testing.T) {
 		}
 		observed = v.observedAt
 	}
-	before := len(commandLog(t, sdk))
+	before := len(providerCommandLog(t, sdk))
 	if _, err := c.ObservePricingCatalog(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if len(commandLog(t, sdk)) != 2*before {
+	if len(providerCommandLog(t, sdk)) != 2*before {
 		t.Fatal("duplicate concurrent provider acquisitions")
 	}
 }

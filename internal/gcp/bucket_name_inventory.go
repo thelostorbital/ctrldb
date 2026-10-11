@@ -71,7 +71,7 @@ func (c *ReadClient) observeBucketNameAbsence(ctx context.Context, target bucket
 		return fail()
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil {
 		return fail()
 	}

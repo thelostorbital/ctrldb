@@ -68,7 +68,7 @@ func TestObserveHostDisksBindsIncarnationsAndGuestNames(t *testing.T) {
 	if b.MatchesHost(request, fixedClock()) {
 		t.Fatal("retargeted host admitted")
 	}
-	log := commandLog(t, sdk)
+	log := providerCommandLog(t, sdk)
 	if len(log) != 10 {
 		t.Fatal("missing repeated provider observations", log)
 	}

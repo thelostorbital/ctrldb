@@ -54,7 +54,7 @@ func TestHostBackupIdentityBindsOriginalSAAndScope(t *testing.T) {
 	if proof.MatchesHost(request, foreign, fixedClock()) || (HostBackupIdentity{}).MatchesHost(request, writer, fixedClock()) {
 		t.Fatal("foreign identity evidence accepted")
 	}
-	log := commandLog(t, sdk)
+	log := providerCommandLog(t, sdk)
 	if len(log) != 8 {
 		t.Fatal("missing repeated reads", log)
 	}

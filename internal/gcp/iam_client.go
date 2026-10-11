@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	iamMaxCommandTimeout = sdkCallTimeout
+	iamMaxCommandTimeout = defaultSDKCallTimeout
 	iamStdoutLimit       = 8 << 20
 	iamStderrLimit       = 64 << 10
 	iamEtagAttempts      = 5

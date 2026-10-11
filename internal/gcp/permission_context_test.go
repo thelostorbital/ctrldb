@@ -32,7 +32,7 @@ func TestPermissionContextObservesIdentityAndAPIWithoutInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(commands)), "\n")
+	lines := providerCommandLog(t, sdk)
 	if len(lines) != 5 {
 		t.Fatalf("unexpected discovery calls: %s", commands)
 	}

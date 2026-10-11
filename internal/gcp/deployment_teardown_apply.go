@@ -72,8 +72,7 @@ func (c *ReadClient) ReviewDisposableTeardown(ctx context.Context, o TeardownRev
 	if err != nil {
 		return fail()
 	}
-	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil {
 		return fail()
 	}
@@ -182,8 +181,7 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 	if err != nil || !bytes.Equal(left, right) {
 		return result, errTeardown
 	}
-	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil {
 		return result, errTeardown
 	}

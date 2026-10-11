@@ -189,7 +189,7 @@ func TestDeploymentPolicySubmissionBindsOriginalObjectAndApprovalWindow(t *testi
 				case "approval-expired":
 					end = target.Approval.ValidUntil()
 				case "late":
-					end = at.Add(31 * time.Second)
+					end = at.Add(sdkCallTimeout + time.Second)
 				case "rollback":
 					end = at.Add(-time.Second)
 				case "unknown":

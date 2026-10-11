@@ -120,7 +120,7 @@ func (c *ReadClient) observeDeploymentAuditOwnerAccess(ctx context.Context, a co
 	if !fresh() {
 		return fail()
 	}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, c.identitySnapshotRequest())
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil || !fresh() {
 		return fail()
 	}

@@ -36,7 +36,7 @@ func TestPublicBootSourceCombinesExactImageAndDestinationPolicy(t *testing.T) {
 	if string(p.JSON()) != original {
 		t.Fatal("mutable evidence")
 	}
-	calls := commandLog(t, sdk)
+	calls := providerCommandLog(t, sdk)
 	if len(calls) != 14 {
 		t.Fatal("missing combined reads", len(calls))
 	}

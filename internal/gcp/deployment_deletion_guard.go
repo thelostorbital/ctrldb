@@ -113,7 +113,7 @@ func (c *ReadClient) observeDeploymentDeletionGuard(ctx context.Context, r deplo
 		previous = now
 		return ok
 	}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, c.identitySnapshotRequest())
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil || !fresh() {
 		return fail()
 	}

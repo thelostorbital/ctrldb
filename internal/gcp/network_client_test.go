@@ -321,7 +321,7 @@ func TestNetworkClientFailsClosedBeforeAnyProcess(t *testing.T) {
 		{name: "kind step mismatch", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.StepID = "t2-subnet" }},
 		{name: "extra resource id", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.ResourceIDs = append(value.ResourceIDs, "test-subnet") }},
 		{name: "intent identity", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.ExecutingIdentity = domain.IdentityTestOperator }},
-		{name: "intent timeout", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.TimeoutSeconds = 61 }},
+		{name: "intent timeout", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.TimeoutSeconds = int64(networkStepTimeout/time.Second) + 1 }},
 		{name: "intent retry", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.Retry = domain.RetryPolicy{} }},
 		{name: "intent ponr", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.PointOfNoReturn = bootstrap.PONRAuditRetentionLock }},
 		{name: "intent transition", kind: NetworkFailureIntent, intent: func(value *bootstrap.StepIntent) { value.Transition = &bootstrap.HarnessTransition{} }},

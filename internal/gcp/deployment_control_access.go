@@ -223,7 +223,7 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 		previous = at
 		return ok
 	}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, c.identitySnapshotRequest())
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil || !fresh() {
 		return fail()
 	}

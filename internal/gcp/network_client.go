@@ -26,7 +26,7 @@ import (
 const (
 	// networkStepTimeout bounds one T1-T4 step. It equals the WF-TEST-01 row
 	// timeout, so a compiled intent can never lengthen it.
-	networkStepTimeout = sdkCallTimeout
+	networkStepTimeout = defaultSDKCallTimeout
 	// networkOwnershipSchema is the D-157 versioned ownership description
 	// prefix written to provider kinds which support a description.
 	networkOwnershipSchema = "ctrldb-ownership/v1"

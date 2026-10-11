@@ -88,7 +88,7 @@ func TestBootMetadataRepeatsBothScopesAndRefusesDrift(t *testing.T) {
 			if p.FreshFor("operator@example.invalid", "example-project", "us-central1-b", fixedClock()) || p.FreshFor("operator@example.invalid", "example-project", "us-central1-a", fixedClock().Add(time.Minute)) {
 				t.Fatal("unbound evidence")
 			}
-			calls := commandLog(t, sdk)
+			calls := providerCommandLog(t, sdk)
 			if len(calls) != 10 {
 				t.Fatal("both complete scopes not repeated", calls)
 			}

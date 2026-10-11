@@ -67,6 +67,7 @@ func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []back
 		}
 	}
 	if len(rows) > 0 {
+		script = strings.Replace(script, "#!/bin/sh\n", "#!/bin/sh\n"+sdkIdentityFixtureMarker+"\n", 1)
 		first := rows[0].Target
 		identityTarget, _ := json.Marshal(sdkIdentitySnapshotTarget{Account: first.Account, Project: first.Project})
 		prefix, _ := json.Marshal(map[string]any{"version": map[string]string{"Google Cloud SDK": "560.0.0"}, "accounts": []map[string]string{{"account": first.Account}}, "configuration": map[string]any{"core": map[string]string{"account": first.Account, "project": first.Project}, "auth": map[string]string{"impersonate_service_account": ""}}})

@@ -9,7 +9,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 var errDeploymentApply = errors.New("deployment apply stopped; the environment lock and every record are preserved; investigate before any new operation")
@@ -61,8 +60,7 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 			o.Progress(stage)
 		}
 	}
-	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil {
 		return result, errDeploymentApply
 	}

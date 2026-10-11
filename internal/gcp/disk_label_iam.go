@@ -68,7 +68,7 @@ func (c *ReadClient) readDiskLabelIAM(ctx context.Context, common commandContext
 		return fail()
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, request)
+	runtime, err := c.sdkRuntime(ctx)
 	if err != nil {
 		return diskLabelIAMWire{}, projectIAMError(ReadFailureProcess)
 	}

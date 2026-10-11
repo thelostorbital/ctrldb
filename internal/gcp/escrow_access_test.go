@@ -140,8 +140,10 @@ func TestEscrowHostAccessConnectedEvaluation(t *testing.T) {
 			if fault == "canceled" && delta != "" {
 				t.Fatal("canceled evaluation dispatched")
 			}
-			if fault == "none" && strings.Count(delta, "sdk-context") != 36 {
-				t.Fatal("incomplete matrix dispatched")
+			// 36 IAM-context probes plus the identity snapshots of the two
+			// escrow version reads, answered by this fixture's interpreter.
+			if fault == "none" && strings.Count(delta, "sdk-context") != 38 {
+				t.Fatal("incomplete matrix dispatched", strings.Count(delta, "sdk-context"))
 			}
 			for _, verb := range []string{"versions access", "versions add", "versions destroy", "set-iam-policy"} {
 				if strings.Contains(delta, verb) {

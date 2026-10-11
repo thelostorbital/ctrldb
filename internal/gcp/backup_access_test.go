@@ -153,8 +153,10 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 					t.Fatal("permission evaluation mutated cloud")
 				}
 			}
-			if fault == "none" && (strings.Count(text, "sdk-context") != 56 || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
-				t.Fatal("incomplete matrix")
+			// 56 IAM-context probes plus the identity snapshots of the two
+			// configuration reads, answered by this fixture's interpreter.
+			if fault == "none" && (strings.Count(text, "sdk-context") != 58 || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
+				t.Fatal("incomplete matrix", strings.Count(text, "sdk-context"), strings.Contains(text, "policy-intelligence troubleshoot-policy"), got.SHA256() != backupHash(got.JSON()))
 			}
 		})
 	}

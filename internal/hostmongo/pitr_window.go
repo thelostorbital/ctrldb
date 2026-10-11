@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -61,7 +62,44 @@ func ObservePBMPITRWindow(ctx context.Context, id Identity, ca []byte, password 
 		return pbmCommand(ctx, client.Database("admin"), c)
 	})
 }
+
+// ObserveCopiedPBMPITRWindow is ObservePBMPITRWindow on an isolated restore
+// target, for a backup and oplog chunks that sourceMember wrote and resync
+// indexed from the target's own copied storage.
+func ObserveCopiedPBMPITRWindow(ctx context.Context, id Identity, ca []byte, password host.Secret, desired host.PBMStorageConfiguration, backup BackupIdentity, sourceMember string) (out PITRWindow, err error) {
+	if ctx == nil || ctx.Err() != nil || !backup.valid() || !strings.HasSuffix(sourceMember, ":27017") || sourceMember == id.MemberDNS+":27017" {
+		return out, errBackupObservation
+	}
+	if _, err := expectedPBMStorage(desired); err != nil {
+		return out, errBackupObservation
+	}
+	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	if err != nil {
+		return out, errBackupObservation
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	client, err := mongo.Connect(opts)
+	if err != nil {
+		return out, errBackupObservation
+	}
+	defer func() {
+		closeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		if client.Disconnect(closeCtx) != nil {
+			out, err = PITRWindow{}, errBackupObservation
+		}
+	}()
+	return observePBMPITRWindowFrom(ctx, id, sourceMember, desired, backup, func(ctx context.Context, c bson.D) (bson.Raw, error) {
+		return pbmCommand(ctx, client.Database("admin"), c)
+	})
+}
+
 func observePBMPITRWindow(ctx context.Context, id Identity, desired host.PBMStorageConfiguration, backup BackupIdentity, command func(context.Context, bson.D) (bson.Raw, error)) (PITRWindow, error) {
+	return observePBMPITRWindowFrom(ctx, id, id.MemberDNS+":27017", desired, backup, command)
+}
+
+func observePBMPITRWindowFrom(ctx context.Context, id Identity, node string, desired host.PBMStorageConfiguration, backup BackupIdentity, command func(context.Context, bson.D) (bson.Raw, error)) (PITRWindow, error) {
 	fail := func() (PITRWindow, error) { return PITRWindow{}, errBackupObservation }
 	if command == nil {
 		return fail()
@@ -78,7 +116,7 @@ func observePBMPITRWindow(ctx context.Context, id Identity, desired host.PBMStor
 		}
 		return raw, err
 	}
-	first, err := observePBMBackup(ctx, id, desired, backup, checked)
+	first, err := observePBMBackupFrom(ctx, id, node, desired, backup, checked)
 	if err != nil {
 		return fail()
 	}
@@ -103,7 +141,7 @@ func observePBMPITRWindow(ctx context.Context, id Identity, desired host.PBMStor
 	if err != nil || before != after {
 		return fail()
 	}
-	last, err := observePBMBackup(ctx, id, desired, backup, checked)
+	last, err := observePBMBackupFrom(ctx, id, node, desired, backup, checked)
 	if err != nil || ctx.Err() != nil || last.ObservedAt.Before(first.ObservedAt) {
 		return fail()
 	}

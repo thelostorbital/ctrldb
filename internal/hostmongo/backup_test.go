@@ -168,3 +168,27 @@ func TestBackupObserverUsesBoundedCredentialFreeReads(t *testing.T) {
 		})
 	}
 }
+
+func TestCopiedBackupRequiresTheSourceMemberAndCopiedStorage(t *testing.T) {
+	desired, want, doc, hello, source, now := backupFixture(t)
+	target := Identity{ReplicaSet: source.ReplicaSet, MemberDNS: "restore.example.internal"}
+	hello = setField(setField(setField(hello, "me", target.MemberDNS+":27017"), "primary", target.MemberDNS+":27017"), "hosts", bson.A{target.MemberDNS + ":27017"})
+	sourceMember := source.MemberDNS + ":27017"
+	if got, err := parseBackupSnapshotFrom(rawBSON(t, backupReply(doc)), rawBSON(t, hello), target, sourceMember, desired, want, now); err != nil || got.Name != want.Name {
+		t.Fatal("copied backup written by the source member rejected", err)
+	}
+	if _, err := parseBackupSnapshot(rawBSON(t, backupReply(doc)), rawBSON(t, hello), target, desired, want, now); err == nil {
+		t.Fatal("source-written backup accepted as the target's own")
+	}
+	if _, err := parseBackupSnapshotFrom(rawBSON(t, backupReply(doc)), rawBSON(t, hello), target, "other.example.internal:27017", desired, want, now); err == nil {
+		t.Fatal("foreign source member accepted")
+	}
+	// Before resync the entry still names the source's own storage.
+	original := setField(doc, "store", bson.D{{Key: "type", Value: "gcs"}, {Key: "gcs", Value: bson.D{{Key: "bucket", Value: "source-home"}, {Key: "prefix", Value: "r1"}}}})
+	if _, err := parseBackupSnapshotFrom(rawBSON(t, backupReply(original)), rawBSON(t, hello), target, sourceMember, desired, want, now); err == nil {
+		t.Fatal("entry still bound to the source storage accepted")
+	}
+	if _, err := ObserveCopiedPBMBackup(context.Background(), target, nil, host.Secret{}, desired, want, target.MemberDNS+":27017"); err == nil {
+		t.Fatal("target's own member accepted as the source")
+	}
+}

@@ -77,6 +77,43 @@ func ObservePBMBackup(ctx context.Context, id Identity, ca []byte, password host
 	})
 }
 func observePBMBackup(ctx context.Context, id Identity, desired host.PBMStorageConfiguration, backup BackupIdentity, command func(context.Context, bson.D) (bson.Raw, error)) (BackupSnapshot, error) {
+	return observePBMBackupFrom(ctx, id, id.MemberDNS+":27017", desired, backup, command)
+}
+
+// ObserveCopiedPBMBackup reads, on an isolated restore target, the catalogue
+// entry PBM's resync built for a backup that the source member wrote. It
+// requires the entry's storage to equal the target's configured (copied)
+// storage, so the restore can only read the operation's own copy.
+func ObserveCopiedPBMBackup(ctx context.Context, id Identity, ca []byte, password host.Secret, desired host.PBMStorageConfiguration, backup BackupIdentity, sourceMember string) (snapshot BackupSnapshot, err error) {
+	if ctx == nil || ctx.Err() != nil || !backup.valid() || !strings.HasSuffix(sourceMember, ":27017") || sourceMember == id.MemberDNS+":27017" {
+		return snapshot, errBackupObservation
+	}
+	if _, err := expectedPBMStorage(desired); err != nil {
+		return snapshot, errBackupObservation
+	}
+	opts, err := clientOptions(id, ca, password, time.Now().UTC())
+	if err != nil {
+		return snapshot, errBackupObservation
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	client, err := mongo.Connect(opts)
+	if err != nil {
+		return snapshot, errBackupObservation
+	}
+	defer func() {
+		closeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		if client.Disconnect(closeCtx) != nil {
+			snapshot, err = BackupSnapshot{}, errBackupObservation
+		}
+	}()
+	return observePBMBackupFrom(ctx, id, sourceMember, desired, backup, func(ctx context.Context, command bson.D) (bson.Raw, error) {
+		return pbmCommand(ctx, client.Database("admin"), command)
+	})
+}
+
+func observePBMBackupFrom(ctx context.Context, id Identity, node string, desired host.PBMStorageConfiguration, backup BackupIdentity, command func(context.Context, bson.D) (bson.Raw, error)) (BackupSnapshot, error) {
 	fail := func() (BackupSnapshot, error) { return BackupSnapshot{}, errBackupObservation }
 	if ctx == nil || ctx.Err() != nil || !id.valid() || !backup.valid() || command == nil {
 		return fail()
@@ -105,8 +142,8 @@ func observePBMBackup(ctx context.Context, id Identity, desired host.PBMStorageC
 		return fail()
 	}
 	now := time.Now().UTC()
-	snapshot, err := parseBackupSnapshot(results[1], last, id, desired, backup, now)
-	previous, previousErr := parseBackupSnapshot(results[0], last, id, desired, backup, now)
+	snapshot, err := parseBackupSnapshotFrom(results[1], last, id, node, desired, backup, now)
+	previous, previousErr := parseBackupSnapshotFrom(results[0], last, id, node, desired, backup, now)
 	after, clockErr := clusterClock(last, time.Now().UTC())
 	if err != nil || previousErr != nil || previous != snapshot || clockErr != nil || before.after(after) {
 		return fail()
@@ -127,6 +164,12 @@ func backupFindCommand(backup BackupIdentity) bson.D {
 }
 
 func parseBackupSnapshot(raw, hello bson.Raw, id Identity, desired host.PBMStorageConfiguration, want BackupIdentity, now time.Time) (BackupSnapshot, error) {
+	return parseBackupSnapshotFrom(raw, hello, id, id.MemberDNS+":27017", desired, want, now)
+}
+
+// parseBackupSnapshotFrom checks a backup written by member node; on the
+// source that is the observing member itself.
+func parseBackupSnapshotFrom(raw, hello bson.Raw, id Identity, node string, desired host.PBMStorageConfiguration, want BackupIdentity, now time.Time) (BackupSnapshot, error) {
 	fail := func() (BackupSnapshot, error) { return BackupSnapshot{}, errBackupObservation }
 	expected, err := expectedPBMStorage(desired)
 	if err != nil || !id.valid() || !want.valid() || now.IsZero() || verifyHello(hello, id) != nil {
@@ -183,7 +226,7 @@ func parseBackupSnapshot(raw, hello bson.Raw, id Identity, desired host.PBMStora
 		return fail()
 	}
 	member, err := subdocument(members[0], "name node status start_ts last_transition_ts first_write_ts last_write_ts")
-	if err != nil || len(member) != 7 || !textIs(member["name"], id.ReplicaSet) || !textIs(member["node"], id.MemberDNS+":27017") || !textIs(member["status"], "done") {
+	if err != nil || len(member) != 7 || !textIs(member["name"], id.ReplicaSet) || !textIs(member["node"], node) || !textIs(member["status"], "done") {
 		return fail()
 	}
 	rsStart, rsStartOK := member["start_ts"].Int64OK()

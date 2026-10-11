@@ -121,3 +121,74 @@ func TestCanaryWriteRefusesEveryUnverifiedOutcome(t *testing.T) {
 		})
 	}
 }
+
+func canaryObserveCommands(t *testing.T, hello bson.D, count bson.D, found bson.D) func(context.Context, string, bson.D) (bson.Raw, error) {
+	return func(_ context.Context, database string, command bson.D) (bson.Raw, error) {
+		switch command[0].Key {
+		case "hello":
+			return rawBSON(t, hello), nil
+		case "count":
+			if database != CanaryDatabase {
+				t.Fatal("count database")
+			}
+			return rawBSON(t, count), nil
+		case "find":
+			return rawBSON(t, found), nil
+		}
+		t.Fatal("write or unexpected command", command[0].Key)
+		return nil, nil
+	}
+}
+
+func TestCanaryObservationReportsNewestAndCount(t *testing.T) {
+	_, hello, id, now := heartbeatFixture()
+	raw, key, _ := CanaryDocument(now.Add(-time.Minute))
+	count := bson.D{{Key: "n", Value: int32(7)}, {Key: "ok", Value: float64(1)}}
+	got, err := observeCanaries(context.Background(), id, canaryObserveCommands(t, hello, count, canaryFound(t, raw)), func() time.Time { return now })
+	if err != nil || got.Newest != key || !got.NewestAt.Equal(now.Add(-time.Minute)) || got.Count != 7 || !got.ObservedAt.Equal(now) {
+		t.Fatal("observation", got, err)
+	}
+	empty := bson.D{{Key: "n", Value: int32(0)}, {Key: "ok", Value: float64(1)}}
+	got, err = observeCanaries(context.Background(), id, canaryObserveCommands(t, hello, empty, canaryFound(t)), func() time.Time { return now })
+	if err != nil || got.Count != 0 || got.Newest != "" {
+		t.Fatal("empty observation", got, err)
+	}
+}
+
+func TestCanaryObservationRefusesInconsistentReads(t *testing.T) {
+	for _, fault := range []string{"secondary", "count without document", "document without count", "foreign document", "extra field", "nonsecond id", "local clock", "two documents", "negative"} {
+		t.Run(fault, func(t *testing.T) {
+			_, hello, id, now := heartbeatFixture()
+			raw, _, _ := CanaryDocument(now)
+			count := bson.D{{Key: "n", Value: int32(3)}, {Key: "ok", Value: float64(1)}}
+			found := canaryFound(t, raw)
+			clock := func() time.Time { return now }
+			switch fault {
+			case "secondary":
+				hello = setField(hello, "isWritablePrimary", false)
+			case "count without document":
+				found = canaryFound(t)
+			case "document without count":
+				count = setField(count, "n", int32(0))
+			case "foreign document":
+				other, _ := bson.Marshal(bson.D{{Key: "_id", Value: now.Format(time.RFC3339)}, {Key: "at", Value: bson.NewDateTimeFromTime(now.Add(time.Second))}, {Key: "v", Value: int32(1)}})
+				found = canaryFound(t, other)
+			case "extra field":
+				other, _ := bson.Marshal(bson.D{{Key: "_id", Value: now.Format(time.RFC3339)}, {Key: "at", Value: bson.NewDateTimeFromTime(now)}, {Key: "v", Value: int32(1)}, {Key: "x", Value: 1}})
+				found = canaryFound(t, other)
+			case "nonsecond id":
+				other, _ := bson.Marshal(bson.D{{Key: "_id", Value: "2026-09-17T01:00:00.5Z"}, {Key: "at", Value: bson.NewDateTimeFromTime(now)}, {Key: "v", Value: int32(1)}})
+				found = canaryFound(t, other)
+			case "local clock":
+				clock = func() time.Time { return now.In(time.FixedZone("x", 60)) }
+			case "two documents":
+				found = canaryFound(t, raw, raw)
+			case "negative":
+				count = setField(count, "n", int32(-1))
+			}
+			if got, err := observeCanaries(context.Background(), id, canaryObserveCommands(t, hello, count, found), clock); err == nil {
+				t.Fatal("inconsistent canary observation accepted", got)
+			}
+		})
+	}
+}

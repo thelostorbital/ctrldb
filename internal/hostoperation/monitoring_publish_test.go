@@ -20,7 +20,8 @@ func monitoringFixture(now time.Time) MonitoringObservation {
 		Health:    DatabaseHealthObservation{Schema: "HostDatabaseHealthV1", PrimaryAvailable: true, PBMAgentAvailable: true, PBMStorageReachable: true, PBMStorageConfigured: true, ObservedAt: now, EffectiveTLSExpiresAt: now.Add(90*24*time.Hour + time.Hour)},
 		Resources: bootIdentityFixture(), PITREnabled: true, PITRSpan: 10 * time.Minute,
 		ActivatedAt: now.Add(-72 * time.Hour), BackupRunAt: now.Add(-20 * time.Hour), RunKnown: true,
-		Usage: &ResourceUsage{RootPercent: 41, DataPercent: 12.5, MemoryPercent: 63},
+		Usage:  &ResourceUsage{RootPercent: 41, DataPercent: 12.5, MemoryPercent: 63},
+		Canary: &hostmongo.CanaryReceipt{ID: now.Format(time.RFC3339), At: now, ReadbackVerified: true},
 		Protection: &hostmongo.ProtectionStatus{
 			Newest:      &hostmongo.BackupSnapshot{Name: "2026-10-06T20:30:00Z", CompletedAt: now.Add(-2 * time.Hour)},
 			PITREnd:     hostmongo.Timestamp{Seconds: clock.Seconds - 300, Increment: 1},
@@ -64,6 +65,8 @@ func TestHealthSeriesReportsUnknownAsFailure(t *testing.T) {
 		"no run yet":             {func(o *MonitoringObservation) { o.BackupRunAt = time.Time{} }, map[string]float64{"age_seconds/backup_run": 259200}, nil, true},
 		"missed runs":            {func(o *MonitoringObservation) { o.BackupRunAt = now.Add(-31 * time.Hour) }, map[string]float64{"age_seconds/backup_run": 111600}, nil, true},
 		"usage unknown":          {func(o *MonitoringObservation) { o.Usage = nil }, map[string]float64{"automation_last_exit/ctrldb-health.service": 1}, []string{"filesystem_used_percent/root", "filesystem_used_percent/data", "memory_used_percent"}, false},
+		"canary unwritten":       {func(o *MonitoringObservation) { o.Canary = nil }, map[string]float64{"automation_last_exit/ctrldb-health.service": 1, "check_status/mongodb_primary": 1}, nil, false},
+		"primary down no canary": {func(o *MonitoringObservation) { o.Health.PrimaryAvailable, o.Canary = false, nil }, map[string]float64{"check_status/mongodb_primary": 0, "automation_last_exit/ctrldb-health.service": 0}, nil, true},
 		"run records unreadable": {func(o *MonitoringObservation) { o.RunKnown, o.BackupRunAt = false, time.Time{} }, map[string]float64{"automation_last_exit/ctrldb-health.service": 1}, []string{"age_seconds/backup_run"}, false},
 	}
 	for name, c := range cases {

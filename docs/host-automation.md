@@ -42,10 +42,22 @@ reviewed custom role with `monitoring.timeSeries.create`. Series (prefix
   directly by the publisher because no vendor monitoring agent is installed;
 - `automation_heartbeat{unit=ctrldb-health.service}` and
   `automation_last_exit{unit=ctrldb-health.service}` (1 when protection status,
-  the backup run records or space and memory usage were unavailable).
+  the backup run records, space and memory usage, or the canary write below
+  were unavailable).
 
 Unknown values are published as failures. A failed or lost write is not retried;
 the absence policies report the gap.
+
+### Synthetic canary data
+
+While the primary responds, each run also inserts one document into the
+CtrlDB-owned `ctrldb_canary.ticks` collection, `{_id: "<UTC RFC 3339 second>",
+at: <date>, v: 1}`, with majority journaled write concern, and reads it back.
+Every backup and PITR window therefore contains synthetic data written at known
+times, which an isolated restore verifies without reading the source host.
+Applications must not use this namespace. The collection grows by about 288
+small documents a day (roughly 10 MB a year); CtrlDB never updates or deletes
+them.
 
 ## Scheduled base backups
 
@@ -66,20 +78,20 @@ After activation, `provision apply` installs the alerts under the same
 environment lock:
 
 1. It creates the nine host gauge descriptors (the series above plus
-   `backup_last_exit`), as the operator,
-   because a policy cannot name a metric type that does not exist yet and
-   `backup_last_exit` first appears only after the first nightly run. Matching
-   existing descriptors are reused; a different existing descriptor stops the
-   apply. The host account therefore never needs descriptor permissions.
+    `backup_last_exit`), as the operator,
+    because a policy cannot name a metric type that does not exist yet and
+    `backup_last_exit` first appears only after the first nightly run. Matching
+    existing descriptors are reused; a different existing descriptor stops the
+    apply. The host account therefore never needs descriptor permissions.
 2. It waits, reading only, up to 15 minutes until every descriptor is listed
-   and the activated VM's own `heartbeat{vm=<name>:<id>}` has arrived. Only the
-   installed health timer publishes that series.
+    and the activated VM's own `heartbeat{vm=<name>:<id>}` has arrived. Only the
+    installed health timer publishes that series.
 3. Each manifest email maps to exactly one enabled, configured email channel.
-   A missing one is created; two candidates stop the apply. Existing channels
-   are only referenced, never changed or test-sent.
+    A missing one is created; two candidates stop the apply. Existing channels
+    are only referenced, never changed or test-sent.
 4. Any existing `managed_by=ctrldb` policy for the environment stops the apply;
-   policies are never adopted or replaced. The 15 reviewed policies for the
-   original instance ID are created and read back.
+    policies are never adopted or replaced. The 15 reviewed policies for the
+    original instance ID are created and read back.
 
 Every mutation is separately admitted against current ownership, policy seeds
 and the approved cost, records intent and the raw response, and is sent once

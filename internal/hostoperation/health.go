@@ -35,7 +35,7 @@ type DatabaseHealthObservation struct {
 // resources before and after the database reads. It grants no standing service
 // activation or metric-writing authority and performs no repairs.
 func InspectEnrolledDatabaseHealth(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string) (DatabaseHealthObservation, error) {
-	observation, err := inspectEnrolledDatabase(ctx, root, releaseKey, version, pin, false)
+	observation, err := inspectEnrolledDatabase(ctx, root, releaseKey, version, pin, false, false)
 	return observation.Health, err
 }
 
@@ -56,12 +56,15 @@ type MonitoringObservation struct {
 	RunKnown    bool      `json:"runKnown"`
 	// Usage is nil when space or memory could not be observed.
 	Usage *ResourceUsage `json:"usage,omitempty"`
+	// Canary is the synthetic document the health timer wrote, nil when
+	// none was written (read-only inspection, unavailable primary, failure).
+	Canary *hostmongo.CanaryReceipt `json:"canary,omitempty"`
 }
 
 // InspectEnrolledMonitoring is InspectEnrolledDatabaseHealth plus one bounded
 // protection-status read inside the same enrollment and boot bracket.
 func InspectEnrolledMonitoring(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string) (MonitoringObservation, error) {
-	return inspectEnrolledDatabase(ctx, root, releaseKey, version, pin, true)
+	return inspectEnrolledDatabase(ctx, root, releaseKey, version, pin, true, false)
 }
 
 // enrolledDatabase holds verified local access to the activated stack. The CA
@@ -155,7 +158,9 @@ func (d *enrolledDatabase) after(ctx context.Context) (BootHostObservation, erro
 	return after, nil
 }
 
-func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string, protection bool) (MonitoringObservation, error) {
+// canary writes one synthetic document (hostmongo.WriteCanary) after a healthy
+// primary read; only the health timer's publication requests it.
+func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string, protection, canary bool) (MonitoringObservation, error) {
 	fail := func() (MonitoringObservation, error) { return MonitoringObservation{}, errDatabaseHealth }
 	if ctx == nil || ctx.Err() != nil || root == nil {
 		return fail()
@@ -163,6 +168,9 @@ func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []by
 	limit := 30 * time.Second
 	if protection {
 		limit = 50 * time.Second
+	}
+	if canary {
+		limit += 15 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -187,6 +195,13 @@ func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []by
 		// whole observation: the caller publishes it as an unhealthy check.
 		if status, err := hostmongo.ObservePBMProtectionStatus(ctx, d.id, d.ca, d.password, d.desired); err == nil {
 			observation.Protection = &status
+		}
+	}
+	if canary && result.PrimaryAvailable {
+		// A failed write is reported, not hidden: the publication is then
+		// incomplete and the health automation's exit series alerts on it.
+		if written, err := hostmongo.WriteCanary(ctx, d.id, d.ca, d.password, time.Now().UTC().Truncate(time.Second)); err == nil {
+			observation.Canary = &written
 		}
 	}
 	after, err := d.after(ctx)

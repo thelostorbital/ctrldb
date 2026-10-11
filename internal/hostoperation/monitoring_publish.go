@@ -118,7 +118,9 @@ func healthSeries(o MonitoringObservation, now time.Time) ([]monitoringSeries, b
 			newSeries(r, "filesystem_used_percent", map[string]string{"mount": "data"}, u.DataPercent, now),
 			newSeries(r, "memory_used_percent", nil, u.MemoryPercent, now))
 	}
-	complete := p != nil && o.RunKnown && o.Usage != nil
+	// A responding primary must also have accepted this run's synthetic canary,
+	// the data an isolated restore later verifies.
+	complete := p != nil && o.RunKnown && o.Usage != nil && (o.Canary != nil || !h.PrimaryAvailable)
 	series = append(series,
 		newSeries(r, "automation_heartbeat", map[string]string{"unit": HealthUnitLabel}, 1, now),
 		newSeries(r, "automation_last_exit", map[string]string{"unit": HealthUnitLabel}, 1-indicator(complete), now))
@@ -156,16 +158,17 @@ func writeSeries(ctx context.Context, client *http.Client, token escrowToken, pr
 	return nil
 }
 
-// PublishEnrolledHealth observes the enrolled stack and writes one fixed set of
-// health series as the grant's original VM service account. Observation and
-// publication grant no repair, restart or backup authority.
+// PublishEnrolledHealth observes the enrolled stack, writes one synthetic
+// canary document into the CtrlDB-owned canary namespace, and writes one fixed
+// set of health series as the grant's original VM service account. It grants
+// no repair, restart or backup authority.
 func PublishEnrolledHealth(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string) (HealthPublication, error) {
 	if ctx == nil || ctx.Err() != nil {
 		return HealthPublication{}, errMonitoringPublish
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	observation, err := InspectEnrolledMonitoring(ctx, root, releaseKey, version, pin)
+	observation, err := inspectEnrolledDatabase(ctx, root, releaseKey, version, pin, true, true)
 	if err != nil {
 		return HealthPublication{}, errMonitoringPublish
 	}

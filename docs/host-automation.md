@@ -10,8 +10,11 @@ commands of the installed signed release; nothing is configurable on the host.
 - `<stack>-health.timer` and `.service` run `ctrldb-agent publish-health` two
   minutes after boot and then every five minutes.
 - `<stack>-backup.timer` and `.service` run `ctrldb-agent scheduled-backup`
-  daily at 20:30 UTC with up to five minutes of jitter; a run missed while the
-  VM was off runs at boot.
+  daily at the manifest's `spec.pbm.backup.schedule.time` (UTC) plus a random
+  delay of up to `jitterMinutes`; a run missed while the VM was off runs at
+  boot. The schedule is part of the signed boot configuration, so the host
+  installs exactly the reviewed timer. Provisioning accepts only
+  `timezone: UTC` and `jitterMinutes` from 0 to 60.
 
 The engine unit itself is never enabled. If the boot guard's verification fails
 — for example a changed configuration file, a different data disk, an expired

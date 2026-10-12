@@ -187,7 +187,7 @@ func automationFixture(t *testing.T) (*RunningUnits, *fakeBus, AutomationUnits) 
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	units, err := RenderAutomation(r.loaded.files.StackDirectory(), r.loaded.files.DataMount(), strings.Repeat("b", 64), strings.Repeat("c", 64))
+	units, err := RenderAutomation(r.loaded.files.StackDirectory(), r.loaded.files.DataMount(), strings.Repeat("b", 64), strings.Repeat("c", 64), testBackupSchedule)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func automationFixture(t *testing.T) (*RunningUnits, *fakeBus, AutomationUnits) 
 }
 
 func TestRenderAutomationBindsReleaseAndPin(t *testing.T) {
-	units, err := RenderAutomation("/opt/ctrldb-example", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64))
+	units, err := RenderAutomation("/opt/ctrldb-example", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64), testBackupSchedule)
 	if err != nil || len(units.SHA256()) != 64 || !slices.Equal(units.Names(), []string{"ctrldb-example-boot.service", "ctrldb-example-health.service", "ctrldb-example-health.timer", "ctrldb-example-backup.service", "ctrldb-example-backup.timer"}) || !slices.Equal(units.Enabled(), []string{"ctrldb-example-boot.service", "ctrldb-example-health.timer", "ctrldb-example-backup.timer"}) {
 		t.Fatal("render", err, units.Names())
 	}
@@ -221,15 +221,26 @@ func TestRenderAutomationBindsReleaseAndPin(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(string(units.files[4].data), "OnCalendar=*-*-* 20:30:00 UTC\n") || !strings.Contains(string(units.files[4].data), "Persistent=true\n") || !strings.Contains(string(units.files[2].data), "OnCalendar=*:0/5\n") {
+	if !strings.Contains(string(units.files[4].data), "OnCalendar=*-*-* 01:00:00 UTC\nRandomizedDelaySec=600\n") || !strings.Contains(string(units.files[4].data), "Persistent=true\n") || !strings.Contains(string(units.files[2].data), "OnCalendar=*:0/5\n") {
 		t.Fatal("schedules")
 	}
 	for _, bad := range [][4]string{{"/tmp/ctrldb", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64)}, {"/opt/ctrldb-example", "/opt/ctrldb-example/data", strings.Repeat("b", 64), strings.Repeat("c", 64)}, {"/opt/ctrldb-example", "/srv/example-data", "short", strings.Repeat("c", 64)}, {"/opt/ctrldb-example", "/srv/example-data", strings.Repeat("b", 64), "bad pin"}} {
-		if _, err := RenderAutomation(bad[0], bad[1], bad[2], bad[3]); err == nil {
+		if _, err := RenderAutomation(bad[0], bad[1], bad[2], bad[3], testBackupSchedule); err == nil {
 			t.Fatal("unsafe automation input accepted", bad)
 		}
 	}
+	for _, bad := range []BackupSchedule{{Time: "24:00"}, {Time: "1:00"}, {Time: "01:00:00"}, {Time: "01:00", JitterMinutes: -1}, {Time: "01:00", JitterMinutes: 61}} {
+		if _, err := RenderAutomation("/opt/ctrldb-example", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64), bad); err == nil {
+			t.Fatal("invalid backup schedule accepted", bad)
+		}
+	}
+	units, err = RenderAutomation("/opt/ctrldb-example", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64), BackupSchedule{Time: "23:59"})
+	if err != nil || !strings.Contains(string(units.files[4].data), "OnCalendar=*-*-* 23:59:00 UTC\nRandomizedDelaySec=0\n") {
+		t.Fatal("manifest schedule not rendered", err)
+	}
 }
+
+var testBackupSchedule = BackupSchedule{Time: "01:00", JitterMinutes: 10}
 
 func TestInstallAutomationCreatesEnablesAndStartsTimersOnce(t *testing.T) {
 	enabled, b, units := automationFixture(t)
@@ -286,7 +297,7 @@ func TestInstallAutomationRefusesExistingUnitsBeforeWriting(t *testing.T) {
 				b.automation.fault = fault
 				b.mu.Unlock()
 			case "other stack":
-				units, err = RenderAutomation("/opt/ctrldb-other", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64))
+				units, err = RenderAutomation("/opt/ctrldb-other", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64), testBackupSchedule)
 			}
 			if err != nil {
 				t.Fatal(err)

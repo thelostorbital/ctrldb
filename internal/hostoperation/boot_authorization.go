@@ -17,6 +17,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
+	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
 )
 
@@ -38,6 +39,8 @@ type BootConfiguration struct {
 	EngineSHA256   string               `json:"engineSHA256"`
 	RuntimeSHA256  string               `json:"runtimeSHA256"`
 	Files          []BootFileDigest     `json:"files"`
+	// BackupSchedule renders the daily scheduled base backup timer.
+	BackupSchedule hostsystemd.BackupSchedule `json:"backupSchedule"`
 }
 type BootFileDigest struct {
 	Path   string `json:"path"`
@@ -79,7 +82,7 @@ func (b BootConfiguration) valid() bool {
 	if err != nil || !address.Is4() || !address.IsPrivate() || address.String() != b.PrivateAddress || !replicaPattern.MatchString(b.ReplicaSet) || len(b.MemberDNS) > 253 || !memberPattern.MatchString(b.MemberDNS) || !strings.ContainsAny(b.MemberDNS, "abcdefghijklmnopqrstuvwxyz") {
 		return false
 	}
-	if !b.Resources.valid() || !hostvolume.ValidUUID(b.FilesystemUUID) || !hashPattern.MatchString(b.ManifestSHA256) || !hashPattern.MatchString(b.BundleSHA256) || b.RuntimeSHA256 != hostruntime.CatalogSHA256() {
+	if !b.Resources.valid() || !b.BackupSchedule.Valid() || !hostvolume.ValidUUID(b.FilesystemUUID) || !hashPattern.MatchString(b.ManifestSHA256) || !hashPattern.MatchString(b.BundleSHA256) || b.RuntimeSHA256 != hostruntime.CatalogSHA256() {
 		return false
 	}
 	layout, err := hostlayout.New(b.StackDirectory, b.DataMount)

@@ -121,6 +121,7 @@ func (f enrolledClaim) grant(t *testing.T) BootAuthorization {
 	c.Resources.BootDisk.Name = validated.configuration.Instance() + "-boot"
 	c.Resources.DataDisk.Name = validated.configuration.DataDisk()
 	c.Resources.ServiceAccount = validated.configuration.HostServiceAccount()
+	c.BackupSchedule.Time, c.BackupSchedule.JitterMinutes = validated.configuration.BackupSchedule()
 	c.Resources.BootDisk.DeviceName, c.Resources.DataDisk.DeviceName = request.BootDevice, request.DataDevice
 	layout, err := hostlayout.New(c.StackDirectory, c.DataMount)
 	if err != nil {
@@ -163,7 +164,7 @@ func TestEnrolledBootReadsProvenanceAfterInstallationExpiry(t *testing.T) {
 }
 
 func TestEnrolledBootRejectsBrokenProvenance(t *testing.T) {
-	for _, fault := range []string{"wrong pin", "missing result", "writable key", "symlink key", "changed claim", "wrong signature", "wrong operation", "wrong instance", "wrong CA", "future enrollment", "different input", "unknown claim field", "invalid admission signature", "mismatched admission key", "future claim", "wrong service account", "wrong data disk"} {
+	for _, fault := range []string{"wrong pin", "missing result", "writable key", "symlink key", "changed claim", "wrong signature", "wrong operation", "wrong instance", "wrong CA", "future enrollment", "different input", "unknown claim field", "invalid admission signature", "mismatched admission key", "future claim", "wrong service account", "wrong data disk", "wrong backup schedule"} {
 		t.Run(fault, func(t *testing.T) {
 			root, pin, at, key := enrolledBootFixture(t)
 			switch fault {
@@ -229,6 +230,8 @@ func TestEnrolledBootRejectsBrokenProvenance(t *testing.T) {
 					g.Configuration.Resources.ServiceAccount = "foreign-host@example-project.iam.gserviceaccount.com"
 				case "wrong data disk":
 					g.Configuration.Resources.DataDisk.Name = "foreign-disk"
+				case "wrong backup schedule":
+					g.Configuration.BackupSchedule.Time = "13:13"
 				case "wrong instance":
 					g.Configuration.Resources.InstanceID = "99999"
 				case "wrong CA":

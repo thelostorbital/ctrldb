@@ -17,6 +17,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
+	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 )
 
 func bootAuthorizationFixture(t *testing.T) (BootAuthorization, ed25519.PublicKey, ed25519.PrivateKey, time.Time) {
@@ -34,7 +35,7 @@ func bootAuthorizationFixture(t *testing.T) (BootAuthorization, ed25519.PublicKe
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := BootConfiguration{PrivateAddress: "10.20.0.2", ReplicaSet: "rsExample", MemberDNS: "mongo.example.internal", Resources: bootIdentityFixture(), StackDirectory: layout.StackDirectory(), DataMount: layout.DataMount(), FilesystemUUID: "12345678-1234-1234-1234-123456789abc", ManifestSHA256: strings.Repeat("a", 64), BundleSHA256: strings.Repeat("b", 64), EngineSHA256: engine.SHA256(), RuntimeSHA256: hostruntime.CatalogSHA256()}
+	b := BootConfiguration{PrivateAddress: "10.20.0.2", ReplicaSet: "rsExample", MemberDNS: "mongo.example.internal", Resources: bootIdentityFixture(), StackDirectory: layout.StackDirectory(), DataMount: layout.DataMount(), FilesystemUUID: "12345678-1234-1234-1234-123456789abc", ManifestSHA256: strings.Repeat("a", 64), BundleSHA256: strings.Repeat("b", 64), EngineSHA256: engine.SHA256(), RuntimeSHA256: hostruntime.CatalogSHA256(), BackupSchedule: hostsystemd.BackupSchedule{Time: "01:00", JitterMinutes: 10}}
 	stack, err := host.RenderStack(netip.MustParseAddr(b.PrivateAddress), b.ReplicaSet, layout)
 	if err != nil {
 		t.Fatal(err)

@@ -27,6 +27,9 @@ func TestProvisioningConfigurationPreservesExplicitTargetAndManifest(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	if at, jitter := c.BackupSchedule(); at != "01:00" || jitter != 10 {
+		t.Fatal("backup schedule lost", at, jitter)
+	}
 	if c.Project() != "example-project" || c.NetworkCIDR() != "10.20.0.0/24" || c.Instance() != "ctrldb-staging-1" || c.Router() != "ctrldb-staging-router" || c.PrivateAddress() != "10.20.0.10" || len(c.Revision()) != 64 {
 		t.Fatal("explicit target lost")
 	}
@@ -47,7 +50,7 @@ func TestProvisioningConfigurationPreservesExplicitTargetAndManifest(t *testing.
 }
 
 func TestProvisioningConfigurationRejectsUnsupportedShapes(t *testing.T) {
-	for _, fault := range []string{"missing creation inputs", "shared VPC", "multiple hosts", "HA target", "different zone", "nonvoter", "regional disk", "ext4", "foreign identity"} {
+	for _, fault := range []string{"missing creation inputs", "shared VPC", "multiple hosts", "HA target", "different zone", "nonvoter", "regional disk", "ext4", "foreign identity", "local backup timezone", "backup jitter"} {
 		t.Run(fault, func(t *testing.T) {
 			manifest := provisioningManifestFixture(t)
 			switch fault {
@@ -70,6 +73,10 @@ func TestProvisioningConfigurationRejectsUnsupportedShapes(t *testing.T) {
 				nestedMap(t, manifest, "spec", "host", "dataDisk")["filesystem"] = "ext4"
 			case "foreign identity":
 				nestedMap(t, manifest, "spec", "host")["serviceAccount"] = "host@other-project.iam.gserviceaccount.com"
+			case "local backup timezone":
+				nestedMap(t, manifest, "spec", "pbm", "backup", "schedule")["timezone"] = "Asia/Kolkata"
+			case "backup jitter":
+				nestedMap(t, manifest, "spec", "pbm", "backup", "schedule")["jitterMinutes"] = 61
 			}
 			document, err := DecodeManifestEnvelope(marshalManifest(t, manifest))
 			if err != nil {

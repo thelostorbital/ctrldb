@@ -15,6 +15,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 )
 
 type RunnerInput struct {
@@ -137,4 +138,11 @@ func (v ValidatedRunnerInput) Prepare(ctx context.Context, now time.Time) (*Prep
 		return nil, errPreparation
 	}
 	return PrepareInitialization(ctx, v.input.Request, v.engine, v.address, v.input.RuntimeDirectory, now, 365*24*time.Hour, v.serverLifetime)
+}
+
+// sameBackupSchedule binds the signed timer schedule to the host's own
+// validated manifest.
+func sameBackupSchedule(b hostsystemd.BackupSchedule, c config.ProvisioningConfiguration) bool {
+	at, jitter := c.BackupSchedule()
+	return b.Time == at && b.JitterMinutes == jitter
 }

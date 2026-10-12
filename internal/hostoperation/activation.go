@@ -56,7 +56,7 @@ func expectedAutomation(a hostsystemd.AutomationReceipt, units hostsystemd.Autom
 
 // grantAutomation renders the only units a grant may install.
 func grantAutomation(c BootConfiguration, pin string) (hostsystemd.AutomationUnits, error) {
-	return hostsystemd.RenderAutomation(c.StackDirectory, c.DataMount, c.BundleSHA256, pin)
+	return hostsystemd.RenderAutomation(c.StackDirectory, c.DataMount, c.BundleSHA256, pin, c.BackupSchedule)
 }
 
 // VerifyActivationResult checks a reported activation against the exact grant

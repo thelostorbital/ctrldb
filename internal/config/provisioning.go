@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/netip"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -88,6 +89,13 @@ type provisioningManifestWire struct {
 			Topology string `json:"topology"`
 		} `json:"mongodb"`
 		PBM struct {
+			Backup struct {
+				Schedule struct {
+					Time          string `json:"time"`
+					Timezone      string `json:"timezone"`
+					JitterMinutes int    `json:"jitterMinutes"`
+				} `json:"schedule"`
+			} `json:"backup"`
 			Verification struct {
 				Network struct {
 					Subnet string `json:"subnet"`
@@ -178,6 +186,12 @@ func validateProvisioningShape(wire provisioningManifestWire) error {
 	}
 	if !serviceAccountBelongsToProject(s.Host.ServiceAccount, s.GCP.Project) {
 		return provisioningError("host identity must belong to the selected project")
+	}
+	// The host backup timer runs in UTC; a delay beyond an hour would let the
+	// daily run drift toward the next one.
+	schedule := s.PBM.Backup.Schedule
+	if schedule.Timezone != "UTC" || !backupClockTime.MatchString(schedule.Time) || schedule.JitterMinutes < 0 || schedule.JitterMinutes > MaxBackupJitterMinutes {
+		return provisioningError("spec.pbm.backup.schedule must use timezone UTC, an HH:MM time and jitterMinutes from 0 to 60")
 	}
 	return validateProvisioningNetwork(wire)
 }
@@ -271,6 +285,17 @@ func (c ProvisioningConfiguration) HostServiceAccount() string {
 }
 
 func (c ProvisioningConfiguration) PlanValidity() time.Duration { return c.planValidity }
+
+// MaxBackupJitterMinutes bounds the randomized delay of the daily backup.
+const MaxBackupJitterMinutes = 60
+
+var backupClockTime = regexp.MustCompile(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+// BackupSchedule is the daily scheduled base backup time (HH:MM, UTC) and its
+// randomized delay in minutes.
+func (c ProvisioningConfiguration) BackupSchedule() (string, int) {
+	return c.wire.Spec.PBM.Backup.Schedule.Time, c.wire.Spec.PBM.Backup.Schedule.JitterMinutes
+}
 
 // MonthlyCostCeilingMicros returns a conservative integral micro-USD ceiling.
 // Fractional micro-USD is rounded down so projection never increases a limit.

@@ -332,6 +332,7 @@ func (a *protectionExchangeAuthority) IssueActivation(_ context.Context, ready A
 	g.PrivateAddress, g.ReplicaSet, g.MemberDNS = in.address.String(), r.ReplicaSet, r.MemberDNS
 	g.ManifestSHA256, g.BundleSHA256, g.EngineSHA256, g.FilesystemUUID = r.ManifestSHA256, r.BundleSHA256, r.EngineSHA256, r.FilesystemUUID
 	g.StackDirectory, g.DataMount, g.Files = in.engine.StackDirectory(), in.engine.DataMount(), ready.Files
+	g.BackupSchedule.Time, g.BackupSchedule.JitterMinutes = in.configuration.BackupSchedule()
 	raw, err := json.Marshal(grant)
 	if err != nil {
 		return nil, nil, err

@@ -525,6 +525,7 @@ func activationReadyFixture(t *testing.T, a *deploymentHostAdmission) (hostopera
 		ready.Files = append(ready.Files, hostoperation.BootFileDigest{Path: path, SHA256: hex.EncodeToString(sum[:])})
 	}
 	b := hostoperation.BootConfiguration{PrivateAddress: cfg.PrivateAddress(), ReplicaSet: request.ReplicaSet, MemberDNS: request.MemberDNS, StackDirectory: layout.StackDirectory(), DataMount: layout.DataMount(), FilesystemUUID: request.FilesystemUUID, ManifestSHA256: request.ManifestSHA256, BundleSHA256: request.BundleSHA256, EngineSHA256: engine.SHA256(), RuntimeSHA256: hostruntime.CatalogSHA256(), Files: ready.Files}
+	b.BackupSchedule.Time, b.BackupSchedule.JitterMinutes = cfg.BackupSchedule()
 	b.Resources = hostoperation.BootResourceIdentity{Project: request.Project, ProjectNumber: "123456789", Zone: request.Zone, InstanceName: cfg.Instance(), InstanceID: request.InstanceID, ServiceAccount: cfg.HostServiceAccount(), BootDisk: hostoperation.BootDiskIdentity{Name: cfg.Instance() + "-boot", ID: "9001", DeviceName: request.BootDevice}, DataDisk: hostoperation.BootDiskIdentity{Name: cfg.DataDisk(), ID: "9002", DeviceName: request.DataDevice}}
 	return ready, b
 }
@@ -619,6 +620,6 @@ func verifyDeploymentActivation(t *testing.T, a *deploymentHostAdmission, ctx co
 }
 
 func automationFixture(c hostoperation.BootConfiguration, pin string, at time.Time) hostsystemd.AutomationReceipt {
-	units, _ := hostsystemd.RenderAutomation(c.StackDirectory, c.DataMount, c.BundleSHA256, pin)
+	units, _ := hostsystemd.RenderAutomation(c.StackDirectory, c.DataMount, c.BundleSHA256, pin, c.BackupSchedule)
 	return hostsystemd.AutomationReceipt{Schema: "HostAutomationUnitsV1", UnitsSHA256: units.SHA256(), Manager: ":1.7", Written: units.Names(), Changes: []hostsystemd.UnitFileChange{}, ReplyAccepted: true, Started: units.Timers(), Verified: true, ObservedAt: at}
 }

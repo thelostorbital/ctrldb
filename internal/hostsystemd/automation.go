@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -62,15 +63,29 @@ func (a AutomationUnits) links(directory string) []UnitFileChange {
 	}
 }
 
+// BackupSchedule is the signed daily base backup time in UTC and its
+// randomized delay, from the manifest's spec.pbm.backup.schedule.
+type BackupSchedule struct {
+	Time          string `json:"time"`
+	JitterMinutes int    `json:"jitterMinutes"`
+}
+
+var backupClock = regexp.MustCompile(`^(?:[01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+// Valid accepts an HH:MM UTC time and at most one hour of delay.
+func (b BackupSchedule) Valid() bool {
+	return backupClock.MatchString(b.Time) && b.JitterMinutes >= 0 && b.JitterMinutes <= 60
+}
+
 // RenderAutomation binds the services to the exact installed release, data
 // mount and enrolled controller key pin. The engine itself is never enabled:
 // at boot the guard runs the full signed-configuration, disk, release,
 // identity and TLS inspection and starts the engine only if it passes. The
-// backup schedule is the documented daily 20:30 UTC run; Persistent catches
-// up a run missed while the VM was off.
-func RenderAutomation(stack, dataMount, bundle, pin string) (AutomationUnits, error) {
+// backup runs daily at the signed schedule; Persistent catches up a run
+// missed while the VM was off.
+func RenderAutomation(stack, dataMount, bundle, pin string, backup BackupSchedule) (AutomationUnits, error) {
 	layout, err := hostlayout.New(stack, dataMount)
-	if err != nil || filepath.Dir(stack) != "/opt" || filepath.Clean(stack) != stack || !hostlayout.ValidStackName(filepath.Base(stack)) || !runnerHash.MatchString(bundle) || !runnerHash.MatchString(pin) || layout.DataMount() != dataMount {
+	if err != nil || !backup.Valid() || filepath.Dir(stack) != "/opt" || filepath.Clean(stack) != stack || !hostlayout.ValidStackName(filepath.Base(stack)) || !runnerHash.MatchString(bundle) || !runnerHash.MatchString(pin) || layout.DataMount() != dataMount {
 		return AutomationUnits{}, errManager
 	}
 	stem := filepath.Base(stack)
@@ -132,7 +147,7 @@ WantedBy=multi-user.target
 		{stem + "-health.service", service("CtrlDB health publication", "publish-health", "120")},
 		{stem + "-health.timer", timer("CtrlDB health publication schedule", "OnBootSec=2min\nOnCalendar=*:0/5\nRandomizedDelaySec=30\nAccuracySec=15s\nPersistent=false")},
 		{stem + "-backup.service", service("CtrlDB scheduled base backup", "scheduled-backup", "4h15min")},
-		{stem + "-backup.timer", timer("CtrlDB scheduled base backup schedule", "OnCalendar=*-*-* 20:30:00 UTC\nRandomizedDelaySec=300\nPersistent=true")},
+		{stem + "-backup.timer", timer("CtrlDB scheduled base backup schedule", fmt.Sprintf("OnCalendar=*-*-* %s:00 UTC\nRandomizedDelaySec=%d\nPersistent=true", backup.Time, backup.JitterMinutes*60))},
 	}
 	pairs := [][2]string{}
 	for _, f := range files {

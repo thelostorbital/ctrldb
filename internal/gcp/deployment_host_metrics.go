@@ -204,6 +204,12 @@ func (p *approvedPrivateNetwork) prepareMetricsBinding(ctx context.Context, comm
 	if pass > 0 && (before.Etag != s.priorPolicy.Etag || before.Version != s.priorPolicy.Version || !iamEqualPolicyBindings(before, s.priorPolicy)) {
 		return errHostMetrics
 	}
+	// The metric grant continues exactly the verified host-read policy; any
+	// other project IAM change since then stops the apply.
+	granted, err := iamParsePolicy(p.hostAccess.response)
+	if err != nil || before.Etag != granted.Etag || before.Version != granted.Version || !iamEqualPolicyBindings(before, granted) {
+		return errHostMetrics
+	}
 	s.priorPolicy, s.wantedPolicy = before, wanted
 	var binding provision.HostMetricsBindingBody
 	if json.Unmarshal(r.Body, &binding) != nil || binding.Role != s.role.Name {
@@ -272,6 +278,8 @@ func (p *approvedPrivateNetwork) VerifyHostMetrics(ctx context.Context, r provis
 	}{"DeploymentHostMetricsVerifiedV1", id, observed, dependencies, c.clock().UTC()})
 	if err == nil {
 		p.phase, p.stage = r.ResourceID+"-verified", r.ResourceID+" durable completion"
+		// Later host-gate revalidations compare against this verified policy.
+		p.metricsPolicyVerified = r.ResourceID == "host-metrics-binding"
 	}
 	return raw, err
 }

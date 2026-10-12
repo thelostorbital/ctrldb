@@ -33,7 +33,9 @@ func backupStorageSDKReply(t *testing.T, state *storageFactorySDKState, program 
 		return nil, false
 	}
 	var target sdkBackupStorageTarget
-	if json.Unmarshal(payload, &target) != nil || !target.valid() || len(state.EscrowPolicies) != 4 {
+	// Escrow (four secrets) and application access (CA plus one secret per
+	// profile) must be complete: every created secret has its single grant.
+	if json.Unmarshal(payload, &target) != nil || !target.valid() || len(state.EscrowPolicies) < 6 || len(state.EscrowPolicies) != len(state.EscrowSecrets) {
 		t.Fatal("backup storage target")
 	}
 	if state.Backup == nil {

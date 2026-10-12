@@ -78,7 +78,11 @@ func (s *deploymentHostInstaller) revalidateUntil(ctx context.Context) (_ time.T
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return time.Time{}, errDeploymentHostInstallation
 	}
-	grant, err := p.verifyHostBinding(ctx, common, p.hostAccess.response)
+	policy := p.hostAccess
+	if p.metricsPolicyVerified {
+		policy = p.hostMetrics
+	}
+	grant, err := p.verifyHostBinding(ctx, common, policy.response, policy)
 	if err != nil {
 		return time.Time{}, err
 	}

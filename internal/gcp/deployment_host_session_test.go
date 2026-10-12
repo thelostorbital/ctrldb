@@ -137,11 +137,15 @@ func serveHostSession(raw net.Conn, config *ssh.ServerConfig, runner []byte, pub
 			return err
 		}
 	}
+	// Like the host, keep the stream open: stop acknowledging and wait for the
+	// controller's next proof (or close), so the session ends on a missing
+	// acknowledgement rather than on a transport teardown.
+	_, _ = readTestControllerFrame(channel)
 	return nil
 }
 
 // verifyConnectedHostSession continues the original enrolled host. The peer
-// disconnects after two refreshes, so the session must end without completion,
+// stops acknowledging after two refreshes, so the session must end without completion,
 // preserve every record, poison the provider and refuse a second session.
 func verifyConnectedHostSession(t *testing.T, result *approvedDeploymentPrerequisites, state *storageFactorySDKState, path string, server *ssh.ServerConfig) {
 	t.Helper()

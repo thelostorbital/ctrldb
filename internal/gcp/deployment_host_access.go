@@ -190,7 +190,7 @@ func (p *approvedPrivateNetwork) VerifyHostAccess(ctx context.Context, r provisi
 	if r.ResourceID == "host-read-role" {
 		observed, err = p.verifyHostRole(ctx, common, s, response)
 	} else {
-		observed, err = p.verifyHostBinding(ctx, common, response)
+		observed, err = p.verifyHostBinding(ctx, common, response, s)
 	}
 	if err != nil {
 		return bytes.Clone(observed), err

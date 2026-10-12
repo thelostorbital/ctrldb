@@ -132,10 +132,17 @@ func (p *approvedPrivateNetwork) prepareHostBinding(ctx context.Context, common 
 	target.Binding = bytes.Clone(r.Body)
 	return err
 }
-func (p *approvedPrivateNetwork) verifyHostBinding(ctx context.Context, common commandContext, response []byte) ([]byte, error) {
+
+// verifyHostBinding checks the host-read grant against the newest project
+// policy CtrlDB itself verified: the host-read binding result, or later the
+// host-metrics binding result, which was prepared from exactly that policy.
+func (p *approvedPrivateNetwork) verifyHostBinding(ctx context.Context, common commandContext, response []byte, policy *deploymentHostAccessStage) ([]byte, error) {
 	s := p.hostAccess
+	if s == nil || policy == nil || (policy != s && policy != p.hostMetrics) {
+		return nil, errHostAccess
+	}
 	result, err := iamParsePolicy(response)
-	if err != nil || result.Etag == s.priorPolicy.Etag || result.Version != 3 || !iamEqualPolicyBindings(result, s.wantedPolicy) {
+	if err != nil || result.Etag == policy.priorPolicy.Etag || result.Version != 3 || !iamEqualPolicyBindings(result, policy.wantedPolicy) {
 		return nil, errHostAccess
 	}
 	canonical, err := iamRenderPolicyDocument(result)

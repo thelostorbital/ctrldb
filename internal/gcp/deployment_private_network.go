@@ -26,6 +26,7 @@ type approvedPrivateNetwork struct {
 	backup                                *deploymentBackupStage
 	hostAccess                            *deploymentHostAccessStage
 	hostMetrics                           *deploymentHostAccessStage
+	metricsPolicyVerified                 bool
 	closing                               bool
 	monitoringStarted                     bool
 	servicesStarted, servicesVerified     bool

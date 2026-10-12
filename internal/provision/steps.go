@@ -5,6 +5,7 @@ package provision
 
 // This is the production deployment sequence, not the legacy test-harness
 // T1-T8 sequence. Summaries are review data, never executable command strings.
+// Restore rehearsals are a separate reviewed operation, not part of apply.
 func deploymentSteps() []Step {
 	steps := []Step{
 		{ID: "audit-create", Targets: []string{"audit"}, Action: "create audit storage with durable original-incarnation receipt", Verification: "original insertion and independently observed identity match"},
@@ -16,10 +17,9 @@ func deploymentSteps() []Step {
 		{ID: "backup-storage", Targets: []string{"backup", "dr-backup", "host-identity", "transfer-identity"}, Action: "create protected backup storage and independent versioned recovery copy", Verification: "protection, least-privilege IAM and independent destination are verified"},
 		{ID: "private-compute", Targets: []string{"data-disk", "boot-disk", "instance", "address", "host-identity"}, Action: "create pinned private VM with protected non-auto-delete disks", Verification: "no external IP; original VM/disks, OS Login and protection settings match"},
 		{ID: "secure-host-stack", Targets: []string{"instance", "data-disk", "backup", "host-read-role", "host-identity"}, Action: "grant exact host reads, install pinned executor, format only the original new blank data disk as XFS with a persistent UUID mount, and configure TLS, secret escrow, MongoDB and PBM", Verification: "original attachment, XFS UUID, mount and reboot unit match; TLS/authentication, private primary, image pins and host controls pass"},
-		{ID: "backup-and-pitr", Targets: []string{"instance", "backup", "dr-backup", "transfer-identity"}, Action: "configure persistent base-backup/PITR scheduling and independent copy", Verification: "base backup, PITR continuity and recovery copy verified with CLI offline"},
-		{ID: "monitoring", Targets: []string{"instance"}, Action: "configure health, disk, certificate and backup alerts", Verification: "configured alert channel receives a synthetic failure"},
+		{ID: "backup-and-pitr", Targets: []string{"instance", "backup", "dr-backup", "transfer-identity"}, Action: "configure persistent base-backup/PITR scheduling and independent copy", Verification: "initial base backup, PITR byte continuity and the first independent copy are verified; host timers keep running after the CLI exits"},
+		{ID: "monitoring", Targets: []string{"instance"}, Action: "configure health, disk, certificate and backup alerts", Verification: "descriptors, the configured channel and every alert policy are created and read back; delivery is tested separately"},
 		{ID: "application-access", Targets: []string{"instance", "application-firewall"}, Action: "grant only declared private application access and scoped database credentials", Verification: "TLS application read/write succeeds and unauthorized access fails"},
-		{ID: "recovery-proof", Targets: []string{"restore-subnet", "backup", "dr-backup"}, Action: "restore base backup and PITR to separately owned temporary targets", Verification: "synthetic data and recovery time recorded; temporary targets safely removed"},
 		{ID: "finalize", Targets: []string{"audit", "control"}, Action: "persist inventory/runbook, prove quiescence and durably release ownership", Verification: "terminal operation record and exclusive lock release are read back"},
 	}
 	for index := range steps {

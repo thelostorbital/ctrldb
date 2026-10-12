@@ -76,7 +76,7 @@ func enrollmentFixture(t *testing.T) (*os.Root, []byte, []byte, string, *http.Cl
 	pin := hex.EncodeToString(sum[:])
 	request.EscrowControllerKeySHA256 = pin
 	request.PBMControllerKeySHA256 = pin
-	input, err := json.Marshal(RunnerInput{"HostRunnerInputV1", request, doc.JSON(), "/opt/ctrldb-runtime"})
+	input, err := json.Marshal(RunnerInput{"HostRunnerInputV1", request, doc.JSON(), "/opt/ctrldb-runtime", ""})
 	if err != nil {
 		t.Fatal(err)
 	}

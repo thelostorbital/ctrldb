@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"io"
 	"sync"
@@ -58,6 +59,10 @@ type controllerContinuity struct {
 	activationReady     *ActivationReady
 	activationPending   []byte
 	activated           bool
+	protectionRestore   *SignedRestoreRehearsal
+	restoreBase         *RestoreRehearsalReceipt
+	restoreReceipts     []RestoreRehearsalReceipt
+	restoreComplete     bool
 }
 
 // MaintainOwnership starts immediately after ExchangeAdmission. Only its live,
@@ -120,6 +125,9 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 	previous, until := c.admission.ObservedAt, c.admission.ValidUntil
 	for sequence := uint64(1); sequence != 0; sequence++ {
 		proof, err := c.refresh(ctx, authority, frames, sequence, previous, until)
+		if errors.Is(err, errRestoreComplete) {
+			return nil
+		}
 		if err != nil {
 			return errControllerOwnership
 		}
@@ -141,6 +149,9 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 			select {
 			case <-ctx.Done():
 				timer.Stop()
+				if c.drainTerminal(ctx, authority, frames) {
+					return nil
+				}
 				return errControllerOwnership
 			case result := <-work.results():
 				if c.recordPITRBytes(ctx, work, result, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
@@ -154,9 +165,10 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 					timer.Stop()
 					return errControllerOwnership
 				}
-				if c.activated {
+				if c.activated || c.restoreComplete {
 					// The host durably installed and self-verified the signed
-					// grant. Quiescence and lock release remain the caller's.
+					// grant, or reported its final verified restore. Quiescence,
+					// cleanup and lock release remain the caller's.
 					timer.Stop()
 					return nil
 				}
@@ -208,23 +220,45 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 	}
 	sum := sha256.Sum256(document)
 	expected := ControllerOwnershipAcknowledgement{"HostControllerOwnershipRecordedV1", c.claim, sequence, hex.EncodeToString(sum[:])}
+	acknowledgement := func(frame ControllerFrame) (ControllerOwnershipAcknowledgement, bool) {
+		var ack ControllerOwnershipAcknowledgement
+		if len(frame.Signature) != 0 || json.Unmarshal(frame.Document, &ack) != nil {
+			return ack, false
+		}
+		canonical, err := json.Marshal(ack)
+		return ack, err == nil && bytes.Equal(canonical, frame.Document) && ack == expected
+	}
 	for {
 		select {
 		case <-ctx.Done():
+			// The reader enqueues every frame before it cancels on end of
+			// stream, so an acknowledgement sent just before a disconnect is
+			// already here. Preserve it as evidence; the refresh still fails
+			// unless the drained frames complete a restore rehearsal.
+			select {
+			case frame := <-frames:
+				if ack, ok := acknowledgement(frame); ok && frame.Kind == "ownership-recorded" {
+					record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					_ = a.RecordOwnership(record, ack)
+					cancel()
+				} else if frame.Kind != "ownership-recorded" && c.input.RestoreRehearsal() && c.observe(context.WithoutCancel(ctx), a, frame, time.Now().Add(10*time.Second)) == nil && (c.restoreComplete || c.drainTerminal(ctx, a, frames)) {
+					return ControllerOwnershipProof{}, errRestoreComplete
+				}
+			default:
+			}
 			return fail()
 		case frame := <-frames:
 			if frame.Kind != "ownership-recorded" {
 				if c.observe(ctx, a, frame, until) != nil {
 					return fail()
 				}
+				if c.restoreComplete {
+					return ControllerOwnershipProof{}, errRestoreComplete
+				}
 				continue
 			}
-			var ack ControllerOwnershipAcknowledgement
-			if len(frame.Signature) != 0 || json.Unmarshal(frame.Document, &ack) != nil {
-				return fail()
-			}
-			canonical, err := json.Marshal(ack)
-			if err != nil || !bytes.Equal(canonical, frame.Document) || ack != expected {
+			ack, ok := acknowledgement(frame)
+			if !ok {
 				return fail()
 			}
 			if a.RecordOwnership(ctx, ack) != nil || ctx.Err() != nil || !time.Now().Before(proof.ValidUntil) {
@@ -283,4 +317,30 @@ func (c *controllerContinuity) verifyProof(document, signature []byte, sequence 
 		return p, errControllerOwnership
 	}
 	return p, nil
+}
+
+// errRestoreComplete ends a restore rehearsal's exchange successfully: the
+// target reported its final verified restore and closes the stream.
+var errRestoreComplete = errors.New("restore rehearsal complete")
+
+// drainTerminal observes frames the reader enqueued before end of stream. It
+// can only complete a restore rehearsal; every other outcome stays a failure.
+func (c *controllerContinuity) drainTerminal(parent context.Context, a OwnershipExchangeAuthority, frames <-chan ControllerFrame) bool {
+	if !c.input.RestoreRehearsal() {
+		return false
+	}
+	ctx := context.WithoutCancel(parent)
+	for {
+		select {
+		case frame := <-frames:
+			if frame.Kind == "ownership-recorded" || c.observe(ctx, a, frame, time.Now().Add(10*time.Second)) != nil {
+				return false
+			}
+			if c.restoreComplete {
+				return true
+			}
+		default:
+			return c.restoreComplete
+		}
+	}
 }

@@ -41,18 +41,21 @@ type InitializedHost struct {
 	closed          bool
 	escrowAttempted bool
 	accessAttempted bool
-	privateIP       netip.Addr
-	closeHandles    []func()
-	claim           *Claim
-	runtimeSHA256   string
-	engine          *EngineObservation
-	inputs          *StagedInputs
-	recovery        *StagedInputs
-	pbmInputs       *StagedPBMInputs
-	ready           *ReadyMongo
-	job             *EngineJob
-	pbm             *StartedPBM
-	heartbeat       PBMHeartbeatReceipt
+	// restoreBase is the verified base-restore record of a rehearsal target;
+	// a point-in-time restore is admitted only after it.
+	restoreBase   []byte
+	privateIP     netip.Addr
+	closeHandles  []func()
+	claim         *Claim
+	runtimeSHA256 string
+	engine        *EngineObservation
+	inputs        *StagedInputs
+	recovery      *StagedInputs
+	pbmInputs     *StagedPBMInputs
+	ready         *ReadyMongo
+	job           *EngineJob
+	pbm           *StartedPBM
+	heartbeat     PBMHeartbeatReceipt
 }
 
 // Initialize performs one continuous native startup: runtime, credentials,

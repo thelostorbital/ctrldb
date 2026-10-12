@@ -118,6 +118,15 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 		return fail("initialization incomplete; preserve claim and investigate")
 	}
 	defer initialized.Close()
+	if input.RestoreRehearsal() {
+		// An isolated restore target: copied storage, base and PITR restores
+		// only. The controller verifies the receipts and deletes the target.
+		if channel.ServeRestoreRehearsal(initialized, input.Configuration()) != nil {
+			return fail("restore rehearsal ended without a verified final restore; preserve claim and receipts")
+		}
+		_, _ = fmt.Fprintln(diagnostics, "restore rehearsal reported")
+		return 0
+	}
 	if channel.ServeProtection(initialized, input.Configuration()) != nil {
 		return fail("controller session ended without terminal closure; preserve claim and receipts")
 	}

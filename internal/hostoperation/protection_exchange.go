@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -54,13 +55,14 @@ type protectionResultEvent struct {
 // is acknowledged. A host operation may remain in flight across many refreshes.
 func (c *controllerContinuity) dispatchNextProtection(parent context.Context, authority OwnershipExchangeAuthority, until time.Time) error {
 	a, ok := authority.(ControllerProtectionAuthority)
-	if !ok || !c.protectionReady || c.protectionPending != "" || c.protectionCompleted == len(protectionKinds) {
+	kinds := c.kinds()
+	if !ok || !c.protectionReady || c.protectionPending != "" || c.protectionCompleted == len(kinds) {
 		return nil
 	}
-	if c.protectionCompleted < 0 || c.protectionCompleted > len(protectionKinds) {
+	if c.protectionCompleted < 0 || c.protectionCompleted > len(kinds) {
 		return errControllerChannel
 	}
-	kind := protectionKinds[c.protectionCompleted]
+	kind := kinds[c.protectionCompleted]
 	ctx, cancel := context.WithDeadline(parent, until)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
@@ -88,6 +90,8 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 		c.protectionAccess, err = VerifyAccessPermit(c.key, document, signature, time.Now().UTC())
 	case "backup":
 		c.protectionBackup, err = VerifyPBMBackupPermit(c.key, document, signature, time.Now().UTC())
+	case "restore-base", "restore-pitr":
+		c.protectionRestore, err = VerifyRestoreRehearsalPermit(c.key, document, signature, time.Now().UTC())
 	default:
 		return errControllerChannel
 	}
@@ -108,7 +112,24 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 		return errControllerChannel
 	}
 	request := c.admission.Request
+	if !slices.Contains(c.kinds(), kind) {
+		return errControllerChannel
+	}
 	switch kind {
+	case "restore-base", "restore-pitr":
+		verified, err := VerifyRestoreRehearsalPermit(c.key, document, signature, now)
+		if err != nil {
+			return errControllerChannel
+		}
+		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+		expected := PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ExpiresAt: request.ExpiresAt}
+		p, position := verified.permit, map[string]int{"restore-base": 1, "restore-pitr": 2}[kind]
+		if err != nil || c.protectionCompleted != position || p.Kind != kind || p.Request != expected || p.SourceMember == request.MemberDNS+":27017" {
+			return errControllerChannel
+		}
+		if kind == "restore-pitr" && (c.restoreBase == nil || c.restoreBase.Window == nil || p.BackupName != c.restoreBase.Backup.Name || int64(p.OplogSeconds) <= int64(c.restoreBase.Backup.LastWrite.Seconds) || int64(p.OplogSeconds) > int64(c.restoreBase.Window.End.Seconds)) {
+			return errControllerChannel
+		}
 	case "escrow":
 		verified, err := VerifyEscrowPermit(c.key, document, signature, now)
 		if err != nil {
@@ -224,6 +245,10 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 			if err != nil || c.protectionBackup.ValidateBackupReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
 				return errControllerChannel
 			}
+		case "restore-base", "restore-pitr":
+			if c.protectionRestore == nil || c.protectionRestore.permit.Kind != p.Kind || c.protectionRestore.ValidateRestoreReceipt(p.Receipt, p.Succeeded) != nil {
+				return errControllerChannel
+			}
 		default:
 			return errControllerChannel
 		}
@@ -268,8 +293,30 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 		if p.Kind == "backup" && json.Unmarshal(p.Receipt, &c.backupReceipt) != nil {
 			return errControllerChannel
 		}
+		if p.Kind == "restore-base" || p.Kind == "restore-pitr" {
+			var r RestoreRehearsalReceipt
+			if json.Unmarshal(p.Receipt, &r) != nil {
+				return errControllerChannel
+			}
+			if p.Kind == "restore-base" {
+				c.restoreBase = &r
+			}
+			c.restoreReceipts = append(c.restoreReceipts, r)
+		}
 		c.protectionPending = ""
 		c.protectionCompleted++
+		if c.input.RestoreRehearsal() && c.protectionCompleted == len(restoreKinds) {
+			c.restoreComplete = true
+		}
 	}
 	return nil
+}
+
+// kinds is the command order for this enrolled input: deployment protection,
+// or the restore-rehearsal sequence.
+func (c *controllerContinuity) kinds() []string {
+	if c.input.RestoreRehearsal() {
+		return restoreKinds
+	}
+	return protectionKinds
 }

@@ -22,7 +22,16 @@ type RunnerInput struct {
 	Request          Request         `json:"request"`
 	Manifest         json.RawMessage `json:"manifest"`
 	RuntimeDirectory string          `json:"runtimeDirectory"`
+	// Mode selects the commands served after initialization: empty for a
+	// deployment, RestoreRehearsalMode for an isolated restore target. It is
+	// part of the enrolled, controller-bound input bytes.
+	Mode string `json:"mode,omitempty"`
 }
+
+// RestoreRehearsalMode initializes a temporary isolated target that only
+// configures its copied PBM storage and restores into itself; it never
+// escrows, grants access, backs up or activates.
+const RestoreRehearsalMode = "restore-rehearsal"
 
 // ValidatedRunnerInput is immutable review data, not execution authority.
 type ValidatedRunnerInput struct {
@@ -44,7 +53,7 @@ func ParseRunnerInput(raw []byte, now time.Time) (ValidatedRunnerInput, error) {
 		return fail()
 	}
 	canonical, err := json.Marshal(input)
-	if err != nil || !bytes.Equal(raw, canonical) || input.Schema != "HostRunnerInputV1" || input.Request.CASHA256 != "" || input.Request.ExpiresAt.Location() != time.UTC || !filepath.IsAbs(input.RuntimeDirectory) || filepath.Clean(input.RuntimeDirectory) != input.RuntimeDirectory {
+	if err != nil || !bytes.Equal(raw, canonical) || input.Schema != "HostRunnerInputV1" || (input.Mode != "" && input.Mode != RestoreRehearsalMode) || input.Request.CASHA256 != "" || input.Request.ExpiresAt.Location() != time.UTC || !filepath.IsAbs(input.RuntimeDirectory) || filepath.Clean(input.RuntimeDirectory) != input.RuntimeDirectory {
 		return fail()
 	}
 	check := input.Request
@@ -99,11 +108,27 @@ func ParseRunnerInput(raw []byte, now time.Time) (ValidatedRunnerInput, error) {
 	if err != nil {
 		return fail()
 	}
+	if input.Mode == RestoreRehearsalMode {
+		// A target's own oplog slicer must never write chunks for the same
+		// replica set into the copied backup prefix it restores from.
+		storage, err := host.RenderProvisionedPBMStorage(configuration)
+		var pitr struct {
+			PITR struct {
+				Enabled bool `json:"enabled"`
+			} `json:"pitr"`
+		}
+		if err != nil || json.Unmarshal(storage.JSON(), &pitr) != nil || pitr.PITR.Enabled {
+			return fail()
+		}
+	}
 	return ValidatedRunnerInput{input, bytes.Clone(raw), configuration, engine, address, time.Duration(projection.Spec.MongoDB.TLS.ServerCertDays) * 24 * time.Hour}, nil
 }
 func (v ValidatedRunnerInput) StackDirectory() string { return v.engine.StackDirectory() }
 func (v ValidatedRunnerInput) DataMount() string      { return v.engine.DataMount() }
 func (v ValidatedRunnerInput) BundleSHA256() string   { return v.input.Request.BundleSHA256 }
+
+// RestoreRehearsal reports whether this enrolled input is a restore target.
+func (v ValidatedRunnerInput) RestoreRehearsal() bool { return v.input.Mode == RestoreRehearsalMode }
 func (v ValidatedRunnerInput) Configuration() config.ProvisioningConfiguration {
 	return v.configuration
 }

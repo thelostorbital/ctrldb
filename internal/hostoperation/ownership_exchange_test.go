@@ -3,10 +3,14 @@
 package hostoperation
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -151,4 +155,67 @@ func TestOwnershipExchangeRejectsStaleAcknowledgement(t *testing.T) {
 		t.Fatal("stale proof acknowledgement accepted")
 	}
 	<-done
+}
+
+// ackThenCloseStream answers the first ownership proof with its exact
+// acknowledgement followed by end of stream, both delivered to the reader
+// before the controller's write returns: the reader enqueues the ack and
+// cancels on EOF while the refresh is not yet waiting for frames.
+type ackThenCloseStream struct {
+	readable chan []byte
+	drained  chan struct{}
+	pending  []byte
+	once     bool
+}
+
+func (s *ackThenCloseStream) Read(p []byte) (int, error) {
+	if len(s.pending) == 0 {
+		chunk, ok := <-s.readable
+		if !ok {
+			close(s.drained)
+			return 0, io.EOF
+		}
+		s.pending = chunk
+	}
+	n := copy(p, s.pending)
+	s.pending = s.pending[n:]
+	return n, nil
+}
+func (s *ackThenCloseStream) Write(p []byte) (int, error) {
+	if s.once {
+		return 0, io.ErrClosedPipe
+	}
+	s.once = true
+	frame, err := readControllerFrame(bytes.NewReader(p))
+	var proof ControllerOwnershipProof
+	if err != nil || json.Unmarshal(frame.Document, &proof) != nil {
+		return 0, io.ErrClosedPipe
+	}
+	sum := sha256.Sum256(frame.Document)
+	var ack bytes.Buffer
+	_ = writeControllerFrame(&ack, "ownership-recorded", ControllerOwnershipAcknowledgement{Schema: "HostControllerOwnershipRecordedV1", ClaimSHA256: proof.ClaimSHA256, Sequence: proof.Sequence, ProofSHA256: hex.EncodeToString(sum[:])})
+	s.readable <- ack.Bytes()
+	close(s.readable)
+	<-s.drained
+	time.Sleep(10 * time.Millisecond)
+	return len(p), nil
+}
+func (s *ackThenCloseStream) Close() error { return nil }
+
+// A host that acknowledges a proof and disconnects at once races the reader's
+// end-of-stream cancellation; the acknowledgement must still be recorded.
+func TestOwnershipAcknowledgementBeforeDisconnectIsRecorded(t *testing.T) {
+	for attempt := 0; attempt < 25; attempt++ {
+		claim, key := controllerClaimFixture(t)
+		stream := &ackThenCloseStream{readable: make(chan []byte, 1), drained: make(chan struct{})}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		a := &ownershipExchangeAuthority{key: key, cancel: func() {}}
+		admission := InitializationAdmission{Schema: "HostInitializationAdmissionV1", Request: claim.record.Request, OwnershipSHA256: claim.controller.origin, ObservedAt: claim.controller.observedAt, ValidUntil: claim.controller.until}
+		out := AdmissionExchangeOutcome{continuity: &controllerContinuity{stream: stream, key: key.Public().(ed25519.PublicKey), admission: admission, claim: claim.Digest()}}
+		err := out.MaintainOwnership(ctx, a)
+		cancel()
+		if err == nil || a.recorded != 1 {
+			t.Fatalf("attempt %d: disconnect after acknowledgement lost it: recorded=%d err=%v", attempt, a.recorded, err)
+		}
+	}
 }

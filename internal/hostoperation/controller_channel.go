@@ -20,6 +20,7 @@ import (
 // Closing or losing the stream cancels native work but never clears its claim.
 type ControllerChannel struct {
 	activationProposed bool
+	restoreMode        bool
 	ctx                context.Context
 	cancel             context.CancelFunc
 	conn               net.Conn

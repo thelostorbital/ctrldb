@@ -18,6 +18,9 @@ func (c *ControllerChannel) queueProtection(frame ControllerFrame) bool {
 	c.operationMu.Lock()
 	defer c.operationMu.Unlock()
 	allowed := frame.Kind == "escrow" || frame.Kind == "storage" || frame.Kind == "access" || frame.Kind == "backup" || (frame.Kind == "activate" && c.activationProposed)
+	if c.restoreMode {
+		allowed = frame.Kind == "storage" || frame.Kind == "restore-base" || frame.Kind == "restore-pitr"
+	}
 	if !c.protectionReady || !allowed {
 		return false
 	}
@@ -98,6 +101,10 @@ func (c *ControllerChannel) ServeProtection(state *InitializedHost, configuratio
 				}{"HostControllerActivationResultV1", result, err == nil}) != nil || err != nil {
 					return errControllerChannel
 				}
+				// Keep the stream until the controller has processed the result
+				// and closes it, or the last ownership window lapses: an
+				// immediate disconnect could cancel that processing.
+				<-c.ctx.Done()
 				return nil
 			}
 			receipt, err := dispatchProtection(c, state, key, escrow, storage, access, frame)

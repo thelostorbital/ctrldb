@@ -44,15 +44,20 @@ func (e *deploymentLockWriteFailure) Format(s fmt.State, _ rune) {
 }
 
 type deploymentLockStore struct {
-	mu               sync.Mutex
-	read             *ReadClient
-	runtime          sdkRuntime
-	approval         control.DeploymentApproval
-	directory        control.StateDirectory
-	gate             deploymentLockStoreGate
-	original         control.BucketDescriptor
-	guardSHA256      string
-	owned            *control.BootstrapLockHandleV2
+	mu          sync.Mutex
+	read        *ReadClient
+	runtime     sdkRuntime
+	approval    control.DeploymentApproval
+	directory   control.StateDirectory
+	gate        deploymentLockStoreGate
+	original    control.BucketDescriptor
+	guardSHA256 string
+	owned       *control.BootstrapLockHandleV2
+	// ownedAccess is the guarded custody evidence of the write that produced
+	// owned, valid until ownedUntil; an immediate readback of that write reads
+	// the object again inside it instead of repeating the whole revalidation.
+	ownedAccess      deploymentControlAccess
+	ownedUntil       time.Time
 	last             time.Time
 	prepared         *deploymentLockPreparation
 	failed, released bool
@@ -152,6 +157,10 @@ func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRec
 	return observation, access, bytes.Clone(receipt), until, nil
 }
 
+// deploymentLockReadbackReuse bounds how long after a verified write its
+// custody evidence may serve a readback without a full gate revalidation.
+const deploymentLockReadbackReuse = 30 * time.Second
+
 func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {
 	if s == nil {
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
@@ -162,6 +171,26 @@ func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapL
 		s.prepared = nil
 		s.failed = true
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+	}
+	if s.owned != nil && !s.failed && ctx != nil && ctx.Err() == nil {
+		// The verified write established guarded custody seconds ago; the
+		// acquisition readback window (30 s) is shorter than a full gate
+		// revalidation on a loaded workstation. Re-read only the lock object
+		// within that unexpired evidence; any mismatch poisons the store.
+		at := s.read.clock().UTC()
+		if !at.Before(s.last) && at.Before(s.ownedUntil) && s.approval.ValidAt(at) && s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at) {
+			callCtx, done := context.WithTimeout(ctx, s.ownedUntil.Sub(at))
+			observation, err := s.read.observeDeploymentLock(callCtx, s.runtime, s.approval, s.ownedAccess)
+			canceled := callCtx.Err() != nil
+			done()
+			finished := s.read.clock().UTC()
+			if err != nil || canceled || finished.Before(at) || !finished.Before(s.ownedUntil) || !observation.freshFor(s.approval, s.original, finished) || !observation.exists || observation.handle.Descriptor != s.owned.Descriptor || !bytes.Equal(observation.handle.Bytes, s.owned.Bytes) {
+				s.failed = true
+				return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
+			}
+			s.last = finished
+			return cloneDeploymentLockHandle(observation.handle), nil
+		}
 	}
 	observed, _, _, _, err := s.observe(ctx, nil)
 	if err != nil {
@@ -313,6 +342,12 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 	s.released = next.State == control.LockStateReleased
 	v := cloneDeploymentLockHandle(verified)
 	s.owned = &v
+	// Only the immediate readback of this write may reuse its custody
+	// evidence; later reads revalidate the full gate.
+	s.ownedAccess, s.ownedUntil = access, until
+	if bound := final.Add(deploymentLockReadbackReuse); bound.Before(until) {
+		s.ownedUntil = bound
+	}
 	return cloneDeploymentLockHandle(verified), nil
 }
 

@@ -647,3 +647,51 @@ func TestDeploymentLockStorePinsFirstGuardAcrossRevalidation(t *testing.T) {
 		t.Fatal("changed guard dispatched", err)
 	}
 }
+
+// The acquisition readback must finish inside 30 s of the acquisition
+// timestamp, so the readback right after a verified write reads the lock
+// object inside that write's custody evidence instead of repeating the full
+// gate. Only that immediate readback is exempt; later reads revalidate.
+func TestDeploymentLockStoreImmediateReadbackReusesWriteCustody(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	if _, err := f.store.ReadExact(context.Background()); !errors.Is(err, control.ErrObjectNotFound) {
+		t.Fatal(err)
+	}
+	held, err := f.store.CreateHeld(context.Background(), f.records[0])
+	if err != nil {
+		t.Fatal("acquire", err)
+	}
+	calls := f.gate.calls
+	f.gate.deny = true
+	*f.now = f.now.Add(5 * time.Second)
+	observed, err := f.store.ReadExact(context.Background())
+	if err != nil || observed.Descriptor != held.Descriptor || !bytes.Equal(observed.Bytes, held.Bytes) || f.gate.calls != calls {
+		t.Fatal("immediate readback did not reuse write custody", err, f.gate.calls-calls)
+	}
+	*f.now = f.now.Add(deploymentLockReadbackReuse)
+	if _, err := f.store.ReadExact(context.Background()); err == nil || f.gate.calls != calls+1 || !f.store.failed {
+		t.Fatal("later readback skipped the gate", err, f.gate.calls-calls)
+	}
+}
+
+func TestDeploymentLockStoreImmediateReadbackRefusesReplacedRecord(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+		t.Fatal("acquire", err)
+	}
+	// Another writer replaces the lock object after verification.
+	raw, err := os.ReadFile(f.metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaced := strings.Replace(string(raw), `"125"`, `"999"`, 1)
+	if replaced == string(raw) {
+		t.Fatal("fixture generation missing")
+	}
+	if err := os.WriteFile(f.metadata, []byte(replaced), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.ReadExact(context.Background()); err == nil || !f.store.failed {
+		t.Fatal("replaced record accepted", err)
+	}
+}

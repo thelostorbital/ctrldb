@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,6 +118,23 @@ type Request struct {
 // targets require the separate adoption workflow; this create plan never adopts
 // or schedules deletion of them.
 func Compile(r Request) (Plan, error) {
+	return compile(r, nil)
+}
+
+// RestoreTargetResources are the only resources a restore rehearsal creates
+// from its derived plan; everything else in that plan belongs to the source
+// deployment and already exists.
+var RestoreTargetResources = []string{"host-identity", "host-read-role", "admin-firewall", "address", "backup", "data-disk", "boot-disk", "instance"}
+
+// CompileRestoreTarget renders the reviewed requests of an isolated restore
+// target from its derived configuration (DeriveRestoreTarget). Only the
+// target's own resources must be absent; the shared network, subnets and
+// source storage of the deployment exist and are never part of its requests.
+func CompileRestoreTarget(r Request) (Plan, error) {
+	return compile(r, RestoreTargetResources)
+}
+
+func compile(r Request, scope []string) (Plan, error) {
 	c, v := r.Configuration, r.Inventory
 	if c.Revision() == "" || !v.FreshAt(r.Now) || r.Account == "" || v.Account() != r.Account || v.ManifestSHA256() != c.Revision() || v.Project() != c.Project() || v.Region() != c.Region() || v.Zone() != c.Zone() {
 		return Plan{}, rejected("fresh matching account, manifest and inventory required")
@@ -135,7 +153,19 @@ func Compile(r Request) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	if err := validateNewResourceNames(c, resources, v); err != nil {
+	checked := resources
+	if scope != nil {
+		checked = nil
+		for _, resource := range resources {
+			if slices.Contains(scope, resource.ID) {
+				checked = append(checked, resource)
+			}
+		}
+		if len(checked) != len(scope) {
+			return Plan{}, rejected("restore target resources")
+		}
+	}
+	if err := validateNewResourceNames(c, checked, v); err != nil {
 		return Plan{}, err
 	}
 	expires := v.ValidUntil().UTC()

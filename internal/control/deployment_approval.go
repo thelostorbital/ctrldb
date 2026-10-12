@@ -23,6 +23,7 @@ type DeploymentApproval struct {
 	validatedSHA256 [sha256.Size]byte
 	reviewedPlan    provision.Plan
 	teardown        *provision.TeardownReview
+	restore         *provision.RestoreReview
 }
 type deploymentApprovalRecord struct {
 	Schema             string                    `json:"schema"`
@@ -140,6 +141,36 @@ func PrepareTeardownApproval(review []byte, operation, account, approvedHash, en
 	return DeploymentApproval{record: record, document: raw, validatedSHA256: sha256.Sum256(raw), teardown: &r}, nil
 }
 
+// PrepareRestoreApproval binds one operator approval to an exact restore
+// review: its digest, the budget ceiling it states and its validity.
+func PrepareRestoreApproval(review []byte, operation, account, approvedHash, environment string, at time.Time) (DeploymentApproval, error) {
+	fail := func() (DeploymentApproval, error) {
+		return DeploymentApproval{}, invalidBootstrapRecord("restore approval binding")
+	}
+	r, err := provision.ParseRestoreReview(review)
+	if err != nil {
+		return fail()
+	}
+	digest, err := r.SHA256()
+	if err != nil || !validUTC(at) || !r.ValidAt(at) || operation != r.OperationID || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != r.Account || approvedHash != digest || environment != r.Environment {
+		return fail()
+	}
+	stepsHash, err := hashJSON(provision.RestoreTargetResources)
+	if err != nil {
+		return fail()
+	}
+	record := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.RestoreWorkflowID, OperationID: operation, Account: account, Project: r.Project, Environment: r.Environment, PlanID: "restore-" + digest[:16], PlanDocumentSHA256: digest, PlanBytesSHA256: digest, StepsSHA256: stepsHash, Plan: bytes.Clone(review), ApprovedAt: at, ValidUntil: r.ValidUntil}
+	record.ApprovalSHA256, err = hashJSON(record)
+	if err != nil {
+		return fail()
+	}
+	raw, err := json.Marshal(record)
+	if err != nil || len(raw) > MaxEnvelopeBytes {
+		return fail()
+	}
+	return DeploymentApproval{record: record, document: raw, validatedSHA256: sha256.Sum256(raw), restore: &r}, nil
+}
+
 func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 	fail := func() (DeploymentApproval, error) {
 		return DeploymentApproval{}, invalidBootstrapRecord("deployment approval document")
@@ -152,6 +183,16 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&r) != nil {
 		return fail()
+	}
+	if r.WorkflowID == domain.RestoreWorkflowID {
+		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
+			return fail()
+		}
+		expected, err := PrepareRestoreApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
+		if err != nil || !bytes.Equal(expected.document, raw) {
+			return fail()
+		}
+		return expected, nil
 	}
 	if r.WorkflowID == domain.TeardownWorkflowID {
 		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
@@ -213,6 +254,18 @@ func (a DeploymentApproval) ReviewedPlan() (provision.Plan, error) {
 
 // WorkflowID names the approved operation kind; it is part of the sealed bytes.
 func (a DeploymentApproval) WorkflowID() string { return a.record.WorkflowID }
+
+// ReviewedRestore returns the immutable restore review validated at approval.
+func (a DeploymentApproval) ReviewedRestore() (provision.RestoreReview, error) {
+	if a.record.WorkflowID != domain.RestoreWorkflowID || a.restore == nil || !a.ValidAt(a.record.ApprovedAt) {
+		return provision.RestoreReview{}, invalidBootstrapRecord("reviewed restore changed")
+	}
+	raw, err := json.Marshal(*a.restore)
+	if err != nil || !bytes.Equal(raw, a.record.Plan) {
+		return provision.RestoreReview{}, invalidBootstrapRecord("reviewed restore changed")
+	}
+	return *a.restore, nil
+}
 
 // ReviewedTeardown returns the immutable teardown review validated at
 // construction/import. Provisioning approvals refuse.

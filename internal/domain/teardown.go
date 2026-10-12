@@ -8,8 +8,13 @@ package domain
 // class and never selects the permanent control or audit buckets.
 const TeardownWorkflowID = "WF-TEARDOWN-01"
 
+// RestoreWorkflowID identifies an isolated restore rehearsal of a completed
+// deployment. It creates, verifies and deletes only its own temporary target
+// and copy; it never writes the source deployment or its backups.
+const RestoreWorkflowID = "WF-RESTORE-01"
+
 // DeploymentWorkflowID reports whether id names an operation that may hold a
 // deployment environment lock. The set is closed; unknown ids fail closed.
 func DeploymentWorkflowID(id string) bool {
-	return id == ProvisioningWorkflowID || id == TeardownWorkflowID
+	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID
 }

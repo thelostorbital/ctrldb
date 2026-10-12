@@ -35,7 +35,26 @@ type releasedDeploymentStorage struct {
 	failed   bool
 }
 
-// openReleasedDeploymentStorage binds a current teardown approval to the
+// releasedBinding is what a later operation's review states about the
+// completed apply it acts on.
+type releasedBinding struct {
+	ApplyOperationID, ApplyApprovalSHA256, ProjectNumber string
+	ApplyPlan                                            []byte
+}
+
+// releasedOperationBinding admits only the reviewed post-release workflows:
+// disposable teardown and isolated restore rehearsal.
+func releasedOperationBinding(a control.DeploymentApproval) (releasedBinding, error) {
+	if teardown, err := a.ReviewedTeardown(); err == nil {
+		return releasedBinding{teardown.ApplyOperationID, teardown.ApplyApprovalSHA256, teardown.ProjectNumber, teardown.ApplyPlan}, nil
+	}
+	if restore, err := a.ReviewedRestore(); err == nil {
+		return releasedBinding{restore.ApplyOperationID, restore.ApplyApprovalSHA256, restore.ProjectNumber, restore.ApplyPlan}, nil
+	}
+	return releasedBinding{}, errReleasedDeploymentStorage
+}
+
+// openReleasedDeploymentStorage binds a current teardown or restore approval to the
 // completed apply it reviews. The apply approval must hash to the reviewed
 // digest and carry the reviewed plan; the control creation record is
 // validated against that approval at its own historical lifetime.
@@ -45,7 +64,7 @@ func openReleasedDeploymentStorage(c *ReadClient, a control.DeploymentApproval, 
 		return fail()
 	}
 	at := c.clock().UTC()
-	review, err := a.ReviewedTeardown()
+	review, err := releasedOperationBinding(a)
 	if err != nil || !a.ValidAt(at) {
 		return fail()
 	}

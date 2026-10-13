@@ -12,34 +12,35 @@ import (
 )
 
 // drProvider simulates Storage Transfer, IAM and Storage as observed. Every
-// mutation and wait is logged so tests can prove ordering and no retries.
+// mutation is logged so tests can prove ordering and no retries.
 type drProvider struct {
 	now                      time.Time
 	agent                    string
 	policy                   map[string]any
 	job                      map[string]any
-	operationAfter           int
-	jobReads                 int
-	status                   string
+	operation                map[string]any
 	home, dr                 []drTransferObject
 	log                      []string
 	failMutation             string
 	foreignJob, noDelegation bool
+	changedReadback          bool
+	slowCreate               time.Duration
 }
 
 func newDRProvider() *drProvider {
-	objects := []drTransferObject{{"staging/2026-10-06T20:30:00Z.pbm.json", "812", "AAAAAA=="}, {"staging/2026-10-06T20:30:00Z/rs0/metadata.json.s2", "4096", "BBBBBB=="}}
-	return &drProvider{now: time.Date(2026, 10, 6, 21, 0, 0, 0, time.UTC), agent: "project-123456789012@storage-transfer-service.iam.gserviceaccount.com", policy: map[string]any{"etag": "BwXz"}, operationAfter: 2, status: "SUCCESS", home: objects, dr: append([]drTransferObject(nil), objects...)}
+	objects := []drTransferObject{{"staging/2026-10-06T20:30:00Z.pbm.json", "812", "AAAAAA==", "2026-10-06T20:31:00.123Z"}, {"staging/2026-10-06T20:30:00Z/rs0/metadata.json.s2", "4096", "BBBBBB==", "2026-10-06T20:31:00+00:00"}}
+	return &drProvider{now: time.Date(2026, 10, 6, 21, 0, 30, 0, time.UTC), agent: "project-123456789012@storage-transfer-service.iam.gserviceaccount.com", policy: map[string]any{"etag": "BwXz"}, home: objects, dr: append([]drTransferObject(nil), objects...)}
+}
+
+// run starts the job's first operation at the provider's current time.
+func (m *drProvider) run(done bool, status string) {
+	m.job["latestOperationName"] = "transferOperations/transferJobs-ctrldb-1"
+	m.operation = map[string]any{"name": "transferOperations/transferJobs-ctrldb-1", "done": done, "metadata": map[string]any{"status": status, "transferJobName": m.job["name"], "startTime": m.now.Format(time.RFC3339), "counters": map[string]any{"objectsCopiedToSink": "2"}}}
 }
 
 func (m *drProvider) ops() drTransferOperations {
 	return drTransferOperations{
-		now: func() time.Time { return m.now },
-		wait: func(_ context.Context, d time.Duration) error {
-			m.log = append(m.log, "wait:"+d.String())
-			m.now = m.now.Add(d)
-			return nil
-		},
+		now:   func() time.Time { return m.now },
 		stage: func(string) {},
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			m.log = append(m.log, "read:"+t.Kind)
@@ -53,14 +54,17 @@ func (m *drProvider) ops() drTransferOperations {
 				if m.foreignJob {
 					v = map[string]any{"name": t.Name}
 				} else if m.job != nil {
-					m.jobReads++
-					if m.jobReads >= m.operationAfter {
-						m.job["latestOperationName"] = "transferOperations/transferJobs-ctrldb-1"
+					job := map[string]any{}
+					for k, value := range m.job {
+						job[k] = value
 					}
-					v = m.job
+					if m.changedReadback {
+						job["status"] = "DISABLED"
+					}
+					v = job
 				}
 			case "operation":
-				v = map[string]any{"name": t.Name, "done": true, "metadata": map[string]any{"status": m.status, "transferJobName": m.job["name"], "counters": map[string]any{"objectsCopiedToSink": "2"}}}
+				v = m.operation
 			case "objects":
 				v = m.home
 				if t.Name == "example-project-ctrldb-dr" {
@@ -86,6 +90,7 @@ func (m *drProvider) ops() drTransferOperations {
 				raw, _ := json.Marshal(policy)
 				return raw, nil
 			}
+			m.now = m.now.Add(m.slowCreate)
 			request["creationTime"] = m.now.Format(time.RFC3339)
 			m.job = request
 			raw, _ := json.Marshal(request)
@@ -106,28 +111,32 @@ func drFixture(t *testing.T) (drTransferSettings, func(*drProvider) (DeploymentD
 	}
 }
 
-func TestDRTransferDelegatesWaitsCreatesAndProvesFirstRun(t *testing.T) {
+func TestDRTransferDelegatesThenSchedulesTheFirstRunAfterPropagation(t *testing.T) {
 	settings, run := drFixture(t)
 	m := newDRProvider()
 	got, err := run(m)
 	if err != nil {
 		t.Fatal(err, m.log)
 	}
-	if !got.CopyVerified || got.Objects != 2 || !strings.HasPrefix(got.Operation, "transferOperations/") || got.Agent != m.agent {
-		t.Fatal("incomplete proof", got)
+	// 21:00:30 + 7 min rounds up to the next whole minute.
+	if want := time.Date(2026, 10, 6, 21, 8, 0, 0, time.UTC); !got.FirstRun.Equal(want) || got.Schema != "DeploymentDRTransferV2" || got.JobSHA256 != backupHash(got.JobBody) || got.Agent != m.agent {
+		t.Fatal("incomplete record", got)
 	}
 	order := strings.Join(m.log, ",")
-	delegate, propagate, create := strings.Index(order, "mutate:dr-transfer-delegation"), strings.Index(order, "wait:"+drTransferPropagation.String()), strings.Index(order, "mutate:dr-transfer-job")
-	if delegate < 0 || propagate < delegate || create < propagate || strings.Count(order, "mutate:") != 2 {
-		t.Fatal("job created before the delegation could propagate", m.log)
+	delegate, create := strings.Index(order, "mutate:dr-transfer-delegation"), strings.Index(order, "mutate:dr-transfer-job")
+	if delegate < 0 || create < delegate || strings.Count(order, "mutate:") != 2 || !strings.HasSuffix(order, "mutate:dr-transfer-job,read:job") {
+		t.Fatal("job not created once after the delegation and read back", m.log)
 	}
 	var job drTransferJob
 	raw, _ := json.Marshal(m.job)
 	if json.Unmarshal(raw, &job) != nil || job.Schedule.RepeatInterval != "3600s" || job.Status != "ENABLED" || job.ServiceAccount != settings.transferEmail || job.TransferSpec.Options.DeleteSource || !job.TransferSpec.Options.DeleteSinkOnly || job.TransferSpec.Source.Path != settings.prefix || job.TransferSpec.Sink.Bucket != settings.dr {
 		t.Fatal("unreviewed job", m.job)
 	}
-	if _, ok := m.job["schedule"].(map[string]any)["startTimeOfDay"]; ok {
-		t.Fatal("first run deferred to a later day")
+	if job.Schedule.Start != (drTransferDate{2026, 10, 6}) || job.Schedule.StartTime != (drTransferTimeOfDay{21, 8}) {
+		t.Fatal("first run not scheduled after propagation", job.Schedule)
+	}
+	if late := drTransferFirstRun(time.Date(2026, 10, 6, 23, 55, 0, 0, time.UTC)); !late.Equal(time.Date(2026, 10, 7, 0, 2, 0, 0, time.UTC)) {
+		t.Fatal("first run must move to the next day", late)
 	}
 }
 
@@ -145,11 +154,8 @@ func TestDRTransferRefusesWithoutRetry(t *testing.T) {
 		"uncertain delegate":  {func(m *drProvider) { m.failMutation = "dr-transfer-delegation" }, 1},
 		"delegation not seen": {func(m *drProvider) { m.noDelegation = true }, 1},
 		"uncertain job":       {func(m *drProvider) { m.failMutation = "dr-transfer-job" }, 2},
-		"never started":       {func(m *drProvider) { m.operationAfter = 1 << 30 }, 2},
-		"run failed":          {func(m *drProvider) { m.status = "FAILED" }, 2},
-		"missing DR object":   {func(m *drProvider) { m.dr = m.dr[:1] }, 2},
-		"changed DR object":   {func(m *drProvider) { m.dr[1].CRC32C = "CCCCCC==" }, 2},
-		"empty home":          {func(m *drProvider) { m.home, m.dr = nil, nil }, 2},
+		"changed job":         {func(m *drProvider) { m.changedReadback = true }, 2},
+		"created too late":    {func(m *drProvider) { m.slowCreate = drTransferPropagation + time.Minute }, 2},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -165,6 +171,56 @@ func TestDRTransferRefusesWithoutRetry(t *testing.T) {
 				t.Fatal("continued after an uncertain mutation", m.log)
 			}
 		})
+	}
+}
+
+func TestDRCopyCheckReportsTheFirstRunWithoutChangingAnything(t *testing.T) {
+	settings, run := drFixture(t)
+	cases := map[string]struct {
+		setup func(*drProvider)
+		state string
+	}{
+		"not yet started":   {func(m *drProvider) { m.now = m.now.Add(10 * time.Minute) }, "pending"},
+		"never started":     {func(m *drProvider) { m.now = m.now.Add(drTransferPropagation + drTransferStartWait + time.Minute) }, "failed"},
+		"running":           {func(m *drProvider) { m.run(false, "IN_PROGRESS") }, "pending"},
+		"stalled":           {func(m *drProvider) { m.run(false, "IN_PROGRESS"); m.now = m.now.Add(drTransferRunWait) }, "failed"},
+		"run failed":        {func(m *drProvider) { m.run(true, "FAILED") }, "failed"},
+		"copied":            {func(m *drProvider) { m.run(true, "SUCCESS") }, "verified"},
+		"missing DR object": {func(m *drProvider) { m.run(true, "SUCCESS"); m.dr = m.dr[:1] }, "failed"},
+		"changed DR object": {func(m *drProvider) { m.run(true, "SUCCESS"); m.dr[1].CRC32C = "CCCCCC==" }, "failed"},
+		"empty home":        {func(m *drProvider) { m.run(true, "SUCCESS"); m.home, m.dr = nil, nil }, "failed"},
+		"newer home object": {func(m *drProvider) {
+			m.run(true, "SUCCESS")
+			m.home = append(m.home, drTransferObject{"staging/pbmPitr/later.oplog", "10", "DDDDDD==", m.now.Add(time.Minute).Format(time.RFC3339)})
+		}, "verified"},
+		"changed job": {func(m *drProvider) { m.job["status"] = "DISABLED" }, "failed"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := newDRProvider()
+			record, err := run(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := len(m.log)
+			tc.setup(m)
+			got, err := checkDRCopy(m.ops(), settings, record)
+			if err != nil || got.State != tc.state {
+				t.Fatal("state", got, err)
+			}
+			if tc.state == "verified" && got.Objects != 2 {
+				t.Fatal("copied objects", got)
+			}
+			if strings.Contains(strings.Join(m.log[before:], ","), "mutate:") {
+				t.Fatal("verification mutated", m.log)
+			}
+		})
+	}
+	m := newDRProvider()
+	record, _ := run(m)
+	record.JobBody = []byte(`{}`)
+	if _, err := checkDRCopy(m.ops(), settings, record); err == nil {
+		t.Fatal("altered record accepted")
 	}
 }
 

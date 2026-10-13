@@ -17,7 +17,7 @@ func TestDeploymentClosureRequiresVerifiedActivation(t *testing.T) {
 		"not enrolled":    {provider: &approvedPrivateNetwork{phase: "application-firewall-verified", hostSession: session}},
 		"no alerts":       {HostEnrollment: []byte("{}"), provider: &approvedPrivateNetwork{phase: "host-activated", hostSession: session}},
 		"no DR copy":      {HostEnrollment: []byte("{}"), provider: &approvedPrivateNetwork{phase: "monitoring-installed", hostSession: session}},
-		"no app firewall": {HostEnrollment: []byte("{}"), provider: &approvedPrivateNetwork{phase: "dr-transfer-verified", hostSession: session}},
+		"no app firewall": {HostEnrollment: []byte("{}"), provider: &approvedPrivateNetwork{phase: "dr-transfer-created", hostSession: session}},
 		"enrolled only":   {HostEnrollment: []byte("{}"), provider: &approvedPrivateNetwork{phase: "host-enrolled", hostSession: session}},
 		"poisoned":        {HostEnrollment: []byte("{}"), provider: &approvedPrivateNetwork{phase: "application-firewall-verified", failed: true, hostSession: session}},
 		"already closing": {HostEnrollment: []byte("{}"), provider: &approvedPrivateNetwork{phase: "application-firewall-verified", closing: true, hostSession: session}},

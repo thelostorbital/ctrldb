@@ -39,23 +39,31 @@ under the same environment lock:
    requires the original transfer identity to still have an empty IAM policy,
    and no job with the operation's name to exist.
 2. It grants that agent `roles/iam.serviceAccountTokenCreator` on the transfer
-   identity, conditioned on the observed etag. It reads the grant back and waits
-   seven minutes, the documented maximum IAM propagation time.
+   identity, conditioned on the observed etag, and reads the grant back.
 3. It creates one job, `transferJobs/ctrldb-<env>-dr-<operation digest>`. The
    job runs as the transfer identity, copies `<prefix>/` from home to DR with
    `overwriteWhen=DIFFERENT`, removes sink-only objects so they become retained
    noncurrent DR versions, and never deletes from home. Storage Transfer keeps a
    deleted job's name reserved for 30 days, so each operation uses a new name.
-4. The job has no start time of day. Its first run therefore starts at creation
-   and repeats every `pbm.replication.schedule`, which must be 1 to 24 whole
-   hours (D-126; Storage Transfer cannot repeat more often than hourly). Apply
-   waits for that first run to report `SUCCESS` with no failed objects. It then
-   requires every home object under the prefix, including the activation base
-   backup, to exist in DR with the same size and CRC32C.
+4. The job's first run is scheduled for the first whole UTC minute at least
+   seven minutes (the documented maximum IAM propagation time) after the grant
+   was read back, so apply does not wait for propagation. It then repeats every
+   `pbm.replication.schedule`, which must be 1 to 24 whole hours (D-126;
+   Storage Transfer cannot repeat more often than hourly). Apply reads the
+   created job back once and records it.
 
 Each mutation is admitted against current ownership and cost, recorded before
 dispatch, and sent once. An ambiguous or failed step stops apply with the lock
-held. Closure requires the verified copy.
+held. Closure requires the created and read-back job.
+
+`ctrldb provision verify` later proves the first run, reading only. It requires
+the recorded job unchanged and enabled, its first run to have started within 20
+minutes of the schedule and finished within 40 minutes with `SUCCESS` and no
+failed objects, and every home object created before that run started,
+including the activation base backup, to exist in DR with the same size and
+CRC32C. Newer home objects belong to the next run. A run that has not started or
+finished yet within those bounds is reported pending; anything else is reported
+failed. Verify changes nothing.
 
 ## What these checks do not establish
 

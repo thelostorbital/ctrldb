@@ -92,9 +92,9 @@ def observe(root, target):
                 request = m.StorageObjectsListRequest(bucket=bucket, prefix=prefix, pageToken=token, maxResults=1000)
                 page = json.loads(encoding.MessageToJson(client.objects.List(request)))
                 for item in page.get("items", []):
-                    if not item.get("name", "").startswith(prefix) or not item.get("crc32c") or "size" not in item:
+                    if not item.get("name", "").startswith(prefix) or not item.get("crc32c") or "size" not in item or not item.get("timeCreated"):
                         raise ValueError("unexpected object")
-                    objects.append(dict(name=item["name"], size=str(item["size"]), crc32c=item["crc32c"]))
+                    objects.append(dict(name=item["name"], size=str(item["size"]), crc32c=item["crc32c"], created=item["timeCreated"]))
                     if len(objects) > MAX_OBJECTS:
                         raise ValueError("object limit")
                 token = page.get("nextPageToken")

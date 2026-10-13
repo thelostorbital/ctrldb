@@ -31,7 +31,7 @@ the host identity the add-only escrow writer role
 `roles/secretmanager.secretAccessor`. Nothing else is granted, and the
 workstation account never reads a payload.
 
-After the DR copy is verified, apply creates the application firewall
+After the DR copy job is created and read back, apply creates the application firewall
 `<instance>-app`. It allows only the declared service accounts to reach the
 database host's service account on TCP 27017, with logging enabled. Before
 dispatch, the rule's sources must equal the CA secret's readers and its target

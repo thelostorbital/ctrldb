@@ -251,9 +251,8 @@ firewall; boot and data disks; private VM; host resource access; signed host
 installation; data volume; host runtime; credential escrow; protected home and
 DR backup storage with deny policies; the host metric-writer grant; controller
 enrollment; initialization with escrow, storage, application access and backup protection and the
-independent PITR byte check; activation; host metric descriptors, the first
-host heartbeat and the reviewed alert policies; the verified hourly DR copy
-([details](backup-protection-evidence.md#independent-dr-copy)); the logged
+independent PITR byte check; activation; host metric descriptors and the reviewed alert policies; the
+hourly DR copy job ([details](backup-protection-evidence.md#independent-dr-copy)); the logged
 application firewall ([details](application-access.md)); and closure. Each stage revalidates
 approval, ownership, permissions and cost, records intent before dispatch, and
 reads its result back once. Resources this apply already created and read back
@@ -287,6 +286,34 @@ every record under `--state-dir` is preserved. Follow the
 fixture provider and loopback host transports. Live acceptance in a disposable
 project, including reboot, delivered-alert proof and a connection from a real
 application VM, is still required.
+
+## Verify a completed deployment
+
+Apply ends once MongoDB runs, is protected and has one verified backup. It does
+not wait for the first DR copy run or the host's first heartbeat. Check them
+afterwards, reading only:
+
+```sh
+ctrldb provision verify --state-dir /abs/state --apply-operation op-<id> \
+  --gcloud /abs/path/to/gcloud
+```
+
+Verify reads the completed apply's own records and reports three checks:
+
+- **DR copy:** the recorded job's first run copied every home backup object
+  from before it started ([details](backup-protection-evidence.md#independent-dr-copy)).
+- **Heartbeat:** the original VM's own `heartbeat{vm=<name>:<id>}` is at most 15
+  minutes old.
+- **Alerts:** exactly the alert policies apply installed are present and
+  enabled. No notification is sent.
+
+Each check is `verified`, `pending` or `failed`. It exits 0 when all are
+verified, 8 while any is still pending (run it again later; the first DR run
+is scheduled about seven minutes after apply creates the job), and 7 when any
+failed. A failed check leaves the deployment in place; nothing is torn down,
+retried or replaced. Follow the [incident procedure](incident-recovery.md).
+
+**Verification status:** exercised against the fixture provider only.
 
 ## Delete a disposable deployment
 

@@ -86,9 +86,10 @@ environment lock:
     `backup_last_exit` first appears only after the first nightly run. Matching
     existing descriptors are reused; a different existing descriptor stops the
     apply. The host account therefore never needs descriptor permissions.
-2. It waits, reading only, up to 15 minutes until every descriptor is listed
-    and the activated VM's own `heartbeat{vm=<name>:<id>}` has arrived. Only the
-    installed health timer publishes that series.
+2. It waits, reading only, up to 10 minutes until every descriptor is listed.
+    It does not wait for the activated VM's own `heartbeat{vm=<name>:<id>}`,
+    which only the installed health timer publishes; `ctrldb provision verify`
+    observes it afterwards.
 3. Each manifest email maps to exactly one enabled, configured email channel.
     A missing one is created; two candidates stop the apply. Existing channels
     are only referenced, never changed or test-sent.

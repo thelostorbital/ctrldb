@@ -46,6 +46,7 @@ var alertingChargesFrom = time.Date(2027, 9, 1, 0, 0, 0, 0, time.UTC)
 type DeploymentMonitoring struct {
 	Schema         string   `json:"schema"`
 	PoliciesSHA256 string   `json:"policiesSHA256"`
+	VM             string   `json:"vm"`
 	Policies       []string `json:"policies"`
 	Channels       []string `json:"channels"`
 	CreatedEmail   []string `json:"createdEmailChannels"`
@@ -189,9 +190,13 @@ func parseMonitoringPublished(raw []byte, t monitoringPublishedTarget) (monitori
 // monitoringPollInterval paces the read-only wait for host publication.
 var monitoringPollInterval = 30 * time.Second
 
-// monitoringPublicationWait covers descriptor propagation and at least two
-// five-minute health timer runs on the activated host.
-const monitoringPublicationWait = 15 * time.Minute
+// monitoringPublicationWait bounds descriptor propagation. The first host
+// heartbeat is not awaited by apply; provision verify observes it.
+const monitoringPublicationWait = 10 * time.Minute
+
+// monitoringHeartbeatFresh is how recent a heartbeat must be for verify: two
+// five-minute health timer runs plus publication delay.
+const monitoringHeartbeatFresh = 15 * time.Minute
 
 type monitoringInsert func(kind, name string, body []byte) ([]byte, error)
 
@@ -221,9 +226,8 @@ func waitMonitoring(ctx context.Context, d time.Duration) error {
 
 // ensureHostMetrics makes every host gauge exist before a policy names it:
 // matching descriptors are reused, absent ones created once each, and any
-// different existing descriptor refuses. It then waits, read-only, for the
-// activated host's own heartbeat, which only the installed health timer
-// publishes for this VM's unique identity.
+// different existing descriptor refuses. It then waits, read-only, until every
+// descriptor is visible, because a policy cannot name an unknown metric.
 func ensureHostMetrics(ctx context.Context, ops monitoringOperations) error {
 	ops.stage("monitoring metric descriptors")
 	first, err := ops.published()
@@ -248,7 +252,7 @@ func ensureHostMetrics(ctx context.Context, ops monitoringOperations) error {
 			return errDeploymentMonitoring
 		}
 	}
-	ops.stage("monitoring descriptor propagation and host heartbeat")
+	ops.stage("monitoring descriptor propagation")
 	deadline := ops.now().Add(monitoringPublicationWait)
 	for {
 		seen, err := ops.published()
@@ -256,7 +260,7 @@ func ensureHostMetrics(ctx context.Context, ops monitoringOperations) error {
 			return errDeploymentMonitoring
 		}
 		now := ops.now()
-		ready := !seen.heartbeat.IsZero() && !seen.heartbeat.After(now.Add(time.Minute))
+		ready := true
 		for _, d := range hostoperation.MetricDescriptors() {
 			got, ok := seen.descriptors[d.Type]
 			if ok && !got.equal(metricDescriptorProjectionOf(d)) {
@@ -403,11 +407,12 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 	if err != nil {
 		return result, err
 	}
+	var probes []backupAccessProbe
 	for _, permission := range []string{"monitoring.metricDescriptors.create", "monitoring.metricDescriptors.list", "monitoring.timeSeries.list", "monitoring.notificationChannels.create", "monitoring.alertPolicies.create", "monitoring.alertPolicies.list"} {
-		probe := backupAccessProbe{Probe: IAMProbe{StepID: "monitoring", Principal: scope.Account, Permission: permission, FullResourceName: "//cloudresourcemanager.googleapis.com/projects/" + scope.Project, ResourceName: "projects/" + scope.Project, ResourceType: "cloudresourcemanager.googleapis.com/Project", ResourceService: "cloudresourcemanager.googleapis.com"}, Expectation: backupAccessGranted}
-		if _, err := reader.readDecision(ctx, probe); err != nil {
-			return result, err
-		}
+		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "monitoring", Principal: scope.Account, Permission: permission, FullResourceName: "//cloudresourcemanager.googleapis.com/projects/" + scope.Project, ResourceName: "projects/" + scope.Project, ResourceType: "cloudresourcemanager.googleapis.com/Project", ResourceService: "cloudresourcemanager.googleapis.com"}, Expectation: backupAccessGranted})
+	}
+	if _, err := reader.readDecisions(ctx, probes); err != nil {
+		return result, err
 	}
 	insert := func(kind, name string, body []byte) ([]byte, error) {
 		id, err := newMonitoringRequestID()
@@ -486,6 +491,7 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 	if err != nil {
 		return result, err
 	}
+	result.VM = publishedTarget.VM
 	if g.journal.write("monitoring-installed", result) != nil || !p.current(ctx) {
 		return result, errDeploymentMonitoring
 	}
@@ -494,7 +500,7 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 }
 
 // installMonitoringPolicies is the provider-neutral installation: host gauges
-// and heartbeat first, then email channel mapping, then the reviewed policies
+// first, then email channel mapping, then the reviewed policies
 // for the original VM, each verified by an independent readback.
 func installMonitoringPolicies(ctx context.Context, ops monitoringOperations, config config.ProvisioningConfiguration, projectNumber, instanceID string) (result DeploymentMonitoring, err error) {
 	if err := ensureHostMetrics(ctx, ops); err != nil {
@@ -616,7 +622,7 @@ func installMonitoringPolicies(ctx context.Context, ops monitoringOperations, co
 		result.Channels = append(result.Channels, name)
 	}
 	slices.Sort(result.Channels)
-	result.Schema, result.PoliciesSHA256, result.ProtectionGaps = "DeploymentMonitoringV1", rendered.SHA256(), review.ProtectionGaps
+	result.Schema, result.PoliciesSHA256, result.ProtectionGaps = "DeploymentMonitoringV2", rendered.SHA256(), review.ProtectionGaps
 	if result.ProtectionGaps == nil {
 		result.ProtectionGaps = []string{}
 	}

@@ -22,6 +22,7 @@ type monitoringProvider struct {
 	now         time.Time
 	descriptors map[string]metricDescriptorProjection
 	pending     map[string]int
+	hidden      string
 	heartbeatAt time.Time
 	channels    []monitoringChannel
 	policies    []map[string]any
@@ -65,7 +66,7 @@ func (m *monitoringProvider) ops() monitoringOperations {
 		published: func() (monitoringPublication, error) {
 			out := monitoringPublication{descriptors: map[string]metricDescriptorProjection{}}
 			for k, v := range m.descriptors {
-				if m.pending[k] > 0 {
+				if k == m.hidden || m.pending[k] > 0 {
 					m.pending[k]--
 					continue
 				}
@@ -145,10 +146,9 @@ func (m *monitoringProvider) count(prefix string) int {
 	return n
 }
 
-func TestMonitoringInstallCreatesGaugesAwaitsHeartbeatThenPolicies(t *testing.T) {
+func TestMonitoringInstallCreatesGaugesAwaitsThemThenPolicies(t *testing.T) {
 	c, emails := monitoringStageConfiguration(t)
 	m := newMonitoringProvider()
-	m.heartbeatAt = m.now.Add(3 * time.Minute)
 	got, err := installMonitoringPolicies(context.Background(), m.ops(), c, "123456789012", "987654321012345678")
 	if err != nil {
 		t.Fatal(err)
@@ -158,9 +158,9 @@ func TestMonitoringInstallCreatesGaugesAwaitsHeartbeatThenPolicies(t *testing.T)
 	}
 	firstChannel := len(hostoperation.MetricDescriptors())
 	if !strings.HasPrefix(m.inserts[firstChannel], "alert-channel:") {
-		t.Fatal("channels or policies created before every gauge and the heartbeat were observed")
+		t.Fatal("channels or policies created before every gauge was observed")
 	}
-	if got.Schema != "DeploymentMonitoringV1" || len(got.CreatedEmail) != len(emails) || len(got.ProtectionGaps) != 1 || !strings.Contains(got.ProtectionGaps[0], "mobile") || got.PoliciesSHA256 == "" {
+	if got.Schema != "DeploymentMonitoringV2" || len(got.CreatedEmail) != len(emails) || len(got.ProtectionGaps) != 1 || !strings.Contains(got.ProtectionGaps[0], "mobile") || got.PoliciesSHA256 == "" {
 		t.Fatal("result does not record channels and the mobile gap", got)
 	}
 	// backup_failed has a zero threshold, which the provider omits; the
@@ -207,8 +207,9 @@ func TestMonitoringInstallRefusesWithoutRetry(t *testing.T) {
 			d := hostoperation.MetricDescriptors()[0]
 			m.descriptors[d.Type] = metricDescriptorProjection{Type: d.Type, MetricKind: "CUMULATIVE", ValueType: "DOUBLE", Labels: []metricLabel{{"check", "STRING"}}}
 		}, 0, 0},
-		"no heartbeat":     {func(m *monitoringProvider) {}, len(hostoperation.MetricDescriptors()), 0},
-		"future heartbeat": {func(m *monitoringProvider) { m.heartbeatAt = m.now.Add(time.Hour) }, len(hostoperation.MetricDescriptors()), 0},
+		"gauge never visible": {func(m *monitoringProvider) {
+			m.hidden = hostoperation.MetricDescriptors()[0].Type
+		}, len(hostoperation.MetricDescriptors()), 0},
 		"ambiguous channel": {func(m *monitoringProvider) {
 			m.heartbeatAt = m.now
 			for i := 0; i < 2; i++ {

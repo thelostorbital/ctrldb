@@ -87,7 +87,7 @@ func (r *approvedDeploymentPrerequisites) createApplicationFirewall(ctx context.
 	p := r.provider
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.failed || p.applicationFirewallStarted || p.phase != "dr-transfer-verified" || p.escrow == nil {
+	if p.failed || p.applicationFirewallStarted || p.phase != "dr-transfer-created" || p.escrow == nil {
 		return result, errApplicationFirewall
 	}
 	p.applicationFirewallStarted = true

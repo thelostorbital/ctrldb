@@ -33,17 +33,15 @@ var (
 	drTransferPrefix    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,510}/$`)
 )
 
-// Waits are read-only. IAM changes can take up to seven minutes to apply,
-// and the job's first run starts at creation, so the job is created only
-// after the delegation has had that long to propagate.
-var (
-	drTransferPropagation  = 7 * time.Minute
-	drTransferPollInterval = 30 * time.Second
-)
-
+// IAM changes can take up to seven minutes to apply, so the job's first run
+// is scheduled that long after the delegation is read back instead of apply
+// waiting for it. provision verify later proves the first run; a run that has
+// not started within drTransferStartWait, or finished within
+// drTransferRunWait after that, is reported failed.
 const (
-	drTransferStartWait = 20 * time.Minute
-	drTransferRunWait   = 40 * time.Minute
+	drTransferPropagation = 7 * time.Minute
+	drTransferStartWait   = 20 * time.Minute
+	drTransferRunWait     = 40 * time.Minute
 )
 
 type drTransferReadTarget struct {
@@ -122,9 +120,15 @@ type drTransferDate struct {
 	Day   int `json:"day"`
 }
 
-// drTransferJob is the exact create body. No startTimeOfDay: the first run
-// starts at creation, then every repeatInterval. The source is never deleted;
-// sink-only objects become noncurrent versions under the DR lifecycle.
+type drTransferTimeOfDay struct {
+	Hours   int `json:"hours"`
+	Minutes int `json:"minutes"`
+}
+
+// drTransferJob is the exact create body. The first run starts at the
+// scheduled UTC date and time of day, then every repeatInterval. The source is
+// never deleted; sink-only objects become noncurrent versions under the DR
+// lifecycle.
 type drTransferJob struct {
 	Name           string `json:"name"`
 	Description    string `json:"description"`
@@ -132,8 +136,9 @@ type drTransferJob struct {
 	ServiceAccount string `json:"serviceAccount"`
 	Status         string `json:"status"`
 	Schedule       struct {
-		Start          drTransferDate `json:"scheduleStartDate"`
-		RepeatInterval string         `json:"repeatInterval"`
+		Start          drTransferDate      `json:"scheduleStartDate"`
+		StartTime      drTransferTimeOfDay `json:"startTimeOfDay"`
+		RepeatInterval string              `json:"repeatInterval"`
 	} `json:"schedule"`
 	TransferSpec struct {
 		Source  drTransferGCS `json:"gcsDataSource"`
@@ -192,16 +197,30 @@ func drTransferConfiguration(c config.ProvisioningConfiguration) (drTransferSett
 	return drTransferSettings{p.Bucket, p.Replication.DRBucket, p.Prefix + "/", p.Replication.TransferServiceAccount, interval}, nil
 }
 
+// drTransferFirstRun is the first whole UTC minute at least the propagation
+// window after the delegation was read back.
+func drTransferFirstRun(delegated time.Time) time.Time {
+	at := delegated.UTC().Add(drTransferPropagation)
+	if t := at.Truncate(time.Minute); t.Before(at) {
+		return t.Add(time.Minute)
+	}
+	return at
+}
+
 // renderDRTransferJob binds the job name to the operation, because Storage
 // Transfer keeps a deleted job's name reserved for 30 days.
-func renderDRTransferJob(c config.ProvisioningConfiguration, s drTransferSettings, operationID string, start time.Time) ([]byte, string, error) {
+func renderDRTransferJob(c config.ProvisioningConfiguration, s drTransferSettings, operationID string, firstRun time.Time) ([]byte, string, error) {
 	digest := sha256.Sum256([]byte(operationID))
 	var job drTransferJob
 	job.Name = "transferJobs/ctrldb-" + c.Environment() + "-dr-" + hex.EncodeToString(digest[:6])
 	job.Description = "CtrlDB " + c.Environment() + " independent DR mirror"
 	job.ProjectID, job.ServiceAccount, job.Status = c.Project(), s.transferEmail, "ENABLED"
-	start = start.UTC()
+	start := firstRun.UTC()
+	if start.Second() != 0 || start.Nanosecond() != 0 {
+		return nil, "", errDeploymentDRTransfer
+	}
 	job.Schedule.Start = drTransferDate{start.Year(), int(start.Month()), start.Day()}
+	job.Schedule.StartTime = drTransferTimeOfDay{start.Hour(), start.Minute()}
 	job.Schedule.RepeatInterval = strconv.FormatInt(int64(s.interval/time.Second), 10) + "s"
 	job.TransferSpec.Source = drTransferGCS{s.home, s.prefix}
 	job.TransferSpec.Sink = drTransferGCS{s.dr, s.prefix}
@@ -215,47 +234,63 @@ func renderDRTransferJob(c config.ProvisioningConfiguration, s drTransferSetting
 }
 
 type drTransferObject struct {
-	Name   string `json:"name"`
-	Size   string `json:"size"`
-	CRC32C string `json:"crc32c"`
+	Name    string `json:"name"`
+	Size    string `json:"size"`
+	CRC32C  string `json:"crc32c"`
+	Created string `json:"created"`
 }
 
-// drCopyMatches requires a nonempty home prefix whose every object exists in
-// DR with the same size and checksum. Extra DR objects are allowed: they are
-// earlier mirror state retained by versioning, not missing protection.
-func drCopyMatches(home, dr []drTransferObject) bool {
-	if len(home) == 0 {
-		return false
-	}
+// drCopyMatches requires a nonempty set of home objects created before the
+// run started, each of which exists in DR with the same size and checksum.
+// Later home objects belong to the next run. Extra DR objects are allowed:
+// they are earlier mirror state retained by versioning, not missing
+// protection.
+func drCopyMatches(home, dr []drTransferObject, started time.Time) (int, bool) {
 	copied := map[string]drTransferObject{}
 	for _, o := range dr {
 		copied[o.Name] = o
 	}
+	n := 0
 	for _, o := range home {
-		if c, ok := copied[o.Name]; !ok || c != o {
-			return false
+		created, err := time.Parse(time.RFC3339Nano, o.Created)
+		if err != nil {
+			return 0, false
 		}
+		if !created.Before(started) {
+			continue
+		}
+		if c, ok := copied[o.Name]; !ok || c.Size != o.Size || c.CRC32C != o.CRC32C {
+			return 0, false
+		}
+		n++
 	}
-	return true
+	return n, n > 0
 }
 
-// DeploymentDRTransfer records the verified mirror. Policy and job presence
-// are not the proof; the matched first run is.
+// DeploymentDRTransfer records the created mirror. Policy and job presence
+// are not the proof; provision verify proves the matched first run.
 type DeploymentDRTransfer struct {
-	Schema       string `json:"schema"`
-	Job          string `json:"job"`
-	Operation    string `json:"operation"`
-	Agent        string `json:"agent"`
-	Objects      int    `json:"objects"`
-	JobSHA256    string `json:"jobSHA256"`
-	CopyVerified bool   `json:"copyVerified"`
+	Schema    string          `json:"schema"`
+	Job       string          `json:"job"`
+	Agent     string          `json:"agent"`
+	JobSHA256 string          `json:"jobSHA256"`
+	JobBody   json.RawMessage `json:"jobBody"`
+	FirstRun  time.Time       `json:"firstRun"`
+}
+
+// DRCopyCheck is one read-only observation of the mirror's first run. State
+// is verified, pending or failed; nothing is retried or replaced.
+type DRCopyCheck struct {
+	State     string `json:"state"`
+	Operation string `json:"operation,omitempty"`
+	Objects   int    `json:"objects,omitempty"`
+	Detail    string `json:"detail"`
 }
 
 // drTransferOperations are the reads, waits and single admitted mutation the
 // core uses; the gated caller binds them to the original lock and journal.
 type drTransferOperations struct {
 	now    func() time.Time
-	wait   func(context.Context, time.Duration) error
 	stage  func(string)
 	read   func(drTransferReadTarget) (json.RawMessage, error)
 	mutate func(kind, name, resource string, body []byte) ([]byte, error)
@@ -298,15 +333,15 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 	if err != nil {
 		return result, err
 	}
+	var probes []backupAccessProbe
 	for _, permission := range []string{"storagetransfer.jobs.create", "storagetransfer.jobs.get", "storagetransfer.operations.get", "storagetransfer.projects.getServiceAccount", "iam.serviceAccounts.getIamPolicy", "iam.serviceAccounts.setIamPolicy", "iam.serviceAccounts.actAs", "storage.objects.list"} {
-		probe := backupAccessProbe{Probe: IAMProbe{StepID: "dr-transfer", Principal: scope.Account, Permission: permission, FullResourceName: "//cloudresourcemanager.googleapis.com/projects/" + scope.Project, ResourceName: "projects/" + scope.Project, ResourceType: "cloudresourcemanager.googleapis.com/Project", ResourceService: "cloudresourcemanager.googleapis.com"}, Expectation: backupAccessGranted}
-		if _, err := reader.readDecision(ctx, probe); err != nil {
-			return result, err
-		}
+		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "dr-transfer", Principal: scope.Account, Permission: permission, FullResourceName: "//cloudresourcemanager.googleapis.com/projects/" + scope.Project, ResourceName: "projects/" + scope.Project, ResourceType: "cloudresourcemanager.googleapis.com/Project", ResourceService: "cloudresourcemanager.googleapis.com"}, Expectation: backupAccessGranted})
+	}
+	if _, err := reader.readDecisions(ctx, probes); err != nil {
+		return result, err
 	}
 	ops := drTransferOperations{
 		now:   func() time.Time { return c.clock().UTC() },
-		wait:  waitMonitoring,
 		stage: func(stage string) { p.stage = stage },
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			t.Account, t.Project, t.ProjectNumber = scope.Account, scope.Project, common.projectNumber
@@ -351,10 +386,10 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 	if err != nil {
 		return result, err
 	}
-	if g.journal.write("dr-transfer-verified", result) != nil || !p.current(ctx) {
+	if g.journal.write("dr-transfer-created", result) != nil || !p.current(ctx) {
 		return result, errDeploymentDRTransfer
 	}
-	p.phase = "dr-transfer-verified"
+	p.phase = "dr-transfer-created"
 	return result, nil
 }
 
@@ -386,7 +421,9 @@ type drTransferPolicy struct {
 }
 
 // installDRTransfer delegates the transfer identity to the project's
-// Storage Transfer agent, creates the hourly job and proves its first run.
+// Storage Transfer agent and creates the hourly job, whose first run is
+// scheduled after the delegation can have propagated. The first run itself is
+// proved later by checkDRCopy.
 func installDRTransfer(ctx context.Context, ops drTransferOperations, c config.ProvisioningConfiguration, s drTransferSettings, transferID, projectNumber, operationID string) (result DeploymentDRTransfer, err error) {
 	ops.stage("DR copy agent and initial state")
 	agentRaw, err := ops.read(drTransferReadTarget{Kind: "agent"})
@@ -404,7 +441,7 @@ func installDRTransfer(ctx context.Context, ops drTransferOperations, c config.P
 		// was changed outside this apply.
 		return result, errDeploymentDRTransfer
 	}
-	jobBody, jobName, err := renderDRTransferJob(c, s, operationID, ops.now())
+	_, jobName, err := renderDRTransferJob(c, s, operationID, drTransferFirstRun(ops.now()))
 	if err != nil {
 		return result, err
 	}
@@ -423,89 +460,105 @@ func installDRTransfer(ctx context.Context, ops drTransferOperations, c config.P
 	if !matchesDelegation(raw) {
 		return result, errDeploymentDRTransfer
 	}
-	ops.stage("DR copy delegation readback and propagation")
+	ops.stage("DR copy delegation readback")
 	if raw, err = ops.read(drTransferReadTarget{Kind: "identity-policy", Name: transferID}); err != nil || !matchesDelegation(raw) {
 		return result, errDeploymentDRTransfer
 	}
-	if err := ops.wait(ctx, drTransferPropagation); err != nil {
-		return result, errDeploymentDRTransfer
-	}
-	if raw, err = ops.read(drTransferReadTarget{Kind: "identity-policy", Name: transferID}); err != nil || !matchesDelegation(raw) {
-		return result, errDeploymentDRTransfer
+	// The propagation window starts at the readback that saw the delegation.
+	firstRun := drTransferFirstRun(ops.now())
+	jobBody, _, err := renderDRTransferJob(c, s, operationID, firstRun)
+	if err != nil {
+		return result, err
 	}
 	raw, err = ops.mutate("job", "dr-transfer-job", "", jobBody)
 	if err != nil {
 		return result, err
 	}
 	var want, got any
-	if json.Unmarshal(jobBody, &want) != nil || json.Unmarshal(raw, &got) != nil || !jsonContains(want, got) {
+	// A schedule already past at creation would move the first run to the
+	// next day.
+	if json.Unmarshal(jobBody, &want) != nil || json.Unmarshal(raw, &got) != nil || !jsonContains(want, got) || !ops.now().Before(firstRun) {
 		return result, errDeploymentDRTransfer
 	}
-	ops.stage("DR copy first run")
-	deadline := ops.now().Add(drTransferStartWait)
-	var operation string
-	for {
-		raw, err := ops.read(drTransferReadTarget{Kind: "job", Name: jobName})
-		var job struct {
-			Status, LatestOperationName string
-		}
-		if err != nil || json.Unmarshal(raw, &got) != nil || !jsonContains(want, got) || json.Unmarshal(raw, &job) != nil || job.Status != "ENABLED" {
-			return result, errDeploymentDRTransfer
-		}
-		if job.LatestOperationName != "" {
-			if !drTransferOperation.MatchString(job.LatestOperationName) {
-				return result, errDeploymentDRTransfer
-			}
-			operation = job.LatestOperationName
-			break
-		}
-		if !ops.now().Add(drTransferPollInterval).Before(deadline) {
-			return result, errDeploymentDRTransfer
-		}
-		if err := ops.wait(ctx, drTransferPollInterval); err != nil {
-			return result, errDeploymentDRTransfer
-		}
+	ops.stage("DR copy job readback")
+	raw, err = ops.read(drTransferReadTarget{Kind: "job", Name: jobName})
+	var job struct{ Status string }
+	if err != nil || json.Unmarshal(raw, &got) != nil || !jsonContains(want, got) || json.Unmarshal(raw, &job) != nil || job.Status != "ENABLED" {
+		return result, errDeploymentDRTransfer
 	}
-	deadline = ops.now().Add(drTransferRunWait)
-	for {
-		raw, err := ops.read(drTransferReadTarget{Kind: "operation", Name: operation})
-		var op struct {
-			Name     string          `json:"name"`
-			Done     bool            `json:"done"`
-			Error    json.RawMessage `json:"error"`
-			Metadata struct {
-				Status          string `json:"status"`
-				TransferJobName string `json:"transferJobName"`
-				Counters        struct {
-					Failed string `json:"objectsFromSourceFailed"`
-				} `json:"counters"`
-			} `json:"metadata"`
+	return DeploymentDRTransfer{Schema: "DeploymentDRTransferV2", Job: jobName, Agent: wantAgent, JobSHA256: backupHash(jobBody), JobBody: jobBody, FirstRun: firstRun}, nil
+}
+
+// checkDRCopy observes the recorded job's first run once, read-only. Unread
+// or inconsistent provider state is an error; an unfinished run within its
+// bounds is pending; a failed, late or mismatched run is failed.
+func checkDRCopy(ops drTransferOperations, s drTransferSettings, record DeploymentDRTransfer) (DRCopyCheck, error) {
+	var want, got any
+	if record.Schema != "DeploymentDRTransferV2" || !drTransferJobName.MatchString(record.Job) || backupHash(record.JobBody) != record.JobSHA256 || json.Unmarshal(record.JobBody, &want) != nil {
+		return DRCopyCheck{}, errDeploymentDRTransfer
+	}
+	now := ops.now()
+	ops.stage("DR copy job")
+	raw, err := ops.read(drTransferReadTarget{Kind: "job", Name: record.Job})
+	var job struct {
+		Status, LatestOperationName string
+	}
+	if err != nil || json.Unmarshal(raw, &got) != nil || json.Unmarshal(raw, &job) != nil {
+		return DRCopyCheck{}, errDeploymentDRTransfer
+	}
+	if !jsonContains(want, got) || job.Status != "ENABLED" {
+		return DRCopyCheck{State: "failed", Detail: "the DR copy job is missing, changed or not enabled"}, nil
+	}
+	if job.LatestOperationName == "" {
+		if now.Before(record.FirstRun.Add(drTransferStartWait)) {
+			return DRCopyCheck{State: "pending", Detail: "first run scheduled for " + record.FirstRun.Format(time.RFC3339)}, nil
 		}
-		if err != nil || json.Unmarshal(raw, &op) != nil || op.Name != operation || op.Metadata.TransferJobName != jobName || op.Error != nil {
-			return result, errDeploymentDRTransfer
+		return DRCopyCheck{State: "failed", Detail: "the first run did not start within " + drTransferStartWait.String() + " of its schedule"}, nil
+	}
+	if !drTransferOperation.MatchString(job.LatestOperationName) {
+		return DRCopyCheck{}, errDeploymentDRTransfer
+	}
+	operation := job.LatestOperationName
+	ops.stage("DR copy run")
+	raw, err = ops.read(drTransferReadTarget{Kind: "operation", Name: operation})
+	var op struct {
+		Name     string          `json:"name"`
+		Done     bool            `json:"done"`
+		Error    json.RawMessage `json:"error"`
+		Metadata struct {
+			Status          string    `json:"status"`
+			TransferJobName string    `json:"transferJobName"`
+			StartTime       time.Time `json:"startTime"`
+			Counters        struct {
+				Failed string `json:"objectsFromSourceFailed"`
+			} `json:"counters"`
+		} `json:"metadata"`
+	}
+	if err != nil || json.Unmarshal(raw, &op) != nil || op.Name != operation || op.Metadata.TransferJobName != record.Job || op.Metadata.StartTime.IsZero() {
+		return DRCopyCheck{}, errDeploymentDRTransfer
+	}
+	if op.Error != nil || (op.Done && (op.Metadata.Status != "SUCCESS" || (op.Metadata.Counters.Failed != "" && op.Metadata.Counters.Failed != "0"))) {
+		return DRCopyCheck{State: "failed", Operation: operation, Detail: "the run reported " + op.Metadata.Status}, nil
+	}
+	if !op.Done {
+		if now.Before(op.Metadata.StartTime.Add(drTransferRunWait)) {
+			return DRCopyCheck{State: "pending", Operation: operation, Detail: "the run started at " + op.Metadata.StartTime.UTC().Format(time.RFC3339)}, nil
 		}
-		if op.Done {
-			if op.Metadata.Status != "SUCCESS" || (op.Metadata.Counters.Failed != "" && op.Metadata.Counters.Failed != "0") {
-				return result, errDeploymentDRTransfer
-			}
-			break
-		}
-		if !ops.now().Add(drTransferPollInterval).Before(deadline) {
-			return result, errDeploymentDRTransfer
-		}
-		if err := ops.wait(ctx, drTransferPollInterval); err != nil {
-			return result, errDeploymentDRTransfer
-		}
+		return DRCopyCheck{State: "failed", Operation: operation, Detail: "the run did not finish within " + drTransferRunWait.String()}, nil
 	}
 	ops.stage("DR copy object comparison")
 	var home, dr []drTransferObject
 	raw, err = ops.read(drTransferReadTarget{Kind: "objects", Name: s.home, Prefix: s.prefix})
 	if err != nil || json.Unmarshal(raw, &home) != nil {
-		return result, errDeploymentDRTransfer
+		return DRCopyCheck{}, errDeploymentDRTransfer
 	}
 	raw, err = ops.read(drTransferReadTarget{Kind: "objects", Name: s.dr, Prefix: s.prefix})
-	if err != nil || json.Unmarshal(raw, &dr) != nil || !drCopyMatches(home, dr) {
-		return result, errDeploymentDRTransfer
+	if err != nil || json.Unmarshal(raw, &dr) != nil {
+		return DRCopyCheck{}, errDeploymentDRTransfer
 	}
-	return DeploymentDRTransfer{Schema: "DeploymentDRTransferV1", Job: jobName, Operation: operation, Agent: wantAgent, Objects: len(home), JobSHA256: backupHash(jobBody), CopyVerified: true}, nil
+	n, ok := drCopyMatches(home, dr, op.Metadata.StartTime)
+	if !ok {
+		return DRCopyCheck{State: "failed", Operation: operation, Detail: "a home backup object from before the run is missing or different in DR"}, nil
+	}
+	return DRCopyCheck{State: "verified", Operation: operation, Objects: n, Detail: "every home backup object from before the run matches in DR"}, nil
 }

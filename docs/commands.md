@@ -447,8 +447,9 @@ stale, or mismatched evidence returns exit code 3 without a success document.
 Keep real inventory output private. Ctrl-C cancels active provider reads and
 terminates the SDK process group through the process boundary.
 
-Once the pinned SDK's interpreter is discovered, provider reads run in up to
-three long-lived worker processes of that interpreter, each executing gcloud
+With `CTRLDB_SDK_WORKERS=1` set (opt-in until a live apply has used it end to
+end), once the pinned SDK's interpreter is discovered, provider reads run in up
+to three long-lived worker processes of that interpreter, each executing gcloud
 or a fixed embedded SDK program per read, instead of one new process per
 read; each read still returns its own output, exit status and limits, and a
 timed-out read ends its worker. Writes always run as one process each. A

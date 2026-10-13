@@ -301,8 +301,11 @@ func (run *invocation) readClient(gcloudPath string) (*gcp.ReadClient, error) {
 	client, err := gcp.NewReadClient(gcp.ReadClientOptions{
 		GcloudPath: gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
 		Locale: "C.UTF-8", CommandTimeout: readCommandTimeout, EvidenceTTL: readEvidenceTTL, PricingEvidenceTTL: observation.MaxPricingEvidenceLifetime,
-		Clock:      func() time.Time { return run.environment.Now().UTC() },
-		SDKWorkers: true,
+		Clock: func() time.Time { return run.environment.Now().UTC() },
+		// Persistent SDK read workers stay opt-in until a live apply has run
+		// with them end to end (one live apply stopped in control storage
+		// with workers on, cause not yet isolated).
+		SDKWorkers: run.environment.Getenv("CTRLDB_SDK_WORKERS") == "1",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read client: %w", err)

@@ -255,23 +255,29 @@ independent PITR byte check; activation; host metric descriptors, the first
 host heartbeat and the reviewed alert policies; the verified hourly DR copy
 ([details](backup-protection-evidence.md#independent-dr-copy)); the logged
 application firewall ([details](application-access.md)); and closure. Each stage revalidates
-approval, ownership, permissions, cost and the original resource identities,
-records intent before dispatch, and verifies its result independently. Progress
+approval, ownership, permissions and cost, records intent before dispatch, and
+reads its result back once. Resources this apply already created and read back
+are trusted by later stages instead of being re-read, until closure's final
+inventory observes them all again. Progress
 prints each stage name; a stopped apply prints the completed stages.
 
-The lock has a five-minute lease. CtrlDB renews it every 30 seconds or sooner
-when a stage needs fresh ownership. Each renewal revalidates control storage,
-writes the record under a generation precondition and reads it back exactly.
+The lock has a five-minute lease. CtrlDB renews it about every minute, or sooner
+when a stage needs fresh ownership. Each renewal writes the record under a
+generation precondition and reads it back exactly. Control storage access is
+fully revalidated whenever less than 30% of the newest revalidation's
+five-minute evidence remains, so about every three and a half minutes; in
+between, a renewal reads only the lock object inside that evidence.
 One verified renewal proves ownership for two minutes from the heartbeat it
 wrote, and the host accepts controller ownership proofs for at most the same two
-minutes. Stages within 30 seconds of the newest verified renewal reuse it. A
+minutes. Stages within one minute of the newest verified renewal reuse it. A
 lost lock or revoked permission therefore stops the operation within about two
 minutes. The bound reflects measured live latency: one renewal with its
 revalidation and readback takes about 25–40 seconds against Google Cloud.
 
 Activation installs a controller-signed normal-operation grant and the host
 automation described in [host automation](host-automation.md). Closure then
-re-reads the original VM and its dependencies twice, records intent, releases
+re-reads the original VM and its dependencies once more, reusing nothing,
+records intent, releases
 the environment lock exactly once and records the released lock. A stopped,
 failed or ambiguous apply is never retried or resumed: the lock stays held and
 every record under `--state-dir` is preserved. Follow the

@@ -38,7 +38,7 @@ func (s *deploymentLockStore) PrepareRenewal(ctx context.Context, generation uin
 	}
 	bounded, cancel := context.WithTimeout(ctx, continuityUntil.Sub(at))
 	defer cancel()
-	observed, access, admission, until, err := s.observe(bounded, &draft)
+	observed, access, admission, until, err := s.observeReusing(bounded, &draft)
 	finished := s.read.clock().UTC()
 	if err != nil || bounded.Err() != nil || ctx.Err() != nil || finished.Before(s.last) || !finished.Before(continuityUntil) || !finished.Before(until) || !s.transition(observed, generation, draft, finished) {
 		return fail()

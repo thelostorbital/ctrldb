@@ -61,8 +61,10 @@ type deploymentLockStore struct {
 	// custodyUntil and custodyReceipt keep the newest verified write's full
 	// custody evidence for reuse within its own validity (owner decision
 	// 2026-10-12: reuse checks made in the last five minutes).
-	custodyUntil     time.Time
-	custodyReceipt   []byte
+	custodyUntil   time.Time
+	custodyReceipt []byte
+	// verifiedAt is when the newest write's readbacks finished.
+	verifiedAt       time.Time
 	last             time.Time
 	prepared         *deploymentLockPreparation
 	failed, released bool
@@ -105,6 +107,9 @@ func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRec
 	if s.failed || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
+	// The full gate re-proves custody, so none of its identity, guard or
+	// permission reads may be reused from earlier in the operation.
+	ctx = withFreshReads(ctx)
 	at := s.read.clock().UTC()
 	if at.Before(s.last) || !s.approval.ValidAt(at) {
 		return fail()
@@ -166,6 +171,20 @@ func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRec
 // custody evidence may serve a readback without a full gate revalidation.
 const deploymentLockReadbackReuse = 30 * time.Second
 
+// custodyMargin is the custody evidence a reused observation must still have
+// left: 30% of the evidence lifetime (90 s of the live five minutes). The
+// callers' own reads are bounded by it, so near its end the full gate runs
+// instead and starts a fresh evidence window.
+func (s *deploymentLockStore) custodyMargin() time.Duration {
+	return s.read.evidenceTTL * 3 / 10
+}
+
+// reusesCustody reports whether an owned observation at may read only the
+// lock object inside the newest verified write's custody evidence.
+func (s *deploymentLockStore) reusesCustody(ctx context.Context, at time.Time) bool {
+	return s.owned != nil && !s.failed && ctx != nil && ctx.Err() == nil && !at.Before(s.last) && at.Add(s.custodyMargin()).Before(s.custodyUntil) && s.approval.ValidAt(at) && s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at)
+}
+
 func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {
 	if s == nil {
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
@@ -178,6 +197,11 @@ func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapL
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
 	}
 	if s.owned != nil && !s.failed && ctx != nil && ctx.Err() == nil {
+		// The write was just read back twice (exact generation and current
+		// object); a read within the duplicate window returns that record.
+		if at := s.read.clock().UTC(); !at.Before(s.last) && !s.verifiedAt.IsZero() && at.Sub(s.verifiedAt) < readDedupWindow && at.Before(s.ownedUntil) {
+			return cloneDeploymentLockHandle(*s.owned), nil
+		}
 		// The verified write established guarded custody and observed the
 		// bucket seconds ago. Re-read only the lock object inside that
 		// unexpired evidence; any mismatch poisons the store.
@@ -201,7 +225,7 @@ func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapL
 			return cloneDeploymentLockHandle(object.handle), nil
 		}
 	}
-	observed, _, _, _, err := s.observe(ctx, nil)
+	observed, _, _, _, err := s.observeReusing(ctx, nil)
 	if err != nil {
 		return control.BootstrapLockHandleV2{}, err
 	}
@@ -323,9 +347,29 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 		return submittedFailure()
 	}
 	// Object-generation checks cannot replace the original bucket check. Read
-	// the current record again inside unchanged original bucket observations.
+	// the current record again inside unchanged original bucket observations,
+	// or, while this write reused the newest custody evidence, read only the
+	// lock object inside it.
 	postCtx, cancel := context.WithTimeout(ctx, until.Sub(checked))
-	post, postErr := s.read.observeDeploymentLock(postCtx, s.runtime, s.approval, access)
+	var post deploymentLockObservation
+	var postErr error
+	if s.owned != nil && checked.Before(s.custodyUntil) && access.document != nil && bytes.Equal(access.document, s.ownedAccess.document) {
+		scope := s.approval.Scope()
+		fresh := func() bool {
+			now := s.read.clock().UTC()
+			return postCtx.Err() == nil && !now.Before(checked) && now.Before(until) && access.freshFor(s.approval, s.original, now)
+		}
+		object, err := s.read.readDeploymentLockObject(postCtx, s.runtime, s.approval, access, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
+		postErr = err
+		document, _ := json.Marshal(struct {
+			Schema        string
+			Reused        bool
+			Before, After json.RawMessage
+		}{"DeploymentLockObjectV1", true, object.before, object.after})
+		post = deploymentLockObservation{scope: scope, original: s.original, handle: object.handle, exists: object.exists, observedAt: checked, validUntil: until, document: document}
+	} else {
+		post, postErr = s.read.observeDeploymentLock(postCtx, s.runtime, s.approval, access)
+	}
 	canceled := postCtx.Err() != nil
 	cancel()
 	finished := s.read.clock().UTC()
@@ -355,6 +399,7 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 	// evidence; later reads revalidate the full gate.
 	s.ownedAccess, s.ownedUntil = access, until
 	s.custodyUntil, s.custodyReceipt = until, bytes.Clone(admission)
+	s.verifiedAt = final
 	if bound := final.Add(deploymentLockReadbackReuse); bound.Before(until) {
 		s.ownedUntil = bound
 	}
@@ -418,7 +463,7 @@ var _ control.EnvironmentLockStore = (*deploymentLockStore)(nil)
 // otherwise it repeats the full gate and observation.
 func (s *deploymentLockStore) observeOwned(ctx context.Context) (document []byte, access deploymentControlAccess, receipt []byte, until time.Time, handle control.BootstrapLockHandleV2, exists bool, err error) {
 	at := s.read.clock().UTC()
-	if s.owned != nil && !s.failed && ctx != nil && ctx.Err() == nil && !at.Before(s.last) && at.Before(s.custodyUntil) && s.approval.ValidAt(at) && s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at) {
+	if s.reusesCustody(ctx, at) {
 		scope := s.approval.Scope()
 		fresh := func() bool {
 			now := s.read.clock().UTC()
@@ -441,4 +486,35 @@ func (s *deploymentLockStore) observeOwned(ctx context.Context) (document []byte
 		return nil, deploymentControlAccess{}, nil, time.Time{}, control.BootstrapLockHandleV2{}, false, err
 	}
 	return observation.document, access, receipt, until, observation.handle, observation.exists, nil
+}
+
+// observeReusing is observe for an owned lock. Within the newest verified
+// write's custody evidence (at most the evidence lifetime) it reads only the
+// lock object; otherwise, and for every release, the full gate and
+// observation run (owner decision 2026-10-13: cheap lock renewals).
+func (s *deploymentLockStore) observeReusing(ctx context.Context, next *control.LockRecordV2) (deploymentLockObservation, deploymentControlAccess, []byte, time.Time, error) {
+	at := s.read.clock().UTC()
+	release := next != nil && next.State == control.LockStateReleased
+	if release || !s.reusesCustody(ctx, at) {
+		return s.observe(ctx, next)
+	}
+	scope := s.approval.Scope()
+	fresh := func() bool {
+		now := s.read.clock().UTC()
+		return ctx.Err() == nil && !now.Before(at) && now.Before(s.custodyUntil) && s.ownedAccess.freshFor(s.approval, s.original, now)
+	}
+	object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, s.ownedAccess, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
+	finished := s.read.clock().UTC()
+	if err != nil || finished.Before(at) || !finished.Before(s.custodyUntil) {
+		s.failed = true
+		return deploymentLockObservation{}, deploymentControlAccess{}, nil, time.Time{}, errDeploymentLockInsert
+	}
+	document, _ := json.Marshal(struct {
+		Schema        string
+		Reused        bool
+		Before, After json.RawMessage
+	}{"DeploymentLockObjectV1", true, object.before, object.after})
+	s.last = finished
+	observation := deploymentLockObservation{scope: scope, original: s.original, handle: object.handle, exists: object.exists, observedAt: at, validUntil: s.custodyUntil, document: document}
+	return observation, s.ownedAccess, bytes.Clone(s.custodyReceipt), s.custodyUntil, nil
 }

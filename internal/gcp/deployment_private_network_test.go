@@ -168,7 +168,11 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 	if readErr != nil || json.Unmarshal(raw, state) != nil {
 		t.Fatal("provider fixture state")
 	}
-	if (err == nil) != (fault == "network") {
+	// Later stages trust the primary subnet this run created and read back
+	// (owner decision 2026-10-13); its replacement is left to the final
+	// inventory at closure, so the restore subnet is still created.
+	trusted := fault == "network-restore-primary-drift"
+	if (err == nil) != (fault == "network" || trusted) {
 		calls := commandLog(t, state.SDK)
 		if len(calls) > 12 {
 			calls = calls[len(calls)-12:]
@@ -185,7 +189,7 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 	if (state.Network != nil) != (networks == 1) || (state.Subnet != nil) != (subnets == 1) {
 		t.Fatal("unexpected dependency writes", state.Events)
 	}
-	if (state.RestoreSubnet != nil) != (fault == "network" || fault == "network-restore-uncertain") {
+	if (state.RestoreSubnet != nil) != (fault == "network" || fault == "network-restore-uncertain" || trusted) {
 		t.Fatal("unexpected restore subnet writes", state.Events)
 	}
 	if strings.HasSuffix(fault, "uncertain") && len(response) == 0 {
@@ -196,7 +200,7 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 		if !bytes.Contains(evidence, []byte("DeploymentNetworkVerifiedV1")) || !bytes.Contains(evidence, []byte("DeploymentSubnetVerifiedV1")) || !bytes.Contains(evidence, []byte("8001")) || !bytes.Contains(evidence, []byte("8002")) || !bytes.Contains(evidence, []byte("8003")) || !bytes.Contains(evidence, []byte("restore-subnet")) {
 			t.Fatal("original resource/operation/route evidence missing")
 		}
-	} else if len(result.JSON()) != 0 {
+	} else if len(result.JSON()) != 0 && !trusted {
 		t.Fatal("failure produced completion evidence")
 	}
 	before := fmt.Sprint(state.Events)

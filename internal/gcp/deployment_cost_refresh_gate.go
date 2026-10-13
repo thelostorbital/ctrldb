@@ -53,10 +53,15 @@ func (g *approvedDeploymentStorageGate) refreshPrices(ctx context.Context, a con
 		return false, errDeploymentPolicyInsert
 	}
 	lead := min(30*time.Second, g.read.evidenceTTL/4)
-	// A new policy/resource stage needs its own fresh quote window before
-	// preparing permissions and dependencies. Reusing an aging quote here can
-	// exhaust the fixed deadline before those checks and readback finish.
-	if !newStage && at.Add(lead).Before(g.until) {
+	// A new policy/resource stage needs a quote window of at least one
+	// evidence lifetime before preparing permissions and dependencies, or an
+	// aging quote can exhaust the fixed deadline before those checks and
+	// readback finish. A longer-lived quote is reused (owner decision
+	// 2026-10-13: prices are checked once up front, quotes last 60 minutes).
+	if newStage {
+		lead = g.read.evidenceTTL
+	}
+	if at.Add(lead).Before(g.until) {
 		_, err := g.parts.ReviewApproval(a, g.seconds, at)
 		if err != nil {
 			g.failed = true

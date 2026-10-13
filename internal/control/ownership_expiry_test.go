@@ -85,7 +85,7 @@ func TestOwnershipTimerRespectsRecentRenewalAndExpiry(t *testing.T) {
 			defer cancel()
 			switch fault {
 			case "due":
-				at = r.HeartbeatAt.Add(BootstrapHeartbeatInterval)
+				at = r.HeartbeatAt.Add(OwnershipEvidenceReuse)
 			case "lease expired":
 				r.LeaseUntil = &at
 			case "approval expired":

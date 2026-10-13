@@ -76,7 +76,9 @@ func (p *approvedPrivateNetwork) reuseCheck(key string, kinds []string, read fun
 	p.checks.mu.Lock()
 	cached, ok := p.checks.entries[key]
 	p.checks.mu.Unlock()
-	if ok && cached.mutations == mutations && !started.Before(cached.at) && started.Sub(cached.at) < c.evidenceTTL {
+	// Within one apply a dependency check is reused until this run mutates a
+	// kind it reads (owner decision 2026-10-13: trust what this run created).
+	if ok && cached.mutations == mutations && !started.Before(cached.at) {
 		return bytes.Clone(cached.raw), nil
 	}
 	raw, err := read()
@@ -148,7 +150,7 @@ func (p *approvedPrivateNetwork) readPolicySeeds(ctx context.Context) ([2]*contr
 	p.checks.mu.Lock()
 	cached := p.checks.seeds
 	p.checks.mu.Unlock()
-	if cached != nil && cached.mutations == mutations && !started.Before(cached.at) && started.Sub(cached.at) < c.evidenceTTL {
+	if cached != nil && cached.mutations == mutations && !started.Before(cached.at) {
 		return cloneStoredPair(cached.objects), nil
 	}
 	objects, err := p.policy.ReadPolicySeeds(ctx)
@@ -208,10 +210,24 @@ func (c *ReadClient) identitySnapshot(ctx context.Context, runtime sdkRuntime, t
 }
 
 // reusedRead runs one fixed provider read, or, while reuse is enabled for a
-// long operation, returns its successful result made within the evidence
-// lifetime and before no later provider mutation of the given kinds (nil
-// kinds: any mutation at all).
+// long operation, returns its successful result made before no later
+// provider mutation of the given kinds (nil kinds: any mutation but the
+// lock's own writes).
 func (c *ReadClient) reusedRead(ctx context.Context, family string, target any, kinds []string, run func() (runner.Result, error)) (runner.Result, error) {
+	return c.reusedReadFor(ctx, family, target, kinds, 0, run)
+}
+
+type freshReadsKey struct{}
+
+// withFreshReads makes every reusable read under ctx observe the provider
+// again (and store its result for later reuse).
+func withFreshReads(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freshReadsKey{}, true)
+}
+
+// reusedReadFor is reusedRead with an optional lifetime (0: the whole
+// operation, until a relevant mutation).
+func (c *ReadClient) reusedReadFor(ctx context.Context, family string, target any, kinds []string, lifetime time.Duration, run func() (runner.Result, error)) (runner.Result, error) {
 	reuse := c.identities
 	if reuse == nil {
 		return run()
@@ -231,7 +247,7 @@ func (c *ReadClient) reusedRead(ctx context.Context, family string, target any, 
 	reuse.mu.Lock()
 	cached, ok := reuse.entries[key]
 	reuse.mu.Unlock()
-	if ok && cached.mutations == mutations && !started.Before(cached.at) && started.Sub(cached.at) < c.evidenceTTL && ctx != nil && ctx.Err() == nil {
+	if ok && cached.mutations == mutations && !started.Before(cached.at) && (lifetime == 0 || started.Sub(cached.at) < lifetime) && ctx != nil && ctx.Err() == nil && ctx.Value(freshReadsKey{}) == nil {
 		result := cached.result
 		result.Stdout = bytes.Clone(result.Stdout)
 		return result, nil
@@ -248,12 +264,49 @@ func (c *ReadClient) reusedRead(ctx context.Context, family string, target any, 
 	return result, err
 }
 
-// mutationVersionAll sums every mutation counter: permission decisions move
-// with project, bucket, secret and identity IAM alike.
+// forgetReads drops every reused read of this operation, so the next reads
+// observe the provider again.
+func (c *ReadClient) forgetReads() {
+	if c.identities == nil {
+		return
+	}
+	c.identities.mu.Lock()
+	c.identities.entries = map[string]identitySnapshotEntry{}
+	c.identities.mu.Unlock()
+}
+
+// forgetChecks drops every reused dependency check and provider read, for
+// the final inventory that must observe everything again.
+func (p *approvedPrivateNetwork) forgetChecks() {
+	p.checks.mu.Lock()
+	p.checks.entries, p.checks.seeds = nil, nil
+	p.checks.mu.Unlock()
+	p.owner.store.read.forgetReads()
+}
+
+// forgetRead drops a reused read, such as an operation still running.
+func (c *ReadClient) forgetRead(family string, target any) {
+	if c.identities == nil {
+		return
+	}
+	encoded, err := json.Marshal(target)
+	if err != nil {
+		return
+	}
+	c.identities.mu.Lock()
+	delete(c.identities.entries, family+"/"+string(encoded))
+	c.identities.mu.Unlock()
+}
+
+// mutationVersionAll sums every mutation counter except lock writes:
+// permission decisions move with project, bucket, secret and identity IAM
+// alike, never with the environment lock's own renewals.
 func mutationVersionAll() uint64 {
 	var sum uint64
-	providerMutations.Range(func(_, counter any) bool {
-		sum += counter.(*atomic.Uint64).Load()
+	providerMutations.Range(func(kind, counter any) bool {
+		if kind != "lock" {
+			sum += counter.(*atomic.Uint64).Load()
+		}
 		return true
 	})
 	return sum

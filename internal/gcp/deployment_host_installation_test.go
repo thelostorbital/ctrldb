@@ -155,11 +155,22 @@ func (s storageFactorySDKState) now() time.Time {
 	if s.RealClock {
 		return time.Now().UTC()
 	}
-	return s.ClockStart.Add(time.Since(s.WallStart) / 10).UTC()
+	return s.ClockStart.Add(time.Since(s.WallStart) / s.clockDivisor()).UTC()
+}
+
+// clockDivisor is how much slower than wall time the fixture provider clock
+// runs: ten times by default.
+func (s storageFactorySDKState) clockDivisor() time.Duration {
+	if s.ClockDivisor > 0 {
+		return time.Duration(s.ClockDivisor)
+	}
+	return 10
 }
 
 func TestApprovedHostInstallerSuccessThroughSDK(t *testing.T) {
-	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	// The fixture's one-minute initial price quote expires during the
+	// installation, which must then reobserve prices.
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-45*time.Second).Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install"})
 }
 

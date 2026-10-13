@@ -55,7 +55,7 @@ func (s *deploymentLockStore) PrepareAcquisition(ctx context.Context, generation
 
 func (s *deploymentLockStore) observeWrite(ctx context.Context, generation uint64, next control.LockRecordV2) (deploymentLockObservation, deploymentControlAccess, []byte, time.Time, error) {
 	if s.prepared == nil {
-		return s.observe(ctx, &next)
+		return s.observeReusing(ctx, &next)
 	}
 	p := s.prepared
 	s.prepared = nil // Every attempted use consumes the preparation, including rejection.

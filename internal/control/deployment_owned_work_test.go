@@ -34,7 +34,8 @@ func TestDeploymentOwnedWorkMaintainsOneAcquisitionAcrossLongPreparation(t *test
 	started, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	result := make(chan ownedWorkResult, 1)
 	var calls atomic.Int32
-	until := clock.Now().Add(2 * time.Minute)
+	// Three renewal ticks past the reuse bound must fit before the deadline.
+	until := clock.Now().Add(4 * OwnershipEvidenceReuse)
 	before := store.swaps
 	go func() {
 		e, err := owner.duringWorkWithTicker(ctx, until, func(workCtx context.Context) error {
@@ -225,7 +226,7 @@ func TestDeploymentOwnedWorkObservesCompletionWithoutInterveningProof(t *testing
 		t.Fatal("quick completion did not reuse the recent renewal", err, store.swaps-before)
 	}
 	// Longer work needs a new provider observation at completion.
-	result, err = owner.duringWorkWithTicker(context.Background(), clock.Now().Add(time.Minute), func(context.Context) error {
+	result, err = owner.duringWorkWithTicker(context.Background(), clock.Now().Add(2*OwnershipEvidenceReuse), func(context.Context) error {
 		clock.Advance(OwnershipEvidenceReuse)
 		return nil
 	}, ticker)
@@ -236,7 +237,7 @@ func TestDeploymentOwnedWorkObservesCompletionWithoutInterveningProof(t *testing
 
 func TestDeploymentOwnedWorkCancelsWhileRenewalIsBlocked(t *testing.T) {
 	saved := ownershipEvidenceLifetime
-	ownershipEvidenceLifetime = 40 * time.Second
+	ownershipEvidenceLifetime = OwnershipEvidenceReuse + 10*time.Second
 	t.Cleanup(func() { ownershipEvidenceLifetime = saved })
 	o, store, clock := deploymentOptions(t)
 	var block atomic.Bool
@@ -287,10 +288,11 @@ func TestDeploymentOwnedWorkCancelsWhileRenewalIsBlocked(t *testing.T) {
 		t.Fatal("renewal not blocked")
 	}
 	// The provider ignores cancellation here. Work must still stop within the
-	// old proof's window (shortened to 40 s here), before the approval deadline.
+	// old proof's window (shortened to ten seconds past the reuse bound here),
+	// before the approval deadline.
 	select {
 	case <-exited:
-	case <-time.After(45 * time.Second):
+	case <-time.After(ownershipEvidenceLifetime + 5*time.Second):
 		t.Fatal("blocked renewal extended ownership")
 	}
 	select {
@@ -323,7 +325,7 @@ func TestDeploymentOwnedWorkAcceptsContinuousCallbackObservations(t *testing.T) 
 		// proofs while the separate work-monitor goroutine has not been scheduled.
 		// Every real provider observation must still finish within the prior proof.
 		for range 4 {
-			clock.Advance(10 * time.Second)
+			clock.Advance(20 * time.Second)
 			if _, err := owner.Observe(ctx); err != nil {
 				return err
 			}

@@ -33,6 +33,7 @@ type storageFactorySDKState struct {
 	Identities                     map[string]provisionedIdentityWire
 	SDK, Fault                     string
 	ClockStart, WallStart          time.Time
+	ClockDivisor                   int
 	Guard                          json.RawMessage
 	Buckets                        map[string]json.RawMessage
 	Created                        map[string]bool
@@ -482,10 +483,17 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 					// window live while waiting for the real automatic ticker.
 					start := time.Now().UTC()
 					state.ClockStart, state.WallStart = at, start
+					if fault == "ownership" {
+						// Waiting for an automatic renewal, which is due a full
+						// reuse bound after the last, needs provider time at
+						// wall speed.
+						state.ClockDivisor = 1
+					}
 					if err := os.WriteFile(path, marshalAuditCustody(t, state), 0600); err != nil {
 						t.Fatal(err)
 					}
-					c.clock = func() time.Time { return at.Add(time.Since(start) / 10) }
+					divisor := state.clockDivisor()
+					c.clock = func() time.Time { return at.Add(time.Since(start) / divisor) }
 					if artifacts != nil {
 						state.ClockStart = start
 						c.clock = time.Now
@@ -608,7 +616,9 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 					value.gate.mu.Lock()
 					value.gate.until = at.Add(-time.Nanosecond)
 					value.gate.mu.Unlock()
-					deadline := time.Now().Add(50 * time.Second)
+					// The next automatic renewal is due once the newest one is no
+					// longer reusable, checked on 30-second ticks.
+					deadline := time.Now().Add(2 * control.OwnershipEvidenceReuse)
 					var renewed control.BootstrapLockHandleV2
 					for time.Now().Before(deadline) {
 						renewed, _, _, err = manager.Snapshot(context.Background())
@@ -638,10 +648,26 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 					if err := os.WriteFile(path, marshalAuditCustody(t, state), 0600); err != nil {
 						t.Fatal(err)
 					}
-					for i := 0; i < 2; i++ {
-						if _, err := binding.Observe(context.Background()); err == nil {
+					// Observations reuse the newest renewal for OwnershipEvidenceReuse,
+					// and renewals read only the lock object inside the last full
+					// gate's custody (owner decisions 2026-10-12/13), so the loss is
+					// noticed at the next full gate. End custody reuse here; the
+					// next renewal, due within the reuse bound, must refuse.
+					ownership.store.mu.Lock()
+					ownership.store.custodyUntil = time.Time{}
+					ownership.store.mu.Unlock()
+					lostBy := time.Now().Add(2 * control.OwnershipEvidenceReuse)
+					for {
+						if _, err := binding.Observe(context.Background()); err != nil {
+							break
+						}
+						if time.Now().After(lostBy) {
 							t.Fatal("lost guard accepted")
 						}
+						time.Sleep(time.Second)
+					}
+					if _, err := binding.Observe(context.Background()); err == nil {
+						t.Fatal("lost guard accepted after refusal")
 					}
 					if err := manager.Stop(context.Background()); err != nil {
 						t.Fatal(err)
@@ -650,7 +676,8 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 					if err != nil || json.Unmarshal(raw, &state) != nil {
 						t.Fatal("final state")
 					}
-					if fmt.Sprint(state.Events) != fmt.Sprint(writesBeforeLoss) || len(state.Events) < len(want)+4 || fmt.Sprint(state.Events[:len(want)+1]) != fmt.Sprint(append(want, "lock")) {
+					// The acquisition, the bound renewal and the automatic renewal.
+					if fmt.Sprint(state.Events) != fmt.Sprint(writesBeforeLoss) || len(state.Events) < len(want)+3 || fmt.Sprint(state.Events[:len(want)+1]) != fmt.Sprint(append(want, "lock")) {
 						t.Fatal("unexpected writes", state.Events)
 					}
 					for _, event := range state.Events[len(want)+1:] {

@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,8 +41,54 @@ func TestApprovedHostEnrollmentWithLiveLatencyThroughSDK(t *testing.T) {
 	saved := providerLatency
 	providerLatency = latency
 	t.Cleanup(func() { providerLatency = saved })
+	if path := os.Getenv("CTRLDB_TEST_PROCESS_TRACE"); path != "" {
+		traceProviderProcesses(t, path)
+	}
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"})
+}
+
+// traceProviderProcesses writes one line per provider process: its wall time,
+// mutation kind and a short label (the SDK program's first docstring line and
+// target kind, or the gcloud command words), for latency profiling.
+func traceProviderProcesses(t *testing.T, path string) {
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	saved := processTrace
+	processTrace = func(arguments []string, mutation string) {
+		label := strings.Join(arguments, " ")
+		if len(arguments) > 4 && arguments[2] == "-c" {
+			label = "sdk:"
+			if program := strings.SplitN(arguments[3], "\"\"\"", 3); len(program) == 3 && len(program[0]) < 200 {
+				label += strings.SplitN(strings.TrimSpace(program[1]), "\n", 2)[0]
+			}
+			var target map[string]any
+			if json.Unmarshal([]byte(arguments[len(arguments)-1]), &target) == nil {
+				keys := make([]string, 0, len(target))
+				for k := range target {
+					keys = append(keys, k)
+				}
+				slices.Sort(keys)
+				label += fmt.Sprintf(" kind=%v mode=%v object=%v keys=%s", target["kind"], target["mode"], target["object"], strings.Join(keys, ","))
+			}
+		} else {
+			var words []string
+			for _, a := range arguments {
+				if strings.HasPrefix(a, "-") {
+					break
+				}
+				words = append(words, a)
+			}
+			label = "gcloud:" + strings.Join(words, " ")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = fmt.Fprintf(file, "%s\t%s\t%s\n", time.Now().UTC().Format("15:04:05.000"), mutation, label)
+	}
+	t.Cleanup(func() { processTrace = saved; _ = file.Close() })
 }
 func TestApprovedHostEnrollmentUncertainThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))

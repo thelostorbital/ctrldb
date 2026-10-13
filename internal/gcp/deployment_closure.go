@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,13 +52,13 @@ func (r *approvedDeploymentPrerequisites) completeDeployment(ctx context.Context
 	if !g.journal.unchanged() {
 		return completion, errDeploymentClosure
 	}
-	p.stage = "closure original VM and dependency quiescence"
+	// Stages trusted what this run created and read back (owner decision
+	// 2026-10-13); this final inventory observes the original VM and every
+	// dependency again, none of it reused.
+	p.stage = "closure final inventory of the original VM and its dependencies"
+	p.forgetChecks()
 	dependencies, err := p.hostAccessDependencies(ctx)
-	if err != nil || ctx.Err() != nil {
-		return completion, errDeploymentClosure
-	}
-	again, err := p.hostAccessDependencies(ctx)
-	if err != nil || !bytes.Equal(dependencies, again) || !s.priorUnchanged() || !s.access.journal.unchanged() {
+	if err != nil || ctx.Err() != nil || !s.priorUnchanged() || !s.access.journal.unchanged() {
 		return completion, errDeploymentClosure
 	}
 	operation := g.approval.Scope().OperationID

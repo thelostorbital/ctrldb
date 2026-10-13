@@ -22,7 +22,7 @@ const (
 	// OwnershipEvidenceReuse is how old the newest verified renewal may be
 	// for an observation to reuse it instead of renewing again. Renewal and
 	// readback take tens of seconds against the live provider.
-	OwnershipEvidenceReuse = 30 * time.Second
+	OwnershipEvidenceReuse = 60 * time.Second
 )
 
 // ownershipEvidenceLifetime is OwnershipEvidenceValidity; tests shorten it so
@@ -203,7 +203,10 @@ func (runtime *ownershipRuntime) onTick(ctx context.Context, at time.Time) error
 		// This is scheduling only: it issues no ownership evidence and never
 		// skips an expired lease/authorization or a backwards clock.
 		r := runtime.lock.Record
-		if runtime.mode == ownershipLockV2 && r.HeartbeatAt != nil && r.LeaseUntil != nil && r.AuthorizationValidUntil != nil && !at.Before(*r.HeartbeatAt) && at.Before(r.HeartbeatAt.Add(BootstrapHeartbeatInterval)) && at.Before(*r.LeaseUntil) && at.Before(*r.AuthorizationValidUntil) {
+		// A held lock renews once its newest verified renewal is no longer
+		// reusable; the 30-second ticks keep the next renewal inside the
+		// two-minute evidence window.
+		if runtime.mode == ownershipLockV2 && r.HeartbeatAt != nil && r.LeaseUntil != nil && r.AuthorizationValidUntil != nil && !at.Before(*r.HeartbeatAt) && at.Before(r.HeartbeatAt.Add(OwnershipEvidenceReuse)) && at.Before(*r.LeaseUntil) && at.Before(*r.AuthorizationValidUntil) {
 			return ctx.Err()
 		}
 		if runtime.mode == ownershipLockV2 {

@@ -393,8 +393,11 @@ func assertLockMutationHistory(t *testing.T, events []controlMutationEvent, lock
 			heldUpdates++
 		}
 	}
-	if creates != 1 || heldUpdates < 5 || releases != 1 {
-		t.Fatalf("lock creates=%d held updates=%d releases=%d; want 1/>=5/1", creates, heldUpdates, releases)
+	// The lifecycle's simulated duration renews the held lock about once per
+	// OwnershipEvidenceReuse (owner decision 2026-10-12: renew about every
+	// minute), at least four times.
+	if creates != 1 || heldUpdates < 4 || releases != 1 {
+		t.Fatalf("lock creates=%d held updates=%d releases=%d; want 1/>=4/1", creates, heldUpdates, releases)
 	}
 }
 

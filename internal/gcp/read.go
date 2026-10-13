@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -301,12 +302,77 @@ type sdkRuntimeCache struct {
 	runtime *sdkRuntime
 }
 
+// readDedupWindow collapses an identical read issued again shortly after,
+// such as the second pass of a read-twice stability check, in a long
+// operation. Polling loops still progress once the window passes.
+const readDedupWindow = 5 * time.Second
+
+// stableReads are resource reads a long operation may reuse until it mutates
+// a kind that changes the resource read: each resource is checked once and
+// then trusted (owner decision 2026-10-13). Every other read, including all
+// polling of instances and serial output, keeps the short duplicate window
+// only. Deletions ("all") invalidate every entry.
+var stableReads = []struct {
+	prefix []string
+	kinds  []string
+}{
+	{[]string{"resource-manager", "org-policies", "describe"}, []string{"services"}},
+	{[]string{"compute", "images"}, []string{"services"}},
+	{[]string{"compute", "machine-types"}, []string{"services"}},
+	{[]string{"iam", "roles", "describe"}, []string{"iam", "escrow"}},
+	// The transfer identity's own policy changes with the DR delegation.
+	{[]string{"iam", "service-accounts"}, []string{"identity", "transfer"}},
+	{[]string{"projects", "get-iam-policy"}, []string{"iam", "identity"}},
+	// Subnet inserts are network mutations; nothing else changes a network
+	// or subnet description.
+	{[]string{"compute", "networks"}, []string{"network"}},
+	// A VM can change a router's allocated NAT addresses.
+	{[]string{"compute", "routers"}, []string{"router", "instance"}},
+	{[]string{"compute", "routes"}, []string{"network", "router"}},
+	// A VM becomes an address's and a disk's user.
+	{[]string{"compute", "addresses", "describe"}, []string{"address", "instance"}},
+	{[]string{"compute", "firewall-rules", "describe"}, []string{"firewall"}},
+	{[]string{"compute", "disks", "describe"}, []string{"disk", "instance"}},
+	{[]string{"secrets", "describe"}, []string{"escrow", "iam"}},
+	{[]string{"secrets", "list"}, []string{"escrow"}},
+	// A finished operation never changes; see doneOperation.
+	{[]string{"compute", "operations", "describe"}, []string{"operation"}},
+}
+
+func stableReadKinds(arguments []string) []string {
+	for _, r := range stableReads {
+		if len(arguments) >= len(r.prefix) && slices.Equal(arguments[:len(r.prefix)], r.prefix) {
+			return r.kinds
+		}
+	}
+	return nil
+}
+
+// doneOperation reports whether a compute operation description is final.
+// Only a finished operation may be reused; one still running is polled.
+func doneOperation(stdout []byte) bool {
+	var operation struct {
+		Status string `json:"status"`
+	}
+	return json.Unmarshal(stdout, &operation) == nil && operation.Status == "DONE"
+}
+
 func (client *ReadClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {
-	result, err := client.boundary.Run(ctx, runner.Request{
-		Executable: client.executable, Arguments: append([]string(nil), arguments...),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
+	kinds, window := stableReadKinds(arguments), time.Duration(0)
+	if kinds == nil {
+		window = readDedupWindow
+	}
+	operation := slices.Equal(kinds, []string{"operation"})
+	result, err := client.reusedReadFor(ctx, "run", arguments, kinds, window, func() (runner.Result, error) {
+		return client.boundary.Run(ctx, runner.Request{
+			Executable: client.executable, Arguments: append([]string(nil), arguments...),
+			Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
+			Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
+		})
 	})
+	if operation && err == nil && !doneOperation(result.Stdout) {
+		client.forgetRead("run", arguments)
+	}
 	if err != nil {
 		failure := &ReadError{kind: ReadFailureProcess, source: source}
 		var processErr *processFailure

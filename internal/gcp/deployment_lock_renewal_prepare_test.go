@@ -26,6 +26,8 @@ func TestDeploymentPreparedRenewalPreservesOriginalLease(t *testing.T) {
 	}
 	f.gate.access.validUntil = start.Add(2 * time.Minute)
 	f.gate.afterRead = func() { *f.now = start.Add(41 * time.Second) }
+	// Exercise the full gate, as when the write's custody has run out.
+	f.store.custodyUntil = time.Time{}
 	calls := f.gate.calls
 	if err := f.store.PrepareRenewal(ctx, held.Descriptor.Generation, draft); err != nil {
 		t.Fatal("prepare", err)
@@ -49,6 +51,36 @@ func TestDeploymentPreparedRenewalPreservesOriginalLease(t *testing.T) {
 		t.Fatal("expected one acquisition and one renewal")
 	}
 }
+func TestDeploymentPreparedRenewalReusesRecentWriteCustody(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	ctx := context.Background()
+	held, err := f.store.CreateHeld(ctx, f.records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	*f.now = f.now.Add(time.Second)
+	draft, err := control.RenewLockRecordV2(held.Record, *f.now, held.Record.CLIVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := f.gate.calls
+	if err := f.store.PrepareRenewal(ctx, held.Descriptor.Generation, draft); err != nil {
+		t.Fatal("prepare", err)
+	}
+	got, err := f.store.CompareAndSwap(ctx, held.Descriptor.Generation, draft)
+	if err != nil || !got.Record.HeartbeatAt.Equal(*draft.HeartbeatAt) || f.gate.calls != calls {
+		t.Fatal("renewal inside the write's custody repeated the gate", err, f.gate.calls-calls)
+	}
+	// Once too little custody remains, the next renewal runs the full gate.
+	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
+	next, err := control.RenewLockRecordV2(got.Record, *f.now, got.Record.CLIVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.PrepareRenewal(ctx, got.Descriptor.Generation, next); err != nil || f.gate.calls == calls {
+		t.Fatal("renewal near custody expiry skipped the gate", err)
+	}
+}
 func TestDeploymentPreparedRenewalRefusesContinuityLoss(t *testing.T) {
 	for _, fault := range []string{"no ownership", "lease expires during admission", "changed acquisition", "changed generation", "caller mutation", "lease expires after preparation", "original context canceled"} {
 		t.Run(fault, func(t *testing.T) {
@@ -69,6 +101,7 @@ func TestDeploymentPreparedRenewalRefusesContinuityLoss(t *testing.T) {
 				t.Fatal(err)
 			}
 			*f.now = f.now.Add(time.Second)
+			f.store.custodyUntil = time.Time{}
 			draft := f.records[1]
 			if fault == "lease expires after preparation" {
 				f.gate.access.validUntil = f.store.approval.ValidUntil()

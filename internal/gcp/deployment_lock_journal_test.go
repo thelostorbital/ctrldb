@@ -248,7 +248,7 @@ func TestDeploymentLockJournalPreservesAmbiguityBeforeInterpretation(t *testing.
 			}
 			marker, err := os.ReadFile(f.marker)
 			if err != nil || string(marker) != "x" {
-				t.Fatal("not single dispatch", err)
+				t.Fatal("not single dispatch", err, string(marker))
 			}
 		})
 	}

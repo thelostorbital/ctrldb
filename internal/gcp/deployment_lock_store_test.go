@@ -651,7 +651,7 @@ func TestDeploymentLockStorePinsFirstGuardAcrossRevalidation(t *testing.T) {
 // The acquisition readback must finish inside 30 s of the acquisition
 // timestamp, so the readback right after a verified write reads the lock
 // object inside that write's custody evidence instead of repeating the full
-// gate. Only that immediate readback is exempt; later reads revalidate.
+// gate. Later reads reuse that custody until it expires.
 func TestDeploymentLockStoreImmediateReadbackReusesWriteCustody(t *testing.T) {
 	f := newDeploymentStoreFixture(t, true)
 	if _, err := f.store.ReadExact(context.Background()); !errors.Is(err, control.ErrObjectNotFound) {
@@ -668,9 +668,15 @@ func TestDeploymentLockStoreImmediateReadbackReusesWriteCustody(t *testing.T) {
 	if err != nil || observed.Descriptor != held.Descriptor || !bytes.Equal(observed.Bytes, held.Bytes) || f.gate.calls != calls {
 		t.Fatal("immediate readback did not reuse write custody", err, f.gate.calls-calls)
 	}
+	// Later reads reuse the write's custody while enough of it remains for
+	// the caller's own reads; then the full gate runs again (and refuses here).
 	*f.now = f.now.Add(deploymentLockReadbackReuse)
+	if _, err := f.store.ReadExact(context.Background()); err != nil || f.gate.calls != calls {
+		t.Fatal("read inside the write's custody repeated the gate", err, f.gate.calls-calls)
+	}
+	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
 	if _, err := f.store.ReadExact(context.Background()); err == nil || f.gate.calls != calls+1 || !f.store.failed {
-		t.Fatal("later readback skipped the gate", err, f.gate.calls-calls)
+		t.Fatal("read after the write's custody skipped the gate", err, f.gate.calls-calls)
 	}
 }
 
@@ -691,6 +697,9 @@ func TestDeploymentLockStoreImmediateReadbackRefusesReplacedRecord(t *testing.T)
 	if err := os.WriteFile(f.metadata, []byte(replaced), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Inside the duplicate window the write's own two readbacks stand; the
+	// next read after it reads the object again and refuses the replacement.
+	*f.now = f.now.Add(readDedupWindow)
 	if _, err := f.store.ReadExact(context.Background()); err == nil || !f.store.failed {
 		t.Fatal("replaced record accepted", err)
 	}

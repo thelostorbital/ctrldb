@@ -145,6 +145,10 @@ func runPinnedProcess(ctx context.Context, request runner.Request, executable st
 // production; latency tests set it to reproduce measured live round trips.
 var providerLatency time.Duration
 
+// processTrace, when set by a test, observes every provider process before it
+// starts. It is nil in production.
+var processTrace func(arguments []string, mutation string)
+
 // Only fixed insertion transports retain bounded stdout after an ambiguous
 // process failure. Read-only and generic commands keep discarding failure output.
 //
@@ -154,6 +158,9 @@ func runPinnedProcessCapture(ctx context.Context, request runner.Request, execut
 	retainInsertionOutput := mutation != ""
 	if retainInsertionOutput {
 		noteProviderMutation(mutation)
+	}
+	if processTrace != nil {
+		processTrace(request.Arguments, mutation)
 	}
 	if providerLatency > 0 {
 		select {
@@ -643,17 +650,17 @@ func (boundary *processBoundary) insertDeploymentLock(ctx context.Context, runti
 	if err != nil {
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
-	return boundary.insertDeploymentObject(ctx, runtime, data)
+	return boundary.insertDeploymentObject(ctx, runtime, data, "lock")
 }
 
 // Only closed lock, initial-policy and audit-owner target renderers call this transport.
 // Data is never accepted from a CLI, saved request, or arbitrary upload API.
-func (boundary *processBoundary) insertDeploymentObject(ctx context.Context, runtime sdkRuntime, data []byte) ([]byte, error) {
+func (boundary *processBoundary) insertDeploymentObject(ctx context.Context, runtime sdkRuntime, data []byte, kind string) ([]byte, error) {
 	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) {
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", deploymentLockInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "control")
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, kind)
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentLockInsert
 	}
@@ -669,7 +676,7 @@ func (boundary *processBoundary) insertDeploymentPolicy(ctx context.Context, run
 	if err != nil {
 		return nil, errDeploymentPolicyInsert
 	}
-	raw, err := boundary.insertDeploymentObject(ctx, runtime, data)
+	raw, err := boundary.insertDeploymentObject(ctx, runtime, data, "control")
 	if err != nil {
 		return raw, errDeploymentPolicyInsert
 	}
@@ -684,7 +691,7 @@ func (boundary *processBoundary) insertDeploymentAuditOwner(ctx context.Context,
 	if err != nil {
 		return nil, errDeploymentAuditOwnerInsert
 	}
-	raw, err := boundary.insertDeploymentObject(ctx, runtime, data)
+	raw, err := boundary.insertDeploymentObject(ctx, runtime, data, "control")
 	if err != nil {
 		return raw, errDeploymentAuditOwnerInsert
 	}

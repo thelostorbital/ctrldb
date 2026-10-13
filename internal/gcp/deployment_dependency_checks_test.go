@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestDependencyChecksReuseOnlyRecentVerifiedObservations(t *testing.T) {
+func TestDependencyChecksReuseVerifiedObservationsUntilARelevantMutation(t *testing.T) {
 	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
 	c := &ReadClient{clock: func() time.Time { return now }, evidenceTTL: 5 * time.Minute}
 	p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}}
@@ -42,10 +42,19 @@ func TestDependencyChecksReuseOnlyRecentVerifiedObservations(t *testing.T) {
 	if after, err := p.reuseCheck("address", computeKinds, read); err != nil || reads != 3 || after[0] == first[0] {
 		t.Fatal("check reused across a provider mutation", reads)
 	}
-	// The evidence lifetime bounds reuse, measured from the check's start.
-	now = now.Add(5 * time.Minute)
+	// Within one apply, time alone does not expire a check: this run's own
+	// relevant mutations do (owner decision 2026-10-13).
+	now = now.Add(time.Hour)
+	if _, err := p.reuseCheck("address", computeKinds, read); err != nil || reads != 3 {
+		t.Fatal("check re-read without a relevant mutation", reads)
+	}
+	noteProviderMutation("lock")
+	if _, err := p.reuseCheck("address", computeKinds, read); err != nil || reads != 3 {
+		t.Fatal("a lock renewal invalidated a dependency check", reads)
+	}
+	noteProviderMutation("address")
 	if _, err := p.reuseCheck("address", computeKinds, read); err != nil || reads != 4 {
-		t.Fatal("expired check reused", reads)
+		t.Fatal("check reused across a relevant mutation", reads)
 	}
 	// A failed check is never stored, and it drops any earlier one.
 	fail = true

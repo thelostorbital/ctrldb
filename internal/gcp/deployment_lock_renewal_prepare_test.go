@@ -71,8 +71,8 @@ func TestDeploymentPreparedRenewalReusesRecentWriteCustody(t *testing.T) {
 	if err != nil || !got.Record.HeartbeatAt.Equal(*draft.HeartbeatAt) || f.gate.calls != calls {
 		t.Fatal("renewal inside the write's custody repeated the gate", err, f.gate.calls-calls)
 	}
-	// Once too little custody remains, the next renewal runs the full gate.
-	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
+	// Once custody reaches the floor, the next renewal runs the full gate.
+	*f.now = f.store.custodyUntil.Add(-f.store.custodyFloor())
 	next, err := control.RenewLockRecordV2(got.Record, *f.now, got.Record.CLIVersion)
 	if err != nil {
 		t.Fatal(err)

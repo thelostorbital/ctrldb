@@ -268,27 +268,14 @@ func (s *deploymentPolicyStore) Create(ctx context.Context, name control.Control
 		return fail()
 	}
 	l.last = checked
-	post, _, postUntil, err := s.inspect(ctx)
-	if postUntil.Before(until) {
-		until = postUntil
-	}
-	if err != nil || !s.alive() || !l.last.Before(until) || !post.records[i].Exists || post.records[i].Descriptor != verified.Descriptor || !bytes.Equal(post.records[i].Content, content) {
-		return fail()
-	}
-	// A competing creator of the other seed is not part of this acquisition.
-	for n, r := range post.records {
-		if n != i {
-			if _, ours := s.created[r.Name]; !ours && r.Exists {
-				return fail()
-			}
-		}
-	}
+	// The exact readback is the one check of what this run created (owner
+	// decision 2026-10-13). A second full inspection here held the lock
+	// store long enough at live latency to starve ownership renewals.
 	if journal.write("verification", struct {
 		Schema     string
-		State      json.RawMessage
 		Descriptor control.ObjectDescriptor
 		ValidUntil time.Time
-	}{"DeploymentPolicyStoreVerifiedV1", post.document, verified.Descriptor, until}) != nil {
+	}{"DeploymentPolicyStoreVerifiedV2", verified.Descriptor, until}) != nil {
 		return fail()
 	}
 	final := l.read.clock().UTC()

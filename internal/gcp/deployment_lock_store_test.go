@@ -668,20 +668,28 @@ func TestDeploymentLockStoreImmediateReadbackReusesWriteCustody(t *testing.T) {
 	if err != nil || observed.Descriptor != held.Descriptor || !bytes.Equal(observed.Bytes, held.Bytes) || f.gate.calls != calls {
 		t.Fatal("immediate readback did not reuse write custody", err, f.gate.calls-calls)
 	}
-	// Later reads reuse the write's custody while enough of it remains for
-	// the caller's own reads; then the full gate runs again (and refuses here).
+	// Later reads reuse the write's custody, inside the renewal margin too,
+	// while enough of it remains for the caller's own reads; then the full
+	// gate runs again (and refuses here).
 	*f.now = f.now.Add(deploymentLockReadbackReuse)
 	if _, err := f.store.ReadExact(context.Background()); err != nil || f.gate.calls != calls {
 		t.Fatal("read inside the write's custody repeated the gate", err, f.gate.calls-calls)
 	}
-	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
+	if !f.now.Add(f.store.custodyMargin()).After(f.store.custodyUntil) {
+		*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
+		if _, err := f.store.ReadExact(context.Background()); err != nil || f.gate.calls != calls {
+			t.Fatal("read inside the renewal margin took the full gate", err, f.gate.calls-calls)
+		}
+	}
+	*f.now = f.store.custodyUntil.Add(-f.store.custodyFloor())
 	if _, err := f.store.ReadExact(context.Background()); err == nil || f.gate.calls != calls+1 || !f.store.failed {
 		t.Fatal("read after the write's custody skipped the gate", err, f.gate.calls-calls)
 	}
 }
 
-func TestDeploymentLockStoreDefersTheFullGateWhileTheProofIsOld(t *testing.T) {
+func TestDeploymentLockStoreRefreshesCustodyInTheBackground(t *testing.T) {
 	f := newDeploymentStoreFixture(t, true)
+	f.store.refreshes = true
 	if _, err := f.store.ReadExact(context.Background()); !errors.Is(err, control.ErrObjectNotFound) {
 		t.Fatal(err)
 	}
@@ -689,22 +697,37 @@ func TestDeploymentLockStoreDefersTheFullGateWhileTheProofIsOld(t *testing.T) {
 		t.Fatal("acquire", err)
 	}
 	calls := f.gate.calls
+	old := f.store.custodyUntil
+	// The synthetic gate's next observation is valid for longer.
+	f.gate.access.validUntil = old.Add(time.Minute)
+	// Inside the margin a read keeps the cheap path and starts one
+	// background full gate, which renews the custody evidence.
+	*f.now = old.Add(-(f.store.custodyMargin() + f.store.custodyFloor()) / 2)
+	if _, err := f.store.ReadExact(context.Background()); err != nil {
+		t.Fatal("read inside the margin", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		f.store.mu.Lock()
+		renewed, refreshing := f.store.custodyUntil.After(old), f.store.refreshing
+		f.store.mu.Unlock()
+		if renewed && !refreshing {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("custody not refreshed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if f.gate.calls != calls+1 {
+		t.Fatal("background refresh ran the gate", f.gate.calls-calls, "times")
+	}
+	// A refused refresh leaves the old evidence to expire; at the floor the
+	// observation runs the full gate itself.
 	f.gate.deny = true
-	// Inside the margin window a young proof would take the full gate, but
-	// one too old for a full gate to finish inside it keeps the cheap path.
-	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
-	old := f.now.Add(-control.OwnershipEvidenceValidity + f.store.read.evidenceTTL/4 - time.Second)
-	f.store.owned.Record.HeartbeatAt = &old
-	if f.store.fullGateFits(*f.now) {
-		t.Fatal("old proof admits a full gate")
-	}
-	if _, err := f.store.ReadExact(context.Background()); err != nil || f.gate.calls != calls {
-		t.Fatal("old proof ran the full gate", err, f.gate.calls-calls)
-	}
-	// At the custody floor the full gate is required regardless.
 	*f.now = f.store.custodyUntil.Add(-f.store.custodyFloor())
-	if _, err := f.store.ReadExact(context.Background()); err == nil || f.gate.calls != calls+1 {
-		t.Fatal("custody floor skipped the gate", err, f.gate.calls-calls)
+	if _, err := f.store.ReadExact(context.Background()); err == nil {
+		t.Fatal("custody floor skipped the gate")
 	}
 }
 

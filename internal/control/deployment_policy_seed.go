@@ -28,6 +28,8 @@ type deploymentPolicySeedStore interface {
 	// Ordered as manifest-approved then cost-ceiling; nil means absent.
 	// One provider observation must verify the pair and its original generations.
 	ReadPolicySeeds(context.Context) ([2]*StoredObject, error)
+	// Create returns a descriptor only after reading the created object back
+	// exactly; the step does not read it again.
 	Create(context.Context, ControlObjectName, []byte) (ObjectDescriptor, error)
 }
 
@@ -295,30 +297,19 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		if err != nil || !validUTC(admittedUntil) || !validUTC(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) || !s.fresh(ctx, until) || !ownership.FreshAt(s.last) {
 			return fail(err)
 		}
-		stage = "policy predecessor verification"
-		// Preserve the first original generation while preparing the second write.
-		ownership, err = s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
-			state, err := s.store.ReadPolicySeeds(callCtx)
-			if err != nil {
-				return ErrSeedIncompatible
-			}
-			for n, object := range state {
-				if n >= len(outcomes) {
-					if object != nil {
-						return ErrSeedIncompatible
-					}
-				} else if object == nil || object.Descriptor != outcomes[n].Descriptor || !bytes.Equal(object.Content, seeds[n].Content) {
-					return ErrSeedIncompatible
-				}
-			}
-			return nil
-		})
-		if err != nil || !s.fresh(ctx, until) || !ownership.FreshAt(s.last) {
-			return fail(err)
-		}
+		// The earlier seed was created, read back and verified by this run;
+		// it is trusted, not re-read, before the next write (owner decision
+		// 2026-10-13: each resource is read back once).
 		prefix := strconv.Itoa(i)
 		if !s.vacant(prefix+".intent", prefix+".result", prefix+".verified", "verified") {
 			return fail(nil)
+		}
+		// The create holds the lock store for its reads, write and readback,
+		// so it starts under the newest proof (renewed when it is no longer
+		// reusable), not one aged by the admission.
+		stage = "policy dispatch ownership"
+		if ownership, err = s.owner.Observe(ctx); err != nil || !s.fresh(ctx, until) || !ownership.FreshAt(s.last) {
+			return fail(err)
 		}
 		if s.write(prefix+".intent", struct {
 			Schema, Name       string
@@ -358,18 +349,13 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		if journalErr != nil || createErr != nil || canceled || received.Before(sent) || !s.fresh(ctx, dispatchUntil) || s.last.Before(received) || !descriptor.MatchesContent(seed.Content) || descriptor.TimeCreated.Before(sent) || descriptor.TimeCreated.After(received) {
 			return fail(createErr)
 		}
-		stage = "created policy verification"
-		// The readback creates nothing, so it is bounded by consent and
-		// continuous ownership, not by the write's cost admission.
-		until = s.approval.ValidUntil()
-		current, err := s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
-			state, err := s.store.ReadPolicySeeds(callCtx)
-			if err != nil || state[i] == nil || state[i].Descriptor != descriptor || !bytes.Equal(state[i].Content, seed.Content) {
-				return ErrSeedIncompatible
-			}
-			return nil
-		})
-		if err != nil || !s.fresh(ctx, until) || !current.FreshAt(s.last) {
+		stage = "created policy ownership"
+		// The store's create already read the object back exactly and
+		// re-inspected the pair under the original custody; repeating that
+		// inspection held the lock store past a live ownership renewal
+		// (2026-10-13). Record the verified creation under current ownership.
+		current, err := s.owner.Observe(ctx)
+		if err != nil || !s.fresh(ctx, s.approval.ValidUntil()) || !current.FreshAt(s.last) {
 			return fail(err)
 		}
 		if s.write(prefix+".verified", struct {
@@ -381,24 +367,11 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		}
 		outcomes = append(outcomes, SeedOutcome{Name: seed.Name, Descriptor: descriptor})
 	}
-	stage = "final policy pair verification"
-	// Recheck BOTH original generations after all writes; a pair is never reported
-	// complete based on two independent successful insertion responses alone.
-	// Like each readback it is bounded by consent and continuous ownership.
+	stage = "policy pair ownership"
+	// Both creations were read back once; the pair is recorded under current
+	// ownership without another inspection.
 	until = s.approval.ValidUntil()
-	current, err := s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
-		state, err := s.store.ReadPolicySeeds(callCtx)
-		if err != nil {
-			return ErrSeedIncompatible
-		}
-		for i, seed := range seeds {
-			object := state[i]
-			if object == nil || object.Descriptor != outcomes[i].Descriptor || !bytes.Equal(object.Content, seed.Content) {
-				return ErrSeedIncompatible
-			}
-		}
-		return nil
-	})
+	current, err := s.owner.Observe(ctx)
 	if err != nil || !s.fresh(ctx, until) || !current.FreshAt(s.last) {
 		return fail(err)
 	}

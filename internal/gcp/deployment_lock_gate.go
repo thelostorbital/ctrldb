@@ -41,6 +41,7 @@ func newApprovedDeploymentLockStore(s approvedDeploymentStorage, runtime sdkRunt
 	if err != nil {
 		return nil, nil, err
 	}
+	store.refreshes = true
 	return store, gate, nil
 }
 

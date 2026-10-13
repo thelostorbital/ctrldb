@@ -212,6 +212,22 @@ func TestDeploymentPolicyStorePreservesAmbiguousWritesWithoutRetry(t *testing.T)
 			f := newPolicyStoreFixture(t, mode)
 			seed := f.store.seeds[0]
 			d, err := f.store.Create(context.Background(), seed.Name, seed.Content)
+			if mode == "competing" || mode == "lost-lock" {
+				// The exact readback verified this create; a competing seed or
+				// a lost lock is caught by the next store operation, which then
+				// dispatches nothing (owner decision 2026-10-13).
+				if err != nil || d.Generation == 0 {
+					t.Fatal("verified create refused", err)
+				}
+				second := f.store.seeds[1]
+				if _, err := f.store.Create(context.Background(), second.Name, second.Content); err == nil {
+					t.Fatal(mode, "not caught by the next operation")
+				}
+				if writes, _ := os.ReadFile(f.marker); string(writes) != "x" {
+					t.Fatal("dispatched after", mode)
+				}
+				return
+			}
 			var evidence interface{ OriginalResponse() []byte }
 			if err == nil || d.Generation != 0 || !errors.As(err, &evidence) || string(evidence.OriginalResponse()) != f.responses[0] {
 				t.Fatal("ambiguous evidence lost", err)

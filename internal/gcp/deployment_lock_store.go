@@ -68,6 +68,9 @@ type deploymentLockStore struct {
 	last             time.Time
 	prepared         *deploymentLockPreparation
 	failed, released bool
+	// refreshes enables the background custody refresh; refreshing is set
+	// while one renews the custody evidence outside s.mu.
+	refreshes, refreshing bool
 }
 
 func newDeploymentLockStore(c *ReadClient, runtime sdkRuntime, a control.DeploymentApproval, directory control.StateDirectory, gate deploymentLockStoreGate) (*deploymentLockStore, error) {
@@ -171,37 +174,106 @@ func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRec
 // custody evidence may serve a readback without a full gate revalidation.
 const deploymentLockReadbackReuse = 30 * time.Second
 
-// custodyMargin is the custody evidence left (30% of the evidence lifetime,
-// 90 s of the live five minutes) at which the full gate should run again and
-// start a fresh evidence window. custodyFloor (10%, 30 s live) is the least a
-// reused observation may have left, since the callers' own reads are bounded
-// by it.
+// custodyMargin is the custody evidence left (60% of the evidence lifetime,
+// 180 s of the live five minutes) at which a background full gate starts to
+// renew it; that gate takes up to about 80 s at 3 s per provider call and
+// must finish above the floor. custodyFloor (a quarter, 75 s live) is the
+// least a reused observation may have left: a policy create's own
+// inspection, write and exact readback are bounded by it.
 func (s *deploymentLockStore) custodyMargin() time.Duration {
-	return s.read.evidenceTTL * 3 / 10
+	return s.read.evidenceTTL * 3 / 5
 }
 
 func (s *deploymentLockStore) custodyFloor() time.Duration {
-	return s.read.evidenceTTL / 10
-}
-
-// fullGateFits reports whether a full gate started at at would still finish
-// inside the newest renewal's ownership proof. The full gate reads everything
-// fresh and takes up to a quarter of the evidence lifetime (about 60 s
-// live); a renewal must complete before the previous proof expires, so a
-// proof that is already old keeps the cheap object-only path until the
-// custody floor (a live proof expired during a late full gate, 2026-10-13).
-func (s *deploymentLockStore) fullGateFits(at time.Time) bool {
-	heartbeat := s.owned.Record.HeartbeatAt
-	return heartbeat != nil && !at.Add(s.read.evidenceTTL/4).After(heartbeat.Add(control.OwnershipEvidenceValidity))
+	return s.read.evidenceTTL / 4
 }
 
 // reusesCustody reports whether an owned observation at may read only the
-// lock object inside the newest verified write's custody evidence.
+// lock object inside the newest custody evidence, which must keep at least
+// the floor. Inside the margin it starts a background full gate that renews
+// the evidence outside s.mu: a full gate inside a renewal or a policy create
+// held the lock store long enough at live latency to let the ownership proof
+// expire (2026-10-13). The caller holds s.mu.
 func (s *deploymentLockStore) reusesCustody(ctx context.Context, at time.Time) bool {
-	if s.owned == nil || s.failed || ctx == nil || ctx.Err() != nil || at.Before(s.last) || !at.Add(s.custodyFloor()).Before(s.custodyUntil) || !s.approval.ValidAt(at) || !s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at) {
+	if s.owned == nil || s.failed || s.released || ctx == nil || ctx.Err() != nil || at.Before(s.last) || !at.Add(s.custodyFloor()).Before(s.custodyUntil) || !s.approval.ValidAt(at) || !s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at) {
 		return false
 	}
-	return at.Add(s.custodyMargin()).Before(s.custodyUntil) || !s.fullGateFits(at)
+	if s.refreshes && !at.Add(s.custodyMargin()).Before(s.custodyUntil) && !s.refreshing {
+		s.refreshing = true
+		go s.refreshCustody()
+	}
+	return true
+}
+
+// refreshCustody runs the full gate without s.mu, then, under s.mu, reads
+// the lock object inside the new evidence and installs it as the custody of
+// the current owned record. Renewals of the same acquisition may happen
+// meanwhile (the gate takes longer than one renewal interval at live
+// latency); its evidence covers credentials, guard, bucket and permissions,
+// not a lock generation, and the lease bound of the older record is the
+// earlier one. A lock that differs from the current owned record is lost;
+// any other failure leaves the old custody to expire, so the next
+// observation at the floor runs the full gate itself.
+func (s *deploymentLockStore) refreshCustody() {
+	s.mu.Lock()
+	if s.failed || s.released || s.owned == nil {
+		s.refreshing = false
+		s.mu.Unlock()
+		return
+	}
+	owned := cloneDeploymentLockHandle(*s.owned)
+	original, guard := s.original, s.guardSHA256
+	until := s.custodyUntil
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.refreshing = false
+		s.mu.Unlock()
+	}()
+	start := s.read.clock().UTC()
+	if !s.approval.ValidAt(start) || !start.Before(until) {
+		return
+	}
+	// Bounded by the old custody, measured on the store's clock.
+	ctx, cancel := context.WithTimeout(withFreshReads(context.Background()), until.Sub(start))
+	defer cancel()
+	access, receipt, accessUntil, err := s.gate.RevalidateLockStore(ctx, s.approval, &owned, nil)
+	now := s.read.clock().UTC()
+	if err != nil || ctx.Err() != nil || access.original != original || access.guardSHA256 != guard || !access.guardedFor(s.approval, access.original, access.guard, now) || !iamValidUTC(accessUntil) || !now.Before(accessUntil) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+		return
+	}
+	if access.validUntil.Before(accessUntil) {
+		accessUntil = access.validUntil
+	}
+	if s.approval.ValidUntil().Before(accessUntil) {
+		accessUntil = s.approval.ValidUntil()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed || s.released || s.owned == nil || s.owned.Record.AcquisitionID != owned.Record.AcquisitionID {
+		return
+	}
+	current := cloneDeploymentLockHandle(*s.owned)
+	scope := s.approval.Scope()
+	at := s.read.clock().UTC()
+	fresh := func() bool {
+		now := s.read.clock().UTC()
+		return ctx.Err() == nil && !now.Before(at) && now.Before(accessUntil) && access.freshFor(s.approval, s.original, now)
+	}
+	object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, access, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
+	if err != nil {
+		return
+	}
+	if !object.exists || object.handle.Descriptor != current.Descriptor || !bytes.Equal(object.handle.Bytes, current.Bytes) {
+		s.failed = true
+		return
+	}
+	finished := s.read.clock().UTC()
+	if !finished.Before(accessUntil) || finished.Before(s.last) {
+		return
+	}
+	s.last = finished
+	s.ownedAccess, s.custodyUntil, s.custodyReceipt = access, accessUntil, bytes.Clone(receipt)
 }
 
 func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {

@@ -131,6 +131,11 @@ func (p *policySeedProbe) Create(ctx context.Context, name ControlObjectName, ra
 	if err != nil {
 		return descriptor, err
 	}
+	// The store contract: a create returns only after reading the object
+	// back exactly, as the provider store does.
+	if back, err := p.Read(ctx, name); err != nil || back.Descriptor != descriptor || !bytes.Equal(back.Content, raw) {
+		return descriptor, errors.New("synthetic readback mismatch")
+	}
 	switch p.fault {
 	case "ambiguous":
 		return descriptor, &ambiguousDeploymentResponse{raw: []byte(`{"synthetic":"original"}`)}
@@ -209,6 +214,16 @@ func TestDeploymentPolicySeedStepPreservesOriginalAcquisitionAndWrites(t *testin
 				p.cancel()
 			}
 			got, err := step.Execute(ctx)
+			// Drift after a verified create is not re-read by this step (owner
+			// decision 2026-10-13: each resource is read back once); the next
+			// stage admission reads the pair again.
+			trusted := fault == "first drift" || fault == "pair drift" || fault == "swapped pair" || fault == "missing pair"
+			if trusted {
+				if err != nil || len(got) != 2 || p.creates != 2 {
+					t.Fatal("trusted creation stopped", err, p.creates)
+				}
+				return
+			}
 			if fault == "none" {
 				if err != nil || len(got) != 2 || p.creates != 2 || p.gates != 2 {
 					t.Fatal("seed failed", err, p.creates, p.gates)

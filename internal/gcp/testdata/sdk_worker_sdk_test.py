@@ -62,6 +62,13 @@ class WorkerTest(unittest.TestCase):
         _, _, code = self.ask({"program": "import sys\nsys.exit(0 if len(sys.argv) == 3 and sys.argv[0] == '-c' else 4)\n", "argv": [ROOT, "{}"]})
         self.assertEqual(code, 0)
 
+    def test_descriptor_and_child_output_is_captured_in_order(self):
+        text = "import os, subprocess, sys\nprint('a', flush=True)\nos.write(1, b'b\\n')\nsys.stdout.buffer.write(b'c\\n')\nsys.stdout.flush()\nsubprocess.run(['/bin/echo', 'd'], check=True)\nos.write(2, b'e\\n')\n"
+        out, err, code = self.ask({"program": text, "argv": [ROOT, "{}"]})
+        p = subprocess.run([sys.executable, "-I", "-S", "-c", text, ROOT, "{}"], capture_output=True, env=self.env)
+        self.assertEqual((out, err, code), (p.stdout, p.stderr, p.returncode))
+        self.assertEqual(out, b"a\nb\nc\nd\n")
+
     def test_program_exit_status_and_failure(self):
         self.assertEqual(self.ask({"program": "import sys\nprint('partial')\nsys.exit(3)\n", "argv": [ROOT, "{}"]})[2], 3)
         out, err, code = self.ask({"program": "raise RuntimeError('secret detail')\n", "argv": [ROOT, "{}"]})

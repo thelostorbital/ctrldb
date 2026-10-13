@@ -120,6 +120,11 @@ func TestSDKWorkerServesReadsLikeTheirProcesses(t *testing.T) {
 	if result, err := boundary.Run(ctx, request); err != nil || string(result.Stdout) != "again\n" {
 		t.Fatal("worker after timeout", string(result.Stdout), err)
 	}
+	// gcloud storage always runs as a process.
+	request.Arguments = []string{"storage", "cat", "gs://example/object"}
+	if result, err := boundary.Run(ctx, request); err != nil || string(result.Stdout) != "process: storage cat gs://example/object\n" {
+		t.Fatal("storage used a worker", string(result.Stdout), err)
+	}
 	// Mutations never use a worker.
 	mutation := runner.Request{Arguments: []string{"echo", "write"}, Timeout: 20 * time.Second, StdoutLimitBytes: 1024, StderrLimitBytes: 1024}
 	if result, err := runPinnedProcessCapture(ctx, mutation, boundary.resolvedExecutable, boundary.environment, "network"); err != nil || !strings.HasPrefix(string(result.Stdout), "process: ") {

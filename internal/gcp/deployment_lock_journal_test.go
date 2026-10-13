@@ -211,7 +211,9 @@ func TestDeploymentLockJournalPreservesAmbiguityBeforeInterpretation(t *testing.
 			if mode == "cancel" {
 				deadline := time.Now().Add(5 * time.Second)
 				for {
-					if _, err := os.Stat(f.marker); err == nil {
+					// The marker file exists a moment before its byte is
+					// written; cancel only after the dispatch is recorded.
+					if marker, err := os.ReadFile(f.marker); err == nil && len(marker) > 0 {
 						break
 					}
 					if time.Now().After(deadline) {

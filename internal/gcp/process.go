@@ -1383,7 +1383,9 @@ func routeSDKWorker(executable string, environment, arguments []string) (*sdkWor
 		return nil, nil, false
 	}
 	env := joinedEnvironment(environment)
-	if key, ok := r.gclouds[executable+"\x00"+env]; ok && r.pools[key] != nil {
+	// gcloud storage streams object data and may start its own transfer
+	// processes; it always runs as a process.
+	if key, ok := r.gclouds[executable+"\x00"+env]; ok && r.pools[key] != nil && (len(arguments) == 0 || arguments[0] != "storage") {
 		return r.pools[key], map[string]any{"cli": slices.Clone(arguments)}, true
 	}
 	if len(arguments) >= 5 && arguments[0] == "-I" && arguments[1] == "-S" && arguments[2] == "-c" {

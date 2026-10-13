@@ -6,7 +6,10 @@ in-process, or one of CtrlDB's fixed embedded SDK programs, per request.
 Each request line is JSON {"id", "cli": [argv]} or {"id", "program", "argv"};
 each reply line is JSON {"id", "stdout", "stderr" (base64), "code"}. A
 request is answered exactly as the separate process would have finished:
-the same stdout bytes, stderr text and exit status. Interpreter state that a
+the same stdout bytes, stderr text and exit status. Descriptors 1 and 2 are
+private files during a request, so even output written directly to them is
+captured; between requests they are /dev/null and replies use a private
+copy of the pipe. Interpreter state that a
 request changes (sys.path, sys.argv, os.environ, which holds SDK properties
 set during the request, and the gcloud output streams) is restored before
 the next one. Any protocol error ends the worker."""
@@ -15,6 +18,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 
 ROOT = sys.argv[1]
 LIB = [ROOT + "/lib/third_party", ROOT + "/lib"]
@@ -23,16 +27,12 @@ BASE_ARGV = list(sys.argv)
 CLI = None
 
 
-class Capture(io.TextIOWrapper):
-    """A text stream with a binary buffer, like the process's stdout."""
+NULL = None
 
-    def __init__(self):
-        self.raw_bytes = io.BytesIO()
-        super().__init__(self.raw_bytes, encoding="utf-8", errors="strict", newline="", write_through=True)
 
-    def value(self):
-        self.flush()
-        return self.raw_bytes.getvalue()
+def stream(fd):
+    """A text stream writing straight through to descriptor fd."""
+    return io.TextIOWrapper(io.BufferedWriter(io.FileIO(fd, "w", closefd=False)), encoding="utf-8", errors="strict", newline="", write_through=True)
 
 
 def exit_code(value):
@@ -44,11 +44,17 @@ def exit_code(value):
 
 
 def run(function):
-    out, err = Capture(), Capture()
+    # Descriptors 1 and 2 point at private files for the request, as a
+    # process's would at its pipes: output written to sys.stdout, its binary
+    # buffer, the descriptor itself or by a child process lands in order.
+    out_file, err_file = tempfile.TemporaryFile(), tempfile.TemporaryFile()
     saved = sys.stdout, sys.stderr
     # SDK properties set during a request live in os.environ; a separate
     # process would have discarded them.
     environment = dict(os.environ)
+    os.dup2(out_file.fileno(), 1)
+    os.dup2(err_file.fileno(), 2)
+    out, err = stream(1), stream(2)
     sys.stdout, sys.stderr = out, err
     code = 0
     try:
@@ -59,12 +65,21 @@ def run(function):
         code = 1
         err.write("ctrldb sdk worker: request failed\n")
     finally:
+        for s in (out, err):
+            try:
+                s.flush()
+            except Exception:  # noqa: BLE001
+                code = code or 1
         sys.stdout, sys.stderr = saved
+        os.dup2(NULL, 1)
+        os.dup2(NULL, 2)
         sys.path[:] = BASE_PATH
         sys.argv[:] = BASE_ARGV
         os.environ.clear()
         os.environ.update(environment)
-    return out.value(), err.value(), code
+    out_file.seek(0)
+    err_file.seek(0)
+    return out_file.read(), err_file.read(), code
 
 
 def cli(args):
@@ -93,10 +108,11 @@ def program(text, argv):
 def main():
     # Replies use a private copy of the pipe; descriptors 1 and 2 go to
     # /dev/null so no stray library write can reach the protocol stream.
+    global NULL
     reply = os.fdopen(os.dup(1), "wb", buffering=0)
-    null = os.open(os.devnull, os.O_WRONLY)
-    os.dup2(null, 1)
-    os.dup2(null, 2)
+    NULL = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(NULL, 1)
+    os.dup2(NULL, 2)
     for line in sys.stdin.buffer:
         request = json.loads(line)
         if set(request) == {"id", "cli"} and isinstance(request["cli"], list) and all(isinstance(a, str) for a in request["cli"]):

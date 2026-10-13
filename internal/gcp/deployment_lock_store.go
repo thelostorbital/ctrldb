@@ -171,18 +171,37 @@ func (s *deploymentLockStore) observe(ctx context.Context, next *control.LockRec
 // custody evidence may serve a readback without a full gate revalidation.
 const deploymentLockReadbackReuse = 30 * time.Second
 
-// custodyMargin is the custody evidence a reused observation must still have
-// left: 30% of the evidence lifetime (90 s of the live five minutes). The
-// callers' own reads are bounded by it, so near its end the full gate runs
-// instead and starts a fresh evidence window.
+// custodyMargin is the custody evidence left (30% of the evidence lifetime,
+// 90 s of the live five minutes) at which the full gate should run again and
+// start a fresh evidence window. custodyFloor (10%, 30 s live) is the least a
+// reused observation may have left, since the callers' own reads are bounded
+// by it.
 func (s *deploymentLockStore) custodyMargin() time.Duration {
 	return s.read.evidenceTTL * 3 / 10
+}
+
+func (s *deploymentLockStore) custodyFloor() time.Duration {
+	return s.read.evidenceTTL / 10
+}
+
+// fullGateFits reports whether a full gate started at at would still finish
+// inside the newest renewal's ownership proof. The full gate reads everything
+// fresh and takes up to a quarter of the evidence lifetime (about 60 s
+// live); a renewal must complete before the previous proof expires, so a
+// proof that is already old keeps the cheap object-only path until the
+// custody floor (a live proof expired during a late full gate, 2026-10-13).
+func (s *deploymentLockStore) fullGateFits(at time.Time) bool {
+	heartbeat := s.owned.Record.HeartbeatAt
+	return heartbeat != nil && !at.Add(s.read.evidenceTTL/4).After(heartbeat.Add(control.OwnershipEvidenceValidity))
 }
 
 // reusesCustody reports whether an owned observation at may read only the
 // lock object inside the newest verified write's custody evidence.
 func (s *deploymentLockStore) reusesCustody(ctx context.Context, at time.Time) bool {
-	return s.owned != nil && !s.failed && ctx != nil && ctx.Err() == nil && !at.Before(s.last) && at.Add(s.custodyMargin()).Before(s.custodyUntil) && s.approval.ValidAt(at) && s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at)
+	if s.owned == nil || s.failed || ctx == nil || ctx.Err() != nil || at.Before(s.last) || !at.Add(s.custodyFloor()).Before(s.custodyUntil) || !s.approval.ValidAt(at) || !s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at) {
+		return false
+	}
+	return at.Add(s.custodyMargin()).Before(s.custodyUntil) || !s.fullGateFits(at)
 }
 
 func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {

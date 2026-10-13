@@ -260,7 +260,7 @@ are trusted by later stages instead of being re-read, until closure's final
 inventory observes them all again. Progress
 prints each stage name; a stopped apply prints the completed stages.
 
-The lock has a five-minute lease. CtrlDB renews it about every minute, or sooner
+The lock has a five-minute lease. CtrlDB renews it every 30 seconds, or sooner
 when a stage needs fresh ownership. Each renewal writes the record under a
 generation precondition and reads it back exactly. Control storage access is
 fully revalidated whenever less than 30% of the newest revalidation's
@@ -268,7 +268,7 @@ five-minute evidence remains, so about every three and a half minutes; in
 between, a renewal reads only the lock object inside that evidence.
 One verified renewal proves ownership for two minutes from the heartbeat it
 wrote, and the host accepts controller ownership proofs for at most the same two
-minutes. Stages within one minute of the newest verified renewal reuse it. A
+minutes. Stages within 30 seconds of the newest verified renewal reuse it. A
 lost lock or revoked permission therefore stops the operation within about two
 minutes. The bound reflects measured live latency: one renewal with its
 revalidation and readback takes about 25–40 seconds against Google Cloud.

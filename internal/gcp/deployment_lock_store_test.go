@@ -680,6 +680,34 @@ func TestDeploymentLockStoreImmediateReadbackReusesWriteCustody(t *testing.T) {
 	}
 }
 
+func TestDeploymentLockStoreDefersTheFullGateWhileTheProofIsOld(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	if _, err := f.store.ReadExact(context.Background()); !errors.Is(err, control.ErrObjectNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+		t.Fatal("acquire", err)
+	}
+	calls := f.gate.calls
+	f.gate.deny = true
+	// Inside the margin window a young proof would take the full gate, but
+	// one too old for a full gate to finish inside it keeps the cheap path.
+	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
+	old := f.now.Add(-control.OwnershipEvidenceValidity + f.store.read.evidenceTTL/4 - time.Second)
+	f.store.owned.Record.HeartbeatAt = &old
+	if f.store.fullGateFits(*f.now) {
+		t.Fatal("old proof admits a full gate")
+	}
+	if _, err := f.store.ReadExact(context.Background()); err != nil || f.gate.calls != calls {
+		t.Fatal("old proof ran the full gate", err, f.gate.calls-calls)
+	}
+	// At the custody floor the full gate is required regardless.
+	*f.now = f.store.custodyUntil.Add(-f.store.custodyFloor())
+	if _, err := f.store.ReadExact(context.Background()); err == nil || f.gate.calls != calls+1 {
+		t.Fatal("custody floor skipped the gate", err, f.gate.calls-calls)
+	}
+}
+
 func TestDeploymentLockStoreImmediateReadbackRefusesReplacedRecord(t *testing.T) {
 	f := newDeploymentStoreFixture(t, true)
 	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {

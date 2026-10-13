@@ -20,9 +20,12 @@ const (
 	// evidence, from the heartbeat it wrote. It equals the host's proof bound.
 	OwnershipEvidenceValidity = hostoperation.MaxOwnershipProofValidity
 	// OwnershipEvidenceReuse is how old the newest verified renewal may be
-	// for an observation to reuse it instead of renewing again. Renewal and
-	// readback take tens of seconds against the live provider.
-	OwnershipEvidenceReuse = 60 * time.Second
+	// for an observation to reuse it instead of renewing again. A renewal
+	// must finish inside the previous one's validity: live renewals take
+	// 10–60 s and can wait about 45 s behind a control-object write, so
+	// renewing once a proof is 30 s old keeps that margin (a 60 s reuse let
+	// a live proof expire during its renewal, 2026-10-13).
+	OwnershipEvidenceReuse = 30 * time.Second
 )
 
 // ownershipEvidenceLifetime is OwnershipEvidenceValidity; tests shorten it so
@@ -204,8 +207,8 @@ func (runtime *ownershipRuntime) onTick(ctx context.Context, at time.Time) error
 		// skips an expired lease/authorization or a backwards clock.
 		r := runtime.lock.Record
 		// A held lock renews once its newest verified renewal is no longer
-		// reusable; the 30-second ticks keep the next renewal inside the
-		// two-minute evidence window.
+		// reusable, checked on 30-second ticks, so each renewal starts while
+		// the previous proof has at least a minute left.
 		if runtime.mode == ownershipLockV2 && r.HeartbeatAt != nil && r.LeaseUntil != nil && r.AuthorizationValidUntil != nil && !at.Before(*r.HeartbeatAt) && at.Before(r.HeartbeatAt.Add(OwnershipEvidenceReuse)) && at.Before(*r.LeaseUntil) && at.Before(*r.AuthorizationValidUntil) {
 			return ctx.Err()
 		}

@@ -58,6 +58,8 @@ type deploymentHostAdmission struct {
 	protectionCompleted                int
 	storageReceipt                     hostoperation.PBMStorageReceipt
 	backupReceipt                      hostmongo.BackupDispatchReceipt
+	restoreBase                        *hostoperation.RestoreRehearsalReceipt
+	restoreReceipts                    []hostoperation.RestoreRehearsalReceipt
 	backupState                        hostoperation.BackupObservationState
 	backupBytesRecorded                bool
 	activation                         deploymentHostActivation

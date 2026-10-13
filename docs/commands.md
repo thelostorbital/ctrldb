@@ -325,6 +325,72 @@ is recorded.
 
 **Verification status:** exercised against the fixture provider only.
 
+## Rehearse a restore
+
+A restore rehearsal proves that a completed deployment's backups restore. It
+restores the newest CtrlDB backup, and then a later point in time, onto a
+temporary isolated VM. It checks the synthetic canary documents the health
+timer writes every five minutes, then deletes everything it created. The
+source deployment, its home and DR buckets and its data are only read.
+
+```sh
+ctrldb provision restore-review --state-dir /abs/state --apply-operation op-<id> \
+  --gcloud /abs/path/to/gcloud --output /abs/restore-review.json
+```
+
+The review comes from the apply's own records plus read-only provider calls.
+It contains:
+
+- the base backup: the newest completed `ctrldb-<id>` backup in the
+  reviewed prefix;
+- the number and size of the objects to copy;
+- the derived target: a VM, disks, an address and an IAP firewall rule in the
+  deployment's restore subnet, run by its own service account, with an
+  operation-scoped copy bucket;
+- the priced cost of the target for the review's two-hour validity.
+
+```sh
+ctrldb provision restore --review /abs/restore-review.json --state-dir /abs/state \
+  --gcloud /abs/path/to/gcloud --host-runtime /abs/runtime <host release flags> \
+  --confirm-review <sha256> --confirm-environment <environment> --confirm-operation op-<id>
+```
+
+The rehearsal is a live mutation. It is refused unless live apply is enabled
+for the build, and it uses the source deployment's reviewed host release. It
+takes the environment lock as a new operation, then:
+
+1. Creates the restore service account and a plain copy bucket, with uniform
+   access, public access prevention and no soft delete.
+2. Copies the backup prefix into the copy bucket. The fresh listing must still
+   hold the reviewed backup metadata generation, and every object must arrive
+   with the same size and CRC32C.
+3. Creates the IAP firewall rule, the address, both disks and the VM. The VM
+   must be in the restore subnet, have no external address and run only as
+   the restore service account.
+4. Adds the target's conditional host-read binding and grants the restore
+   account object administration on the copy bucket only.
+5. Installs, formats, stages and enrolls the target host in
+   `restore-rehearsal` mode, with point-in-time slicing disabled.
+6. Configures PBM on the copy bucket, resynchronizes and restores the base
+   backup. It verifies the newest canary at most ten minutes before the
+   backup's last write.
+7. Restores to one minute before the end of the copied oplog. It verifies
+   that no canary is newer than that point and that the newest is at most ten
+   minutes older.
+8. Deletes every created resource by its recorded identity, in dependency
+   order, and observes each one absent twice.
+
+Each creation is recorded before its single dispatch and is never retried.
+Each created resource must then be observed twice under its recorded numeric
+or unique ID. If a later step fails, the target is still deleted from the
+records. The lock is released only when no dispatch was ambiguous and every
+created resource is verified absent. Otherwise it stays held with every
+record for the incident procedure.
+
+**Verification status:** creation ordering and refusals are exercised against
+a synthetic provider; the host restore exchange against loopback fixtures.
+Live acceptance is still required.
+
 ## Inspect a disposable harness
 
 ```sh

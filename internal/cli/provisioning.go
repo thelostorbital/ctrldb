@@ -43,6 +43,12 @@ func (run *invocation) provisioning(args []string) int {
 	if len(args) > 0 && args[0] == "teardown" {
 		return run.provisioningTeardown(args[1:])
 	}
+	if len(args) > 0 && args[0] == "restore-review" {
+		return run.provisioningRestoreReview(args[1:])
+	}
+	if len(args) > 0 && args[0] == "restore" {
+		return run.provisioningRestore(args[1:])
+	}
 	if len(args) > 0 && args[0] == "escrow-readers" {
 		return run.escrowReaders(args[1:])
 	}
@@ -53,7 +59,7 @@ func (run *invocation) provisioning(args []string) int {
 		return run.showProvisioning(args[1:])
 	}
 	if len(args) == 0 || (args[0] != "preflight" && args[0] != "plan") {
-		run.errorf("usage: ctrldb provision <preflight|plan|show|approve|cost|apply|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
+		run.errorf("usage: ctrldb provision <preflight|plan|show|approve|cost|apply|teardown-review|teardown|restore-review|restore|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
 		return ExitUsage
 	}
 	set := newFlagSet("provision "+args[0], run.stderr)

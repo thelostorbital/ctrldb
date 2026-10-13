@@ -86,3 +86,65 @@ func RunDeploymentHostSession(ctx context.Context, o DeploymentHostSessionOption
 	}
 	return progress, err
 }
+
+// RestoreHostGate is the provider authority of an isolated restore target's
+// session: fresh admission revalidation and copied-storage/restore permits.
+type RestoreHostGate interface {
+	deploymentHostRevalidator
+	deploymentHostProtectionGate
+}
+
+// RestoreHostSessionOptions bind one restore-target runner input, controller
+// key and authenticated stream to the restore operation's owner.
+type RestoreHostSessionOptions struct {
+	Owner         *DeploymentOwnership
+	RunnerInput   []byte
+	ControllerKey ed25519.PrivateKey
+	Directory     StateDirectory
+	Gate          RestoreHostGate
+	Clock         func() time.Time
+	Stream        io.ReadWriteCloser
+}
+
+// RestoreHostSessionResult reports the durably recorded restore milestones
+// and the verified receipts of the base and point-in-time restores.
+type RestoreHostSessionResult struct {
+	AdmissionDispatched, ClaimRecorded, Initialized bool
+	Completed                                       int
+	Restores                                        []hostoperation.RestoreRehearsalReceipt
+}
+
+// RunRestoreHostSession performs the admission exchange of a restore target
+// and maintains ownership until its final verified restore. Like the
+// deployment session it never retries, reconnects or clears host claims.
+func RunRestoreHostSession(ctx context.Context, o RestoreHostSessionOptions) (RestoreHostSessionResult, error) {
+	var result RestoreHostSessionResult
+	if o.Stream == nil {
+		return result, invalidBootstrapRecord("restore session stream unavailable")
+	}
+	if ctx == nil || ctx.Err() != nil || o.Owner == nil || o.Gate == nil || o.Clock == nil {
+		_ = o.Stream.Close()
+		return result, invalidBootstrapRecord("restore session admission unavailable")
+	}
+	input, err := hostoperation.ParseRunnerInput(o.RunnerInput, o.Clock().UTC())
+	if err != nil || !input.RestoreRehearsal() {
+		_ = o.Stream.Close()
+		return result, invalidBootstrapRecord("restore session runner input")
+	}
+	a, err := newDeploymentHostAdmission(o.Owner, o.RunnerInput, o.ControllerKey, o.Directory, o.Gate, o.Clock)
+	if err != nil {
+		_ = o.Stream.Close()
+		return result, err
+	}
+	out, err := input.ExchangeAdmission(ctx, o.Stream, ed25519.PublicKey(a.public), a)
+	if err == nil {
+		err = out.MaintainOwnership(ctx, a)
+	}
+	a.mu.Lock()
+	result = RestoreHostSessionResult{AdmissionDispatched: a.dispatched, ClaimRecorded: a.recorded, Initialized: a.initialized, Completed: a.protectionCompleted, Restores: append([]hostoperation.RestoreRehearsalReceipt(nil), a.restoreReceipts...)}
+	a.mu.Unlock()
+	if err == nil && (result.Completed != len(hostoperation.RestoreKinds()) || len(result.Restores) != 2) {
+		err = invalidBootstrapRecord("restore session ended without both verified restores; preserve records and investigate")
+	}
+	return result, err
+}

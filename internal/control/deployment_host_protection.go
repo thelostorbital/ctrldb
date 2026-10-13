@@ -39,8 +39,19 @@ func (a *deploymentHostAdmission) protectionRequest() (hostoperation.Request, er
 	}
 	return p.Request, nil
 }
+
+// kinds is the command order of this enrolled input: deployment protection,
+// or the restore-rehearsal sequence of an isolated target.
+func (a *deploymentHostAdmission) kinds() []string {
+	if a.input.RestoreRehearsal() {
+		return hostoperation.RestoreKinds()
+	}
+	return hostoperation.ProtectionKinds()
+}
+
 func (a *deploymentHostAdmission) protectionAvailable(kind string) bool {
-	return !a.lost && a.recorded && a.protectionReady && sha256Pattern.MatchString(a.container) && a.refresh == nil && a.milestoneCurrent() && a.protectionCompleted >= 0 && a.protectionCompleted < len(hostoperation.ProtectionKinds()) && kind == hostoperation.ProtectionKinds()[a.protectionCompleted]
+	kinds := a.kinds()
+	return !a.lost && a.recorded && a.protectionReady && sha256Pattern.MatchString(a.container) && a.refresh == nil && a.milestoneCurrent() && a.protectionCompleted >= 0 && a.protectionCompleted < len(kinds) && kind == kinds[a.protectionCompleted]
 }
 func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind string) ([]byte, []byte, error) {
 	a.mu.Lock()
@@ -82,6 +93,25 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 		return fail()
 	}
 	switch kind {
+	case "restore-base", "restore-pitr":
+		verified, err := hostoperation.VerifyRestoreRehearsalPermit(a.public, document, signature, now)
+		if err != nil || !a.input.RestoreRehearsal() {
+			return fail()
+		}
+		p := verified.Permit()
+		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
+		expected := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: a.claim, ContainerID: a.container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
+		position := map[string]int{"restore-base": 1, "restore-pitr": 2}[kind]
+		if err != nil || a.protectionCompleted != position || p.Kind != kind || p.Request != expected || p.SourceMember == request.MemberDNS+":27017" {
+			return fail()
+		}
+		if kind == "restore-pitr" {
+			b := a.restoreBase
+			if b == nil || b.Window == nil || p.BackupName != b.Backup.Name || int64(p.OplogSeconds) <= int64(b.Backup.LastWrite.Seconds) || int64(p.OplogSeconds) > int64(b.Window.End.Seconds) {
+				return fail()
+			}
+		}
+		return p.ValidUntil, nil
 	case "escrow":
 		if _, err := hostoperation.VerifyEscrowPermit(a.public, document, signature, now); err != nil {
 			return fail()
@@ -199,6 +229,15 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	}
 	now := a.clock().UTC()
 	switch p.kind {
+	case "restore-base", "restore-pitr":
+		var permit hostoperation.RestoreRehearsalPermit
+		if json.Unmarshal(p.document, &permit) != nil {
+			return a.fail()
+		}
+		verified, err := hostoperation.VerifyRestoreRehearsalPermit(a.public, p.document, p.signature, permit.ObservedAt)
+		if err != nil || verified.ValidateRestoreReceipt(result.Receipt, result.Succeeded) != nil {
+			return a.fail()
+		}
 	case "escrow":
 		var permit hostoperation.EscrowProtectionPermit
 		if json.Unmarshal(p.document, &permit) != nil {
@@ -275,6 +314,16 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	}
 	if p.kind == "backup" && json.Unmarshal(result.Receipt, &a.backupReceipt) != nil {
 		return a.fail()
+	}
+	if p.kind == "restore-base" || p.kind == "restore-pitr" {
+		var r hostoperation.RestoreRehearsalReceipt
+		if json.Unmarshal(result.Receipt, &r) != nil {
+			return a.fail()
+		}
+		if p.kind == "restore-base" {
+			a.restoreBase = &r
+		}
+		a.restoreReceipts = append(a.restoreReceipts, r)
 	}
 	a.protectionCompleted++
 	a.protection = nil

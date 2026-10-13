@@ -87,6 +87,9 @@ type ReadClientOptions struct {
 	// PricingEvidenceTTL is the price-quote lifetime; zero uses EvidenceTTL.
 	PricingEvidenceTTL time.Duration
 	Clock              func() time.Time
+	// SDKWorkers runs reads of the discovered pinned SDK in persistent
+	// workers instead of one process each (see process.go).
+	SDKWorkers bool
 }
 
 // ReadClient exposes closed read-only inventory and identity operations. It
@@ -103,6 +106,7 @@ type ReadClient struct {
 	// identities, when set by a long operation, reuses recent identity
 	// snapshots like other dependency checks; nil re-reads every time.
 	identities *identityReuse
+	sdkWorkers bool
 }
 
 // pricingLifetime is how long price quotes and their derived quantities stay
@@ -140,6 +144,7 @@ func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 		boundary: boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
 		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, runtimes: &sdkRuntimeCache{}, commandTimeout: options.CommandTimeout, clock: options.Clock,
+		sdkWorkers: options.SDKWorkers,
 	}, nil
 }
 
@@ -293,6 +298,9 @@ func (client *ReadClient) sdkRuntime(ctx context.Context) (sdkRuntime, error) {
 	}
 	if client.runtimes != nil {
 		client.runtimes.runtime = &runtime
+	}
+	if client.sdkWorkers {
+		enableSDKWorkers(client.boundary, runtime)
 	}
 	return runtime, nil
 }

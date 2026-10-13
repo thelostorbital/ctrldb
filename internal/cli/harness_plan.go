@@ -301,7 +301,8 @@ func (run *invocation) readClient(gcloudPath string) (*gcp.ReadClient, error) {
 	client, err := gcp.NewReadClient(gcp.ReadClientOptions{
 		GcloudPath: gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
 		Locale: "C.UTF-8", CommandTimeout: readCommandTimeout, EvidenceTTL: readEvidenceTTL, PricingEvidenceTTL: observation.MaxPricingEvidenceLifetime,
-		Clock: func() time.Time { return run.environment.Now().UTC() },
+		Clock:      func() time.Time { return run.environment.Now().UTC() },
+		SDKWorkers: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read client: %w", err)

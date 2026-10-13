@@ -197,6 +197,7 @@ jobs:
             internal/gcp/testdata/pricing_catalog_sdk_test.py \
             internal/gcp/testdata/teardown_delete_sdk_test.py \
             internal/gcp/testdata/teardown_read_sdk_test.py \
-            internal/gcp/testdata/restore_storage_sdk_test.py; do
+            internal/gcp/testdata/restore_storage_sdk_test.py \
+            internal/gcp/testdata/sdk_worker_sdk_test.py; do
             "$sdk_python" -I -S "$check" "$sdk_root"
           done

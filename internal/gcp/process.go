@@ -7,6 +7,7 @@
 package gcp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -15,9 +16,12 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"sync"
 	"syscall"
 	"time"
 
@@ -166,6 +170,15 @@ func runPinnedProcessCapture(ctx context.Context, request runner.Request, execut
 		select {
 		case <-ctx.Done():
 		case <-time.After(providerLatency):
+		}
+	}
+	// Reads of an enabled pinned SDK run in a persistent worker; it falls back
+	// to this process path whenever the worker cannot serve the request.
+	if !retainInsertionOutput {
+		if pool, request2, ok := routeSDKWorker(executable, environment, request.Arguments); ok {
+			if result, err, served := pool.run(ctx, request, request2); served {
+				return result, err
+			}
 		}
 	}
 	stdout := newBoundedCapture(request.StdoutLimitBytes)
@@ -1292,4 +1305,295 @@ func (boundary *processBoundary) deleteTeardownResource(ctx context.Context, run
 		return append([]byte(nil), result.Stdout...), errTeardown
 	}
 	return append([]byte(nil), result.Stdout...), nil
+}
+
+// Persistent SDK read workers. Starting the pinned SDK's Python and importing
+// the SDK costs about a second per provider read, far more than most API
+// calls, so reads of an enabled SDK run in a few long-lived workers instead:
+// the fixed embedded sdk_worker.py program, started from the same pinned
+// interpreter, environment and process group rules. A worker runs gcloud
+// in-process or one of the fixed embedded SDK programs and returns the same
+// stdout, stderr and exit status. Mutations never use a worker.
+
+// sdkWorkerSlots bounds the workers of one SDK: stage reads and ownership
+// renewals run concurrently.
+const sdkWorkerSlots = 3
+
+// sdkWorkerReplyLimit bounds one reply line (base64 output plus framing).
+const sdkWorkerReplyLimit = 64 << 20
+
+type sdkWorkerKey struct{ python, root, environment string }
+
+type sdkWorkerPool struct {
+	key         sdkWorkerKey
+	environment []string
+	mu          sync.Mutex
+	disabled    bool
+	workers     []*sdkWorker
+}
+
+type sdkWorker struct {
+	mu     sync.Mutex
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *bufio.Reader
+	next   uint64
+	served bool
+	dead   bool
+}
+
+var sdkWorkerRegistry struct {
+	mu      sync.Mutex
+	pools   map[sdkWorkerKey]*sdkWorkerPool
+	gclouds map[string]sdkWorkerKey
+}
+
+func joinedEnvironment(environment []string) string {
+	raw, _ := json.Marshal(environment)
+	return string(raw)
+}
+
+// enableSDKWorkers lets reads through this boundary and its pinned runtime
+// use persistent workers.
+func enableSDKWorkers(boundary *processBoundary, runtime sdkRuntime) {
+	if boundary == nil || runtime.python == "" || runtime.root == "" {
+		return
+	}
+	key := sdkWorkerKey{runtime.python, runtime.root, joinedEnvironment(boundary.environment)}
+	r := &sdkWorkerRegistry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pools == nil {
+		r.pools, r.gclouds = map[sdkWorkerKey]*sdkWorkerPool{}, map[string]sdkWorkerKey{}
+	}
+	if r.pools[key] == nil {
+		r.pools[key] = &sdkWorkerPool{key: key, environment: slices.Clone(boundary.environment)}
+	}
+	r.gclouds[boundary.resolvedExecutable+"\x00"+key.environment] = key
+}
+
+// routeSDKWorker maps a read to an enabled worker pool: a gcloud command of
+// a registered boundary, or a fixed "-I -S -c program root ..." SDK program
+// of a registered interpreter and root.
+func routeSDKWorker(executable string, environment, arguments []string) (*sdkWorkerPool, map[string]any, bool) {
+	r := &sdkWorkerRegistry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pools == nil {
+		return nil, nil, false
+	}
+	env := joinedEnvironment(environment)
+	if key, ok := r.gclouds[executable+"\x00"+env]; ok && r.pools[key] != nil {
+		return r.pools[key], map[string]any{"cli": slices.Clone(arguments)}, true
+	}
+	if len(arguments) >= 5 && arguments[0] == "-I" && arguments[1] == "-S" && arguments[2] == "-c" {
+		if pool := r.pools[sdkWorkerKey{executable, arguments[4], env}]; pool != nil {
+			return pool, map[string]any{"program": arguments[3], "argv": slices.Clone(arguments[4:])}, true
+		}
+	}
+	return nil, nil, false
+}
+
+// acquire returns a locked live worker, starting one when a slot is free.
+// A worker that cannot start disables the pool; reads then use processes.
+func (pool *sdkWorkerPool) acquire() *sdkWorker {
+	pool.mu.Lock()
+	if pool.disabled {
+		pool.mu.Unlock()
+		return nil
+	}
+	// Take the first idle live worker; drop idle dead ones. A busy worker
+	// cannot be inspected without waiting, so it stays listed.
+	var live []*sdkWorker
+	var idle *sdkWorker
+	for _, w := range pool.workers {
+		if idle == nil && w.mu.TryLock() {
+			if w.dead {
+				w.mu.Unlock()
+				continue
+			}
+			idle = w
+		}
+		live = append(live, w)
+	}
+	pool.workers = live
+	if idle != nil {
+		pool.mu.Unlock()
+		return idle
+	}
+	if len(live) < sdkWorkerSlots {
+		w, err := startSDKWorker(pool.key, pool.environment)
+		if err != nil {
+			pool.disabled = true
+			pool.mu.Unlock()
+			return nil
+		}
+		w.mu.Lock()
+		pool.workers = append(pool.workers, w)
+		pool.mu.Unlock()
+		return w
+	}
+	busy := live[0]
+	pool.mu.Unlock()
+	busy.mu.Lock()
+	if busy.dead {
+		busy.mu.Unlock()
+		return pool.acquire()
+	}
+	return busy
+}
+
+func startSDKWorker(key sdkWorkerKey, environment []string) (*sdkWorker, error) {
+	command := exec.Command(key.python, "-I", "-S", "-c", sdkWorkerProgram, key.root)
+	command.Env = slices.Clone(environment)
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Stderr = nil
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := command.Start(); err != nil {
+		return nil, err
+	}
+	return &sdkWorker{cmd: command, stdin: stdin, stdout: bufio.NewReaderSize(stdout, 1<<20)}, nil
+}
+
+// kill ends the worker's process group; the caller holds w.mu.
+func (w *sdkWorker) kill() {
+	w.dead = true
+	if w.cmd.Process != nil {
+		_ = syscall.Kill(-w.cmd.Process.Pid, syscall.SIGKILL)
+	}
+	_ = w.stdin.Close()
+	go func() { _ = w.cmd.Wait() }()
+}
+
+type sdkWorkerReply struct {
+	ID     uint64 `json:"id"`
+	Stdout []byte `json:"stdout"`
+	Stderr []byte `json:"stderr"`
+	Code   int    `json:"code"`
+}
+
+// run serves one read. served is false when the worker could not answer at
+// all (it could not start or broke its protocol); the read then runs as a
+// process. A timeout or cancellation is the read's own outcome, as for a
+// process: the worker is killed and the failure returned.
+func (pool *sdkWorkerPool) run(ctx context.Context, request runner.Request, payload map[string]any) (result runner.Result, err error, served bool) {
+	if ctx == nil || ctx.Err() != nil {
+		return result, nil, false
+	}
+	w := pool.acquire()
+	if w == nil {
+		return result, nil, false
+	}
+	defer w.mu.Unlock()
+	w.next++
+	payload["id"] = w.next
+	line, encodeErr := json.Marshal(payload)
+	if encodeErr != nil {
+		return result, nil, false
+	}
+	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
+	defer cancel()
+	type exchange struct {
+		reply sdkWorkerReply
+		err   error
+	}
+	done := make(chan exchange, 1)
+	startedAt := time.Now().UTC()
+	go func() {
+		if _, err := w.stdin.Write(append(line, '\n')); err != nil {
+			done <- exchange{err: err}
+			return
+		}
+		var raw []byte
+		for {
+			chunk, err := w.stdout.ReadSlice('\n')
+			raw = append(raw, chunk...)
+			if len(raw) > sdkWorkerReplyLimit {
+				done <- exchange{err: errors.New("sdk worker reply limit")}
+				return
+			}
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, bufio.ErrBufferFull) {
+				done <- exchange{err: err}
+				return
+			}
+		}
+		var reply sdkWorkerReply
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		done <- exchange{reply: reply, err: decoder.Decode(&reply)}
+	}()
+	var got exchange
+	select {
+	case got = <-done:
+	case <-runContext.Done():
+		w.kill()
+		<-done
+		kind := processFailureTimeout
+		if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			kind = processFailureCanceled
+		}
+		return runner.Result{StartedAt: startedAt, EndedAt: time.Now().UTC(), ExitCode: -1, Stderr: redact.Sanitize("")}, &processFailure{kind: kind}, true
+	}
+	endedAt := time.Now().UTC()
+	if got.err != nil || got.reply.ID != w.next {
+		// A broken worker never serves again; this read runs as a process.
+		w.kill()
+		pool.mu.Lock()
+		pool.disabled = pool.disabled || !w.served
+		pool.mu.Unlock()
+		return result, nil, false
+	}
+	w.served = true
+	stdout := newBoundedCapture(request.StdoutLimitBytes)
+	stderr := newBoundedCapture(request.StderrLimitBytes)
+	_, _ = stdout.Write(got.reply.Stdout)
+	_, _ = stderr.Write(got.reply.Stderr)
+	diagnostics := redact.Sanitize("")
+	if !stderr.exceeded {
+		diagnostics = redact.Sanitize(string(stderr.bytes()))
+	}
+	result = runner.Result{ExitCode: got.reply.Code, Stdout: append([]byte(nil), stdout.bytes()...), StdoutSHA256: stdout.digest(), Stderr: diagnostics, StderrSHA256: stderr.digest(), StartedAt: startedAt, EndedAt: endedAt}
+	if stdout.exceeded {
+		return failureResult(result), &processFailure{kind: processFailureStdoutLimit}, true
+	}
+	if stderr.exceeded {
+		return failureResult(result), &processFailure{kind: processFailureStderrLimit}, true
+	}
+	if got.reply.Code != 0 {
+		return failureResult(result), &processFailure{kind: processFailureExit, exitCode: got.reply.Code}, true
+	}
+	return result, nil, true
+}
+
+// closeSDKWorkers ends every worker and forgets every enabled SDK (tests).
+func closeSDKWorkers() {
+	r := &sdkWorkerRegistry
+	r.mu.Lock()
+	pools := r.pools
+	r.pools, r.gclouds = nil, nil
+	r.mu.Unlock()
+	for _, pool := range pools {
+		pool.mu.Lock()
+		pool.disabled = true
+		workers := slices.Clone(pool.workers)
+		pool.mu.Unlock()
+		// A serving worker holds its own lock and may then take pool.mu.
+		for _, w := range workers {
+			w.mu.Lock()
+			if !w.dead {
+				w.kill()
+			}
+			w.mu.Unlock()
+		}
+	}
 }

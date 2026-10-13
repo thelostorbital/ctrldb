@@ -59,7 +59,7 @@ func TestControllerOwnershipRejectsInvalidRefreshWithoutExtending(t *testing.T) 
 			case "future":
 				p.ObservedAt = now.Add(time.Second)
 			case "long":
-				p.ValidUntil = now.Add(31 * time.Second)
+				p.ValidUntil = now.Add(MaxOwnershipProofValidity + time.Second)
 			case "request expiry":
 				p.ValidUntil = c.record.Request.ExpiresAt.Add(time.Second)
 			}

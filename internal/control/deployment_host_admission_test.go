@@ -189,7 +189,7 @@ func TestDeploymentHostAdmissionRefusesBeforeDispatchAndNeverRetries(t *testing.
 			case "revoked":
 				gate.deny = true
 			case "expired":
-				clock.Advance(30 * time.Second)
+				clock.Advance(OwnershipEvidenceValidity)
 			case "canceled":
 				cancel()
 			case "existing-intent":

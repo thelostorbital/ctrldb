@@ -52,6 +52,8 @@ type DeploymentApplyResult struct {
 // finally terminal closure. It never retries, skips or resumes a stage; any
 // failure stops with the lock held and records preserved.
 func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentApplyOptions) (result DeploymentApplyResult, err error) {
+	// A long operation reuses recent identity checks (owner decision 2026-10-12).
+	c.reuseIdentities()
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || o.Runtime == nil || len(o.Executable) == 0 || len(o.Archive) == 0 || len(o.Key) == 0 || o.Version == "" {
 		return result, errDeploymentApply
 	}

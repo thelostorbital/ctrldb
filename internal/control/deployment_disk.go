@@ -255,7 +255,11 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 	}
 	var proof []byte
 	stage = "verification and ownership"
-	current, err := s.owner.duringWork(ctx, authorizedUntil, func(verifyCtx context.Context) error {
+	// Verification only reads what was created. It is bounded by the
+	// approval under continuous ownership, not by the dispatch admission,
+	// which live provider latency can outlast.
+	verifyUntil := *approvalUntil
+	current, err := s.owner.duringWork(ctx, verifyUntil, func(verifyCtx context.Context) error {
 		var verifyErr error
 		proof, verifyErr = s.provider.VerifyDisk(verifyCtx, detachDiskRequest(s.request), requestID, bytes.Clone(response), dispatchedAt, receivedAt)
 		proof = bytes.Clone(proof)
@@ -287,14 +291,14 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 		stage = "missing verification evidence"
 	case ctx.Err() != nil:
 		stage = "verification caller cancellation"
-	case now.Before(verificationStarted) || !now.Before(authorizedUntil):
+	case now.Before(verificationStarted) || !now.Before(verifyUntil):
 		stage = "verification authorization window"
 	case !current.FreshAt(now):
 		stage = "verification ownership freshness"
 	default:
 		stage = "verified journal and final custody"
 	}
-	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
+	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(verifyUntil) || !current.FreshAt(now) {
 		return fail(response)
 	}
 	_, err = s.write("verified", struct {
@@ -308,7 +312,7 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 		stage = "verified journal"
 	case ctx.Err() != nil:
 		stage = "completion caller cancellation"
-	case finished.Before(now) || !finished.Before(authorizedUntil):
+	case finished.Before(now) || !finished.Before(verifyUntil):
 		stage = "completion authorization window"
 	case !current.FreshAt(finished):
 		stage = "completion ownership freshness"

@@ -14,7 +14,7 @@ import (
 
 // The original router proof includes the original network, both subnets and
 // automatic routes. Re-observe those identities; never adopt a namesake.
-func (p *approvedPrivateNetwork) addressDependencies(ctx context.Context, until time.Time) ([]byte, error) {
+func (p *approvedPrivateNetwork) addressDependenciesUncached(ctx context.Context, until time.Time) ([]byte, error) {
 	p.stage = "address dependency custody"
 	if len(p.addressRouter.JSON()) == 0 || len(p.routerOperation) == 0 {
 		return nil, errAddressInsert

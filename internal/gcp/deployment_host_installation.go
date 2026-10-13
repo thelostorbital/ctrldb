@@ -23,17 +23,20 @@ var errDeploymentHostInstallation = errors.New("host installation incomplete; pr
 
 type deploymentHostInstaller struct {
 	revalidations uint32
-	p             *approvedPrivateNetwork
-	inputs        provision.HostBootstrapInputs
-	journal       *deploymentWriteJournalFiles
-	requestID     string
-	deadline      time.Time
-	request       hosttransport.BootstrapRequest
-	pin           BootstrapHostKeyTarget
-	host          ssh.PublicKey
-	outcome       hosttransport.BootstrapOutcome
-	verification  hosttransport.BootstrapVerification
-	dispatch      *hosttransport.BootstrapReview
+	// p is the deployment apply that owns this stage; env is the narrower
+	// environment the shared stage methods use (p itself, or a restore target).
+	p            *approvedPrivateNetwork
+	env          hostStageEnvironment
+	inputs       provision.HostBootstrapInputs
+	journal      *deploymentWriteJournalFiles
+	requestID    string
+	deadline     time.Time
+	request      hosttransport.BootstrapRequest
+	pin          BootstrapHostKeyTarget
+	host         ssh.PublicKey
+	outcome      hosttransport.BootstrapOutcome
+	verification hosttransport.BootstrapVerification
+	dispatch     *hosttransport.BootstrapReview
 }
 
 // installHost continues only this process's original VM and verified host grant.
@@ -49,7 +52,7 @@ func (r *approvedDeploymentPrerequisites) installHost(ctx context.Context, execu
 		p.mu.Unlock()
 		return nil, errDeploymentHostInstallation
 	}
-	s := &deploymentHostInstaller{p: p}
+	s := &deploymentHostInstaller{p: p, env: p}
 	p.hostInstaller = s
 	p.mu.Unlock()
 	defer func() {
@@ -74,7 +77,7 @@ func (r *approvedDeploymentPrerequisites) installHost(ctx context.Context, execu
 		return nil, errDeploymentHostInstallation
 	}
 	approval := p.owner.storage.gate.approval
-	s.deadline = c.clock().UTC().Add(5 * time.Minute)
+	s.deadline = c.clock().UTC().Add(hostStageLifetime)
 	if approval.ValidUntil().Before(s.deadline) {
 		s.deadline = approval.ValidUntil()
 	}
@@ -112,8 +115,7 @@ func (r *approvedDeploymentPrerequisites) installHost(ctx context.Context, execu
 }
 
 func (s *deploymentHostInstaller) install(ctx context.Context, executable, archive, key []byte, grant []byte) error {
-	p := s.p
-	directory := p.owner.storage.gate.journal.directory
+	directory := s.env.stageDirectory()
 	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
 		return err
 	}
@@ -121,7 +123,7 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if err != nil {
 		return errDeploymentHostInstallation
 	}
-	s.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-install-" + p.owner.storage.gate.approval.Scope().OperationID, records: map[string]deploymentLockJournalFile{}}
+	s.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-install-" + s.env.stageOperation().OperationID, records: map[string]deploymentLockJournalFile{}}
 	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback", "verified"} {
 		if _, err := os.Lstat(s.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return errDeploymentHostInstallation
@@ -133,7 +135,7 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 		OriginalVM  ComputeIdentity
 		GrantSHA256 string
 		Deadline    time.Time
-	}{"DeploymentHostInstallationIntentV1", s.inputs, p.instanceObservation.identity, backupHash(grant), s.deadline}); err != nil {
+	}{"DeploymentHostInstallationIntentV1", s.inputs, s.env.stageVM(), backupHash(grant), s.deadline}); err != nil {
 		return err
 	}
 	if err = s.revalidate(ctx); err != nil {
@@ -173,8 +175,7 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 // Each host preparation stage issues one fresh scoped certificate. The shared
 // sign-intent/result journal prevents a second dispatch after any uncertainty.
 func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
-	p := s.p
-	c := p.owner.store.read
+	c, runtime := s.env.stageClient()
 	profile, err := c.ObserveOSLoginProfile(ctx, s.inputs.Account, s.inputs.Project)
 	if err != nil {
 		return err
@@ -197,7 +198,7 @@ func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 	}
 	target := osloginCertificateTarget{Account: s.inputs.Account, Project: s.inputs.Project, Region: s.inputs.Region, Zone: s.inputs.Zone, InstanceID: s.pin.InstanceID, ServiceAccount: s.inputs.ServiceAccount, PublicKey: string(login.PublicKey())}
 	now := c.clock().UTC()
-	if !target.valid() || !profile.FreshFor(s.inputs.Account, s.inputs.Project, now) || !pin.FreshFor(s.pin, now) || !p.current(ctx) {
+	if !target.valid() || !profile.FreshFor(s.inputs.Account, s.inputs.Project, now) || !pin.FreshFor(s.pin, now) || !s.env.stageCurrent(ctx) {
 		return errDeploymentHostInstallation
 	}
 	if err = s.journal.write("sign-intent", struct {
@@ -207,10 +208,10 @@ func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 	}{"DeploymentHostCertificateIntentV1", backupHash(login.PublicKey()), profile.SHA256(), s.pin, now}); err != nil {
 		return err
 	}
-	if !s.journal.unchanged() || !p.current(ctx) {
+	if !s.journal.unchanged() || !s.env.stageCurrent(ctx) {
 		return errDeploymentHostInstallation
 	}
-	certificate, signErr := c.boundary.signOSLoginCertificate(ctx, p.owner.store.runtime, target)
+	certificate, signErr := c.boundary.signOSLoginCertificate(ctx, runtime, target)
 	if err = s.journal.write("sign-result", struct {
 		Schema            string
 		Succeeded         bool
@@ -234,7 +235,7 @@ func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 	if end := time.Unix(int64(cert.ValidBefore), 0).UTC(); end.Before(expires) {
 		expires = end
 	}
-	s.request = hosttransport.BootstrapRequest{OperationID: p.owner.storage.gate.approval.Scope().OperationID, Project: s.inputs.Project, Zone: s.inputs.Zone, InstanceID: s.pin.InstanceID, BootstrapSHA256: s.inputs.Executor.BootstrapSHA256, SSH: hosttransport.Request{User: profile.Username(), Stack: s.inputs.StackDirectory, ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: s.host, Signer: signer, ExpiresAt: expires.UTC().Truncate(time.Second)}}
+	s.request = hosttransport.BootstrapRequest{OperationID: s.env.stageOperation().OperationID, Project: s.inputs.Project, Zone: s.inputs.Zone, InstanceID: s.pin.InstanceID, BootstrapSHA256: s.inputs.Executor.BootstrapSHA256, SSH: hosttransport.Request{User: profile.Username(), Stack: s.inputs.StackDirectory, ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: s.host, Signer: signer, ExpiresAt: expires.UTC().Truncate(time.Second)}}
 	return nil
 }
 
@@ -242,13 +243,13 @@ func (s *deploymentHostInstaller) connect(ctx context.Context) (net.Conn, error)
 	if err := s.revalidate(ctx); err != nil {
 		return nil, err
 	}
-	c := s.p.owner.store.read
+	c, _ := s.env.stageClient()
 	current, err := c.ObserveBootstrapHostKey(ctx, s.pin)
 	if err != nil {
 		return nil, err
 	}
 	key, err := current.PublicKey()
-	if err != nil || !bytes.Equal(key.Marshal(), s.host.Marshal()) || !s.journal.unchanged() || !s.p.current(ctx) {
+	if err != nil || !bytes.Equal(key.Marshal(), s.host.Marshal()) || !s.journal.unchanged() || !s.env.stageCurrent(ctx) {
 		return nil, errDeploymentHostInstallation
 	}
 	return c.boundary.startIAP(ctx, iapTarget{s.inputs.Account, s.inputs.Project, s.inputs.Zone, s.inputs.Instance}, s.request.SSH.ExpiresAt)
@@ -266,7 +267,7 @@ func (s *deploymentHostInstaller) BeforeBootstrap(ctx context.Context, r hosttra
 		return err
 	}
 	s.dispatch = &r
-	if !s.p.current(ctx) {
+	if !s.env.stageCurrent(ctx) {
 		return errDeploymentHostInstallation
 	}
 	return nil

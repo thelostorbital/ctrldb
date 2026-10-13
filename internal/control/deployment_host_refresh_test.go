@@ -88,7 +88,7 @@ func TestDeploymentHostRefreshRefusesDriftAndNeverReissues(t *testing.T) {
 			case "denied":
 				gate.deny = true
 			case "gap":
-				clock.Advance(30 * time.Second)
+				clock.Advance(OwnershipEvidenceValidity)
 			}
 			document, signature, err := a.IssueOwnership(context.Background(), claim, origin, sequence)
 			if fault == "wrong-claim" || fault == "wrong-origin" || fault == "wrong-sequence" || fault == "denied" || fault == "gap" {
@@ -128,7 +128,7 @@ func TestDeploymentHostRefreshRefusesDriftAndNeverReissues(t *testing.T) {
 							ack.ProofSHA256 = strings.Repeat("0", 64)
 						}
 						if fault == "expired-ack" {
-							clock.Advance(30 * time.Second)
+							clock.Advance(OwnershipEvidenceValidity)
 						}
 						err = a.RecordOwnership(ctx, ack)
 						if fault == "replay" {

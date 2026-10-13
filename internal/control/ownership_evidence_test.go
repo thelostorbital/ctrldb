@@ -108,7 +108,7 @@ func TestOwnershipEvidenceIsDetachedAndExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if store.swaps != 1 || store.reads != 1 || !evidence.FreshAt(now) || evidence.FreshAt(now.Add(-time.Nanosecond)) || evidence.FreshAt(now.Add(30*time.Second)) {
+	if store.swaps != 1 || store.reads != 1 || !evidence.FreshAt(now) || evidence.FreshAt(now.Add(-time.Nanosecond)) || !evidence.FreshAt(now.Add(OwnershipEvidenceValidity-time.Nanosecond)) || evidence.FreshAt(now.Add(OwnershipEvidenceValidity)) {
 		t.Fatal("invalid evidence freshness or provider calls")
 	}
 	record := evidence.Record()
@@ -136,7 +136,7 @@ func TestOwnershipEvidenceRejectsReadbackDelayAndCancellation(t *testing.T) {
 			store.afterRead = func() {
 				switch fault {
 				case "delay":
-					store.advance = 30 * time.Second
+					store.advance = OwnershipEvidenceValidity
 				case "clock regression":
 					store.advance = -time.Second
 				case "cancel":
@@ -177,5 +177,25 @@ func TestOwnershipEvidenceRejectsCancellationBeforeBridgeCallback(t *testing.T) 
 	retry := runtime.handle(context.Background(), ownershipRequest{ctx: context.Background(), operation: operationRenew})
 	if retry.err == nil || store.swaps != before {
 		t.Fatal("canceled evidence permitted later renewal")
+	}
+}
+
+// An observation reuses the newest verified renewal while it is recent, and
+// renews again once it is older than OwnershipEvidenceReuse.
+func TestOwnershipEvidenceReusesOnlyARecentVerifiedRenewal(t *testing.T) {
+	manager, store, _ := evidenceManager(t, "")
+	first, err := manager.ObserveOwnership(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.advance = OwnershipEvidenceReuse - time.Second
+	again, err := manager.ObserveOwnership(context.Background())
+	if err != nil || again.SHA256() != first.SHA256() || store.swaps != 1 || store.reads != 1 {
+		t.Fatal("recent renewal not reused", err, store.swaps, store.reads)
+	}
+	store.advance = OwnershipEvidenceReuse
+	next, err := manager.ObserveOwnership(context.Background())
+	if err != nil || next.SHA256() == first.SHA256() || !next.ObservedAt().After(first.ObservedAt()) || store.swaps != 2 || store.reads != 2 {
+		t.Fatal("stale renewal reused", err, store.swaps, store.reads)
 	}
 }

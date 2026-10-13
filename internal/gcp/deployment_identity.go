@@ -14,7 +14,7 @@ import (
 
 const provisionedIdentityFields = "--format=json(email,name,projectId,uniqueId,disabled,etag,displayName,description,oauth2ClientId)"
 
-func (p *approvedPrivateNetwork) identityDependencies(ctx context.Context, kind string) ([]byte, error) {
+func (p *approvedPrivateNetwork) identityDependenciesUncached(ctx context.Context, kind string) ([]byte, error) {
 	if len(p.identityAddress.JSON()) == 0 || len(p.addressOperation) == 0 {
 		return nil, errIdentityInsert
 	}
@@ -53,7 +53,7 @@ func (p *approvedPrivateNetwork) identityDependencies(ctx context.Context, kind 
 
 // Read the original numeric account, user-managed keys, and direct IAM policy.
 // Scoped grants are a later step; creation accepts no direct bindings or keys.
-func (p *approvedPrivateNetwork) readIdentityIncarnation(ctx context.Context, target sdkIdentityInsertTarget, original provisionedIdentityWire) ([]byte, error) {
+func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Context, target sdkIdentityInsertTarget, original provisionedIdentityWire) ([]byte, error) {
 	c := p.owner.store.read
 	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {

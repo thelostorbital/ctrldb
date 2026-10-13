@@ -483,7 +483,7 @@ func TestDeploymentLockRecordRequiresEveryApprovalBinding(t *testing.T) {
 				at := f.now.Add(time.Second)
 				r.HeartbeatAt = &at
 			case "old-heartbeat":
-				at := f.now.Add(-30 * time.Second)
+				at := f.now.Add(-control.OwnershipEvidenceValidity)
 				r.HeartbeatAt = &at
 			case "expired-lease":
 				at := *f.now
@@ -501,13 +501,13 @@ func TestDeploymentLockRecordRequiresEveryApprovalBinding(t *testing.T) {
 
 func TestDeploymentLockSlowAdmissionCannotDispatchStaleRecord(t *testing.T) {
 	for _, previous := range []bool{false, true} {
-		for _, delay := range []time.Duration{30 * time.Second, 40 * time.Second} {
+		for _, delay := range []time.Duration{control.OwnershipEvidenceValidity, control.OwnershipEvidenceValidity + 10*time.Second} {
 			t.Run(fmt.Sprintf("absent=%t/delay=%s", previous, delay), func(t *testing.T) {
 				f := newDeploymentStoreFixture(t, previous)
 				started := *f.now
 				// Keep permission evidence and consent live so this exercises record
 				// freshness, not an unrelated permission-expiry refusal.
-				f.gate.access.validUntil = started.Add(2 * time.Minute)
+				f.gate.access.validUntil = started.Add(5 * time.Minute)
 				f.gate.afterRead = func() { *f.now = started.Add(delay) }
 				var err error
 				if previous {

@@ -28,6 +28,14 @@ type deploymentHostEnrollment struct {
 	access  *deploymentHostInstaller
 	volume  []byte
 	runtime []byte
+	// prior reports that the predecessor stage records are unchanged; plan,
+	// filesystemUUID, runtimeDirectory and mode come from those verified
+	// stages and the owning operation's reviewed plan.
+	prior            func() bool
+	plan             []byte
+	filesystemUUID   string
+	runtimeDirectory string
+	mode             string
 	// Protected storage chains every escrow record through its predecessors.
 	protected       control.DeploymentBackupStorageEvidence
 	protectedJSON   []byte
@@ -75,7 +83,9 @@ func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context) (respo
 		p.mu.Unlock()
 		return nil, errDeploymentHostEnrollment
 	}
-	s := &deploymentHostEnrollment{access: &deploymentHostInstaller{p: p, host: p.hostInstaller.host}, volume: bytes.Clone(r.HostVolume), runtime: bytes.Clone(r.HostRuntime), protected: r.BackupStorage, protectedJSON: r.BackupStorage.JSON(), metrics: r.HostMetrics, metricsJSON: r.HostMetrics.JSON()}
+	s := &deploymentHostEnrollment{access: &deploymentHostInstaller{p: p, env: p, host: p.hostInstaller.host}, volume: bytes.Clone(r.HostVolume), runtime: bytes.Clone(r.HostRuntime), protected: r.BackupStorage, protectedJSON: r.BackupStorage.JSON(), metrics: r.HostMetrics, metricsJSON: r.HostMetrics.JSON(),
+		plan: p.plan.JSON(), filesystemUUID: p.hostVolume.request.FilesystemUUID, runtimeDirectory: p.hostRuntime.verification.SourceDirectory}
+	s.prior = s.priorUnchanged
 	p.hostEnrollment = s
 	p.mu.Unlock()
 	defer func() {
@@ -96,7 +106,7 @@ func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context) (respo
 		return nil, errDeploymentHostEnrollment
 	}
 	approval := p.owner.storage.gate.approval
-	a.deadline = c.clock().UTC().Add(5 * time.Minute)
+	a.deadline = c.clock().UTC().Add(hostStageLifetime)
 	if approval.ValidUntil().Before(a.deadline) {
 		a.deadline = approval.ValidUntil()
 	}
@@ -142,8 +152,8 @@ func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context) (respo
 }
 
 func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
-	a, p := s.access, s.access.p
-	directory := p.owner.storage.gate.journal.directory
+	a := s.access
+	directory := a.env.stageDirectory()
 	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
 		return err
 	}
@@ -151,7 +161,7 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 	if err != nil {
 		return errDeploymentHostEnrollment
 	}
-	a.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-enrollment-" + p.owner.storage.gate.approval.Scope().OperationID, records: map[string]deploymentLockJournalFile{}}
+	a.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-enrollment-" + a.env.stageOperation().OperationID, records: map[string]deploymentLockJournalFile{}}
 	for _, kind := range []string{"intent", "sign-intent", "sign-result", "guest", "inputs", "dispatch", "receipt", "outcome", "readback", "verified"} {
 		if _, err := os.Lstat(a.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return errDeploymentHostEnrollment
@@ -172,7 +182,7 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 	var plan struct {
 		Manifest json.RawMessage `json:"manifest"`
 	}
-	if json.Unmarshal(p.plan.JSON(), &plan) != nil {
+	if json.Unmarshal(s.plan, &plan) != nil {
 		return errDeploymentHostEnrollment
 	}
 	doc, err := config.DecodeManifest(plan.Manifest)
@@ -229,7 +239,8 @@ func (s *deploymentHostEnrollment) enroll(ctx context.Context) error {
 }
 
 func (s *deploymentHostEnrollment) makeInput(manifest []byte, revision string) error {
-	a, p := s.access, s.access.p
+	a := s.access
+	scope := a.env.stageOperation()
 	layout, err := hostlayout.New(a.inputs.StackDirectory, a.inputs.DataMount)
 	if err != nil {
 		return err
@@ -249,12 +260,12 @@ func (s *deploymentHostEnrollment) makeInput(manifest []byte, revision string) e
 		return errDeploymentHostEnrollment
 	}
 	pin := backupHash(s.public)
-	request := hostoperation.Request{OperationID: p.owner.storage.gate.approval.Scope().OperationID, Project: a.inputs.Project, Zone: a.inputs.Zone, InstanceID: a.pin.InstanceID, FilesystemUUID: p.hostVolume.request.FilesystemUUID, BootDevice: a.inputs.Instance + "-boot", DataDevice: a.inputs.DataDevice, ManifestSHA256: revision, PlanSHA256: p.owner.storage.gate.approval.Scope().PlanSHA256, BundleSHA256: a.inputs.Executor.BundleSHA256, EngineSHA256: engine.SHA256(), ReplicaSet: projection.Spec.MongoDB.ReplicaSet, MemberDNS: s.guest.Hostname, Scripts: []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}, ExpiresAt: s.expires, EscrowControllerKeySHA256: pin, PBMControllerKeySHA256: pin}
+	request := hostoperation.Request{OperationID: scope.OperationID, Project: a.inputs.Project, Zone: a.inputs.Zone, InstanceID: a.pin.InstanceID, FilesystemUUID: s.filesystemUUID, BootDevice: a.inputs.Instance + "-boot", DataDevice: a.inputs.DataDevice, ManifestSHA256: revision, PlanSHA256: scope.PlanSHA256, BundleSHA256: a.inputs.Executor.BundleSHA256, EngineSHA256: engine.SHA256(), ReplicaSet: projection.Spec.MongoDB.ReplicaSet, MemberDNS: s.guest.Hostname, Scripts: []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}, ExpiresAt: s.expires, EscrowControllerKeySHA256: pin, PBMControllerKeySHA256: pin}
 	runtimeDirectory, err := hostruntime.SourceDirectory(a.inputs.StackDirectory)
-	if err != nil || runtimeDirectory != p.hostRuntime.verification.SourceDirectory {
+	if err != nil || s.runtimeDirectory == "" || runtimeDirectory != s.runtimeDirectory {
 		return errDeploymentHostEnrollment
 	}
-	s.runner, err = json.Marshal(hostoperation.RunnerInput{Schema: "HostRunnerInputV1", Request: request, Manifest: manifest, RuntimeDirectory: runtimeDirectory})
+	s.runner, err = json.Marshal(hostoperation.RunnerInput{Schema: "HostRunnerInputV1", Request: request, Manifest: manifest, RuntimeDirectory: runtimeDirectory, Mode: s.mode})
 	if err != nil {
 		return err
 	}
@@ -273,7 +284,7 @@ func (s *deploymentHostEnrollment) makeInput(manifest []byte, revision string) e
 
 func (s *deploymentHostEnrollment) BeforeEnrollment(ctx context.Context, review hosttransport.EnrollmentReview) error {
 	a := s.access
-	if s.dispatch != nil || !s.priorUnchanged() || review.OperationID != s.request.OperationID || review.Project != s.request.Project || review.Zone != s.request.Zone || review.InstanceID != s.request.InstanceID || review.SessionKeySHA256 != backupHash(s.public) || review.InputSHA256 != backupHash(s.runner) || review.PayloadSHA256 != backupHash(s.payload) || review.ExpiresAt != s.expires {
+	if s.dispatch != nil || s.prior == nil || !s.prior() || review.OperationID != s.request.OperationID || review.Project != s.request.Project || review.Zone != s.request.Zone || review.InstanceID != s.request.InstanceID || review.SessionKeySHA256 != backupHash(s.public) || review.InputSHA256 != backupHash(s.runner) || review.PayloadSHA256 != backupHash(s.payload) || review.ExpiresAt != s.expires {
 		return errDeploymentHostEnrollment
 	}
 	if err := a.revalidate(ctx); err != nil {
@@ -283,7 +294,7 @@ func (s *deploymentHostEnrollment) BeforeEnrollment(ctx context.Context, review 
 		return err
 	}
 	s.dispatch = &review
-	if !a.p.current(ctx) {
+	if !a.env.stageCurrent(ctx) {
 		return errDeploymentHostEnrollment
 	}
 	return nil

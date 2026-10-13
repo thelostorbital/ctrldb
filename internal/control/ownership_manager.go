@@ -9,12 +9,25 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
 const (
 	BootstrapHeartbeatInterval = 30 * time.Second
 	EnvironmentLockLease       = 300 * time.Second
+	// OwnershipEvidenceValidity bounds one verified renewal as ownership
+	// evidence, from the heartbeat it wrote. It equals the host's proof bound.
+	OwnershipEvidenceValidity = hostoperation.MaxOwnershipProofValidity
+	// OwnershipEvidenceReuse is how old the newest verified renewal may be
+	// for an observation to reuse it instead of renewing again. Renewal and
+	// readback take tens of seconds against the live provider.
+	OwnershipEvidenceReuse = 30 * time.Second
 )
+
+// ownershipEvidenceLifetime is OwnershipEvidenceValidity; tests shorten it so
+// wall-clock expiry checks stay fast.
+var ownershipEvidenceLifetime = OwnershipEvidenceValidity
 
 type ownershipMode string
 
@@ -94,7 +107,9 @@ type ownershipRuntime struct {
 	heartbeatRef       RecordRefV1
 	heartbeatEmittedAt time.Time
 	lock               BootstrapLockHandleV2
-	fatal              error
+	// evidence is the newest verified renewal's ownership evidence.
+	evidence OwnershipEvidence
+	fatal    error
 }
 
 func NewOwnershipManager(options OwnershipManagerOptions) (*OwnershipManager, error) {
@@ -190,6 +205,12 @@ func (runtime *ownershipRuntime) onTick(ctx context.Context, at time.Time) error
 		r := runtime.lock.Record
 		if runtime.mode == ownershipLockV2 && r.HeartbeatAt != nil && r.LeaseUntil != nil && r.AuthorizationValidUntil != nil && !at.Before(*r.HeartbeatAt) && at.Before(r.HeartbeatAt.Add(BootstrapHeartbeatInterval)) && at.Before(*r.LeaseUntil) && at.Before(*r.AuthorizationValidUntil) {
 			return ctx.Err()
+		}
+		if runtime.mode == ownershipLockV2 {
+			// A heartbeat also reads the renewed record back, so observations
+			// can reuse its evidence instead of renewing again.
+			_, err := runtime.observeOwnership(ctx)
+			return err
 		}
 		_, err := runtime.renew(ctx, at)
 		return err

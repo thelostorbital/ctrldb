@@ -99,6 +99,9 @@ type ReadClient struct {
 	runtimes       *sdkRuntimeCache
 	commandTimeout time.Duration
 	clock          func() time.Time
+	// identities, when set by a long operation, reuses recent identity
+	// snapshots like other dependency checks; nil re-reads every time.
+	identities *identityReuse
 }
 
 // pricingLifetime is how long price quotes and their derived quantities stay
@@ -234,7 +237,7 @@ func (client *ReadClient) readIdentity(ctx context.Context, common commandContex
 	if err != nil {
 		return commandContext{}, "", err
 	}
-	result, err := client.boundary.runSDKIdentitySnapshot(ctx, client.identitySnapshotRequest(), runtime, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
+	result, err := client.identitySnapshot(ctx, runtime, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
 	if err != nil || result.Stderr.String() != "" {
 		failure := &ReadError{kind: ReadFailureProcess, source: schemaIdentity}
 		var processErr *processFailure

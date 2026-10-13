@@ -63,7 +63,7 @@ func (p *approvedPrivateNetwork) matchesHostAccess(r provision.ResourceCreationR
 	}
 	return false
 }
-func (p *approvedPrivateNetwork) hostAccessDependencies(ctx context.Context) ([]byte, error) {
+func (p *approvedPrivateNetwork) hostAccessDependenciesUncached(ctx context.Context) ([]byte, error) {
 	if len(p.hostVM.JSON()) == 0 {
 		return nil, errHostAccess
 	}

@@ -138,12 +138,29 @@ func (boundary *processBoundary) Run(ctx context.Context, request runner.Request
 
 // Only the sealed gcloud boundary and fixed embedded SDK bridges call this.
 func runPinnedProcess(ctx context.Context, request runner.Request, executable string, environment []string) (runner.Result, error) {
-	return runPinnedProcessCapture(ctx, request, executable, environment, false)
+	return runPinnedProcessCapture(ctx, request, executable, environment, "")
 }
+
+// providerLatency is added before every provider process. It is zero in
+// production; latency tests set it to reproduce measured live round trips.
+var providerLatency time.Duration
 
 // Only fixed insertion transports retain bounded stdout after an ambiguous
 // process failure. Read-only and generic commands keep discarding failure output.
-func runPinnedProcessCapture(ctx context.Context, request runner.Request, executable string, environment []string, retainInsertionOutput bool) (runner.Result, error) {
+//
+// mutation names the kind of provider resource an insertion transport may
+// change ("" for reads); it invalidates the dependency checks of that kind.
+func runPinnedProcessCapture(ctx context.Context, request runner.Request, executable string, environment []string, mutation string) (runner.Result, error) {
+	retainInsertionOutput := mutation != ""
+	if retainInsertionOutput {
+		noteProviderMutation(mutation)
+	}
+	if providerLatency > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(providerLatency):
+		}
+	}
 	stdout := newBoundedCapture(request.StdoutLimitBytes)
 	stderr := newBoundedCapture(request.StderrLimitBytes)
 	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
@@ -479,7 +496,7 @@ func (boundary *processBoundary) insertProvisionedDisk(ctx context.Context, runt
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", diskInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "disk")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDiskInsert
 	}
@@ -498,7 +515,7 @@ func (boundary *processBoundary) insertProvisionedInstance(ctx context.Context, 
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", instanceInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "instance")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errInstanceInsert
 	}
@@ -518,7 +535,7 @@ func (boundary *processBoundary) deleteProvisionedInstanceByID(ctx context.Conte
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", instanceDeleteIDProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "all")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errInstanceDeleteID
 	}
@@ -538,7 +555,7 @@ func (boundary *processBoundary) deleteProvisionedDiskByID(ctx context.Context, 
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", diskDeleteIDProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "all")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDiskDeleteID
 	}
@@ -557,7 +574,7 @@ func (boundary *processBoundary) deleteProvisionedSubnetByID(ctx context.Context
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", subnetDeleteIDProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "all")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errSubnetDeleteID
 	}
@@ -577,7 +594,7 @@ func (boundary *processBoundary) insertProvisionedNetwork(ctx context.Context, r
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", networkInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "network")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errNetworkInsert
 	}
@@ -608,7 +625,7 @@ func (boundary *processBoundary) insertReviewedBucket(ctx context.Context, runti
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", controlBucketInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "control")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errControlBucketInsert
 	}
@@ -636,7 +653,7 @@ func (boundary *processBoundary) insertDeploymentObject(ctx context.Context, run
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", deploymentLockInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "control")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentLockInsert
 	}
@@ -687,7 +704,7 @@ func (boundary *processBoundary) deleteProvisionedNetworkByID(ctx context.Contex
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", networkDeleteIDProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "all")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errNetworkDeleteID
 	}
@@ -707,7 +724,7 @@ func (boundary *processBoundary) insertProvisionedSubnet(ctx context.Context, ru
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", subnetInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "network")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errSubnetInsert
 	}
@@ -951,7 +968,7 @@ func (boundary *processBoundary) insertProvisionedRouter(ctx context.Context, ru
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", routerInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "router")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errRouterInsert
 	}
@@ -984,7 +1001,7 @@ func (boundary *processBoundary) insertProvisionedAddress(ctx context.Context, r
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", addressInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "address")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errAddressInsert
 	}
@@ -1018,7 +1035,7 @@ func (boundary *processBoundary) insertProvisionedIdentity(ctx context.Context, 
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", identityInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "identity")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errIdentityInsert
 	}
@@ -1034,7 +1051,7 @@ func (boundary *processBoundary) insertProvisionedFirewall(ctx context.Context, 
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", firewallInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "firewall")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errFirewallInsert
 	}
@@ -1052,7 +1069,7 @@ func (boundary *processBoundary) insertBackupStorage(ctx context.Context, runtim
 		return nil, errDeploymentBackupStorage
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", backupStorageInsertProgram, runtime.root, string(raw)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "backup")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentBackupStorage
 	}
@@ -1070,7 +1087,7 @@ func (boundary *processBoundary) insertEscrow(ctx context.Context, runtime sdkRu
 		return nil, errDeploymentEscrow
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", escrowInsertProgram, runtime.root, string(raw)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "escrow")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentEscrow
 	}
@@ -1088,7 +1105,7 @@ func (boundary *processBoundary) insertHostAccess(ctx context.Context, runtime s
 		return nil, errHostAccess
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", hostAccessInsertProgram, runtime.root, string(raw)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "iam")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errHostAccess
 	}
@@ -1104,7 +1121,7 @@ func (boundary *processBoundary) insertMonitoring(ctx context.Context, runtime s
 		return nil, errDeploymentMonitoring
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", monitoringInsertProgram, runtime.root, string(raw)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "monitoring")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentMonitoring
 	}
@@ -1156,7 +1173,7 @@ func (boundary *processBoundary) enableServices(ctx context.Context, runtime sdk
 		return nil, errDeploymentServices
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", serviceUsageEnableProgram, runtime.root, string(raw)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "services")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentServices
 	}
@@ -1184,7 +1201,7 @@ func (boundary *processBoundary) mutateStorageTransfer(ctx context.Context, runt
 		return nil, errDeploymentDRTransfer
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", storageTransferWriteProgram, runtime.root, string(raw)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "transfer")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentDRTransfer
 	}
@@ -1202,7 +1219,7 @@ func (boundary *processBoundary) insertApplicationFirewall(ctx context.Context, 
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", firewallInsertProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "firewall")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errApplicationFirewall
 	}
@@ -1222,6 +1239,37 @@ func (boundary *processBoundary) runSDKTeardownRead(ctx context.Context, request
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+// runSDKRestoreStorage executes one read-only restore storage request.
+func (boundary *processBoundary) runSDKRestoreStorage(ctx context.Context, request runner.Request, runtime sdkRuntime, target restoreStorageTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() || (target.Kind != "objects" && target.Kind != "object") {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkRestoreStorageProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
+// copyRestoreObject dispatches one restore storage mutation: a create-only
+// server-side object copy, the plain copy bucket, or its single grant.
+func (boundary *processBoundary) copyRestoreObject(ctx context.Context, runtime sdkRuntime, target restoreStorageTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || (target.Kind != "copy" && target.Kind != "bucket" && target.Kind != "grant") || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", sdkRestoreStorageProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "restore")
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errRestoreStorage
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // deleteTeardownResource dispatches one preconditioned deletion; no retries.
 func (boundary *processBoundary) deleteTeardownResource(ctx context.Context, runtime sdkRuntime, target teardownTarget) ([]byte, error) {
 	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.validDelete() {
@@ -1232,7 +1280,7 @@ func (boundary *processBoundary) deleteTeardownResource(ctx context.Context, run
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", teardownDeleteProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
-	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, true)
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "all")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errTeardown
 	}

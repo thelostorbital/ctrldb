@@ -43,6 +43,10 @@ func deploymentCostPartsFixtureConfigured(t *testing.T, withMetadata bool, execu
 	})
 	at := fixedClock()
 	lifetime := time.Minute
+	if providerLatency > 0 {
+		// Live quotes stay valid 60 minutes (owner decision 2026-10-07).
+		lifetime = time.Hour
+	}
 	catalogLifetime := func(c PricingCatalog) PricingCatalog {
 		// Synthetic catalogs were parsed at this same fixture origin. Choose
 		// a one-minute lifetime so real-time workflows must observe new prices.

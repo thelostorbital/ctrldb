@@ -56,8 +56,13 @@ type deploymentLockStore struct {
 	// ownedAccess is the guarded custody evidence of the write that produced
 	// owned, valid until ownedUntil; an immediate readback of that write reads
 	// the object again inside it instead of repeating the whole revalidation.
-	ownedAccess      deploymentControlAccess
-	ownedUntil       time.Time
+	ownedAccess deploymentControlAccess
+	ownedUntil  time.Time
+	// custodyUntil and custodyReceipt keep the newest verified write's full
+	// custody evidence for reuse within its own validity (owner decision
+	// 2026-10-12: reuse checks made in the last five minutes).
+	custodyUntil     time.Time
+	custodyReceipt   []byte
 	last             time.Time
 	prepared         *deploymentLockPreparation
 	failed, released bool
@@ -173,23 +178,27 @@ func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapL
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
 	}
 	if s.owned != nil && !s.failed && ctx != nil && ctx.Err() == nil {
-		// The verified write established guarded custody seconds ago; the
-		// acquisition readback window (30 s) is shorter than a full gate
-		// revalidation on a loaded workstation. Re-read only the lock object
-		// within that unexpired evidence; any mismatch poisons the store.
+		// The verified write established guarded custody and observed the
+		// bucket seconds ago. Re-read only the lock object inside that
+		// unexpired evidence; any mismatch poisons the store.
 		at := s.read.clock().UTC()
 		if !at.Before(s.last) && at.Before(s.ownedUntil) && s.approval.ValidAt(at) && s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at) {
 			callCtx, done := context.WithTimeout(ctx, s.ownedUntil.Sub(at))
-			observation, err := s.read.observeDeploymentLock(callCtx, s.runtime, s.approval, s.ownedAccess)
+			scope := s.approval.Scope()
+			fresh := func() bool {
+				now := s.read.clock().UTC()
+				return callCtx.Err() == nil && !now.Before(at) && now.Before(s.ownedUntil) && s.ownedAccess.freshFor(s.approval, s.original, now)
+			}
+			object, err := s.read.readDeploymentLockObject(callCtx, s.runtime, s.approval, s.ownedAccess, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
 			canceled := callCtx.Err() != nil
 			done()
 			finished := s.read.clock().UTC()
-			if err != nil || canceled || finished.Before(at) || !finished.Before(s.ownedUntil) || !observation.freshFor(s.approval, s.original, finished) || !observation.exists || observation.handle.Descriptor != s.owned.Descriptor || !bytes.Equal(observation.handle.Bytes, s.owned.Bytes) {
+			if err != nil || canceled || finished.Before(at) || !finished.Before(s.ownedUntil) || !object.exists || object.handle.Descriptor != s.owned.Descriptor || !bytes.Equal(object.handle.Bytes, s.owned.Bytes) {
 				s.failed = true
 				return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
 			}
 			s.last = finished
-			return cloneDeploymentLockHandle(observation.handle), nil
+			return cloneDeploymentLockHandle(object.handle), nil
 		}
 	}
 	observed, _, _, _, err := s.observe(ctx, nil)
@@ -345,6 +354,7 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 	// Only the immediate readback of this write may reuse its custody
 	// evidence; later reads revalidate the full gate.
 	s.ownedAccess, s.ownedUntil = access, until
+	s.custodyUntil, s.custodyReceipt = until, bytes.Clone(admission)
 	if bound := final.Add(deploymentLockReadbackReuse); bound.Before(until) {
 		s.ownedUntil = bound
 	}
@@ -352,7 +362,7 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 }
 
 func deploymentLockMatchesApproval(r control.LockRecordV2, a control.DeploymentApproval, at time.Time) bool {
-	return deploymentLiveLockMatchesApproval(r, a, at) && (r.State == control.LockStateReleased || at.Sub(*r.HeartbeatAt) < 30*time.Second)
+	return deploymentLiveLockMatchesApproval(r, a, at) && (r.State == control.LockStateReleased || at.Sub(*r.HeartbeatAt) < control.OwnershipEvidenceValidity)
 }
 
 // The current owned predecessor may be older than the new-write freshness
@@ -402,3 +412,33 @@ func (s *deploymentLockStore) transition(current deploymentLockObservation, gene
 }
 
 var _ control.EnvironmentLockStore = (*deploymentLockStore)(nil)
+
+// observeOwned re-reads the held lock for a caller already holding s.mu. Within
+// the newest verified write's custody evidence it reads only the lock object;
+// otherwise it repeats the full gate and observation.
+func (s *deploymentLockStore) observeOwned(ctx context.Context) (document []byte, access deploymentControlAccess, receipt []byte, until time.Time, handle control.BootstrapLockHandleV2, exists bool, err error) {
+	at := s.read.clock().UTC()
+	if s.owned != nil && !s.failed && ctx != nil && ctx.Err() == nil && !at.Before(s.last) && at.Before(s.custodyUntil) && s.approval.ValidAt(at) && s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at) {
+		scope := s.approval.Scope()
+		fresh := func() bool {
+			now := s.read.clock().UTC()
+			return ctx.Err() == nil && !now.Before(at) && now.Before(s.custodyUntil) && s.ownedAccess.freshFor(s.approval, s.original, now)
+		}
+		object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, s.ownedAccess, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
+		if err != nil {
+			s.failed = true
+			return nil, deploymentControlAccess{}, nil, time.Time{}, control.BootstrapLockHandleV2{}, false, errDeploymentLockInsert
+		}
+		document, _ := json.Marshal(struct {
+			Schema        string
+			Before, After json.RawMessage
+		}{"DeploymentLockObjectV1", object.before, object.after})
+		s.last = s.read.clock().UTC()
+		return document, s.ownedAccess, bytes.Clone(s.custodyReceipt), s.custodyUntil, object.handle, object.exists, nil
+	}
+	observation, access, receipt, until, err := s.observe(ctx, nil)
+	if err != nil {
+		return nil, deploymentControlAccess{}, nil, time.Time{}, control.BootstrapLockHandleV2{}, false, err
+	}
+	return observation.document, access, receipt, until, observation.handle, observation.exists, nil
+}

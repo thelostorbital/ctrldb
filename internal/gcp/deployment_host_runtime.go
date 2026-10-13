@@ -21,7 +21,9 @@ import (
 var errDeploymentHostRuntime = errors.New("host runtime staging incomplete; preserve original records and investigate; do not retry")
 
 type deploymentHostRuntime struct {
-	access       *deploymentHostInstaller
+	access *deploymentHostInstaller
+	// prior reports that the predecessor stage records are unchanged.
+	prior        func() bool
 	volume       []byte
 	request      hostoperation.RuntimeTransferRequest
 	payload      hosttransport.RuntimePayload
@@ -50,7 +52,8 @@ func (r *approvedDeploymentPrerequisites) stageRuntime(ctx context.Context, payl
 		p.mu.Unlock()
 		return nil, errDeploymentHostRuntime
 	}
-	s := &deploymentHostRuntime{access: &deploymentHostInstaller{p: p, host: p.hostInstaller.host}, volume: bytes.Clone(r.HostVolume), payload: payload}
+	s := &deploymentHostRuntime{access: &deploymentHostInstaller{p: p, env: p, host: p.hostInstaller.host}, volume: bytes.Clone(r.HostVolume), payload: payload}
+	s.prior = s.priorUnchanged
 	p.hostRuntime = s
 	p.mu.Unlock()
 	defer func() {
@@ -71,7 +74,7 @@ func (r *approvedDeploymentPrerequisites) stageRuntime(ctx context.Context, payl
 		return nil, errDeploymentHostRuntime
 	}
 	approval := p.owner.storage.gate.approval
-	a.deadline = c.clock().UTC().Add(5 * time.Minute)
+	a.deadline = c.clock().UTC().Add(hostStageLifetime)
 	if approval.ValidUntil().Before(a.deadline) {
 		a.deadline = approval.ValidUntil()
 	}
@@ -107,8 +110,8 @@ func (r *approvedDeploymentPrerequisites) stageRuntime(ctx context.Context, payl
 	return bytes.Clone(r.HostRuntime), nil
 }
 func (s *deploymentHostRuntime) stage(ctx context.Context) error {
-	a, p := s.access, s.access.p
-	directory := p.owner.storage.gate.journal.directory
+	a := s.access
+	directory := a.env.stageDirectory()
 	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
 		return err
 	}
@@ -166,7 +169,7 @@ func (s *deploymentHostRuntime) stage(ctx context.Context) error {
 }
 func (s *deploymentHostRuntime) BeforeRuntime(ctx context.Context, r hosttransport.RuntimeReview) error {
 	a := s.access
-	if s.dispatch != nil || r.Request != s.request || r.Bytes != hostruntime.TransferSize() || r.User != a.request.SSH.User || r.HostKeySHA256 != backupHash(a.host.Marshal()) || !s.priorUnchanged() {
+	if s.dispatch != nil || r.Request != s.request || r.Bytes != hostruntime.TransferSize() || r.User != a.request.SSH.User || r.HostKeySHA256 != backupHash(a.host.Marshal()) || s.prior == nil || !s.prior() {
 		return errDeploymentHostRuntime
 	}
 	if err := a.revalidate(ctx); err != nil {
@@ -176,7 +179,7 @@ func (s *deploymentHostRuntime) BeforeRuntime(ctx context.Context, r hosttranspo
 		return err
 	}
 	s.dispatch = &r
-	if !a.p.current(ctx) {
+	if !a.env.stageCurrent(ctx) {
 		return errDeploymentHostRuntime
 	}
 	return nil

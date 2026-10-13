@@ -62,7 +62,7 @@ func (p *approvedPrivateNetwork) matchesDisk(r provision.DiskCreationRequest, at
 	b, _ := json.Marshal(want)
 	return bytes.Equal(a, b)
 }
-func (p *approvedPrivateNetwork) diskDependencies(ctx context.Context, kind string) ([]byte, error) {
+func (p *approvedPrivateNetwork) diskDependenciesUncached(ctx context.Context, kind string) ([]byte, error) {
 	if len(p.diskFirewall.JSON()) == 0 {
 		return nil, errDiskInsert
 	}
@@ -168,6 +168,9 @@ func (p *approvedPrivateNetwork) VerifyDisk(ctx context.Context, r provision.Dis
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.poison(&err)
+	if !p.failed {
+		p.openVerification()
+	}
 	c := p.owner.store.read
 	s := p.diskStage
 	if p.failed || s == nil || p.phase != r.ResourceID+"-sent" || id != s.target.RequestID || !bytes.Equal(response, s.response) || !p.matchesDisk(r, c.clock().UTC()) {

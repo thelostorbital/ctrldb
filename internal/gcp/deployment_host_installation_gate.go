@@ -19,8 +19,16 @@ func (s *deploymentHostInstaller) revalidate(ctx context.Context) error {
 }
 
 // revalidateUntil also returns the earliest expiry of the evidence it recorded.
-func (s *deploymentHostInstaller) revalidateUntil(ctx context.Context) (_ time.Time, err error) {
-	p := s.p
+func (s *deploymentHostInstaller) revalidateUntil(ctx context.Context) (time.Time, error) {
+	if s == nil || s.env == nil {
+		return time.Time{}, errDeploymentHostInstallation
+	}
+	return s.env.stageRevalidate(ctx, s)
+}
+
+// revalidateHostStage is the deployment's full original-custody revalidation
+// of one host stage call.
+func (p *approvedPrivateNetwork) revalidateHostStage(ctx context.Context, s *deploymentHostInstaller) (_ time.Time, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.poison(&err)

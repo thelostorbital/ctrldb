@@ -58,8 +58,9 @@ func TestDeploymentOwnedWorkMaintainsOneAcquisitionAcrossLongPreparation(t *test
 	owner.mu.Lock()
 	acquisition := owner.original.Record.AcquisitionID
 	owner.mu.Unlock()
-	for range 9 {
-		at := clock.Advance(10 * time.Second)
+	// Each tick is past the reuse bound, so each observation renews.
+	for range 3 {
+		at := clock.Advance(OwnershipEvidenceReuse)
 		ticker.ticks <- at
 		deadline := time.Now().Add(2 * time.Second)
 		for {
@@ -88,7 +89,7 @@ func TestDeploymentOwnedWorkMaintainsOneAcquisitionAcrossLongPreparation(t *test
 	if got.err != nil || !got.e.FreshAt(clock.Now()) || got.e.Record().AcquisitionID != acquisition || calls.Load() != 1 || store.creates != 1 {
 		t.Fatal("ownership continuity failed", got.err)
 	}
-	if store.swaps != before+10 {
+	if store.swaps != before+3 {
 		t.Fatal("completion renewed again after the monitor supplied a fresh proof", store.swaps-before)
 	}
 	select {
@@ -156,12 +157,12 @@ func TestDeploymentOwnedWorkCancelsAndJoinsOnVerificationFailure(t *testing.T) {
 			}
 			switch fault {
 			case "gap":
-				ticker.ticks <- clock.Advance(31 * time.Second)
+				ticker.ticks <- clock.Advance(OwnershipEvidenceValidity + time.Second)
 			case "backward":
 				ticker.ticks <- clock.Advance(-time.Second)
 			case "renewal failure":
 				deny.Store(true)
-				ticker.ticks <- clock.Advance(time.Second)
+				ticker.ticks <- clock.Advance(OwnershipEvidenceReuse)
 			case "approval expiry":
 				ticker.ticks <- clock.Advance(time.Minute)
 			case "closed ticker":
@@ -218,13 +219,25 @@ func TestDeploymentOwnedWorkObservesCompletionWithoutInterveningProof(t *testing
 	clock.Advance(time.Second)
 	before := store.swaps
 	ticker := &controllableTicker{ticks: make(chan time.Time), stopped: make(chan struct{})}
+	// Quick work completes inside the newest verified renewal.
 	result, err := owner.duringWorkWithTicker(context.Background(), clock.Now().Add(time.Minute), func(context.Context) error { return nil }, ticker)
-	if err != nil || !result.FreshAt(clock.Now()) || store.swaps != before+2 {
+	if err != nil || !result.FreshAt(clock.Now()) || store.swaps != before {
+		t.Fatal("quick completion did not reuse the recent renewal", err, store.swaps-before)
+	}
+	// Longer work needs a new provider observation at completion.
+	result, err = owner.duringWorkWithTicker(context.Background(), clock.Now().Add(time.Minute), func(context.Context) error {
+		clock.Advance(OwnershipEvidenceReuse)
+		return nil
+	}, ticker)
+	if err != nil || !result.FreshAt(clock.Now()) || store.swaps != before+1 {
 		t.Fatal("completion skipped the required provider observation", err, store.swaps-before)
 	}
 }
 
 func TestDeploymentOwnedWorkCancelsWhileRenewalIsBlocked(t *testing.T) {
+	saved := ownershipEvidenceLifetime
+	ownershipEvidenceLifetime = 40 * time.Second
+	t.Cleanup(func() { ownershipEvidenceLifetime = saved })
 	o, store, clock := deploymentOptions(t)
 	var block atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -266,17 +279,18 @@ func TestDeploymentOwnedWorkCancelsWhileRenewalIsBlocked(t *testing.T) {
 		t.Fatal("work not started")
 	}
 	block.Store(true)
-	ticker.ticks <- clock.Advance(time.Second)
+	// Past the reuse bound, so the monitor's observation must renew.
+	ticker.ticks <- clock.Advance(OwnershipEvidenceReuse)
 	select {
 	case <-entered:
 	case <-time.After(2 * time.Second):
 		t.Fatal("renewal not blocked")
 	}
 	// The provider ignores cancellation here. Work must still stop within the
-	// OLD 30-second proof window, well before the two-minute approval deadline.
+	// old proof's window (shortened to 40 s here), before the approval deadline.
 	select {
 	case <-exited:
-	case <-time.After(35 * time.Second):
+	case <-time.After(45 * time.Second):
 		t.Fatal("blocked renewal extended ownership")
 	}
 	select {
@@ -319,7 +333,9 @@ func TestDeploymentOwnedWorkAcceptsContinuousCallbackObservations(t *testing.T) 
 	if err != nil || !result.FreshAt(clock.Now()) || store.creates != 1 {
 		t.Fatal("continuous same-acquisition proof chain was ignored", err)
 	}
-	if store.swaps != before+5 {
+	// The callback's observations renew once past the reuse bound; completion
+	// reuses that newer proof instead of renewing again.
+	if store.swaps != before+1 {
 		t.Fatal("completion redundantly renewed after the callback supplied a fresh proof", store.swaps-before)
 	}
 }

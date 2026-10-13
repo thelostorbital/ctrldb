@@ -125,39 +125,11 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if err != nil {
 		return fail()
 	}
-	name, err := control.LockObjectName(a.Scope().Environment)
+	object, err := c.readDeploymentLockObject(ctx, runtime, a, access, common, profile.Name, fresh)
 	if err != nil {
 		return fail()
 	}
-	target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: name.String(), Mode: "get"}
-	before, descriptor, exists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
-	if err != nil || !fresh() {
-		return fail()
-	}
-	var handle control.BootstrapLockHandleV2
-	if exists {
-		if descriptor.TimeCreated.Before(access.original.TimeCreated) || descriptor.TimeCreated.After(previous) {
-			return fail()
-		}
-		pinned := objectURL(profile.Name, name.String()) + "#" + strconv.FormatUint(uint64(descriptor.Generation), 10)
-		content, err := c.run(ctx, "DeploymentCurrentLockV1", globalArguments(common, "storage", "cat", pinned))
-		if err != nil || !fresh() || !descriptor.MatchesContent(content) {
-			return fail()
-		}
-		record, err := control.ParseLockRecordV2(content)
-		if err != nil || record.Project != common.project || record.Environment != a.Scope().Environment || (record.State == control.LockStateHeld && !domain.DeploymentWorkflowID(record.WorkflowID)) {
-			return fail()
-		}
-		canonical, err := json.Marshal(record)
-		if err != nil || !bytes.Equal(canonical, content) {
-			return fail()
-		}
-		handle = control.BootstrapLockHandleV2{Record: record, Bytes: bytes.Clone(content), SHA256: record.RecordSHA256, Descriptor: control.ProviderDescriptor(descriptor)}
-	}
-	after, second, stillExists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
-	if err != nil || !fresh() || stillExists != exists || second != descriptor {
-		return fail()
-	}
+	before, after, exists, handle := object.before, object.after, object.exists, object.handle
 	bucketAfter, err := readBucket()
 	if err != nil {
 		return fail()
@@ -180,4 +152,53 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 		return fail()
 	}
 	return deploymentLockObservation{a.Scope(), access.original, handle, exists, started, until, raw}, nil
+}
+
+// deploymentLockObject is one exact read of the lock object: its metadata,
+// the content of that generation, and its unchanged metadata again.
+type deploymentLockObject struct {
+	before, after json.RawMessage
+	exists        bool
+	handle        control.BootstrapLockHandleV2
+}
+
+// readDeploymentLockObject reads only the lock object under the caller's
+// still-valid control access; fresh is checked after every provider call.
+// The full observation brackets it with identity and bucket reads.
+func (c *ReadClient) readDeploymentLockObject(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess, common commandContext, bucket string, fresh func() bool) (deploymentLockObject, error) {
+	fail := func() (deploymentLockObject, error) { return deploymentLockObject{}, errDeploymentLockInsert }
+	name, err := control.LockObjectName(a.Scope().Environment)
+	if err != nil {
+		return fail()
+	}
+	target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: bucket, Object: name.String(), Mode: "get"}
+	before, descriptor, exists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
+	if err != nil || !fresh() {
+		return fail()
+	}
+	var handle control.BootstrapLockHandleV2
+	if exists {
+		if descriptor.TimeCreated.Before(access.original.TimeCreated) || descriptor.TimeCreated.After(c.clock().UTC()) {
+			return fail()
+		}
+		pinned := objectURL(bucket, name.String()) + "#" + strconv.FormatUint(uint64(descriptor.Generation), 10)
+		content, err := c.run(ctx, "DeploymentCurrentLockV1", globalArguments(common, "storage", "cat", pinned))
+		if err != nil || !fresh() || !descriptor.MatchesContent(content) {
+			return fail()
+		}
+		record, err := control.ParseLockRecordV2(content)
+		if err != nil || record.Project != common.project || record.Environment != a.Scope().Environment || (record.State == control.LockStateHeld && !domain.DeploymentWorkflowID(record.WorkflowID)) {
+			return fail()
+		}
+		canonical, err := json.Marshal(record)
+		if err != nil || !bytes.Equal(canonical, content) {
+			return fail()
+		}
+		handle = control.BootstrapLockHandleV2{Record: record, Bytes: bytes.Clone(content), SHA256: record.RecordSHA256, Descriptor: control.ProviderDescriptor(descriptor)}
+	}
+	after, second, stillExists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
+	if err != nil || !fresh() || stillExists != exists || second != descriptor {
+		return fail()
+	}
+	return deploymentLockObject{before, after, exists, handle}, nil
 }

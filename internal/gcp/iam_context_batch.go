@@ -6,12 +6,15 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+
+	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 //go:embed iam_context_batch.py
 var sdkIAMContextBatchProgram string
 
-// Small matrices share SDK startup only. No IAM decision is cached or inferred.
+// Small matrices share SDK startup only. No IAM decision is inferred; a long
+// operation may reuse a recent identical matrix until any provider mutation.
 type sdkIAMContextBatchTarget struct {
 	Account       string     `json:"account"`
 	Project       string     `json:"project"`
@@ -54,7 +57,9 @@ func (r backupAccessReader) readDecisions(ctx context.Context, probes []backupAc
 	if !target.valid() {
 		return nil, errBackupDeny
 	}
-	raw, err := r.client.boundary.runSDKIAMContextBatch(ctx, r.request, r.runtime, target)
+	raw, err := r.client.reusedRead(ctx, "iam-batch", target, nil, func() (runner.Result, error) {
+		return r.client.boundary.runSDKIAMContextBatch(ctx, r.request, r.runtime, target)
+	})
 	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
 		return nil, errBackupDeny
 	}

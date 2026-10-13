@@ -105,7 +105,7 @@ func parseRouterNATIPs(raw []byte, name string) ([]byte, error) {
 	sort.Slice(info.Result[0].Mappings, func(i, j int) bool { return info.Result[0].Mappings[i].IP < info.Result[0].Mappings[j].IP })
 	return json.Marshal(info)
 }
-func (p *approvedPrivateNetwork) verifyRouterReadback(ctx context.Context, s routerSubmission, operation []byte) ([]byte, error) {
+func (p *approvedPrivateNetwork) verifyRouterReadbackUncached(ctx context.Context, s routerSubmission, operation []byte) ([]byte, error) {
 	p.stage = "router dependency operation decode"
 	c := p.owner.store.read
 	var op routerSubmissionWire

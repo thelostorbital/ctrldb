@@ -39,7 +39,7 @@ func (r *approvedDeploymentPrerequisites) createAdminFirewall(ctx context.Contex
 	return response, err
 }
 
-func (p *approvedPrivateNetwork) firewallDependencies(ctx context.Context) ([]byte, error) {
+func (p *approvedPrivateNetwork) firewallDependenciesUncached(ctx context.Context) ([]byte, error) {
 	if len(p.firewallPrior.JSON()) == 0 {
 		return nil, errFirewallInsert
 	}

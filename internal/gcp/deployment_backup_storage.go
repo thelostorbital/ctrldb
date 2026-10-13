@@ -389,7 +389,7 @@ func (p *approvedPrivateNetwork) backupTagAbsent(ctx context.Context, common com
 }
 
 // readOriginalBackupBucket compares current settings with the creation response.
-func (p *approvedPrivateNetwork) readOriginalBackupBucket(ctx context.Context, common commandContext, class string) ([]byte, error) {
+func (p *approvedPrivateNetwork) readOriginalBackupBucketUncached(ctx context.Context, common commandContext, class string) ([]byte, error) {
 	s := p.backup
 	original, ok := s.buckets[class]
 	request, err := p.denyRequest(class, "")

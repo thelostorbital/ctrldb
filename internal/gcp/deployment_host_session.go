@@ -67,7 +67,7 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 		p.mu.Unlock()
 		return progress, errDeploymentHostSession
 	}
-	s := &deploymentHostSession{access: &deploymentHostInstaller{p: p, host: p.hostInstaller.host, pin: p.hostInstaller.pin, inputs: p.hostInstaller.inputs}, enrollment: e, enrolled: bytes.Clone(r.HostEnrollment), issued: map[string][]byte{}, verified: map[string][]byte{}, wake: make(chan struct{}, 1)}
+	s := &deploymentHostSession{access: &deploymentHostInstaller{p: p, env: p, host: p.hostInstaller.host, pin: p.hostInstaller.pin, inputs: p.hostInstaller.inputs}, enrollment: e, enrolled: bytes.Clone(r.HostEnrollment), issued: map[string][]byte{}, verified: map[string][]byte{}, wake: make(chan struct{}, 1)}
 	p.hostSession = s
 	p.mu.Unlock()
 	defer func() {

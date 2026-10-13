@@ -36,7 +36,7 @@ func (c *ReadClient) readSDKIdentity(ctx context.Context, runtime sdkRuntime, co
 	if c == nil || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
-	raw, err := c.boundary.runSDKIdentitySnapshot(ctx, c.identitySnapshotRequest(), runtime, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
+	raw, err := c.identitySnapshot(ctx, runtime, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
 	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
 		return fail()
 	}

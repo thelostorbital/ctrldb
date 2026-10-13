@@ -148,7 +148,9 @@ func (r backupAccessReader) readDecision(ctx context.Context, probe backupAccess
 		return backupAccessDecision{}, errBackupDeny
 	}
 	target := sdkIAMContextTarget{Account: r.common.account, Project: r.common.project, ProjectNumber: r.common.projectNumber, Probe: probe.Probe}
-	raw, err := r.client.boundary.runSDKIAMContext(ctx, r.request, r.runtime, target)
+	raw, err := r.client.reusedRead(ctx, "iam", target, nil, func() (runner.Result, error) {
+		return r.client.boundary.runSDKIAMContext(ctx, r.request, r.runtime, target)
+	})
 	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
 		return backupAccessDecision{}, errBackupDeny
 	}

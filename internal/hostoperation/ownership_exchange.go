@@ -313,7 +313,7 @@ func (c *controllerContinuity) verifyProof(document, signature []byte, sequence 
 		return p, errControllerOwnership
 	}
 	canonical, err := json.Marshal(p)
-	if err != nil || !bytes.Equal(canonical, document) || p.Schema != "HostControllerOwnershipV1" || p.ClaimSHA256 != c.claim || p.AdmissionOwnershipSHA256 != c.admission.OwnershipSHA256 || !hashPattern.MatchString(p.OwnershipSHA256) || p.Sequence != sequence || sequence == 0 || p.ObservedAt.Location() != time.UTC || p.ValidUntil.Location() != time.UTC || p.ObservedAt.Before(previous) || now.Before(p.ObservedAt) || !now.Before(p.ValidUntil) || !p.ValidUntil.After(p.ObservedAt) || p.ValidUntil.After(p.ObservedAt.Add(30*time.Second)) || p.ValidUntil.After(c.admission.Request.ExpiresAt) {
+	if err != nil || !bytes.Equal(canonical, document) || p.Schema != "HostControllerOwnershipV1" || p.ClaimSHA256 != c.claim || p.AdmissionOwnershipSHA256 != c.admission.OwnershipSHA256 || !hashPattern.MatchString(p.OwnershipSHA256) || p.Sequence != sequence || sequence == 0 || p.ObservedAt.Location() != time.UTC || p.ValidUntil.Location() != time.UTC || p.ObservedAt.Before(previous) || now.Before(p.ObservedAt) || !now.Before(p.ValidUntil) || !p.ValidUntil.After(p.ObservedAt) || p.ValidUntil.After(p.ObservedAt.Add(MaxOwnershipProofValidity)) || p.ValidUntil.After(c.admission.Request.ExpiresAt) {
 		return p, errControllerOwnership
 	}
 	return p, nil

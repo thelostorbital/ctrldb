@@ -48,7 +48,9 @@ func TestAdmissionRejectsUntrustedAndNoncanonicalRequests(t *testing.T) {
 			case "future":
 				a.ObservedAt = now.Add(time.Second)
 			case "long window":
-				a.ValidUntil = now.Add(31 * time.Second)
+				// Inside the request expiry, so only the window bound refuses it.
+				a.Request.ExpiresAt = now.Add(MaxOwnershipProofValidity + time.Minute)
+				a.ValidUntil = now.Add(MaxOwnershipProofValidity + time.Second)
 			case "past request":
 				a.Request.ExpiresAt = now.Add(20 * time.Second)
 			case "ownership":

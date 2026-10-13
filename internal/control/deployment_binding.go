@@ -71,7 +71,8 @@ func (b *DeploymentOwnership) Observe(ctx context.Context) (OwnershipEvidence, e
 }
 
 // A work monitor may consume a newer provider observation made by its callback.
-// Public Observe still always renews and independently reads the provider.
+// Public Observe asks the actor, which renews and reads the provider unless
+// its newest verified renewal is recent enough to reuse.
 func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string) (OwnershipEvidence, error) {
 	if b == nil {
 		return OwnershipEvidence{}, invalidBootstrapRecord("production ownership binding")
@@ -97,6 +98,11 @@ func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string)
 	now := b.clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(started) || !evidence.FreshAt(now) || !matchesDeploymentScope(evidence.handle.Record, b.scope) || !sameDeploymentAcquisition(b.original.Record, evidence.handle.Record) {
 		return fail()
+	}
+	// A reused renewal returns the same evidence; it is still the newest
+	// verified one, inside its own unexpired window.
+	if b.last.digest != "" && evidence.digest == b.last.digest && b.window.Load().freshAt(now) {
+		return b.last, nil
 	}
 	if b.last.digest != "" && (!b.window.Load().freshAt(now) || !evidence.observedAt.After(b.last.observedAt) || evidence.handle.Record.Client.HeartbeatSequence <= b.last.handle.Record.Client.HeartbeatSequence) {
 		return fail()

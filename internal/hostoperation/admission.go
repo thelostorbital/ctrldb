@@ -54,7 +54,7 @@ func VerifyAdmission(trustedSessionKey, document, signature []byte, now time.Tim
 }
 
 func validAdmission(a InitializationAdmission, now time.Time) bool {
-	return a.Schema == "HostInitializationAdmissionV1" && validRequest(a.Request, now) && slices.Equal(a.Request.Scripts, []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}) && hashPattern.MatchString(a.OwnershipSHA256) && !a.ObservedAt.IsZero() && a.ObservedAt.Location() == time.UTC && a.ValidUntil.Location() == time.UTC && !now.Before(a.ObservedAt) && now.Before(a.ValidUntil) && a.ValidUntil.After(a.ObservedAt) && !a.ValidUntil.After(a.ObservedAt.Add(30*time.Second)) && !a.ValidUntil.After(a.Request.ExpiresAt)
+	return a.Schema == "HostInitializationAdmissionV1" && validRequest(a.Request, now) && slices.Equal(a.Request.Scripts, []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}) && hashPattern.MatchString(a.OwnershipSHA256) && !a.ObservedAt.IsZero() && a.ObservedAt.Location() == time.UTC && a.ValidUntil.Location() == time.UTC && !now.Before(a.ObservedAt) && now.Before(a.ValidUntil) && a.ValidUntil.After(a.ObservedAt) && !a.ValidUntil.After(a.ObservedAt.Add(MaxOwnershipProofValidity)) && !a.ValidUntil.After(a.Request.ExpiresAt)
 }
 
 func (v *VerifiedAdmission) matches(request Request, now time.Time) bool {

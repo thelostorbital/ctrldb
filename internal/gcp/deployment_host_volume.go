@@ -21,7 +21,9 @@ import (
 var errDeploymentHostVolume = errors.New("deployment data volume incomplete; preserve original records and investigate; do not retry")
 
 type deploymentHostVolume struct {
-	access       *deploymentHostInstaller
+	access *deploymentHostInstaller
+	// prior reports that the predecessor stage records are unchanged.
+	prior        func() bool
 	installation []byte
 	request      hosttransport.VolumeRequest
 	dispatch     *hosttransport.VolumeReview
@@ -49,7 +51,8 @@ func (r *approvedDeploymentPrerequisites) prepareVolume(ctx context.Context) (re
 		p.mu.Unlock()
 		return nil, errDeploymentHostVolume
 	}
-	s := &deploymentHostVolume{access: &deploymentHostInstaller{p: p, host: p.hostInstaller.host}, installation: bytes.Clone(r.HostInstallation)}
+	s := &deploymentHostVolume{access: &deploymentHostInstaller{p: p, env: p, host: p.hostInstaller.host}, installation: bytes.Clone(r.HostInstallation)}
+	s.prior = s.priorUnchanged
 	p.hostVolume = s
 	p.mu.Unlock()
 	defer func() {
@@ -75,7 +78,7 @@ func (r *approvedDeploymentPrerequisites) prepareVolume(ctx context.Context) (re
 		return nil, errDeploymentHostVolume
 	}
 	approval := p.owner.storage.gate.approval
-	a.deadline = c.clock().UTC().Add(5 * time.Minute)
+	a.deadline = c.clock().UTC().Add(hostStageLifetime)
 	if approval.ValidUntil().Before(a.deadline) {
 		a.deadline = approval.ValidUntil()
 	}
@@ -112,8 +115,8 @@ func (r *approvedDeploymentPrerequisites) prepareVolume(ctx context.Context) (re
 }
 
 func (s *deploymentHostVolume) prepare(ctx context.Context) error {
-	a, p := s.access, s.access.p
-	directory := p.owner.storage.gate.journal.directory
+	a := s.access
+	directory := a.env.stageDirectory()
 	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
 		return err
 	}
@@ -170,7 +173,7 @@ func (s *deploymentHostVolume) prepare(ctx context.Context) error {
 }
 
 func (s *deploymentHostVolume) BeforeVolume(ctx context.Context, review hosttransport.VolumeReview) error {
-	if s.dispatch != nil || review.Request != s.request || !s.priorUnchanged() || review.ProgramSHA256 == "" {
+	if s.dispatch != nil || review.Request != s.request || s.prior == nil || !s.prior() || review.ProgramSHA256 == "" {
 		return errDeploymentHostVolume
 	}
 	if err := s.access.revalidate(ctx); err != nil {
@@ -180,7 +183,7 @@ func (s *deploymentHostVolume) BeforeVolume(ctx context.Context, review hosttran
 		return err
 	}
 	s.dispatch = &review
-	if !s.access.p.current(ctx) {
+	if !s.access.env.stageCurrent(ctx) {
 		return errDeploymentHostVolume
 	}
 	return nil

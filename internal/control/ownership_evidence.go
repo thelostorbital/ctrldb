@@ -32,8 +32,10 @@ func (e OwnershipEvidence) FreshAt(now time.Time) bool {
 	return e.digest != "" && !now.Before(e.observedAt) && now.Before(e.validUntil)
 }
 
-// ObserveOwnership serializes with renewals/release and always goes to the
-// provider. A cached snapshot is never sufficient to issue this evidence.
+// ObserveOwnership serializes with renewals/release. It returns evidence of a
+// verified renewal and exact provider readback: the newest one while it is at
+// most OwnershipEvidenceReuse old, otherwise a new one. A saved snapshot is
+// never sufficient to issue this evidence.
 func (m *OwnershipManager) ObserveOwnership(ctx context.Context) (OwnershipEvidence, error) {
 	response, err := m.request(ctx, operationObserve, BootstrapLockHandleV2{})
 	return response.evidence, err
@@ -47,6 +49,9 @@ func (r *ownershipRuntime) observeOwnership(ctx context.Context) (OwnershipEvide
 		return fail()
 	}
 	started := r.clock().UTC()
+	if e := r.evidence; e.FreshAt(started) && started.Sub(e.observedAt) < OwnershipEvidenceReuse && e.handle.Descriptor == r.lock.Descriptor && bytes.Equal(e.handle.Bytes, r.lock.Bytes) && ctx.Err() == nil {
+		return e, nil
+	}
 	renewed, err := r.renew(ctx, started)
 	if err != nil {
 		return OwnershipEvidence{}, err
@@ -61,7 +66,14 @@ func (r *ownershipRuntime) observeOwnership(ctx context.Context) (OwnershipEvide
 	if err != nil || observed.Descriptor != renewed.Descriptor || observed.SHA256 != renewed.SHA256 || observed.SHA256 != observed.Record.RecordSHA256 || !bytes.Equal(encoded, observed.Bytes) || !bytes.Equal(observed.Bytes, renewed.Bytes) {
 		return fail()
 	}
-	until := started.Add(30 * time.Second)
+	// The evidence starts at the heartbeat the verified renewal wrote: the
+	// provider accepted that exact record after it, from our own generation.
+	heartbeat := observed.Record.HeartbeatAt
+	if heartbeat == nil || heartbeat.Before(started) {
+		return fail()
+	}
+	started = heartbeat.UTC()
+	until := started.Add(ownershipEvidenceLifetime)
 	for _, limit := range []*time.Time{observed.Record.LeaseUntil, observed.Record.AuthorizationValidUntil} {
 		if limit == nil {
 			return fail()
@@ -85,7 +97,8 @@ func (r *ownershipRuntime) observeOwnership(ctx context.Context) (OwnershipEvide
 		return fail()
 	}
 	digest := sha256.Sum256(document)
-	return OwnershipEvidence{detachOwnershipHandle(observed), started, until, document, hex.EncodeToString(digest[:])}, nil
+	r.evidence = OwnershipEvidence{detachOwnershipHandle(observed), started, until, document, hex.EncodeToString(digest[:])}
+	return r.evidence, nil
 }
 
 // Actor state never shares mutable slices or pointers with API callers.

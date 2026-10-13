@@ -176,7 +176,10 @@ func TestDeploymentPolicyStoreRefusesBeforeUpload(t *testing.T) {
 			seed := f.store.seeds[0]
 			switch mode {
 			case "denied":
+				// A revoked permission is enforced once the reused custody of the
+				// newest verified lock write lapses (at most the evidence lifetime).
 				f.lock.gate.deny = true
+				f.lock.store.custodyUntil = time.Time{}
 			case "released":
 				f.lock.store.released = true
 			case "expired":

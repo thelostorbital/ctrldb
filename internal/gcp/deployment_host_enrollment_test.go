@@ -26,6 +26,22 @@ func TestApprovedHostEnrollmentThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"})
 }
+
+// TestApprovedHostEnrollmentWithLiveLatencyThroughSDK repeats the connected
+// enrollment with every provider process delayed like the live provider
+// (measured 0.6–3.8 s per process, 2026-10-12). It runs only when
+// CTRLDB_TEST_PROVIDER_LATENCY is set, e.g. 2500ms, because it takes long.
+func TestApprovedHostEnrollmentWithLiveLatencyThroughSDK(t *testing.T) {
+	latency, err := time.ParseDuration(os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY"))
+	if err != nil || latency <= 0 {
+		t.Skip("set CTRLDB_TEST_PROVIDER_LATENCY to run")
+	}
+	saved := providerLatency
+	providerLatency = latency
+	t.Cleanup(func() { providerLatency = saved })
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"})
+}
 func TestApprovedHostEnrollmentUncertainThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll-uncertain"})

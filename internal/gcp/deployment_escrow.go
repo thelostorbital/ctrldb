@@ -416,7 +416,7 @@ func (p *approvedPrivateNetwork) escrowSecretAbsent(ctx context.Context, common 
 	return nil
 }
 
-func (p *approvedPrivateNetwork) readOriginalEscrowRole(ctx context.Context, common commandContext) ([]byte, error) {
+func (p *approvedPrivateNetwork) readOriginalEscrowRoleUncached(ctx context.Context, common commandContext) ([]byte, error) {
 	s := p.escrow
 	raw, err := p.owner.store.read.run(ctx, "original escrow writer role", iamRoleDescribeArguments(common, s.definition.ID).arguments)
 	if err != nil {
@@ -434,7 +434,7 @@ func (p *approvedPrivateNetwork) readOriginalEscrowRole(ctx context.Context, com
 }
 
 // readOriginalEscrowSecret compares current metadata with the creation response.
-func (p *approvedPrivateNetwork) readOriginalEscrowSecret(ctx context.Context, common commandContext, key string) ([]byte, error) {
+func (p *approvedPrivateNetwork) readOriginalEscrowSecretUncached(ctx context.Context, common commandContext, key string) ([]byte, error) {
 	s := p.escrow
 	sink, ok := s.sinks[key]
 	if !ok {

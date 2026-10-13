@@ -84,8 +84,8 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 	owned := cloneDeploymentLockHandle(*l.owned)
 	ctx, cancel := context.WithTimeout(ctx, owned.Record.LeaseUntil.Sub(l.read.clock().UTC()))
 	defer cancel()
-	before, access, receipt, until, err := l.observe(ctx, nil)
-	if err != nil || !s.alive() || !before.exists || before.handle.Descriptor != owned.Descriptor || !bytes.Equal(before.handle.Bytes, owned.Bytes) {
+	beforeDocument, access, receipt, until, beforeHandle, beforeExists, err := l.observeOwned(ctx)
+	if err != nil || !s.alive() || !beforeExists || beforeHandle.Descriptor != owned.Descriptor || !bytes.Equal(beforeHandle.Bytes, owned.Bytes) {
 		return fail()
 	}
 	if owned.Record.LeaseUntil.Before(until) {
@@ -119,14 +119,24 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 		}
 	}
 	l.last = at
-	// Recheck ownership after the policy reads, retaining the stricter lifetime
-	// from BOTH gate observations rather than extending an earlier admission.
-	after, _, postReceipt, postUntil, err := l.observe(callCtx, nil)
+	// Recheck the lock after the policy reads by reading the lock object again
+	// inside the first observation's custody evidence: a second full gate here
+	// held the lock store for longer than live renewals allow.
+	scope := l.approval.Scope()
+	fresh := func() bool {
+		now := l.read.clock().UTC()
+		return callCtx.Err() == nil && !now.Before(at) && now.Before(until) && access.freshFor(l.approval, l.original, now)
+	}
+	after, err := l.read.readDeploymentLockObject(callCtx, l.runtime, l.approval, access, commandContext{account: scope.Account, project: scope.Project}, l.original.Identity.Name, fresh)
 	if err != nil || callCtx.Err() != nil || !s.alive() || !after.exists || after.handle.Descriptor != owned.Descriptor || !bytes.Equal(after.handle.Bytes, owned.Bytes) {
 		return fail()
 	}
-	if postUntil.Before(until) {
-		until = postUntil
+	afterDocument, err := json.Marshal(struct {
+		Schema        string
+		Before, After json.RawMessage
+	}{"DeploymentLockObjectV1", after.before, after.after})
+	if err != nil {
+		return fail()
 	}
 	if state.validUntil.Before(until) {
 		until = state.validUntil
@@ -140,7 +150,7 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 		AdmissionBefore, AdmissionAfter    []byte
 		EstimatedRunMicros                 int64
 		ValidUntil                         time.Time
-	}{"DeploymentPolicyStoreAdmissionV1", before.document, after.document, state.document, policyAccess.JSON(), receipt, postReceipt, s.estimate, until})
+	}{"DeploymentPolicyStoreAdmissionV1", beforeDocument, afterDocument, state.document, policyAccess.JSON(), receipt, nil, s.estimate, until})
 	final := l.read.clock().UTC()
 	if err != nil || callCtx.Err() != nil || final.Before(l.last) || !final.Before(until) || !state.freshForSeedState(l.approval, l.original, final) || !s.alive() {
 		return fail()

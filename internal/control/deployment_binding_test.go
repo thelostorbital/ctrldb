@@ -35,13 +35,19 @@ func TestDeploymentBindingMonitorConsumesOnlyFreshActualObservation(t *testing.T
 	if err != nil || consumed.SHA256() != actual.SHA256() || consumed.ObservedAt() != actual.ObservedAt() || consumed.ValidUntil() != actual.ValidUntil() || store.swaps != before {
 		t.Fatal("monitor changed or renewed an already verified observation", err)
 	}
+	// Inside the reuse bound a public observation returns the same verified
+	// renewal; past it, it must renew at the provider.
 	clock.Advance(time.Second)
+	if same, err := binding.Observe(context.Background()); err != nil || same.SHA256() != actual.SHA256() || store.swaps != before {
+		t.Fatal("recent verified renewal not reused", err)
+	}
+	clock.Advance(OwnershipEvidenceReuse)
 	next, err := binding.Observe(context.Background())
 	if err != nil || next.SHA256() == actual.SHA256() || store.swaps <= before {
 		t.Fatal("public observation skipped provider renewal", err)
 	}
 	before = store.swaps
-	clock.Advance(31 * time.Second)
+	clock.Advance(OwnershipEvidenceValidity + time.Second)
 	if expired, err := binding.observeAfter(context.Background(), old.SHA256()); err == nil || expired.SHA256() != "" || store.swaps != before {
 		t.Fatal("monitor reused an expired newer observation", err)
 	}
@@ -118,7 +124,7 @@ func TestDeploymentBindingKeepsOriginalActorAndRefusesGaps(t *testing.T) {
 			defer cancel()
 			switch fault {
 			case "expired":
-				clock.Advance(30 * time.Second)
+				clock.Advance(OwnershipEvidenceValidity)
 			case "clock-regressed":
 				clock.Advance(-3 * time.Second)
 			case "canceled":

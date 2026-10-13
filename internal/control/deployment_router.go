@@ -369,8 +369,12 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 		return fail(response)
 	}
 	stage = "verification and ownership"
+	// Verification only reads what was created. It is bounded by the
+	// approval under continuous ownership, not by the dispatch admission,
+	// which live provider latency can outlast.
+	verifyUntil := *approvalUntil
 	var proof []byte
-	current, err := s.owner.duringWork(ctx, authorizedUntil, func(verifyCtx context.Context) error {
+	current, err := s.owner.duringWork(ctx, verifyUntil, func(verifyCtx context.Context) error {
 		var verifyErr error
 		proof, verifyErr = s.provider.VerifyDeploymentResource(verifyCtx, detachNetworkRequest(s.request), requestID, bytes.Clone(preparation), bytes.Clone(response), dispatchedAt, receivedAt)
 		proof = bytes.Clone(proof)
@@ -403,14 +407,14 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 		stage = "missing verification evidence"
 	case ctx.Err() != nil:
 		stage = "verification caller cancellation"
-	case now.Before(verificationStarted) || !now.Before(authorizedUntil):
+	case now.Before(verificationStarted) || !now.Before(verifyUntil):
 		stage = "verification authorization window"
 	case !current.FreshAt(now):
 		stage = "verification ownership freshness"
 	default:
 		stage = "verified journal and final custody"
 	}
-	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(authorizedUntil) || !current.FreshAt(now) {
+	if journalErr != nil || err != nil || len(proof) == 0 || ctx.Err() != nil || now.Before(verificationStarted) || !now.Before(verifyUntil) || !current.FreshAt(now) {
 		return fail(response)
 	}
 	_, err = s.write("verified", struct {
@@ -419,7 +423,7 @@ func (s *deploymentNetworkResourceStep) Execute(ctx context.Context) ([]byte, er
 		Ownership         json.RawMessage
 	}{s.schema + "VerifiedV1", requestID, proof, current.JSON()})
 	finished := s.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(authorizedUntil) || !current.FreshAt(finished) || s.checkDirectory() != nil {
+	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(verifyUntil) || !current.FreshAt(finished) || s.checkDirectory() != nil {
 		return fail(response)
 	}
 	return bytes.Clone(response), nil

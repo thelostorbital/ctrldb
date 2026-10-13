@@ -17,6 +17,8 @@ import (
 // One ordered network/subnet attempt, bound to original storage, acquisition and
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
+	// checks reuses recent verified dependency observations.
+	checks                                dependencyChecks
 	hostInstaller                         *deploymentHostInstaller
 	hostVolume                            *deploymentHostVolume
 	hostEnrollment                        *deploymentHostEnrollment
@@ -147,7 +149,7 @@ func (p *approvedPrivateNetwork) admitResource(ctx context.Context, scope contro
 		until = bound
 	}
 	p.stage = kind + " original policy verification"
-	objects, err := p.policy.ReadPolicySeeds(ctx)
+	objects, err := p.readPolicySeeds(ctx)
 	if err != nil || len(p.seeds) != len(objects) {
 		return time.Time{}, errNetworkInsert
 	}
@@ -496,7 +498,27 @@ func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r
 	}
 	return nil, errNetworkInsert
 }
+
+// openVerification renews the stage window for a read-only verification:
+// fresh evidence for at most the evidence lifetime, within consent. The
+// caller holds p.mu.
+func (p *approvedPrivateNetwork) openVerification() {
+	c := p.owner.store.read
+	until := c.clock().UTC().Add(c.evidenceTTL)
+	if approval := p.owner.storage.gate.approval.ValidUntil(); approval.Before(until) {
+		until = approval
+	}
+	if until.After(p.until) {
+		p.until = until
+	}
+}
+
 func (p *approvedPrivateNetwork) VerifyDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, b, v []byte, s, e time.Time) ([]byte, error) {
+	p.mu.Lock()
+	if !p.failed {
+		p.openVerification()
+	}
+	p.mu.Unlock()
 	if accessSecretKind(r.ResourceID) || accessBindingKind(r.ResourceID) {
 		return p.VerifyEscrow(ctx, r, id, b, v, s, e)
 	}

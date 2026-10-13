@@ -88,11 +88,11 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	prepared := false
 	fresh := func() bool {
 		now := o.Clock().UTC()
-		valid := admissionCtx.Err() == nil && now.Before(admissionUntil) && !now.Before(previousTime) && !now.Before(*record.AcquiredAt) && (!prepared || now.Sub(*record.AcquiredAt) < 30*time.Second) && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
+		valid := admissionCtx.Err() == nil && now.Before(admissionUntil) && !now.Before(previousTime) && !now.Before(*record.AcquiredAt) && (!prepared || now.Sub(*record.AcquiredAt) < ownershipEvidenceLifetime) && now.Before(*record.LeaseUntil) && now.Before(*record.AuthorizationValidUntil)
 		previousTime = now
 		return valid
 	}
-	if !fresh() || previousTime.Sub(*record.AcquiredAt) >= 30*time.Second {
+	if !fresh() || previousTime.Sub(*record.AcquiredAt) >= ownershipEvidenceLifetime {
 		return fail()
 	}
 	stage = "predecessor observation"
@@ -131,7 +131,8 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 	// Discovery has not acquired anything. Timestamp the NEW acquisition only
 	// after that bounded read, before recording its exact immutable intent.
 	// Approval/admission deadlines stay fixed; stale input was rejected above.
-	// Once prepared, the original 30-second write/readback window still applies.
+	// Once prepared, the write and its readback must finish within one
+	// ownership evidence validity of the acquisition timestamp.
 	record.AcquiredAt = timePointer(previousTime)
 	record.HeartbeatAt = timePointer(previousTime)
 	record.LeaseUntil = timePointer(previousTime.Add(EnvironmentLockLease))

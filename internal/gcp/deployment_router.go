@@ -15,7 +15,7 @@ import (
 
 // Read the exact original parent and both original children. The restore route
 // delta also preserves the previously verified default and primary routes.
-func (p *approvedPrivateNetwork) routerDependencies(ctx context.Context, until time.Time) ([]byte, error) {
+func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context, until time.Time) ([]byte, error) {
 	p.stage = "network dependency custody"
 	c := p.owner.store.read
 	if len(p.routerParents.JSON()) == 0 || p.restore.submission.subnetID == "" {

@@ -259,6 +259,16 @@ approval, ownership, permissions, cost and the original resource identities,
 records intent before dispatch, and verifies its result independently. Progress
 prints each stage name; a stopped apply prints the completed stages.
 
+The lock has a five-minute lease. CtrlDB renews it every 30 seconds or sooner
+when a stage needs fresh ownership. Each renewal revalidates control storage,
+writes the record under a generation precondition and reads it back exactly.
+One verified renewal proves ownership for two minutes from the heartbeat it
+wrote, and the host accepts controller ownership proofs for at most the same two
+minutes. Stages within 30 seconds of the newest verified renewal reuse it. A
+lost lock or revoked permission therefore stops the operation within about two
+minutes. The bound reflects measured live latency: one renewal with its
+revalidation and readback takes about 25–40 seconds against Google Cloud.
+
 Activation installs a controller-signed normal-operation grant and the host
 automation described in [host automation](host-automation.md). Closure then
 re-reads the original VM and its dependencies twice, records intent, releases

@@ -31,7 +31,7 @@ func (p *approvedPrivateNetwork) instanceRequestMatchesOriginals(r provision.Ins
 
 // The only admitted dependency transition is unused -> attached to this
 // original VM. Preserve actual provider bytes alongside the unchanged profile.
-func (p *approvedPrivateNetwork) instanceDependencies(ctx context.Context, vm *instanceSubmission) ([]byte, error) {
+func (p *approvedPrivateNetwork) instanceDependenciesUncached(ctx context.Context, vm *instanceSubmission) ([]byte, error) {
 	c := p.owner.store.read
 	if len(p.instanceDisks.JSON()) == 0 {
 		return nil, errInstanceInsert

@@ -190,6 +190,8 @@ func createApprovedDeploymentStorage(ctx context.Context, c *ReadClient, runtime
 	fail := func() (approvedDeploymentStorage, error) {
 		return approvedDeploymentStorage{}, errAuditBucketInsert
 	}
+	// Every apply starts here; it reuses recent identity checks from now on.
+	c.reuseIdentities()
 	if ctx == nil || ctx.Err() != nil || c == nil || !runtime.matches(c.boundary) {
 		return fail()
 	}

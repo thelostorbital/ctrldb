@@ -43,7 +43,7 @@ func (p *approvedPrivateNetwork) matchHostRole(s *deploymentHostAccessStage, raw
 	}
 	return observed, nil
 }
-func (p *approvedPrivateNetwork) readOriginalHostRole(ctx context.Context, common commandContext, s *deploymentHostAccessStage) ([]byte, error) {
+func (p *approvedPrivateNetwork) readOriginalHostRoleUncached(ctx context.Context, common commandContext, s *deploymentHostAccessStage) ([]byte, error) {
 	raw, err := p.owner.store.read.run(ctx, "original host role", iamRoleDescribeArguments(common, s.roleRequest.RoleID).arguments)
 	if err != nil {
 		return nil, err

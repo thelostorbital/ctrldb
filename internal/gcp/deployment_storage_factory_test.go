@@ -411,6 +411,11 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
 			c.evidenceTTL = 2 * time.Minute
+			if providerLatency > 0 {
+				// The live CLI's evidence and price-quote lifetimes.
+				c.evidenceTTL = 5 * time.Minute
+				c.pricingTTL = time.Hour
+			}
 			state := storageFactorySDKState{PricingPages: refreshedCostPages(t, parts), Installation: artifacts, RealClock: artifacts != nil, SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
 			if strings.HasPrefix(fault, "network-services") {
 				state.DisabledServices = []string{"monitoring.googleapis.com", "storagetransfer.googleapis.com"}

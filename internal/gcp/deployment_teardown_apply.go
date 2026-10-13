@@ -163,6 +163,8 @@ type DeploymentTeardownResult struct {
 // the records exactly, deletes in dependency order and releases the lock only
 // after recording its terminal intent. Any failure stops with the lock held.
 func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o DeploymentTeardownOptions) (result DeploymentTeardownResult, err error) {
+	// A long operation reuses recent identity checks (owner decision 2026-10-12).
+	c.reuseIdentities()
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || o.Version == "" {
 		return result, errTeardown
 	}

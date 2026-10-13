@@ -359,6 +359,9 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 			return fail(createErr)
 		}
 		stage = "created policy verification"
+		// The readback creates nothing, so it is bounded by consent and
+		// continuous ownership, not by the write's cost admission.
+		until = s.approval.ValidUntil()
 		current, err := s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
 			state, err := s.store.ReadPolicySeeds(callCtx)
 			if err != nil || state[i] == nil || state[i].Descriptor != descriptor || !bytes.Equal(state[i].Content, seed.Content) {
@@ -381,6 +384,8 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 	stage = "final policy pair verification"
 	// Recheck BOTH original generations after all writes; a pair is never reported
 	// complete based on two independent successful insertion responses alone.
+	// Like each readback it is bounded by consent and continuous ownership.
+	until = s.approval.ValidUntil()
 	current, err := s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
 		state, err := s.store.ReadPolicySeeds(callCtx)
 		if err != nil {

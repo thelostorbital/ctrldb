@@ -16,10 +16,17 @@ import (
 
 var errControllerOwnership = errors.New("controller ownership unavailable or interrupted; preserve claim and investigate")
 
+// MaxOwnershipProofValidity bounds one controller ownership proof from the
+// verified lock heartbeat it reports. Renewing and re-reading the control
+// storage lock takes tens of seconds against the live provider, so a lost
+// lock or revoked permission is noticed within this bound.
+const MaxOwnershipProofValidity = 2 * time.Minute
+
 // ControllerOwnershipProof is issued only after the controller revalidates the
 // same uninterrupted environment ownership and original approval. Hashes bind
 // its evidence; the host cannot itself verify a cloud lock from these hashes.
-// Each refresh is claim-specific, sequential, and valid for at most 30 seconds.
+// Each refresh is claim-specific, sequential, and valid for at most
+// MaxOwnershipProofValidity.
 type ControllerOwnershipProof struct {
 	Schema                   string    `json:"schema"`
 	ClaimSHA256              string    `json:"claimSHA256"`
@@ -67,7 +74,7 @@ func (c *Claim) parseOwnershipProof(document, signature []byte, now time.Time) (
 		return ControllerOwnershipProof{}, errControllerOwnership
 	}
 	canonical, err := json.Marshal(p)
-	if err != nil || !bytes.Equal(canonical, document) || p.Schema != "HostControllerOwnershipV1" || p.ClaimSHA256 != c.Digest() || p.AdmissionOwnershipSHA256 != s.origin || !hashPattern.MatchString(p.OwnershipSHA256) || p.Sequence == 0 || p.Sequence != s.sequence+1 || p.ObservedAt.Location() != time.UTC || p.ValidUntil.Location() != time.UTC || p.ObservedAt.Before(s.observedAt) || now.Before(p.ObservedAt) || !now.Before(p.ValidUntil) || !p.ValidUntil.After(p.ObservedAt) || p.ValidUntil.After(p.ObservedAt.Add(30*time.Second)) || p.ValidUntil.After(c.record.Request.ExpiresAt) {
+	if err != nil || !bytes.Equal(canonical, document) || p.Schema != "HostControllerOwnershipV1" || p.ClaimSHA256 != c.Digest() || p.AdmissionOwnershipSHA256 != s.origin || !hashPattern.MatchString(p.OwnershipSHA256) || p.Sequence == 0 || p.Sequence != s.sequence+1 || p.ObservedAt.Location() != time.UTC || p.ValidUntil.Location() != time.UTC || p.ObservedAt.Before(s.observedAt) || now.Before(p.ObservedAt) || !now.Before(p.ValidUntil) || !p.ValidUntil.After(p.ObservedAt) || p.ValidUntil.After(p.ObservedAt.Add(MaxOwnershipProofValidity)) || p.ValidUntil.After(c.record.Request.ExpiresAt) {
 		return ControllerOwnershipProof{}, errControllerOwnership
 	}
 	return p, nil

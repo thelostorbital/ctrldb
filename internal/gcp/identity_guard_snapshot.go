@@ -20,7 +20,7 @@ func (c *ReadClient) readSDKGuardedIdentity(ctx context.Context, runtime sdkRunt
 		return fail()
 	}
 	target := sdkIdentitySnapshotTarget{Account: common.account, Project: common.project, Guard: &sdkIdentityGuardTarget{ProjectNumber: guard.ProjectNumber, PolicyID: guard.PolicyID}}
-	raw, err := c.boundary.runSDKIdentitySnapshot(ctx, c.identitySnapshotRequest(), runtime, target)
+	raw, err := c.identitySnapshot(ctx, runtime, target)
 	if err != nil || ctx.Err() != nil || raw.Stderr.String() != "" {
 		return fail()
 	}

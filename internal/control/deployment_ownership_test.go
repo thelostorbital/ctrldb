@@ -128,7 +128,7 @@ func TestDeploymentOwnershipRejectsInvalidAdmissionWithoutWrites(t *testing.T) {
 			case "future":
 				clock.Advance(-2 * time.Second)
 			case "old attempt":
-				clock.Advance(30 * time.Second)
+				clock.Advance(OwnershipEvidenceValidity)
 			case "renewal":
 				var err error
 				o.Record, err = RenewLockRecordV2(o.Record, clock.Now(), o.Record.CLIVersion)
@@ -176,7 +176,7 @@ func TestDeploymentOwnershipPreservesAmbiguousAttempt(t *testing.T) {
 				case "bad descriptor":
 					h.Descriptor.CRC32C++
 				case "expired after write":
-					clock.Advance(30 * time.Second)
+					clock.Advance(OwnershipEvidenceValidity)
 				case "result collision":
 					return writePrivateFileExclusive(filepath.Join(o.Directory.path, "deployment-owned-"+o.Record.OperationID+".json"), []byte("foreign"))
 				}
@@ -334,25 +334,31 @@ func (s *initialDeploymentDiscoveryDelay) ReadExact(ctx context.Context) (Bootst
 	return h, err
 }
 func TestDeploymentOwnershipSlowInitialDiscovery(t *testing.T) {
-	for _, fault := range []string{"none", "admission expired", "stale input", "slow write"} {
+	for _, fault := range []string{"none", "live write latency", "admission expired", "stale input", "slow write"} {
 		t.Run(fault, func(t *testing.T) {
 			o, store, clock := deploymentOptions(t)
 			start := clock.Now()
 			o.AdmissionValidUntil = start.Add(time.Minute)
 			delay := 40 * time.Second
+			if fault == "live write latency" {
+				// Measured on the live provider: the write, its exact readback and
+				// the bucket observation take about 31 s, the readback another 19 s.
+				o.AdmissionValidUntil = start.Add(5 * time.Minute)
+				store.afterWrite = func(*BootstrapLockHandleV2) error { clock.Advance(50 * time.Second); return nil }
+			}
 			if fault == "admission expired" {
 				delay = time.Minute
 			}
 			if fault == "stale input" {
-				clock.Advance(30 * time.Second)
+				clock.Advance(OwnershipEvidenceValidity)
 			}
 			if fault == "slow write" {
-				o.AdmissionValidUntil = start.Add(2 * time.Minute)
-				store.afterWrite = func(*BootstrapLockHandleV2) error { clock.Advance(30 * time.Second); return nil }
+				o.AdmissionValidUntil = start.Add(5 * time.Minute)
+				store.afterWrite = func(*BootstrapLockHandleV2) error { clock.Advance(OwnershipEvidenceValidity); return nil }
 			}
 			o.Store = &initialDeploymentDiscoveryDelay{deploymentLockProbe: store, clock: clock, delay: delay}
 			manager, err := acquireDeploymentOwnership(o)
-			if fault != "none" {
+			if fault != "none" && fault != "live write latency" {
 				if manager != nil {
 					stopDeploymentManager(t, manager)
 					t.Fatal("invalid acquisition started actor")
@@ -416,7 +422,7 @@ func TestDeploymentOwnershipPreparesBeforeSealingNewAcquisition(t *testing.T) {
 			}
 			o.Store = p
 			manager, err := acquireDeploymentOwnership(o)
-			if fault != "none" {
+			if fault != "none" && fault != "live write latency" {
 				if manager != nil {
 					stopDeploymentManager(t, manager)
 					t.Fatal("invalid preparation started owner")

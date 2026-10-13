@@ -83,7 +83,7 @@ func (p *subnetStepProvider) InsertSubnet(ctx context.Context, r provision.Netwo
 		return nil, errors.New("preparation changed")
 	}
 	deadline, ok := ctx.Deadline()
-	if !ok || time.Until(deadline) > time.Minute {
+	if !ok || time.Until(deadline) > OwnershipEvidenceValidity {
 		return nil, errors.New("unbounded insert")
 	}
 	path := filepath.Join(p.directory, "deployment-subnet-"+p.operation+"-"+p.resource+".intent.json")

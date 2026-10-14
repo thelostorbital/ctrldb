@@ -544,3 +544,11 @@ increment covers permanent disk expansion only. Each group appears once in
 the sum, all original receipts remain attached, and the earliest component
 expiry bounds the result. Complete observed workload coverage and spending
 admission are still required before this estimate can authorize growth.
+
+Growth cost-review proposals bind the exact private monthly receipt and a
+separately scoped permanent-disk increment receipt by SHA-256. The review
+checks source, sizes, month, amounts and receipt integrity, enforces the
+original monthly ceiling when enabled, and refuses observations older than
+five minutes. Its lifetime cannot exceed the price deadline, month end or
+thirty minutes from observation. Preparing these proposal bytes does not
+establish workload coverage or replace execution-time repricing and approval.

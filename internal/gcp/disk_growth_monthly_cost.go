@@ -76,6 +76,10 @@ func growthMonthlyInputs(source *diskGrowthSource, u growthMonthlyWorkload, mont
 // Increment is only the permanent disk expansion. Neither subtotal establishes
 // observed workload coverage, a spending limit or disk-growth authority.
 type diskGrowthMonthlyCost struct {
+	sourceSHA, documentSHA                       string
+	month                                        time.Time
+	seconds, currentGiB, newGiB                  int64
+	incrementDocument                            []byte
 	baselineMicros, incrementMicros, totalMicros int64
 	observedAt, validUntil                       time.Time
 	document                                     []byte
@@ -186,6 +190,12 @@ func priceDiskGrowthMonthly(source *diskGrowthSource, shape diskGrowthPricingSha
 	if err != nil || !source.unchanged() {
 		return fail()
 	}
+	v.sourceSHA = basis.workload.sourceSHA
+	v.documentSHA = backupHash(v.document)
+	v.month = month
+	v.seconds = basis.workload.seconds
+	v.currentGiB, v.newGiB = currentGiB, newGiB
+	v.incrementDocument = infrastructure.increment.JSON()
 	return v, nil
 }
 func (c *ReadClient) readDiskGrowthMonthlyCost(ctx context.Context, source *diskGrowthSource, u growthMonthlyWorkload, currentGiB, newGiB int64, month time.Time) (diskGrowthMonthlyCost, error) {

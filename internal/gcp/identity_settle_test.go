@@ -45,34 +45,3 @@ func TestRunSettlingRereadsOnlyFailedReads(t *testing.T) {
 		t.Fatal("reads past the bound", len(calls)/2)
 	}
 }
-
-type fakeGrant bool
-
-func (g fakeGrant) granted() bool { return bool(g) }
-
-func TestSettleGrantRepeatsOnlyRefusalsInsideItsBound(t *testing.T) {
-	calls := 0
-	refusals := 2
-	read := func() (fakeGrant, error) {
-		calls++
-		return fakeGrant(calls > refusals), nil
-	}
-	if got, err := settleGrant(context.Background(), time.Now, time.Now().Add(time.Minute), read); err != nil || !got.granted() || calls != 3 {
-		t.Fatal("settled refusal", got, calls, err)
-	}
-	// A refusal that persists is returned as observed, after the bound count.
-	calls, refusals = 0, 100
-	if got, err := settleGrant(context.Background(), time.Now, time.Now().Add(time.Minute), read); err != nil || got.granted() || calls != permissionSettleAttempts {
-		t.Fatal("persistent refusal", got, calls, err)
-	}
-	// No re-read past the bound.
-	calls = 0
-	if got, _ := settleGrant(context.Background(), time.Now, time.Now().Add(permissionSettleDelay/2), read); got.granted() || calls != 1 {
-		t.Fatal("re-read past the bound", calls)
-	}
-	// A failed read is final.
-	calls = 0
-	if _, err := settleGrant(context.Background(), time.Now, time.Now().Add(time.Minute), func() (fakeGrant, error) { calls++; return false, errBackupDeny }); err == nil || calls != 1 {
-		t.Fatal("failed read repeated", calls, err)
-	}
-}

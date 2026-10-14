@@ -42,7 +42,6 @@ func TestMain(m *testing.M) {
 	sdkCallTimeout = 30 * time.Second
 	// Fixture refusals and failed reads are final; keep their bounded
 	// re-reads short.
-	permissionSettleDelay = 20 * time.Millisecond
 	identitySettleDelay = 20 * time.Millisecond
 	acquisitionAccessRetryDelay = 20 * time.Millisecond
 	os.Exit(m.Run())

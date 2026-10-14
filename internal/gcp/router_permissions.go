@@ -104,17 +104,14 @@ func (c *ReadClient) readRouterPermissions(ctx context.Context, common commandCo
 		if !fresh() {
 			return fail()
 		}
-		// A refusal right after the parent's creation may still settle.
-		got, err := settleGrant(ctx, c.clock, until, func() (routerPermissionsWire, error) {
-			raw, err := c.boundary.runSDKRouterPermissions(ctx, request, runtime, target)
-			if err != nil || raw.Stderr.String() != "" {
-				return routerPermissionsWire{}, projectIAMError(ReadFailureProcess)
-			}
-			if !fresh() {
-				return fail()
-			}
-			return parseRouterPermissions(raw.Stdout, target)
-		})
+		raw, err := c.boundary.runSDKRouterPermissions(ctx, request, runtime, target)
+		if err != nil || raw.Stderr.String() != "" {
+			return routerPermissionsWire{}, projectIAMError(ReadFailureProcess)
+		}
+		if !fresh() {
+			return fail()
+		}
+		got, err := parseRouterPermissions(raw.Stdout, target)
 		if err != nil {
 			return routerPermissionsWire{}, err
 		}

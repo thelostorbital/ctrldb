@@ -56,13 +56,6 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 			create.Decision.Overall = "CANNOT_ACCESS"
 			create.Decision.Allow = "ALLOW_ACCESS_STATE_NOT_GRANTED"
 		}
-		// IAM evaluation right after the network's creation lags once.
-		if state.Fault == "network-subnet-transient" && state.Subnet == nil && !state.TransientDenied {
-			create.Decision.Overall = "CANNOT_ACCESS"
-			create.Decision.Allow = "ALLOW_ACCESS_STATE_NOT_GRANTED"
-			state.TransientDenied = true
-			persist()
-		}
 		if state.Fault == "network-restore-primary-drift" && state.Subnet != nil {
 			replaced := map[string]any{}
 			for key, value := range state.Subnet {
@@ -168,11 +161,6 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 		verifyRouterFactory(t, owner, state, path, fault)
 		return
 	}
-	transient := fault == "network-subnet-transient"
-	if transient {
-		// Refused once, then granted: the stage completes like "network".
-		fault = "network"
-	}
 	result, response, err := owner.createPrivateNetwork(context.Background())
 	if err := owner.manager.Stop(context.Background()); err != nil {
 		t.Fatal("stop", err)
@@ -207,9 +195,6 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 	}
 	if strings.HasSuffix(fault, "uncertain") && len(response) == 0 {
 		t.Fatal("original uncertain provider response lost")
-	}
-	if transient && !state.TransientDenied {
-		t.Fatal("transient refusal not served")
 	}
 	if fault == "network" {
 		evidence := result.JSON()

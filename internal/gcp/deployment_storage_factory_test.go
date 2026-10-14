@@ -53,6 +53,21 @@ type storageFactorySDKState struct {
 	ServiceOperationReads          int
 }
 
+// lockStorageFactoryState also protects parent-side fault injection from
+// concurrent SDK renewals that persist the complete synthetic provider state.
+func lockStorageFactoryState(path string) (func(), error) {
+	lockPath := path + ".sdk-lock"
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if err := os.Mkdir(lockPath, 0700); err == nil {
+			return func() { _ = os.Remove(lockPath) }, nil
+		} else if !os.IsExist(err) || !time.Now().Before(deadline) {
+			return nil, err
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // Child of the ordinary SDK process boundary. This uses the already-built Go
 // test binary rather than adding Python/jq dependencies. It simulates provider
 // replies only; approval, permission parsing, admission, journals, controllers
@@ -79,18 +94,12 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 	// The ownership actor may renew while network API work is in flight.
 	// Serialize only the synthetic provider's shared state file, so child
 	// processes cannot overwrite each other's independent resource updates.
-	lockPath := path + ".sdk-lock"
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if err := os.Mkdir(lockPath, 0700); err == nil {
-			break
-		} else if !os.IsExist(err) || !time.Now().Before(deadline) {
-			os.Exit(98)
-		}
-		time.Sleep(5 * time.Millisecond)
+	unlock, err := lockStorageFactoryState(path)
+	if err != nil {
+		os.Exit(98)
 	}
-	t.Cleanup(func() { _ = os.Remove(lockPath) })
-	exit := func(code int) { _ = os.Remove(lockPath); os.Exit(code) }
+	t.Cleanup(unlock)
+	exit := func(code int) { unlock(); os.Exit(code) }
 	var state storageFactorySDKState
 	raw, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(raw, &state) != nil {
@@ -376,7 +385,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 }
 
 func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
-	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-subnet-transient", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control", "ownership-transient"})
+	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control", "ownership-transient"})
 }
 func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, faults []string) {
 	var executor *provision.HostExecutorReview
@@ -535,6 +544,11 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 						}
 					}()
 					if strings.HasPrefix(fault, "network") {
+						if fault == "network-instance-access-install" {
+							// Expire the initial quote only after storage and ownership
+							// admission. Setup speed must not determine this boundary.
+							time.Sleep(time.Until(at.Add(time.Minute + time.Millisecond)))
+						}
 						verifyPrivateNetworkFactory(t, ownership, &state, path, fault)
 						if fault == "network-instance-access-install" {
 							raw, err := os.ReadFile(path)
@@ -662,23 +676,48 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 					}
 					// A provider-side guard mismatch must poison continuity. It cannot
 					// trigger a new acquisition, retry, release or resource mutation.
-					raw, err := os.ReadFile(path)
-					if err != nil || json.Unmarshal(raw, &state) != nil {
-						t.Fatal("guard fixture")
+					// This assertion forces the next renewal through the full gate.
+					// Let an already-running custody refresh finish first, so it
+					// cannot reinstall pre-tamper evidence after forced expiry.
+					ownership.store.mu.Lock()
+					ownership.store.refreshes = false
+					ownership.store.mu.Unlock()
+					refreshBy := time.Now().Add(c.evidenceTTL)
+					for {
+						ownership.store.mu.Lock()
+						if !ownership.store.refreshing {
+							break // Keep the store locked through tamper and expiry.
+						}
+						ownership.store.mu.Unlock()
+						if time.Now().After(refreshBy) {
+							t.Fatal("custody refresh did not finish before guard injection")
+						}
+						time.Sleep(10 * time.Millisecond)
 					}
-					writesBeforeLoss := append([]string(nil), state.Events...)
-					state.Guard = json.RawMessage(`{"invalid":"guard"}`)
-					if err := os.WriteFile(path, marshalAuditCustody(t, state), 0600); err != nil {
-						t.Fatal(err)
-					}
+					var writesBeforeLoss []string
+					func() {
+						defer ownership.store.mu.Unlock()
+						unlock, err := lockStorageFactoryState(path)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer unlock()
+						raw, err := os.ReadFile(path)
+						if err != nil || json.Unmarshal(raw, &state) != nil {
+							t.Fatal("guard fixture")
+						}
+						writesBeforeLoss = append([]string(nil), state.Events...)
+						state.Guard = json.RawMessage(`{"invalid":"guard"}`)
+						if err := os.WriteFile(path, marshalAuditCustody(t, state), 0600); err != nil {
+							t.Fatal(err)
+						}
+						ownership.store.custodyUntil = time.Time{}
+					}()
 					// Observations reuse the newest renewal for OwnershipEvidenceReuse,
 					// and renewals read only the lock object inside the last full
 					// gate's custody (owner decisions 2026-10-12/13), so the loss is
-					// noticed at the next full gate. End custody reuse here; the
+					// noticed at the next full gate. Custody reuse ended above; the
 					// next renewal, due within the reuse bound, must refuse.
-					ownership.store.mu.Lock()
-					ownership.store.custodyUntil = time.Time{}
-					ownership.store.mu.Unlock()
 					lostBy := time.Now().Add(2 * control.OwnershipEvidenceReuse)
 					for {
 						if _, err := binding.Observe(context.Background()); err != nil {

@@ -168,10 +168,11 @@ func (s storageFactorySDKState) clockDivisor() time.Duration {
 }
 
 func TestApprovedHostInstallerSuccessThroughSDK(t *testing.T) {
-	// The fixture's one-minute initial price quote expires during the
-	// installation, which must then reobserve prices.
-	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-45*time.Second).Format(time.RFC3339Nano))
-	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install"})
+	artifacts := deploymentHostArtifacts(t)
+	// The connected fixture expires the initial quote after admission and
+	// before installation, which must then reobserve prices.
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, artifacts, []string{"network-instance-access-install"})
 }
 
 func TestApprovedHostInstallerUncertainCertificateThroughSDK(t *testing.T) {

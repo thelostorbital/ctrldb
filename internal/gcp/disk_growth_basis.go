@@ -19,6 +19,7 @@ type diskGrowthBasis struct {
 	protection                    BackupConfigurationRequest
 	storage                       []growthRetainedTarget
 	secrets                       []growthSecretTarget
+	router                        growthRouterTarget
 	sourceSHA, recoveryRecordsSHA string
 }
 
@@ -49,6 +50,11 @@ func readDiskGrowthBasis(directory control.StateDirectory, applyOperation, recov
 	if err != nil {
 		return fail()
 	}
+	stage = "original router identity"
+	router, err := source.originalRouter()
+	if err != nil {
+		return fail()
+	}
 	stage = "historical record integrity"
 	files, err := json.Marshal(source.files)
 	if err != nil {
@@ -58,7 +64,7 @@ func readDiskGrowthBasis(directory control.StateDirectory, applyOperation, recov
 	if err != nil {
 		return fail()
 	}
-	basis := &diskGrowthBasis{source, recovery, protection, storage, secrets, backupHash(files), backupHash(records)}
+	basis := &diskGrowthBasis{source, recovery, protection, storage, secrets, router, backupHash(files), backupHash(records)}
 	if !basis.current(now) {
 		return fail()
 	}

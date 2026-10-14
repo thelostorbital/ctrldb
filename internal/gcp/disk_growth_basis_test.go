@@ -70,11 +70,12 @@ func TestDiskGrowthBasisLoadsAllHistoryBeforeObservationDigests(t *testing.T) {
 	growthRecoveryProtection(t, source)
 	growthInitialBucketRecords(t, source)
 	growthOriginalSecretRecords(t, source)
+	growthOriginalRouterRecords(t, source)
 	basis, err := readDiskGrowthBasis(source.directory, source.approval.Scope().OperationID, recoveryOp, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !basis.current(now) || basis.current(basis.recovery.validUntil) || len(basis.storage) != 4 || len(basis.secrets) != 6 {
+	if !basis.current(now) || basis.current(basis.recovery.validUntil) || len(basis.storage) != 4 || len(basis.secrets) != 6 || basis.router.submission.routerID == "" {
 		t.Fatal("basis lifetime or storage")
 	}
 	// Every downstream historical re-read must preserve the already frozen digest.
@@ -82,6 +83,9 @@ func TestDiskGrowthBasisLoadsAllHistoryBeforeObservationDigests(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := growthRetainedTargets(basis.source); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := basis.source.originalRouter(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := basis.source.originalSecrets(); err != nil {
@@ -113,6 +117,7 @@ func TestDiskGrowthBasisLoadsAllHistoryBeforeObservationDigests(t *testing.T) {
 		})
 	}
 	names := []string{
+		"deployment-router-" + source.approval.Scope().OperationID + "-router.verified.json",
 		"deployment-access-ca-" + source.approval.Scope().OperationID + "-access-ca.verified.json",
 		"deployment-storage-admission-" + source.approval.Scope().OperationID + ".creation.json",
 		"deployment-audit-" + source.approval.Scope().OperationID + ".verified.json",

@@ -518,8 +518,12 @@ network custody, and rechecks that exact router twice. Authenticated project
 checks bracket two canonical allocation inventories. Both in-use and unused
 allocations contribute to the conservative address floor; errors, replacement,
 drift, stale evidence and changed source files stop observation. The reader does
-not access or mutate database data. Binding this floor into monthly cost review
-remains pending; the reader alone does not authorize growth. See
+not access or mutate database data. Monthly cost review and execution repricing
+require this inventory to be bound to the exact priced external-address count.
+Missing, stale, replaced or insufficient evidence is refused. Binding preserves
+quoted amounts and can only shorten validity. All original router records enter
+the historical source digest before any observations. This cost evidence alone
+does not authorize growth. See
 [Cloud NAT pricing](https://cloud.google.com/nat/pricing) for address and gateway
 billing dimensions.
 

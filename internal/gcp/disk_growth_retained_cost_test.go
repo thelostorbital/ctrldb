@@ -68,6 +68,10 @@ func bindGrowthCostFixture(t *testing.T, source *diskGrowthSource, monthly diskG
 	if err != nil {
 		t.Fatal(err)
 	}
+	result, err = bindDiskGrowthNATCost(source, result, growthCostNATFixture(t, source, now, ttl), now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return result
 }
 
@@ -88,6 +92,10 @@ func TestDiskGrowthCostReviewRequiresBoundRetainedCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	bound, err = bindDiskGrowthSecretCost(source, bound, growthCostSecretsFixture(t, source, now, time.Minute), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err = bindDiskGrowthNATCost(source, bound, growthCostNATFixture(t, source, now, time.Minute), now)
 	if err != nil {
 		t.Fatal(err)
 	}

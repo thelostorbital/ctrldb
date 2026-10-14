@@ -53,6 +53,10 @@ func TestDiskGrowthCostReviewRequiresBoundSecretCoverage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	monthly, err = bindDiskGrowthNATCost(source, monthly, growthCostNATFixture(t, source, now, time.Minute), now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := prepareDiskGrowthCostReview(source, monthly, old, next, now); err == nil {
 		t.Fatal("missing secret inventory accepted")
 	}

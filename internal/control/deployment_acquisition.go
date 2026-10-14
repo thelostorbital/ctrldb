@@ -57,6 +57,9 @@ func acquireApprovedDeploymentOwnership(o DeploymentAcquisitionOptions, clock fu
 	if !o.Approval.ValidAt(at) || o.Holder.Account != o.Approval.record.Account {
 		return fail()
 	}
+	if !planIDPattern.MatchString(o.Approval.record.PlanID) {
+		return nil, invalidBootstrapRecord("legacy post-release approval cannot acquire ownership; create and approve a fresh review; preserve original records")
+	}
 	// Detach all approval bytes before invoking a provider port.
 	approval, err := ParseDeploymentApproval(o.Approval.JSON())
 	if err != nil {

@@ -130,7 +130,7 @@ func PrepareTeardownApproval(review []byte, operation, account, approvedHash, en
 	if err != nil {
 		return fail()
 	}
-	record := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.TeardownWorkflowID, OperationID: operation, Account: account, Project: r.Project, Environment: r.Environment, PlanID: "teardown-" + digest[:16], PlanDocumentSHA256: digest, PlanBytesSHA256: digest, StepsSHA256: stepsHash, Plan: bytes.Clone(review), ApprovedAt: at, ValidUntil: r.ValidUntil}
+	record := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.TeardownWorkflowID, OperationID: operation, Account: account, Project: r.Project, Environment: r.Environment, PlanID: "plan-" + digest[:16], PlanDocumentSHA256: digest, PlanBytesSHA256: digest, StepsSHA256: stepsHash, Plan: bytes.Clone(review), ApprovedAt: at, ValidUntil: r.ValidUntil}
 	record.ApprovalSHA256, err = hashJSON(record)
 	if err != nil {
 		return fail()
@@ -160,7 +160,7 @@ func PrepareRestoreApproval(review []byte, operation, account, approvedHash, env
 	if err != nil {
 		return fail()
 	}
-	record := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.RestoreWorkflowID, OperationID: operation, Account: account, Project: r.Project, Environment: r.Environment, PlanID: "restore-" + digest[:16], PlanDocumentSHA256: digest, PlanBytesSHA256: digest, StepsSHA256: stepsHash, Plan: bytes.Clone(review), ApprovedAt: at, ValidUntil: r.ValidUntil}
+	record := deploymentApprovalRecord{Schema: "DeploymentApprovalV1", WorkflowID: domain.RestoreWorkflowID, OperationID: operation, Account: account, Project: r.Project, Environment: r.Environment, PlanID: "plan-" + digest[:16], PlanDocumentSHA256: digest, PlanBytesSHA256: digest, StepsSHA256: stepsHash, Plan: bytes.Clone(review), ApprovedAt: at, ValidUntil: r.ValidUntil}
 	record.ApprovalSHA256, err = hashJSON(record)
 	if err != nil {
 		return fail()
@@ -200,20 +200,20 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 			return fail()
 		}
 		expected, err := PrepareRestoreApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
-		if err != nil || !bytes.Equal(expected.document, raw) {
+		if err != nil {
 			return fail()
 		}
-		return expected, nil
+		return importPostReleaseApproval(expected, r.PlanID, raw, "restore-")
 	}
 	if r.WorkflowID == domain.TeardownWorkflowID {
 		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
 			return fail()
 		}
 		expected, err := PrepareTeardownApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
-		if err != nil || !bytes.Equal(expected.document, raw) {
+		if err != nil {
 			return fail()
 		}
-		return expected, nil
+		return importPostReleaseApproval(expected, r.PlanID, raw, "teardown-")
 	}
 	plan, err := provision.Parse(r.Plan)
 	if err != nil {

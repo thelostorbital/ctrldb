@@ -24,6 +24,12 @@ Configuration and locking of audit retention carry a metageneration precondition
 they cannot silently retry after a concurrent policy change. Retention locking is
 irreversible and requires its own reviewed approval.
 
+New restore and teardown approvals use the lock protocol's canonical `plan-…`
+identifier. Older approvals with `restore-…` or `teardown-…` identifiers remain
+readable for investigation with their original hashes and deadlines. They cannot
+acquire ownership: create and explicitly approve a fresh review to execute.
+Preserve the older records; do not edit their identifiers or recompute their seals.
+
 Bootstrap entry points verify the supplied envelope seal before retaining a
 separate copy. They reject missing or altered seals instead of recomputing them.
 This integrity check is not approval to execute the plan.

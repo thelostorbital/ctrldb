@@ -29,6 +29,11 @@ version = "2.13.2"
 drivers = ["lint", "format"]
 mode = "block"
 
+# Match CI's module scope even when this checkout sits inside a Go workspace.
+[[plugins.definitions.golangci-lint.environment]]
+name = "GOWORK"
+value = "off"
+
 [[plugin]]
 name = "gitleaks"
 version = "8.29.1"

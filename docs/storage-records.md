@@ -498,3 +498,10 @@ route rate even for zero bytes, rounds charges upward and preserves the quote
 and earliest expiry. Byte totals are not multiplied by month duration. Bucket
 operations, retained copies and backup-growth coverage remain separate costs
 and checks; this subtotal does not authorize a copy or disk expansion.
+
+Growth internet-cost evidence requires the original router's explicit Premium
+tier and fresh rates for every supported internet destination, including zero
+traffic. It uses the maximum destination charge for total monthly outbound
+bytes and retains every candidate quote. NAT processing and private transfer
+are separate groups; coverage of forecast NAT outbound bytes is required when
+combining the full monthly estimate.

@@ -101,7 +101,25 @@ func (g *approvedDeploymentLockGate) RevalidateLockStore(ctx context.Context, a 
 	// The journal check above still re-reads its exact bytes and file identity on
 	// every call. Reuse only that historical descriptor; credentials, bucket,
 	// guard and permissions are freshly observed, never cached.
-	access, err := base.read.observeDeploymentControlAccessWithGuard(ctx, a, g.original.original, &base.guard)
+	// Right after the control bucket is created, IAM evaluation of it can lag
+	// (live 2026-10-14: refused 28 s after creation, granted a minute later).
+	// Acquisition, which has written nothing yet, re-reads a few times;
+	// maintenance and release observe once.
+	attempts := 1
+	if owned == nil {
+		attempts = acquisitionAccessAttempts
+	}
+	var access deploymentControlAccess
+	var err error
+	for i := 0; i < attempts; i++ {
+		if i > 0 && waitAcquisitionAccess(ctx, acquisitionAccessRetryDelay) != nil {
+			break
+		}
+		access, err = base.read.observeDeploymentControlAccessWithGuard(withFreshReads(ctx), a, g.original.original, &base.guard)
+		if err == nil {
+			break
+		}
+	}
 	finished := base.read.clock().UTC()
 	if err != nil || ctx.Err() != nil || finished.Before(at) || !finished.Before(until) || !a.ValidAt(finished) || !base.journal.unchanged() || access.projectNumber != g.original.projectNumber || !access.guardedFor(a, g.original.original, base.guard, finished) {
 		return fail()
@@ -115,6 +133,24 @@ func (g *approvedDeploymentLockGate) RevalidateLockStore(ctx context.Context, a 
 		return fail()
 	}
 	return access, receipt, until, nil
+}
+
+// acquisitionAccessAttempts and acquisitionAccessRetryDelay bound the
+// read-only re-observation of control access before acquisition.
+var (
+	acquisitionAccessAttempts   = 4
+	acquisitionAccessRetryDelay = 15 * time.Second
+)
+
+func waitAcquisitionAccess(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // leaseTransitionAdmitted admits acquisition and held renewals. A release is

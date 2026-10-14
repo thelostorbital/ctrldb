@@ -123,9 +123,12 @@ func iamRoleMatches(observed IAMRoleObservation, definition IAMRoleDefinition) b
 	if observed.Deleted || observed.Stage != definition.Stage || observed.Title != definition.Title || observed.Description != definition.Description {
 		return false
 	}
+	// IAM returns permissions sorted; compare as sets in a fixed order.
 	sorted := append([]string(nil), observed.Permissions...)
 	sort.Strings(sorted)
-	return equalStrings(sorted, definition.Permissions)
+	wanted := append([]string(nil), definition.Permissions...)
+	sort.Strings(wanted)
+	return equalStrings(sorted, wanted)
 }
 
 type iamConditionWire struct {

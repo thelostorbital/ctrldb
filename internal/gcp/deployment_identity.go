@@ -64,7 +64,7 @@ func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Con
 		if ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
 			return nil, errIdentityInsert
 		}
-		raw, err := c.run(ctx, "original deployment identity", globalArguments(common, "iam", "service-accounts", "describe", original.UniqueID, provisionedIdentityFields))
+		raw, err := runSettling(ctx, c, p.until, "original deployment identity", globalArguments(common, "iam", "service-accounts", "describe", original.UniqueID, provisionedIdentityFields))
 		if err != nil {
 			return nil, err
 		}
@@ -72,12 +72,12 @@ func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Con
 		if err != nil || got != original {
 			return nil, errIdentityInsert
 		}
-		keys, err := c.run(ctx, "original identity user keys", iamServiceAccountKeysArguments(common, original.UniqueID).arguments)
+		keys, err := runSettling(ctx, c, p.until, "original identity user keys", iamServiceAccountKeysArguments(common, original.UniqueID).arguments)
 		var keyRows []iamKeyWire
 		if err != nil || decodeNetworkProviderJSON(keys, &keyRows) != nil || keyRows == nil || len(keyRows) != 0 {
 			return nil, errIdentityInsert
 		}
-		policy, err := c.run(ctx, "original identity policy", iamServiceAccountPolicyGetArguments(common, original.UniqueID).arguments)
+		policy, err := runSettling(ctx, c, p.until, "original identity policy", iamServiceAccountPolicyGetArguments(common, original.UniqueID).arguments)
 		var wire iamPolicyWire
 		if err != nil || decodeNetworkProviderJSON(policy, &wire) != nil || !backupAuditExactJSON(policy, "bindings etag version") || len(wire.Bindings) != 0 || !iamEtagPattern.MatchString(wire.Etag) || (wire.Version != 0 && wire.Version != 1 && wire.Version != 3) {
 			return nil, errIdentityInsert
@@ -246,6 +246,31 @@ func (p *approvedPrivateNetwork) VerifyIdentity(ctx context.Context, r provision
 		p.identityTargets[r.ResourceID] = p.identityTarget
 		p.phase = r.ResourceID + "-verified"
 		p.stage = r.ResourceID + " durable completion"
+	}
+	return raw, err
+}
+
+// identitySettleAttempts and identitySettleDelay bound the read-only
+// re-reads of a service account just created: IAM is eventually consistent
+// and a new account can briefly read as missing. Only a failed read is
+// repeated; a read that returns anything is judged as it is.
+var (
+	identitySettleAttempts = 6
+	identitySettleDelay    = 5 * time.Second
+)
+
+func runSettling(ctx context.Context, c *ReadClient, until time.Time, source string, arguments []string) ([]byte, error) {
+	var raw []byte
+	var err error
+	for i := 0; i < identitySettleAttempts; i++ {
+		if i > 0 {
+			if !c.clock().UTC().Add(identitySettleDelay).Before(until) || waitAcquisitionAccess(ctx, identitySettleDelay) != nil {
+				break
+			}
+		}
+		if raw, err = c.run(ctx, source, arguments); err == nil {
+			return raw, nil
+		}
 	}
 	return raw, err
 }

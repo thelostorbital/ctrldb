@@ -525,7 +525,7 @@ func (s *restoreTargetState) createRole(ops restoreOperations, in restoreCreateI
 		Deleted             bool     `json:"deleted"`
 	}
 	name := "projects/" + in.base.Project + "/roles/" + body.RoleID
-	if err != nil || json.Unmarshal(raw, &role) != nil || role.Name != name || role.Deleted || !slices.Equal(role.IncludedPermissions, body.Role.IncludedPermissions) {
+	if err != nil || json.Unmarshal(raw, &role) != nil || role.Name != name || role.Deleted || !sameStringSet(role.IncludedPermissions, body.Role.IncludedPermissions) {
 		return errRestoreCreate
 	}
 	r := provision.TeardownResource{Kind: "iam-role", Step: "restore-read-role", Name: name, ID: name}
@@ -627,4 +627,13 @@ func restoreCleanupOrder(inventory []provision.TeardownResource) []provision.Tea
 	out := slices.Clone(inventory)
 	slices.SortStableFunc(out, func(a, b provision.TeardownResource) int { return rank[a.Step] - rank[b.Step] })
 	return out
+}
+
+// sameStringSet reports whether two lists hold the same values in any
+// order (the provider normalizes some list orders).
+func sameStringSet(a, b []string) bool {
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
 }

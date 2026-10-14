@@ -34,6 +34,7 @@ type storageFactorySDKState struct {
 	SDK, Fault                     string
 	ClockStart, WallStart          time.Time
 	ClockDivisor                   int
+	TransientDenied                bool
 	Guard                          json.RawMessage
 	Buckets                        map[string]json.RawMessage
 	Created                        map[string]bool
@@ -242,6 +243,12 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if (state.Fault == "owner-permission" || (state.Fault == "policy-permission" && strings.Contains(probe.ResourceName, "/objects/policy/"))) && probe.Permission == "storage.objects.create" {
 				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 			}
+			// IAM evaluation of the new control bucket lags once, then grants.
+			if state.Fault == "ownership-transient" && !state.TransientDenied && probe.Permission == "storage.objects.create" && strings.Contains(probe.ResourceName, "/objects/locks/") {
+				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+				state.TransientDenied = true
+				persist()
+			}
 			if state.Fault == "network-instance-denied" && probe.Permission == "compute.instances.setServiceAccount" {
 				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 			}
@@ -369,7 +376,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 }
 
 func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
-	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control"})
+	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control", "ownership-transient"})
 }
 func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, faults []string) {
 	var executor *provision.HostExecutorReview
@@ -469,7 +476,7 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 			if fmt.Sprint(state.Events) != fmt.Sprint(want) {
 				t.Fatal("provider events", state.Events, "error", err)
 			}
-			if fault == "none" || fault == "custody-tamper" || fault == "ownership" || strings.HasPrefix(fault, "policy") || strings.HasPrefix(fault, "network") {
+			if fault == "none" || fault == "custody-tamper" || strings.HasPrefix(fault, "ownership") || strings.HasPrefix(fault, "policy") || strings.HasPrefix(fault, "network") {
 				if err != nil {
 					t.Fatal("factory", err)
 				}
@@ -477,7 +484,7 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 				if e != nil || original.original.Generation != 123456790 {
 					t.Fatal("custody", e)
 				}
-				if fault == "ownership" || strings.HasPrefix(fault, "policy") || strings.HasPrefix(fault, "network") {
+				if strings.HasPrefix(fault, "ownership") || strings.HasPrefix(fault, "policy") || strings.HasPrefix(fault, "network") {
 					// The original acquisition and binding share provider time. Provider
 					// fixture clock advances slowly to keep the separate observation
 					// window live while waiting for the real automatic ticker.
@@ -501,9 +508,25 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 							t.Fatal(err)
 						}
 					}
+					if fault == "ownership-transient" {
+						saved := acquisitionAccessRetryDelay
+						acquisitionAccessRetryDelay = 50 * time.Millisecond
+						defer func() { acquisitionAccessRetryDelay = saved }()
+					}
 					ownership, err := acquireApprovedStorageOwnership(context.Background(), value, runtime, holder, "0.1.1")
 					if err != nil {
 						t.Fatal("ownership factory", err)
+					}
+					if fault == "ownership-transient" {
+						// One refused read-only observation, then acquisition.
+						raw, err := os.ReadFile(path)
+						if err != nil || json.Unmarshal(raw, &state) != nil || !state.TransientDenied || !slices.Contains(state.Events, "lock") {
+							t.Fatal("transient access not re-observed", state.Events)
+						}
+						if err := ownership.manager.Stop(context.Background()); err != nil {
+							t.Fatal(err)
+						}
+						return
 					}
 					manager, binding := ownership.manager, ownership.binding
 					defer func() {

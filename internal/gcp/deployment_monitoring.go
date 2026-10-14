@@ -104,7 +104,13 @@ type metricDescriptorProjection struct {
 }
 
 func (d metricDescriptorProjection) equal(o metricDescriptorProjection) bool {
-	return d.Type == o.Type && d.MetricKind == o.MetricKind && d.ValueType == o.ValueType && slices.Equal(d.Labels, o.Labels)
+	// The provider does not promise label order.
+	byKey := func(l []metricLabel) []metricLabel {
+		l = slices.Clone(l)
+		slices.SortFunc(l, func(a, b metricLabel) int { return strings.Compare(a.Key, b.Key) })
+		return l
+	}
+	return d.Type == o.Type && d.MetricKind == o.MetricKind && d.ValueType == o.ValueType && slices.Equal(byKey(d.Labels), byKey(o.Labels))
 }
 
 func metricDescriptorProjectionOf(d hostoperation.MetricDescriptor) metricDescriptorProjection {

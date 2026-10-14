@@ -427,3 +427,10 @@ soft-deleted versions are outside this observation; retention preview continues
 to inventory those states separately. Only original content identities enter
 availability evidence; current retention and access protections require their
 own checks.
+
+Historical growth protection inputs also recover the original backup tag key
+and distinct home/DR tag value IDs from the completed deployment records.
+The reader checks each tag's reviewed class, original parent, exact dispatch
+body and matching successful verification records. Current names cannot
+replace those IDs. These historical identities still require fresh provider
+protection and effective-permission observations before growth admission.

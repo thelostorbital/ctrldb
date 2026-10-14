@@ -43,7 +43,7 @@ type releasedBinding struct {
 }
 
 // releasedOperationBinding admits only the reviewed post-release workflows:
-// disposable teardown and isolated restore rehearsal.
+// disposable teardown, isolated restore rehearsal and data-disk growth.
 func releasedOperationBinding(a control.DeploymentApproval) (releasedBinding, error) {
 	if teardown, err := a.ReviewedTeardown(); err == nil {
 		return releasedBinding{teardown.ApplyOperationID, teardown.ApplyApprovalSHA256, teardown.ProjectNumber, teardown.ApplyPlan}, nil
@@ -51,10 +51,13 @@ func releasedOperationBinding(a control.DeploymentApproval) (releasedBinding, er
 	if restore, err := a.ReviewedRestore(); err == nil {
 		return releasedBinding{restore.ApplyOperationID, restore.ApplyApprovalSHA256, restore.ProjectNumber, restore.ApplyPlan}, nil
 	}
+	if growth, err := a.ReviewedDiskGrowth(); err == nil {
+		return releasedBinding{growth.ApplyOperationID, growth.ApplyApprovalSHA256, growth.ProjectNumber, growth.ApplyPlan}, nil
+	}
 	return releasedBinding{}, errReleasedDeploymentStorage
 }
 
-// openReleasedDeploymentStorage binds a current teardown or restore approval to the
+// openReleasedDeploymentStorage binds a current post-release approval to the
 // completed apply it reviews. The apply approval must hash to the reviewed
 // digest and carry the reviewed plan; the control creation record is
 // validated against that approval at its own historical lifetime.

@@ -21,6 +21,6 @@ indent_style = tab
 [internal/hostdocker/pbm_image_config.json]
 insert_final_newline = false
 
-# Restore approval fixture must exactly match canonical JSON hash bytes.
-[internal/control/testdata/restore-review.json]
+# Approval fixtures must exactly match canonical JSON hash bytes.
+[internal/control/testdata/{restore-review,disk-growth-review}.json]
 insert_final_newline = false

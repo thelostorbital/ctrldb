@@ -13,8 +13,12 @@ const TeardownWorkflowID = "WF-TEARDOWN-01"
 // and copy; it never writes the source deployment or its backups.
 const RestoreWorkflowID = "WF-RESTORE-01"
 
+// DiskGrowthWorkflowID identifies irreversible expansion of an existing data
+// disk and its XFS filesystem under a separate, current approval.
+const DiskGrowthWorkflowID = "WF-DISK-GROWTH-01"
+
 // DeploymentWorkflowID reports whether id names an operation that may hold a
 // deployment environment lock. The set is closed; unknown ids fail closed.
 func DeploymentWorkflowID(id string) bool {
-	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID
+	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID || id == DiskGrowthWorkflowID
 }

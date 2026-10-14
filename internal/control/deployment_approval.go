@@ -24,6 +24,7 @@ type DeploymentApproval struct {
 	reviewedPlan    provision.Plan
 	teardown        *provision.TeardownReview
 	restore         *provision.RestoreReview
+	growth          *provision.DiskGrowthReview
 }
 type deploymentApprovalRecord struct {
 	Schema             string                    `json:"schema"`
@@ -183,6 +184,16 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&r) != nil {
 		return fail()
+	}
+	if r.WorkflowID == domain.DiskGrowthWorkflowID {
+		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
+			return fail()
+		}
+		expected, err := PrepareDiskGrowthApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
+		if err != nil || !bytes.Equal(expected.document, raw) {
+			return fail()
+		}
+		return expected, nil
 	}
 	if r.WorkflowID == domain.RestoreWorkflowID {
 		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {

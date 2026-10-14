@@ -767,3 +767,15 @@ verified records. A later capacity failure preserves available operation evidenc
 without producing a confirmation capability. Repeated confirmation attempts and
 imported JSON cannot authorize the filesystem stage. Cloud resize confirmation
 is separate from filesystem completion and from live end-to-end acceptance.
+
+The internal filesystem stage now consumes the same execution gate and
+process-local resize confirmation used by the original dispatch. The approved
+recovery/cost admission, credential and resize evidence must still be valid.
+It refreshes login permission, profile, the original host key and exact new cloud
+capacity before opening pinned SSH, then records dispatch before one guest grow
+attempt. A separate fresh pinned connection verifies the grown receipt and
+geometry after repeating the provider checks. Intent, admission, dispatch,
+receipt, outcome, readback and verified records retain partial progress; lost
+responses and failed verification cannot silently repeat growth. Continuous
+ownership spans both connections. This stage does not release ownership or
+claim that the complete CLI workflow or live-provider acceptance is finished.

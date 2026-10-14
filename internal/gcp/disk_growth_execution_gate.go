@@ -71,6 +71,9 @@ type diskGrowthExecutionGate struct {
 	approval           control.DeploymentApproval
 	monthly, increment []byte
 	credential         diskGrowthCredential
+	cloud              diskGrowthCloudAdmission
+	guest              diskGrowthGuestInspection
+	admission          []byte
 }
 
 // Access must come from the controller's journaled certificate stage. This
@@ -105,20 +108,27 @@ func (g *diskGrowthExecutionGate) revalidateDiskGrowth(ctx context.Context, a co
 	if a.Scope() != g.approval.Scope() || !bytes.Equal(a.JSON(), g.approval.JSON()) || g.client == nil || g.client.clock == nil || !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
 		return nil, time.Time{}, errDiskResize
 	}
+	var cloud diskGrowthCloudAdmission
+	var guest diskGrowthGuestInspection
 	receipt, until, err := observeDiskGrowthExecutionAdmission(ctx, g.basis, a, g.client.clock, g.client.evidenceTTL, growthExecutionReads{
 		cloud: func(ctx context.Context) (diskGrowthCloudAdmission, error) {
-			return g.client.readDiskGrowthCloudAdmission(ctx, g.basis, a, g.monthly, g.increment)
+			var err error
+			cloud, err = g.client.readDiskGrowthCloudAdmission(ctx, g.basis, a, g.monthly, g.increment)
+			return cloud, err
 		},
 		guest: func(ctx context.Context) (diskGrowthGuestInspection, error) {
 			if !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
 				return diskGrowthGuestInspection{}, errDiskResize
 			}
-			return g.client.readDiskGrowthGuest(ctx, g.basis, a, g.credential.access)
+			var err error
+			guest, err = g.client.readDiskGrowthGuest(ctx, g.basis, a, g.credential.access)
+			return guest, err
 		},
 	})
 	if err != nil || !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
 		return nil, time.Time{}, errDiskResize
 	}
+	g.cloud, g.guest, g.admission = cloud, guest, bytes.Clone(receipt)
 	return receipt, until, nil
 }
 

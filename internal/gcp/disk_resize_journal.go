@@ -34,6 +34,7 @@ type diskResizeJournal struct {
 	consumed              bool
 	submitted             *diskResizeSubmission
 	confirmationAttempted bool
+	growthGate            *diskGrowthExecutionGate
 }
 
 // prepareDiskResizeJournal reserves one create-only resize slot for an approved
@@ -192,5 +193,6 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, runtime 
 	saved := accepted
 	saved.response = bytes.Clone(accepted.response)
 	j.submitted = &saved
+	j.growthGate, _ = gate.(*diskGrowthExecutionGate)
 	return bytes.Clone(raw), accepted, nil
 }

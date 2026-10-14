@@ -209,3 +209,30 @@ func TestVolumeVerificationBindsOriginalReceiptAndMount(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoricalVolumeValidationDoesNotRenewTransportAuthority(t *testing.T) {
+	request := VolumeRequest{Schema: "HostVolumeRequestV1", OperationID: "op-0123456789abcdef", Project: "example-project", Zone: "us-central1-a", InstanceID: "12345", DiskID: "67890", DeviceName: "example-data", SizeBytes: 20 << 30, Stack: "/opt/ctrldb-test", MountPoint: "/srv/example-data", FilesystemUUID: "12345678-1234-4567-89ab-123456789abc", ExpiresAt: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
+	raw, _ := json.Marshal(request)
+	prepared := VolumeReceipt{"HostVolumePreparedV1", bootstrapDigest(raw), bootstrapDigest(volumeUnit(request)), request.FilesystemUUID, "8:16", "123"}
+	verified := prepared
+	verified.Schema = "HostVolumeVerifiedV1"
+	if request.valid(time.Now().UTC()) || !ValidHistoricalVolume(request, prepared, verified) {
+		t.Fatal("historical evidence renewed authority or rejected the original receipts")
+	}
+	for _, fault := range []string{"request", "unit", "mount", "schema"} {
+		r, p, v := request, prepared, verified
+		switch fault {
+		case "request":
+			r.DiskID = "67891"
+		case "unit":
+			p.UnitSHA256 = strings.Repeat("f", 64)
+		case "mount":
+			v.MountID = "124"
+		case "schema":
+			p.Schema = v.Schema
+		}
+		if ValidHistoricalVolume(r, p, v) {
+			t.Fatal("contradictory historical evidence accepted", fault)
+		}
+	}
+}

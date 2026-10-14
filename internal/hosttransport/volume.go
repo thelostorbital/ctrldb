@@ -137,6 +137,18 @@ func validVolumeReceipt(receipt VolumeReceipt, request VolumeRequest, schema str
 	return err == nil && receipt.Schema == schema && receipt.RequestSHA256 == bootstrapDigest(raw) && receipt.UnitSHA256 == bootstrapDigest(volumeUnit(request)) && receipt.FilesystemUUID == request.FilesystemUUID && volumeKernelDevice.MatchString(receipt.Device) && positiveVolumeNumber(receipt.MountID)
 }
 
+// ValidHistoricalVolume checks the original request and matching preparation
+// and independent verification receipts at their historical lifetime. It grants
+// no transport access, current observation, or permission to repeat preparation.
+func ValidHistoricalVolume(request VolumeRequest, prepared, verified VolumeReceipt) bool {
+	if !request.valid(request.ExpiresAt.Add(-time.Second)) || !validVolumeReceipt(prepared, request, "HostVolumePreparedV1") {
+		return false
+	}
+	expected := prepared
+	expected.Schema = "HostVolumeVerifiedV1"
+	return verified == expected
+}
+
 func runVolume(ctx context.Context, conn net.Conn, access Request, request VolumeRequest, mode, expected string) (VolumeReceipt, error) {
 	fail := func() (VolumeReceipt, error) { return VolumeReceipt{}, errHostVolume }
 	now := time.Now().UTC()

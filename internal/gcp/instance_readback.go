@@ -122,6 +122,17 @@ func matchInstanceReadback(raw []byte, s instanceSubmission, now time.Time) ([]b
 	if decodeNetworkProviderJSON(raw, &w) != nil || !backupAuditExactJSON(raw, instanceReadbackKeys) {
 		return fail()
 	}
+	return matchInstanceReadbackWire(w, s, now)
+}
+
+// The live provider decoder above enforces its exact projection. Historical
+// journals contain the struct's canonical encoding instead; a caller must
+// validate that separate encoding before reusing these same semantic checks.
+func matchInstanceReadbackWire(w instanceReadbackWire, s instanceSubmission, now time.Time) ([]byte, ComputeIdentity, error) {
+	fail := func() ([]byte, ComputeIdentity, error) { return nil, ComputeIdentity{}, errInstanceInsert }
+	if !s.target.valid() || !validNetworkID(s.instanceID) || now.Before(s.receivedAt) {
+		return fail()
+	}
 	var expected instanceExpectedBody
 	if json.Unmarshal(s.target.Body, &expected) != nil || expected.Name != s.instanceName {
 		return fail()

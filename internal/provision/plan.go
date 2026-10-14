@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -564,6 +565,36 @@ func validateNewResourceNames(c config.ProvisioningConfiguration, resources []Re
 			if existing.Kind == target.Kind && existing.Name == target.Name && (existing.Location == target.Location || target.Kind == observation.ResourceBucket) {
 				return rejected("a target already exists; explicit adoption is required")
 			}
+		}
+		if target.Kind == observation.ResourceSubnetwork {
+			if err := validateNewSubnetRange(c, target, v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Subnet insertion refuses a range that overlaps any subnet range in the
+// project, in any network or region, primary or secondary. Refuse it here so
+// the plan fails before anything is created instead of at the subnet step.
+func validateNewSubnetRange(c config.ProvisioningConfiguration, target Resource, v observation.ProvisioningInventory) error {
+	cidr := c.NetworkCIDR()
+	if target.ID == "restore-subnet" {
+		restore, err := restoreSubnetSpec(c)
+		if err != nil {
+			return err
+		}
+		cidr = restore.CIDR
+	}
+	wanted, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return rejected("planned subnet range is invalid")
+	}
+	for _, existing := range v.SubnetRanges() {
+		prefix, err := netip.ParsePrefix(existing.CIDR)
+		if err != nil || prefix.Overlaps(wanted) {
+			return rejected("planned subnet range " + cidr + " overlaps existing project subnet " + existing.Name + " (" + existing.CIDR + "); choose a free range")
 		}
 	}
 	return nil

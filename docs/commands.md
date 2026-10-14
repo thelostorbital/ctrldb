@@ -40,8 +40,9 @@ Whenever `networkProvisioning` is present, ordinary manifest validation also
 checks its private canonical IPv4 range, a usable host address, and separation
 from declared restore and test networks. GCP reserves the first two and final
 two addresses of a primary IPv4 range; see [GCP subnet addressing](https://docs.cloud.google.com/vpc/docs/subnets).
-Existing cloud ranges, resource collisions, permissions, prices, and available
-machine/software versions require later provider checks.
+Overlap with existing cloud ranges, resource collisions, permissions, prices,
+and available machine/software versions require later provider checks;
+planning refuses overlapping ranges.
 
 JSON uses `ProvisioningValidationV1`, includes the complete manifest hash, and
 reports `providerVerified: false`. This command does not generate an executable
@@ -115,6 +116,9 @@ revision, account, expiry, root resource identities and their relationships,
 and the ordered deployment sequence. Existing targets require separate adoption;
 they are never silently reused or listed for cleanup. An unavailable or deprecated
 machine type, stale evidence, or conflicting resource identity blocks the plan.
+So does a planned subnet or restore-subnet range that overlaps any existing
+subnet range in the project, in any network or region, primary or secondary;
+the refusal names the overlapping subnet. Choose a free range in the manifest.
 
 New plans include the exact control-bucket insertion request: the manifest's
 project, name and region, STANDARD storage, uniform access, enforced public

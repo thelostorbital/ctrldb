@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -107,7 +108,7 @@ func TestDeploymentPlanPinsCompleteManifestAndCannotAuthorizeApply(t *testing.T)
 }
 
 func TestDeploymentPlanRejectsStaleForeignUnavailableOrExistingTargets(t *testing.T) {
-	for _, fault := range []string{"stale", "foreign account", "foreign manifest", "machine absent", "machine deprecated", "existing instance", "existing bucket other region"} {
+	for _, fault := range []string{"stale", "foreign account", "foreign manifest", "machine absent", "machine deprecated", "existing instance", "existing bucket other region", "overlapping range other network", "overlapping restore secondary range"} {
 		t.Run(fault, func(t *testing.T) {
 			request, seed := requestFixture(t)
 			hash := request.Configuration.Revision()
@@ -126,16 +127,52 @@ func TestDeploymentPlanRejectsStaleForeignUnavailableOrExistingTargets(t *testin
 				seed.Resources = []observation.Resource{{Kind: observation.ResourceInstance, Name: request.Configuration.Instance(), Project: seed.Project, Location: seed.Zone, ProviderID: "projects/" + seed.Project + "/zones/" + seed.Zone + "/instances/" + request.Configuration.Instance()}}
 			case "existing bucket other region":
 				seed.Resources = []observation.Resource{{Kind: observation.ResourceBucket, Name: "example-project-ctrldb-backups", Project: seed.Project, Location: "us-east1", ProviderID: "projects/" + seed.Project + "/global/storage.bucket/example-project-ctrldb-backups", ImmutableID: "1700000000000000001"}}
+			case "overlapping range other network":
+				// A leftover subnet of another network and region still blocks the range.
+				seed.SubnetRanges = append(seed.SubnetRanges, observation.SubnetRange{Name: "leftover", Project: seed.Project, Region: "us-east1", CIDR: wideningPrefix(t, request.Configuration.NetworkCIDR()), ProviderID: "projects/" + seed.Project + "/regions/us-east1/subnetworks/leftover"})
+			case "overlapping restore secondary range":
+				restore, err := restoreSubnetSpec(request.Configuration)
+				if err != nil {
+					t.Fatal(err)
+				}
+				seed.SubnetRanges = append(seed.SubnetRanges, observation.SubnetRange{Name: "leftover", Project: seed.Project, Region: seed.Region, CIDR: restore.CIDR, Secondary: true, ProviderID: "projects/" + seed.Project + "/regions/" + seed.Region + "/subnetworks/leftover"})
 			}
 			inventory, err := observation.NewProvisioningInventory(seed, hash)
 			if err != nil {
 				t.Fatal(err)
 			}
 			request.Inventory = inventory
-			if _, err := Compile(request); err == nil {
+			_, err = Compile(request)
+			if err == nil {
 				t.Fatal("unsafe deployment plan accepted")
 			}
+			if strings.HasPrefix(fault, "overlapping") && !strings.Contains(err.Error(), "overlaps existing project subnet leftover") {
+				t.Fatal("overlap not named", err)
+			}
 		})
+	}
+}
+
+// The /16 containing a planned range overlaps it without being equal.
+func wideningPrefix(t *testing.T, cidr string) string {
+	t.Helper()
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil || prefix.Bits() < 16 {
+		t.Fatal("fixture range", cidr)
+	}
+	return netip.PrefixFrom(prefix.Addr(), 16).Masked().String()
+}
+
+func TestDeploymentPlanAcceptsDisjointProjectSubnetRanges(t *testing.T) {
+	request, seed := requestFixture(t)
+	seed.SubnetRanges = append(seed.SubnetRanges, observation.SubnetRange{Name: "unrelated", Project: seed.Project, Region: seed.Region, CIDR: "192.168.250.0/24", ProviderID: "projects/" + seed.Project + "/regions/" + seed.Region + "/subnetworks/unrelated"})
+	inventory, err := observation.NewProvisioningInventory(seed, request.Configuration.Revision())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Inventory = inventory
+	if _, err := Compile(request); err != nil {
+		t.Fatal("disjoint project subnet blocked the plan", err)
 	}
 }
 

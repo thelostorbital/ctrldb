@@ -91,26 +91,36 @@ type iapFirewallBody struct {
 	} `json:"logConfig"`
 }
 
-func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership, routerOwnership, addressOwnership, firewallOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
-	if c.Revision() == "" {
-		return nil, rejected("network manifest required")
-	}
+type restoreSubnet struct {
+	Subnet string `json:"subnet"`
+	CIDR   string `json:"cidr"`
+}
+
+// The restore rehearsal's subnet lives in the PBM verification section.
+func restoreSubnetSpec(c config.ProvisioningConfiguration) (restoreSubnet, error) {
 	var manifest struct {
 		Spec struct {
 			PBM struct {
 				Verification struct {
-					Network struct {
-						Subnet string `json:"subnet"`
-						CIDR   string `json:"cidr"`
-					} `json:"network"`
+					Network restoreSubnet `json:"network"`
 				} `json:"verification"`
 			} `json:"pbm"`
 		} `json:"spec"`
 	}
 	if json.Unmarshal(c.Manifest().JSON(), &manifest) != nil {
-		return nil, rejected("network manifest projection")
+		return restoreSubnet{}, rejected("network manifest projection")
 	}
-	restore := manifest.Spec.PBM.Verification.Network
+	return manifest.Spec.PBM.Verification.Network, nil
+}
+
+func renderNetworkRequests(c config.ProvisioningConfiguration, ownership, subnetOwnership, routerOwnership, addressOwnership, firewallOwnership string, premiumTier bool) ([]NetworkCreationRequest, error) {
+	if c.Revision() == "" {
+		return nil, rejected("network manifest required")
+	}
+	restore, err := restoreSubnetSpec(c)
+	if err != nil {
+		return nil, err
+	}
 	network := "projects/" + c.Project() + "/global/networks/" + c.Network()
 	subnetPrefix := "projects/" + c.Project() + "/regions/" + c.Region() + "/subnetworks/"
 	body := networkInsertBody{Name: c.Network(), Description: ownership, MTU: 1460}

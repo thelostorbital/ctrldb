@@ -440,12 +440,31 @@ func (s *restoreHostSession) storageProtection(ctx context.Context) (string, tim
 	if err != nil {
 		return "", time.Time{}, errRestoreHost
 	}
-	digest, _ := json.Marshal(struct {
-		Schema string
-		Bucket json.RawMessage
-		Copied []RestoreObject
-	}{"RestoreCopyProtectionV1", readback, e.target.Copied})
-	return backupHash(digest), e.read.clock().UTC(), nil
+	digest, err := s.recordCopyProtection(readback)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return digest, e.read.clock().UTC(), nil
+}
+
+type restoreCopyProtection struct {
+	Schema string
+	Bucket json.RawMessage
+	Copied []RestoreObject
+}
+
+// Retain the exact digest preimage before issuing a storage permit. The
+// temporary bucket is deleted after rehearsal; its observation cannot be
+// reconstructed later from the permit's digest alone.
+func (s *restoreHostSession) recordCopyProtection(bucket json.RawMessage) (string, error) {
+	if s.access == nil || s.access.journal == nil {
+		return "", errRestoreHost
+	}
+	raw, err := json.Marshal(restoreCopyProtection{"RestoreCopyProtectionV1", bucket, s.env.target.Copied})
+	if err != nil || s.access.journal.write("storage-protection", json.RawMessage(raw)) != nil {
+		return "", errRestoreHost
+	}
+	return backupHash(raw), nil
 }
 
 func (s *restoreHostSession) IssueHostProtection(ctx context.Context, kind string, request hostoperation.Request, claim, container string, evidence control.OwnershipEvidence) ([]byte, error) {

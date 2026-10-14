@@ -3,8 +3,13 @@
 package gcp
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
@@ -33,6 +38,58 @@ func TestRestorePITRTargetIsAfterTheBackupAndInsideTheCopiedWindow(t *testing.T)
 		got, err := restorePITRTarget(receipt(c.last, c.end, c.window))
 		if (err == nil) != c.ok || got != c.want || (c.ok && got <= c.last) {
 			t.Fatal("point-in-time target", c, got, err)
+		}
+	}
+}
+
+func TestRestoreCopyProtectionDurableDigest(t *testing.T) {
+	path, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil || os.Chmod(path, 0700) != nil {
+		t.Fatal("private directory")
+	}
+	dir, err := control.NewStateDirectory(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := &deploymentWriteJournalFiles{directory: dir, directoryInfo: info, prefix: "restore-host-session-op-1111111111111111", records: map[string]deploymentLockJournalFile{}}
+	s := &restoreHostSession{env: &restoreHostEnvironment{target: restoreTargetState{Copied: []RestoreObject{{Bucket: "example-restore", Name: "backup/file", Generation: "123", Size: "42", CRC32C: "AAAAAA=="}}}}, access: &deploymentHostInstaller{journal: j}}
+	bucket := json.RawMessage(`{"name":"example-restore","generation":"456"}`)
+	digest, err := s.recordCopyProtection(bucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(j.path("storage-protection"))
+	if err != nil || backupHash(raw) != digest || !j.unchanged() {
+		t.Fatal("digest preimage not durably retained", err)
+	}
+	want, _ := json.Marshal(restoreCopyProtection{"RestoreCopyProtectionV1", bucket, s.env.target.Copied})
+	if !bytes.Equal(raw, want) {
+		t.Fatal("record does not bind the observed bucket and copied generations")
+	}
+	if next, err := s.recordCopyProtection(json.RawMessage(`{"name":"different"}`)); err == nil || next != "" {
+		t.Fatal("existing protection record was reusable")
+	}
+	after, err := os.ReadFile(j.path("storage-protection"))
+	if err != nil || !bytes.Equal(raw, after) {
+		t.Fatal("original evidence changed", err)
+	}
+	if err := os.WriteFile(j.path("storage-protection"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if j.unchanged() {
+		t.Fatal("protection tampering escaped session journal checks")
+	}
+}
+
+func TestRestoreCopyProtectionRequiresJournal(t *testing.T) {
+	for _, access := range []*deploymentHostInstaller{nil, {}} {
+		s := &restoreHostSession{access: access}
+		if digest, err := s.recordCopyProtection(json.RawMessage(`{}`)); err == nil || digest != "" {
+			t.Fatal("missing durable custody returned a permit digest")
 		}
 	}
 }

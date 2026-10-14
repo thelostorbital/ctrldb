@@ -381,3 +381,13 @@ original role immediately before the write, then verifies the returned policy,
 effective host permissions and original VM/disk identities. Unknown outcomes
 remain incomplete; neither retry nor cleanup is inferred from matching state.
 This does not yet establish live host installation or enable public apply.
+
+Restore host sessions retain
+`restore-host-session-<operation>.storage-protection.json` before issuing the
+copied-storage permit. The `RestoreCopyProtectionV1` record contains the observed
+temporary bucket and the copied object identities; the permit's protection
+digest hashes these exact JSON bytes. This exclusive, durable record participates
+in the session's unchanged-journal checks. A missing or unwritable record stops
+permit issuance. Retain it with the copy and host receipt journals after target
+cleanup. It records historical rehearsal evidence; it does not establish that
+the original protected backup files remain available now.

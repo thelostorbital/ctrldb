@@ -582,6 +582,24 @@ func (boundary *processBoundary) deleteProvisionedDiskByID(ctx context.Context, 
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// resizeDiskByID is a closed single-dispatch transport, never growth admission.
+// It preserves a partial original response and cannot retry or switch to a name.
+func (boundary *processBoundary) resizeDiskByID(ctx context.Context, runtime sdkRuntime, target sdkDiskResizeTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", diskResizeProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "all")
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errDiskResize
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // deleteProvisionedSubnetByID dispatches only the original numeric subnet ID.
 // It grants no cleanup admission, never retries, and retains partial response
 // bytes on an ambiguous process outcome.

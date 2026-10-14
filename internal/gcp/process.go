@@ -1190,6 +1190,18 @@ func (boundary *processBoundary) runSDKMonitoringPublished(ctx context.Context, 
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+func (boundary *processBoundary) runSDKGrowthStorage(ctx context.Context, request runner.Request, runtime sdkRuntime, target growthStorageTarget) (runner.Result, error) {
+	if ctx == nil || ctx.Err() != nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkGrowthStorageProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 func (boundary *processBoundary) runSDKRetentionStorage(ctx context.Context, request runner.Request, runtime sdkRuntime, target retentionStorageTarget) (runner.Result, error) {
 	if ctx == nil || ctx.Err() != nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
 		return runner.Result{}, &processFailure{kind: processFailureInvalid}

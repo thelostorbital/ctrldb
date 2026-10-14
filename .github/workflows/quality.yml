@@ -197,6 +197,7 @@ jobs:
             internal/gcp/testdata/monitoring_reads_sdk_test.py \
             internal/gcp/testdata/deployment_status_sdk_test.py \
             internal/gcp/testdata/retention_storage_sdk_test.py \
+            internal/gcp/testdata/disk_growth_storage_sdk_test.py \
             internal/gcp/testdata/service_usage_sdk_test.py \
             internal/gcp/testdata/storage_transfer_sdk_test.py \
             internal/gcp/testdata/pricing_catalog_sdk_test.py \

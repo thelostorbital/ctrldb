@@ -19,8 +19,8 @@ import (
 var errGrowthAvailability = errors.New("disk growth requires the rehearsed backup files and uninterrupted PITR coverage in the original protected bucket")
 
 type growthRecoveryRoute struct {
-	Bucket         retentionBucket
-	Files          []retentionObject
+	Bucket         growthStorageBucket
+	Files          []RestoreObject
 	MetadataSHA256 string
 	Base           hostmongo.Timestamp
 	Point          uint32
@@ -34,34 +34,37 @@ type diskGrowthAvailability struct {
 	ObservedAt, ValidUntil       time.Time
 }
 
-func (r *diskGrowthRecovery) storageTarget(source *diskGrowthSource) retentionStorageTarget {
-	return retentionStorageTarget{Account: r.review.Account, Project: r.bucket.Identity.Project, ProjectNumber: source.number, Bucket: r.bucket.Identity.Name, Generation: strconv.FormatInt(r.bucket.Generation, 10), CreatedAt: r.bucket.TimeCreated.Format(time.RFC3339Nano)}
+func (r *diskGrowthRecovery) storageTarget(source *diskGrowthSource) growthStorageTarget {
+	return growthStorageTarget{retentionStorageTarget: retentionStorageTarget{Account: r.review.Account, Project: r.bucket.Identity.Project, ProjectNumber: source.number, Bucket: r.bucket.Identity.Name, Generation: strconv.FormatInt(r.bucket.Generation, 10), CreatedAt: r.bucket.TimeCreated.Format(time.RFC3339Nano)}, Prefix: strings.TrimSuffix(r.review.Source.Prefix, "/") + "/"}
 }
 
-func growthOriginalObjectMatches(original RestoreObject, current retentionObject) bool {
-	at, ok := retentionTime(current.TimeCreated)
-	return ok && current.live() && current.HardDeleteTime == "" && current.Name == original.Name && current.Generation == original.Generation && current.Size == original.Size && current.CRC32C == original.CRC32C && at.Equal(original.TimeCreated)
+func growthOriginalObjectMatches(original, current RestoreObject) bool {
+	return !current.TimeCreated.IsZero() && original == current
+}
+
+// The live-prefix reader establishes live state. Only identity/content fields
+// enter the shared metadata and PITR parsers; their hold results are not used.
+func growthMetadataObject(o RestoreObject) retentionObject {
+	return retentionObject{Name: o.Name, Generation: o.Generation, Size: o.Size, CRC32C: o.CRC32C, TimeCreated: o.TimeCreated.Format(time.RFC3339Nano)}
 }
 
 // Select only the reviewed backup subtree and a continuous set of rehearsed
 // chunks. Retention of unrelated old backups is not a prerequisite.
-func selectGrowthRecoveryRoute(r *diskGrowthRecovery, snapshot retentionStorage, metadata []byte, now time.Time) (growthRecoveryRoute, error) {
+func selectGrowthRecoveryRoute(r *diskGrowthRecovery, snapshot growthStorageSnapshot, metadata []byte, now time.Time) (growthRecoveryRoute, error) {
 	fail := func() (growthRecoveryRoute, error) { return growthRecoveryRoute{}, errGrowthAvailability }
 	if r == nil || r.replica == "" || r.base.Seconds == 0 || r.point <= r.base.Seconds || !iamValidUTC(now) || snapshot.Bucket != r.bucket.Identity.Name || snapshot.Generation != strconv.FormatInt(r.bucket.Generation, 10) {
 		return fail()
 	}
-	live := map[string]retentionObject{}
+	live := map[string]RestoreObject{}
 	originals := map[string]RestoreObject{}
 	for _, o := range r.originalObjects {
 		originals[o.Name] = o
 	}
 	for _, o := range snapshot.Objects {
-		if o.live() {
-			if _, duplicate := live[o.Name]; duplicate {
-				return fail()
-			}
-			live[o.Name] = o
+		if _, duplicate := live[o.Name]; duplicate {
+			return fail()
 		}
+		live[o.Name] = o
 	}
 	prefix := strings.TrimSuffix(r.review.Source.Prefix, "/")
 	dataPrefix := prefix + "/" + r.review.Backup.Name + "/"
@@ -77,7 +80,7 @@ func selectGrowthRecoveryRoute(r *diskGrowthRecovery, snapshot retentionStorage,
 			if !matches || original.Generation != r.review.Backup.MetadataGeneration {
 				return fail()
 			}
-			backup, err := parseRetentionMetadata(metadata, current, r.bucket.Identity.Name, prefix, r.replica, r.review.Source.Member, now)
+			backup, err := parseRetentionMetadata(metadata, growthMetadataObject(current), r.bucket.Identity.Name, prefix, r.replica, r.review.Source.Member, now)
 			if err != nil || backup.Name != r.review.Backup.Name || backup.RestoreTime.Unix() != int64(r.base.Seconds) || backup.RestoreIncrement != r.base.Increment {
 				return fail()
 			}
@@ -109,7 +112,7 @@ func selectGrowthRecoveryRoute(r *diskGrowthRecovery, snapshot retentionStorage,
 			route.Files = append(route.Files, current)
 		case strings.HasPrefix(original.Name, chunkPrefix):
 			if matches {
-				if chunk, err := parseRetentionChunk(current, prefix, r.replica, now); err == nil {
+				if chunk, err := parseRetentionChunk(growthMetadataObject(current), prefix, r.replica, now); err == nil {
 					chunks = append(chunks, chunk)
 				}
 			}
@@ -150,12 +153,12 @@ func selectGrowthRecoveryRoute(r *diskGrowthRecovery, snapshot retentionStorage,
 	if cursor.before(point) {
 		return fail()
 	}
-	slices.SortFunc(route.Files, func(a, b retentionObject) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(route.Files, func(a, b RestoreObject) int { return strings.Compare(a.Name, b.Name) })
 	return route, nil
 }
 
 type growthAvailabilityReads struct {
-	storage  func(context.Context, retentionStorageTarget) (retentionStorage, error)
+	storage  func(context.Context, growthStorageTarget) (growthStorageSnapshot, error)
 	metadata func(context.Context, RestoreObject) ([]byte, error)
 }
 
@@ -183,7 +186,7 @@ func observeGrowthAvailability(ctx context.Context, source *diskGrowthSource, r 
 		return fail()
 	}
 	before, err := read.storage(ctx, target)
-	if err != nil || before.retentionStorageTarget != target || !current() {
+	if err != nil || before.growthStorageTarget != target || !current() {
 		return fail()
 	}
 	var object RestoreObject
@@ -205,7 +208,7 @@ func observeGrowthAvailability(ctx context.Context, source *diskGrowthSource, r 
 		return fail()
 	}
 	after, err := read.storage(ctx, target)
-	if err != nil || after.retentionStorageTarget != target || !current() {
+	if err != nil || after.growthStorageTarget != target || !current() {
 		return fail()
 	}
 	second, err := selectGrowthRecoveryRoute(r, after, raw, clock().UTC())
@@ -224,8 +227,8 @@ func (c *ReadClient) readDiskGrowthAvailability(ctx context.Context, runtime sdk
 		return diskGrowthAvailability{}, errGrowthAvailability
 	}
 	return observeGrowthAvailability(ctx, source, r, c.clock, c.evidenceTTL, growthAvailabilityReads{
-		storage: func(ctx context.Context, target retentionStorageTarget) (retentionStorage, error) {
-			return c.readRetentionStorage(ctx, runtime, target)
+		storage: func(ctx context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
+			return c.readGrowthStorage(ctx, runtime, target)
 		},
 		metadata: func(ctx context.Context, object RestoreObject) ([]byte, error) {
 			return c.readRestoreObject(ctx, runtime, r.review.Account, r.review.Project, r.bucket.Identity.Name, strings.TrimSuffix(r.review.Source.Prefix, "/")+"/", object)

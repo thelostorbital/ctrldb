@@ -420,3 +420,10 @@ gap. The required file and bucket observations must remain unchanged across
 both reads; unrelated new backup objects may appear. The evidence expires at
 the earlier of the read window or rehearsal-age limit. Current protection,
 permissions, cost review and mutation admission remain separate prerequisites.
+Recovery storage observations use a dedicated live-prefix reader with the same
+20,000-object and bounded-response limits as rehearsal listing. It checks the
+original bucket identity before and after each paginated list. Noncurrent and
+soft-deleted versions are outside this observation; retention preview continues
+to inventory those states separately. Only original content identities enter
+availability evidence; current retention and access protections require their
+own checks.

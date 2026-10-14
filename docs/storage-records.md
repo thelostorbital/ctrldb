@@ -560,3 +560,11 @@ match; baseline, disk increment and total may not exceed their approved amounts.
 The comparison also enforces the original monthly policy and keeps the earlier
 of approval and fresh-price expiry. Its receipt explicitly leaves execution
 admission unestablished pending the other growth checks.
+
+Growth workload checks also retain the original daily backup time, jitter and
+PITR configuration. A full-month forecast must include at least one base backup
+per calendar day and a nonzero PITR byte estimate when PITR is enabled. Calendar
+days are counted exactly, including leap years; the original approval is used
+only to validate configuration. These are minimum forecast requirements, not
+predictions of successful runs or sufficient byte/operation coverage for manual
+work, catch-up, object splitting or retained historical generations.

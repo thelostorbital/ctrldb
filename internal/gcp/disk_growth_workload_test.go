@@ -36,6 +36,8 @@ func growthMonthlyWorkloadFixture(t *testing.T) (*diskGrowthSource, growthMonthl
 		Archive:  pricing.RegionalArchiveUsage{Seconds: seconds},
 		Transfer: growthTransferUsage{Seconds: seconds, Routes: []provision.ComputeTransferRoute{{Source: "us-central1", Destination: "us-east1", Bytes: 1}, {Source: "us-east1", Destination: "us-central1", Bytes: 2}}},
 	}
+	u.Backup.BaseBackupCount = seconds / 86400
+	u.CopyBytes = u.Backup.BaseBackupCount*u.Backup.BytesPerBaseBackup + u.Backup.PITRBytes + u.Backup.OtherNewBytes
 	profiles, err := source.plan.StorageProfiles(approvedAt(source.approval))
 	if err != nil {
 		t.Fatal(err)
@@ -43,8 +45,8 @@ func growthMonthlyWorkloadFixture(t *testing.T) (*diskGrowthSource, growthMonthl
 	for _, p := range profiles {
 		u.Storage[p.ResourceID] = pricing.RegionalStandardStorageUsage{Seconds: seconds}
 	}
-	u.Storage["backup"] = pricing.RegionalStandardStorageUsage{Seconds: seconds, LiveBytes: 270, NoncurrentBytes: 5, SoftDeletedBytes: 5, ClassAOperations: 4}
-	u.Storage["dr-backup"] = pricing.RegionalStandardStorageUsage{Seconds: seconds, LiveBytes: 270, NoncurrentBytes: 10, SoftDeletedBytes: 10, ClassAOperations: 4}
+	u.Storage["backup"] = pricing.RegionalStandardStorageUsage{Seconds: seconds, LiveBytes: u.CopyBytes, NoncurrentBytes: 5, SoftDeletedBytes: 5, ClassAOperations: u.Backup.BaseBackupCount + 2}
+	u.Storage["dr-backup"] = pricing.RegionalStandardStorageUsage{Seconds: seconds, LiveBytes: u.CopyBytes, NoncurrentBytes: 10, SoftDeletedBytes: 10, ClassAOperations: u.Backup.BaseBackupCount + 2}
 	return source, u, month, now
 }
 func TestGrowthMonthlyWorkloadRejectsCrossComponentUndercoverage(t *testing.T) {
@@ -59,7 +61,7 @@ func TestGrowthMonthlyWorkloadRejectsCrossComponentUndercoverage(t *testing.T) {
 		BackupGrowthForecast     json.RawMessage
 		StorageForecast          json.RawMessage
 	}
-	if json.Unmarshal(good.JSON(), &receipt) != nil || receipt.CompleteWorkloadCoverage || receipt.Workload.CopyBytes != 270 || len(receipt.BackupGrowthForecast) == 0 || len(receipt.StorageForecast) == 0 {
+	if json.Unmarshal(good.JSON(), &receipt) != nil || receipt.CompleteWorkloadCoverage || receipt.Workload.CopyBytes != u.CopyBytes || len(receipt.BackupGrowthForecast) == 0 || len(receipt.StorageForecast) == 0 {
 		t.Fatal("lost forecast or overclaimed coverage")
 	}
 	raw := good.JSON()
@@ -67,7 +69,7 @@ func TestGrowthMonthlyWorkloadRejectsCrossComponentUndercoverage(t *testing.T) {
 	if !json.Valid(good.JSON()) {
 		t.Fatal("alias")
 	}
-	for _, fault := range []string{"copy", "home capacity", "DR capacity", "home writes", "DR writes", "internet", "NAT VMs", "restore tail", "restore invalid", "backup overflow", "starting overflow", "missing bucket", "service interval", "monitoring interval", "network interval", "NAT interval", "archive interval", "transfer interval", "escrow floor", "nil source", "month"} {
+	for _, fault := range []string{"scheduled backups", "missing PITR", "copy", "home capacity", "DR capacity", "home writes", "DR writes", "internet", "NAT VMs", "restore tail", "restore invalid", "backup overflow", "starting overflow", "missing bucket", "service interval", "monitoring interval", "network interval", "NAT interval", "archive interval", "transfer interval", "escrow floor", "nil source", "month"} {
 		t.Run(fault, func(t *testing.T) {
 			v := u
 			v.Storage = map[string]pricing.RegionalStandardStorageUsage{}
@@ -77,6 +79,10 @@ func TestGrowthMonthlyWorkloadRejectsCrossComponentUndercoverage(t *testing.T) {
 			s := source
 			m := month
 			switch fault {
+			case "scheduled backups":
+				v.Backup.BaseBackupCount--
+			case "missing PITR":
+				v.Backup.PITRBytes = 0
 			case "copy":
 				v.CopyBytes--
 			case "home capacity":

@@ -73,6 +73,10 @@ func checkGrowthMonthlyWorkload(source *diskGrowthSource, u growthMonthlyWorkloa
 	if !u.Restore.NATVMTimeCoveredBy(u.Network.NAT) || u.InternetBytes < u.Network.NAT.OutboundBytes {
 		return fail()
 	}
+	policy, err := source.plan.DiskGrowthBackupPolicy(month, approvedAt(source.approval))
+	if err != nil || u.Backup.BaseBackupCount < policy.MinimumBaseBackups || (policy.PITREnabled && u.Backup.PITRBytes <= 0) {
+		return fail()
+	}
 	at := approvedAt(source.approval)
 	review, err := source.plan.Review(at)
 	if err != nil || review.Validity != "current" {
@@ -128,9 +132,10 @@ func checkGrowthMonthlyWorkload(source *diskGrowthSource, u growthMonthlyWorkloa
 		Month                                                       time.Time
 		Seconds                                                     int64
 		Workload                                                    growthMonthlyWorkload
+		BackupPolicy                                                provision.DiskGrowthBackupPolicy
 		StorageForecast, BackupGrowthForecast                       json.RawMessage
 		CompleteWorkloadCoverage                                    bool
-	}{"DiskGrowthWorkloadV1", storage.sourceSHA, source.approval.Scope().OperationID, source.approval.Scope().EnvelopeSHA256, month, services.seconds, u, forecast.JSON(), growth.JSON(), false})
+	}{"DiskGrowthWorkloadV1", storage.sourceSHA, source.approval.Scope().OperationID, source.approval.Scope().EnvelopeSHA256, month, services.seconds, u, policy, forecast.JSON(), growth.JSON(), false})
 	if err != nil || !source.unchanged() {
 		return fail()
 	}

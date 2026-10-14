@@ -1,0 +1,264 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"golang.org/x/crypto/ssh"
+)
+
+type diskGrowthCredentialJournal struct {
+	*deploymentWriteJournalFiles
+	mu             sync.Mutex
+	basis          *diskGrowthBasis
+	approval       control.DeploymentApproval
+	started, until time.Time
+	consumed       bool
+}
+
+// The credential is process-local. Saved hashes cannot reconstruct a signer.
+type diskGrowthCredential struct {
+	access  hosttransport.Request
+	journal *diskGrowthCredentialJournal
+}
+
+func (v diskGrowthCredential) matches(b *diskGrowthBasis, a control.DeploymentApproval, now time.Time) bool {
+	j := v.journal
+	if j == nil || j.basis != b || j.approval.Scope() != a.Scope() || !j.consumed || !j.unchanged() || len(j.records["ready"].data) == 0 || !b.matchesApproval(a, now) || now.Before(j.started) || !now.Before(v.access.ExpiresAt) || v.access.ExpiresAt.After(j.until) {
+		return false
+	}
+	return v.access.Signer != nil && v.access.HostKey != nil && v.access.Stack == b.source.inputs.StackDirectory && v.access.ReleaseSHA256 == b.source.inputs.Executor.BundleSHA256
+}
+
+func prepareDiskGrowthCredentialJournal(directory control.StateDirectory, b *diskGrowthBasis, a control.DeploymentApproval, at, until time.Time) (*diskGrowthCredentialJournal, error) {
+	if !iamValidUTC(at) || !iamValidUTC(until) || !at.Before(until) || until.Sub(at) > 5*time.Minute || until.After(a.ValidUntil()) || !b.matchesApproval(a, at) {
+		return nil, errOSLoginCertificate
+	}
+	if _, _, err := growthGuestRequest(b, a, until, at); err != nil {
+		return nil, errOSLoginCertificate
+	}
+	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
+		return nil, errOSLoginCertificate
+	}
+	info, err := os.Lstat(directory.Path())
+	if err != nil {
+		return nil, errOSLoginCertificate
+	}
+	j := &diskGrowthCredentialJournal{deploymentWriteJournalFiles: &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-disk-growth-" + a.Scope().OperationID + "-credential", records: map[string]deploymentLockJournalFile{}}, basis: b, approval: a, started: at, until: until}
+	if !j.slotsAbsent("intent", "admission", "dispatch", "result", "ready") {
+		return nil, errOSLoginCertificate
+	}
+	err = j.write("intent", struct {
+		Schema, SourceSHA256   string
+		Approval               json.RawMessage
+		IntendedAt, ValidUntil time.Time
+	}{"DiskGrowthCredentialIntentV1", b.sourceSHA, a.JSON(), at, until})
+	if err != nil {
+		return nil, errOSLoginCertificate
+	}
+	return j, nil
+}
+
+func (j *diskGrowthCredentialJournal) slotsAbsent(kinds ...string) bool {
+	for _, kind := range kinds {
+		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
+type growthCredentialCalls struct {
+	cloud   func(context.Context) (diskGrowthCloudAdmission, error)
+	login   func(context.Context) (diskGrowthLoginAdmission, error)
+	profile func(context.Context) (OSLoginIdentity, error)
+	pin     func(context.Context, BootstrapHostKeyTarget) (BootstrapHostKeyObservation, error)
+	sign    func(context.Context, osloginCertificateTarget) ([]byte, error)
+}
+
+// Reserve before reads, dispatch once under continuous ownership, and persist
+// the result before parsing it. An ambiguous outcome permanently consumes this
+// journal. Certificate and private-key bytes never enter the durable records.
+func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.DeploymentOwnership, clock func() time.Time, call growthCredentialCalls) (diskGrowthCredential, error) {
+	fail := func() (diskGrowthCredential, error) { return diskGrowthCredential{}, errOSLoginCertificate }
+	if j == nil {
+		return fail()
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.consumed {
+		return fail()
+	}
+	j.consumed = true
+	if ctx == nil || ctx.Err() != nil || owner == nil || clock == nil || call.cloud == nil || call.login == nil || call.profile == nil || call.pin == nil || call.sign == nil || !j.unchanged() || !j.slotsAbsent("admission", "dispatch", "result", "ready") {
+		return fail()
+	}
+	b, a := j.basis, j.approval
+	started := clock().UTC()
+	if started.Before(j.started) || !started.Before(j.until) || !b.matchesApproval(a, started) {
+		return fail()
+	}
+	var access hosttransport.Request
+	var completed time.Time
+	_, stageErr := control.DuringDiskGrowthStage(ctx, owner, a, j.until, func(stageCtx context.Context) error {
+		until, last := j.until, started
+		current := func() bool {
+			now := clock().UTC()
+			ok := stageCtx.Err() == nil && !now.Before(last) && now.Before(until) && b.matchesApproval(a, now) && j.unchanged()
+			last = now
+			return ok
+		}
+		cloud, err := call.cloud(stageCtx)
+		if err != nil || !current() || cloud.observedAt.Before(started) || !cloud.matches(b, a, last) {
+			return errOSLoginCertificate
+		}
+		if cloud.validUntil.Before(until) {
+			until = cloud.validUntil
+		}
+		login, err := call.login(stageCtx)
+		if err != nil || !current() || login.observedAt.Before(started) || !login.matches(b, a, last) {
+			return errOSLoginCertificate
+		}
+		if login.validUntil.Before(until) {
+			until = login.validUntil
+		}
+		profile, err := call.profile(stageCtx)
+		s := b.source
+		if err != nil || !current() || profile.observedAt.Before(started) || !profile.FreshFor(s.inputs.Account, s.inputs.Project, last) {
+			return errOSLoginCertificate
+		}
+		if profile.validUntil.Before(until) {
+			until = profile.validUntil
+		}
+		_, target, err := growthGuestRequest(b, a, j.until, last)
+		if err != nil {
+			return errOSLoginCertificate
+		}
+		pin, err := call.pin(stageCtx, target)
+		if err != nil || !current() || pin.observedAt.Before(started) || !pin.FreshFor(target, last) {
+			return errOSLoginCertificate
+		}
+		if pin.validUntil.Before(until) {
+			until = pin.validUntil
+		}
+		key, err := pin.PublicKey()
+		if err != nil {
+			return errOSLoginCertificate
+		}
+		ephemeral, err := hosttransport.NewLoginKey()
+		if err != nil {
+			return errOSLoginCertificate
+		}
+		signTarget := osloginCertificateTarget{Account: s.inputs.Account, Project: s.inputs.Project, Region: s.inputs.Region, Zone: s.host.Zone, InstanceID: s.host.Instance.ID, ServiceAccount: s.inputs.ServiceAccount, PublicKey: string(ephemeral.PublicKey())}
+		fresh := func() bool {
+			return current() && cloud.matches(b, a, last) && login.matches(b, a, last) && profile.FreshFor(target.Account, target.Project, last) && pin.FreshFor(target, last)
+		}
+		if !signTarget.valid() || !fresh() {
+			return errOSLoginCertificate
+		}
+		if j.write("admission", struct {
+			Schema, PublicKeySHA256, ProfileSHA256, HostKeySHA256 string
+			Cloud, Login                                          json.RawMessage
+			Target                                                BootstrapHostKeyTarget
+			ObservedAt, ValidUntil                                time.Time
+		}{"DiskGrowthCredentialAdmissionV1", backupHash(ephemeral.PublicKey()), profile.SHA256(), backupHash(key.Marshal()), cloud.JSON(), login.JSON(), target, last, until}) != nil {
+			return errOSLoginCertificate
+		}
+		if _, err := owner.Observe(stageCtx); err != nil || !fresh() || !j.slotsAbsent("dispatch", "result", "ready") {
+			return errOSLoginCertificate
+		}
+		if j.write("dispatch", struct {
+			Schema, IntentSHA256, AdmissionSHA256 string
+			At                                    time.Time
+		}{"DiskGrowthCredentialDispatchV1", backupHash(j.records["intent"].data), backupHash(j.records["admission"].data), last}) != nil || !fresh() {
+			return errOSLoginCertificate
+		}
+		dispatched := last
+		signCtx, cancel := context.WithTimeout(stageCtx, until.Sub(dispatched))
+		certificate, signErr := call.sign(signCtx, signTarget)
+		ended := signCtx.Err() != nil
+		cancel()
+		received := clock().UTC()
+		if j.write("result", struct {
+			Schema, CertificateSHA256        string
+			TransportSucceeded, ContextEnded bool
+			DispatchedAt, ReceivedAt         time.Time
+		}{"DiskGrowthCredentialResultV1", backupHash(certificate), signErr == nil, ended || stageCtx.Err() != nil, dispatched, received}) != nil {
+			return errOSLoginCertificate
+		}
+		if signErr != nil || ended || received.Before(dispatched) || !received.Before(until) {
+			return errOSLoginCertificate
+		}
+		last = received
+		if !fresh() {
+			return errOSLoginCertificate
+		}
+		signer, err := ephemeral.CertificateSigner(certificate, profile.Username(), last)
+		if err != nil {
+			return errOSLoginCertificate
+		}
+		cert, ok := signer.PublicKey().(*ssh.Certificate)
+		if !ok || cert.ValidBefore > uint64(1<<63-1) {
+			return errOSLoginCertificate
+		}
+		expires := j.until
+		if end := time.Unix(int64(cert.ValidBefore), 0).UTC(); end.Before(expires) {
+			expires = end
+		}
+		expires = expires.Truncate(time.Second)
+		if !last.Before(expires) || !fresh() {
+			return errOSLoginCertificate
+		}
+		completed = last
+		access = hosttransport.Request{User: profile.Username(), Stack: s.inputs.StackDirectory, ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: key, Signer: signer, ExpiresAt: expires}
+		return nil
+	})
+	if stageErr != nil || access.Signer == nil {
+		return fail()
+	}
+	now := clock().UTC()
+	if ctx.Err() != nil || now.Before(completed) || !now.Before(access.ExpiresAt) || !b.matchesApproval(a, now) || !j.unchanged() {
+		return fail()
+	}
+	if j.write("ready", struct {
+		Schema, ResultSHA256    string
+		CompletedAt, ValidUntil time.Time
+	}{"DiskGrowthCredentialReadyV1", backupHash(j.records["result"].data), now, access.ExpiresAt}) != nil {
+		return fail()
+	}
+	return diskGrowthCredential{access: access, journal: j}, nil
+}
+
+func (c *ReadClient) issueDiskGrowthCredential(ctx context.Context, j *diskGrowthCredentialJournal, owner *control.DeploymentOwnership, monthly, increment []byte) (diskGrowthCredential, error) {
+	if c == nil || c.boundary == nil || c.clock == nil || j == nil {
+		return diskGrowthCredential{}, errOSLoginCertificate
+	}
+	runtime, err := c.sdkRuntime(ctx)
+	if err != nil {
+		return diskGrowthCredential{}, err
+	}
+	s := j.basis.source
+	return j.issue(ctx, owner, c.clock, growthCredentialCalls{
+		cloud: func(ctx context.Context) (diskGrowthCloudAdmission, error) {
+			return c.readDiskGrowthCloudAdmission(ctx, j.basis, j.approval, monthly, increment)
+		},
+		login: func(ctx context.Context) (diskGrowthLoginAdmission, error) {
+			return c.readDiskGrowthLogin(ctx, j.basis, j.approval)
+		},
+		profile: func(ctx context.Context) (OSLoginIdentity, error) {
+			return c.ObserveOSLoginProfile(ctx, s.inputs.Account, s.inputs.Project)
+		},
+		pin: c.ObserveBootstrapHostKey,
+		sign: func(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
+			return c.boundary.signOSLoginCertificate(ctx, runtime, target)
+		},
+	})
+}

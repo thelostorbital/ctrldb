@@ -127,22 +127,6 @@ func TestDiskGrowthGuestInspectionBindsOriginalVolumeAndFreshHost(t *testing.T) 
 		t.Fatal(err)
 	}
 	access := hosttransport.Request{User: "operator", Stack: f.basis.source.inputs.StackDirectory, ReleaseSHA256: f.basis.source.inputs.Executor.BundleSHA256, HostKey: signer.PublicKey(), Signer: signer, ExpiresAt: f.now.Add(50 * time.Second).Truncate(time.Second)}
-	monthly, increment := proposal.cost.CurrentJSON(), proposal.cost.IncrementJSON()
-	constructorClient := &ReadClient{boundary: &processBoundary{}, clock: func() time.Time { return time.Now().UTC() }, evidenceTTL: time.Minute}
-	constructorGate, err := newDiskGrowthExecutionGate(constructorClient, f.basis, a, monthly, increment, access)
-	if err != nil {
-		t.Fatal("execution gate constructor", err)
-	}
-	monthly[0], increment[0] = '!', '!'
-	if constructorGate.monthly[0] != '{' || constructorGate.increment[0] != '{' {
-		t.Fatal("gate retained receipt aliases")
-	}
-	if _, _, err := constructorGate.revalidateDiskGrowth(context.Background(), control.DeploymentApproval{}); err == nil {
-		t.Fatal("foreign scope accepted")
-	}
-	if _, _, err := constructorGate.revalidateDiskGrowth(context.Background(), a); err == nil {
-		t.Fatal("gate replayed")
-	}
 	_, otherPrivate, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

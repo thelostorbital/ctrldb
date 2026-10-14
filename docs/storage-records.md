@@ -733,12 +733,12 @@ revalidation interface. It refreshes cloud admission, obtains a new bound guest
 inspection and returns a combined receipt with the earliest expiry. The gate is
 consumed even on failure and cannot be reopened from saved JSON. The existing
 resize journal separately enforces continuous ownership and a final exact old
-capacity check before dispatch. The controller must still issue and journal the
-short-lived SSH credential and connect this gate to the complete CLI operation;
+capacity check before dispatch. The controller must still connect these internal
+stages to the complete CLI operation;
 this internal integration is not evidence of a live successful disk expansion.
 
 The disk-growth login admission reader checks the full current original VM
-configuration twice before a future certificate signing attempt. That includes
+configuration twice before a certificate signing attempt. That includes
 its attached service account and reviewed boot metadata, rather than relying on
 the narrower disk-capacity projection. Two fresh IAM evaluations must grant
 `compute.instances.osAdminLogin`, `compute.instances.getSerialPortOutput` and
@@ -746,4 +746,15 @@ the narrower disk-capacity projection. Two fresh IAM evaluations must grant
 changed or mismatched decisions are refused. Authenticated project checks bracket
 the reads; source changes, expiry, cancellation and backward clock movement
 invalidate the receipt. This read-only evidence does not issue a credential;
-the create-only signing journal and continuous-owner integration remain required.
+the signing stage consumes it under continuous ownership.
+
+The internal disk-growth credential stage reserves a create-only journal,
+refreshes cloud and login admission, reads the current OS Login profile and
+original VM host key, and durably records dispatch before signing once. It saves
+a result hash before interpreting the certificate, including on transport
+failure. Ambiguous outcomes, cancellation, expired admission, lost ownership
+and changed journal files refuse a usable credential and prevent redispatch.
+Private keys and certificate bytes remain in memory. The execution gate now
+requires the resulting process-local credential and checks its journal custody
+before and after admission. Saved receipt JSON cannot recreate that capability.
+These tests establish local safety behavior, not live-provider growth acceptance.

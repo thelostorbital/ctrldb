@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
 type growthExecutionReads struct {
@@ -71,23 +70,27 @@ type diskGrowthExecutionGate struct {
 	basis              *diskGrowthBasis
 	approval           control.DeploymentApproval
 	monthly, increment []byte
-	access             hosttransport.Request
+	credential         diskGrowthCredential
 }
 
 // Access must come from the controller's journaled certificate stage. This
 // capability is process-local and cannot be reconstructed from receipt JSON.
-func newDiskGrowthExecutionGate(c *ReadClient, b *diskGrowthBasis, a control.DeploymentApproval, monthly, increment []byte, access hosttransport.Request) (*diskGrowthExecutionGate, error) {
+func newDiskGrowthExecutionGate(c *ReadClient, b *diskGrowthBasis, a control.DeploymentApproval, monthly, increment []byte, credential diskGrowthCredential) (*diskGrowthExecutionGate, error) {
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > 5*time.Minute {
 		return nil, errDiskResize
 	}
 	now := c.clock().UTC()
+	if !credential.matches(b, a, now) {
+		return nil, errDiskResize
+	}
+	access := credential.access
 	if _, err := approvedGrowthWorkload(b, a, monthly, increment, now); err != nil {
 		return nil, errDiskResize
 	}
 	if _, _, err := growthGuestRequest(b, a, access.ExpiresAt, now); err != nil || access.HostKey == nil || access.Signer == nil {
 		return nil, errDiskResize
 	}
-	return &diskGrowthExecutionGate{client: c, basis: b, approval: a, monthly: bytes.Clone(monthly), increment: bytes.Clone(increment), access: access}, nil
+	return &diskGrowthExecutionGate{client: c, basis: b, approval: a, monthly: bytes.Clone(monthly), increment: bytes.Clone(increment), credential: credential}, nil
 }
 func (g *diskGrowthExecutionGate) revalidateDiskGrowth(ctx context.Context, a control.DeploymentApproval) ([]byte, time.Time, error) {
 	if g == nil {
@@ -99,17 +102,24 @@ func (g *diskGrowthExecutionGate) revalidateDiskGrowth(ctx context.Context, a co
 		return nil, time.Time{}, errDiskResize
 	}
 	g.consumed = true
-	if a.Scope() != g.approval.Scope() || !bytes.Equal(a.JSON(), g.approval.JSON()) {
+	if a.Scope() != g.approval.Scope() || !bytes.Equal(a.JSON(), g.approval.JSON()) || g.client == nil || g.client.clock == nil || !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
 		return nil, time.Time{}, errDiskResize
 	}
-	return observeDiskGrowthExecutionAdmission(ctx, g.basis, a, g.client.clock, g.client.evidenceTTL, growthExecutionReads{
+	receipt, until, err := observeDiskGrowthExecutionAdmission(ctx, g.basis, a, g.client.clock, g.client.evidenceTTL, growthExecutionReads{
 		cloud: func(ctx context.Context) (diskGrowthCloudAdmission, error) {
 			return g.client.readDiskGrowthCloudAdmission(ctx, g.basis, a, g.monthly, g.increment)
 		},
 		guest: func(ctx context.Context) (diskGrowthGuestInspection, error) {
-			return g.client.readDiskGrowthGuest(ctx, g.basis, a, g.access)
+			if !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
+				return diskGrowthGuestInspection{}, errDiskResize
+			}
+			return g.client.readDiskGrowthGuest(ctx, g.basis, a, g.credential.access)
 		},
 	})
+	if err != nil || !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
+		return nil, time.Time{}, errDiskResize
+	}
+	return receipt, until, nil
 }
 
 var _ diskGrowthRevalidator = (*diskGrowthExecutionGate)(nil)

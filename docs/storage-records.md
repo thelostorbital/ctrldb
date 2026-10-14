@@ -535,3 +535,12 @@ and NAT VM time must cover the primary plus full restore lifetimes. Component
 intervals and the original escrow replica floor must agree. The canonical
 receipt preserves all assumptions; measured inventory, complete workload
 coverage and cost authorization remain separate requirements.
+
+Growth monthly-cost evidence prices all eleven groups from one canonical
+workload, source, month and set of scoped current catalogs. Restore pricing
+shares the exact primary infrastructure receipt. The baseline includes the
+supplied workload, including restores with expanded data disks; the separate
+increment covers permanent disk expansion only. Each group appears once in
+the sum, all original receipts remain attached, and the earliest component
+expiry bounds the result. Complete observed workload coverage and spending
+admission are still required before this estimate can authorize growth.

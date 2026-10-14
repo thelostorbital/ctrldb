@@ -175,7 +175,7 @@ func DatabasePasswordFromBytes(raw []byte) (Secret, error) {
 		return Secret{}, errors.New("stored database password rejected")
 	}
 	for _, b := range raw {
-		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-') {
+		if (b < 'a' || b > 'z') && (b < 'A' || b > 'Z') && (b < '0' || b > '9') && b != '_' && b != '-' {
 			return Secret{}, errors.New("stored database password rejected")
 		}
 	}
@@ -193,7 +193,7 @@ func ApplicationURI(p AccessProfile, password Secret, address, replicaSet string
 		return Secret{}, errors.New("invalid application URI input")
 	}
 	for _, b := range value {
-		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '-') {
+		if (b < 'a' || b > 'z') && (b < 'A' || b > 'Z') && (b < '0' || b > '9') && b != '_' && b != '-' {
 			return Secret{}, errors.New("invalid application password encoding")
 		}
 	}

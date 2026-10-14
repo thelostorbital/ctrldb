@@ -20,3 +20,7 @@ indent_style = tab
 # Preserve the vendor OCI config's exact digest-bound bytes.
 [internal/hostdocker/pbm_image_config.json]
 insert_final_newline = false
+
+# Restore approval fixture must exactly match canonical JSON hash bytes.
+[internal/control/testdata/restore-review.json]
+insert_final_newline = false

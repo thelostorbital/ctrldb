@@ -519,3 +519,10 @@ and disk cleanup delay, even beyond the monthly window. The receipt embeds
 the corresponding primary infrastructure estimate and all four per-run quotes;
 zero runs still require rates. Restore network/storage/service charges, NAT
 coverage and actual cleanup remain separate requirements.
+
+Growth compute-transfer evidence binds explicit monthly private traffic to the
+original home subnet region. Directed regional routes retain both outbound and
+inbound endpoint charges; interzone traffic has its own rate. Route ordering is
+canonical, duplicate or unrelated routes refuse, and explicitly empty routes
+still require the interzone rate. Zero traffic requires every listed route's
+rates. Routing eligibility and complete traffic coverage remain separate checks.

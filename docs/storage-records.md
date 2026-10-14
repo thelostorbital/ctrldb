@@ -459,3 +459,11 @@ checks the current account/project and two matching machine-type observations,
 bound to unchanged source records and a fresh read window. Current disk custody,
 prior-growth lineage, fresh prices, all other deployment cost groups and
 spending admission still require separate validation.
+
+The infrastructure cost component prices those quantities using a current,
+scoped Compute catalog and the actual seconds in the requested UTC calendar
+month. Its receipt retains all four current-capacity quotes and the separate
+expansion quote, original operation/source bindings, conservative micro-unit
+amounts, and the earliest shape/catalog/month expiry. It explicitly remains
+an incomplete deployment estimate; the other ten groups and cost admission
+must be bound before it can contribute to a growth authorization.

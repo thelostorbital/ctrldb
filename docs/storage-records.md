@@ -700,14 +700,16 @@ The method-specific permission is documented in Google's
 The internal cloud admission observer matches the complete approved deployment,
 volume and recovery identities to the frozen original records before observing
 the provider. Saved forecast hashes select the exact approved workload. It then
-refreshes monthly pricing and retained-storage coverage, backup protection,
+refreshes monthly pricing and retained-storage, secret-version and NAT-allocation
+coverage, backup protection,
 recovery availability, disk capacity and resize permission. The rebuilt review
 must match consent except for separately checked cost evidence and observation
 times; refreshed costs cannot exceed the approved amounts. All observations must
 start during this run, and the receipt expires at the earliest component or
 approval deadline. Errors stop subsequent reads. The detached receipt explicitly
-marks execution admission as unestablished: guest-volume checks, continuous
-ownership and complete future-workload coverage still require their own proof.
+marks execution admission as unestablished because guest inspection and live
+ownership are checked separately. Cost admission validates the exact approved
+forecast and observed resource floors; it does not guarantee future bills.
 
 `hosttransport.InspectVolumeGrowth` is the read-only guest preflight for the
 approved old capacity. A separately pinned SSH session checks unchanged original
@@ -719,4 +721,18 @@ inspection creates no files and issues only the geometry-read ioctl. Its opaque
 result binds the complete growth request, including the proposed larger size,
 and expires within one minute or the request deadline. Failed commands and
 interrupted sessions produce no usable inspection. This transport primitive
-still requires controller integration with cloud evidence and live ownership.
+is now bound by the GCP guest adapter to the original VM and volume. Fresh
+project identity, OS Login profile and numeric-VM host-key observations precede
+the pinned IAP/SSH connection. Its private receipt binds approval and source
+hashes and expires no later than the SSH credential, provider pin, profile or
+guest inspection. Replaced keys, profiles, sources and expired evidence are
+refused before a usable result is returned.
+
+The process-local disk-growth execution gate now implements the resize journal's
+revalidation interface. It refreshes cloud admission, obtains a new bound guest
+inspection and returns a combined receipt with the earliest expiry. The gate is
+consumed even on failure and cannot be reopened from saved JSON. The existing
+resize journal separately enforces continuous ownership and a final exact old
+capacity check before dispatch. The controller must still issue and journal the
+short-lived SSH credential and connect this gate to the complete CLI operation;
+this internal integration is not evidence of a live successful disk expansion.

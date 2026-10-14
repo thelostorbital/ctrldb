@@ -68,9 +68,9 @@ func approvedGrowthWorkload(b *diskGrowthBasis, a control.DeploymentApproval, mo
 	return growthWorkloadInput{"DiskGrowthWorkloadInputV1", r.Account, r.Project, r.ApplyOperationID, wire.Month, workload.Workload}, nil
 }
 
-// This combines cloud observations only. It deliberately does not implement
-// diskGrowthRevalidator: live guest-volume admission, continuous ownership and
-// complete workload coverage remain necessary before dispatching a write.
+// This combines cloud observations only. The execution gate adds live guest
+// inspection, and the resize journal enforces continuous ownership and final
+// capacity checks. Forecast assumptions do not guarantee future bills.
 func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, savedMonthly, savedIncrement []byte, clock func() time.Time, ttl time.Duration, read growthPreviewReads, permission func(context.Context) (diskGrowthPermission, error)) (diskGrowthCloudAdmission, error) {
 	fail := func() (diskGrowthCloudAdmission, error) { return diskGrowthCloudAdmission{}, errDiskResize }
 	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute || permission == nil || read.monthly == nil || read.protection == nil || read.availability == nil || read.capacity == nil {

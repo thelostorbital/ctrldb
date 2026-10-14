@@ -512,3 +512,10 @@ early-deletion cohort with its remaining billable duration. All five rates
 are required, including zero-use rates. It preserves quantities and fresh
 quotes without asserting lifecycle transition timing or retained inventory;
 Standard storage and complete retention coverage remain separate checks.
+
+Growth restore-capacity evidence prices the original host shape with the
+proposed expanded data disk. Each forecast run includes its full VM lifetime
+and disk cleanup delay, even beyond the monthly window. The receipt embeds
+the corresponding primary infrastructure estimate and all four per-run quotes;
+zero runs still require rates. Restore network/storage/service charges, NAT
+coverage and actual cleanup remain separate requirements.

@@ -27,7 +27,7 @@ func growthMonthlyWorkloadForSource(t *testing.T, source *diskGrowthSource, now 
 	t.Helper()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	seconds := int64(month.AddDate(0, 1, 0).Sub(month) / time.Second)
-	replicas, err := source.plan.InitialEscrowVersionReplicas(approvedAt(source.approval))
+	replicas, err := source.plan.InitialDeploymentVersionReplicas(approvedAt(source.approval))
 	if err != nil {
 		t.Fatal(err)
 	}

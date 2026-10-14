@@ -59,9 +59,13 @@ func TestDiskGrowthServiceCostRequiresFreshCompleteRates(t *testing.T) {
 	}
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	seconds := int64(month.AddDate(0, 1, 0).Sub(month) / time.Second)
-	minimum, err := source.plan.InitialEscrowVersionReplicas(approvedAt(source.approval))
-	if err != nil {
+	minimum, err := source.plan.InitialDeploymentVersionReplicas(approvedAt(source.approval))
+	if err != nil || minimum != 6 {
 		t.Fatal(err)
+	}
+	recoveryOnly, err := source.plan.InitialEscrowVersionReplicas(approvedAt(source.approval))
+	if err != nil || recoveryOnly >= minimum {
+		t.Fatal("fixture must include application secrets", err)
 	}
 	u := growthServiceUsage{pricing.ProtectionServiceUsage{Seconds: seconds, LogIngestedBytes: 1 << 30, ActiveVersionReplicas: minimum, SecretAccessOperations: 2, SecretRotationNotifications: 3}, pricing.MonitoringUsage{Seconds: seconds, MetricBytes: 1 << 20, QueryUnits: 4}}
 	got, err := priceDiskGrowthServices(source, u, catalogs, month, now)
@@ -86,7 +90,7 @@ func TestDiskGrowthServiceCostRequiresFreshCompleteRates(t *testing.T) {
 	if !json.Valid(got.JSON()) {
 		t.Fatal("receipt alias")
 	}
-	for _, fault := range []string{"missing catalog", "extra catalog", "account", "project", "number", "region", "service", "expired", "future", "stale underlying", "below floor", "negative logs", "negative queries", "different interval", "different month", "overflow", "zero missing SKU"} {
+	for _, fault := range []string{"missing catalog", "extra catalog", "account", "project", "number", "region", "service", "expired", "future", "stale underlying", "below floor", "recovery only", "negative logs", "negative queries", "different interval", "different month", "overflow", "zero missing SKU"} {
 		t.Run(fault, func(t *testing.T) {
 			copied := map[string]PricingCatalog{}
 			for k, v := range catalogs {
@@ -113,6 +117,8 @@ func TestDiskGrowthServiceCostRequiresFreshCompleteRates(t *testing.T) {
 				c.catalog = stale
 			case "below floor":
 				usage.Protection.ActiveVersionReplicas = minimum - 1
+			case "recovery only":
+				usage.Protection.ActiveVersionReplicas = recoveryOnly
 			case "negative logs":
 				usage.Protection.LogIngestedBytes = -1
 			case "negative queries":

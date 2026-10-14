@@ -472,8 +472,10 @@ Growth service-cost evidence covers the explicit Logging/Secret Manager and
 Monitoring workloads for the same UTC calendar month. It requires all seven
 rates from three scoped, fresh catalogs, including rates for zero-use products,
 and preserves each quote with the workload and original source binding. The
-original escrow replica count is a minimum only; current secret versions and
-future workload coverage still require validation. The two subtotals remain
+initial replica minimum includes all four recovery secrets, the application CA
+and every application credential sink in each configured location. A forecast
+covering recovery escrow alone is refused. This remains a minimum only; current
+secret versions and future workload coverage still require validation. The two subtotals remain
 partial groups, with no authority to spend or expand a disk.
 
 Growth network-cost evidence separately prices network-log generation, storage

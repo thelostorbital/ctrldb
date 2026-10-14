@@ -50,7 +50,7 @@ func growthServiceInputs(source *diskGrowthSource, u growthServiceUsage, month, 
 	if err != nil {
 		return fail()
 	}
-	minimum, err := source.plan.InitialEscrowVersionReplicas(at)
+	minimum, err := source.plan.InitialDeploymentVersionReplicas(at)
 	if err != nil || u.Protection.ActiveVersionReplicas < minimum {
 		return fail()
 	}

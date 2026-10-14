@@ -45,3 +45,51 @@ func (p Plan) InitialEscrowVersionReplicas(at time.Time) (int64, error) {
 	}
 	return secrets * regions, nil
 }
+
+// InitialDeploymentVersionReplicas includes recovery escrow, the application CA
+// and every application credential sink. It is a minimum of one initial version
+// per configured location, not an inventory of retained or rotated versions.
+func (p Plan) InitialDeploymentVersionReplicas(at time.Time) (int64, error) {
+	fail := func() (int64, error) {
+		return 0, rejected("deployment secret cost requires every reviewed secret replica")
+	}
+	escrow, err := p.EscrowRequests(at)
+	if err != nil {
+		return fail()
+	}
+	access, err := p.AccessRequests(at)
+	if err != nil {
+		return fail()
+	}
+	seen := map[string]bool{}
+	var total int64
+	for _, group := range [][]ResourceCreationRequest{escrow, access} {
+		count := 0
+		for _, r := range group {
+			if r.Collection != "secrets" {
+				continue
+			}
+			var body EscrowSecretBody
+			if json.Unmarshal(r.Body, &body) != nil || body.SecretID == "" || seen[body.SecretID] {
+				return fail()
+			}
+			seen[body.SecretID] = true
+			regions := map[string]bool{}
+			for _, replica := range body.Secret.Replication.UserManaged.Replicas {
+				if replica.Location == "" || regions[replica.Location] || total == math.MaxInt64 {
+					return fail()
+				}
+				regions[replica.Location] = true
+				total++
+			}
+			if len(regions) == 0 {
+				return fail()
+			}
+			count++
+		}
+		if count == 0 {
+			return fail()
+		}
+	}
+	return total, nil
+}

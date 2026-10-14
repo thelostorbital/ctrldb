@@ -758,3 +758,12 @@ Private keys and certificate bytes remain in memory. The execution gate now
 requires the resulting process-local credential and checks its journal custody
 before and after admission. Saved receipt JSON cannot recreate that capability.
 These tests establish local safety behavior, not live-provider growth acceptance.
+
+The resize journal now confirms only the original submission retained after its
+successful dispatch. Under continuous approved ownership it waits for that exact
+provider operation and verifies the original VM, boot disk, disk type and exact
+new data capacity. Confirmation has its own create-only intent, outcome and
+verified records. A later capacity failure preserves available operation evidence
+without producing a confirmation capability. Repeated confirmation attempts and
+imported JSON cannot authorize the filesystem stage. Cloud resize confirmation
+is separate from filesystem completion and from live end-to-end acceptance.

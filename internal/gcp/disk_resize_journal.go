@@ -25,13 +25,15 @@ type diskGrowthRevalidator interface {
 
 type diskResizeJournal struct {
 	*deploymentWriteJournalFiles
-	mu             sync.Mutex
-	approval       control.DeploymentApproval
-	target         sdkDiskResizeTarget
-	host           HostDiskTarget
-	boot, oldData  HostDiskCapacity
-	started, until time.Time
-	consumed       bool
+	mu                    sync.Mutex
+	approval              control.DeploymentApproval
+	target                sdkDiskResizeTarget
+	host                  HostDiskTarget
+	boot, oldData         HostDiskCapacity
+	started, until        time.Time
+	consumed              bool
+	submitted             *diskResizeSubmission
+	confirmationAttempted bool
 }
 
 // prepareDiskResizeJournal reserves one create-only resize slot for an approved
@@ -64,7 +66,7 @@ func prepareDiskResizeJournal(directory control.StateDirectory, approval control
 		return fail()
 	}
 	j := &diskResizeJournal{deploymentWriteJournalFiles: &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-disk-growth-" + r.OperationID + "-resize", records: map[string]deploymentLockJournalFile{}}, approval: approval, target: target, host: host, boot: HostDiskCapacity{r.BootSizeGiB, r.BootType}, oldData: HostDiskCapacity{r.OldSizeGiB, r.DataType}, started: at, until: until}
-	for _, kind := range []string{"intent", "admission", "dispatch", "response", "submission", "outcome"} {
+	for _, kind := range []string{"intent", "admission", "dispatch", "response", "submission", "outcome-intent", "outcome", "verified"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail()
 		}
@@ -100,7 +102,7 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, runtime 
 	if c == nil || c.clock == nil || !runtime.matches(c.boundary) || gate == nil || owner == nil || ctx == nil || ctx.Err() != nil || !j.unchanged() {
 		return fail()
 	}
-	for _, kind := range []string{"admission", "dispatch", "response", "submission", "outcome"} {
+	for _, kind := range []string{"admission", "dispatch", "response", "submission", "outcome-intent", "outcome", "verified"} {
 		if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return fail()
 		}
@@ -139,7 +141,7 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, runtime 
 		if admissionUntil.Before(dispatchUntil) {
 			dispatchUntil = admissionUntil
 		}
-		for _, kind := range []string{"dispatch", "response", "submission", "outcome"} {
+		for _, kind := range []string{"dispatch", "response", "submission", "outcome-intent", "outcome", "verified"} {
 			if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
 				return errDiskResize
 			}
@@ -187,5 +189,8 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, runtime 
 	if finished.Before(accepted.receivedAt) || !finished.Before(j.until) {
 		return fail()
 	}
+	saved := accepted
+	saved.response = bytes.Clone(accepted.response)
+	j.submitted = &saved
 	return bytes.Clone(raw), accepted, nil
 }

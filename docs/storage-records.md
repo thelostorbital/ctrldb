@@ -605,3 +605,11 @@ replaced observations. The monthly read path obtains complete storage evidence
 before quoting, and execution-time cost comparison requires fresh coverage of
 the same approved workload. These checks still do not confer mutation authority
 or prove every future workload assumption.
+
+The growth historical-basis loader reads the completed apply, signed restore
+rehearsal, backup protection records and all four original storage identities
+before fixing the source digests. Later checks may re-read those records, but
+adding another dependency or changing/removing any recorded byte invalidates the
+basis. The restore's original verification-age limit remains in force. This
+loader establishes a consistent historical input set; fresh provider, host,
+cost, permission and ownership checks remain separate requirements.

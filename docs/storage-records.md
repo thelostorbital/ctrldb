@@ -496,6 +496,15 @@ VM dependency and provider creation metadata. Missing, changed or inconsistent
 records block review. These identities establish historical custody only; fresh
 secret/version reads and their forecast-floor binding remain separate work.
 
+The growth secret observer now reads metadata and every version twice for all
+original secrets, with authenticated project checks before and after. It refuses
+identity, metadata or version drift, failed reads, cancellation, expiry, backward
+clock movement and changed source records. Its receipt records the complete
+billable replica count and supports a forecast floor at least as large as both
+that count and the original deployment minimum. The provider adapter uses
+unfiltered, unlimited SDK pagination and never accesses version payloads. Wiring
+this receipt into the monthly-cost approval path remains pending.
+
 Growth network-cost evidence separately prices network-log generation, storage
 and retention, plus explicit NAT VM time, external-IP time and processed bytes.
 It derives the router and audit-log regions from the original plan and requires

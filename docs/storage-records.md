@@ -736,3 +736,14 @@ resize journal separately enforces continuous ownership and a final exact old
 capacity check before dispatch. The controller must still issue and journal the
 short-lived SSH credential and connect this gate to the complete CLI operation;
 this internal integration is not evidence of a live successful disk expansion.
+
+The disk-growth login admission reader checks the full current original VM
+configuration twice before a future certificate signing attempt. That includes
+its attached service account and reviewed boot metadata, rather than relying on
+the narrower disk-capacity projection. Two fresh IAM evaluations must grant
+`compute.instances.osAdminLogin`, `compute.instances.getSerialPortOutput` and
+`iam.serviceAccounts.actAs` on the exact original resources. Unknown, denied,
+changed or mismatched decisions are refused. Authenticated project checks bracket
+the reads; source changes, expiry, cancellation and backward clock movement
+invalidate the receipt. This read-only evidence does not issue a credential;
+the create-only signing journal and continuous-owner integration remain required.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
@@ -27,6 +28,7 @@ var errBootAuthorization = errors.New("host boot authorization missing, invalid 
 // to resume installation. File hashes are sensitive-adjacent and belong only in
 // protected host/control records. They never contain credential values.
 type BootConfiguration struct {
+	Control        hostlock.Target      `json:"control"`
 	PrivateAddress string               `json:"privateAddress"`
 	ReplicaSet     string               `json:"replicaSet"`
 	MemberDNS      string               `json:"memberDNS"`
@@ -82,7 +84,7 @@ func (b BootConfiguration) valid() bool {
 	if err != nil || !address.Is4() || !address.IsPrivate() || address.String() != b.PrivateAddress || !replicaPattern.MatchString(b.ReplicaSet) || len(b.MemberDNS) > 253 || !memberPattern.MatchString(b.MemberDNS) || !strings.ContainsAny(b.MemberDNS, "abcdefghijklmnopqrstuvwxyz") {
 		return false
 	}
-	if !b.Resources.valid() || !b.BackupSchedule.Valid() || !hostvolume.ValidUUID(b.FilesystemUUID) || !hashPattern.MatchString(b.ManifestSHA256) || !hashPattern.MatchString(b.BundleSHA256) || b.RuntimeSHA256 != hostruntime.CatalogSHA256() {
+	if !b.Control.Valid() || b.Control.Project != b.Resources.Project || b.Control.ProjectNumber != b.Resources.ProjectNumber || !b.Resources.valid() || !b.BackupSchedule.Valid() || !hostvolume.ValidUUID(b.FilesystemUUID) || !hashPattern.MatchString(b.ManifestSHA256) || !hashPattern.MatchString(b.BundleSHA256) || b.RuntimeSHA256 != hostruntime.CatalogSHA256() {
 		return false
 	}
 	layout, err := hostlayout.New(b.StackDirectory, b.DataMount)
@@ -127,6 +129,9 @@ func (b BootConfiguration) valid() bool {
 	return b.Files[5].SHA256 == b.Files[7].SHA256
 }
 func (a BootAuthorization) valid(now time.Time) bool {
+	if a.Configuration.Control.BucketCreatedAt.After(a.IssuedAt) {
+		return false
+	}
 	return !now.IsZero() && a.Schema == "HostBootAuthorizationV1" && operationPattern.MatchString(a.OperationID) && hashPattern.MatchString(a.ClaimSHA256) && hashPattern.MatchString(a.ProtectionSHA256) && hashPattern.MatchString(a.CompletionSHA256) && a.Configuration.valid() && !a.IssuedAt.IsZero() && a.IssuedAt.Location() == time.UTC && a.InstallBefore.Location() == time.UTC && !now.Before(a.IssuedAt) && a.InstallBefore.After(a.IssuedAt) && !a.InstallBefore.After(a.IssuedAt.Add(30*time.Second))
 }
 

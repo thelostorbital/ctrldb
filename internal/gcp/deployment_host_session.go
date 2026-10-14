@@ -15,6 +15,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
@@ -664,6 +665,11 @@ func (s *deploymentHostSession) IssueHostActivation(ctx context.Context, request
 	resources := hostoperation.BootResourceIdentity{Project: in.Project, ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, Zone: in.Zone, InstanceName: target.Instance.Name, InstanceID: target.Instance.ID, ServiceAccount: writer.Email, BootDisk: hostoperation.BootDiskIdentity{Name: target.Boot.Name, ID: target.Boot.ID, DeviceName: target.Boot.Device}, DataDisk: hostoperation.BootDiskIdentity{Name: target.Data.Name, ID: target.Data.ID, DeviceName: target.Data.Device}}
 	configuration := hostoperation.BootConfiguration{PrivateAddress: p.escrow.configuration.PrivateAddress(), ReplicaSet: request.ReplicaSet, MemberDNS: request.MemberDNS, Resources: resources, StackDirectory: in.StackDirectory, DataMount: in.DataMount, FilesystemUUID: request.FilesystemUUID, ManifestSHA256: request.ManifestSHA256, BundleSHA256: request.BundleSHA256, EngineSHA256: request.EngineSHA256, RuntimeSHA256: hostruntime.CatalogSHA256(), Files: append([]hostoperation.BootFileDigest(nil), ready.Files...)}
 	configuration.BackupSchedule.Time, configuration.BackupSchedule.JitterMinutes = p.escrow.configuration.BackupSchedule()
+	original := p.owner.store.original
+	configuration.Control = hostlock.Target{Project: original.Identity.Project, ProjectNumber: resources.ProjectNumber, Environment: p.owner.storage.gate.approval.Scope().Environment, Bucket: original.Identity.Name, BucketGeneration: fmt.Sprint(original.Generation), BucketCreatedAt: original.TimeCreated}
+	if !configuration.Control.Valid() || configuration.Control.Project != resources.Project || original.TimeCreated.After(now) {
+		return nil, errDeploymentHostSession
+	}
 	protection, _ := json.Marshal(struct{ Escrow, Storage, Access, Backup string }{s.escrow.SHA256(), s.storage.SHA256(), s.readback.digest, backupHash(s.issued["backup"])})
 	install := now.Add(30 * time.Second)
 	if until.Before(install) {

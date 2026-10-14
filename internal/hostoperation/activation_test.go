@@ -164,6 +164,10 @@ func TestActivationProposesDigestsAndInstallsOneSelfVerifiedGrant(t *testing.T) 
 
 func TestActivationRefusesUnboundGrantWithoutWriting(t *testing.T) {
 	cases := map[string]func(*testing.T, enrolledClaim, *BootAuthorization) (ed25519.PublicKey, ed25519.PrivateKey){
+		"foreign environment": func(t *testing.T, f enrolledClaim, g *BootAuthorization) (ed25519.PublicKey, ed25519.PrivateKey) {
+			g.Configuration.Control.Environment = "foreign-environment"
+			return f.public, f.key
+		},
 		"foreign claim": func(t *testing.T, f enrolledClaim, g *BootAuthorization) (ed25519.PublicKey, ed25519.PrivateKey) {
 			g.ClaimSHA256 = strings.Repeat("0", 64)
 			return f.public, f.key

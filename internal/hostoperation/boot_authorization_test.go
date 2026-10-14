@@ -16,6 +16,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 )
@@ -36,6 +37,7 @@ func bootAuthorizationFixture(t *testing.T) (BootAuthorization, ed25519.PublicKe
 		t.Fatal(err)
 	}
 	b := BootConfiguration{PrivateAddress: "10.20.0.2", ReplicaSet: "rsExample", MemberDNS: "mongo.example.internal", Resources: bootIdentityFixture(), StackDirectory: layout.StackDirectory(), DataMount: layout.DataMount(), FilesystemUUID: "12345678-1234-1234-1234-123456789abc", ManifestSHA256: strings.Repeat("a", 64), BundleSHA256: strings.Repeat("b", 64), EngineSHA256: engine.SHA256(), RuntimeSHA256: hostruntime.CatalogSHA256(), BackupSchedule: hostsystemd.BackupSchedule{Time: "01:00", JitterMinutes: 10}}
+	b.Control = hostlock.Target{Project: b.Resources.Project, ProjectNumber: b.Resources.ProjectNumber, Environment: "example", Bucket: "example-control", BucketGeneration: "123456789", BucketCreatedAt: now.Add(-time.Minute)}
 	stack, err := host.RenderStack(netip.MustParseAddr(b.PrivateAddress), b.ReplicaSet, layout)
 	if err != nil {
 		t.Fatal(err)
@@ -197,6 +199,36 @@ func TestBootAuthorizationRequiresCanonicalBytesAndIndependentKey(t *testing.T) 
 			}
 			if proof, err := VerifyBootAuthorization(pub, raw, sig, now); err != errBootAuthorization || proof != nil {
 				t.Fatal("untrusted boot document accepted", fault)
+			}
+		})
+	}
+}
+
+func TestBootAuthorizationRequiresOriginalControlIdentity(t *testing.T) {
+	for _, fault := range []string{"missing", "project", "project number", "generation", "creation", "future creation", "environment", "bucket path"} {
+		t.Run(fault, func(t *testing.T) {
+			grant, pub, key, now := bootAuthorizationFixture(t)
+			switch fault {
+			case "missing":
+				grant.Configuration.Control = hostlock.Target{}
+			case "project":
+				grant.Configuration.Control.Project = "other-project"
+			case "project number":
+				grant.Configuration.Control.ProjectNumber = "999999999999"
+			case "generation":
+				grant.Configuration.Control.BucketGeneration = "0"
+			case "creation":
+				grant.Configuration.Control.BucketCreatedAt = time.Time{}
+			case "future creation":
+				grant.Configuration.Control.BucketCreatedAt = grant.IssuedAt.Add(time.Nanosecond)
+			case "environment":
+				grant.Configuration.Control.Environment = "../foreign"
+			case "bucket path":
+				grant.Configuration.Control.Bucket = "example-control/foreign"
+			}
+			raw, signature := signBootFixture(t, grant, key)
+			if proof, err := VerifyBootAuthorization(pub, raw, signature, now); err == nil || proof != nil {
+				t.Fatal("invalid control identity accepted")
 			}
 		})
 	}

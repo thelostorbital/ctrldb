@@ -19,6 +19,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 )
@@ -329,6 +330,7 @@ func (a *protectionExchangeAuthority) IssueActivation(_ context.Context, ready A
 	grant := BootAuthorization{Schema: "HostBootAuthorizationV1", OperationID: r.OperationID, ClaimSHA256: c.claim, ProtectionSHA256: strings.Repeat("e", 64), CompletionSHA256: strings.Repeat("f", 64), IssuedAt: now, InstallBefore: now.Add(30 * time.Second)}
 	g := &grant.Configuration
 	g.Resources, g.RuntimeSHA256 = bootIdentityFixture(), hostruntime.CatalogSHA256()
+	g.Control = hostlock.Target{Project: g.Resources.Project, ProjectNumber: g.Resources.ProjectNumber, Environment: in.configuration.Environment(), Bucket: "example-control", BucketGeneration: "123456789", BucketCreatedAt: now.Add(-time.Minute)}
 	g.PrivateAddress, g.ReplicaSet, g.MemberDNS = in.address.String(), r.ReplicaSet, r.MemberDNS
 	g.ManifestSHA256, g.BundleSHA256, g.EngineSHA256, g.FilesystemUUID = r.ManifestSHA256, r.BundleSHA256, r.EngineSHA256, r.FilesystemUUID
 	g.StackDirectory, g.DataMount, g.Files = in.engine.StackDirectory(), in.engine.DataMount(), ready.Files

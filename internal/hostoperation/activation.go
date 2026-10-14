@@ -143,6 +143,11 @@ func (s *InitializedHost) activate(ctx context.Context, key, document, signature
 	}
 	g, r := proof.grant, c.record.Request
 	cfg := g.Configuration
+	inputBytes, inputErr := readEnrollmentFile(c.root, "operation-input.json", 2<<20)
+	enrolled, parseErr := ParseRunnerInput(inputBytes, now)
+	if inputErr != nil || parseErr != nil || enrolled.input.Request.ManifestSHA256 != cfg.ManifestSHA256 || enrolled.configuration.Project() != cfg.Control.Project || enrolled.configuration.Environment() != cfg.Control.Environment {
+		return fail()
+	}
 	if g.ClaimSHA256 != c.Digest() || g.OperationID != r.OperationID || cfg.ManifestSHA256 != r.ManifestSHA256 || cfg.BundleSHA256 != r.BundleSHA256 || cfg.EngineSHA256 != r.EngineSHA256 || cfg.FilesystemUUID != r.FilesystemUUID || cfg.ReplicaSet != r.ReplicaSet || cfg.MemberDNS != r.MemberDNS || cfg.Files[5].SHA256 != r.CASHA256 || cfg.Resources.Project != r.Project || cfg.Resources.Zone != r.Zone || cfg.Resources.InstanceID != r.InstanceID || cfg.Resources.BootDisk.DeviceName != r.BootDevice || cfg.Resources.DataDisk.DeviceName != r.DataDevice {
 		return fail()
 	}

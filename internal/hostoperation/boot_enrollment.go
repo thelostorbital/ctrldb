@@ -125,6 +125,9 @@ func loadEnrolledBoot(root *os.Root, pin string, now time.Time) (*SignedBootAuth
 		return fail()
 	}
 	c, r := proof.grant.Configuration, claimed.Request
+	if c.Control.Environment != input.configuration.Environment() || c.Control.Project != input.configuration.Project() {
+		return fail()
+	}
 	if proof.grant.OperationID != r.OperationID || c.ManifestSHA256 != r.ManifestSHA256 || c.BundleSHA256 != r.BundleSHA256 || c.EngineSHA256 != r.EngineSHA256 || c.FilesystemUUID != r.FilesystemUUID || c.ReplicaSet != r.ReplicaSet || c.MemberDNS != r.MemberDNS || c.Files[5].SHA256 != r.CASHA256 || c.Resources.Project != r.Project || c.Resources.Zone != r.Zone || c.Resources.InstanceID != r.InstanceID || c.Resources.BootDisk.DeviceName != r.BootDevice || c.Resources.DataDisk.DeviceName != r.DataDevice || c.PrivateAddress != input.address.String() || c.StackDirectory != input.engine.StackDirectory() || c.DataMount != input.engine.DataMount() || c.Resources.InstanceName != input.configuration.Instance() || c.Resources.BootDisk.Name != input.configuration.Instance()+"-boot" || c.Resources.DataDisk.Name != input.configuration.DataDisk() || c.Resources.ServiceAccount != input.configuration.HostServiceAccount() || !sameBackupSchedule(c.BackupSchedule, input.configuration) {
 		return fail()
 	}

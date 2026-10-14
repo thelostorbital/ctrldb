@@ -117,6 +117,7 @@ func (f enrolledClaim) grant(t *testing.T) BootAuthorization {
 	c.ManifestSHA256, c.BundleSHA256, c.EngineSHA256 = request.ManifestSHA256, request.BundleSHA256, request.EngineSHA256
 	c.StackDirectory, c.DataMount, c.FilesystemUUID = validated.engine.StackDirectory(), validated.engine.DataMount(), request.FilesystemUUID
 	c.Resources.Project, c.Resources.Zone, c.Resources.InstanceID = request.Project, request.Zone, request.InstanceID
+	c.Control.Project, c.Control.ProjectNumber, c.Control.Environment = request.Project, c.Resources.ProjectNumber, validated.configuration.Environment()
 	c.Resources.InstanceName = validated.configuration.Instance()
 	c.Resources.BootDisk.Name = validated.configuration.Instance() + "-boot"
 	c.Resources.DataDisk.Name = validated.configuration.DataDisk()

@@ -18,6 +18,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
@@ -527,6 +528,7 @@ func activationReadyFixture(t *testing.T, a *deploymentHostAdmission) (hostopera
 	b := hostoperation.BootConfiguration{PrivateAddress: cfg.PrivateAddress(), ReplicaSet: request.ReplicaSet, MemberDNS: request.MemberDNS, StackDirectory: layout.StackDirectory(), DataMount: layout.DataMount(), FilesystemUUID: request.FilesystemUUID, ManifestSHA256: request.ManifestSHA256, BundleSHA256: request.BundleSHA256, EngineSHA256: engine.SHA256(), RuntimeSHA256: hostruntime.CatalogSHA256(), Files: ready.Files}
 	b.BackupSchedule.Time, b.BackupSchedule.JitterMinutes = cfg.BackupSchedule()
 	b.Resources = hostoperation.BootResourceIdentity{Project: request.Project, ProjectNumber: "123456789", Zone: request.Zone, InstanceName: cfg.Instance(), InstanceID: request.InstanceID, ServiceAccount: cfg.HostServiceAccount(), BootDisk: hostoperation.BootDiskIdentity{Name: cfg.Instance() + "-boot", ID: "9001", DeviceName: request.BootDevice}, DataDisk: hostoperation.BootDiskIdentity{Name: cfg.DataDisk(), ID: "9002", DeviceName: request.DataDevice}}
+	b.Control = hostlock.Target{Project: request.Project, ProjectNumber: b.Resources.ProjectNumber, Environment: cfg.Environment(), Bucket: "example-control", BucketGeneration: "123456789", BucketCreatedAt: a.clock().UTC().Add(-time.Minute)}
 	return ready, b
 }
 

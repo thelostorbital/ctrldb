@@ -505,3 +505,10 @@ traffic. It uses the maximum destination charge for total monthly outbound
 bytes and retains every candidate quote. NAT processing and private transfer
 are separate groups; coverage of forecast NAT outbound bytes is required when
 combining the full monthly estimate.
+
+Growth audit-archive evidence binds the original audit profile to explicit
+monthly Archive billed states, Class A/B operations, retrieval bytes and an
+early-deletion cohort with its remaining billable duration. All five rates
+are required, including zero-use rates. It preserves quantities and fresh
+quotes without asserting lifecycle transition timing or retained inventory;
+Standard storage and complete retention coverage remain separate checks.

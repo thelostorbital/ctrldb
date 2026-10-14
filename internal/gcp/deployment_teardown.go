@@ -108,9 +108,9 @@ func teardownBindingParent(name string) (string, error) {
 // incarnation, and returns the fresh precondition fields for deletion. Any
 // other identity at the recorded name refuses.
 type teardownCurrent struct {
-	present                       bool
-	etag, metageneration, opScope string
-	policy                        json.RawMessage
+	present              bool
+	etag, metageneration string
+	policy               json.RawMessage
 }
 
 func teardownIdentify(r provision.TeardownResource, o teardownObservation) (teardownCurrent, error) {

@@ -59,7 +59,7 @@ func traceProviderProcesses(t *testing.T, path string) {
 	var mu sync.Mutex
 	saved := processTrace
 	processTrace = func(arguments []string, mutation string) {
-		label := strings.Join(arguments, " ")
+		var label string
 		if len(arguments) > 4 && arguments[2] == "-c" {
 			label = "sdk:"
 			if program := strings.SplitN(arguments[3], "\"\"\"", 3); len(program) == 3 && len(program[0]) < 200 {

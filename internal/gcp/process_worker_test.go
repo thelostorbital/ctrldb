@@ -51,18 +51,18 @@ func fakeWorkerSDK(t *testing.T, gcloudMain string) (root, python string) {
 
 const fakeGcloudMain = `import sys, time
 class CLI:
-    def Execute(self, args):
-        if args[0] == "echo":
-            print(" ".join(args[1:]))
-        elif args[0] == "fail":
-            sys.stderr.write("boom\n")
-            raise SystemExit(5)
-        elif args[0] == "sleep":
-            time.sleep(30)
-        elif args[0] == "flood":
-            print("x" * 4096)
+	def Execute(self, args):
+		if args[0] == "echo":
+			print(" ".join(args[1:]))
+		elif args[0] == "fail":
+			sys.stderr.write("boom\n")
+			raise SystemExit(5)
+		elif args[0] == "sleep":
+			time.sleep(30)
+		elif args[0] == "flood":
+			print("x" * 4096)
 def CreateCLI(surfaces):
-    return CLI()
+	return CLI()
 `
 
 func workerBoundary(t *testing.T, root, python string) *processBoundary {

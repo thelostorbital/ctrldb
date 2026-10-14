@@ -51,6 +51,58 @@ reports `providerVerified: false`. This command does not generate an executable
 plan or enable provisioning. The existing manifest validator remains available
 without `--provisioning` for discovery and compatibility checks.
 
+## Preview backup retention and storage capacity cost
+
+```sh
+ctrldb retention preview --state-dir /abs/state --apply-operation op-<id> \
+  --gcloud /abs/google-cloud-sdk/bin/gcloud --forecast-seconds 2592000 \
+  --new-bytes-per-bucket 1073741824 --json
+```
+
+This read-only command requires a completed apply, the original home and DR bucket
+creation records, and the enrolled guest identity. It derives the account and
+project from those records, verifies original bucket generations and creation
+timestamps, and refuses identity drift or local record changes. Both buckets are
+listed twice; concurrent changes require a fresh invocation. No PBM command,
+lock acquisition, cloud write, or deletion occurs.
+
+`DeploymentRetentionV1` reports the manifest policy, recognized home-bucket
+backups and PITR dependencies, active/expired holds, overdue candidates, and
+storage totals for both buckets. The daily tier uses a rolling UTC cutoff; weekly
+and monthly tiers retain the newest full backup in each included ISO week or
+calendar month, including the current period. The newest backup is always kept.
+The daily cutoff and held ranges also retain their preceding PITR base and all
+observed chunks after the oldest required base. Named, prefix, time-range,
+historical-prefix and provider object holds preserve matching candidates.
+
+Only completed, full, single-member logical backups written by the supported
+PBM 2.15.0/MongoDB 8.0.32 shape with s2 compression are classified. Unsupported,
+failed or malformed recognized metadata refuses the preview. Unknown live objects,
+historical prefixes, noncurrent generations and soft-deleted generations remain
+outside overdue candidates. Listing is bounded to 10,000 generations per bucket
+and 32 pages per listing; policy classification permits 1,024 backups. Larger
+or incomplete inventories refuse the report.
+
+The capacity subtotal uses fresh regional Standard storage prices, current live,
+noncurrent and observed soft-deleted bytes, plus the explicit additional bytes
+in **each** bucket for the full forecast interval. `--forecast-seconds` must be
+1–31,622,400; `--new-bytes-per-bucket` must be explicitly supplied, including zero.
+There is no deletion credit. API operations, transfer, discounts and unknown bytes
+are excluded. Non-Standard objects make that bucket's subtotal unavailable.
+When soft delete is disabled, previously soft-deleted objects cannot be enumerated
+by this API and remain explicitly unpriced; see the
+[Storage objects.list API](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/list).
+Observed bytes created in the last 24 hours are neither net growth nor a complete
+write history. The forecast is a capacity scenario, not a spending cap.
+
+Exit 0 means the informational preview completed, even with gaps or unavailable
+costs. Exit 3 means required evidence was refused; exit 2 means invalid arguments.
+`deletionAuthorized` is always false. A preview expires within five minutes and
+does not establish active PBM operation state, recent restore verification or DR
+recoverability. The configured `verificationMaxAgeDays` remains a manual check.
+See [manual retention review](retention.md) before maintenance. Current evidence
+is from local fixtures and offline SDK HTTP tests; live acceptance is pending.
+
 ## Read deployment status
 
 ```sh

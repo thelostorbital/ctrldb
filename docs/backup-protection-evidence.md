@@ -35,22 +35,22 @@ After alerts are installed, `provision apply` creates the home-to-DR mirror
 under the same environment lock:
 
 1. It reads the project's Storage Transfer agent and requires
-   `project-<number>@storage-transfer-service.iam.gserviceaccount.com`. It
-   requires the original transfer identity to still have an empty IAM policy,
-   and no job with the operation's name to exist.
+    `project-<number>@storage-transfer-service.iam.gserviceaccount.com`. It
+    requires the original transfer identity to still have an empty IAM policy,
+    and no job with the operation's name to exist.
 2. It grants that agent `roles/iam.serviceAccountTokenCreator` on the transfer
-   identity, conditioned on the observed etag, and reads the grant back.
+    identity, conditioned on the observed etag, and reads the grant back.
 3. It creates one job, `transferJobs/ctrldb-<env>-dr-<operation digest>`. The
-   job runs as the transfer identity, copies `<prefix>/` from home to DR with
-   `overwriteWhen=DIFFERENT`, removes sink-only objects so they become retained
-   noncurrent DR versions, and never deletes from home. Storage Transfer keeps a
-   deleted job's name reserved for 30 days, so each operation uses a new name.
+    job runs as the transfer identity, copies `<prefix>/` from home to DR with
+    `overwriteWhen=DIFFERENT`, removes sink-only objects so they become retained
+    noncurrent DR versions, and never deletes from home. Storage Transfer keeps a
+    deleted job's name reserved for 30 days, so each operation uses a new name.
 4. The job's first run is scheduled for the first whole UTC minute at least
-   seven minutes (the documented maximum IAM propagation time) after the grant
-   was read back, so apply does not wait for propagation. It then repeats every
-   `pbm.replication.schedule`, which must be 1 to 24 whole hours (D-126;
-   Storage Transfer cannot repeat more often than hourly). Apply reads the
-   created job back once and records it.
+    seven minutes (the documented maximum IAM propagation time) after the grant
+    was read back, so apply does not wait for propagation. It then repeats every
+    `pbm.replication.schedule`, which must be 1 to 24 whole hours (D-126;
+    Storage Transfer cannot repeat more often than hourly). Apply reads the
+    created job back once and records it.
 
 Each mutation is admitted against current ownership and cost, recorded before
 dispatch, and sent once. An ambiguous or failed step stops apply with the lock

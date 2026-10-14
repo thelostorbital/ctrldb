@@ -21,9 +21,9 @@ narrowed. `spec.access.firewallLogging.application` must be `true`.
 After the escrow secrets, the same environment lock continues with, in order:
 
 1. `ctrldb-<env>-mongodb-ca`, which holds the private CA certificate. Every
-   declared application identity can read it.
+    declared application identity can read it.
 2. One `ctrldb-<env>-app-<profile>` secret per profile, which holds the
-   connection URI. Only that profile's service accounts can read it.
+    connection URI. Only that profile's service accounts can read it.
 
 Each secret uses the escrow residency regions. Its complete direct policy grants
 the host identity the add-only escrow writer role
@@ -49,15 +49,15 @@ recorded policy, and no existing versions. On the host, for each profile:
 
 1. Generate a 256-bit password.
 2. Add one secret version containing
-   `mongodb://<profile>-a:<password>@<private-ip>:27017/<first-db>?tls=true&authSource=admin&authMechanism=SCRAM-SHA-256&replicaSet=<rs>`.
-   The password exists only in that version.
+    `mongodb://<profile>-a:<password>@<private-ip>:27017/<first-db>?tls=true&authSource=admin&authMechanism=SCRAM-SHA-256&replicaSet=<rs>`.
+    The password exists only in that version.
 3. Create the user `<profile>-a` as `rootAdmin`, with the role on exactly the
-   listed databases. An existing user of that name is never modified.
+    listed databases. An existing user of that name is never modified.
 4. Connect as the new user to the private address, verifying the server
-   certificate for that IP. A `readWrite` user writes, reads back and removes a
-   probe document; a `read` user lists it. The host then requires a wrong
-   password to fail with `AuthenticationFailed` and a read of
-   `admin.system.users` to be refused.
+    certificate for that IP. A `readWrite` user writes, reads back and removes a
+    probe document; a `read` user lists it. The host then requires a wrong
+    password to fail with `AuthenticationFailed` and a read of
+    `admin.system.users` to be refused.
 
 The receipt contains version names, payload digests and the proof results,
 never a password or URI. The controller validates it, then re-reads every

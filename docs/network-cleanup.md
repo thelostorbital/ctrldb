@@ -24,6 +24,12 @@ compensation entry point refuses deletion of present resources; it can report
 already-absent resources. Subnet, router, NAT and firewall cleanup still require
 their own proven durable paths before dependent live workflows can be enabled.
 
+For a completed disposable deployment, the separate
+[`provision teardown-review` and `provision teardown` path](commands.md#delete-a-disposable-deployment)
+loads the apply's verified records and covers its network dependencies in
+deletion order. That path requires a completed apply and cannot close the held
+lock of an interrupted attempt. Its live acceptance remains outstanding.
+
 This adapter does not enable live CLI apply or automatic recovery. Local tests
 and sanitized response-shape regressions do not establish a live end-to-end
 provisioning or cleanup pass. If deletion is ambiguous, preserve the intent,

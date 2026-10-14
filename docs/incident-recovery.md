@@ -7,10 +7,11 @@ incident record. Use an explicit GCP account and project for every provider read
 Keep connection strings, passwords, CA keys, and secret payloads out of tickets,
 shell history, and copied command output.
 
-**Release status:** the current development CLI cannot provision a node, take
-over an interrupted operation, or restore a backup. These steps are a manual
-investigation and recovery guide; they do not establish that v0.1.1 has passed
-live acceptance. Do not use a local result or this guide as mutation authority.
+**Release status:** default builds refuse live mutations. Separately approved
+development builds include provisioning, isolated restore rehearsals, and
+disposable teardown. The restore and teardown commands require a completed
+apply's records; they cannot take over an interrupted operation. These paths
+still require live acceptance. This guide does not authorize mutations.
 
 ## Lost operator workstation or interrupted CtrlDB operation
 
@@ -60,6 +61,14 @@ The recovery target needs a separately reviewed project or resource namespace,
 private network, no application route, and the same pinned MongoDB/PBM versions
 and feature-compatibility setting as the selected backup. Record its
 creation intent and cleanup procedure before creating it.
+
+For a completed CtrlDB deployment with its original private state directory,
+start with the read-only `provision restore-review` command described in
+[Rehearse a restore](commands.md#rehearse-a-restore). It prepares a bounded
+base/PITR rehearsal; execution requires a fresh review and explicit confirmation.
+That path does not replace the manual recovery procedure below when the
+workstation's records or source host are lost. Preserve the protected copy while
+investigating those cases.
 
 1. Confirm a completed base backup and the desired PITR interval in the PBM
     catalogue. Check PBM agent/storage status, the selected backup metadata,
@@ -119,6 +128,10 @@ preconditions or established exclusivity; revalidate identity immediately
 before deletion and inventory again afterward. If safe deletion cannot be
 proved, preserve the resource and report its identity and expected cost.
 
-The current CLI lacks production restore, closure, and cleanup execution. This
-runbook must be rehearsed with synthetic data and the shipped commands before
-it can count as v0.1.1 live recovery acceptance.
+For a completed disposable apply, use the read-only `provision teardown-review`
+command described in [Delete a disposable deployment](commands.md#delete-a-disposable-deployment).
+Inspect its exact resources and retained objects before confirming teardown.
+It does not close an interrupted apply or authorize deleting its held lock.
+Manual lock closure and recovery after workstation loss still require an
+evidence-reviewed procedure. This runbook must be rehearsed with synthetic data
+and the shipped commands before it can count as live recovery acceptance.

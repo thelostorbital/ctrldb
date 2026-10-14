@@ -634,7 +634,8 @@ monthly cost/retained coverage, protection, available recovery and disk capacity
 then assembles the review. Failure, cancellation, clock reversal, changed source
 records or expiry stops the sequence. Returned review, evidence and both forecast
 receipts are detached copies. The entrypoint does not write an approval or acquire
-ownership, and the CLI/execution integration remains pending.
+ownership. The CLI exposes review and local consent; execution remains pending.
+
 The internal growth permission reader evaluates `compute.disks.resize` twice
 against the approved data disk's numeric ID, with two fresh attachment/capacity
 observations for the approved VM, boot disk and data disk. It bypasses IAM read
@@ -646,3 +647,15 @@ This proves only the permission and attachment/capacity portion of admission;
 historical custody, recovery, cost and guest-volume checks remain necessary.
 The method-specific permission is documented in Google's
 [Compute Engine audit reference](https://docs.cloud.google.com/compute/docs/logging/audit-logging?hl=en).
+
+The internal cloud admission observer matches the complete approved deployment,
+volume and recovery identities to the frozen original records before observing
+the provider. Saved forecast hashes select the exact approved workload. It then
+refreshes monthly pricing and retained-storage coverage, backup protection,
+recovery availability, disk capacity and resize permission. The rebuilt review
+must match consent except for separately checked cost evidence and observation
+times; refreshed costs cannot exceed the approved amounts. All observations must
+start during this run, and the receipt expires at the earliest component or
+approval deadline. Errors stop subsequent reads. The detached receipt explicitly
+marks execution admission as unestablished: guest-volume checks, continuous
+ownership and complete future-workload coverage still require their own proof.

@@ -568,3 +568,10 @@ days are counted exactly, including leap years; the original approval is used
 only to validate configuration. These are minimum forecast requirements, not
 predictions of successful runs or sufficient byte/operation coverage for manual
 work, catch-up, object splitting or retained historical generations.
+
+Growth's historical identity reader also binds control and audit buckets to
+the original apply's creation envelopes, direct provider responses and verified
+readbacks. Verification must precede deployment completion, and project numbers
+must match the source deployment. Exact creation bytes enter the source integrity
+checks. These identities are inputs for fresh storage observations; they do not
+establish current retention, complete retained-byte coverage, or write authority.

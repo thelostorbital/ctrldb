@@ -779,3 +779,14 @@ receipt, outcome, readback and verified records retain partial progress; lost
 responses and failed verification cannot silently repeat growth. Continuous
 ownership spans both connections. This stage does not release ownership or
 claim that the complete CLI workflow or live-provider acceptance is finished.
+
+The disk-growth controller now connects credential issuance, fresh execution
+admission, a single cloud resize, original-operation confirmation and separately
+verified filesystem growth under the same owner. Its terminal intent hashes the
+verified outcome, including the original disk ID, old/new capacity, resize and
+filesystem record hashes, and guest receipt. Closure rechecks retained records,
+expiry and ownership before release. Only a recorded successful release produces
+a successful result; errors preserve evidence and stop renewal without trying
+to repeat growth. The controller supports only the first growth from the original
+apply and one short-lived credential window. CLI integration and live-provider
+acceptance remain pending.

@@ -144,7 +144,7 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "cloud expired", "missing resize", "credential tampered", "no owner", "cancel before", "login refused", "profile changed", "host key changed", "old capacity", "capacity after grow", "connect refused", "lost grow response", "wrong grow geometry", "wrong verify geometry", "dispatch collision", "outcome collision", "cancel during grow", "owner lost during grow"} {
+	for _, fault := range []string{"none", "cloud expired", "missing resize", "credential tampered", "no owner", "cancel before", "login refused", "profile changed", "host key changed", "old capacity", "capacity after grow", "connect refused", "lost grow response", "wrong grow geometry", "wrong verify geometry", "dispatch collision", "outcome collision", "cancel during grow", "owner lost during grow", "closure cancel", "closure owner stopped", "closure collision"} {
 		t.Run(fault, func(t *testing.T) {
 			b := *f.basis
 			now := time.Now().UTC()
@@ -299,7 +299,7 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 			complete, err := j.execute(ctx, owner, clock, calls)
 			wantConnections := 0
 			switch fault {
-			case "none", "wrong verify geometry":
+			case "none", "wrong verify geometry", "closure cancel", "closure owner stopped", "closure collision":
 				wantConnections = 2
 			case "connect refused", "lost grow response", "wrong grow geometry", "capacity after grow", "cancel during grow", "owner lost during grow":
 				wantConnections = 1
@@ -307,9 +307,52 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 			if connections != wantConnections {
 				t.Fatalf("connections %d want %d", connections, wantConnections)
 			}
-			if fault == "none" {
+			if fault == "none" || strings.HasPrefix(fault, "closure ") {
 				if err != nil || complete.journal != j || complete.receipt.Schema != "HostVolumeGrowthVerifiedV1" || len(j.records["verified"].data) == 0 || capacities != 2 {
 					t.Fatal("filesystem verification", err)
+				}
+				result, err := complete.result(a, clock())
+				if err != nil || result.Released || result.DiskID != target.DiskID || result.OldSizeGiB != target.OldSizeGiB || result.NewSizeGiB != target.NewSizeGiB || result.ResizeSHA256 != backupHash(resizedJournal.records["verified"].data) || result.FilesystemSHA256 != backupHash(j.records["verified"].data) {
+					t.Fatal("completion does not bind verified stages", err)
+				}
+				if _, err := complete.result(a, j.until); err == nil {
+					t.Fatal("expired completion")
+				}
+				if _, err := complete.result(control.DeploymentApproval{}, clock()); err == nil {
+					t.Fatal("foreign approval completion")
+				}
+				if _, err := complete.result(a, complete.verifiedAt.Add(-time.Nanosecond)); err == nil {
+					t.Fatal("backdated completion")
+				}
+				closure := &deploymentWriteJournalFiles{directory: directory, directoryInfo: j.directoryInfo, prefix: "closure", records: map[string]deploymentLockJournalFile{}}
+				if fault == "closure cancel" {
+					cancel()
+				}
+				if fault == "closure owner stopped" {
+					_ = manager.Stop(context.Background())
+				}
+				if fault == "closure collision" {
+					if err := os.WriteFile(closure.path("deployment-terminal-result"), []byte(`{}`), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				client := &ReadClient{clock: clock}
+				closed, closeErr := client.finishDiskGrowth(ctx, a, closure, owner, manager, complete)
+				if fault == "none" {
+					if closeErr != nil || !closed.Released || len(closure.records["deployment-terminal-intent"].data) == 0 || len(closure.records["deployment-terminal-result"].data) == 0 {
+						t.Fatal("verified closure failed", closeErr)
+					}
+					if _, err := owner.Observe(context.Background()); err == nil {
+						t.Fatal("owner remained held after release")
+					}
+				} else if closeErr == nil || closed.Released || len(closure.records["deployment-terminal-intent"].data) != 0 || len(closure.records["deployment-terminal-result"].data) != 0 {
+					t.Fatal("unsafe closure", closeErr)
+				}
+				if err := os.WriteFile(j.path("readback"), []byte(`{}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := complete.result(a, clock()); err == nil {
+					t.Fatal("tampered completion")
 				}
 			} else if err == nil || complete.journal != nil || len(j.records["verified"].data) > 0 {
 				t.Fatal("unsafe filesystem success")

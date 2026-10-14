@@ -70,7 +70,10 @@ def insert(root, target):
             result = client.buckets.SetIamPolicy(request)
         elif kind in ("backup", "dr-backup"):
             fields = "name,projectNumber,generation,metageneration,timeCreated,updated,location,locationType,storageClass,etag,iamConfiguration,versioning,softDeletePolicy,lifecycle,retentionPolicy,defaultEventBasedHold,hierarchicalNamespace,autoclass,billing,encryption,objectRetention,softDeleteTime,hardDeleteTime"
-            result = client.buckets.Insert(request, global_params=m.StandardQueryParameters(fields=fields))
+            # The proto decoder rounds date-time fields to microseconds. Keep
+            # provider JSON intact for exact creation-time identity binding.
+            with client.JsonResponseModel():
+                return client.buckets.Insert(request, global_params=m.StandardQueryParameters(fields=fields))
         else:
             result = client.policies.CreatePolicy(request)
     return encoding.MessageToJson(result)

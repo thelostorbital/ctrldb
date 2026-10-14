@@ -478,6 +478,16 @@ covering recovery escrow alone is refused. This remains a minimum only; current
 secret versions and future workload coverage still require validation. The two subtotals remain
 partial groups, with no authority to spend or expand a disk.
 
+The internal secret-inventory parser counts every enabled and disabled version
+replica, including versions whose scheduled destruction time has passed but
+whose provider state is still disabled. Only confirmed destroyed versions are
+excluded. It checks the supplied original secret identity, exact replica regions,
+version identities, states and timestamps; duplicates, unknown fields and missing
+billable replica metadata are refused. Inventory hashes normalize version order,
+replica order and project-ID aliases. This parser alone proves neither complete
+pagination nor freshness; the bounded provider observation and forecast binding
+remain required before its counts can authorize a cost decision.
+
 Growth network-cost evidence separately prices network-log generation, storage
 and retention, plus explicit NAT VM time, external-IP time and processed bytes.
 It derives the router and audit-log regions from the original plan and requires

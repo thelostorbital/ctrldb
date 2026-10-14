@@ -63,7 +63,7 @@ func TestDiskGrowthApprovedCostRequiresFreshPricesAndSameAssumptions(t *testing.
 	if json.Unmarshal(got, &receipt) != nil || receipt.ExecutionAdmission != "not-established" || !receipt.AssumptionsMatch || receipt.ValidUntil != approval.ValidUntil() {
 		t.Fatal("comparison overclaimed admission or renewed approval")
 	}
-	for _, fault := range []string{"no approval", "wrong workflow", "monthly bytes", "increment bytes", "empty monthly", "empty increment", "expired approval", "future current", "zero current", "changed workload", "higher baseline", "higher increment", "source digest"} {
+	for _, fault := range []string{"no approval", "wrong workflow", "monthly bytes", "increment bytes", "empty monthly", "empty increment", "expired approval", "future current", "zero current", "changed workload", "higher baseline", "higher increment", "source digest", "missing current secret inventory"} {
 		t.Run(fault, func(t *testing.T) {
 			a := approval
 			m, i := proposal.CurrentJSON(), proposal.IncrementJSON()
@@ -88,6 +88,8 @@ func TestDiskGrowthApprovedCostRequiresFreshPricesAndSameAssumptions(t *testing.
 				at = now
 			case "zero current":
 				c = diskGrowthMonthlyCost{}
+			case "missing current secret inventory":
+				c.secrets = nil
 			case "source digest":
 				c.sourceSHA = ""
 			case "changed workload":

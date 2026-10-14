@@ -38,7 +38,7 @@ func compareDiskGrowthApprovedCost(source *diskGrowthSource, approval control.De
 	if err != nil || !bytes.Equal(canonical, savedIncrement) {
 		return fail()
 	}
-	if old.Schema != next.Schema || old.SourceSHA256 != next.SourceSHA256 || old.ApplyOperationID != next.ApplyOperationID || old.ApplyApprovalSHA256 != next.ApplyApprovalSHA256 || old.ProjectNumber != next.ProjectNumber || old.Currency != next.Currency || old.Month != next.Month || old.CurrentDataGiB != r.OldSizeGiB || old.NewDataGiB != r.NewSizeGiB || !bytes.Equal(old.Workload, next.Workload) || old.CompleteWorkloadCoverage || len(old.RetainedStorage) == 0 || len(next.RetainedStorage) == 0 || len(old.Components) != 11 || len(next.Components) != 11 {
+	if old.Schema != next.Schema || old.SourceSHA256 != next.SourceSHA256 || old.ApplyOperationID != next.ApplyOperationID || old.ApplyApprovalSHA256 != next.ApplyApprovalSHA256 || old.ProjectNumber != next.ProjectNumber || old.Currency != next.Currency || old.Month != next.Month || old.CurrentDataGiB != r.OldSizeGiB || old.NewDataGiB != r.NewSizeGiB || !bytes.Equal(old.Workload, next.Workload) || old.CompleteWorkloadCoverage || len(old.RetainedStorage) == 0 || len(next.RetainedStorage) == 0 || len(old.SecretInventory) == 0 || len(next.SecretInventory) == 0 || len(old.Components) != 11 || len(next.Components) != 11 {
 		return fail()
 	}
 	if old.Month != r.Cost.Month || old.BaselineMicros != r.Cost.CurrentMonthlyMicros || old.IncrementMicros != r.Cost.IncrementMonthlyMicros || old.TotalMicros != r.Cost.TotalMonthlyMicros || old.ObservedAt != r.Cost.ObservedAt || old.ValidUntil.Before(r.Cost.ValidUntil) {

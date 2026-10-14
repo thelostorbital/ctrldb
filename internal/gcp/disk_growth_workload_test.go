@@ -20,6 +20,10 @@ func growthMonthlyWorkloadFixture(t *testing.T) (*diskGrowthSource, growthMonthl
 	if err != nil {
 		t.Fatal(err)
 	}
+	growthOriginalSecretRecords(t, source)
+	if _, err := source.originalSecrets(); err != nil {
+		t.Fatal(err)
+	}
 	u, month := growthMonthlyWorkloadForSource(t, source, now)
 	return source, u, month, now
 }

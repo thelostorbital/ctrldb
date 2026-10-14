@@ -494,7 +494,7 @@ result before freezing the source digest. It matches the exact planned request,
 original approval/ownership, successful transport, bounded timestamps, original
 VM dependency and provider creation metadata. Missing, changed or inconsistent
 records block review. These identities establish historical custody only; fresh
-secret/version reads and their forecast-floor binding remain separate work.
+secret/version reads establish the current billable-version floor separately.
 
 The growth secret observer now reads metadata and every version twice for all
 original secrets, with authenticated project checks before and after. It refuses
@@ -502,8 +502,13 @@ identity, metadata or version drift, failed reads, cancellation, expiry, backwar
 clock movement and changed source records. Its receipt records the complete
 billable replica count and supports a forecast floor at least as large as both
 that count and the original deployment minimum. The provider adapter uses
-unfiltered, unlimited SDK pagination and never accesses version payloads. Wiring
-this receipt into the monthly-cost approval path remains pending.
+unfiltered, unlimited SDK pagination and never accesses version payloads. Binding
+this receipt into the monthly-cost approval path is mandatory: the priced
+active-version replica forecast must cover both the observed count and original
+deployment minimum. Cost review refuses missing, stale, mismatched or replaced
+secret evidence. Binding can shorten the monthly receipt lifetime but cannot
+renew its quotes or change its amounts. It does not by itself establish complete
+coverage of future workload.
 
 Growth network-cost evidence separately prices network-log generation, storage
 and retention, plus explicit NAT VM time, external-IP time and processed bytes.

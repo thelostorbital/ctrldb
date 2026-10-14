@@ -622,3 +622,16 @@ separate evidence-digest receipt. The earliest supporting expiry bounds review
 validity. The original-volume path rejects an already-expanded data disk;
 subsequent expansion requires the still-pending verified prior-growth chain.
 Assembly does not grant ownership, provider resize or guest filesystem authority.
+
+`ReadClient.ReviewDiskGrowth` provides the read-only preview entrypoint. Options
+must explicitly bind account, project, completed apply, verified recovery,
+new operation and larger size. `DiskGrowthWorkloadInputV1` carries `schema`,
+`account`, `project`, `applyOperationId`, `month` and the complete typed `workload`.
+Whitespace and key order are accepted; unknown, duplicate, aliased, omitted or
+null quantity fields are rejected rather than defaulted. Month and workload
+consistency are checked before provider observation. The bounded pipeline reads
+monthly cost/retained coverage, protection, available recovery and disk capacity,
+then assembles the review. Failure, cancellation, clock reversal, changed source
+records or expiry stops the sequence. Returned review, evidence and both forecast
+receipts are detached copies. The entrypoint does not write an approval or acquire
+ownership, and the CLI/execution integration remains pending.

@@ -13,7 +13,20 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-func TestDiskGrowthReviewAssemblesOnlyMatchingFreshEvidence(t *testing.T) {
+type growthReviewFixtureInputs struct {
+	basis      *diskGrowthBasis
+	operation  string
+	next       int64
+	capacity   HostDiskCapacityBinding
+	available  diskGrowthAvailability
+	protection diskGrowthProtection
+	monthly    diskGrowthMonthlyCost
+	workload   growthMonthlyWorkload
+	month, now time.Time
+}
+
+func growthReviewFixture(t *testing.T) growthReviewFixtureInputs {
+	t.Helper()
 	source, recoveryOp, now := growthRecoveryFixture(t)
 	growthRecoveryProtection(t, source)
 	growthInitialBucketRecords(t, source)
@@ -50,6 +63,14 @@ func TestDiskGrowthReviewAssemblesOnlyMatchingFreshEvidence(t *testing.T) {
 	monthly = bindGrowthCostFixture(t, source, monthly, now, time.Minute)
 	capacity := HostDiskCapacityBinding{HostDiskBinding{source.host, now, now.Add(45 * time.Second)}, source.boot, source.data}
 	operation := "op-9999999999999999"
+	return growthReviewFixtureInputs{basis, operation, next, capacity, available, protection, monthly, u, month, now}
+}
+
+func TestDiskGrowthReviewAssemblesOnlyMatchingFreshEvidence(t *testing.T) {
+	fixture := growthReviewFixture(t)
+	basis, operation, next, capacity, available, protection, monthly, now := fixture.basis, fixture.operation, fixture.next, fixture.capacity, fixture.available, fixture.protection, fixture.monthly, fixture.now
+	source, r := basis.source, basis.recovery
+	recoveryOp := r.review.OperationID
 	got, err := assembleDiskGrowthReview(basis, operation, next, capacity, available, protection, monthly, now)
 	if err != nil {
 		t.Fatal(err)

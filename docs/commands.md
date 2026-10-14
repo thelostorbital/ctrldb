@@ -881,13 +881,13 @@ It checks the project and ancestor policies twice and fails on incomplete
 coverage or drift. The diagnostic does not prove log delivery or retention and
 never authorizes a secret write.
 
-### Data-disk growth review and local consent
+### Data-disk growth review, consent and execution
 
 `provision grow-review` reads a completed apply and its recent verified restore
 rehearsal, then checks current capacity, backup availability/protection and a
 full-month cost forecast. It does not resize a disk or acquire ownership.
 The original-volume path currently rejects an already-expanded disk; verified
-prior-growth chains and the execution command remain under development.
+prior-growth chains remain under development.
 
 Start from [the fictional workload example](examples/disk-growth-workload.json).
 Replace its account, project, apply operation, month and every usage assumption
@@ -942,4 +942,29 @@ This command checks the exact forecast hashes and typed confirmations and writes
 a create-only local approval. It performs no cloud calls and does not require a
 live-enabled build. Expired reviews must be rebuilt from fresh reads; approving
 them does not renew evidence. Saved consent does not establish execution
-admission, and disk-growth execution is not yet exposed by the CLI.
+admission. Execute with the exact saved approval and forecasts:
+
+```sh
+ctrldb provision grow-execute \
+  --approval "$APPROVAL" \
+  --current-forecast "$REVIEW.current.json" \
+  --increment-forecast "$REVIEW.increment.json" \
+  --state-dir "$STATE" --account "$ACCOUNT" --project "$PROJECT" \
+  --gcloud "$GCLOUD"
+```
+
+Execution requires a live-enabled build. The controller rechecks creation and
+recovery records, current costs and permissions, original numeric identities,
+cloud capacity and guest geometry under one continuously held environment lock.
+It signs one short-lived login credential, submits one cloud resize, confirms
+that original provider operation and grows the original XFS filesystem once.
+A separate pinned connection verifies the filesystem before closure releases
+the lock and records completion. Exit 0 means these checks and the recorded
+release succeeded; an execution failure returns exit 8 and retains evidence.
+
+Only the first growth from the original apply is supported. A second growth,
+a resumed partial growth, or an expired credential window requires additional
+reconciliation support and is refused. Do not rerun growth after a partial or
+ambiguous result: preserve the state directory and follow the incident procedure.
+The controller and CLI have local verification coverage; live-provider growth
+acceptance remains pending.

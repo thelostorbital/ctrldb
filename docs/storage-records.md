@@ -788,5 +788,5 @@ filesystem record hashes, and guest receipt. Closure rechecks retained records,
 expiry and ownership before release. Only a recorded successful release produces
 a successful result; errors preserve evidence and stop renewal without trying
 to repeat growth. The controller supports only the first growth from the original
-apply and one short-lived credential window. CLI integration and live-provider
-acceptance remain pending.
+apply and one short-lived credential window. `provision grow-execute` exposes this controller only in live-enabled builds;
+live-provider acceptance remains pending.

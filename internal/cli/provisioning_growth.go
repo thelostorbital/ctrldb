@@ -127,7 +127,7 @@ func (run *invocation) provisioningGrowthReview(args []string) int {
 	run.outputf("Monthly forecast: USD %s current + %s increment = %s total; assumptions do not guarantee the final bill.", formatMicros(review.Cost.CurrentMonthlyMicros), formatMicros(review.Cost.IncrementMonthlyMicros), formatMicros(review.Cost.TotalMonthlyMicros))
 	run.outputf("Review: %s; SHA-256 %s; operation %s; expires %s.", *output, digest, review.OperationID, review.ValidUntil.Format(time.RFC3339Nano))
 	run.outputf("Forecasts: %s.current.json and %s.increment.json; evidence: %s.evidence.json.", *output, *output, *output)
-	run.outputf("Inspect all files, then use provision grow-approve with the review hash, environment, operation and explicit consequences. Disk growth execution remains unavailable.")
+	run.outputf("Inspect all files, then use provision grow-approve with the review hash, environment, operation and explicit consequences. Execution with provision grow-execute requires a live-enabled build and fresh admission.")
 	return ExitOK
 }
 
@@ -198,6 +198,6 @@ func (run *invocation) provisioningGrowthApprove(args []string) int {
 		return ExitStalePlan
 	}
 	run.outputf("Recorded local growth consent for %s; approval SHA-256 %s; expires %s.", approval.Scope().OperationID, approval.Scope().EnvelopeSHA256, approval.ValidUntil().Format(time.RFC3339Nano))
-	run.outputf("Execution admission is not established. Disk growth execution remains unavailable.")
+	run.outputf("Execution admission is not established. Execution with provision grow-execute requires a live-enabled build and fresh admission.")
 	return ExitOK
 }

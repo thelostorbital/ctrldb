@@ -179,6 +179,7 @@ func (run *invocation) usage() {
 		"  ctrldb provision restore --state-dir <dir> --review <path> --gcloud <path> --host-runtime <dir> <host release flags> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id>\n" +
 		"  ctrldb provision grow-review --state-dir <dir> --apply-operation <id> --recovery-operation <id> --account <account> --project <project> --new-size-gib <n> --workload <path> --gcloud <path> --output <path>\n" +
 		"  ctrldb provision grow-approve --review <path> --current-forecast <path> --increment-forecast <path> --account <account> --project <project> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id> --accept-irreversible --accept-recurring-charge --approval-out <path>\n" +
+		"  ctrldb provision grow-execute --approval <path> --current-forecast <path> --increment-forecast <path> --state-dir <path> --account <account> --project <project> --gcloud <path>\n" +
 		"  ctrldb provision check-network --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision check-disks --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision escrow-readers --manifest <path> --account <account> --gcloud <path> [--json]\n" +

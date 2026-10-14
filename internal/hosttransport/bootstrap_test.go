@@ -157,6 +157,10 @@ func bootstrapSSH(t *testing.T, digest string, mode string, reply ...func(string
 		}
 		commands <- command.Command
 		_ = req.Reply(true, nil)
+		if strings.HasPrefix(mode, "growth-") {
+			payload <- volumeGrowthSSHReply(ch, conn, mode)
+			return
+		}
 		if strings.HasPrefix(mode, "volume-") {
 			payload <- volumeSSHReply(ch, conn, mode)
 			return

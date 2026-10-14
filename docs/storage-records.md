@@ -439,3 +439,13 @@ IDs to their create responses, exact dispatch hashes, keyless readbacks, and
 successful verification records. The transfer record must reference the
 original host creation evidence and host readback. Distinct account IDs are
 required; historical checks do not establish current account status or IAM.
+
+The growth protection reader reconstructs both original deny-policy UIDs,
+checking their dispatched policy templates, original tag bindings, creation
+windows and verification records. It uses the resulting original configuration
+request for the existing read-only backup configuration and permission-matrix
+observer. Returned evidence is bound to the source records and request, starts
+at the outer read boundary, and expires no later than the access observation.
+Changed records, stale or mismatched access evidence, cancellation and clock
+regression reject the result. This gate does not issue a growth permit or
+replace recovery availability, host readiness, cost review or approval.

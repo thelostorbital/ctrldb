@@ -91,7 +91,8 @@ def observe(root, target):
                             iamConfiguration=m.Bucket.IamConfigurationValue(uniformBucketLevelAccess=m.Bucket.IamConfigurationValue.UniformBucketLevelAccessValue(enabled=True), publicAccessPrevention="enforced"),
                             softDeletePolicy=m.Bucket.SoftDeletePolicyValue(retentionDurationSeconds=0),
                             labels=m.Bucket.LabelsValue(additionalProperties=[m.Bucket.LabelsValue.AdditionalProperty(key=k, value=v) for k, v in sorted(target["labels"].items())]))
-            created = json.loads(encoding.MessageToJson(client.buckets.Insert(m.StorageBucketsInsertRequest(project=target["project"], bucket=body))))
+            with client.JsonResponseModel():
+                created = json.loads(client.buckets.Insert(m.StorageBucketsInsertRequest(project=target["project"], bucket=body)))
             if created.get("name") != bucket or not GENERATION.match(str(created.get("generation", ""))):
                 raise ValueError("unexpected bucket")
             result["created"] = created
@@ -110,7 +111,8 @@ def observe(root, target):
             objects, token, seen = [], None, set()
             while True:
                 request = m.StorageObjectsListRequest(bucket=bucket, prefix=target["prefix"], pageToken=token, maxResults=1000)
-                page = json.loads(encoding.MessageToJson(client.objects.List(request)))
+                with client.JsonResponseModel():
+                    page = json.loads(client.objects.List(request))
                 for item in page.get("items", []):
                     if item.get("bucket") != bucket or not item.get("name", "").startswith(target["prefix"]):
                         raise ValueError("unexpected object")
@@ -127,7 +129,8 @@ def observe(root, target):
             result["objects"] = objects
         elif kind == "object":
             get = m.StorageObjectsGetRequest(bucket=bucket, object=target["name"], generation=int(target["generation"]))
-            meta = summary(json.loads(encoding.MessageToJson(client.objects.Get(get))))
+            with client.JsonResponseModel():
+                meta = summary(json.loads(client.objects.Get(get)))
             if meta["name"] != target["name"] or meta["generation"] != target["generation"] or int(meta["size"]) > MAX_READ:
                 raise ValueError("unexpected object")
             stream = io.BytesIO()
@@ -145,7 +148,8 @@ def observe(root, target):
                     raise ValueError("rewrite did not finish")
                 # ifGenerationMatch=0 creates only: an existing object stops the copy.
                 request = m.StorageObjectsRewriteRequest(sourceBucket=bucket, sourceObject=target["name"], sourceGeneration=int(target["generation"]), destinationBucket=target["destination"], destinationObject=target["name"], ifGenerationMatch=0, rewriteToken=token, object=m.Object())
-                reply = json.loads(encoding.MessageToJson(client.objects.Rewrite(request)))
+                with client.JsonResponseModel():
+                    reply = json.loads(client.objects.Rewrite(request))
                 if reply.get("done"):
                     break
                 token = reply.get("rewriteToken")

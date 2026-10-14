@@ -22,7 +22,7 @@ program = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(program)
 
 BASE = dict(account="operator@example.invalid", project="example-project", bucket="example-project-ctrldb-home", prefix="staging/")
-CREATED = "2026-10-12T01:00:00.000Z"
+CREATED = "2026-10-12T01:00:00.123456789Z"
 
 
 def obj(name, generation="1700000000000001", size="5", bucket=BASE["bucket"]):
@@ -65,12 +65,14 @@ class RestoreStorageTest(unittest.TestCase):
     def test_lists_prefix_across_pages(self):
         out, http = run(dict(kind="objects"), [(200, dict(items=[obj("staging/b")], nextPageToken="t")), (200, dict(items=[obj("staging/a")]))])
         self.assertEqual([o["name"] for o in out["objects"]], ["staging/a", "staging/b"])
+        self.assertTrue(all(o["timeCreated"] == CREATED for o in out["objects"]))
         self.assertEqual(set(out["objects"][0]), {"bucket", "name", "size", "crc32c", "generation", "timeCreated"})
         self.assertEqual(parse_qs(urlparse(http.calls[0][0]).query)["prefix"], ["staging/"])
 
     def test_reads_exact_generation_bounded(self):
         out, http = run(dict(kind="object", name="staging/ctrldb-x.pbm.json", generation="1700000000000001"), [(200, obj("staging/ctrldb-x.pbm.json")), (200, b"hello")])
         self.assertEqual(out["content"], "aGVsbG8=")
+        self.assertEqual(out["object"]["timeCreated"], CREATED)
         for uri, _, _, _ in http.calls:
             self.assertEqual(parse_qs(urlparse(uri).query)["generation"], ["1700000000000001"])
         http = HTTP([(200, obj("staging/big", size=str((1 << 20) + 1)))])
@@ -84,6 +86,7 @@ class RestoreStorageTest(unittest.TestCase):
         replies = [(200, dict(done=False, rewriteToken="tok", totalBytesRewritten="1", objectSize="5")), (200, dict(done=True, resource=obj(target["name"], generation="1800000000000002", bucket=dest)))]
         out, http = run(target, replies)
         self.assertEqual(out["copy"]["bucket"], dest)
+        self.assertEqual(out["copy"]["timeCreated"], CREATED)
         for i, (uri, method, _, _) in enumerate(http.calls):
             self.assertEqual(method, "POST")
             query = parse_qs(urlparse(uri).query)

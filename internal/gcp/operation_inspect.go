@@ -133,7 +133,7 @@ func InspectOperation(ctx context.Context, directory control.StateDirectory, ope
 		}
 	}
 	prefix := "deployment-storage-admission-" + operation
-	if r.WorkflowID == domain.TeardownWorkflowID || r.WorkflowID == domain.RestoreWorkflowID {
+	if r.WorkflowID == domain.TeardownWorkflowID || r.WorkflowID == domain.RestoreWorkflowID || r.WorkflowID == domain.DiskGrowthWorkflowID {
 		prefix = "deployment-operation-" + operation
 	}
 	terminal, hasTerminal := selected[prefix+".deployment-terminal-result.json"]
@@ -145,7 +145,7 @@ func InspectOperation(ctx context.Context, directory control.StateDirectory, ope
 		}
 		r.Gaps = append(r.Gaps, "terminal intent or uncertainty exists without a conclusive local release; inspect the exact remote generation and lineage")
 	} else if hasTerminal && r.State != "invalid-evidence" {
-		if r.ApprovalState == "missing" || !hasIntent || !inspectTerminal(directory, approval, terminal, intent, now.UTC()) {
+		if r.ApprovalState == "missing" || !hasIntent || !inspectTerminal(directory, approval, terminal, intent, now.UTC(), selected) {
 			r.State = "invalid-evidence"
 			r.Gaps = append(r.Gaps, "terminal evidence is missing, corrupt or inconsistent; preserve it for investigation")
 		} else {
@@ -153,6 +153,9 @@ func InspectOperation(ctx context.Context, directory control.StateDirectory, ope
 			var outcome struct{ Outcome string }
 			_ = json.Unmarshal(terminal, &outcome)
 			r.RecordedOutcome = outcome.Outcome
+			if r.WorkflowID == domain.DiskGrowthWorkflowID {
+				r.RecordedOutcome = "verified"
+			}
 			r.Gaps = append(r.Gaps, "historical completion record matches local intent; current ownership, service health and recovery remain unverified")
 		}
 	}
@@ -168,7 +171,7 @@ func InspectOperation(ctx context.Context, directory control.StateDirectory, ope
 	return r, nil
 }
 
-func inspectTerminal(dir control.StateDirectory, approval control.DeploymentApproval, terminal, intent []byte, now time.Time) bool {
+func inspectTerminal(dir control.StateDirectory, approval control.DeploymentApproval, terminal, intent []byte, now time.Time, records map[string][]byte) bool {
 	if approval.WorkflowID() == domain.ProvisioningWorkflowID {
 		r, err := readStatusRecords(dir, approval.Scope().OperationID, now)
 		var i struct {
@@ -212,6 +215,13 @@ func inspectTerminal(dir control.StateDirectory, approval control.DeploymentAppr
 		}
 		schema, operation, releasedHash, released, completed = c.Schema, c.OperationID, c.ReleasedSHA256, c.Released, c.CompletedAt
 		outcome, _ = json.Marshal(c.Outcomes)
+	case domain.DiskGrowthWorkflowID:
+		var c deploymentDiskGrowthCompletionRecord
+		if decodeVersionJSON(terminal, &c) != nil || c.Schema != "DeploymentDiskGrowthCompletionV1" || !inspectDiskGrowthOutcome(records, approval, c.Outcome, i.RecordedAt) {
+			return false
+		}
+		schema, operation, releasedHash, released, completed = c.Schema, c.OperationID, c.ReleasedSHA256, c.Released, c.CompletedAt
+		outcome, _ = json.Marshal(c.Outcome)
 	case domain.RestoreWorkflowID:
 		var c struct {
 			Schema, OperationID, Outcome, ReleasedSHA256 string

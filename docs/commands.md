@@ -967,4 +967,7 @@ a resumed partial growth, or an expired credential window requires additional
 reconciliation support and is refused. Do not rerun growth after a partial or
 ambiguous result: preserve the state directory and follow the incident procedure.
 The controller and CLI have local verification coverage; live-provider growth
-acceptance remains pending.
+acceptance remains pending. Use `operation inspect --state-dir "$STATE"
+--operation "$GROWTH_OPERATION"` to check saved growth completion against its
+approval, resize evidence and filesystem receipts. This remains a local report;
+it cannot authorize a retry or establish current provider state.

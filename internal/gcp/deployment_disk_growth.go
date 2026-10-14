@@ -40,6 +40,13 @@ type DeploymentDiskGrowthResult struct {
 	Released         bool                              `json:"released"`
 }
 
+type deploymentDiskGrowthCompletionRecord struct {
+	Schema, OperationID, ReleasedSHA256 string
+	Released                            control.ProviderObjectDescriptorV1
+	Outcome                             DeploymentDiskGrowthResult
+	CompletedAt                         time.Time
+}
+
 // GrowDeploymentDisk performs the first growth of the original data disk.
 // Each stage is single attempt and continuously owned. Failure preserves the
 // held lock and all available evidence; it never retries resize or XFS growth.
@@ -176,12 +183,7 @@ func (c *ReadClient) finishDiskGrowth(ctx context.Context, approval control.Depl
 		_ = journal.write("deployment-terminal-uncertain", struct{ Schema string }{"DeploymentTerminalUncertainV1"})
 		return result, fmt.Errorf("%w: lock release uncertain", errDiskResize)
 	}
-	if err = journal.write("deployment-terminal-result", struct {
-		Schema, OperationID, ReleasedSHA256 string
-		Released                            control.ProviderObjectDescriptorV1
-		Outcome                             DeploymentDiskGrowthResult
-		CompletedAt                         time.Time
-	}{"DeploymentDiskGrowthCompletionV1", approval.Scope().OperationID, released.SHA256, released.Descriptor, result, c.clock().UTC()}); err != nil {
+	if err = journal.write("deployment-terminal-result", deploymentDiskGrowthCompletionRecord{"DeploymentDiskGrowthCompletionV1", approval.Scope().OperationID, released.SHA256, released.Descriptor, result, c.clock().UTC()}); err != nil {
 		return result, err
 	}
 	result.Released = true

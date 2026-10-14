@@ -36,7 +36,7 @@ func growthFilesystemConnection(t *testing.T, signer ssh.Signer, mode, fault str
 			done <- err
 			return
 		}
-		defer raw.Close()
+		defer func() { _ = raw.Close() }()
 		_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
 		config := &ssh.ServerConfig{NoClientAuth: true}
 		config.AddHostKey(signer)
@@ -45,7 +45,7 @@ func growthFilesystemConnection(t *testing.T, signer ssh.Signer, mode, fault str
 			done <- err
 			return
 		}
-		defer server.Close()
+		defer func() { _ = server.Close() }()
 		go ssh.DiscardRequests(requests)
 		incoming, ok := <-channels
 		if !ok || incoming.ChannelType() != "session" {
@@ -57,7 +57,7 @@ func growthFilesystemConnection(t *testing.T, signer ssh.Signer, mode, fault str
 			done <- err
 			return
 		}
-		defer ch.Close()
+		defer func() { _ = ch.Close() }()
 		exec, ok := <-reqs
 		var command struct{ Command string }
 		if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &command) != nil || !strings.Contains(command.Command, " "+mode+" ") {
@@ -183,11 +183,8 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 				t.Fatal(err)
 			}
 			resizedJournal.consumed, resizedJournal.confirmationAttempted = true, true
-			resizedJournal.submitted = &diskResizeSubmission{target: target}
 			resizedJournal.growthGate = gate
-			if err := resizedJournal.write("verified", struct{ Schema string }{"SyntheticResizeVerified"}); err != nil {
-				t.Fatal(err)
-			}
+			growthInspectionResizeRecords(t, resizedJournal, now, until)
 			capacity := HostDiskCapacityBinding{attachment: HostDiskBinding{target: b.source.host, observedAt: now, validUntil: until}, boot: b.source.boot, data: HostDiskCapacity{f.next, b.source.data.Type}}
 			resized := diskGrowthResizeConfirmation{resizedJournal, diskResizeObservation{operation: []byte(`{}`), capacity: capacity, observedAt: now, validUntil: until}}
 			if fault == "cloud expired" {
@@ -324,7 +321,7 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 				if _, err := complete.result(a, complete.verifiedAt.Add(-time.Nanosecond)); err == nil {
 					t.Fatal("backdated completion")
 				}
-				closure := &deploymentWriteJournalFiles{directory: directory, directoryInfo: j.directoryInfo, prefix: "closure", records: map[string]deploymentLockJournalFile{}}
+				closure := &deploymentWriteJournalFiles{directory: directory, directoryInfo: j.directoryInfo, prefix: "deployment-operation-" + a.Scope().OperationID, records: map[string]deploymentLockJournalFile{}}
 				if fault == "closure cancel" {
 					cancel()
 				}
@@ -345,6 +342,7 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 					if _, err := owner.Observe(context.Background()); err == nil {
 						t.Fatal("owner remained held after release")
 					}
+					checkGrowthOperationInspection(t, directory, a, clock())
 				} else if closeErr == nil || closed.Released || len(closure.records["deployment-terminal-intent"].data) != 0 || len(closure.records["deployment-terminal-result"].data) != 0 {
 					t.Fatal("unsafe closure", closeErr)
 				}

@@ -475,8 +475,8 @@ and preserves each quote with the workload and original source binding. The
 initial replica minimum includes all four recovery secrets, the application CA
 and every application credential sink in each configured location. A forecast
 covering recovery escrow alone is refused. This remains a minimum only; current
-secret versions and future workload coverage still require validation. The two subtotals remain
-partial groups, with no authority to spend or expand a disk.
+secret versions and future workload coverage still require validation. The two
+subtotals remain partial groups, with no authority to spend or expand a disk.
 
 The internal secret-inventory parser counts every enabled and disabled version
 replica, including versions whose scheduled destruction time has passed but
@@ -788,5 +788,6 @@ filesystem record hashes, and guest receipt. Closure rechecks retained records,
 expiry and ownership before release. Only a recorded successful release produces
 a successful result; errors preserve evidence and stop renewal without trying
 to repeat growth. The controller supports only the first growth from the original
-apply and one short-lived credential window. `provision grow-execute` exposes this controller only in live-enabled builds;
-live-provider acceptance remains pending.
+apply and one short-lived credential window. `provision grow-execute` exposes
+this controller only in live-enabled builds; live-provider acceptance remains
+pending.

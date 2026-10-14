@@ -313,3 +313,41 @@ func TestVolumeGrowthVerificationUsesSeparateReadOnlySession(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoricalVolumeGrowthValidationDoesNotRenewAuthority(t *testing.T) {
+	access := BootstrapRequest{SSH: Request{Stack: "/opt/ctrldb-test", ExpiresAt: time.Now().UTC().Add(-time.Minute).Truncate(time.Second)}, OperationID: "op-0123456789abcdef", Project: "example-project", Zone: "us-central1-a", InstanceID: "12345"}
+	request := growthRequest(access)
+	grown := growthResult(request)
+	verified := grown
+	verified.Schema = "HostVolumeGrowthVerifiedV1"
+	if request.valid(time.Now().UTC()) || !ValidHistoricalVolumeGrowth(request, grown, verified) {
+		t.Fatal("historical growth validation renewed authority or refused matching records")
+	}
+	for _, fault := range []string{"request", "original receipt", "size", "schema", "mount", "geometry", "device", "hash"} {
+		r, g, v := request, grown, verified
+		switch fault {
+		case "request":
+			r.OperationID = r.OriginalRequest.OperationID
+		case "original receipt":
+			r.OriginalReceipt.UnitSHA256 = strings.Repeat("f", 64)
+		case "size":
+			g.NewSizeBytes++
+		case "schema":
+			g.Schema = v.Schema
+		case "mount":
+			v.MountID = "124"
+		case "geometry":
+			g.DataBlocks--
+			v.DataBlocks--
+		case "device":
+			g.Device = "arbitrary"
+			v.Device = "arbitrary"
+		case "hash":
+			g.RequestSHA256 = strings.Repeat("f", 64)
+			v.RequestSHA256 = g.RequestSHA256
+		}
+		if ValidHistoricalVolumeGrowth(r, g, v) {
+			t.Fatal("invalid historical growth", fault)
+		}
+	}
+}

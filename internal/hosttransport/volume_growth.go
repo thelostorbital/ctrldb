@@ -193,6 +193,17 @@ func validVolumeGrowthReceipt(receipt VolumeGrowthReceipt, request VolumeGrowthR
 	return err == nil && receipt.Schema == schema && receipt.RequestSHA256 == bootstrapDigest(raw) && receipt.FilesystemUUID == request.OriginalRequest.FilesystemUUID && volumeKernelDevice.MatchString(receipt.Device) && positiveVolumeNumber(receipt.MountID) && receipt.OldSizeBytes == request.OldSizeBytes && receipt.NewSizeBytes == request.NewSizeBytes && receipt.BlockSize == 4096 && receipt.DataBlocks == size/4096
 }
 
+// ValidHistoricalVolumeGrowth checks saved request/receipt consistency only.
+// It does not observe a host or renew expired execution authority.
+func ValidHistoricalVolumeGrowth(request VolumeGrowthRequest, grown, verified VolumeGrowthReceipt) bool {
+	if !request.valid(request.ExpiresAt.Add(-time.Nanosecond)) || !validVolumeGrowthReceipt(grown, request, "HostVolumeGrownV1") {
+		return false
+	}
+	expected := grown
+	expected.Schema = "HostVolumeGrowthVerifiedV1"
+	return verified == expected
+}
+
 func runVolumeGrowth(ctx context.Context, conn net.Conn, access Request, request VolumeGrowthRequest, mode, expected string) (VolumeGrowthReceipt, error) {
 	fail := func() (VolumeGrowthReceipt, error) { return VolumeGrowthReceipt{}, errHostVolumeGrowth }
 	if ctx == nil || ctx.Err() != nil || !validVolumeGrowthAccess(access, request, time.Now().UTC()) || (mode != "grow" && mode != "verify" && mode != "inspect") || ((mode == "grow" || mode == "inspect") && expected != "-") || (mode == "verify" && !digestPattern.MatchString(expected)) {
@@ -242,9 +253,10 @@ func runVolumeGrowth(ctx context.Context, conn net.Conn, access Request, request
 	}
 	canonical, err := json.Marshal(receipt)
 	schema := "HostVolumeGrownV1"
-	if mode == "verify" {
+	switch mode {
+	case "verify":
 		schema = "HostVolumeGrowthVerifiedV1"
-	} else if mode == "inspect" {
+	case "inspect":
 		schema = "HostVolumeGrowthInspectedV1"
 	}
 	if err != nil || !bytes.Equal(response, append(canonical, '\n')) || !validVolumeGrowthReceipt(receipt, request, schema) {

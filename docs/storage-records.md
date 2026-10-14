@@ -483,3 +483,11 @@ all six fresh scoped rates, even for zero traffic or log usage. Idle allocations
 still incur forecast charges. Receipts retain the router request and monthly
 assumptions; actual allocations, restore concurrency, internet transfer and
 complete workload coverage remain separate checks.
+
+Growth storage-cost evidence requires an explicit full-calendar-month forecast
+for every original bucket. It prices live, noncurrent and soft-deleted bytes
+plus Class A and Class B operations with fresh regional Standard storage rates.
+Missing buckets, extra buckets and missing rates (even at zero usage) refuse the
+subtotal. Each receipt preserves the original profile and per-bucket quantities;
+inventory, future backup growth and retention tails remain separate coverage
+checks before a complete deployment estimate can authorize growth.

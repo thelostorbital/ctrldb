@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -63,11 +64,24 @@ func matchSubmittedNetworkAttachments(raw []byte, s networkSubmission, op networ
 	if w.Description != expected.Description || w.ID != s.networkID || w.Name != s.networkName || !computeSelfLinkMatches(w.SelfLink, "projects/"+s.target.Project+"/global/networks/"+s.networkName) || w.Created.IsZero() || w.Created.Before(s.dispatchedAt) || w.Created.After(op.EndTime) || w.Auto == nil || *w.Auto || w.Routing.Mode != "REGIONAL" || len(w.Subnets) != len(attachments) || len(w.Peerings) != 0 || w.IPv4Range != "" || w.FirewallPolicy != "" {
 		return nil, errNetworkInsert
 	}
-	for i, path := range attachments {
-		if !computeSelfLinkMatches(w.Subnets[i], path) {
+	// The provider lists subnetworks in no fixed order (live: newest first).
+	// Each expected subnet must appear exactly once; the receipt keeps them
+	// sorted so later readbacks compare equal whatever order they return.
+	matched := make([]bool, len(w.Subnets))
+	for _, path := range attachments {
+		found := false
+		for j, subnet := range w.Subnets {
+			if !matched[j] && computeSelfLinkMatches(subnet, path) {
+				matched[j], found = true, true
+				break
+			}
+		}
+		if !found {
 			return nil, errNetworkInsert
 		}
 	}
+	w.Subnets = slices.Clone(w.Subnets)
+	slices.Sort(w.Subnets)
 	// The API documents 1460 when MTU is omitted. Preserve omission in the
 	// receipt so subsequent readback must reproduce the same representation.
 	// https://docs.cloud.google.com/compute/docs/reference/rest/v1/networks/get

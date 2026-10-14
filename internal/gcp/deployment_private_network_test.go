@@ -110,7 +110,8 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 		subnet := map[string]any{"id": id, "name": body.Name, "selfLink": path, "region": region, "network": state.Network["selfLink"], "creationTimestamp": at, "description": body.Description, "ipCidrRange": body.CIDR, "privateIpGoogleAccess": true, "purpose": body.Purpose, "stackType": body.StackType}
 		attachments := []string{path}
 		if state.Subnet != nil {
-			attachments = []string{state.Subnet["selfLink"].(string), path}
+			// Like the live provider, newest first (observed 2026-10-14).
+			attachments = []string{path, state.Subnet["selfLink"].(string)}
 		}
 		state.Network["subnetworks"] = attachments
 		state.Routes = append(state.Routes, map[string]any{"id": routeID, "name": "default-route-example-" + suffix, "selfLink": base + "global/routes/default-route-example-" + suffix, "network": state.Network["selfLink"], "creationTimestamp": at, "destRange": body.CIDR, "nextHopNetwork": state.Network["selfLink"], "priority": 0, "tags": []string{}})

@@ -31,6 +31,9 @@ type diskGrowthRecovery struct {
 	verifiedAt, validUntil time.Time
 	originalObjects        []RestoreObject
 	bucket                 control.BucketDescriptor
+	replica                string
+	base                   hostmongo.Timestamp
+	point                  uint32
 }
 
 type growthRestoreCompletion struct {
@@ -209,7 +212,7 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 	if err != nil {
 		return fail()
 	}
-	return &diskGrowthRecovery{records, review, backupHash(bundle), verified, until, originalObjects, bucket}, nil
+	return &diskGrowthRecovery{records, review, backupHash(bundle), verified, until, originalObjects, bucket, runner.Request.ReplicaSet, c.Result.Restores[0].Backup.LastWrite, c.Result.Restores[1].Restore.Intent.OplogSeconds}, nil
 }
 
 func readGrowthRestoreEnrollment(s *diskGrowthSource, review provision.RestoreReview) ([]byte, hostoperation.RunnerInput, error) {

@@ -409,3 +409,14 @@ the rehearsal review. These files
 remain in the original deployment's custody checks; a status summary cannot
 replace them. The descriptor identifies the bucket for fresh reads and does not
 by itself prove current protection or backup availability.
+
+The internal disk-growth availability reader brackets a generation-pinned PBM
+metadata read with two fresh storage observations. Every rehearsed file under
+the selected backup must remain live at its original generation, size, CRC and
+creation time. Metadata must identify the same backup, source member and full
+last-write timestamp, with dump and oplog paths inside that backup. Rehearsed
+PITR chunks must cover the verified restore point without a timestamp-increment
+gap. The required file and bucket observations must remain unchanged across
+both reads; unrelated new backup objects may appear. The evidence expires at
+the earlier of the read window or rehearsal-age limit. Current protection,
+permissions, cost review and mutation admission remain separate prerequisites.

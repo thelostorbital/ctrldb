@@ -14,7 +14,24 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/provision"
 )
+
+func growthRecoveryMetadata(t *testing.T, review provision.RestoreReview, replica string) ([]byte, retentionObject) {
+	t.Helper()
+	m, o, _ := retentionMetadataFixture()
+	last := review.Backup.LastWriteSeconds
+	m.OPID, m.Name = strings.TrimPrefix(review.Backup.Name, "ctrldb-"), review.Backup.Name
+	m.Start, m.Completed = int64(last)-30, int64(last)+30
+	m.First, m.Last = retentionPBMTime{last - 20, 1}, retentionPBMTime{last, 0}
+	m.Size, m.Uncompressed = 400, 400
+	m.Store.GCS.Bucket, m.Store.GCS.Prefix = review.Source.Bucket, strings.TrimSuffix(review.Source.Prefix, "/")
+	m.Replsets[0] = retentionPBMMember{Name: replica, Node: review.Source.Member, PBMVersion: m.PBMVersion, MongoVersion: m.MongoVersion, Status: "done", Start: m.Start, Completed: m.Completed, First: m.First, Last: m.Last, Size: 400, Uncompressed: 400}
+	m.Replsets[0].BackupName = review.Backup.Name + "/" + replica + "/metadata.json"
+	m.Replsets[0].OplogName = review.Backup.Name + "/" + replica + "/oplog"
+	o.Name, o.Generation, o.TimeCreated = review.Backup.MetadataObject, review.Backup.MetadataGeneration, review.Backup.MetadataCreated.Format(time.RFC3339Nano)
+	return retentionMetadataBytes(t, m, o)
+}
 
 func growthRecoveryCopies(t *testing.T, s *diskGrowthSource, a control.DeploymentApproval, at time.Time) []byte {
 	t.Helper()
@@ -27,11 +44,25 @@ func growthRecoveryCopies(t *testing.T, s *diskGrowthSource, a control.Deploymen
 		t.Fatal(err)
 	}
 	prefix := strings.TrimSuffix(review.Source.Prefix, "/") + "/"
+	var manifest struct {
+		Spec struct {
+			MongoDB struct {
+				ReplicaSet string `json:"replicaSet"`
+			} `json:"mongodb"`
+		} `json:"spec"`
+	}
+	if json.Unmarshal(target.Configuration.Manifest().JSON(), &manifest) != nil {
+		t.Fatal("replica fixture")
+	}
+	replica := manifest.Spec.MongoDB.ReplicaSet
+	metadata, object := growthRecoveryMetadata(t, review, replica)
+	start := time.Unix(int64(review.Backup.LastWriteSeconds), 0).UTC()
+	chunk := prefix + "pbmPitr/" + replica + "/" + start.Format("20060102") + "/" + start.Format("20060102150405") + "-0." + start.Add(2*time.Minute).Format("20060102150405") + "-0.oplog.s2"
 	listing := growthRestoreCopyListing{"RestoreCopyListingV1", []RestoreObject{
-		{Bucket: review.Source.Bucket, Name: review.Backup.MetadataObject, Size: "100", CRC32C: "AAAAAA==", Generation: review.Backup.MetadataGeneration, TimeCreated: review.Backup.MetadataCreated},
-		{Bucket: review.Source.Bucket, Name: prefix + review.Backup.Name + "/dump.s2", Size: "400", CRC32C: "AAAAAA==", Generation: "457", TimeCreated: review.Backup.MetadataCreated.Add(-time.Second)},
-		{Bucket: review.Source.Bucket, Name: prefix + "pbmPitr/chunk.s2", Size: "500", CRC32C: "AAAAAA==", Generation: "458", TimeCreated: review.Backup.MetadataCreated},
-	}, 1000}
+		{Bucket: review.Source.Bucket, Name: review.Backup.MetadataObject, Size: object.Size, CRC32C: object.CRC32C, Generation: review.Backup.MetadataGeneration, TimeCreated: review.Backup.MetadataCreated},
+		{Bucket: review.Source.Bucket, Name: prefix + review.Backup.Name + "/" + replica + "/metadata.json", Size: "400", CRC32C: "AAAAAA==", Generation: "457", TimeCreated: review.Backup.MetadataCreated.Add(-time.Second)},
+		{Bucket: review.Source.Bucket, Name: chunk, Size: "500", CRC32C: "AAAAAA==", Generation: "458", TimeCreated: review.Backup.MetadataCreated},
+	}, int64(len(metadata)) + 900}
 	verified := growthRestoreCopyVerified{Schema: "RestoreCopyVerifiedV1"}
 	opPrefix := "deployment-operation-" + review.OperationID
 	growthSourceWrite(t, s.directory, opPrefix+".restore-copy-listing.json", listing)

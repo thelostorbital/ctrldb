@@ -512,6 +512,17 @@ coverage of future workload.
 
 Growth network-cost evidence separately prices network-log generation, storage
 and retention, plus explicit NAT VM time, external-IP time and processed bytes.
+The NAT inventory reader resolves the original router from successful creation
+and verification records, matches the planned request and the VM's original
+network custody, and rechecks that exact router twice. Authenticated project
+checks bracket two canonical allocation inventories. Both in-use and unused
+allocations contribute to the conservative address floor; errors, replacement,
+drift, stale evidence and changed source files stop observation. The reader does
+not access or mutate database data. Binding this floor into monthly cost review
+remains pending; the reader alone does not authorize growth. See
+[Cloud NAT pricing](https://cloud.google.com/nat/pricing) for address and gateway
+billing dimensions.
+
 It derives the router and audit-log regions from the original plan and requires
 all six fresh scoped rates, even for zero traffic or log usage. Idle allocations
 still incur forecast charges. Receipts retain the router request and monthly

@@ -89,3 +89,27 @@ func TestRetentionStorageRejectsCorruptionAndForeignScope(t *testing.T) {
 		})
 	}
 }
+
+func TestRetentionStorageRequiredSoftListingMustBeComplete(t *testing.T) {
+	target, snapshot, now := retentionStorageFixture()
+	target.RequireSoftDeleted = true
+	snapshot.retentionStorageTarget = target
+	snapshot.BucketState.SoftDeleteSeconds = "0"
+	snapshot.Objects[0].SoftDeleteTime = "2026-10-14T03:00:00Z"
+	snapshot.Objects[0].HardDeleteTime = "2026-10-21T03:00:00Z"
+	raw, _ := json.Marshal(snapshot)
+	if _, err := parseRetentionStorage(raw, target, now); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.SoftDeletedComplete = false
+	raw, _ = json.Marshal(snapshot)
+	if _, err := parseRetentionStorage(raw, target, now); err == nil {
+		t.Fatal("partial required listing accepted")
+	}
+	snapshot.SoftDeletedComplete = true
+	snapshot.RequireSoftDeleted = false
+	raw, _ = json.Marshal(snapshot)
+	if _, err := parseRetentionStorage(raw, target, now); err == nil {
+		t.Fatal("different target accepted")
+	}
+}

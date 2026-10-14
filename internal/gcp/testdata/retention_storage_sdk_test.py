@@ -75,6 +75,29 @@ class RetentionStorageTest(unittest.TestCase):
         self.assertFalse(out["softDeletedComplete"])
         self.assertEqual(len(http.calls), 3)
 
+    def test_required_soft_listing_does_not_infer_zero_from_disabled_policy(self):
+        target = dict(TARGET, requireSoftDeleted=True)
+        bucket = dict(BUCKET, softDeletePolicy=dict(retentionDurationSeconds="0"))
+        soft = obj("old/deleted", softDeleteTime="2026-10-14T03:00:00Z", hardDeleteTime="2026-10-21T03:00:00Z")
+        http = HTTP([(200, bucket), (200, {}), (200, dict(items=[soft])), (200, bucket)])
+        with sdk(http):
+            out = json.loads(reader.observe(ROOT, target))
+        self.assertTrue(out["softDeletedComplete"])
+        self.assertTrue(out["requireSoftDeleted"])
+        self.assertEqual(len(out["objects"]), 1)
+        query = parse_qs(urlparse(http.calls[2][0]).query)
+        self.assertEqual([v.lower() for v in query["softDeleted"]], ["true"])
+        self.assertFalse(http.replies)
+        for status in (400, 403, 503):
+            http = HTTP([(200, bucket), (200, {}), (status, dict(error=dict(code=status)))])
+            with self.subTest(status=status), sdk(http), self.assertRaises(Exception):
+                reader.observe(ROOT, target)
+            self.assertFalse(http.replies)
+        for invalid in (False, 1, "true", None):
+            with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(ValueError):
+                reader.observe(ROOT, dict(TARGET, requireSoftDeleted=invalid))
+            get.assert_not_called()
+
     def test_identity_nanoseconds_permissions_and_drift_refuse(self):
         foreign = dict(BUCKET, timeCreated="2026-10-14T01:00:00.123456788Z")
         changed = dict(BUCKET, metageneration="2")

@@ -21,12 +21,13 @@ var sdkRetentionStorageProgram string
 var errRetention = errors.New("retention preview unavailable; preserve backups and investigate incomplete evidence")
 
 type retentionStorageTarget struct {
-	Account       string `json:"account"`
-	Project       string `json:"project"`
-	ProjectNumber string `json:"projectNumber"`
-	Bucket        string `json:"bucket"`
-	Generation    string `json:"generation"`
-	CreatedAt     string `json:"createdAt"`
+	Account            string `json:"account"`
+	Project            string `json:"project"`
+	ProjectNumber      string `json:"projectNumber"`
+	Bucket             string `json:"bucket"`
+	Generation         string `json:"generation"`
+	CreatedAt          string `json:"createdAt"`
+	RequireSoftDeleted bool   `json:"requireSoftDeleted,omitempty"`
 }
 
 func (t retentionStorageTarget) valid() bool {
@@ -109,7 +110,7 @@ func parseRetentionStorage(raw []byte, t retentionStorageTarget, now time.Time) 
 	created, ok := retentionTime(b.CreatedAt)
 	expected, _ := retentionTime(t.CreatedAt)
 	soft, e := strconv.ParseInt(b.SoftDeleteSeconds, 10, 64)
-	if !ok || !created.Equal(expected) || created.After(now) || b.Name != t.Bucket || b.Generation != t.Generation || b.ProjectNumber != t.ProjectNumber || !validNetworkID(b.Metageneration) || !teardownRegionPattern.MatchString(b.Location) || b.StorageClass != "STANDARD" || e != nil || soft < 0 || strconv.FormatInt(soft, 10) != b.SoftDeleteSeconds || s.SoftDeletedComplete != (soft > 0) {
+	if !ok || !created.Equal(expected) || created.After(now) || b.Name != t.Bucket || b.Generation != t.Generation || b.ProjectNumber != t.ProjectNumber || !validNetworkID(b.Metageneration) || !teardownRegionPattern.MatchString(b.Location) || b.StorageClass != "STANDARD" || e != nil || soft < 0 || strconv.FormatInt(soft, 10) != b.SoftDeleteSeconds || s.SoftDeletedComplete != (soft > 0 || t.RequireSoftDeleted) {
 		return fail()
 	}
 	if b.RetentionPolicy != (retentionBucketPolicy{}) {

@@ -33,8 +33,11 @@ def stamp(value):
 
 
 def validate(t):
-    if set(t) != {"account", "project", "projectNumber", "bucket", "generation", "createdAt"} or not all(isinstance(v, str) for v in t.values()):
+    required = {"account", "project", "projectNumber", "bucket", "generation", "createdAt"}
+    if set(t) - {"requireSoftDeleted"} != required or not all(isinstance(t[k], str) for k in required):
         raise ValueError("invalid target")
+    if "requireSoftDeleted" in t and t["requireSoftDeleted"] is not True:
+        raise ValueError("invalid completeness requirement")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+%-]*@[A-Za-z0-9.-]+", t["account"]) or not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", t["project"]):
         raise ValueError("invalid account or project")
     if not BUCKET.fullmatch(t["bucket"]) or not DECIMAL.fullmatch(t["generation"]) or not DECIMAL.fullmatch(t["projectNumber"]):
@@ -130,8 +133,10 @@ def observe(root, target):
         before = bucket()
         objects, identities = [], set()
         # A disabled soft-delete policy cannot certify absence of older soft
-        # deleted generations. Report that scope as unknown; never invent zero.
-        soft_complete = int(before["softDeleteSeconds"]) > 0
+        # deleted generations. Normal previews report that scope as unknown.
+        # Cost admission requests a successful listing regardless of policy;
+        # unsupported/denied requests fail without a zero-byte fallback.
+        soft_complete = int(before["softDeleteSeconds"]) > 0 or target.get("requireSoftDeleted", False)
         for soft in ([False, True] if soft_complete else [False]):
             token, seen = None, set()
             for _ in range(32):

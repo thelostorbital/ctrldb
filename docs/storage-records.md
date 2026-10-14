@@ -575,3 +575,12 @@ readbacks. Verification must precede deployment completion, and project numbers
 must match the source deployment. Exact creation bytes enter the source integrity
 checks. These identities are inputs for fresh storage observations; they do not
 establish current retention, complete retained-byte coverage, or write authority.
+
+The retained-storage reader has an explicit `requireSoftDeleted` mode for cost
+coverage. It requires a successful, fully paginated soft-deleted-object listing
+even when the current policy duration is zero. Unsupported, denied, or failed
+listings return no complete observation. Ordinary retention previews continue
+to report disabled-policy soft-deleted scope as unknown. A disabled policy alone
+cannot establish zero retained bytes: [existing soft-deleted objects retain their
+previous duration](https://docs.cloud.google.com/storage/docs/use-soft-delete),
+and the [listing API requires a soft-delete policy](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/list).

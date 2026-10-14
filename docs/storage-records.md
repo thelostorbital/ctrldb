@@ -488,6 +488,14 @@ replica order and project-ID aliases. This parser alone proves neither complete
 pagination nor freshness; the bounded provider observation and forecast binding
 remain required before its counts can authorize a cost decision.
 
+Growth's historical-basis loader now includes every recovery and application
+secret's original intent, create response, verification attempt and verified
+result before freezing the source digest. It matches the exact planned request,
+original approval/ownership, successful transport, bounded timestamps, original
+VM dependency and provider creation metadata. Missing, changed or inconsistent
+records block review. These identities establish historical custody only; fresh
+secret/version reads and their forecast-floor binding remain separate work.
+
 Growth network-cost evidence separately prices network-log generation, storage
 and retention, plus explicit NAT VM time, external-IP time and processed bytes.
 It derives the router and audit-log regions from the original plan and requires

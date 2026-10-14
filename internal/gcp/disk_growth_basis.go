@@ -18,6 +18,7 @@ type diskGrowthBasis struct {
 	recovery                      *diskGrowthRecovery
 	protection                    BackupConfigurationRequest
 	storage                       []growthRetainedTarget
+	secrets                       []growthSecretTarget
 	sourceSHA, recoveryRecordsSHA string
 }
 
@@ -43,6 +44,11 @@ func readDiskGrowthBasis(directory control.StateDirectory, applyOperation, recov
 	if err != nil {
 		return fail()
 	}
+	stage = "original secret identities"
+	secrets, err := source.originalSecrets()
+	if err != nil {
+		return fail()
+	}
 	stage = "historical record integrity"
 	files, err := json.Marshal(source.files)
 	if err != nil {
@@ -52,7 +58,7 @@ func readDiskGrowthBasis(directory control.StateDirectory, applyOperation, recov
 	if err != nil {
 		return fail()
 	}
-	basis := &diskGrowthBasis{source, recovery, protection, storage, backupHash(files), backupHash(records)}
+	basis := &diskGrowthBasis{source, recovery, protection, storage, secrets, backupHash(files), backupHash(records)}
 	if !basis.current(now) {
 		return fail()
 	}

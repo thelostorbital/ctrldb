@@ -30,6 +30,7 @@ func growthReviewFixture(t *testing.T) growthReviewFixtureInputs {
 	source, recoveryOp, now := growthRecoveryFixture(t)
 	growthRecoveryProtection(t, source)
 	growthInitialBucketRecords(t, source)
+	growthOriginalSecretRecords(t, source)
 	basis, err := readDiskGrowthBasis(source.directory, source.approval.Scope().OperationID, recoveryOp, now)
 	if err != nil {
 		t.Fatal(err)

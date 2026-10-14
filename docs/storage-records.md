@@ -584,3 +584,14 @@ to report disabled-policy soft-deleted scope as unknown. A disabled policy alone
 cannot establish zero retained bytes: [existing soft-deleted objects retain their
 previous duration](https://docs.cloud.google.com/storage/docs/use-soft-delete),
 and the [listing API requires a soft-delete policy](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/list).
+
+Growth retained-storage evidence resolves all four original bucket incarnations
+before recording the source digest. It brackets two complete inventories per
+bucket with project-identity reads and rejects drift, cancellation, expiry or
+changed source records. Every prefix and retained generation contributes to the
+capacity floors, including held objects. Standard capacity is counted separately
+for live, noncurrent and soft-deleted objects; Archive is supported only in the
+audit bucket. Other storage classes stop the check. Forecasts must cover every
+observed billed state and all retained home/DR bytes in their starting totals;
+future backup bytes remain additional workload assumptions. This evidence grants
+no deletion credit and does not establish complete future workload coverage.

@@ -401,3 +401,11 @@ dispatches under the rehearsal's ownership before the storage permit. Missing,
 reordered, oversized or contradictory copy records fail the gate. This traces
 the restored bytes to original source object generations for a separate fresh
 availability check.
+The recovery reader also requires the source bucket's original intent, response,
+verification attempt and verified result. Its generation and creation time must
+agree across the original provider response and verified descriptor, under the
+approved creation request and recorded ownership. The generation must also match
+the rehearsal review. These files
+remain in the original deployment's custody checks; a status summary cannot
+replace them. The descriptor identifies the bucket for fresh reads and does not
+by itself prove current protection or backup availability.

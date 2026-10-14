@@ -206,6 +206,7 @@ func growthRecoveryFixture(t *testing.T) (*diskGrowthSource, string, time.Time) 
 		t.Fatal(err)
 	}
 	a, review := growthRecoveryReview(t, source)
+	growthRecoveryBucket(t, source, "backup")
 	growthSourceWrite(t, dir, "deployment-approval-"+review.OperationID+".json", json.RawMessage(a.JSON()))
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {

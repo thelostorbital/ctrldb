@@ -30,6 +30,7 @@ type diskGrowthRecovery struct {
 	digest                 string
 	verifiedAt, validUntil time.Time
 	originalObjects        []RestoreObject
+	bucket                 control.BucketDescriptor
 }
 
 type growthRestoreCompletion struct {
@@ -84,6 +85,11 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 		return fail()
 	}
 
+	stage = "original protected backup bucket"
+	bucket, err := source.originalBackupBucket("backup")
+	if err != nil || bucket.Identity.Name != review.Source.Bucket || fmt.Sprint(bucket.Generation) != review.Source.BucketGeneration || bucket.TimeCreated.After(review.Backup.MetadataCreated) {
+		return fail()
+	}
 	stage = "completed rehearsal and release"
 	var completion growthRestoreCompletion
 	prefix := "deployment-operation-" + operation
@@ -196,13 +202,14 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 	// Bind the full checked snapshot, including its signed permits and original
 	// enrollment, rather than a bare self-reported completion flag.
 	bundle, err := json.Marshal(struct {
-		Schema  string
-		Records map[string][]byte
-	}{"DiskGrowthRecoveryRecordsV1", records.files})
+		Schema         string
+		Records        map[string][]byte
+		OriginalBucket control.BucketDescriptor
+	}{"DiskGrowthRecoveryRecordsV2", records.files, bucket})
 	if err != nil {
 		return fail()
 	}
-	return &diskGrowthRecovery{records, review, backupHash(bundle), verified, until, originalObjects}, nil
+	return &diskGrowthRecovery{records, review, backupHash(bundle), verified, until, originalObjects, bucket}, nil
 }
 
 func readGrowthRestoreEnrollment(s *diskGrowthSource, review provision.RestoreReview) ([]byte, hostoperation.RunnerInput, error) {

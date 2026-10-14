@@ -475,3 +475,11 @@ and preserves each quote with the workload and original source binding. The
 original escrow replica count is a minimum only; current secret versions and
 future workload coverage still require validation. The two subtotals remain
 partial groups, with no authority to spend or expand a disk.
+
+Growth network-cost evidence separately prices network-log generation, storage
+and retention, plus explicit NAT VM time, external-IP time and processed bytes.
+It derives the router and audit-log regions from the original plan and requires
+all six fresh scoped rates, even for zero traffic or log usage. Idle allocations
+still incur forecast charges. Receipts retain the router request and monthly
+assumptions; actual allocations, restore concurrency, internet transfer and
+complete workload coverage remain separate checks.

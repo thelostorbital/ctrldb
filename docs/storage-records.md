@@ -635,3 +635,14 @@ then assembles the review. Failure, cancellation, clock reversal, changed source
 records or expiry stops the sequence. Returned review, evidence and both forecast
 receipts are detached copies. The entrypoint does not write an approval or acquire
 ownership, and the CLI/execution integration remains pending.
+The internal growth permission reader evaluates `compute.disks.resize` twice
+against the approved data disk's numeric ID, with two fresh attachment/capacity
+observations for the approved VM, boot disk and data disk. It bypasses IAM read
+reuse and requires matching, fully known allow, deny and principal-access-boundary
+decisions. Its private receipt binds the approval hash and expires at the earliest
+approval/capacity deadline or one minute from observation. Cancellation, clock
+regression, unknown decisions and any target/capacity mismatch reject the receipt.
+This proves only the permission and attachment/capacity portion of admission;
+historical custody, recovery, cost and guest-volume checks remain necessary.
+The method-specific permission is documented in Google's
+[Compute Engine audit reference](https://docs.cloud.google.com/compute/docs/logging/audit-logging?hl=en).

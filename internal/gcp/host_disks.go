@@ -64,8 +64,13 @@ func validHostDiskTarget(t HostDiskTarget, now time.Time) bool {
 // It repeats the whole instance/disk observation to reject changes between reads.
 // This cannot make independent provider reads atomic or fence an external actor.
 func (c *ReadClient) ObserveHostDisks(ctx context.Context, target HostDiskTarget) (HostDiskBinding, error) {
-	fail := func(kind ReadFailureKind) (HostDiskBinding, error) {
-		return HostDiskBinding{}, &ReadError{kind: kind, source: "host disk attachment binding"}
+	binding, _, err := c.observeHostDisks(ctx, target, false)
+	return binding, err
+}
+
+func (c *ReadClient) observeHostDisks(ctx context.Context, target HostDiskTarget, capacity bool) (HostDiskBinding, hostDiskSnapshot, error) {
+	fail := func(kind ReadFailureKind) (HostDiskBinding, hostDiskSnapshot, error) {
+		return HostDiskBinding{}, hostDiskSnapshot{}, &ReadError{kind: kind, source: "host disk attachment binding"}
 	}
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil {
 		return fail(ReadFailureInvalid)
@@ -83,24 +88,33 @@ func (c *ReadClient) ObserveHostDisks(ctx context.Context, target HostDiskTarget
 	// Use the existing explicit credential/configuration and SDK-version gate.
 	command, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project, zone: target.Zone})
 	if err != nil {
-		return HostDiskBinding{}, err
+		return HostDiskBinding{}, hostDiskSnapshot{}, err
+	}
+	projection := hostDiskProjection
+	if capacity {
+		projection += ",sizeGb,type"
 	}
 	var prior []byte
+	var snapshot hostDiskSnapshot
 	for pass := 0; pass < 2; pass++ {
-		var snapshot hostDiskSnapshot
+		snapshot = hostDiskSnapshot{}
 		raw, err := c.run(ctx, "host instance attachment", hostDiskArguments(command, "instances", target.Instance.ID, hostInstanceProjection))
 		if err != nil {
-			return HostDiskBinding{}, err
+			return HostDiskBinding{}, hostDiskSnapshot{}, err
 		}
 		if decodeHostDiskJSON(raw, &snapshot.Instance) != nil || !snapshot.Instance.matches(target) {
 			return fail(ReadFailureIdentity)
 		}
 		for i, disk := range []HostDiskIdentity{target.Boot, target.Data} {
-			raw, err = c.run(ctx, "host disk incarnation", hostDiskArguments(command, "disks", disk.ID, hostDiskProjection))
+			raw, err = c.run(ctx, "host disk incarnation", hostDiskArguments(command, "disks", disk.ID, projection))
 			if err != nil {
-				return HostDiskBinding{}, err
+				return HostDiskBinding{}, hostDiskSnapshot{}, err
 			}
-			if decodeHostDiskJSON(raw, &snapshot.Disks[i]) != nil || !snapshot.Disks[i].matches(target, disk) {
+			var destination any = &snapshot.Disks[i]
+			if !capacity {
+				destination = &snapshot.Disks[i].hostDiskWire
+			}
+			if decodeHostDiskJSON(raw, destination) != nil || !snapshot.Disks[i].matches(target, disk) || !snapshot.Disks[i].validCapacity(target, capacity) {
 				return fail(ReadFailureIdentity)
 			}
 		}
@@ -114,7 +128,7 @@ func (c *ReadClient) ObserveHostDisks(ctx context.Context, target HostDiskTarget
 	if ctx.Err() != nil || now.Before(started) || !now.Before(until) {
 		return fail(ReadFailureIdentity)
 	}
-	return HostDiskBinding{target: target, observedAt: started, validUntil: until}, nil
+	return HostDiskBinding{target: target, observedAt: started, validUntil: until}, snapshot, nil
 }
 
 const hostInstanceProjection = "id,name,selfLink,zone,creationTimestamp,status,disks[].source,disks[].deviceName,disks[].index,disks[].boot,disks[].autoDelete,disks[].interface,disks[].mode,disks[].type"
@@ -153,7 +167,7 @@ type hostDiskWire struct {
 }
 type hostDiskSnapshot struct {
 	Instance hostInstanceWire
-	Disks    [2]hostDiskWire
+	Disks    [2]hostDiskCapacityWire
 }
 
 func hostComputePath(t HostDiskTarget, collection, name string) string {
@@ -204,7 +218,7 @@ func hostDiskKeys(value any) bool {
 	case map[string]any:
 		for key, child := range v {
 			switch key {
-			case "id", "name", "selfLink", "zone", "creationTimestamp", "status", "disks", "source", "deviceName", "index", "boot", "autoDelete", "interface", "mode", "type", "users", "serviceAccounts", "email", "scopes":
+			case "id", "name", "selfLink", "zone", "creationTimestamp", "status", "disks", "source", "deviceName", "index", "boot", "autoDelete", "interface", "mode", "type", "users", "serviceAccounts", "email", "scopes", "sizeGb":
 			default:
 				return false
 			}

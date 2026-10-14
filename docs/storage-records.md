@@ -526,3 +526,12 @@ inbound endpoint charges; interzone traffic has its own rate. Route ordering is
 canonical, duplicate or unrelated routes refuse, and explicitly empty routes
 still require the interzone rate. Zero traffic requires every listed route's
 rates. Routing eligibility and complete traffic coverage remain separate checks.
+
+Growth workload-consistency evidence binds the monthly component assumptions
+before pricing is combined. Both backup buckets must cover starting retained
+bytes plus all forecast new bytes for the full interval, with minimum writes
+and a DR copy of those new bytes. Internet bytes must cover NAT outbound bytes,
+and NAT VM time must cover the primary plus full restore lifetimes. Component
+intervals and the original escrow replica floor must agree. The canonical
+receipt preserves all assumptions; measured inventory, complete workload
+coverage and cost authorization remain separate requirements.

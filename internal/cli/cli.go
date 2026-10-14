@@ -1,9 +1,9 @@
 // Copyright 2026 CtrlBoard.dev
 // SPDX-License-Identifier: Apache-2.0
 
-// Package cli implements the stdlib-flag command surface. Every command in
-// this build is non-mutating. Harness and provisioning discovery use sealed
-// read-only GCP clients; apply remains disabled pending complete integration.
+// Package cli implements the stdlib-flag command surface.
+// Discovery uses sealed read-only GCP clients. Live mutations require an
+// explicitly enabled build and reviewed authorization.
 package cli
 
 import (
@@ -150,6 +150,11 @@ func (run *invocation) usage() {
 		"  ctrldb provision approve --plan <path> --approve-plan <sha256> --account <account> --project <project> --approval-out <path> [--json]\n" +
 		"  ctrldb provision cost --plan <path> --account <account> --gcloud <path> --seconds <duration> [--json]\n" +
 		"  ctrldb provision apply --state-dir <dir> --host-runtime <dir> --confirm-operation <id> <host release flags> <approved cost flags> --approval <path>\n" +
+		"  ctrldb provision verify --state-dir <dir> --apply-operation <id> --gcloud <path>\n" +
+		"  ctrldb provision teardown-review --state-dir <dir> --apply-operation <id> --gcloud <path> --output <path>\n" +
+		"  ctrldb provision teardown --state-dir <dir> --review <path> --gcloud <path> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id>\n" +
+		"  ctrldb provision restore-review --state-dir <dir> --apply-operation <id> --gcloud <path> --output <path>\n" +
+		"  ctrldb provision restore --state-dir <dir> --review <path> --gcloud <path> --host-runtime <dir> <host release flags> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id>\n" +
 		"  ctrldb provision check-network --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision check-disks --plan <path> --account <account> --gcloud <path> [--json]\n" +
 		"  ctrldb provision escrow-readers --manifest <path> --account <account> --gcloud <path> [--json]\n" +
@@ -165,7 +170,7 @@ func (run *invocation) usage() {
 		"  ctrldb test-harness confirm-apply --envelope <path> --approve-envelope <sha256> --account <account> --project <project> --confirmation-out <path>\n" +
 		"  ctrldb test-harness apply <plan-id> --approve <plan-id>\n" +
 		"exit codes: 0 ok, 1 error, 2 usage, 3 precondition or plan blocked, 4 approval required,\n" +
-		"5 lock held, 6 stale plan, 7 verification failed, 8 partial (resumable), 9 documentation error\n"
+		"5 lock held, 6 stale plan, 7 verification failed, 8 partial or pending (inspect before further action), 9 documentation error\n"
 	_, _ = fmt.Fprint(run.stderr, message)
 }
 

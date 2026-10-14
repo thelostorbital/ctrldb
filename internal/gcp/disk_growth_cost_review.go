@@ -12,6 +12,14 @@ import (
 
 // These are private proposal receipts. They convey no mutation authority and
 // cannot substitute for fresh execution repricing or complete workload coverage.
+type diskGrowthIncrementWire struct {
+	Schema, SourceSHA256, MonthlyForecastSHA256, ApplyOperationID, ProjectNumber, Currency string
+	Month                                                                                  time.Time
+	Seconds, CurrentDataGiB, NewDataGiB, IncrementMicros                                   int64
+	Quote                                                                                  json.RawMessage
+	ObservedAt, ValidUntil                                                                 time.Time
+}
+
 type diskGrowthCostReview struct {
 	cost               provision.DiskGrowthCost
 	current, increment []byte
@@ -62,13 +70,7 @@ func prepareDiskGrowthCostReview(source *diskGrowthSource, monthly diskGrowthMon
 	if !now.Before(until) {
 		return fail()
 	}
-	increment, err := json.Marshal(struct {
-		Schema, SourceSHA256, MonthlyForecastSHA256, ApplyOperationID, ProjectNumber, Currency string
-		Month                                                                                  time.Time
-		Seconds, CurrentDataGiB, NewDataGiB, IncrementMicros                                   int64
-		Quote                                                                                  json.RawMessage
-		ObservedAt, ValidUntil                                                                 time.Time
-	}{"DiskGrowthIncrementForecastV1", monthly.sourceSHA, monthly.documentSHA, source.approval.Scope().OperationID, source.number, "USD", monthly.month, monthly.seconds, currentGiB, newGiB, monthly.incrementMicros, monthly.incrementDocument, monthly.observedAt, until})
+	increment, err := json.Marshal(diskGrowthIncrementWire{"DiskGrowthIncrementForecastV1", monthly.sourceSHA, monthly.documentSHA, source.approval.Scope().OperationID, source.number, "USD", monthly.month, monthly.seconds, currentGiB, newGiB, monthly.incrementMicros, monthly.incrementDocument, monthly.observedAt, until})
 	if err != nil || !source.unchanged() {
 		return fail()
 	}

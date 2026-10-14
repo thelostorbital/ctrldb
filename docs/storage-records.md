@@ -552,3 +552,11 @@ original monthly ceiling when enabled, and refuses observations older than
 five minutes. Its lifetime cannot exceed the price deadline, month end or
 thirty minutes from observation. Preparing these proposal bytes does not
 establish workload coverage or replace execution-time repricing and approval.
+
+Growth cost comparison requires a current growth approval, both exact saved
+receipt hashes and a fresh in-process monthly estimate. Saved bytes establish
+consented assumptions only. Source, month, sizes and canonical workload must
+match; baseline, disk increment and total may not exceed their approved amounts.
+The comparison also enforces the original monthly policy and keeps the earlier
+of approval and fresh-price expiry. Its receipt explicitly leaves execution
+admission unestablished pending the other growth checks.

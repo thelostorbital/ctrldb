@@ -11,6 +11,24 @@ import (
 	"time"
 )
 
+type diskGrowthMonthlyComponent struct {
+	Name       string
+	Micros     int64
+	ValidUntil time.Time
+	Receipt    json.RawMessage
+}
+
+type diskGrowthMonthlyWire struct {
+	Schema, SourceSHA256, ApplyOperationID, ApplyApprovalSHA256, ProjectNumber, Currency string
+	Month                                                                                time.Time
+	CurrentDataGiB, NewDataGiB, BaselineMicros, IncrementMicros, TotalMicros             int64
+	Workload                                                                             json.RawMessage
+	Components                                                                           []diskGrowthMonthlyComponent
+	Increment                                                                            json.RawMessage
+	CompleteWorkloadCoverage                                                             bool
+	ObservedAt, ValidUntil                                                               time.Time
+}
+
 type growthMonthlyBasis struct {
 	workload               growthWorkloadEvidence
 	storage, network       []PricingCatalogRequest
@@ -144,13 +162,7 @@ func priceDiskGrowthMonthly(source *diskGrowthSource, shape diskGrowthPricingSha
 	if err != nil {
 		return fail()
 	}
-	type component struct {
-		Name       string
-		Micros     int64
-		ValidUntil time.Time
-		Receipt    json.RawMessage
-	}
-	parts := []component{
+	parts := []diskGrowthMonthlyComponent{
 		{"computeAndDisks", infrastructure.currentMicros, infrastructure.validUntil, infrastructure.JSON()},
 		{"storage", storage.micros, storage.validUntil, storage.JSON()},
 		{"backupCopy", copyCost.micros, copyCost.validUntil, copyCost.JSON()},
@@ -177,16 +189,7 @@ func priceDiskGrowthMonthly(source *diskGrowthSource, shape diskGrowthPricingSha
 		return fail()
 	}
 	v.totalMicros = v.baselineMicros + v.incrementMicros
-	v.document, err = json.Marshal(struct {
-		Schema, SourceSHA256, ApplyOperationID, ApplyApprovalSHA256, ProjectNumber, Currency string
-		Month                                                                                time.Time
-		CurrentDataGiB, NewDataGiB, BaselineMicros, IncrementMicros, TotalMicros             int64
-		Workload                                                                             json.RawMessage
-		Components                                                                           []component
-		Increment                                                                            json.RawMessage
-		CompleteWorkloadCoverage                                                             bool
-		ObservedAt, ValidUntil                                                               time.Time
-	}{"DiskGrowthMonthlyCostV1", basis.workload.sourceSHA, source.approval.Scope().OperationID, source.approval.Scope().EnvelopeSHA256, source.number, "USD", month, currentGiB, newGiB, v.baselineMicros, v.incrementMicros, v.totalMicros, basis.workload.JSON(), parts, infrastructure.increment.JSON(), false, now, v.validUntil})
+	v.document, err = json.Marshal(diskGrowthMonthlyWire{"DiskGrowthMonthlyCostV1", basis.workload.sourceSHA, source.approval.Scope().OperationID, source.approval.Scope().EnvelopeSHA256, source.number, "USD", month, currentGiB, newGiB, v.baselineMicros, v.incrementMicros, v.totalMicros, basis.workload.JSON(), parts, infrastructure.increment.JSON(), false, now, v.validUntil})
 	if err != nil || !source.unchanged() {
 		return fail()
 	}

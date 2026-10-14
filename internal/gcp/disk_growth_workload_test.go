@@ -20,6 +20,11 @@ func growthMonthlyWorkloadFixture(t *testing.T) (*diskGrowthSource, growthMonthl
 	if err != nil {
 		t.Fatal(err)
 	}
+	u, month := growthMonthlyWorkloadForSource(t, source, now)
+	return source, u, month, now
+}
+func growthMonthlyWorkloadForSource(t *testing.T, source *diskGrowthSource, now time.Time) (growthMonthlyWorkload, time.Time) {
+	t.Helper()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	seconds := int64(month.AddDate(0, 1, 0).Sub(month) / time.Second)
 	replicas, err := source.plan.InitialEscrowVersionReplicas(approvedAt(source.approval))
@@ -47,7 +52,7 @@ func growthMonthlyWorkloadFixture(t *testing.T) (*diskGrowthSource, growthMonthl
 	}
 	u.Storage["backup"] = pricing.RegionalStandardStorageUsage{Seconds: seconds, LiveBytes: u.CopyBytes, NoncurrentBytes: 5, SoftDeletedBytes: 5, ClassAOperations: u.Backup.BaseBackupCount + 2}
 	u.Storage["dr-backup"] = pricing.RegionalStandardStorageUsage{Seconds: seconds, LiveBytes: u.CopyBytes, NoncurrentBytes: 10, SoftDeletedBytes: 10, ClassAOperations: u.Backup.BaseBackupCount + 2}
-	return source, u, month, now
+	return u, month
 }
 func TestGrowthMonthlyWorkloadRejectsCrossComponentUndercoverage(t *testing.T) {
 	source, u, month, now := growthMonthlyWorkloadFixture(t)

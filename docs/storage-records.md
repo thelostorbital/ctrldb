@@ -613,3 +613,12 @@ adding another dependency or changing/removing any recorded byte invalidates the
 basis. The restore's original verification-age limit remains in force. This
 loader establishes a consistent historical input set; fresh provider, host,
 cost, permission and ownership checks remain separate requirements.
+
+The growth review assembler combines the frozen historical basis with fresh
+numeric-ID disk capacity, rehearsed backup/PITR availability, matching backup
+protection and the retained-storage-bound monthly estimate. It produces the
+canonical `DiskGrowthReviewV1` consumed by the existing approval parser and a
+separate evidence-digest receipt. The earliest supporting expiry bounds review
+validity. The original-volume path rejects an already-expanded data disk;
+subsequent expansion requires the still-pending verified prior-growth chain.
+Assembly does not grant ownership, provider resize or guest filesystem authority.

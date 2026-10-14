@@ -239,3 +239,73 @@ func sha256HexBytes(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
+
+func TestRestoreReceiptRejectsContradictoryRecoveryEvidence(t *testing.T) {
+	restorePollInterval, resyncLimit = time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { restorePollInterval, resyncLimit = 5*time.Second, 10*time.Minute })
+	now := time.Now().UTC().Truncate(time.Second)
+	name := "ctrldb-" + bson.NewObjectID().Hex()
+	backup := hostmongo.BackupSnapshot{Name: name, LastWrite: hostmongo.Timestamp{Seconds: uint32(now.Add(-time.Hour).Unix()), Increment: 1}}
+	for _, kind := range []string{"restore-base", "restore-pitr"} {
+		t.Run(kind, func(t *testing.T) {
+			point, fault := uint32(0), ""
+			if kind == "restore-pitr" {
+				point, fault = uint32(now.Add(-2*time.Minute).Unix()), "pitr"
+			}
+			permit, _ := restorePermitFixture(t, kind, now, name, point)
+			got, err := rehearseRestore(context.Background(), restoreAuthorityFixture(permit, kind == "restore-pitr", ""), &fakeRestoreReader{now: now, backup: backup, fault: fault}, func() time.Time { return now })
+			raw, _ := json.Marshal(got)
+			if err != nil || permit.ValidateRestoreReceipt(raw, true) != nil {
+				t.Fatal("valid fixture", err)
+			}
+			edits := map[string]func(*RestoreRehearsalReceipt){
+				"nonterminal":   func(r *RestoreRehearsalReceipt) { r.Progress.Terminal = false },
+				"wrong backup":  func(r *RestoreRehearsalReceipt) { r.Progress.Backup = "ctrldb-" + strings.Repeat("0", 24) },
+				"wrong point":   func(r *RestoreRehearsalReceipt) { r.Progress.PITR++ },
+				"before permit": func(r *RestoreRehearsalReceipt) { r.DispatchedAt = now.Add(-time.Second); r.RecoverySecs = 1 },
+				"expired dispatch": func(r *RestoreRehearsalReceipt) {
+					r.DispatchedAt = permit.Permit().ValidUntil
+					r.CompletedAt = r.DispatchedAt
+					r.Progress.ObservedAt = r.DispatchedAt
+					r.Canaries.ObservedAt = r.DispatchedAt
+				},
+				"expired session": func(r *RestoreRehearsalReceipt) {
+					r.CompletedAt = permit.Permit().Request.ExpiresAt
+					r.RecoverySecs = int64(r.CompletedAt.Sub(r.DispatchedAt).Seconds())
+				},
+				"old progress":        func(r *RestoreRehearsalReceipt) { r.Progress.ObservedAt = now.Add(-time.Second) },
+				"old canary read":     func(r *RestoreRehearsalReceipt) { r.Canaries.ObservedAt = now.Add(-time.Second) },
+				"future canary read":  func(r *RestoreRehearsalReceipt) { r.Canaries.ObservedAt = now.Add(time.Second) },
+				"canary text":         func(r *RestoreRehearsalReceipt) { r.Canaries.Newest = now.Format(time.RFC3339) },
+				"missing observation": func(r *RestoreRehearsalReceipt) { r.Progress.ObservedAt = time.Time{} },
+			}
+			if kind == "restore-base" {
+				edits["resync not dispatched"] = func(r *RestoreRehearsalReceipt) { r.Resync.Dispatched = false }
+				edits["resync not acknowledged"] = func(r *RestoreRehearsalReceipt) { r.Resync.Acknowledged = false }
+			} else {
+				edits["point before backup"] = func(r *RestoreRehearsalReceipt) { r.Backup.LastWrite.Seconds = point; r.Window.Backup = r.Backup }
+			}
+			for fault, edit := range edits {
+				t.Run(fault, func(t *testing.T) {
+					var changed RestoreRehearsalReceipt
+					if json.Unmarshal(raw, &changed) != nil {
+						t.Fatal("fixture decode")
+					}
+					edit(&changed)
+					encoded, _ := json.Marshal(changed)
+					if permit.ValidateRestoreReceipt(encoded, true) == nil {
+						t.Fatal("contradictory receipt accepted")
+					}
+				})
+			}
+			// A restore may legitimately run longer than the dispatch permit.
+			got.CompletedAt = now.Add(time.Minute)
+			got.Progress.ObservedAt, got.Canaries.ObservedAt = got.CompletedAt, got.CompletedAt
+			got.RecoverySecs = 60
+			raw, _ = json.Marshal(got)
+			if permit.ValidateRestoreReceipt(raw, true) != nil {
+				t.Fatal("completed restore incorrectly required a fresh dispatch permit")
+			}
+		})
+	}
+}

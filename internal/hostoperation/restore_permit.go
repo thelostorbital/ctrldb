@@ -110,20 +110,38 @@ func (s *SignedRestoreRehearsal) ValidateRestoreReceipt(raw []byte, succeeded bo
 		return nil
 	}
 	i := r.Restore.Intent
-	if !r.Verified || !verifyRestoredCanaries(r, p) || r.Progress.Status != "done" || r.Progress.Failed || !r.Progress.Found || r.Progress.Name != i.Name || r.Progress.CommandID != i.CommandID ||
+	if !r.Verified || !verifyRestoredCanaries(r, p) || r.Progress.Status != "done" || r.Progress.Failed || !r.Progress.Found || !r.Progress.Terminal || r.Progress.Name != i.Name || r.Progress.CommandID != i.CommandID || r.Progress.Backup != p.BackupName || r.Progress.PITR != int64(p.OplogSeconds) ||
 		!r.Restore.Dispatched || !r.Restore.Acknowledged || !r.Restore.ReadbackVerified || i.Kind != "restore" || hostmongo.VerifyRestoreCommandIntent(i) != nil || i.BackupName != p.BackupName || i.OplogSeconds != p.OplogSeconds ||
-		r.Backup.Name != p.BackupName || r.DispatchedAt.IsZero() || r.CompletedAt.Before(r.DispatchedAt) || r.RecoverySecs != int64(r.CompletedAt.Sub(r.DispatchedAt).Seconds()) {
+		r.Backup.Name != p.BackupName || !validRestoreReceiptTimes(r, p) {
 		return errInitialization
 	}
 	switch p.Kind {
 	case "restore-base":
-		if r.Resync == nil || r.Window == nil || r.Window.Backup != r.Backup || r.Resync.Intent.Kind != "resync" || hostmongo.VerifyRestoreCommandIntent(r.Resync.Intent) != nil || !r.Resync.ReadbackVerified {
+		if r.Resync == nil || r.Window == nil || r.Window.Backup != r.Backup || r.Resync.Intent.Kind != "resync" || hostmongo.VerifyRestoreCommandIntent(r.Resync.Intent) != nil || !r.Resync.Dispatched || !r.Resync.Acknowledged || !r.Resync.ReadbackVerified || r.Resync.Intent.Timestamp < p.ObservedAt.Unix() || r.Resync.Intent.Timestamp > r.DispatchedAt.Unix() {
 			return errInitialization
 		}
 	case "restore-pitr":
-		if r.Resync != nil || r.Window == nil || int64(r.Window.End.Seconds) < int64(p.OplogSeconds) || r.Window.Backup != r.Backup {
+		if r.Resync != nil || r.Window == nil || int64(r.Window.End.Seconds) < int64(p.OplogSeconds) || int64(r.Backup.LastWrite.Seconds) >= int64(p.OplogSeconds) || r.Window.Backup != r.Backup {
 			return errInitialization
 		}
 	}
 	return nil
+}
+
+// A receipt may finish after the short dispatch permit expires, but must
+// start within that permit and finish within the enrolled session. Observer
+// timestamps are from the target's clock and must follow the command and
+// each other; a stored success cannot splice in an earlier observation.
+func validRestoreReceiptTimes(r RestoreRehearsalReceipt, p RestoreRehearsalPermit) bool {
+	for _, at := range []time.Time{r.DispatchedAt, r.CompletedAt, r.Progress.ObservedAt, r.Canaries.ObservedAt, r.Canaries.NewestAt} {
+		if at.IsZero() || at.Location() != time.UTC {
+			return false
+		}
+	}
+	return !r.DispatchedAt.Before(p.ObservedAt) && r.DispatchedAt.Before(p.ValidUntil) &&
+		!r.CompletedAt.Before(r.DispatchedAt) && r.CompletedAt.Before(p.Request.ExpiresAt) &&
+		r.Restore.Intent.Timestamp >= r.DispatchedAt.Unix() && r.Restore.Intent.Timestamp <= r.Progress.ObservedAt.Unix() &&
+		!r.Progress.ObservedAt.Before(r.DispatchedAt) && !r.Progress.ObservedAt.After(r.Canaries.ObservedAt) && !r.Canaries.ObservedAt.After(r.CompletedAt) &&
+		r.Canaries.Newest == r.Canaries.NewestAt.Format(time.RFC3339) &&
+		r.RecoverySecs == int64(r.CompletedAt.Sub(r.DispatchedAt).Seconds())
 }

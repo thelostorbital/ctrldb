@@ -51,6 +51,35 @@ reports `providerVerified: false`. This command does not generate an executable
 plan or enable provisioning. The existing manifest validator remains available
 without `--provisioning` for discovery and compatibility checks.
 
+## List project inventory
+
+```sh
+ctrldb inventory --manifest ./deployment.yaml \
+  --account operator@example.invalid --gcloud /abs/path/to/gcloud
+ctrldb inventory --manifest ./deployment.yaml \
+  --account operator@example.invalid --gcloud /abs/path/to/gcloud --json
+```
+
+`provision inventory` accepts the same flags. The manifest selects the project
+and the supported deployment shape. Discovery reads the whole project for the
+12 kinds in its closed scope: networks, subnetworks, routers, NATs, firewalls,
+instances, disks, addresses, service accounts, custom roles, buckets and secrets.
+The result includes resources belonging to other environments and operators.
+
+Text output lists names, locations, provider paths, available immutable IDs,
+empty kinds and inventory API states. An immutable ID marked `not observed`
+must not be inferred from the name or provider path. JSON uses the existing
+`ProvisioningInventoryV1` shape with `scope`, `resources`, `apis`, observation
+times, manifest hash and revision, matching `provision preflight --json`.
+
+The command reads provider metadata only. It does not read secret payloads or
+acquire a lock. Missing permissions, failed discovery, expired evidence or a
+target mismatch return exit 3 without a partial inventory. Exit 0 means the
+scoped inventory was read; it does not establish ownership, deletion authority,
+database health, or backup protection. Resources outside the listed kinds are
+not covered. Use the completed operation's `provision verify` checks for its
+DR copy, heartbeat and alert policies.
+
 ## Inspect notification channels
 
 ```sh

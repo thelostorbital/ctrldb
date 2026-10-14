@@ -61,8 +61,8 @@ func (run *invocation) provisioning(args []string) int {
 	if len(args) > 0 && args[0] == "show" {
 		return run.showProvisioning(args[1:])
 	}
-	if len(args) == 0 || (args[0] != "preflight" && args[0] != "plan") {
-		run.errorf("usage: ctrldb provision <preflight|plan|show|approve|cost|apply|verify|teardown-review|teardown|restore-review|restore|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
+	if len(args) == 0 || (args[0] != "preflight" && args[0] != "inventory" && args[0] != "plan") {
+		run.errorf("usage: ctrldb provision <preflight|inventory|plan|show|approve|cost|apply|verify|teardown-review|teardown|restore-review|restore|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
 		return ExitUsage
 	}
 	set := newFlagSet("provision "+args[0], run.stderr)
@@ -185,6 +185,10 @@ func (run *invocation) provisioning(args []string) int {
 			Resources      []observation.Resource     `json:"resources"`
 			APIs           []observation.APIService   `json:"apis"`
 		}{observation.ProvisioningInventorySchema, target.Revision(), observed.GcloudVersion(), observed.Project(), observed.Region(), observed.Zone(), observed.ObservedAt(), observed.ValidUntil(), observed.Revision(), observation.ProvisioningResourceKinds(), observed.Resources(), observed.APIs()})
+	}
+	if args[0] == "inventory" {
+		run.printInventory(observed)
+		return ExitOK
 	}
 	run.outputf("observed %d resources across %d inventory kinds in %s with Cloud SDK %s; valid until %s; readiness and mutation permission remain unverified", len(observed.Resources()), len(observation.ProvisioningResourceKinds()), observed.Project(), observed.GcloudVersion(), observed.ValidUntil().Format(time.RFC3339))
 	return ExitOK

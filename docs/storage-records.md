@@ -491,3 +491,10 @@ Missing buckets, extra buckets and missing rates (even at zero usage) refuse the
 subtotal. Each receipt preserves the original profile and per-bucket quantities;
 inventory, future backup growth and retention tails remain separate coverage
 checks before a complete deployment estimate can authorize growth.
+
+Growth copy-cost evidence binds total monthly transfer bytes to the original
+home backup and independent DR bucket profiles. It requires a fresh scoped
+route rate even for zero bytes, rounds charges upward and preserves the quote
+and earliest expiry. Byte totals are not multiplied by month duration. Bucket
+operations, retained copies and backup-growth coverage remain separate costs
+and checks; this subtotal does not authorize a copy or disk expansion.

@@ -43,7 +43,7 @@ func (c *ReadClient) ReviewDisposableTeardown(ctx context.Context, o TeardownRev
 		return fail()
 	}
 	apply, err := control.ParseDeploymentApproval(raw)
-	if err != nil || apply.WorkflowID() != domain.ProvisioningWorkflowID {
+	if err != nil || apply.WorkflowID() != domain.ProvisioningWorkflowID || apply.Scope().OperationID != o.ApplyOperationID {
 		return fail()
 	}
 	var plan struct {
@@ -53,10 +53,8 @@ func (c *ReadClient) ReviewDisposableTeardown(ctx context.Context, o TeardownRev
 			} `json:"metadata"`
 		} `json:"manifest"`
 	}
-	var cost struct {
-		Forecast struct{ ProjectNumber string } `json:"forecast"`
-	}
-	if json.Unmarshal(apply.PlanJSON(), &plan) != nil || plan.Manifest.Metadata.Class != "disposable" || json.Unmarshal(apply.CostReviewJSON(), &cost) != nil {
+	number, err := apply.ReviewedProjectNumber()
+	if err != nil || json.Unmarshal(apply.PlanJSON(), &plan) != nil || plan.Manifest.Metadata.Class != "disposable" {
 		return fail()
 	}
 	inventory, protected, err := readTeardownInventory(o.Directory, o.ApplyOperationID)
@@ -100,7 +98,7 @@ func (c *ReadClient) ReviewDisposableTeardown(ctx context.Context, o TeardownRev
 	}
 	at := c.clock().UTC()
 	review := provision.TeardownReview{
-		Schema: "TeardownReviewV1", Class: "disposable", Account: scope.Account, Project: scope.Project, ProjectNumber: cost.Forecast.ProjectNumber,
+		Schema: "TeardownReviewV1", Class: "disposable", Account: scope.Account, Project: scope.Project, ProjectNumber: number,
 		Environment: scope.Environment, ApplyOperationID: scope.OperationID, OperationID: o.OperationID,
 		ApplyApprovalSHA256: scope.EnvelopeSHA256, ApplyApprovedAt: approvedAt(apply), ApplyPlan: apply.PlanJSON(),
 		CreatedAt: at, ValidUntil: at.Add(provision.TeardownReviewValidity), Resources: inventory,

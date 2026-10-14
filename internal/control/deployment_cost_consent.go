@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -93,4 +94,23 @@ func (a DeploymentApproval) ReviewedCostCurrentAt(at time.Time) bool {
 	}
 	review, err := plan.Review(at)
 	return err == nil && validateDeploymentCostConsent(a.record.CostReview, a.record.CostReviewSHA256, review, at) == nil
+}
+
+// ReviewedProjectNumber returns the project number from the sealed historical
+// cost attachment. Its shape is DeploymentCostEvidenceV1, not the fresh
+// execution wrapper with a nested forecast. This identifies the reviewed
+// project only; callers must still check current provider identity.
+func (a DeploymentApproval) ReviewedProjectNumber() (string, error) {
+	if a.record.WorkflowID != domain.ProvisioningWorkflowID || !a.ValidAt(a.record.ApprovedAt) || len(a.record.CostReview) == 0 {
+		return "", invalidBootstrapRecord("reviewed project number unavailable")
+	}
+	var cost struct{ Schema, ProjectNumber string }
+	if json.Unmarshal(a.record.CostReview, &cost) != nil || cost.Schema != "DeploymentCostEvidenceV1" {
+		return "", invalidBootstrapRecord("reviewed project number unavailable")
+	}
+	number, err := strconv.ParseUint(cost.ProjectNumber, 10, 64)
+	if err != nil || number == 0 || strconv.FormatUint(number, 10) != cost.ProjectNumber {
+		return "", invalidBootstrapRecord("reviewed project number unavailable")
+	}
+	return cost.ProjectNumber, nil
 }

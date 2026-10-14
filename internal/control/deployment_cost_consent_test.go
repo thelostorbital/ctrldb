@@ -22,6 +22,36 @@ func costConsentFixture(a DeploymentApproval, at time.Time) []byte {
 }
 func costConsentHash(raw []byte) string { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
 
+func TestReviewedProjectNumberSurvivesExpiryButRejectsUnsealedConsent(t *testing.T) {
+	plan, original, clock := deploymentApprovalFixture(t)
+	at := clock.Now()
+	raw := costConsentFixture(original, at)
+	a, err := PrepareDeploymentCostApproval(plan, original.Scope().OperationID, original.Scope().Account, original.Scope().Project, original.Scope().PlanSHA256, raw, costConsentHash(raw), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseDeploymentApproval(a.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.ValidAt(parsed.ValidUntil()) {
+		t.Fatal("expired approval became current authority")
+	}
+	if number, err := parsed.ReviewedProjectNumber(); err != nil || number != "123456789" {
+		t.Fatal("historical reviewed identity unavailable", number, err)
+	}
+	for name, approval := range map[string]DeploymentApproval{"zero": {}, "no cost": original} {
+		if number, err := approval.ReviewedProjectNumber(); err == nil || number != "" {
+			t.Fatal("unreviewed identity accepted", name, number)
+		}
+	}
+	changed := parsed
+	changed.record.CostReview = bytes.ReplaceAll(changed.record.CostReview, []byte("123456789"), []byte("987654321"))
+	if number, err := changed.ReviewedProjectNumber(); err == nil || number != "" {
+		t.Fatal("mutated sealed identity accepted", number)
+	}
+}
+
 func TestDeploymentCostConsentBindsExactReviewedAttachment(t *testing.T) {
 	plan, original, clock := deploymentApprovalFixture(t)
 	at := clock.Now()

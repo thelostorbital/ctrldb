@@ -88,10 +88,8 @@ func readVerifyRecords(directory control.StateDirectory, operation string) (veri
 	var plan struct {
 		Manifest json.RawMessage `json:"manifest"`
 	}
-	var cost struct {
-		Forecast struct{ ProjectNumber string } `json:"forecast"`
-	}
-	if json.Unmarshal(approval.PlanJSON(), &plan) != nil || json.Unmarshal(approval.CostReviewJSON(), &cost) != nil || !iamUniqueIDPattern.MatchString(cost.Forecast.ProjectNumber) {
+	number, err := approval.ReviewedProjectNumber()
+	if err != nil || json.Unmarshal(approval.PlanJSON(), &plan) != nil {
 		return fail()
 	}
 	document, err := config.DecodeManifest(plan.Manifest)
@@ -101,7 +99,7 @@ func readVerifyRecords(directory control.StateDirectory, operation string) (veri
 	if r.configuration, err = config.ProvisioningConfigurationFromManifest(document); err != nil {
 		return fail()
 	}
-	r.approval, r.number, r.completedAt = approval, cost.Forecast.ProjectNumber, terminal.CompletedAt
+	r.approval, r.number, r.completedAt = approval, number, terminal.CompletedAt
 	return r, nil
 }
 

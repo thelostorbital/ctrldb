@@ -81,14 +81,12 @@ func openReleasedDeploymentStorage(c *ReadClient, a control.DeploymentApproval, 
 		return fail()
 	}
 	consent, ok := apply.StorageConsent()
-	var cost struct {
-		Forecast struct{ ProjectNumber string } `json:"forecast"`
-	}
+	number, numberErr := apply.ReviewedProjectNumber()
 	var policy deploymentDeletionGuardWire
-	if !ok || json.Unmarshal(apply.CostReviewJSON(), &cost) != nil || json.Unmarshal(consent.GuardPolicy, &policy) != nil || cost.Forecast.ProjectNumber != review.ProjectNumber {
+	if !ok || numberErr != nil || json.Unmarshal(consent.GuardPolicy, &policy) != nil || number != review.ProjectNumber {
 		return fail()
 	}
-	guard := deploymentDeletionGuardRequest{Account: scope.Account, Project: scope.Project, ProjectNumber: cost.Forecast.ProjectNumber, PolicyID: policy.Name[strings.LastIndex(policy.Name, "/")+1:], Original: bytes.Clone(consent.GuardPolicy)}
+	guard := deploymentDeletionGuardRequest{Account: scope.Account, Project: scope.Project, ProjectNumber: number, PolicyID: policy.Name[strings.LastIndex(policy.Name, "/")+1:], Original: bytes.Clone(consent.GuardPolicy)}
 	if _, err := parseDeploymentDeletionGuard(guard.Original, guard, at); err != nil {
 		return fail()
 	}

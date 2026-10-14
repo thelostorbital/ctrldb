@@ -101,14 +101,12 @@ func readRestoreSource(directory control.StateDirectory, operation string) (rest
 			} `json:"spec"`
 		} `json:"manifest"`
 	}
-	var cost struct {
-		Forecast struct{ ProjectNumber string } `json:"forecast"`
-	}
-	if json.Unmarshal(approval.PlanJSON(), &plan) != nil || json.Unmarshal(approval.CostReviewJSON(), &cost) != nil || plan.Manifest.Spec.PBM.Bucket != bucket.Result.Bucket.Identity.Name {
+	number, err := approval.ReviewedProjectNumber()
+	if err != nil || json.Unmarshal(approval.PlanJSON(), &plan) != nil || plan.Manifest.Spec.PBM.Bucket != bucket.Result.Bucket.Identity.Name {
 		return fail()
 	}
 	return restoreSourceRecords{
-		approval: approval, class: plan.Manifest.Metadata.Class, number: cost.Forecast.ProjectNumber,
+		approval: approval, class: plan.Manifest.Metadata.Class, number: number,
 		source: provision.RestoreSource{Instance: guest.Instance, Member: guest.Hostname + ":27017", Bucket: bucket.Result.Bucket.Identity.Name, BucketGeneration: strconv.FormatInt(bucket.Result.Bucket.Generation, 10), Prefix: plan.Manifest.Spec.PBM.Prefix},
 	}, nil
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -197,5 +198,19 @@ func TestDiskGrowthPreviewStopsOnFailedExpiredOrChangedStage(t *testing.T) {
 	var client *ReadClient
 	if _, err := client.ReviewDiskGrowth(context.Background(), DiskGrowthPreviewOptions{}); err == nil {
 		t.Fatal("nil client")
+	}
+}
+
+func TestDiskGrowthDocumentedWorkloadHasExactSupportedShape(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/examples/disk-growth-workload.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := parseGrowthWorkloadInput(raw)
+	if err != nil {
+		t.Fatal("documented input does not match schema", err)
+	}
+	if input.Month.Day() != 1 || input.Workload.Backup.BaseBackupCount != 31 || input.Workload.Storage["backup"].Seconds != 2678400 {
+		t.Fatal("example calendar quantities")
 	}
 }

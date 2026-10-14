@@ -880,3 +880,66 @@ before creating escrow sinks.
 It checks the project and ancestor policies twice and fails on incomplete
 coverage or drift. The diagnostic does not prove log delivery or retention and
 never authorizes a secret write.
+
+### Data-disk growth review and local consent
+
+`provision grow-review` reads a completed apply and its recent verified restore
+rehearsal, then checks current capacity, backup availability/protection and a
+full-month cost forecast. It does not resize a disk or acquire ownership.
+The original-volume path currently rejects an already-expanded disk; verified
+prior-growth chains and the execution command remain under development.
+
+Start from [the fictional workload example](examples/disk-growth-workload.json).
+Replace its account, project, apply operation, month and every usage assumption
+with the reviewed deployment's values. The example describes October 2026
+(31 days, 2,678,400 seconds); it is not a recommended budget or measured workload.
+Every monthly `seconds`/`Seconds` value must cover the selected complete UTC month.
+Keep field names exactly as shown and include explicit zero quantities. Unknown,
+aliased, duplicate, missing and null quantity fields are refused.
+
+Storage quantities separate live, noncurrent and soft-deleted Standard bytes
+for `control`, `audit`, `backup` and `dr-backup`; audit Archive quantities are
+separate. Retained generations across every prefix count toward the starting
+home/DR totals. New scheduled backups, PITR and other writes are additional;
+copy traffic must cover the new backup bytes. Restore disk lifetimes must include
+cleanup delays. Fill in logging, monitoring, secret replicas/operations, NAT,
+internet and directed private-transfer assumptions, including work beyond the
+initial deployment. The preview rejects forecasts below observed storage floors
+or configured minimums; these checks cannot guarantee future usage or the bill.
+A required soft-deleted-object listing that the provider refuses blocks review.
+
+With absolute paths and the explicit account/project:
+
+```sh
+ctrldb provision grow-review \
+  --state-dir "$STATE" --apply-operation "$APPLY_OPERATION" \
+  --recovery-operation "$RESTORE_OPERATION" \
+  --account "$ACCOUNT" --project "$PROJECT" \
+  --new-size-gib 200 --workload "$WORKLOAD" --gcloud "$GCLOUD" \
+  --output "$REVIEW"
+```
+
+The command creates four mode-0600 files: `$REVIEW.current.json`,
+`$REVIEW.increment.json`, `$REVIEW.evidence.json`, then `$REVIEW` last. None may
+already exist. A failed write preserves partial artifacts; inspect them and use
+a new output path. The output displays the operation, review hash, expiry,
+irreversible capacity change and recurring monthly increment.
+
+Inspect the review and both forecasts before recording local consent:
+
+```sh
+ctrldb provision grow-approve \
+  --review "$REVIEW" --current-forecast "$REVIEW.current.json" \
+  --increment-forecast "$REVIEW.increment.json" \
+  --account "$ACCOUNT" --project "$PROJECT" \
+  --confirm-review "$REVIEW_SHA256" --confirm-environment "$ENVIRONMENT" \
+  --confirm-operation "$GROWTH_OPERATION" \
+  --accept-irreversible --accept-recurring-charge \
+  --approval-out "$APPROVAL"
+```
+
+This command checks the exact forecast hashes and typed confirmations and writes
+a create-only local approval. It performs no cloud calls and does not require a
+live-enabled build. Expired reviews must be rebuilt from fresh reads; approving
+them does not renew evidence. Saved consent does not establish execution
+admission, and disk-growth execution is not yet exposed by the CLI.

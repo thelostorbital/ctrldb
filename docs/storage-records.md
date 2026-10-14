@@ -434,3 +434,8 @@ The reader checks each tag's reviewed class, original parent, exact dispatch
 body and matching successful verification records. Current names cannot
 replace those IDs. These historical identities still require fresh provider
 protection and effective-permission observations before growth admission.
+The corresponding writer reader binds the original host and transfer account
+IDs to their create responses, exact dispatch hashes, keyless readbacks, and
+successful verification records. The transfer record must reference the
+original host creation evidence and host readback. Distinct account IDs are
+required; historical checks do not establish current account status or IAM.

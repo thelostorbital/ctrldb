@@ -104,14 +104,17 @@ func (c *ReadClient) readAddressPermissions(ctx context.Context, common commandC
 		if !fresh() {
 			return fail()
 		}
-		raw, err := c.boundary.runSDKAddressPermissions(ctx, request, runtime, target)
-		if err != nil || raw.Stderr.String() != "" {
-			return addressPermissionsWire{}, projectIAMError(ReadFailureProcess)
-		}
-		if !fresh() {
-			return fail()
-		}
-		got, err := parseAddressPermissions(raw.Stdout, target)
+		// A refusal right after the parent's creation may still settle.
+		got, err := settleGrant(ctx, c.clock, until, func() (addressPermissionsWire, error) {
+			raw, err := c.boundary.runSDKAddressPermissions(ctx, request, runtime, target)
+			if err != nil || raw.Stderr.String() != "" {
+				return addressPermissionsWire{}, projectIAMError(ReadFailureProcess)
+			}
+			if !fresh() {
+				return fail()
+			}
+			return parseAddressPermissions(raw.Stdout, target)
+		})
 		if err != nil {
 			return addressPermissionsWire{}, err
 		}

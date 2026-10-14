@@ -40,6 +40,11 @@ func TestMain(m *testing.M) {
 	// Stalled fixtures run until the per-call limit; keep the 30 s the
 	// fixtures were written against instead of the 120 s production value.
 	sdkCallTimeout = 30 * time.Second
+	// Fixture refusals and failed reads are final; keep their bounded
+	// re-reads short.
+	permissionSettleDelay = 20 * time.Millisecond
+	identitySettleDelay = 20 * time.Millisecond
+	acquisitionAccessRetryDelay = 20 * time.Millisecond
 	os.Exit(m.Run())
 }
 

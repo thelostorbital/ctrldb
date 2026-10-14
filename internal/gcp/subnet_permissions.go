@@ -104,14 +104,17 @@ func (c *ReadClient) readSubnetPermissions(ctx context.Context, common commandCo
 		if !fresh() {
 			return fail()
 		}
-		raw, err := c.boundary.runSDKSubnetPermissions(ctx, request, runtime, target)
-		if err != nil || raw.Stderr.String() != "" {
-			return subnetPermissionsWire{}, projectIAMError(ReadFailureProcess)
-		}
-		if !fresh() {
-			return fail()
-		}
-		got, err := parseSubnetPermissions(raw.Stdout, target)
+		// A refusal right after the parent's creation may still settle.
+		got, err := settleGrant(ctx, c.clock, until, func() (subnetPermissionsWire, error) {
+			raw, err := c.boundary.runSDKSubnetPermissions(ctx, request, runtime, target)
+			if err != nil || raw.Stderr.String() != "" {
+				return subnetPermissionsWire{}, projectIAMError(ReadFailureProcess)
+			}
+			if !fresh() {
+				return fail()
+			}
+			return parseSubnetPermissions(raw.Stdout, target)
+		})
 		if err != nil {
 			return subnetPermissionsWire{}, err
 		}

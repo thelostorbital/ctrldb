@@ -394,3 +394,10 @@ the original protected backup files remain available now.
 The internal disk-growth recovery reader requires this record, matches its exact
 bytes to the signed storage permit, and includes it in subsequent custody
 checks. Older rehearsals without the record cannot satisfy that recovery gate.
+The reader also retains the original copy listing, verified destination list,
+and each copy intent/result. They must agree on the reviewed source namespace,
+metadata generation, destination generations, sizes and CRCs, with successful
+dispatches under the rehearsal's ownership before the storage permit. Missing,
+reordered, oversized or contradictory copy records fail the gate. This traces
+the restored bytes to original source object generations for a separate fresh
+availability check.

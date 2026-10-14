@@ -29,6 +29,7 @@ type diskGrowthRecovery struct {
 	review                 provision.RestoreReview
 	digest                 string
 	verifiedAt, validUntil time.Time
+	originalObjects        []RestoreObject
 }
 
 type growthRestoreCompletion struct {
@@ -167,6 +168,11 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 		}
 		prior = p
 	}
+	stage = "original backup copy generations"
+	originalObjects, err := readGrowthRestoreCopies(records, review)
+	if err != nil {
+		return fail()
+	}
 	stage = "recovery age and unchanged records"
 	var policy struct {
 		Manifest struct {
@@ -196,7 +202,7 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 	if err != nil {
 		return fail()
 	}
-	return &diskGrowthRecovery{records, review, backupHash(bundle), verified, until}, nil
+	return &diskGrowthRecovery{records, review, backupHash(bundle), verified, until, originalObjects}, nil
 }
 
 func readGrowthRestoreEnrollment(s *diskGrowthSource, review provision.RestoreReview) ([]byte, hostoperation.RunnerInput, error) {

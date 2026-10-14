@@ -375,7 +375,7 @@ func growthRecoveryAdmission(t *testing.T, s *diskGrowthSource, a control.Deploy
 
 func growthRecoveryStorage(t *testing.T, s *diskGrowthSource, a control.DeploymentApproval, key ed25519.PrivateKey, request hostoperation.PBMStorageProtectionRequest, at time.Time) []byte {
 	t.Helper()
-	protection := growthSourceWrite(t, s.directory, "restore-host-session-"+a.Scope().OperationID+".storage-protection.json", restoreCopyProtection{"RestoreCopyProtectionV1", json.RawMessage(`{"name":"example-restore","generation":"789"}`), []RestoreObject{{Bucket: "example-restore", Name: "backup/file", Size: "42", CRC32C: "AAAAAA==", Generation: "900", TimeCreated: at.Add(-time.Second)}}})
+	protection := growthRecoveryCopies(t, s, a, at)
 	p := hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: request, ProtectionSHA256: backupHash(protection), ObservedAt: at, ValidUntil: at.Add(25 * time.Second)}
 	doc := growthSourceJSON(t, p)
 	epoch := hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: 1}

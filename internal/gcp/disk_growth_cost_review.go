@@ -31,7 +31,7 @@ func prepareDiskGrowthCostReview(source *diskGrowthSource, monthly diskGrowthMon
 	fail := func() (diskGrowthCostReview, error) {
 		return diskGrowthCostReview{}, catalogReadError(ReadFailureInvalid)
 	}
-	if source == nil || !source.unchanged() || !iamValidUTC(now) || !iamValidUTC(monthly.observedAt) || !iamValidUTC(monthly.validUntil) || now.Before(monthly.observedAt) || now.Sub(monthly.observedAt) > 5*time.Minute || !now.Before(monthly.validUntil) || monthly.month.Location() != time.UTC || monthly.month.Day() != 1 || monthly.month.Hour() != 0 || monthly.month.Minute() != 0 || monthly.month.Second() != 0 || monthly.month.Nanosecond() != 0 {
+	if source == nil || !source.unchanged() || !growthMonthlyRetainedCovered(source, monthly, now) || !iamValidUTC(now) || !iamValidUTC(monthly.observedAt) || !iamValidUTC(monthly.validUntil) || now.Before(monthly.observedAt) || now.Sub(monthly.observedAt) > 5*time.Minute || !now.Before(monthly.validUntil) || monthly.month.Location() != time.UTC || monthly.month.Day() != 1 || monthly.month.Hour() != 0 || monthly.month.Minute() != 0 || monthly.month.Second() != 0 || monthly.month.Nanosecond() != 0 {
 		return fail()
 	}
 	end := monthly.month.AddDate(0, 1, 0)

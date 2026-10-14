@@ -26,6 +26,7 @@ type diskGrowthMonthlyWire struct {
 	Components                                                                           []diskGrowthMonthlyComponent
 	Increment                                                                            json.RawMessage
 	CompleteWorkloadCoverage                                                             bool
+	RetainedStorage                                                                      json.RawMessage `json:",omitempty"`
 	ObservedAt, ValidUntil                                                               time.Time
 }
 
@@ -101,6 +102,7 @@ type diskGrowthMonthlyCost struct {
 	baselineMicros, incrementMicros, totalMicros int64
 	observedAt, validUntil                       time.Time
 	document                                     []byte
+	retained                                     *diskGrowthRetained
 }
 
 func (v diskGrowthMonthlyCost) JSON() []byte { return bytes.Clone(v.document) }
@@ -189,7 +191,7 @@ func priceDiskGrowthMonthly(source *diskGrowthSource, shape diskGrowthPricingSha
 		return fail()
 	}
 	v.totalMicros = v.baselineMicros + v.incrementMicros
-	v.document, err = json.Marshal(diskGrowthMonthlyWire{"DiskGrowthMonthlyCostV1", basis.workload.sourceSHA, source.approval.Scope().OperationID, source.approval.Scope().EnvelopeSHA256, source.number, "USD", month, currentGiB, newGiB, v.baselineMicros, v.incrementMicros, v.totalMicros, basis.workload.JSON(), parts, infrastructure.increment.JSON(), false, now, v.validUntil})
+	v.document, err = json.Marshal(diskGrowthMonthlyWire{"DiskGrowthMonthlyCostV1", basis.workload.sourceSHA, source.approval.Scope().OperationID, source.approval.Scope().EnvelopeSHA256, source.number, "USD", month, currentGiB, newGiB, v.baselineMicros, v.incrementMicros, v.totalMicros, basis.workload.JSON(), parts, infrastructure.increment.JSON(), false, nil, now, v.validUntil})
 	if err != nil || !source.unchanged() {
 		return fail()
 	}
@@ -209,12 +211,23 @@ func (c *ReadClient) readDiskGrowthMonthlyCost(ctx context.Context, source *disk
 		return fail()
 	}
 	started := c.clock().UTC()
+	if _, err := growthRetainedTargets(source); err != nil {
+		return fail()
+	}
 	basis, err := growthMonthlyInputs(source, u, month, started)
 	if err != nil {
 		return fail()
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
+	runtime, err := c.sdkRuntime(ctx)
+	if err != nil {
+		return fail()
+	}
+	retained, err := c.readDiskGrowthRetained(ctx, runtime, source)
+	if err != nil || !retained.coveredBy(source, u, c.clock().UTC()) {
+		return fail()
+	}
 	shape, err := c.readDiskGrowthPricingShape(ctx, source)
 	if err != nil {
 		return fail()
@@ -228,8 +241,16 @@ func (c *ReadClient) readDiskGrowthMonthlyCost(ctx context.Context, source *disk
 		return fail()
 	}
 	result, err := priceDiskGrowthMonthly(source, shape, u, catalogs, currentGiB, newGiB, month, now)
+	if err != nil {
+		return fail()
+	}
+	boundAt := c.clock().UTC()
+	if boundAt.Before(now) {
+		return fail()
+	}
+	result, err = bindDiskGrowthRetainedCost(source, result, retained, boundAt)
 	finished := c.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(result.validUntil) || !source.unchanged() {
+	if err != nil || ctx.Err() != nil || finished.Before(boundAt) || !finished.Before(result.validUntil) || !source.unchanged() {
 		return fail()
 	}
 	return result, nil

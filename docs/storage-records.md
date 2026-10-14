@@ -595,3 +595,13 @@ audit bucket. Other storage classes stop the check. Forecasts must cover every
 observed billed state and all retained home/DR bytes in their starting totals;
 future backup bytes remain additional workload assumptions. This evidence grants
 no deletion credit and does not establish complete future workload coverage.
+
+A growth cost proposal now requires retained-storage evidence attached to its
+exact monthly receipt. The binder rechecks the receipt's priced workload against
+observed capacity floors, preserves all quoted amounts and clips validity to the
+earlier inventory expiry. It copies evidence into the receipt so later input
+changes cannot alter consent. The proposal rejects missing, stale, mismatched or
+replaced observations. The monthly read path obtains complete storage evidence
+before quoting, and execution-time cost comparison requires fresh coverage of
+the same approved workload. These checks still do not confer mutation authority
+or prove every future workload assumption.

@@ -39,6 +39,7 @@ func TestDiskGrowthApprovedCostRequiresFreshPricesAndSameAssumptions(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	monthly = bindGrowthCostFixture(t, source, monthly, now, time.Minute)
 	proposal, err := prepareDiskGrowthCostReview(source, monthly, old, next, now)
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +50,7 @@ func TestDiskGrowthApprovedCostRequiresFreshPricesAndSameAssumptions(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	fresh = bindGrowthCostFixture(t, source, fresh, currentAt, time.Minute)
 	got, err := compareDiskGrowthApprovedCost(source, approval, proposal.CurrentJSON(), proposal.IncrementJSON(), fresh, currentAt)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +98,7 @@ func TestDiskGrowthApprovedCostRequiresFreshPricesAndSameAssumptions(t *testing.
 				if e != nil {
 					t.Fatal(e)
 				}
+				c = bindGrowthCostFixture(t, source, c, currentAt, time.Minute)
 			case "higher baseline", "higher increment":
 				// Fault inject matching private receipt amounts so the approved ceiling
 				// comparison is exercised separately from the integrity check.

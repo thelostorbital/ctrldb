@@ -23,6 +23,7 @@ func TestDiskGrowthCostReviewBindsReceiptsCeilingAndFreshness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	monthly = bindGrowthCostFixture(t, source, monthly, now, time.Hour)
 	got, err := prepareDiskGrowthCostReview(source, monthly, old, next, now)
 	if err != nil {
 		t.Fatal(err)
@@ -103,12 +104,11 @@ func TestDiskGrowthCostReviewBindsReceiptsCeilingAndFreshness(t *testing.T) {
 	high := monthly
 	high.baselineMicros = policy.MonthlyCostCeilingMicros
 	high.totalMicros = high.baselineMicros + high.incrementMicros
-	var wire map[string]json.RawMessage
+	var wire diskGrowthMonthlyWire
 	if json.Unmarshal(high.document, &wire) != nil {
 		t.Fatal("fixture receipt")
 	}
-	wire["BaselineMicros"], _ = json.Marshal(high.baselineMicros)
-	wire["TotalMicros"], _ = json.Marshal(high.totalMicros)
+	wire.BaselineMicros, wire.TotalMicros = high.baselineMicros, high.totalMicros
 	high.document, err = json.Marshal(wire)
 	if err != nil {
 		t.Fatal(err)

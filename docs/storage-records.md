@@ -391,3 +391,6 @@ in the session's unchanged-journal checks. A missing or unwritable record stops
 permit issuance. Retain it with the copy and host receipt journals after target
 cleanup. It records historical rehearsal evidence; it does not establish that
 the original protected backup files remain available now.
+The internal disk-growth recovery reader requires this record, matches its exact
+bytes to the signed storage permit, and includes it in subsequent custody
+checks. Older rehearsals without the record cannot satisfy that recovery gate.

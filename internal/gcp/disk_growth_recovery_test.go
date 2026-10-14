@@ -375,7 +375,8 @@ func growthRecoveryAdmission(t *testing.T, s *diskGrowthSource, a control.Deploy
 
 func growthRecoveryStorage(t *testing.T, s *diskGrowthSource, a control.DeploymentApproval, key ed25519.PrivateKey, request hostoperation.PBMStorageProtectionRequest, at time.Time) []byte {
 	t.Helper()
-	p := hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: request, ProtectionSHA256: strings.Repeat("f", 64), ObservedAt: at, ValidUntil: at.Add(25 * time.Second)}
+	protection := growthSourceWrite(t, s.directory, "restore-host-session-"+a.Scope().OperationID+".storage-protection.json", restoreCopyProtection{"RestoreCopyProtectionV1", json.RawMessage(`{"name":"example-restore","generation":"789"}`), []RestoreObject{{Bucket: "example-restore", Name: "backup/file", Size: "42", CRC32C: "AAAAAA==", Generation: "900", TimeCreated: at.Add(-time.Second)}}})
+	p := hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: request, ProtectionSHA256: backupHash(protection), ObservedAt: at, ValidUntil: at.Add(25 * time.Second)}
 	doc := growthSourceJSON(t, p)
 	epoch := hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: 1}
 	intent := hostmongo.PBMStorageWriteIntent{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("b", 64), ConfigurationSHA256: request.ConfigurationSHA256, ManifestSHA256: request.ManifestSHA256, Epoch: epoch}
@@ -416,6 +417,10 @@ func TestDiskGrowthRecoveryRejectsContradictoryOriginalRecords(t *testing.T) {
 		{"deployment-operation-" + op + ".deployment-terminal-result.json", "Outcome", "failed-cleaned"},
 		{"deployment-operation-" + op + ".deployment-terminal-intent.json", "OutcomesSHA256", strings.Repeat("0", 64)},
 		{"restore-host-session-" + op + ".intent.json", "EnrollmentSHA256", strings.Repeat("0", 64)},
+		{"restore-host-session-" + op + ".storage-protection.json", "Schema", "RestoreCopyProtectionV2"},
+		{"restore-host-session-" + op + ".storage-protection.json", "Bucket", nil},
+		{"restore-host-session-" + op + ".storage-protection.json", "Bucket", json.RawMessage(`{"name":"replacement","generation":"789"}`)},
+		{"restore-host-session-" + op + ".storage-protection.json", "Copied", []RestoreObject{}},
 		{"deployment-host-enrollment-" + op + ".outcome.json", "DispatchAttempted", false},
 		{"deployment-host-enrollment-" + op + ".readback.json", "Succeeded", false},
 		{"deployment-host-enrollment-" + op + ".intent.json", "ControllerKeySHA256", strings.Repeat("0", 64)},
@@ -585,5 +590,54 @@ func TestDiskGrowthRecoveryRejectsContradictoryOriginalRecords(t *testing.T) {
 	// The complete original fixture must remain usable after all faults.
 	if _, err := readDiskGrowthRecovery(source, op, now); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDiskGrowthRecoveryRequiresCopyProtectionCustody(t *testing.T) {
+	source, op, now := growthRecoveryFixture(t)
+	evidence, err := readDiskGrowthRecovery(source, op, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "restore-host-session-" + op + ".storage-protection.json"
+	path := filepath.Join(source.directory.Path(), name)
+	original, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(evidence.records.files[name], original) {
+		t.Fatal("copy protection was omitted from retained recovery evidence", err)
+	}
+	for _, fault := range []string{"missing", "duplicate", "unknown", "alias", "trailing", "copied generation"} {
+		t.Run(fault, func(t *testing.T) {
+			defer func() {
+				if os.WriteFile(path, original, 0600) != nil {
+					t.Fatal("restore evidence fixture")
+				}
+			}()
+			changed := bytes.Clone(original)
+			switch fault {
+			case "missing":
+				if os.Remove(path) != nil {
+					t.Fatal("remove evidence fixture")
+				}
+			case "duplicate":
+				changed = append([]byte(`{"Schema":"RestoreCopyProtectionV1",`), changed[1:]...)
+			case "unknown":
+				changed = append([]byte(`{"Unexpected":true,`), changed[1:]...)
+			case "alias":
+				changed = bytes.Replace(changed, []byte(`"Schema":`), []byte(`"schema":`), 1)
+			case "trailing":
+				changed = append(changed, []byte(`{}`)...)
+			case "copied generation":
+				changed = bytes.Replace(changed, []byte(`"generation":"900"`), []byte(`"generation":"901"`), 1)
+			}
+			if fault != "missing" && (bytes.Equal(changed, original) || os.WriteFile(path, changed, 0600) != nil) {
+				t.Fatal("change evidence fixture")
+			}
+			if evidence.records.unchanged() {
+				t.Fatal("changed protection retained recovery custody")
+			}
+			if _, err := readDiskGrowthRecovery(source, op, now); err == nil {
+				t.Fatal("missing or changed protection accepted")
+			}
+		})
 	}
 }

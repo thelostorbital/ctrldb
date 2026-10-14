@@ -434,7 +434,12 @@ func readGrowthRestoreStorage(s *diskGrowthSource, public []byte, desired host.P
 	}
 	var permit hostoperation.PBMStorageProtectionPermit
 	var receipt hostoperation.PBMStorageReceipt
+	var protection restoreCopyProtection
 	if !s.read(prefix+".intent.json", &intent) || !s.read(prefix+".result.json", &result) || !s.read(prefix+".verified.json", &verified) || intent.Schema != "DeploymentHostProtectionIntentV1" || intent.Kind != "storage" || result.Schema != "DeploymentHostProtectionResultV1" || result.Frame.Kind != "protection-result" || len(result.Frame.Signature) != 0 || !canonicalGrowthRecord(result.Frame.Document, &frame) || frame.Schema != "HostControllerProtectionResultV1" || frame.Kind != "storage" || !frame.Succeeded || frame.Terminal || !bytes.Equal(frame.Receipt, raw) || verified.Schema != "DeploymentHostProtectionVerifiedV1" || !canonicalGrowthRecord(intent.Document, &permit) || !canonicalGrowthRecord(raw, &receipt) {
+		return false
+	}
+	protectionName := "restore-host-session-" + s.approval.Scope().OperationID + ".storage-protection.json"
+	if !s.read(protectionName, &protection) || protection.Schema != "RestoreCopyProtectionV1" || len(protection.Bucket) == 0 || bytes.Equal(protection.Bucket, []byte("null")) || len(protection.Copied) == 0 || len(protection.Copied) > restoreMaxCopyObjects || backupHash(s.files[protectionName]) != permit.ProtectionSHA256 {
 		return false
 	}
 	signed, err := hostoperation.VerifyPBMStoragePermit(public, intent.Document, intent.Signature, permit.ObservedAt)

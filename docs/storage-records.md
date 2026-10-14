@@ -659,3 +659,15 @@ start during this run, and the receipt expires at the earliest component or
 approval deadline. Errors stop subsequent reads. The detached receipt explicitly
 marks execution admission as unestablished: guest-volume checks, continuous
 ownership and complete future-workload coverage still require their own proof.
+
+`hosttransport.InspectVolumeGrowth` is the read-only guest preflight for the
+approved old capacity. A separately pinned SSH session checks unchanged original
+preparation records, absence of this growth operation's intent/result, the
+persistent mount unit, original filesystem UUID, whole-disk attachment and exact
+old block-device/XFS size. Repeated mount and geometry observations must match;
+an unsupported final allocation-group tail is refused before cloud resize. The
+inspection creates no files and issues only the geometry-read ioctl. Its opaque
+result binds the complete growth request, including the proposed larger size,
+and expires within one minute or the request deadline. Failed commands and
+interrupted sessions produce no usable inspection. This transport primitive
+still requires controller integration with cloud evidence and live ownership.

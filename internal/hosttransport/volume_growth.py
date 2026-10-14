@@ -95,6 +95,28 @@ def growth_receipt(request, current, identity, observed, schema):
                 blockSize=observed["blockSize"], dataBlocks=observed["dataBlocks"])
 
 
+def inspect(request, current, deadline, root, system, wants, fd, mount_fd):
+    # Before cloud resize, both the block device and XFS must have the approved
+    # old size. Keep the historical request untouched for custody comparisons.
+    current = dict(current, sizeBytes=request["oldSizeBytes"])
+    prefix = ".volume-growth-" + request["operationId"]
+    for suffix in [".intent.json", ".result.json"]:
+        volume.absent(root, prefix + suffix)
+    original_records(root, request)
+    identity = mounted(fd, mount_fd, current, system, wants, deadline)
+    before = geometry(mount_fd, current["filesystemUUID"])
+    volume.require(before["dataBlocks"] * before["blockSize"] == request["oldSizeBytes"])
+    tail = (request["newSizeBytes"] // before["blockSize"]) % before["allocationGroupBlocks"]
+    volume.require(tail == 0 or tail >= 64)
+    original_records(root, request)
+    volume.require(mounted(fd, mount_fd, current, system, wants, deadline) == identity)
+    volume.require(geometry(mount_fd, current["filesystemUUID"]) == before)
+    for suffix in [".intent.json", ".result.json"]:
+        volume.absent(root, prefix + suffix)
+    volume.require(time.time() < deadline)
+    return growth_receipt(request, current, identity, before, "HostVolumeGrowthInspectedV1")
+
+
 def grow(request, current, deadline, root, system, wants, fd, mount_fd):
     prefix = ".volume-growth-" + request["operationId"]
     for suffix in [".intent.json", ".result.json"]:
@@ -151,8 +173,8 @@ def verify(request, current, deadline, root, system, wants, fd, mount_fd, expect
 
 
 def main(args):
-    volume.require(len(args) == 2 and args[0] in ["grow", "verify"])
-    volume.require((args[0] == "grow" and args[1] == "-") or
+    volume.require(len(args) == 2 and args[0] in ["grow", "verify", "inspect"])
+    volume.require((args[0] in ["grow", "inspect"] and args[1] == "-") or
                    (args[0] == "verify" and re.fullmatch(r"[0-9a-f]{64}", args[1]) is not None))
     volume.require(sys.platform == "linux" and os.uname().machine == "x86_64" and os.geteuid() == 0)
     volume.require(os.stat("/proc/self/ns/mnt").st_ino == os.stat("/proc/1/ns/mnt").st_ino)
@@ -186,7 +208,9 @@ def main(args):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         mount_fd = volume.directory(current["mountPoint"])
         opened.append(mount_fd)
-        if args[0] == "grow":
+        if args[0] == "inspect":
+            result = inspect(request, current, deadline, root, system, wants, fd, mount_fd)
+        elif args[0] == "grow":
             result = grow(request, current, deadline, root, system, wants, fd, mount_fd)
         else:
             result = verify(request, current, deadline, root, system, wants, fd, mount_fd, args[1])

@@ -106,6 +106,45 @@ class Guest:
 
 
 class GrowthGuards(unittest.TestCase):
+    def test_inspection_checks_old_geometry_without_writes(self):
+        for fault in ["none", "original", "geometry", "rounding", "geometry-drift", "mount-drift",
+                      "expired", "intent-collision", "result-collision"]:
+            value = request()
+            original = copy.deepcopy(value)
+            current, deadline = growth.validate(value)
+            guest = Guest(value, fault)
+            if fault == "original":
+                guest.files[".volume-" + value["originalRequest"]["operationId"] + ".result.json"] = b"{}"
+            if fault == "geometry":
+                guest.data = geometry_bytes(value["newSizeBytes"] // 4096)
+            if fault == "rounding":
+                struct.pack_into("<II", guest.data, 8, 3495248, 2)
+            if fault == "expired":
+                deadline = time.time() - 1
+            if fault in ["intent-collision", "result-collision"]:
+                suffix = ".intent.json" if fault == "intent-collision" else ".result.json"
+                guest.files[".volume-growth-" + value["operationId"] + suffix] = b"{}"
+            before = dict(guest.files)
+            def mounted(*args):
+                self.assertEqual(args[2]["sizeBytes"], value["oldSizeBytes"])
+                return guest.mounted(*args)
+            with self.subTest(fault=fault), contextlib.ExitStack() as stack:
+                guest.patch(stack)
+                stack.enter_context(mock.patch.object(growth, "mounted", side_effect=mounted))
+                stack.enter_context(mock.patch.object(volume, "create_file", side_effect=AssertionError("inspection wrote a file")))
+                if fault == "none":
+                    result = growth.inspect(value, current, deadline, 1, 2, 3, 4, 5)
+                    self.assertEqual(result["schema"], "HostVolumeGrowthInspectedV1")
+                    self.assertEqual(result["dataBlocks"] * result["blockSize"], value["oldSizeBytes"])
+                    self.assertEqual(result["requestSHA256"], volume.digest(volume.encode(value)))
+                    self.assertEqual(guest.reads, 2)
+                else:
+                    with self.assertRaises((ValueError, OSError)):
+                        growth.inspect(value, current, deadline, 1, 2, 3, 4, 5)
+                self.assertEqual(guest.mutations, 0)
+                self.assertEqual(guest.files, before)
+                self.assertEqual(value, original)
+
     def test_historical_evidence_does_not_renew_original_permission(self):
         value = request()
         current, deadline = growth.validate(value)

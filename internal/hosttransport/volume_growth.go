@@ -69,6 +69,59 @@ type VolumeGrowthRecorder interface {
 	RecordVolumeGrowthResult(context.Context, VolumeGrowthReview, VolumeGrowthReceipt) error
 }
 
+// VolumeGrowthInspection is a fresh read-only transport result. Imported JSON
+// cannot recreate it. The controller still owns cloud custody and approval.
+type VolumeGrowthInspection struct {
+	request                VolumeGrowthRequest
+	receipt                VolumeGrowthReceipt
+	observedAt, validUntil time.Time
+}
+
+func (v VolumeGrowthInspection) Matches(r VolumeGrowthRequest, now time.Time) bool {
+	return v.request == r && r.valid(now) && !v.observedAt.IsZero() && !now.Before(v.observedAt) && now.Before(v.validUntil) && validVolumeGrowthReceipt(v.receipt, r, "HostVolumeGrowthInspectedV1")
+}
+func (v VolumeGrowthInspection) ObservedAt() time.Time { return v.observedAt }
+func (v VolumeGrowthInspection) ValidUntil() time.Time { return v.validUntil }
+func (v VolumeGrowthInspection) JSON() []byte {
+	raw, _ := json.Marshal(struct {
+		Schema                 string
+		Request                VolumeGrowthRequest
+		Receipt                VolumeGrowthReceipt
+		ObservedAt, ValidUntil time.Time
+	}{"HostVolumeGrowthInspectionV1", v.request, v.receipt, v.observedAt, v.validUntil})
+	return raw
+}
+
+// InspectVolumeGrowth owns conn and checks the original mounted volume before
+// cloud resize. It creates no intent and cannot dispatch filesystem growth.
+func InspectVolumeGrowth(ctx context.Context, conn net.Conn, access Request, request VolumeGrowthRequest) (VolumeGrowthInspection, error) {
+	fail := func() (VolumeGrowthInspection, error) { return VolumeGrowthInspection{}, errHostVolumeGrowth }
+	if conn == nil {
+		return fail()
+	}
+	defer func() { _ = conn.Close() }()
+	started := time.Now().UTC()
+	if ctx == nil || ctx.Err() != nil || !validVolumeGrowthAccess(access, request, started) {
+		return fail()
+	}
+	until := started.Add(time.Minute)
+	if request.ExpiresAt.Before(until) {
+		until = request.ExpiresAt
+	}
+	ctx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	receipt, err := runVolumeGrowth(ctx, conn, access, request, "inspect", "-")
+	finished := time.Now().UTC()
+	if err != nil || ctx.Err() != nil || finished.Before(started) || !finished.Before(until) {
+		return fail()
+	}
+	result := VolumeGrowthInspection{request, receipt, started, until}
+	if !result.Matches(request, finished) {
+		return fail()
+	}
+	return result, nil
+}
+
 func (r VolumeGrowthRequest) valid(at time.Time) bool {
 	original := r.OriginalRequest
 	current := original
@@ -128,13 +181,21 @@ func validVolumeGrowthAccess(access Request, request VolumeGrowthRequest, at tim
 }
 
 func validVolumeGrowthReceipt(receipt VolumeGrowthReceipt, request VolumeGrowthRequest, schema string) bool {
+	size := request.NewSizeBytes
+	switch schema {
+	case "HostVolumeGrowthInspectedV1":
+		size = request.OldSizeBytes
+	case "HostVolumeGrownV1", "HostVolumeGrowthVerifiedV1":
+	default:
+		return false
+	}
 	raw, err := json.Marshal(request)
-	return err == nil && receipt.Schema == schema && receipt.RequestSHA256 == bootstrapDigest(raw) && receipt.FilesystemUUID == request.OriginalRequest.FilesystemUUID && volumeKernelDevice.MatchString(receipt.Device) && positiveVolumeNumber(receipt.MountID) && receipt.OldSizeBytes == request.OldSizeBytes && receipt.NewSizeBytes == request.NewSizeBytes && receipt.BlockSize == 4096 && receipt.DataBlocks == request.NewSizeBytes/4096
+	return err == nil && receipt.Schema == schema && receipt.RequestSHA256 == bootstrapDigest(raw) && receipt.FilesystemUUID == request.OriginalRequest.FilesystemUUID && volumeKernelDevice.MatchString(receipt.Device) && positiveVolumeNumber(receipt.MountID) && receipt.OldSizeBytes == request.OldSizeBytes && receipt.NewSizeBytes == request.NewSizeBytes && receipt.BlockSize == 4096 && receipt.DataBlocks == size/4096
 }
 
 func runVolumeGrowth(ctx context.Context, conn net.Conn, access Request, request VolumeGrowthRequest, mode, expected string) (VolumeGrowthReceipt, error) {
 	fail := func() (VolumeGrowthReceipt, error) { return VolumeGrowthReceipt{}, errHostVolumeGrowth }
-	if ctx == nil || ctx.Err() != nil || !validVolumeGrowthAccess(access, request, time.Now().UTC()) || (mode != "grow" && mode != "verify") || (mode == "grow" && expected != "-") || (mode == "verify" && !digestPattern.MatchString(expected)) {
+	if ctx == nil || ctx.Err() != nil || !validVolumeGrowthAccess(access, request, time.Now().UTC()) || (mode != "grow" && mode != "verify" && mode != "inspect") || ((mode == "grow" || mode == "inspect") && expected != "-") || (mode == "verify" && !digestPattern.MatchString(expected)) {
 		return fail()
 	}
 	ctx, cancel := context.WithDeadline(ctx, request.ExpiresAt)
@@ -183,6 +244,8 @@ func runVolumeGrowth(ctx context.Context, conn net.Conn, access Request, request
 	schema := "HostVolumeGrownV1"
 	if mode == "verify" {
 		schema = "HostVolumeGrowthVerifiedV1"
+	} else if mode == "inspect" {
+		schema = "HostVolumeGrowthInspectedV1"
 	}
 	if err != nil || !bytes.Equal(response, append(canonical, '\n')) || !validVolumeGrowthReceipt(receipt, request, schema) {
 		return fail()

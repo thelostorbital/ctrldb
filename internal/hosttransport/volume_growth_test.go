@@ -55,6 +55,10 @@ func growthResult(request VolumeGrowthRequest) VolumeGrowthReceipt {
 }
 
 func volumeGrowthSSHReply(channel ssh.Channel, conn *ssh.ServerConn, mode string) []byte {
+	inspection := strings.HasPrefix(mode, "growth-inspect-")
+	if inspection {
+		mode = strings.Replace(mode, "growth-inspect-", "growth-", 1)
+	}
 	reader := bufio.NewReader(io.LimitReader(channel, 8193))
 	data, err := reader.ReadBytes('\n')
 	var request VolumeGrowthRequest
@@ -71,10 +75,16 @@ func volumeGrowthSSHReply(channel ssh.Channel, conn *ssh.ServerConn, mode string
 		}
 	}
 	receipt := growthResult(request)
+	if inspection {
+		receipt.Schema = "HostVolumeGrowthInspectedV1"
+		receipt.DataBlocks = request.OldSizeBytes / 4096
+	}
 	if strings.HasPrefix(mode, "growth-verify") {
 		receipt.Schema = "HostVolumeGrowthVerifiedV1"
 	}
 	switch mode {
+	case "growth-already-grown":
+		receipt.DataBlocks = request.NewSizeBytes / 4096
 	case "growth-wrong-uuid":
 		receipt.FilesystemUUID = "12345678-1234-4567-89ab-123456789abd"
 	case "growth-wrong-request":
@@ -102,6 +112,74 @@ func volumeGrowthSSHReply(channel ssh.Channel, conn *ssh.ServerConn, mode string
 	}
 	_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
 	return data
+}
+
+func TestVolumeGrowthInspectionUsesReadOnlyModeAndFreshOpaqueReceipt(t *testing.T) {
+	for _, mode := range []string{"ok", "heartbeat", "wrong-uuid", "wrong-request", "short-size", "already-grown", "duplicate", "extra", "overflow", "trailing", "failed-exit", "wrong-host", "canceled", "stall", "expired", "wrong-original"} {
+		t.Run(mode, func(t *testing.T) {
+			conn, access, payload, commands := bootstrapSSH(t, strings.Repeat("a", 64), "growth-inspect-"+mode)
+			r := growthRequest(access)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch mode {
+			case "wrong-host":
+				access.SSH.HostKey = signer(t).PublicKey()
+			case "canceled":
+				cancel()
+			case "stall":
+				var stop context.CancelFunc
+				ctx, stop = context.WithTimeout(ctx, 150*time.Millisecond)
+				defer stop()
+			case "expired":
+				r.ExpiresAt = time.Now().UTC().Add(-time.Second).Truncate(time.Second)
+			case "wrong-original":
+				r.OriginalReceipt.RequestSHA256 = strings.Repeat("f", 64)
+			}
+			result, err := InspectVolumeGrowth(ctx, conn, access.SSH, r)
+			good := mode == "ok" || mode == "heartbeat"
+			if (err == nil) != good {
+				t.Fatal("unexpected inspection result", err)
+			}
+			if !good {
+				if result != (VolumeGrowthInspection{}) {
+					t.Fatal("failed inspection retained usable evidence")
+				}
+				if mode == "wrong-host" || mode == "canceled" || mode == "expired" || mode == "wrong-original" {
+					select {
+					case <-commands:
+						t.Fatal("invalid inspection reached command")
+					default:
+					}
+				}
+				return
+			}
+			if !result.Matches(r, time.Now().UTC()) || result.ValidUntil().After(r.ExpiresAt) || result.ValidUntil().Sub(result.ObservedAt()) > time.Minute {
+				t.Fatal("unbounded or unbound inspection")
+			}
+			if result.Matches(r, result.ValidUntil()) || result.Matches(r, result.ObservedAt().Add(-time.Second)) {
+				t.Fatal("expired or future receipt matched")
+			}
+			changed := r
+			changed.NewSizeBytes += 1 << 30
+			if result.Matches(changed, time.Now().UTC()) {
+				t.Fatal("receipt matched another expansion")
+			}
+			raw, _ := json.Marshal(r)
+			if !bytes.Equal(<-payload, append(raw, '\n')) {
+				t.Fatal("request changed")
+			}
+			command := <-commands
+			if !strings.Contains(command, base64.StdEncoding.EncodeToString(volumeGrowthProgram)) || !strings.HasSuffix(command, " inspect -") {
+				t.Fatal("inspection command not pinned")
+			}
+			original := result.JSON()
+			copy := result.JSON()
+			copy[0] = '!'
+			if !bytes.Equal(original, result.JSON()) {
+				t.Fatal("inspection bytes alias")
+			}
+		})
+	}
 }
 
 func TestVolumeGrowthTransportPreservesPartialOutcome(t *testing.T) {

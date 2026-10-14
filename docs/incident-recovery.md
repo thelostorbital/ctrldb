@@ -19,6 +19,13 @@ still require live acceptance. This guide does not authorize mutations.
     local state directory, reviewed plan, envelope, confirmation, intent, result,
     and verification records. Make a private copy before investigation. Do not
     re-run an interrupted create/delete command to find out whether it worked.
+    Run `ctrldb operation inspect --state-dir /abs/state --operation op-<id> --json`
+    against that private copy to inventory local evidence without printing record
+    bodies or contacting GCP. Preserve the report with the incident record.
+    Inspect its ignored/unattributed entry counts; its historical terminal state
+    is not current ownership or provider-quiescence evidence. If the directory
+    is unsafe or changing, preserve it and investigate the refusal rather than
+    altering files to make inspection pass.
 2. From a trusted workstation, use the original approved account and explicit
     project. Read the current environment lock and its provider object generation;
     compare the project, environment, workflow, operation, plan hash, envelope

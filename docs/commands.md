@@ -51,6 +51,43 @@ reports `providerVerified: false`. This command does not generate an executable
 plan or enable provisioning. The existing manifest validator remains available
 without `--provisioning` for discovery and compatibility checks.
 
+## Inspect an operation's local evidence
+
+```sh
+ctrldb operation inspect --state-dir /abs/state --operation op-<id> --json
+```
+
+This command works offline, including after approval expires. It reads the
+existing private directory, attributes deployment/restore records by exact
+operation ID, and associates hash-named lock/policy journals through their
+original parsed intent. It prints filenames, byte counts and SHA-256 digests,
+never record bodies. It does not contact GCP or acquire ownership.
+
+`OperationInspectionV1` distinguishes `incomplete`, `release-uncertain`,
+`invalid-evidence` and `historical-terminal-recorded`. The last state means that
+the supported local terminal record matches its local intent and historical
+approval checks. It does not prove the current remote lock, provider quiescence,
+database health or recoverability. Restore outcome `failed-cleaned` remains
+visible. Generic records marked `syntax-valid-unverified` have only passed JSON
+syntax/duplicate-field checks; their provider semantics are not verified.
+
+Exit 0 means a historical terminal record was found and checked; exit 7 means
+that record reports a failed-but-cleaned restore; exit 8 means incomplete or
+uncertain local evidence. Exit 3 means invalid evidence or an unsafe, changing
+or unreadable directory; exit 2 means invalid command arguments. Missing local
+records never establish that no provider mutation occurred. No exit code grants
+permission to resume, release ownership or delete a resource.
+
+All matching records must be regular mode-0600 files in a private directory.
+Symlinks, replacement during inspection and listing/content changes refuse the
+report. Limits are 4,096 directory entries, 16 MiB per matching record and 256 MiB
+total. Temporary files, subdirectories and other names are counted as ignored;
+records not attributed to the selected operation are counted separately. Inspect
+those entries privately before drawing a closure conclusion. A live operation
+can change its records and cause refusal; do not stop it merely to obtain this
+report. See [incident recovery](incident-recovery.md) for the next investigation
+steps. The command provides diagnostics, not manual lock closure.
+
 ## Preview backup retention and storage capacity cost
 
 ```sh

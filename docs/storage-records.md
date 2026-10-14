@@ -449,3 +449,13 @@ at the outer read boundary, and expires no later than the access observation.
 Changed records, stale or mismatched access evidence, cancellation and clock
 regression reject the result. This gate does not issue a growth permit or
 replace recovery availability, host readiness, cost review or approval.
+
+Disk-growth cost preparation has a separate quantity projection for existing
+infrastructure. It validates the original plan at its original approval time,
+keeps the planned boot disk and machine shape, and uses the supplied current
+data-disk capacity plus an explicit positive increment. It does not extend the
+old approval or assert that resources are absent. The pricing-shape reader
+checks the current account/project and two matching machine-type observations,
+bound to unchanged source records and a fresh read window. Current disk custody,
+prior-growth lineage, fresh prices, all other deployment cost groups and
+spending admission still require separate validation.

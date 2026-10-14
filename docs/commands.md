@@ -51,6 +51,46 @@ reports `providerVerified: false`. This command does not generate an executable
 plan or enable provisioning. The existing manifest validator remains available
 without `--provisioning` for discovery and compatibility checks.
 
+## Read deployment status
+
+```sh
+ctrldb status --state-dir /abs/state --apply-operation op-<id> \
+  --gcloud /abs/google-cloud-sdk/bin/gcloud [--json]
+```
+
+Status requires the saved approval, completed apply record, DR transfer record,
+and monitoring record. It derives the account, project, zone and original numeric
+VM identity from those records. Incomplete applies and corrupt records are
+refused. Reads check the active account and project number, observe the VM before
+and after telemetry collection, and reject local record changes during the run.
+No lock, host command, repair, alert send or cloud mutation occurs.
+
+The text report and `DeploymentStatusV1` JSON include VM identity, CPU, memory,
+root/data disk usage, MongoDB primary, PBM agent/storage, PITR state/lag, backup
+age, scheduled backup age/result, health-probe result and TLS expiry. They also
+include the existing DR-copy, heartbeat and alert-policy follow-up checks and
+recorded protection gaps. Missing or stale metrics are `unknown`; a missing,
+replaced or stopped original VM is `failed`. A report is a bounded observation,
+not continuous health monitoring or proof of an application connection.
+
+Health metrics must be at most 15 minutes old. The scheduled backup result may
+be up to 30 hours old. CPU above 0.85, memory above 90%, and filesystem usage
+above 80% warn. PITR lag above 900 seconds, backup age above 36 hours, and
+scheduled backup age above 30 hours fail. Ages include elapsed time since the
+sample when classified; displayed values remain the original sample values.
+TLS below 60 days warns and below 14 days fails. Failed primary/PBM/PITR checks
+and nonzero probe or backup exit codes fail. These point-in-time thresholds do
+not reproduce alert-policy evaluation windows. Policy presence does not prove
+notification delivery, and backup metrics do not replace a restore rehearsal.
+
+Exit 0 requires every check healthy or verified with no recorded protection gap.
+Exit 7 reports an observed failure. Exit 8 reports warnings, unknown telemetry,
+pending verification or protection gaps. Exit 3 refuses unusable observations
+without emitting a partial report. Keep status output and local records private.
+
+**Verification status:** tested with offline SDK HTTP responses and local
+fixtures. A live completed-deployment status check remains pending.
+
 ## List project inventory
 
 ```sh

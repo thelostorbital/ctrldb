@@ -1172,6 +1172,18 @@ func (boundary *processBoundary) runSDKMonitoringPublished(ctx context.Context, 
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+func (boundary *processBoundary) runSDKDeploymentStatus(ctx context.Context, request runner.Request, runtime sdkRuntime, target statusMetricsTarget) (runner.Result, error) {
+	if ctx == nil || ctx.Err() != nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkDeploymentStatusProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 func (boundary *processBoundary) runSDKServiceUsage(ctx context.Context, request runner.Request, runtime sdkRuntime, target serviceUsageReadTarget) (runner.Result, error) {
 	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
 		return runner.Result{}, &processFailure{kind: processFailureInvalid}

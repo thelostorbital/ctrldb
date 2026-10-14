@@ -87,6 +87,7 @@ type HarnessObserver interface {
 // nil entries to sealed read-only production providers and never defaults a
 // project, account, executable, or price table.
 type Providers struct {
+	DeploymentStatus     DeploymentStatusReader
 	NotificationChannels NotificationChannelsReader
 	DiskReadiness        DiskReadinessObserver
 	NetworkReadiness     NetworkReadinessObserver
@@ -129,6 +130,8 @@ func Run(args []string, stdout, stderr io.Writer, environment Environment, provi
 		return run.provisioning(args[1:])
 	case "inventory":
 		return run.provisioning(append([]string{"inventory"}, args[1:]...))
+	case "status":
+		return run.status(args[1:])
 	case "test-harness":
 		return run.testHarness(args[1:])
 	case "help", "-h", "--help":
@@ -146,6 +149,7 @@ func (run *invocation) usage() {
 		"  ctrldb version [--json]\n" +
 		"  ctrldb validate --manifest <path> [--provisioning] [--json]\n" +
 		"  ctrldb inventory --manifest <path> --account <account> --gcloud <path> [--json]\n" +
+		"  ctrldb status --state-dir <dir> --apply-operation <id> --gcloud <path> [--json]\n" +
 		"  ctrldb provision plan --manifest <path> --account <account> --gcloud <path> --plan-out <path>\n" +
 		"    [--host-bootstrap <path> --host-bootstrap-sha256 <sha256> --host-release <tar> --host-release-key <path> --host-release-key-sha256 <sha256>]\n" +
 		"  ctrldb provision notification-channels --project <project> --account <account> --gcloud <path> [--json]\n" +

@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUILDER_IMAGE: golang:1.27.1-bookworm@sha256:648f440f42a0958804efb24df176f806f9d353b41f1c0627f666428e40310f6b
+  BUILDER_IMAGE: golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61
   RUNTIME_IMAGE: gcr.io/google.com/cloudsdktool/google-cloud-cli@sha256:b4f55b0bd9cdab099c63277e3e76eabd2afa7c1267f579355fed91c009bdfed5
   LOCAL_IMAGE: ctrldb-wipe:verification
 
@@ -42,7 +42,7 @@ jobs:
       matrix:
         include:
           - name: go-builder
-            image: golang:1.27.1-bookworm@sha256:648f440f42a0958804efb24df176f806f9d353b41f1c0627f666428e40310f6b
+            image: golang:1.27.2-bookworm@sha256:5cf287a799e6b94384bad13d16b14904c531f51ba65792237e122ce42b392f61
           - name: gcloud-runtime
             image: gcr.io/google.com/cloudsdktool/google-cloud-cli@sha256:b4f55b0bd9cdab099c63277e3e76eabd2afa7c1267f579355fed91c009bdfed5
     steps:

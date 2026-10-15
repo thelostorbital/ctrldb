@@ -884,3 +884,10 @@ the same review and acquisition has been independently checked against the
 current cloud lock. Each record links the previous and new request hashes,
 lock hashes and generations. Missing, altered or extra refresh files invalidate
 the session; these records never extend an expired review or authorize recovery.
+The internal PITR-pause step writes `maintenance/pitr-pause.intent.json` before
+its one conditional PBM configuration update and
+`maintenance/pitr-pause.outcome.json` only after the exact paused configuration
+is acknowledged and read back. Both files bind the original operation and
+configuration and remain part of the maintenance fence. An absent or ambiguous
+outcome blocks retry; the pause alone does not prove a drained PITR worker or
+stored recovery bytes and never permits a service or VM stop.

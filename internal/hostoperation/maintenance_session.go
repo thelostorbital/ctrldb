@@ -35,8 +35,10 @@ type MaintenanceIntent struct {
 type maintenanceSession struct {
 	mu                        sync.Mutex
 	failed                    bool
+	pauseAttempted            bool
 	gate                      *automationGate
 	native                    *bootHostCustody
+	database                  *enrolledDatabase
 	root                      *os.Root
 	request                   ParsedMaintenanceRequest
 	pin                       string
@@ -46,6 +48,7 @@ type maintenanceSession struct {
 	intentBytes               []byte
 	directoryInfo, intentInfo os.FileInfo
 	refreshFiles              []enrollmentFileRecord
+	pauseFiles                [2]*enrollmentFileRecord
 	metadata, api             *http.Client
 }
 
@@ -55,6 +58,9 @@ func (s *maintenanceSession) close() {
 	}
 	if s.native != nil {
 		s.native.close()
+	}
+	if s.database != nil {
+		s.database.close()
 	}
 	if s.gate != nil {
 		_ = s.gate.close()
@@ -109,8 +115,8 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 	if err != nil {
 		return fail()
 	}
+	session.database = d
 	records, recordErr := observeQuiescentAutomation(ctx, gate, root, d.desired, enrolledBackupReader{d})
-	d.close()
 	if recordErr != nil {
 		return fail()
 	}
@@ -210,14 +216,30 @@ func (s *maintenanceSession) checkJournal() error {
 	if err != nil {
 		return ErrMaintenanceRequest
 	}
-	entries, err := handle.ReadDir(2 + len(s.refreshFiles))
+	pauses := 0
+	if s.pauseFiles[0] != nil {
+		pauses++
+	}
+	if s.pauseFiles[1] != nil {
+		pauses++
+	}
+	if s.pauseFiles[1] != nil && s.pauseFiles[0] == nil {
+		return ErrMaintenanceRequest
+	}
+	entries, err := handle.ReadDir(2 + len(s.refreshFiles) + pauses)
 	closeErr := handle.Close()
-	if err != nil && !errors.Is(err, io.EOF) || closeErr != nil || len(entries) != 1+len(s.refreshFiles) {
+	if err != nil && !errors.Is(err, io.EOF) || closeErr != nil || len(entries) != 1+len(s.refreshFiles)+pauses {
 		return ErrMaintenanceRequest
 	}
 	names := map[string]bool{maintenanceIntentName: true}
 	for i := range s.refreshFiles {
 		names[maintenanceRefreshName(i+1)] = true
+	}
+	if s.pauseFiles[0] != nil {
+		names[maintenancePauseIntentName] = true
+	}
+	if s.pauseFiles[1] != nil {
+		names[maintenancePauseOutcomeName] = true
 	}
 	for _, entry := range entries {
 		if !names[entry.Name()] || !entry.Type().IsRegular() {
@@ -253,7 +275,7 @@ func (s *maintenanceSession) checkJournal() error {
 		}
 		previousSHA, previousLockSHA, previousGeneration, previousAt = refresh.RequestSHA256, refresh.LockSHA256, refresh.LockGeneration, refresh.RecordedAt
 	}
-	return nil
+	return s.checkPauseJournal(dir)
 }
 
 func maintenanceRefreshName(index int) string { return fmt.Sprintf("refresh-%06d.json", index) }

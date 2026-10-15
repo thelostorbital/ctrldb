@@ -458,9 +458,14 @@ remain host-reported claims, not independent proof of recoverability.
 The lock has a five-minute lease. CtrlDB renews it every 30 seconds, or sooner
 when a stage needs fresh ownership. Each renewal writes the record under a
 generation precondition and reads it back exactly. Control storage access is
-fully revalidated whenever less than 30% of the newest revalidation's
-five-minute evidence remains, so about every three and a half minutes; in
-between, a renewal reads only the lock object inside that evidence.
+revalidated in the background when less than 60% of the newest revalidation's
+five-minute evidence remains. The refreshed evidence is installed only after
+the current lock generation and bytes match exactly. If fewer than 75 seconds
+remain, an observation requires full revalidation itself; in between, renewals
+read only the lock object inside that evidence. An observer within five seconds
+of an exact write or custody-refresh readback can reuse that readback within
+the existing ownership deadline. This does not extend the lease, approval or
+ownership proof.
 One verified renewal proves ownership for two minutes from the heartbeat it
 wrote, and the host accepts controller ownership proofs for at most the same two
 minutes. Stages within 30 seconds of the newest verified renewal reuse it. A

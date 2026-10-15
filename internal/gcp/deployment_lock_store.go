@@ -63,7 +63,7 @@ type deploymentLockStore struct {
 	// 2026-10-12: reuse checks made in the last five minutes).
 	custodyUntil   time.Time
 	custodyReceipt []byte
-	// verifiedAt is when the newest write's readbacks finished.
+	// verifiedAt is when exact readback of the current owned record finished.
 	verifiedAt       time.Time
 	last             time.Time
 	prepared         *deploymentLockPreparation
@@ -273,6 +273,11 @@ func (s *deploymentLockStore) refreshCustody() {
 		return
 	}
 	s.last = finished
+	// The refresh just read the exact current generation and bytes inside
+	// fresh custody. Let an observer waiting behind this read consume it
+	// within the existing duplicate window, instead of repeating the same
+	// read after the original write's duplicate window elapsed.
+	s.verifiedAt = finished
 	s.ownedAccess, s.custodyUntil, s.custodyReceipt = access, accessUntil, bytes.Clone(receipt)
 }
 
@@ -288,8 +293,8 @@ func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapL
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
 	}
 	if s.owned != nil && !s.failed && ctx != nil && ctx.Err() == nil {
-		// The write was just read back twice (exact generation and current
-		// object); a read within the duplicate window returns that record.
+		// The current record was just read back exactly by a write or
+		// custody refresh; an immediate observer reuses that readback.
 		if at := s.read.clock().UTC(); !at.Before(s.last) && !s.verifiedAt.IsZero() && at.Sub(s.verifiedAt) < readDedupWindow && at.Before(s.ownedUntil) {
 			return cloneDeploymentLockHandle(*s.owned), nil
 		}

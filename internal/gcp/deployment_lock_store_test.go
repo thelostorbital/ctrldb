@@ -755,3 +755,82 @@ func TestDeploymentLockStoreImmediateReadbackRefusesReplacedRecord(t *testing.T)
 		t.Fatal("replaced record accepted", err)
 	}
 }
+
+// A custody refresh already brackets the exact current lock media with two
+// metadata reads. Waiting behind it must not force the immediate ownership
+// observer to repeat those same reads merely because the earlier CAS aged.
+func TestDeploymentLockStoreCustodyReadbackIsImmediatelyReusable(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	held, err := f.store.CreateHeld(context.Background(), f.records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	*f.now = f.now.Add(readDedupWindow + time.Second)
+	f.gate.afterRead = func() { *f.now = f.now.Add(8 * time.Second) }
+	f.store.refreshCustody()
+	if f.store.failed || !f.store.last.Equal(*f.now) {
+		t.Fatal("custody refresh failed")
+	}
+	count := len(commandLog(t, f.sdk))
+	observed, err := f.store.ReadExact(withFreshReads(context.Background()))
+	if err != nil || observed.Descriptor != held.Descriptor || !bytes.Equal(observed.Bytes, held.Bytes) {
+		t.Fatal("exact refreshed readback", err)
+	}
+	if len(commandLog(t, f.sdk)) != count {
+		t.Fatal("waiting observer repeated the custody refresh's exact readback")
+	}
+	// This is only the existing short duplicate window, not an extension of
+	// custody, ownership evidence, the lease or approval.
+	*f.now = f.now.Add(readDedupWindow)
+	if _, err = f.store.ReadExact(withFreshReads(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if len(commandLog(t, f.sdk)) == count {
+		t.Fatal("later observer skipped required readback")
+	}
+}
+
+func TestDeploymentLockStoreFailedCustodyRefreshCannotRefreshReadback(t *testing.T) {
+	for _, fault := range []string{"permission", "replaced"} {
+		t.Run(fault, func(t *testing.T) {
+			f := newDeploymentStoreFixture(t, true)
+			if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+				t.Fatal(err)
+			}
+			original := f.store.verifiedAt
+			*f.now = f.now.Add(readDedupWindow + time.Second)
+			if fault == "permission" {
+				f.gate.deny = true
+			} else {
+				raw, err := os.ReadFile(f.metadata)
+				if err != nil {
+					t.Fatal(err)
+				}
+				replaced := strings.Replace(string(raw), `"125"`, `"999"`, 1)
+				if replaced == string(raw) {
+					t.Fatal("missing generation")
+				}
+				if err = os.WriteFile(f.metadata, []byte(replaced), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.store.refreshCustody()
+			if !f.store.verifiedAt.Equal(original) {
+				t.Fatal("failed refresh advanced exact-readback time")
+			}
+			if fault == "replaced" {
+				if _, err := f.store.ReadExact(context.Background()); err == nil || !f.store.failed {
+					t.Fatal("replaced lock accepted")
+				}
+				return
+			}
+			count := len(commandLog(t, f.sdk))
+			if _, err := f.store.ReadExact(withFreshReads(context.Background())); err != nil {
+				t.Fatal(err)
+			}
+			if len(commandLog(t, f.sdk)) == count {
+				t.Fatal("refused refresh allowed stale readback reuse")
+			}
+		})
+	}
+}

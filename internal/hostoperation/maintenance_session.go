@@ -81,6 +81,12 @@ func (s *maintenanceSession) close() {
 	}
 }
 
+// Consent binds the exact scheduled-backup ledger. Original service create and
+// start receipts are independently retained by loadMaintenanceServices.
+func maintenanceAutomationMatches(reviewSHA string, records automationRecordSet) bool {
+	return hashPattern.MatchString(reviewSHA) && records.Digest == reviewSHA && records.CompletedRuns > 0 && records.LatestBackup.Name != ""
+}
+
 // beginRunningMaintenance is called only on the original running VM for stop
 // and restart. The caller authenticates the controller transport and supplies
 // the independently enrolled key pin. A separate resume path handles a VM
@@ -134,7 +140,7 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 		return fail()
 	}
 	records, recordErr := observeQuiescentAutomation(ctx, gate, root, d.desired, enrolledBackupReader{d})
-	if recordErr != nil || records.CompletedRuns < 1 || records.LatestBackup.Name == "" {
+	if recordErr != nil || !maintenanceAutomationMatches(request.review.ServiceEvidenceSHA256, records) {
 		return fail()
 	}
 	session.backup = records.LatestBackup
@@ -150,7 +156,7 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 }
 
 func (s *maintenanceSession) writeIntent(ctx context.Context, intent MaintenanceIntent) error {
-	if s == nil || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
+	if s == nil || intent.AutomationRecordsSHA256 != s.request.review.ServiceEvidenceSHA256 || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
 		return ErrMaintenanceRequest
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
@@ -218,7 +224,8 @@ func (s *maintenanceSession) revalidate(ctx context.Context) error {
 }
 
 func (s *maintenanceSession) checkJournal() error {
-	if s == nil || s.directoryInfo == nil || s.intentInfo == nil || len(s.intentBytes) == 0 || len(s.refreshFiles) > 64 {
+	if s == nil || s.directoryInfo == nil || s.intentInfo == nil || len(s.intentBytes) == 0 || len(s.refreshFiles) > 64 ||
+		(s.request.review.OperationID != "" && s.intent.AutomationRecordsSHA256 != s.request.review.ServiceEvidenceSHA256) {
 		return ErrMaintenanceRequest
 	}
 	dir, err := openMaintenanceDirectory(s.root)

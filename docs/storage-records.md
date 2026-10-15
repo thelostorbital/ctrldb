@@ -900,6 +900,12 @@ and scheduled automation refuse any record in that directory, including
 unknown or partial entries. A crash leaves the fence for manual recovery;
 deleting or editing records is not a resume procedure. The controller-facing
 maintenance command and completion procedure are still under development.
+The reviewed `serviceEvidenceSha256` is the exact completed-automation ledger
+digest reported by the read-only quiescence inspection. The host observes that
+ledger again under its maintenance gate and held cloud owner, then refuses an
+intent if its digest differs from the review. The original MongoDB and PBM
+creation/start receipts are independently checked and retained as service
+identity evidence; the ledger digest does not replace those checks.
 An active host session may append `maintenance/refresh-000001.json` and higher
 sequential records only while its old request is live and a newer request for
 the same review and acquisition has been independently checked against the

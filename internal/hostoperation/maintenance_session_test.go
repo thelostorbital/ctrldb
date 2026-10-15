@@ -6,12 +6,39 @@ package hostoperation
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 )
 
+func TestMaintenanceAutomationMatchesApprovedLedger(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	records := automationRecordSet{Digest: digest, CompletedRuns: 1, LatestBackup: hostmongo.BackupSnapshot{Name: "backup-20261015"}}
+	if !maintenanceAutomationMatches(digest, records) {
+		t.Fatal("approved complete ledger refused")
+	}
+	for name, change := range map[string]func(*automationRecordSet){
+		"changed digest": func(r *automationRecordSet) { r.Digest = strings.Repeat("b", 64) },
+		"no completion":  func(r *automationRecordSet) { r.CompletedRuns = 0 },
+		"no backup":      func(r *automationRecordSet) { r.LatestBackup.Name = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := records
+			change(&changed)
+			if maintenanceAutomationMatches(digest, changed) {
+				t.Fatal("unreviewed or incomplete ledger accepted")
+			}
+		})
+	}
+	if maintenanceAutomationMatches("", records) || maintenanceAutomationMatches(strings.Repeat("x", 64), records) {
+		t.Fatal("invalid reviewed digest accepted")
+	}
+}
+
 func TestMaintenanceJournalPinsIntentAndRefusesAmbiguity(t *testing.T) {
-	for _, fault := range []string{"none", "missing", "replacement", "content", "mode", "extra", "directory replacement"} {
+	for _, fault := range []string{"none", "missing", "replacement", "content", "mode", "extra", "directory replacement", "review digest mismatch"} {
 		t.Run(fault, func(t *testing.T) {
 			root, _ := bootFilesFixture(t)
 			if err := root.Mkdir(maintenanceDirectory, 0700); err != nil {
@@ -35,7 +62,9 @@ func TestMaintenanceJournalPinsIntentAndRefusesAmbiguity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := &maintenanceSession{root: root, directoryInfo: dirInfo, intentInfo: info, intentBytes: raw}
+			s := &maintenanceSession{root: root, directoryInfo: dirInfo, intentInfo: info, intent: intent, intentBytes: raw}
+			s.request.review.OperationID = intent.OperationID
+			s.request.review.ServiceEvidenceSHA256 = intent.AutomationRecordsSHA256
 			if s.checkJournal() != nil || noMaintenanceFence(root) {
 				t.Fatal("created fence not retained")
 			}
@@ -64,6 +93,8 @@ func TestMaintenanceJournalPinsIntentAndRefusesAmbiguity(t *testing.T) {
 				if err == nil {
 					err = root.WriteFile("maintenance/"+maintenanceIntentName, raw, 0600)
 				}
+			case "review digest mismatch":
+				s.request.review.ServiceEvidenceSHA256 = "different"
 			}
 			if err != nil {
 				t.Fatal(err)

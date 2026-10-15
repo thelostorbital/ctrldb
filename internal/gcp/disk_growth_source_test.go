@@ -191,6 +191,20 @@ func growthSourceInstance(t *testing.T, dir control.StateDirectory, a control.De
 	return growthSourceJSON(t, struct{ Instance, Dependencies json.RawMessage }{canonical, json.RawMessage(`{}`)})
 }
 
+func growthOriginalReleasedLock(t *testing.T, approval control.DeploymentApproval) []byte {
+	t.Helper()
+	held := approvedStoreRecord(t, approval, approvedAt(approval))
+	released, err := control.ReleasedLockRecordV2(held, held.CLIVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err := control.SealLockRecordV2(released)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func growthSourceFixture(t *testing.T) (control.StateDirectory, control.DeploymentApproval, time.Time) {
 	t.Helper()
 	artifacts := deploymentHostArtifacts(t)
@@ -200,7 +214,8 @@ func growthSourceFixture(t *testing.T) (control.StateDirectory, control.Deployme
 		t.Fatal(err)
 	}
 	review, _ := p.Review(at)
-	a, err := control.PrepareDeploymentCostApproval(p, "op-1111111111111111", review.Account, review.Project, review.DocumentSHA256, cost, backupHash(cost), at)
+	guard := deletionGuardFixture(t)
+	a, err := control.PrepareDeploymentStorageApproval(p, "op-1111111111111111", review.Account, review.Project, review.DocumentSHA256, cost, backupHash(cost), control.DeploymentStorageConsent{GuardPolicy: guard.Original, GuardSHA256: backupHash(guard.Original), RetainBootstrapBuckets: true, TrustGuardAdministrators: true}, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +280,10 @@ func growthSourceFixture(t *testing.T) (control.StateDirectory, control.Deployme
 		Dependencies                       json.RawMessage
 		RecordedAt                         time.Time
 	}{"DeploymentTerminalIntentV1", op, backupHash(session), dependencies, completed.Add(-time.Second)})
-	growthSourceWrite(t, dir, gate+".deployment-terminal-result.json", DeploymentCompletion{Schema: "DeploymentCompletionV1", OperationID: op, Released: control.ProviderObjectDescriptorV1{Generation: 456, Size: 100, TimeCreated: completed}, ReleasedSHA256: strings.Repeat("c", 64), SessionSHA256: backupHash(session), Dependencies: dependencies, CompletedAt: completed})
+	released := growthOriginalReleasedLock(t, a)
+	descriptor := control.DescribeContent(released)
+	descriptor.Generation, descriptor.TimeCreated = 456, completed
+	growthSourceWrite(t, dir, gate+".deployment-terminal-result.json", DeploymentCompletion{Schema: "DeploymentCompletionV1", OperationID: op, Released: control.ProviderObjectDescriptorV1{Generation: uint64(descriptor.Generation), Size: descriptor.Size, CRC32C: descriptor.CRC32C, TimeCreated: descriptor.TimeCreated}, ReleasedSHA256: backupHash(released), SessionSHA256: backupHash(session), Dependencies: dependencies, CompletedAt: completed})
 	return dir, a, at.Add(24 * time.Hour)
 }
 

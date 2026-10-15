@@ -40,19 +40,20 @@ type releasedDeploymentStorage struct {
 type releasedBinding struct {
 	ApplyOperationID, ApplyApprovalSHA256, ProjectNumber string
 	ApplyPlan                                            []byte
+	ApplyApprovedAt                                      time.Time
 }
 
 // releasedOperationBinding admits only the reviewed post-release workflows:
 // disposable teardown, isolated restore rehearsal and data-disk growth.
 func releasedOperationBinding(a control.DeploymentApproval) (releasedBinding, error) {
 	if teardown, err := a.ReviewedTeardown(); err == nil {
-		return releasedBinding{teardown.ApplyOperationID, teardown.ApplyApprovalSHA256, teardown.ProjectNumber, teardown.ApplyPlan}, nil
+		return releasedBinding{teardown.ApplyOperationID, teardown.ApplyApprovalSHA256, teardown.ProjectNumber, teardown.ApplyPlan, teardown.ApplyApprovedAt}, nil
 	}
 	if restore, err := a.ReviewedRestore(); err == nil {
-		return releasedBinding{restore.ApplyOperationID, restore.ApplyApprovalSHA256, restore.ProjectNumber, restore.ApplyPlan}, nil
+		return releasedBinding{restore.ApplyOperationID, restore.ApplyApprovalSHA256, restore.ProjectNumber, restore.ApplyPlan, restore.ApplyApprovedAt}, nil
 	}
 	if growth, err := a.ReviewedDiskGrowth(); err == nil {
-		return releasedBinding{growth.ApplyOperationID, growth.ApplyApprovalSHA256, growth.ProjectNumber, growth.ApplyPlan}, nil
+		return releasedBinding{growth.ApplyOperationID, growth.ApplyApprovalSHA256, growth.ProjectNumber, growth.ApplyPlan, growth.ApplyApprovedAt}, nil
 	}
 	return releasedBinding{}, errReleasedDeploymentStorage
 }

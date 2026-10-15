@@ -22,7 +22,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 )
 
-func quiescenceGrantFixture(t *testing.T) (*hostoperation.SignedBootAuthorization, string) {
+func quiescenceGrantFixture(t *testing.T) (*hostoperation.SignedBootAuthorization, string, ed25519.PrivateKey) {
 	t.Helper()
 	public, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -63,11 +63,11 @@ func quiescenceGrantFixture(t *testing.T) (*hostoperation.SignedBootAuthorizatio
 	if err != nil {
 		t.Fatal(err)
 	}
-	return grant, bootstrapDigest(public)
+	return grant, bootstrapDigest(public), key
 }
 
 func TestAutomationQuiescenceTransportBindsOriginalGrantAndFreshResponse(t *testing.T) {
-	grant, pin := quiescenceGrantFixture(t)
+	grant, pin, _ := quiescenceGrantFixture(t)
 	storage := strings.Repeat("e", 64)
 	for _, fault := range []string{"", "wrong grant", "bucket replacement", "instance replacement", "storage drift", "negative count", "bad record hash", "stale", "expired", "future", "long validity", "unknown", "duplicate", "trailing", "oversize", "failed exit", "wrong host key", "expired credential", "wrong stack", "wrong enrollment key"} {
 		t.Run(fault, func(t *testing.T) {

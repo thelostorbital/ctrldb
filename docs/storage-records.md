@@ -751,9 +751,12 @@ The controller can now sign one fresh maintenance owner request with the
 original enrolled Ed25519 key, using a domain-separated message. The host-side
 envelope verifier reads the key from the original enrollment, checks its
 independent pin, requires canonical envelope and request bytes, and rejects
-expiry or changed signatures. This is an internal authentication component;
-the fixed SSH command, controller dispatch, host recovery proof and service
-stop lifecycle are not connected yet.
+expiry or changed signatures. A fixed pinned-SSH read-only command carries one
+envelope to the original host; it verifies current boot custody and the live
+owner twice, then returns a short observation bound to the request and original
+authorization. The controller dispatch, host recovery proof and service-stop
+lifecycle are not connected yet. A successful SSH exit or observation cannot
+authorize shutdown.
 
 For an original running VM, a separate read-only Compute observation fetches
 the numeric instance twice around the existing numeric VM/boot/data capacity

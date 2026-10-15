@@ -10,9 +10,12 @@ import (
 	"encoding/json"
 	"os"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 const maintenanceEnvelopeDomain = "CtrlDB Host VM Maintenance Request V1\n"
+const MaxMaintenanceEnvelopeBytes = vmmaintenance.MaxReviewBytes + (129 << 10)
 
 // MaintenanceEnvelope authenticates one reviewed owner observation with the
 // controller key enrolled during original provisioning. It carries no public
@@ -36,7 +39,7 @@ func MaintenanceSigningBytes(request []byte) []byte {
 // by the original enrolled controller key. No host or cloud effect follows.
 func VerifyMaintenanceEnvelope(root *os.Root, pin string, raw []byte, now time.Time) (ParsedMaintenanceRequest, error) {
 	fail := func() (ParsedMaintenanceRequest, error) { return ParsedMaintenanceRequest{}, ErrMaintenanceRequest }
-	if root == nil || !hashPattern.MatchString(pin) || len(raw) == 0 || len(raw) > 256<<10 {
+	if root == nil || !hashPattern.MatchString(pin) || len(raw) == 0 || len(raw) > MaxMaintenanceEnvelopeBytes {
 		return fail()
 	}
 	var envelope MaintenanceEnvelope

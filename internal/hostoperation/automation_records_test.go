@@ -59,16 +59,16 @@ func TestCompletedAutomationRecordsAreReadOnlyAndIncludeEveryAttempt(t *testing.
 	defer func() { _ = root.Close() }()
 	now := time.Now().UTC()
 	empty, err := observeCompletedAutomationRecords(root, desired, now)
-	if err != nil || empty.CompletedRuns != 0 || !hashPattern.MatchString(empty.Digest) {
+	if err != nil || empty.CompletedRuns != 0 || empty.LatestBackup != (hostmongo.BackupSnapshot{}) || !hashPattern.MatchString(empty.Digest) {
 		t.Fatal("empty ledger", err)
 	}
 	if _, err := root.Lstat(automationDirectory); !os.IsNotExist(err) {
 		t.Fatal("read created automation directory")
 	}
-	completedAutomationFixture(t, root, desired, now.Add(-time.Hour))
+	_, _, newest := completedAutomationFixture(t, root, desired, now.Add(-time.Hour))
 	completedAutomationFixture(t, root, desired, now.Add(-25*time.Hour))
 	complete, err := observeCompletedAutomationRecords(root, desired, now)
-	if err != nil || complete.CompletedRuns != 2 || complete.Digest == empty.Digest {
+	if err != nil || complete.CompletedRuns != 2 || complete.Digest == empty.Digest || complete.LatestBackup != *newest.Completed {
 		t.Fatal("completed attempts", err)
 	}
 	again, err := observeCompletedAutomationRecords(root, desired, now)
@@ -76,6 +76,24 @@ func TestCompletedAutomationRecordsAreReadOnlyAndIncludeEveryAttempt(t *testing.
 		t.Fatal("nondeterministic ledger")
 	}
 	old := "backup-" + now.Add(-25*time.Hour).Format("20060102") + ".completed.json"
+	olderRaw, err := root.ReadFile(automationDirectory + "/" + old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var older ScheduledBackupResult
+	if !decodeAutomationRecord(olderRaw, &older) || older.Completed == nil {
+		t.Fatal("older completion fixture")
+	}
+	older.Completed.CompletedAt = now.Add(-30 * time.Minute)
+	older.Completed.ObservedAt = now.Add(-20 * time.Minute)
+	changed, err := json.Marshal(older)
+	if err != nil || root.WriteFile(automationDirectory+"/"+old, changed, 0600) != nil {
+		t.Fatal("later completion fixture", err)
+	}
+	later, err := observeCompletedAutomationRecords(root, desired, now)
+	if err != nil || later.LatestBackup != *older.Completed {
+		t.Fatal("scheduled date selected over later completed backup", err)
+	}
 	if err := root.Remove(automationDirectory + "/" + old); err != nil {
 		t.Fatal(err)
 	}

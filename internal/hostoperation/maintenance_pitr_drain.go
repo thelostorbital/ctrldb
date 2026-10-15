@@ -19,6 +19,7 @@ type maintenanceDrainRecord struct {
 	RequestSHA256      string                            `json:"requestSHA256"`
 	PauseOutcomeSHA256 string                            `json:"pauseOutcomeSHA256"`
 	Backup             hostmongo.BackupIdentity          `json:"backup"`
+	Completed          hostmongo.BackupSnapshot          `json:"completed"`
 	Observation        hostmongo.PBMPITRDrainObservation `json:"observation"`
 	RecordedAt         time.Time                         `json:"recordedAt"`
 }
@@ -27,7 +28,7 @@ type maintenanceDrainRecord struct {
 // acknowledged pause. It does not verify object bytes or authorize a service
 // or VM stop. A failed/ambiguous observation keeps the fence and prevents a
 // second attempt in this session.
-func (s *maintenanceSession) observePITRDrain(ctx context.Context, backup hostmongo.BackupIdentity) (hostmongo.PBMPITRDrainObservation, error) {
+func (s *maintenanceSession) observePITRDrain(ctx context.Context) (hostmongo.PBMPITRDrainObservation, error) {
 	fail := func() (hostmongo.PBMPITRDrainObservation, error) {
 		if s != nil {
 			s.mu.Lock()
@@ -36,7 +37,7 @@ func (s *maintenanceSession) observePITRDrain(ctx context.Context, backup hostmo
 		}
 		return hostmongo.PBMPITRDrainObservation{}, ErrMaintenanceRequest
 	}
-	if s == nil || ctx == nil || s.database == nil {
+	if s == nil || ctx == nil || s.database == nil || s.backup.Name == "" || s.backup.OperationID == "" {
 		return fail()
 	}
 	s.mu.Lock()
@@ -54,8 +55,9 @@ func (s *maintenanceSession) observePITRDrain(ctx context.Context, backup hostmo
 		return fail()
 	}
 	d := s.database
+	backup := hostmongo.BackupIdentity{Name: s.backup.Name, OperationID: s.backup.OperationID}
 	observed, err := hostmongo.ObservePBMPITRDrain(ctx, d.id, d.ca, d.password, d.desired, pause.Paused, backup)
-	if err != nil || s.revalidate(ctx) != nil || d.recheck(ctx) != nil {
+	if err != nil || !observed.Window.MatchesBackup(s.backup, d.id.ReplicaSet, time.Now().UTC()) || s.revalidate(ctx) != nil || d.recheck(ctx) != nil {
 		return fail()
 	}
 	s.mu.Lock()
@@ -64,7 +66,7 @@ func (s *maintenanceSession) observePITRDrain(ctx context.Context, backup hostmo
 		s.failed = true
 		return hostmongo.PBMPITRDrainObservation{}, ErrMaintenanceRequest
 	}
-	record := maintenanceDrainRecord{"HostMaintenancePITRDrainV1", s.intent.OperationID, s.request.SHA256(), maintenanceDigest(s.pauseFiles[1].data), backup, observed, time.Now().UTC()}
+	record := maintenanceDrainRecord{"HostMaintenancePITRDrainV1", s.intent.OperationID, s.request.SHA256(), maintenanceDigest(s.pauseFiles[1].data), backup, s.backup, observed, time.Now().UTC()}
 	if !s.validDrainRecord(record, pause) {
 		s.failed = true
 		return hostmongo.PBMPITRDrainObservation{}, ErrMaintenanceRequest
@@ -106,12 +108,16 @@ func (s *maintenanceSession) validDrainRecord(record maintenanceDrainRecord, pau
 		return false
 	}
 	window, observed := record.Observation.Window, record.Observation
+	comparison := window.Backup
+	comparison.ObservedAt = record.Completed.ObservedAt
 	previous, current := pause.Paused.Storage, observed.Paused.Storage
 	if record.Schema != "HostMaintenancePITRDrainV1" || record.OperationID != s.intent.OperationID || !s.journalHasRequest(record.RequestSHA256) || record.PauseOutcomeSHA256 != maintenanceDigest(s.pauseFiles[1].data) ||
 		pause.Schema != "HostMaintenancePITRPauseOutcomeV1" || pause.OperationID != record.OperationID || observed.Paused.Enabled || pause.Paused.Enabled ||
 		current.ConfigID != previous.ConfigID || current.DocumentSHA256 != previous.DocumentSHA256 || current.ConfigurationSHA256 != previous.ConfigurationSHA256 || current.ManifestSHA256 != previous.ManifestSHA256 || current.Epoch != previous.Epoch ||
 		!timestampAtLeast(current.ClusterTime, previous.ClusterTime) || current.ObservedAt.Before(previous.ObservedAt) ||
-		record.Backup.Name == "" || record.Backup.OperationID == "" || window.Backup.Name != record.Backup.Name || window.Backup.OperationID != record.Backup.OperationID || window.Backup.ConfigurationSHA256 != previous.ConfigurationSHA256 ||
+		record.Backup.Name == "" || record.Backup.OperationID == "" || record.Completed.Name != record.Backup.Name || record.Completed.OperationID != record.Backup.OperationID ||
+		record.Completed.ConfigurationSHA256 != previous.ConfigurationSHA256 || record.Completed.ObservedAt.IsZero() || record.Completed.ObservedAt.Location() != time.UTC || !window.ObservedAt.After(record.Completed.ObservedAt) || comparison != record.Completed ||
+		window.Backup.Name != record.Backup.Name || window.Backup.OperationID != record.Backup.OperationID || window.Backup.ConfigurationSHA256 != previous.ConfigurationSHA256 ||
 		!automationMetadataID.MatchString(window.Backup.MetadataID) || !hashPattern.MatchString(window.Backup.MetadataSHA256) || window.Backup.Size < 1 || window.Backup.CompletedAt.Location() != time.UTC || window.Backup.CompletedAt.After(window.ObservedAt) ||
 		window.Backup.ObservedAt.Location() != time.UTC || window.Backup.ObservedAt.After(window.ObservedAt) || !timestampAtLeast(window.Backup.LastWrite, window.Backup.FirstWrite) ||
 		window.ReplicaSet == "" || window.Chunks < 1 || window.Bytes < 1 || !hashPattern.MatchString(window.IndexSHA256) || !timestampAtLeast(window.End, current.Epoch) || !timestampAtLeast(window.ClusterTime, window.End) ||
@@ -121,6 +127,9 @@ func (s *maintenanceSession) validDrainRecord(record maintenanceDrainRecord, pau
 		return false
 	}
 	if s.database != nil && window.ReplicaSet != s.database.id.ReplicaSet {
+		return false
+	}
+	if s.backup.Name != "" && record.Completed != s.backup {
 		return false
 	}
 	return true

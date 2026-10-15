@@ -31,19 +31,23 @@ func drainJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root,
 		t.Fatal("paused state fixture")
 	}
 	backup := hostmongo.BackupIdentity{Name: "2026-09-24T01:00:00Z", OperationID: "1234567890abcdef12345678"}
+	windowAt := outcome.RecordedAt.Add(2 * time.Second)
 	snapshot := hostmongo.BackupSnapshot{MetadataID: strings.Repeat("a", 24), Name: backup.Name, OperationID: backup.OperationID, MetadataSHA256: strings.Repeat("b", 64), ConfigurationSHA256: intent.StorageSHA256, Size: 10,
-		FirstWrite: hostmongo.Timestamp{Seconds: 11}, LastWrite: hostmongo.Timestamp{Seconds: 12}, StartedAt: intent.RecordedAt, CompletedAt: outcome.RecordedAt, ObservedAt: outcome.RecordedAt.Add(time.Second)}
-	window := hostmongo.PITRWindow{Backup: snapshot, ReplicaSet: "rs0", Chunks: 1, Bytes: 10, End: hostmongo.Timestamp{Seconds: 13}, IndexSHA256: strings.Repeat("c", 64), ClusterTime: hostmongo.Timestamp{Seconds: 14}, ObservedAt: outcome.RecordedAt.Add(2 * time.Second)}
+		FirstWrite: hostmongo.Timestamp{Seconds: 11}, LastWrite: hostmongo.Timestamp{Seconds: 12}, StartedAt: intent.RecordedAt, CompletedAt: outcome.RecordedAt, ObservedAt: windowAt}
+	completed := snapshot
+	completed.ObservedAt = outcome.RecordedAt
+	s.backup = completed
+	window := hostmongo.PITRWindow{Backup: snapshot, ReplicaSet: "rs0", Chunks: 1, Bytes: 10, End: hostmongo.Timestamp{Seconds: 13}, IndexSHA256: strings.Repeat("c", 64), ClusterTime: hostmongo.Timestamp{Seconds: 14}, ObservedAt: windowAt}
 	paused := outcome.Paused
 	paused.Storage.ObservedAt = outcome.RecordedAt.Add(time.Second)
 	paused.Storage.ClusterTime.Seconds++
 	observed := hostmongo.PBMPITRDrainObservation{Paused: paused, Window: window, ObservedAt: outcome.RecordedAt.Add(3 * time.Second)}
-	record := maintenanceDrainRecord{"HostMaintenancePITRDrainV1", s.intent.OperationID, s.request.SHA256(), maintenanceDigest(second.data), backup, observed, outcome.RecordedAt.Add(4 * time.Second)}
+	record := maintenanceDrainRecord{"HostMaintenancePITRDrainV1", s.intent.OperationID, s.request.SHA256(), maintenanceDigest(second.data), backup, completed, observed, outcome.RecordedAt.Add(4 * time.Second)}
 	return s, root, dir, record
 }
 
 func TestMaintenancePITRDrainJournalPinsOneObservation(t *testing.T) {
-	for _, fault := range []string{"none", "missing", "same-bytes-replaced", "modified", "extra", "wrong-pause", "wrong-backup", "wrong-epoch", "stale-window", "bad-clock", "directory-replaced"} {
+	for _, fault := range []string{"none", "missing", "same-bytes-replaced", "modified", "extra", "wrong-pause", "wrong-backup", "wrong-original", "wrong-epoch", "stale-window", "bad-clock", "directory-replaced"} {
 		t.Run(fault, func(t *testing.T) {
 			s, root, dir, record := drainJournalFixture(t)
 			switch fault {
@@ -51,6 +55,8 @@ func TestMaintenancePITRDrainJournalPinsOneObservation(t *testing.T) {
 				record.PauseOutcomeSHA256 = strings.Repeat("0", 64)
 			case "wrong-backup":
 				record.Backup.Name = "foreign"
+			case "wrong-original":
+				record.Completed.MetadataSHA256 = strings.Repeat("0", 64)
 			case "wrong-epoch":
 				record.Observation.Paused.Storage.Epoch.Seconds++
 			case "stale-window":
@@ -63,7 +69,7 @@ func TestMaintenancePITRDrainJournalPinsOneObservation(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.drainFile = file
-			if fault == "wrong-pause" || fault == "wrong-backup" || fault == "wrong-epoch" || fault == "stale-window" || fault == "bad-clock" {
+			if fault == "wrong-pause" || fault == "wrong-backup" || fault == "wrong-original" || fault == "wrong-epoch" || fault == "stale-window" || fault == "bad-clock" {
 				if s.checkJournal() == nil {
 					t.Fatal("invalid drain lineage accepted")
 				}
@@ -128,8 +134,8 @@ func TestMaintenancePITRDrainRemainsBoundAcrossApprovedRefresh(t *testing.T) {
 }
 
 func TestMaintenancePITRDrainMissingEnrolledDatabaseCannotRead(t *testing.T) {
-	s, root, dir, record := drainJournalFixture(t)
-	_, err := s.observePITRDrain(context.Background(), record.Backup)
+	s, root, dir, _ := drainJournalFixture(t)
+	_, err := s.observePITRDrain(context.Background())
 	if err == nil || !s.failed || s.drainFile != nil {
 		t.Fatal("missing live database admitted drain")
 	}

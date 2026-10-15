@@ -892,7 +892,8 @@ configuration and remain part of the maintenance fence. An absent or ambiguous
 outcome blocks retry; the pause alone does not prove a drained PITR worker or
 stored recovery bytes and never permits a service or VM stop.
 After the exact pause outcome, the internal read-only drain step may append
-`maintenance/pitr-drain.observed.json`, binding one named backup, the paused
-configuration, empty PBM operation locks, and a contiguous PITR index. A
+`maintenance/pitr-drain.observed.json`, binding the newest validated
+scheduled-backup completion record, the paused configuration, empty PBM operation
+locks, and a contiguous PITR index. A
 missing, changed or foreign drain record keeps the original fence. This record
 does not certify the indexed object bytes or grant shutdown authority.

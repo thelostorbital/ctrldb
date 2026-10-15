@@ -14,6 +14,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 )
 
 const maintenanceIntentName = "operation.intent.json"
@@ -39,6 +41,7 @@ type maintenanceSession struct {
 	gate                      *automationGate
 	native                    *bootHostCustody
 	database                  *enrolledDatabase
+	backup                    hostmongo.BackupSnapshot
 	root                      *os.Root
 	request                   ParsedMaintenanceRequest
 	pin                       string
@@ -118,9 +121,10 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 	}
 	session.database = d
 	records, recordErr := observeQuiescentAutomation(ctx, gate, root, d.desired, enrolledBackupReader{d})
-	if recordErr != nil {
+	if recordErr != nil || records.CompletedRuns < 1 || records.LatestBackup.Name == "" {
 		return fail()
 	}
+	session.backup = records.LatestBackup
 	if activation.revalidate(root) != nil || revalidateBootEnrollment(root, enrollment) != nil || gate.check(ctx) != nil || !noMaintenanceFence(root) {
 		return fail()
 	}

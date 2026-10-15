@@ -28,6 +28,7 @@ var automationMetadataID = regexp.MustCompile(`^[0-9a-f]{24}$`)
 type automationRecordSet struct {
 	Digest        string
 	CompletedRuns int
+	LatestBackup  hostmongo.BackupSnapshot
 }
 
 // Observe every scheduled attempt, not just the newest one. PBM can receive a
@@ -43,17 +44,17 @@ func observeCompletedAutomationRecords(root *os.Root, desired host.PBMStorageCon
 	}
 	type digestEntry struct{ Name, SHA256 string }
 	digests := []digestEntry{}
-	seal := func(count int) (automationRecordSet, error) {
+	seal := func(count int, latest hostmongo.BackupSnapshot) (automationRecordSet, error) {
 		raw, err := json.Marshal(digests)
 		if err != nil {
 			return fail()
 		}
 		sum := sha256.Sum256(raw)
-		return automationRecordSet{hex.EncodeToString(sum[:]), count}, nil
+		return automationRecordSet{hex.EncodeToString(sum[:]), count, latest}, nil
 	}
 	dir, err := openAutomationDirectory(root)
 	if errors.Is(err, fs.ErrNotExist) {
-		return seal(0)
+		return seal(0, hostmongo.BackupSnapshot{})
 	}
 	if err != nil {
 		return fail()
@@ -95,6 +96,8 @@ func observeCompletedAutomationRecords(root *os.Root, desired host.PBMStorageCon
 	if len(records) != 3*len(days) {
 		return fail()
 	}
+	latestDay := ""
+	var latest hostmongo.BackupSnapshot
 	for day := range days {
 		prefix := "backup-" + day
 		var intent scheduledBackupIntent
@@ -103,12 +106,15 @@ func observeCompletedAutomationRecords(root *os.Root, desired host.PBMStorageCon
 		if !decodeAutomationRecord(records[prefix+".intent.json"], &intent) || !decodeAutomationRecord(records[prefix+".result.json"], &dispatch) || !decodeAutomationRecord(records[prefix+".completed.json"], &completed) || !completedScheduledAttempt(day, intent, dispatch, completed, desired, now) {
 			return fail()
 		}
+		if latestDay == "" || completed.Completed.CompletedAt.After(latest.CompletedAt) || completed.Completed.CompletedAt.Equal(latest.CompletedAt) && day > latestDay {
+			latestDay, latest = day, *completed.Completed
+		}
 	}
 	after, err := root.Lstat(automationDirectory)
 	if err != nil || !os.SameFile(identity, after) || after.Mode() != identity.Mode() {
 		return fail()
 	}
-	return seal(len(days))
+	return seal(len(days), latest)
 }
 
 func decodeAutomationRecord(raw []byte, value any) bool {

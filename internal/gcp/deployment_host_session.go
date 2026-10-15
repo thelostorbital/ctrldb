@@ -430,9 +430,11 @@ func (p *approvedPrivateNetwork) hostSessionTargets(account string) (HostDiskTar
 		}
 		id := HostDiskIdentity{ComputeIdentity: ComputeIdentity{Name: disk.Name, ID: disk.ID, CreatedAt: created.UTC()}}
 		if kind == "boot-disk" {
-			id.Device, target.Boot = p.hostInstaller.inputs.Instance+"-boot", id
+			id.Device = p.hostInstaller.inputs.Instance + "-boot"
+			target.Boot = id
 		} else {
-			id.Device, target.Data = p.hostInstaller.inputs.DataDevice, id
+			id.Device = p.hostInstaller.inputs.DataDevice
+			target.Data = id
 		}
 	}
 	return target, identity.IAMServiceAccountObservation, nil

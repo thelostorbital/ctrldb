@@ -679,7 +679,8 @@ or a fixed embedded SDK program per read, instead of one new process per
 read; each read still returns its own output, exit status and limits, and a
 timed-out read ends its worker. Writes always run as one process each. A
 worker that cannot answer is not used again, and reads then run as separate
-processes.
+processes. Request deadlines include waiting for an available worker and any
+process fallback; cancellation while queued prevents dispatch.
 
 Bucket inventory includes the provider generation as an exact decimal
 `immutableId`. A same-name bucket with a different generation changes the

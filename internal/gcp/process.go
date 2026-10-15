@@ -172,19 +172,20 @@ func runPinnedProcessCapture(ctx context.Context, request runner.Request, execut
 		case <-time.After(providerLatency):
 		}
 	}
+	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
+	defer cancel()
+
 	// Reads of an enabled pinned SDK run in a persistent worker; it falls back
 	// to this process path whenever the worker cannot serve the request.
 	if !retainInsertionOutput {
 		if pool, request2, ok := routeSDKWorker(executable, environment, request.Arguments); ok {
-			if result, err, served := pool.run(ctx, request, request2); served {
+			if result, err, served := pool.run(runContext, request, request2); served {
 				return result, err
 			}
 		}
 	}
 	stdout := newBoundedCapture(request.StdoutLimitBytes)
 	stderr := newBoundedCapture(request.StderrLimitBytes)
-	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
-	defer cancel()
 
 	command := exec.CommandContext(runContext, executable, request.Arguments...)
 	command.Env = append([]string(nil), environment...)
@@ -1384,6 +1385,7 @@ type sdkWorkerPool struct {
 	mu          sync.Mutex
 	disabled    bool
 	workers     []*sdkWorker
+	changed     chan struct{}
 }
 
 type sdkWorker struct {
@@ -1421,7 +1423,7 @@ func enableSDKWorkers(boundary *processBoundary, runtime sdkRuntime) {
 		r.pools, r.gclouds = map[sdkWorkerKey]*sdkWorkerPool{}, map[string]sdkWorkerKey{}
 	}
 	if r.pools[key] == nil {
-		r.pools[key] = &sdkWorkerPool{key: key, environment: slices.Clone(boundary.environment)}
+		r.pools[key] = &sdkWorkerPool{key: key, environment: slices.Clone(boundary.environment), changed: make(chan struct{})}
 	}
 	r.gclouds[boundary.resolvedExecutable+"\x00"+key.environment] = key
 }
@@ -1452,51 +1454,67 @@ func routeSDKWorker(executable string, environment, arguments []string) (*sdkWor
 
 // acquire returns a locked live worker, starting one when a slot is free.
 // A worker that cannot start disables the pool; reads then use processes.
-func (pool *sdkWorkerPool) acquire() *sdkWorker {
-	pool.mu.Lock()
-	if pool.disabled {
-		pool.mu.Unlock()
-		return nil
-	}
-	// Take the first idle live worker; drop idle dead ones. A busy worker
-	// cannot be inspected without waiting, so it stays listed.
-	var live []*sdkWorker
-	var idle *sdkWorker
-	for _, w := range pool.workers {
-		if idle == nil && w.mu.TryLock() {
-			if w.dead {
-				w.mu.Unlock()
-				continue
-			}
-			idle = w
-		}
-		live = append(live, w)
-	}
-	pool.workers = live
-	if idle != nil {
-		pool.mu.Unlock()
-		return idle
-	}
-	if len(live) < sdkWorkerSlots {
-		w, err := startSDKWorker(pool.key, pool.environment)
-		if err != nil {
-			pool.disabled = true
+func (pool *sdkWorkerPool) acquire(ctx context.Context) *sdkWorker {
+	for {
+		pool.mu.Lock()
+		if pool.disabled || ctx.Err() != nil {
 			pool.mu.Unlock()
 			return nil
 		}
-		w.mu.Lock()
-		pool.workers = append(pool.workers, w)
+		// Take the first idle live worker; remove idle dead ones. Busy workers
+		// stay listed until their owner releases them and signals the pool.
+		var live []*sdkWorker
+		var idle *sdkWorker
+		for _, w := range pool.workers {
+			if idle == nil && w.mu.TryLock() {
+				if w.dead {
+					w.mu.Unlock()
+					continue
+				}
+				idle = w
+			}
+			live = append(live, w)
+		}
+		pool.workers = live
+		if idle != nil {
+			pool.mu.Unlock()
+			return idle
+		}
+		if len(live) < sdkWorkerSlots {
+			w, err := startSDKWorker(pool.key, pool.environment)
+			if err != nil {
+				pool.disabled = true
+				pool.notifyLocked()
+				pool.mu.Unlock()
+				return nil
+			}
+			w.mu.Lock()
+			pool.workers = append(pool.workers, w)
+			pool.mu.Unlock()
+			return w
+		}
+		changed := pool.changed
 		pool.mu.Unlock()
-		return w
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-changed:
+		}
 	}
-	busy := live[0]
+}
+
+// notifyLocked wakes queued readers after a worker is released or the pool
+// is disabled. The channel is captured under the same mutex as availability.
+func (pool *sdkWorkerPool) notifyLocked() {
+	close(pool.changed)
+	pool.changed = make(chan struct{})
+}
+
+func (pool *sdkWorkerPool) release(w *sdkWorker) {
+	w.mu.Unlock()
+	pool.mu.Lock()
+	pool.notifyLocked()
 	pool.mu.Unlock()
-	busy.mu.Lock()
-	if busy.dead {
-		busy.mu.Unlock()
-		return pool.acquire()
-	}
-	return busy
 }
 
 func startSDKWorker(key sdkWorkerKey, environment []string) (*sdkWorker, error) {
@@ -1543,25 +1561,35 @@ func (pool *sdkWorkerPool) run(ctx context.Context, request runner.Request, payl
 	if ctx == nil || ctx.Err() != nil {
 		return result, nil, false
 	}
-	w := pool.acquire()
+	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
+	defer cancel()
+	startedAt := time.Now().UTC()
+	w := pool.acquire(runContext)
+	if runContext.Err() != nil {
+		if w != nil {
+			pool.release(w)
+		}
+		kind := processFailureTimeout
+		if errors.Is(runContext.Err(), context.Canceled) {
+			kind = processFailureCanceled
+		}
+		return runner.Result{StartedAt: startedAt, EndedAt: time.Now().UTC(), ExitCode: -1, Stderr: redact.Sanitize("")}, &processFailure{kind: kind}, true
+	}
 	if w == nil {
 		return result, nil, false
 	}
-	defer w.mu.Unlock()
+	defer pool.release(w)
 	w.next++
 	payload["id"] = w.next
 	line, encodeErr := json.Marshal(payload)
 	if encodeErr != nil {
 		return result, nil, false
 	}
-	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
-	defer cancel()
 	type exchange struct {
 		reply sdkWorkerReply
 		err   error
 	}
 	done := make(chan exchange, 1)
-	startedAt := time.Now().UTC()
 	go func() {
 		if _, err := w.stdin.Write(append(line, '\n')); err != nil {
 			done <- exchange{err: err}
@@ -1606,6 +1634,7 @@ func (pool *sdkWorkerPool) run(ctx context.Context, request runner.Request, payl
 		w.kill()
 		pool.mu.Lock()
 		pool.disabled = pool.disabled || !w.served
+		pool.notifyLocked()
 		pool.mu.Unlock()
 		return result, nil, false
 	}
@@ -1641,6 +1670,7 @@ func closeSDKWorkers() {
 	for _, pool := range pools {
 		pool.mu.Lock()
 		pool.disabled = true
+		pool.notifyLocked()
 		workers := slices.Clone(pool.workers)
 		pool.mu.Unlock()
 		// A serving worker holds its own lock and may then take pool.mu.

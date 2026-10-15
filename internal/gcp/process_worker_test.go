@@ -148,3 +148,118 @@ func TestSDKWorkerThatCannotServeFallsBackToProcesses(t *testing.T) {
 		t.Fatal("broken worker pool still enabled")
 	}
 }
+
+func TestSDKWorkerQueuedReadHonorsCancellationAndTimeout(t *testing.T) {
+	for _, mode := range []string{"cancel", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			root, python := fakeWorkerSDK(t, fakeGcloudMain)
+			boundary := workerBoundary(t, root, python)
+			busyCtx, stopBusy := context.WithCancel(context.Background())
+			defer stopBusy()
+			busyDone := make(chan struct{}, sdkWorkerSlots)
+			for range sdkWorkerSlots {
+				go func() {
+					request := cliRequest("sleep")
+					request.Executable = boundary.configuredExecutable
+					_, _ = boundary.Run(busyCtx, request)
+					busyDone <- struct{}{}
+				}()
+			}
+			defer func() {
+				stopBusy()
+				for range sdkWorkerSlots {
+					<-busyDone
+				}
+			}()
+			pool, _, ok := routeSDKWorker(boundary.resolvedExecutable, boundary.environment, []string{"echo"})
+			if !ok {
+				t.Fatal("missing worker pool")
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				pool.mu.Lock()
+				full := len(pool.workers) == sdkWorkerSlots
+				pool.mu.Unlock()
+				if full {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("workers did not become busy")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			queued, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			request := cliRequest("echo", "queued")
+			request.Executable = boundary.configuredExecutable
+			request.Timeout = 100 * time.Millisecond
+			if mode == "cancel" {
+				request.Timeout = 20 * time.Second
+			}
+			result := make(chan error, 1)
+			go func() { _, err := boundary.Run(queued, request); result <- err }()
+			if mode == "cancel" {
+				time.Sleep(20 * time.Millisecond)
+				cancel()
+			}
+			select {
+			case err := <-result:
+				var failure *processFailure
+				want := processFailureCanceled
+				if mode == "timeout" {
+					want = processFailureTimeout
+				}
+				if !errors.As(err, &failure) || failure.kind != want {
+					t.Fatal("queued request outcome", err)
+				}
+			case <-time.After(time.Second):
+				stopBusy()
+				<-result
+				t.Fatal("queued request ignored cancellation or timeout while workers were busy")
+			}
+		})
+	}
+}
+
+func TestSDKWorkerQueuedReadUsesAnyReleasedWorker(t *testing.T) {
+	root, python := fakeWorkerSDK(t, fakeGcloudMain)
+	boundary := workerBoundary(t, root, python)
+	pool, _, ok := routeSDKWorker(boundary.resolvedExecutable, boundary.environment, []string{"echo"})
+	if !ok {
+		t.Fatal("missing pool")
+	}
+	held := make([]*sdkWorker, sdkWorkerSlots)
+	defer func() {
+		for _, w := range held {
+			if w != nil {
+				pool.release(w)
+			}
+		}
+	}()
+	for i := range held {
+		held[i] = pool.acquire(context.Background())
+		if held[i] == nil {
+			t.Fatal("missing worker")
+		}
+	}
+	request := cliRequest("echo", "available")
+	request.Executable = boundary.configuredExecutable
+	request.Timeout = time.Second
+	type answer struct {
+		result runner.Result
+		err    error
+	}
+	done := make(chan answer, 1)
+	go func() { r, e := boundary.Run(context.Background(), request); done <- answer{r, e} }()
+	time.Sleep(20 * time.Millisecond)
+	pool.release(held[1])
+	held[1] = nil
+	select {
+	case got := <-done:
+		if got.err != nil || string(got.result.Stdout) != "available\n" {
+			t.Fatal(got.result, got.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued read ignored available worker")
+	}
+}

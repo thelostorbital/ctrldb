@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-ROOT = sys.argv.pop(1)
+ROOT = str(Path(sys.argv.pop(1)).resolve())
 WORKER = (Path(__file__).parent.parent / "sdk_worker.py").read_text()
 SETTER = '''
 import sys
@@ -33,6 +33,7 @@ class WorkerTest(unittest.TestCase):
     def tearDown(self):
         self.worker.stdin.close()
         self.worker.wait(timeout=30)
+        self.worker.stdout.close()
         self.config.cleanup()
 
     def ask(self, request):

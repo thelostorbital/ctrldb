@@ -24,6 +24,8 @@ type originalVMMaintenanceQuiescence struct {
 	sourceSHA, recoverySHA string
 	observedAt, validUntil time.Time
 	document               []byte
+	documentSHA            string
+	inspectionSHA          string
 }
 
 func (v originalVMMaintenanceQuiescence) JSON() []byte { return bytes.Clone(v.document) }
@@ -31,7 +33,9 @@ func (v originalVMMaintenanceQuiescence) RecordsSHA256() string {
 	return v.inspection.RecordsSHA256()
 }
 func (v originalVMMaintenanceQuiescence) current(b *diskGrowthBasis, now time.Time) bool {
-	return b != nil && b.current(now) && len(v.document) > 0 && v.sourceSHA == b.sourceSHA && v.recoverySHA == b.recovery.digest &&
+	return b != nil && b.current(now) && len(v.document) > 0 && backupHash(v.document) == v.documentSHA &&
+		backupHash(v.inspection.JSON()) == v.inspectionSHA &&
+		v.sourceSHA == b.sourceSHA && v.recoverySHA == b.recovery.digest &&
 		!now.Before(v.observedAt) && now.Before(v.validUntil) && !v.validUntil.After(b.recovery.validUntil) &&
 		v.inspection.CompletedRuns() > 0 && v.inspection.Matches(b.boot.grant, b.boot.storage.SHA256(), now)
 }
@@ -123,7 +127,10 @@ func observeOriginalVMMaintenanceQuiescence(ctx context.Context, b *diskGrowthBa
 	if err != nil || !current() || !last.Before(until) {
 		return fail()
 	}
-	result := originalVMMaintenanceQuiescence{inspected, b.sourceSHA, b.recovery.digest, started, until, document}
+	result := originalVMMaintenanceQuiescence{
+		inspection: inspected, sourceSHA: b.sourceSHA, recoverySHA: b.recovery.digest,
+		observedAt: started, validUntil: until, document: document, documentSHA: backupHash(document), inspectionSHA: backupHash(inspected.JSON()),
+	}
 	if !result.current(b, clock().UTC()) {
 		return fail()
 	}

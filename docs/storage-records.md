@@ -913,6 +913,14 @@ bucket and attached-VM identity preflight before the guest inspection runs.
 This read-only preview requires an already issued short-lived credential and
 grants no cloud ownership. Execution must repeat the host inspection under its
 approved, continuously held cloud lock.
+For an original stop/restart review, `resourceObservationSha256` identifies a
+canonical, short-lived snapshot of the original numeric VM and attached disk
+observations, the currently accessible rehearsed recovery route and protection,
+and the authenticated host inspection. The review also pins the ledger digest
+in `serviceEvidenceSha256`. A controller must match both fields to fresh
+observations before asking for consent. These snapshot bytes include observation
+times and are not reusable as a later provider read: execution must observe the
+same original identities and current protection again under ownership.
 An active host session may append `maintenance/refresh-000001.json` and higher
 sequential records only while its old request is live and a newer request for
 the same review and acquisition has been independently checked against the

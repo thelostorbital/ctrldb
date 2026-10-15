@@ -20,7 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func growthInspectionConnection(t *testing.T, key ssh.Signer) net.Conn {
+func growthInspectionConnection(t *testing.T, key ssh.Signer, native ...func(string) []byte) net.Conn {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -34,7 +34,7 @@ func growthInspectionConnection(t *testing.T, key ssh.Signer) net.Conn {
 			done <- err
 			return
 		}
-		defer raw.Close()
+		defer func() { _ = raw.Close() }()
 		_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
 		config := &ssh.ServerConfig{NoClientAuth: true}
 		config.AddHostKey(key)
@@ -43,7 +43,7 @@ func growthInspectionConnection(t *testing.T, key ssh.Signer) net.Conn {
 			done <- err
 			return
 		}
-		defer server.Close()
+		defer func() { _ = server.Close() }()
 		go ssh.DiscardRequests(requests)
 		incoming, ok := <-channels
 		if !ok || incoming.ChannelType() != "session" {
@@ -55,23 +55,32 @@ func growthInspectionConnection(t *testing.T, key ssh.Signer) net.Conn {
 			done <- err
 			return
 		}
-		defer channel.Close()
+		defer func() { _ = channel.Close() }()
 		exec, ok := <-reqs
 		var command struct{ Command string }
-		if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &command) != nil || !strings.HasSuffix(command.Command, " inspect -") {
+		if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &command) != nil || (len(native) == 0 && !strings.HasSuffix(command.Command, " inspect -")) {
 			done <- errors.New("not read-only inspection")
 			return
 		}
 		_ = exec.Reply(true, nil)
-		rawRequest, err := bufio.NewReader(io.LimitReader(channel, 8193)).ReadBytes('\n')
-		var r hosttransport.VolumeGrowthRequest
-		if err != nil || json.Unmarshal(rawRequest, &r) != nil {
-			done <- errors.New("request")
-			return
+		var response []byte
+		if len(native) != 0 {
+			if input, e := io.ReadAll(io.LimitReader(channel, 8193)); e != nil || len(input) != 0 {
+				done <- errors.New("native command received stdin")
+				return
+			}
+			response = native[0](command.Command)
+		} else {
+			rawRequest, err := bufio.NewReader(io.LimitReader(channel, 8193)).ReadBytes('\n')
+			var r hosttransport.VolumeGrowthRequest
+			if err != nil || json.Unmarshal(rawRequest, &r) != nil {
+				done <- errors.New("request")
+				return
+			}
+			canonical, _ := json.Marshal(r)
+			receipt := hosttransport.VolumeGrowthReceipt{Schema: "HostVolumeGrowthInspectedV1", RequestSHA256: backupHash(canonical), FilesystemUUID: r.OriginalRequest.FilesystemUUID, Device: "8:16", MountID: "123", OldSizeBytes: r.OldSizeBytes, NewSizeBytes: r.NewSizeBytes, BlockSize: 4096, DataBlocks: r.OldSizeBytes / 4096}
+			response, _ = json.Marshal(receipt)
 		}
-		canonical, _ := json.Marshal(r)
-		receipt := hosttransport.VolumeGrowthReceipt{Schema: "HostVolumeGrowthInspectedV1", RequestSHA256: backupHash(canonical), FilesystemUUID: r.OriginalRequest.FilesystemUUID, Device: "8:16", MountID: "123", OldSizeBytes: r.OldSizeBytes, NewSizeBytes: r.NewSizeBytes, BlockSize: 4096, DataBlocks: r.OldSizeBytes / 4096}
-		response, _ := json.Marshal(receipt)
 		_, err = channel.Write(append(response, '\n'))
 		if err == nil {
 			_, err = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
@@ -236,7 +245,7 @@ func TestDiskGrowthGuestInspectionBindsOriginalVolumeAndFreshHost(t *testing.T) 
 				if result.JSON()[0] != '{' {
 					t.Fatal("guest receipt alias")
 				}
-				testGrowthExecutionAdmission(t, &b, a, result)
+				testGrowthExecutionAdmission(t, &b, a, result, growthQuiescenceFixture(t, &b, a, access, signer))
 
 			} else {
 				if err == nil {
@@ -257,10 +266,10 @@ func TestDiskGrowthGuestInspectionBindsOriginalVolumeAndFreshHost(t *testing.T) 
 
 // Composition uses a real SSH inspection above. The cloud receipt here is a
 // synthetic opaque value; cloud observation itself has separate boundary tests.
-func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.DeploymentApproval, inspection diskGrowthGuestInspection) {
+func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.DeploymentApproval, inspection diskGrowthGuestInspection, quiescence diskGrowthQuiescenceInspection) {
 	t.Helper()
 	start := inspection.observedAt
-	for _, fault := range []string{"none", "cloud error", "cloud empty", "cloud stale", "cloud wrong approval", "guest error", "guest empty", "guest wrong approval", "clock reversal", "canceled", "source digest"} {
+	for _, fault := range []string{"none", "cloud error", "cloud empty", "cloud stale", "cloud wrong approval", "guest error", "guest empty", "guest wrong approval", "clock reversal", "canceled", "source digest", "quiescence error", "quiescence empty", "quiescence stale", "quiescence wrong approval", "quiescence clock reversal"} {
 		t.Run("execution "+fault, func(t *testing.T) {
 			basis := *b
 			at := start
@@ -302,9 +311,30 @@ func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.De
 					}
 					return v, nil
 				},
+				quiescence: func(context.Context) (diskGrowthQuiescenceInspection, error) {
+					at = time.Now().UTC()
+					v := quiescence
+					switch fault {
+					case "quiescence error":
+						return v, errors.New("synthetic")
+					case "quiescence empty":
+						v = diskGrowthQuiescenceInspection{}
+					case "quiescence stale":
+						at = v.validUntil
+					case "quiescence wrong approval":
+						v.approvalSHA = ""
+					case "quiescence clock reversal":
+						at = start.Add(-time.Second)
+					}
+					return v, nil
+				},
 			})
 			if fault == "none" {
-				if err != nil || !json.Valid(raw) || until != inspection.validUntil || guestReads != 1 {
+				expectedUntil := quiescence.validUntil
+				if inspection.validUntil.Before(expectedUntil) {
+					expectedUntil = inspection.validUntil
+				}
+				if err != nil || !json.Valid(raw) || until != expectedUntil || guestReads != 1 {
 					t.Fatal("combined admission", err)
 				}
 			} else if err == nil || raw != nil || !until.IsZero() {

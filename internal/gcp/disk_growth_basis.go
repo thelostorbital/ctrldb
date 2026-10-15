@@ -15,6 +15,7 @@ import (
 // silently replace the recovery record set underneath an existing digest.
 type diskGrowthBasis struct {
 	source                        *diskGrowthSource
+	boot                          growthBootEvidence
 	recovery                      *diskGrowthRecovery
 	protection                    BackupConfigurationRequest
 	storage                       []growthRetainedTarget
@@ -55,6 +56,11 @@ func readDiskGrowthBasis(directory control.StateDirectory, applyOperation, recov
 	if err != nil {
 		return fail()
 	}
+	stage = "original boot enrollment and activation"
+	boot, err := source.originalBootEvidence()
+	if err != nil {
+		return fail()
+	}
 	stage = "historical record integrity"
 	files, err := json.Marshal(source.files)
 	if err != nil {
@@ -64,7 +70,7 @@ func readDiskGrowthBasis(directory control.StateDirectory, applyOperation, recov
 	if err != nil {
 		return fail()
 	}
-	basis := &diskGrowthBasis{source, recovery, protection, storage, secrets, router, backupHash(files), backupHash(records)}
+	basis := &diskGrowthBasis{source, boot, recovery, protection, storage, secrets, router, backupHash(files), backupHash(records)}
 	if !basis.current(now) {
 		return fail()
 	}
@@ -72,7 +78,7 @@ func readDiskGrowthBasis(directory control.StateDirectory, applyOperation, recov
 }
 
 func (b *diskGrowthBasis) current(now time.Time) bool {
-	if b == nil || b.source == nil || b.recovery == nil || b.recovery.records == nil || !iamValidUTC(now) || now.Before(b.source.completion.CompletedAt) || now.Before(b.recovery.verifiedAt) || !now.Before(b.recovery.validUntil) || !b.source.unchanged() || !b.recovery.records.unchanged() {
+	if b == nil || b.source == nil || b.boot.grant == nil || b.boot.storage.SHA256() == "" || b.recovery == nil || b.recovery.records == nil || !iamValidUTC(now) || now.Before(b.source.completion.CompletedAt) || now.Before(b.recovery.verifiedAt) || !now.Before(b.recovery.validUntil) || !b.source.unchanged() || !b.recovery.records.unchanged() {
 		return false
 	}
 	source, err := json.Marshal(b.source.files)

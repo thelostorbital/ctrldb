@@ -678,8 +678,11 @@ the same approved workload. These checks still do not confer mutation authority
 or prove every future workload assumption.
 
 The growth historical-basis loader reads the completed apply, signed restore
-rehearsal, backup protection records and all four original storage identities
-before fixing the source digests. Later checks may re-read those records, but
+rehearsal, backup protection records, all four original storage identities, and
+the original host enrollment and signed activation records before fixing the
+source digests. The activation must match the original VM, disks, control bucket,
+manifest and enrollment key; its expired installation window is not renewed.
+Later checks may re-read those records, but
 adding another dependency or changing/removing any recorded byte invalidates the
 basis. The restore's original verification-age limit remains in force. This
 loader establishes a consistent historical input set; fresh provider, host,
@@ -752,12 +755,16 @@ refused before a usable result is returned.
 
 The process-local disk-growth execution gate now implements the resize journal's
 revalidation interface. It refreshes cloud admission, obtains a new bound guest
-inspection and returns a combined receipt with the earliest expiry. The gate is
-consumed even on failure and cannot be reopened from saved JSON. The existing
+inspection, then runs the native host automation quiescence check through a
+fresh pinned connection. The original signed activation and PBM storage
+configuration bind that check to this host. Incomplete backup dispatch records
+or unresolved PBM activity refuse admission. The combined receipt includes all
+three observations and expires at their earliest deadline, with native
+quiescence valid for at most 30 seconds. The gate is consumed even on failure and cannot be reopened from saved JSON. The existing
 resize journal separately enforces continuous ownership and a final exact old
-capacity check before dispatch. The controller must still connect these internal
-stages to the complete CLI operation;
-this internal integration is not evidence of a live successful disk expansion.
+capacity check before dispatch. The controller retains ownership throughout
+provider resize and filesystem verification. This integration has local fixture
+coverage; live successful disk expansion remains unverified.
 
 The disk-growth login admission reader checks the full current original VM
 configuration twice before a certificate signing attempt. That includes

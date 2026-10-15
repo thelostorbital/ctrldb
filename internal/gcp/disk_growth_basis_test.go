@@ -69,6 +69,7 @@ func TestDiskGrowthBasisLoadsAllHistoryBeforeObservationDigests(t *testing.T) {
 	source, recoveryOp, now := growthRecoveryFixture(t)
 	growthRecoveryProtection(t, source)
 	growthInitialBucketRecords(t, source)
+	growthOriginalBootRecords(t, source)
 	growthOriginalSecretRecords(t, source)
 	growthOriginalRouterRecords(t, source)
 	basis, err := readDiskGrowthBasis(source.directory, source.approval.Scope().OperationID, recoveryOp, now)

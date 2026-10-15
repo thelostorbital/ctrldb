@@ -956,6 +956,10 @@ ctrldb provision grow-execute \
 Execution requires a live-enabled build. The controller rechecks creation and
 recovery records, current costs and permissions, original numeric identities,
 cloud capacity and guest geometry under one continuously held environment lock.
+Before resize, a fresh native host check must confirm that recorded scheduled
+backup dispatches are complete and PBM has no conflicting operation lock. Missing
+original enrollment/activation evidence or unresolved backup activity refuses
+execution.
 It signs one short-lived login credential, submits one cloud resize, confirms
 that original provider operation and grows the original XFS filesystem once.
 A separate pinned connection verifies the filesystem before closure releases

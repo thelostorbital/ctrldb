@@ -38,6 +38,9 @@ func run(parent context.Context, args []string, input io.ReadCloser, output, dia
 	if len(args) > 0 && (args[0] == "stage-runtime" || args[0] == "verify-runtime") {
 		return runRuntimeTransfer(parent, args, input, output, diagnostics)
 	}
+	if len(args) > 0 && args[0] == "inspect-automation-quiescence" {
+		return inspectInstalled(parent, args[1:], output, diagnostics, "automation-quiescence")
+	}
 	if len(args) > 0 && args[0] == "inspect-health" {
 		return inspectInstalled(parent, args[1:], output, diagnostics, "health")
 	}

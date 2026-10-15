@@ -38,6 +38,9 @@ func TestAgentBootInspectionRejectsUntrustedArguments(t *testing.T) {
 
 func TestAgentHealthInspectionUsesSameTrustAndInputBoundary(t *testing.T) {
 	for _, args := range [][]string{
+		{"inspect-automation-quiescence", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64)},
+		{"inspect-automation-quiescence", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64), "--force"},
+		{"inspect-automation-quiescence", "--stack", "/tmp/ctrldb"},
 		{"publish-health", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64)},
 		{"publish-health", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64), "--project", "foreign-project"},
 		{"publish-health", "--stack", "/tmp/ctrldb"},

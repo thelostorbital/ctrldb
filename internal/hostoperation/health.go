@@ -200,7 +200,7 @@ func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []by
 	if canary && result.PrimaryAvailable {
 		// A failed write is reported, not hidden: the publication is then
 		// incomplete and the health automation's exit series alerts on it.
-		if written, err := hostmongo.WriteCanary(ctx, d.id, d.ca, d.password, time.Now().UTC().Truncate(time.Second)); err == nil {
+		if written, err := writeEnrolledCanary(ctx, d); err == nil {
 			observation.Canary = &written
 		}
 	}

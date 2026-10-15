@@ -40,6 +40,12 @@ type scheduledBackupIntent struct {
 	RecordedAt time.Time                     `json:"recordedAt"`
 }
 
+type scheduledBackupDispatch struct {
+	Schema  string                          `json:"schema"`
+	Day     string                          `json:"day"`
+	Receipt hostmongo.BackupDispatchReceipt `json:"receipt"`
+}
+
 var backupIntentName = regexp.MustCompile(`^backup-[0-9]{8}\.intent\.json$`)
 
 // latestBackupRun returns when the newest scheduled run recorded its intent,
@@ -103,8 +109,17 @@ func (r enrolledBackupReader) ObservePBMStorage(ctx context.Context) (hostmongo.
 func (r enrolledBackupReader) CheckAvailability(ctx context.Context, epoch hostmongo.Timestamp) error {
 	return hostmongo.CheckBackupAvailability(ctx, r.d.id, r.d.ca, r.d.password, epoch)
 }
-func (r enrolledBackupReader) Dispatch(ctx context.Context, a hostmongo.BackupDispatchAuthority) (hostmongo.BackupDispatchReceipt, error) {
-	return hostmongo.DispatchPBMBackup(ctx, r.d.id, r.d.ca, r.d.password, r.d.desired, a)
+func (r enrolledBackupReader) Dispatch(ctx context.Context, a hostmongo.BackupDispatchAuthority) (receipt hostmongo.BackupDispatchReceipt, err error) {
+	guard, err := beginAutomationDispatch(ctx, r.d)
+	if err != nil {
+		return receipt, err
+	}
+	defer func() {
+		if guard.gate.close() != nil {
+			err = errScheduledBackup
+		}
+	}()
+	return hostmongo.DispatchPBMBackup(ctx, r.d.id, r.d.ca, r.d.password, r.d.desired, guardedBackupAuthority{guard, a})
 }
 func (r enrolledBackupReader) ObserveProgress(ctx context.Context, b hostmongo.BackupIdentity) (hostmongo.BackupProgress, error) {
 	return hostmongo.ObservePBMBackupProgress(ctx, r.d.id, r.d.ca, r.d.password, r.d.desired, b)
@@ -146,7 +161,7 @@ func (a *scheduledBackupAuthority) BeforeBackupCommand(ctx context.Context, inte
 	if a.intent != nil || !validBackupCommandIntent(intent, a.desired, time.Now().UTC()) || a.revalidate(ctx) != nil || a.reader.CheckAvailability(ctx, a.storage.Epoch) != nil {
 		return errScheduledBackup
 	}
-	if writeStageRecord(a.root, a.record("intent"), scheduledBackupIntent{"HostScheduledBackupIntentV1", a.day, a.storage, intent, time.Now().UTC()}) != nil {
+	if a.writeRecord("intent", scheduledBackupIntent{"HostScheduledBackupIntentV1", a.day, a.storage, intent, time.Now().UTC()}) != nil {
 		return errScheduledBackup
 	}
 	copy := intent
@@ -172,11 +187,7 @@ func (a *scheduledBackupAuthority) RecordBackupCommand(_ context.Context, receip
 	if a.intent == nil || a.result != nil || receipt.Intent != *a.intent || !receipt.Dispatched || receipt.ReadbackVerified && !receipt.Acknowledged {
 		return errScheduledBackup
 	}
-	if writeStageRecord(a.root, a.record("result"), struct {
-		Schema  string                          `json:"schema"`
-		Day     string                          `json:"day"`
-		Receipt hostmongo.BackupDispatchReceipt `json:"receipt"`
-	}{"HostScheduledBackupDispatchV1", a.day, receipt}) != nil {
+	if a.writeRecord("result", scheduledBackupDispatch{"HostScheduledBackupDispatchV1", a.day, receipt}) != nil {
 		return errScheduledBackup
 	}
 	copy := receipt
@@ -188,23 +199,55 @@ var _ hostmongo.BackupDispatchAuthority = (*scheduledBackupAuthority)(nil)
 
 // prepareAutomationDirectory creates or verifies the root-only record directory.
 func prepareAutomationDirectory(root *os.Root) error {
-	if err := root.Mkdir(automationDirectory, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if root == nil {
 		return errScheduledBackup
+	}
+	if err := root.Mkdir(automationDirectory, 0700); err != nil {
+		if !errors.Is(err, fs.ErrExist) {
+			return errScheduledBackup
+		}
+	} else if syncRoot(root) != nil {
+		return errScheduledBackup
+	}
+	child, err := openAutomationDirectory(root)
+	if err != nil {
+		return errScheduledBackup
+	}
+	return child.Close()
+}
+
+func openAutomationDirectory(root *os.Root) (*os.Root, error) {
+	if root == nil {
+		return nil, errScheduledBackup
 	}
 	info, err := root.Lstat(automationDirectory)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
-		return errScheduledBackup
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || info.Mode().Perm() != 0700 || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+		return nil, errScheduledBackup
 	}
 	child, err := root.OpenRoot(automationDirectory)
+	if err != nil {
+		return nil, errScheduledBackup
+	}
+	opened, err := child.Stat(".")
+	if err != nil || !os.SameFile(info, opened) || !hostfs.RootOwnedByCurrentUser(child) {
+		_ = child.Close()
+		return nil, errScheduledBackup
+	}
+	return child, nil
+}
+
+// Sync the directory that actually contains the record. Syncing only the stack
+// root cannot establish durability of an entry in its automation subdirectory.
+func (a *scheduledBackupAuthority) writeRecord(suffix string, record any) error {
+	child, err := openAutomationDirectory(a.root)
 	if err != nil {
 		return errScheduledBackup
 	}
 	defer func() { _ = child.Close() }()
-	opened, err := child.Stat(".")
-	if err != nil || !os.SameFile(info, opened) || !hostfs.RootOwnedByCurrentUser(child) {
-		return errScheduledBackup
-	}
-	return nil
+	return writeStageRecord(child, "backup-"+a.day+"."+suffix+".json", record)
 }
 
 // runScheduledBackup dispatches at most one backup per UTC day and follows it
@@ -241,7 +284,7 @@ func runScheduledBackup(ctx context.Context, root *os.Root, desired host.PBMStor
 	defer cancel()
 	finish := func(status string, completed *hostmongo.BackupSnapshot) (ScheduledBackupResult, error) {
 		result.Status, result.Completed = status, completed
-		if writeStageRecord(root, a.record(status), result) != nil || status != "completed" {
+		if a.writeRecord(status, result) != nil || status != "completed" {
 			return result, errScheduledBackup
 		}
 		return result, nil

@@ -387,6 +387,23 @@ effective host permissions and original VM/disk identities. Unknown outcomes
 remain incomplete; neither retry nor cleanup is inferred from matching state.
 This does not yet establish live host installation or enable public apply.
 
+Scheduled backup dispatch and health canary writes acquire the same native host
+exclusion gate before freshly observing the original environment control lock.
+Held, missing, replaced or ambiguous lock state refuses the write. The gate stays
+held through backup command outcome recording, including uncertain outcomes;
+following a long-running backup does not retain it. Scheduled intent, dispatch
+and terminal records are create-only and sync their containing directory.
+
+The native `inspect-automation-quiescence` command passes that same gate and
+checks every scheduled attempt for a matching completed record, bracketed with
+fresh PBM configuration and operation-lock reads. An older unfinished attempt
+cannot be hidden by a newer success. The normal current PITR worker is allowed;
+other or ambiguous PBM work is refused. This command performs no repair or
+cleanup and grants no cloud ownership. A controller must already hold the
+original environment lock before requesting quiescence and retain it until its
+mutations are verified. Pinned SSH transport binds the response to the original
+signed boot grant, enrollment key, control bucket, VM identity and PBM config.
+
 Restore host sessions retain
 `restore-host-session-<operation>.storage-protection.json` before issuing the
 copied-storage permit. The `RestoreCopyProtectionV1` record contains the observed

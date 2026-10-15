@@ -168,6 +168,17 @@ func (s *SignedBootAuthorization) SHA256() string {
 	sum := sha256.Sum256(s.document)
 	return hex.EncodeToString(sum[:])
 }
+
+// SessionKeySHA256 identifies the independently trusted enrollment key that
+// verified this grant. It is a public-key pin, never signing capability.
+func (s *SignedBootAuthorization) SessionKeySHA256() string {
+	if s == nil || len(s.key) != ed25519.PublicKeySize {
+		return ""
+	}
+	sum := sha256.Sum256(s.key)
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *SignedBootAuthorization) Configuration() BootConfiguration {
 	if s == nil {
 		return BootConfiguration{}

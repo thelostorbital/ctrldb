@@ -81,6 +81,10 @@ func TestBootAuthorizationSeparatesActivationDeadlineFromDurableConfiguration(t 
 	if err != nil || retained.InstallableAt(later) {
 		t.Fatal("durable configuration lost or stale initial activation admitted", err)
 	}
+	keySum := sha256.Sum256(pub)
+	if retained.SessionKeySHA256() != hex.EncodeToString(keySum[:]) || (*SignedBootAuthorization)(nil).SessionKeySHA256() != "" {
+		t.Fatal("incorrect enrollment key pin")
+	}
 	sum := sha256.Sum256(raw)
 	if retained.SHA256() != hex.EncodeToString(sum[:]) {
 		t.Fatal("wrong signed document binding")

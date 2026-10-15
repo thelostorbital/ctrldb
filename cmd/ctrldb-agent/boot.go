@@ -71,6 +71,16 @@ func inspectInstalled(ctx context.Context, args []string, output, diagnostics io
 	if err != nil || !os.SameFile(before, opened) {
 		return fail("installed stack identity changed")
 	}
+	if mode == "automation-quiescence" {
+		observation, err := hostoperation.InspectEnrolledAutomationQuiescence(ctx, root, releaseKey, releaseVersion, *pin)
+		if err != nil {
+			return fail("host automation is not proven quiescent; preserve records and investigate")
+		}
+		if json.NewEncoder(output).Encode(observation) != nil {
+			return fail("automation quiescence output failed")
+		}
+		return 0
+	}
 	if mode == "backup" {
 		result, err := hostoperation.RunEnrolledScheduledBackup(ctx, root, releaseKey, releaseVersion, *pin)
 		if json.NewEncoder(output).Encode(result) != nil {

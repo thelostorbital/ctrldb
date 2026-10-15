@@ -21,6 +21,7 @@ import (
 )
 
 type storageFactorySDKState struct {
+	Completion                     *deploymentCompletionSDKState
 	PricingPages                   map[string]json.RawMessage
 	PricingReads                   int
 	GrowthReadReplies              map[string]json.RawMessage
@@ -360,6 +361,9 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if record.State == control.LockStateReleased && state.GrowthResize != nil && previous != 0 {
 				growthControllerReleaseCheck(t, &state, request, record)
 				event = "growth-release"
+			} else if record.State == control.LockStateReleased && state.Completion != nil && previous != 0 {
+				completionReleaseCheck(t, &state, request, record)
+				event = "provision-release"
 			} else if record.State == control.LockStateHeld {
 				created = *record.HeartbeatAt
 			} else {
@@ -426,7 +430,10 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		output = []any{row}
 	default:
 		var handled bool
-		output, handled = privateNetworkSDKReply(t, &state, args[3], payload, persist, exit)
+		output, handled = completionSDKReply(t, &state, args[3], payload, persist)
+		if !handled {
+			output, handled = privateNetworkSDKReply(t, &state, args[3], payload, persist, exit)
+		}
 		if !handled {
 			exit(96)
 		}

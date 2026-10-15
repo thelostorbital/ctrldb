@@ -17,30 +17,32 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"golang.org/x/crypto/ssh"
-
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
+	"golang.org/x/crypto/ssh"
 )
 
 func TestApplyApprovedDeploymentActivatedMonitoringRefusalThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
-		peer := func(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput) error {
-			next := func(channel io.ReadWriter, public ed25519.PublicKey, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, claim string, sequence uint64, dispatch hostmongo.BackupDispatchReceipt) error {
-				return continueApplyActivation(channel, public, input, request, claim, sequence, dispatch, f.State.SDK)
-			}
-			return serveProtectedHostSessionThen(conn, server, enrollment, 4, func(receipt hostoperation.AccessReceipt) error {
-				return publishApplyAccessVersions(f.State.SDK, receipt)
-			}, next)
-		}
-		result, reached, err := runPublicApplyHostFixture(t, f, peer, func() { seedApplyEscrowReadiness(t, f) })
+		result, reached, err := runPublicApplyHostFixture(t, f, applyActivatedPeer(f.State.SDK), func() { seedApplyEscrowReadiness(t, f) })
 		verifyPublicApplyStopped(t, f, result, reached, err, control.DeploymentHostSessionProgress{AdmissionDispatched: true, ClaimRecorded: true, Initialized: true, ProtectionReady: true, ProtectionCompleted: 4, BackupObservations: 4, PITRBytesRecorded: true, Activated: true})
 		verifyApplyActivationRecords(t, f)
 	})
+}
+
+func applyActivatedPeer(sdk string) deploymentApplySessionPeer {
+	return func(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput) error {
+		next := func(channel io.ReadWriter, public ed25519.PublicKey, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, claim string, sequence uint64, dispatch hostmongo.BackupDispatchReceipt) error {
+			return continueApplyActivation(channel, public, input, request, claim, sequence, dispatch, sdk)
+		}
+		return serveProtectedHostSessionThen(conn, server, enrollment, 4, func(receipt hostoperation.AccessReceipt) error {
+			return publishApplyAccessVersions(sdk, receipt)
+		}, next)
+	}
 }
 
 // This peer reports synthetic MongoDB observations while the public controller

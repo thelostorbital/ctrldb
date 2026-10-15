@@ -441,10 +441,19 @@ hourly DR copy job
 application firewall ([details](application-access.md)); and closure. Each
 stage revalidates
 approval, ownership, permissions and cost, records intent before dispatch, and
-reads its result back once. Resources this apply already created and read back
+verifies the result. Resources this apply already created and read back
 are trusted by later stages instead of being re-read, until closure's final
 inventory observes them all again. Progress
 prints each stage name; a stopped apply prints the completed stages.
+
+After the host reports its four recovery-escrow writes, apply independently
+reads their complete version metadata twice. Each reported version must still
+be enabled, have the expected replication regions and payload-checksum marker,
+and match the host's provider creation time and etag. Missing, changed or
+ambiguous metadata blocks the PBM configuration step and activation. The
+controller records this readback locally and refuses later ownership checks if
+that record changes. It does not download secret values; their SHA-256 hashes
+remain host-reported claims, not independent proof of recoverability.
 
 The lock has a five-minute lease. CtrlDB renews it every 30 seconds, or sooner
 when a stage needs fresh ownership. Each renewal writes the record under a

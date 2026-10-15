@@ -41,7 +41,9 @@ func applyActivatedPeer(sdk string) deploymentApplySessionPeer {
 		}
 		return serveProtectedHostSessionThen(conn, server, enrollment, 4, func(receipt hostoperation.AccessReceipt) error {
 			return publishApplyAccessVersions(sdk, receipt)
-		}, next)
+		}, next, func(desired host.EscrowConfiguration, receipt hostoperation.EscrowWriteReceipt) error {
+			return publishApplyEscrowVersions(sdk, desired, receipt, "")
+		})
 	}
 }
 
@@ -224,6 +226,7 @@ func publishApplyPITRObject(sdk string, input hostoperation.ValidatedRunnerInput
 
 func verifyApplyActivationRecords(t *testing.T, f deploymentApplySDKFixture) {
 	t.Helper()
+	verifyApplyEscrowReadback(t, f)
 	read := func(kind string, value any) []byte {
 		t.Helper()
 		path := filepath.Join(f.Options.Directory.Path(), "host-admission-"+f.Options.Approval.Scope().OperationID+"."+kind+".json")

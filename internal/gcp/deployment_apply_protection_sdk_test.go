@@ -44,6 +44,8 @@ func TestApplyApprovedDeploymentProtectionDisconnectThroughSDK(t *testing.T) {
 		peer := func(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput) error {
 			return serveProtectedHostSession(conn, server, enrollment, 4, func(receipt hostoperation.AccessReceipt) error {
 				return publishApplyAccessVersions(f.State.SDK, receipt)
+			}, func(desired host.EscrowConfiguration, receipt hostoperation.EscrowWriteReceipt) error {
+				return publishApplyEscrowVersions(f.State.SDK, desired, receipt, "")
 			})
 		}
 		result, reached, err := runPublicApplyHostFixture(t, f, peer, func() { seedApplyEscrowReadiness(t, f) })
@@ -145,13 +147,18 @@ func serveEscrowProtectedHostSession(conn net.Conn, server *ssh.ServerConfig, en
 	return serveProtectedHostSession(conn, server, enrollment, 1, nil)
 }
 
-func serveProtectedHostSession(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput, stopAfter int, publishAccess func(hostoperation.AccessReceipt) error) error {
-	return serveProtectedHostSessionThen(conn, server, enrollment, stopAfter, publishAccess, nil)
+func serveProtectedHostSession(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput, stopAfter int, publishAccess func(hostoperation.AccessReceipt) error, publishers ...applyEscrowPublisher) error {
+	return serveProtectedHostSessionThen(conn, server, enrollment, stopAfter, publishAccess, nil, publishers...)
 }
+
+type applyEscrowPublisher func(host.EscrowConfiguration, hostoperation.EscrowWriteReceipt) error
 
 type applyProtectionContinuation func(io.ReadWriter, ed25519.PublicKey, hostoperation.ValidatedRunnerInput, hostoperation.Request, string, uint64, hostmongo.BackupDispatchReceipt) error
 
-func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput, stopAfter int, publishAccess func(hostoperation.AccessReceipt) error, next applyProtectionContinuation) error {
+func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput, stopAfter int, publishAccess func(hostoperation.AccessReceipt) error, next applyProtectionContinuation, publishers ...applyEscrowPublisher) error {
+	if len(publishers) > 1 {
+		return errors.New("ambiguous escrow publisher")
+	}
 	public := ed25519.PublicKey(enrollment.PublicKey)
 	return servePreparedHostSession(conn, server, enrollment.RunnerInput, public, func(channel io.ReadWriter, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, claim string) error {
 		sequence, completed := uint64(0), 0
@@ -215,6 +222,11 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 				receiptRaw, _ := json.Marshal(receipt)
 				if err := verified.ValidateEscrowReceipt(receiptRaw, desired, true, time.Now().UTC()); err != nil {
 					return err
+				}
+				if len(publishers) == 1 {
+					if err := publishers[0](desired, receipt); err != nil {
+						return err
+					}
 				}
 				result, _ := json.Marshal(struct {
 					Schema    string          `json:"schema"`

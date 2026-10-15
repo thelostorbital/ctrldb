@@ -378,8 +378,9 @@ service, type, zone and the exact VM/two disk names. Storage reads are limited
 to the manifest control bucket metadata and `locks/<environment>.json` in that
 bucket; this role grants no storage listing or writes. Plans made before these
 control reads were included must be regenerated. The grant enables observation;
-it does not by itself establish exclusion between host automation and an operator. The
-controller refuses an existing role or host project grant, preserves unrelated
+it does not by itself establish exclusion between host automation and an
+operator. The controller refuses an existing role or host project grant,
+preserves unrelated
 project bindings, and uses the observed policy etag and a bindings-only update
 (with policy version) so audit settings are not overwritten. It rechecks the
 original role immediately before the write, then verifies the returned policy,
@@ -760,8 +761,9 @@ fresh pinned connection. The original signed activation and PBM storage
 configuration bind that check to this host. Incomplete backup dispatch records
 or unresolved PBM activity refuse admission. The combined receipt includes all
 three observations and expires at their earliest deadline, with native
-quiescence valid for at most 30 seconds. The gate is consumed even on failure and cannot be reopened from saved JSON. The existing
-resize journal separately enforces continuous ownership and a final exact old
+quiescence valid for at most 30 seconds. The gate is consumed even on failure
+and cannot be reopened from saved JSON. The existing resize journal
+separately enforces continuous ownership and a final exact old
 capacity check before dispatch. The controller retains ownership throughout
 provider resize and filesystem verification. This integration has local fixture
 coverage; live successful disk expansion remains unverified.
@@ -820,3 +822,15 @@ to repeat growth. The controller supports only the first growth from the origina
 apply and one short-lived credential window. `provision grow-execute` exposes
 this controller only in live-enabled builds; live-provider acceptance remains
 pending.
+
+Provisioning records independent recovery-escrow version metadata in
+`deployment-host-session-<operation>.escrow-versions.json` before authorizing
+the PBM configuration write. `DeploymentHostEscrowReadbackV1` binds the
+authenticated host receipt digest, the original secret-parent metadata and
+recorded policy digests, and the twice-read `EscrowVersionMetadataV1`
+observation. Version names, provider creation times and etags must match the
+host receipt. The boot grant's protection digest includes this readback
+record's digest. Its private file identity, permissions and contents remain
+checked throughout the session. The record contains no secret values; value
+hashes are host claims and do not establish recovery acceptance. Existing
+session-outcome records retain their `DeploymentHostSessionOutcomeV1` format.

@@ -31,20 +31,21 @@ type deploymentHostSession struct {
 	enrollment *deploymentHostEnrollment
 	enrolled   []byte
 
-	mu       sync.Mutex
-	failed   bool
-	until    time.Time
-	request  *hostoperation.Request
-	escrow   *EscrowReadinessObservation
-	storage  *PBMProtectionObservation
-	custody  *backupCustodyCheck
-	granted  *accessCustodyCheck
-	readback *accessCustodyCheck
-	receipt  *hostoperation.PBMStorageReceipt
-	budget   string
-	issued   map[string][]byte
-	verified map[string][]byte
-	wake     chan struct{}
+	mu          sync.Mutex
+	failed      bool
+	until       time.Time
+	request     *hostoperation.Request
+	escrow      *EscrowReadinessObservation
+	escrowWrite *escrowWriteCheck
+	storage     *PBMProtectionObservation
+	custody     *backupCustodyCheck
+	granted     *accessCustodyCheck
+	readback    *accessCustodyCheck
+	receipt     *hostoperation.PBMStorageReceipt
+	budget      string
+	issued      map[string][]byte
+	verified    map[string][]byte
+	wake        chan struct{}
 }
 
 func (s *deploymentHostSession) priorUnchanged() bool {
@@ -167,7 +168,7 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 	if err != nil {
 		return progress, err
 	}
-	if outcomeErr != nil || !progress.Activated || !progress.PITRBytesRecorded || progress.ProtectionCompleted != len(hostoperation.ProtectionKinds()) {
+	if outcomeErr != nil || !s.escrowWrite.valid() || !progress.Activated || !progress.PITRBytesRecorded || progress.ProtectionCompleted != len(hostoperation.ProtectionKinds()) {
 		return progress, errDeploymentHostSession
 	}
 	// Activation is a milestone, not closure: ownership is still held until
@@ -219,7 +220,12 @@ func (s *deploymentHostSession) collect(ctx context.Context) {
 		}
 		s.mu.Lock()
 		escrowDone, storageDone := len(s.verified["escrow"]) != 0, len(s.verified["storage"]) != 0
-		needStorage := request != nil && escrowDone && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-margin)))
+		needEscrowReadback := request != nil && escrowDone && s.escrowWrite == nil
+		var escrowReceipt []byte
+		if needEscrowReadback {
+			escrowReceipt = bytes.Clone(s.verified["escrow"])
+		}
+		needStorage := request != nil && escrowDone && s.escrowWrite != nil && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-margin)))
 		accessDone := len(s.verified["access"]) != 0
 		needGrant := request != nil && storageDone && !accessDone && len(s.issued["access"]) == 0
 		needReadback := request != nil && accessDone && s.readback == nil
@@ -232,6 +238,24 @@ func (s *deploymentHostSession) collect(ctx context.Context) {
 			}
 		}
 		s.mu.Unlock()
+		if needEscrowReadback {
+			observation, err := s.observeEscrowWrite(ctx, escrowReceipt)
+			if err != nil {
+				// Re-read only: an uncertain host write is never repeated.
+				s.pause(ctx, 15*time.Second)
+				continue
+			}
+			if s.access.journal.write("escrow-versions", json.RawMessage(observation.data)) != nil || !observation.retain(s.access.journal) {
+				s.mu.Lock()
+				s.failed = true
+				s.mu.Unlock()
+				return
+			}
+			s.mu.Lock()
+			s.escrowWrite = &observation
+			s.mu.Unlock()
+			continue
+		}
 		if needGrant || needReadback {
 			if needReadback && accessReceipt == nil {
 				return
@@ -447,6 +471,9 @@ func (s *deploymentHostSession) current(evidence control.OwnershipEvidence) (tim
 	if approval := p.owner.storage.gate.approval.ValidUntil(); approval.Before(until) {
 		until = approval
 	}
+	if s.escrowWrite != nil && !s.escrowWrite.valid() {
+		return until, false
+	}
 	return until, !s.failed && now.Before(until) && evidence.FreshAt(now) && s.priorUnchanged()
 }
 
@@ -542,7 +569,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		}
 		storage := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
 		if kind == "storage" {
-			if s.storage == nil || !s.storage.MatchesHostRequest(s.access.inputs.Account, request, desired, now) || !now.Before(s.storage.ValidUntil().Add(-p.owner.store.read.evidenceTTL/4)) {
+			if s.escrowWrite == nil || s.storage == nil || !s.storage.MatchesHostRequest(s.access.inputs.Account, request, desired, now) || !now.Before(s.storage.ValidUntil().Add(-p.owner.store.read.evidenceTTL/4)) {
 				return nil, hostoperation.ErrProtectionPending
 			}
 			valid := s.storage.ValidUntil()
@@ -616,8 +643,8 @@ func hostPBMStorage(p *approvedPrivateNetwork) (host.PBMStorageConfiguration, er
 }
 
 // VerifyHostProtectionResult records the host receipt after control has
-// validated its structure. Independent provider readback of the escrowed
-// versions remains a separate completion requirement.
+// validated its structure. The collector must independently read back the
+// escrowed versions before storage protection can proceed.
 func (s *deploymentHostSession) VerifyHostProtectionResult(ctx context.Context, kind string, request hostoperation.Request, evidence control.OwnershipEvidence, document, result []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -656,7 +683,7 @@ func (s *deploymentHostSession) IssueHostActivation(ctx context.Context, request
 	until, ok := s.current(evidence)
 	p := s.access.p
 	now := p.owner.store.read.clock().UTC()
-	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued["activation"]) != 0 || len(s.verified["backup"]) == 0 || s.storage == nil || s.escrow == nil || s.readback == nil || len(s.issued["backup"]) == 0 || ready.ClaimSHA256 != claim || !backupUID.MatchString(completion) {
+	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued["activation"]) != 0 || len(s.verified["backup"]) == 0 || s.storage == nil || s.escrow == nil || s.escrowWrite == nil || s.readback == nil || len(s.issued["backup"]) == 0 || ready.ClaimSHA256 != claim || !backupUID.MatchString(completion) {
 		return nil, errDeploymentHostSession
 	}
 	target, writer, err := p.hostSessionTargets(s.access.inputs.Account)
@@ -672,7 +699,7 @@ func (s *deploymentHostSession) IssueHostActivation(ctx context.Context, request
 	if !configuration.Control.Valid() || configuration.Control.Project != resources.Project || original.TimeCreated.After(now) {
 		return nil, errDeploymentHostSession
 	}
-	protection, _ := json.Marshal(struct{ Escrow, Storage, Access, Backup string }{s.escrow.SHA256(), s.storage.SHA256(), s.readback.digest, backupHash(s.issued["backup"])})
+	protection, _ := json.Marshal(struct{ Escrow, EscrowVersions, Storage, Access, Backup string }{s.escrow.SHA256(), s.escrowWrite.digest, s.storage.SHA256(), s.readback.digest, backupHash(s.issued["backup"])})
 	install := now.Add(30 * time.Second)
 	if until.Before(install) {
 		install = until

@@ -910,3 +910,9 @@ receipt to the original bridge record and maintenance request. Authentication of
 the controller transport is a separate prerequisite. This single chunk does not
 prove the complete PITR window, base archive, DR copy or restore, and the record
 does not yet permit a service or VM stop.
+Before a running maintenance intent, the host also reads and retains the
+original MongoDB and PBM container creation/start records. Their full container
+IDs, common daemon identity and fixed recipes must match the signed enrollment;
+later host checks pin those four files by inode and exact bytes. Historical
+container records are inputs to fresh engine inspection, not authority to stop
+or resume a process.

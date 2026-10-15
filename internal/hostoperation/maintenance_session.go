@@ -41,6 +41,7 @@ type maintenanceSession struct {
 	gate                       *automationGate
 	native                     *bootHostCustody
 	database                   *enrolledDatabase
+	services                   *maintenanceServices
 	backupBucket, backupPrefix string
 	backup                     hostmongo.BackupSnapshot
 	root                       *os.Root
@@ -123,6 +124,11 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 		return fail()
 	}
 	session.database = d
+	services, err := loadMaintenanceServices(root, proof, enrollment, time.Now().UTC())
+	if err != nil {
+		return fail()
+	}
+	session.services = &services
 	session.backupBucket, session.backupPrefix = maintenanceBackupTarget(d.desired.JSON())
 	if session.backupBucket == "" || session.backupPrefix == "" {
 		return fail()
@@ -144,11 +150,11 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 }
 
 func (s *maintenanceSession) writeIntent(ctx context.Context, intent MaintenanceIntent) error {
-	if s == nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
+	if s == nil || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
 		return ErrMaintenanceRequest
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
-	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.gate.check(ctx) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || !noMaintenanceFence(s.root) {
+	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.gate.check(ctx) != nil || s.services.revalidate(s.root) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || !noMaintenanceFence(s.root) {
 		return ErrMaintenanceRequest
 	}
 	intent.LockGeneration = owner.generation
@@ -166,7 +172,7 @@ func (s *maintenanceSession) writeIntent(ctx context.Context, intent Maintenance
 		return ErrMaintenanceRequest
 	}
 	defer dir.Close()
-	if !noMaintenanceFence(s.root) || s.gate.check(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil {
+	if !noMaintenanceFence(s.root) || s.gate.check(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.services.revalidate(s.root) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil {
 		return ErrMaintenanceRequest
 	}
 	info, err := dir.Stat(".")
@@ -201,7 +207,7 @@ func (s *maintenanceSession) revalidate(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fail := func() error { s.failed = true; return ErrMaintenanceRequest }
-	if s.failed || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
+	if s.failed || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
 		return fail()
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)

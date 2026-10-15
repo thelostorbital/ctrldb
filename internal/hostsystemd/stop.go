@@ -18,6 +18,10 @@ import (
 // intent before each native stop. Outcome callbacks remain available after a
 // lost decision or cancellation; they cannot authorize another manager call.
 // The caller must independently stop MongoDB and PBM and verify protection.
+// Callbacks run without the observed-engine mutex or D-Bus gate, so admission
+// may revalidate that engine and its pinned Docker connections. After dockerd
+// stops, callbacks must rely on recorded outcomes rather than running-engine
+// checks. The primitive reacquires custody before any subsequent manager call.
 type StopAuthority interface {
 	BeforeStop(context.Context, string, string, []string) error
 	BeforeStopUnit(context.Context, string, uint32, string) error
@@ -61,6 +65,32 @@ func (e *ObservedEngine) StopUnits(ctx context.Context, authority StopAuthority)
 			<-c.state.gate
 		}
 	}()
+	// The callbacks may need this same engine's read-only Revalidate method.
+	// Relinquish both locks only for the callback, then reacquire before the
+	// caller performs another state check or provider action. A callback that
+	// closes the engine or loses its deadline cannot regain provider custody.
+	callAuthority := func(call func() error) error {
+		<-c.state.gate
+		gateHeld = false
+		e.mu.Unlock()
+		err := func() error {
+			defer e.mu.Lock()
+			return call()
+		}()
+		if err != nil || e.closed || ctx.Err() != nil {
+			return errManager
+		}
+		select {
+		case c.state.gate <- struct{}{}:
+			gateHeld = true
+		case <-ctx.Done():
+			return errManager
+		}
+		if e.closed || ctx.Err() != nil {
+			return errManager
+		}
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	select {
@@ -74,7 +104,7 @@ func (e *ObservedEngine) StopUnits(ctx context.Context, authority StopAuthority)
 	}
 	owner := c.state.owner.Load().(string)
 	order := []string{e.files.UnitName(), e.files.ContainerdUnitName()}
-	if authority.BeforeStop(ctx, e.files.SHA256(), owner, slices.Clone(order)) != nil {
+	if callAuthority(func() error { return authority.BeforeStop(ctx, e.files.SHA256(), owner, slices.Clone(order)) }) != nil || e.checkStopState(ctx, nil) != nil {
 		return nil, errManager
 	}
 	feed := &jobFeed{units: slices.Clone(order), events: make(chan jobEvent, 8)}
@@ -89,7 +119,7 @@ func (e *ObservedEngine) StopUnits(ctx context.Context, authority StopAuthority)
 		}
 	}
 	obj := c.state.conn.Object(owner, managerPath)
-	if authority.RevalidateStop(ctx) != nil || c.verifyOwner(ctx, false) != nil {
+	if callAuthority(func() error { return authority.RevalidateStop(ctx) }) != nil || e.checkStopState(ctx, nil) != nil || c.verifyOwner(ctx, false) != nil {
 		return nil, errManager
 	}
 	subscription := obj.CallWithContext(ctx, manager+".Subscribe", dbus.FlagNoAutoStart)
@@ -99,7 +129,7 @@ func (e *ObservedEngine) StopUnits(ctx context.Context, authority StopAuthority)
 	completed := []StopReceipt{}
 	for _, unit := range order {
 		original := e.invocations[1-len(completed)]
-		if e.checkStopState(ctx, completed) != nil || authority.BeforeStopUnit(ctx, unit, original.pid, original.invocation) != nil || authority.RevalidateStop(ctx) != nil || e.checkStopState(ctx, completed) != nil {
+		if e.checkStopState(ctx, completed) != nil || callAuthority(func() error { return authority.BeforeStopUnit(ctx, unit, original.pid, original.invocation) }) != nil || callAuthority(func() error { return authority.RevalidateStop(ctx) }) != nil || e.checkStopState(ctx, completed) != nil {
 			return nil, errManager
 		}
 		var job dbus.ObjectPath
@@ -107,7 +137,7 @@ func (e *ObservedEngine) StopUnits(ctx context.Context, authority StopAuthority)
 			return nil, errManager
 		}
 		receipt := StopReceipt{Schema: "HostUnitStopV1", EngineSHA256: e.files.SHA256(), Manager: owner, Unit: unit, OriginalPID: original.pid, OriginalInvocation: original.invocation, JobPath: string(job), JobID: jobID(job), ObservedAt: time.Now().UTC()}
-		if recordStop(ctx, authority, receipt, false) != nil {
+		if callAuthority(func() error { return recordStop(ctx, authority, receipt, false) }) != nil {
 			return nil, errManager
 		}
 		event, err := waitStartJob(ctx, c, feed, StartReceipt{JobID: receipt.JobID, JobPath: receipt.JobPath, Unit: unit})
@@ -117,12 +147,12 @@ func (e *ObservedEngine) StopUnits(ctx context.Context, authority StopAuthority)
 		receipt.Result = event.result
 		receipt.ObservedAt = time.Now().UTC()
 		receipt.StoppedVerified = event.result == "done" && e.checkStopState(ctx, append(slices.Clone(completed), receipt)) == nil
-		if recordStop(ctx, authority, receipt, true) != nil || !receipt.StoppedVerified {
+		if callAuthority(func() error { return recordStop(ctx, authority, receipt, true) }) != nil || !receipt.StoppedVerified {
 			return nil, errManager
 		}
 		completed = append(completed, receipt)
 	}
-	if authority.RevalidateStop(ctx) != nil || e.checkStopState(ctx, completed) != nil {
+	if callAuthority(func() error { return authority.RevalidateStop(ctx) }) != nil || e.checkStopState(ctx, completed) != nil {
 		return nil, errManager
 	}
 	return slices.Clone(completed), nil

@@ -180,3 +180,95 @@ func TestObservedEngineStopFailuresPreservePartialOutcomes(t *testing.T) {
 		})
 	}
 }
+
+// A real maintenance authority rechecks the engine through retained Docker
+// capabilities. These callbacks deliberately use the public engine methods;
+// mocks that only check a boolean would miss recursive-lock deadlocks.
+type reentrantStopJournal struct {
+	*stopJournal
+	engine   *ObservedEngine
+	fault    string
+	rechecks int
+}
+
+func (j *reentrantStopJournal) BeforeStop(ctx context.Context, digest, manager string, units []string) error {
+	if err := j.engine.Revalidate(ctx); err != nil {
+		return err
+	}
+	j.rechecks++
+	if err := j.stopJournal.BeforeStop(ctx, digest, manager, units); err != nil {
+		return err
+	}
+	if j.fault == "close before admission" {
+		j.engine.Close()
+	}
+	return nil
+}
+
+func (j *reentrantStopJournal) BeforeStopUnit(ctx context.Context, unit string, pid uint32, invocation string) error {
+	if len(j.units) == 0 {
+		if err := j.engine.Revalidate(ctx); err != nil {
+			return err
+		}
+		j.rechecks++
+	}
+	if err := j.stopJournal.BeforeStopUnit(ctx, unit, pid, invocation); err != nil {
+		return err
+	}
+	switch j.fault {
+	case "close before unit":
+		j.engine.Close()
+	case "drift before unit":
+		j.bus.mu.Lock()
+		j.bus.startup.running[unit]++
+		j.bus.mu.Unlock()
+	}
+	return nil
+}
+
+func (j *reentrantStopJournal) RecordStopCompleted(ctx context.Context, receipt StopReceipt) error {
+	if err := j.stopJournal.RecordStopCompleted(ctx, receipt); err != nil {
+		return err
+	}
+	if j.fault == "close after first outcome" {
+		j.engine.Close()
+	}
+	return nil
+}
+
+func TestObservedEngineStopCallbacksCanRevalidateWithoutRetainingCustody(t *testing.T) {
+	for _, fault := range []string{"", "close before admission", "close before unit", "drift before unit", "close after first outcome"} {
+		t.Run(fault, func(t *testing.T) {
+			engine, bus, original := observedStopFixture(t)
+			journal := &reentrantStopJournal{stopJournal: original, engine: engine, fault: fault}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			receipts, err := engine.StopUnits(ctx, journal)
+			if (err != nil) != (fault != "") {
+				t.Fatal("callback custody decision", err)
+			}
+			expected := 0
+			switch fault {
+			case "":
+				expected = 2
+				if journal.rechecks != 2 || len(receipts) != 2 {
+					t.Fatal("missing fresh callback checks")
+				}
+			case "close after first outcome":
+				expected = 1
+				if len(journal.completed) != 1 {
+					t.Fatal("durable completed outcome missing")
+				}
+			}
+			bus.mu.Lock()
+			effects := len(bus.startup.stops)
+			bus.mu.Unlock()
+			if effects != expected {
+				t.Fatal("provider effect after lost callback custody", effects)
+			}
+			if _, retryErr := engine.StopUnits(context.Background(), journal); retryErr == nil {
+				t.Fatal("callback failure allowed retry")
+			}
+		})
+	}
+}

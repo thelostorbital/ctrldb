@@ -86,11 +86,22 @@ func (c *ReadClient) ReviewDisposableTeardown(ctx context.Context, o TeardownRev
 		if err != nil {
 			return fail()
 		}
+		if o.Exists && (r.Kind == "compute-instance" || r.Kind == "compute-instance-protection") {
+			if teardownInstanceDisks(read, base, r, inventory, o.Resource) != nil {
+				return fail()
+			}
+		}
 		current, err := teardownIdentify(r, o)
 		if err != nil {
 			return fail()
 		}
 		state := "present"
+		if r.Kind == "compute-instance-protection" {
+			state = "already-disabled"
+			if current.protected {
+				state = "will-disable-protection"
+			}
+		}
 		if !current.present {
 			state = "absent"
 		}

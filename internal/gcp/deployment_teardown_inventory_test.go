@@ -56,7 +56,9 @@ func writeTeardownRecords(t *testing.T) (control.StateDirectory, string) {
 		}
 		return v
 	}
-	put("deployment-instance-"+tdOperation+"-instance.verified.json", map[string]any{"Schema": "DeploymentNetworkResourceVerifiedV1", "Proof": map[string]any{"Instance": compute("6001", "ctrldb-staging", "asia-south1-a", "")}})
+	vm := compute("6001", "ctrldb-staging", "asia-south1-a", "")
+	vm["deletionProtection"] = true
+	put("deployment-instance-"+tdOperation+"-instance.verified.json", map[string]any{"Schema": "DeploymentNetworkResourceVerifiedV1", "Proof": map[string]any{"Instance": vm}})
 	for i, id := range []string{"data-disk", "boot-disk"} {
 		put("deployment-disk-"+tdOperation+"-"+id+".verified.json", map[string]any{"Schema": "DeploymentDiskVerifiedV1", "Proof": map[string]any{"Disk": map[string]any{"Disk": compute("500"+string(rune('1'+i)), "ctrldb-staging-"+id, "asia-south1-a", "")}}})
 	}
@@ -115,7 +117,7 @@ func TestTeardownInventoryReadsEveryRecordedResourceInDependencyOrder(t *testing
 	for _, r := range got {
 		steps = append(steps, r.Kind+":"+r.Step)
 	}
-	want := "compute-firewall-application:application-firewall,transfer-job:dr-transfer-job,alert-policy:monitoring-policy-backup_missed,alert-policy:monitoring-policy-mongodb_down,alert-channel:monitoring-channel-01,metric-descriptor:monitoring-descriptor-01,compute-instance:instance,compute-disk:data-disk,compute-disk:boot-disk,project-binding:host-metrics-binding,project-binding:host-read-binding,iam-role:host-metrics-role,iam-role:escrow-writer,iam-role:host-read-role,secret:access-application,secret:access-ca,secret:escrow-cakey,secret:escrow-keyfile,secret:escrow-pbm,secret:escrow-root,service-account:host-identity,service-account:transfer-identity,compute-firewall-admin:admin-firewall,compute-address:address,compute-router:router,compute-subnetwork:restore-subnet,compute-subnetwork:subnet,compute-network:network"
+	want := "compute-firewall-application:application-firewall,transfer-job:dr-transfer-job,alert-policy:monitoring-policy-backup_missed,alert-policy:monitoring-policy-mongodb_down,alert-channel:monitoring-channel-01,metric-descriptor:monitoring-descriptor-01,compute-instance-protection:instance-protection,compute-instance:instance,compute-disk:data-disk,compute-disk:boot-disk,project-binding:host-metrics-binding,project-binding:host-read-binding,iam-role:host-metrics-role,iam-role:escrow-writer,iam-role:host-read-role,secret:access-application,secret:access-ca,secret:escrow-cakey,secret:escrow-keyfile,secret:escrow-pbm,secret:escrow-root,service-account:host-identity,service-account:transfer-identity,compute-firewall-admin:admin-firewall,compute-address:address,compute-router:router,compute-subnetwork:restore-subnet,compute-subnetwork:subnet,compute-network:network"
 	if strings.Join(steps, ",") != want {
 		t.Fatal(strings.Join(steps, ","))
 	}
@@ -137,6 +139,9 @@ func TestTeardownInventoryRefusesIncompleteOrUnsuccessfulRecords(t *testing.T) {
 	gate := "deployment-storage-admission-" + tdOperation
 	for name, mutate := range map[string]func(string){
 		"no completion": func(local string) { _ = os.Remove(filepath.Join(local, gate+".deployment-terminal-result.json")) },
+		"unknown protection": func(local string) {
+			replaceJSON(t, filepath.Join(local, "deployment-instance-"+tdOperation+"-instance.verified.json"), `"deletionProtection":true`, `"deletionProtection":null`)
+		},
 		"no network": func(local string) {
 			_ = os.Remove(filepath.Join(local, "deployment-network-"+tdOperation+"-network.verified.json"))
 		},

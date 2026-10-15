@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fixed single-dispatch disposable teardown deletion; caller owns evidence, admission and durable intent.
 
-Every kind deletes exactly one resource addressed by its recorded identity with a
+Each deletion addresses exactly one resource by its recorded identity with a
 provider precondition (etag, generation or metageneration) where the API offers
-one. Nothing is listed, selected by name pattern or retried here.
+one. The explicit instance-protection kind disables protection on the recorded
+VM; the caller must verify that change before requesting deletion. Nothing is
+listed, selected by name pattern or retried here.
 """
 import base64
 import json
@@ -16,6 +18,7 @@ COMPUTE = {
     "compute-address": ("addresses", "ComputeAddressesDeleteRequest", "address", "region"),
     "compute-router": ("routers", "ComputeRoutersDeleteRequest", "router", "region"),
     "compute-subnetwork": ("subnetworks", "ComputeSubnetworksDeleteRequest", "subnetwork", "region"),
+    "compute-instance-protection": ("instances", "ComputeInstancesSetDeletionProtectionRequest", "resource", "zone"),
     "compute-instance": ("instances", "ComputeInstancesDeleteRequest", "instance", "zone"),
     "compute-disk": ("disks", "ComputeDisksDeleteRequest", "disk", "zone"),
 }
@@ -95,7 +98,11 @@ def request_for(target, properties):
         fields = {"project": target["project"], field: name, "requestId": target["requestId"]}
         if scope:
             fields[scope] = target["scope"]
-        return "compute", "v1", (collection, "Delete"), getattr(m, request)(**fields), m
+        method = "Delete"
+        if kind == "compute-instance-protection":
+            fields["deletionProtection"] = False
+            method = "SetDeletionProtection"
+        return "compute", "v1", (collection, method), getattr(m, request)(**fields), m
     if kind in ("service-account", "iam-role"):
         from googlecloudsdk.generated_clients.apis.iam.v1 import iam_v1_messages as m
         properties.VALUES.api_endpoint_overrides.iam.Set("https://iam.googleapis.com/")

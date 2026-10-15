@@ -113,8 +113,17 @@ func readTeardownRecords(directory control.StateDirectory, operation string) ([]
 	resources = append(resources, monitoring...)
 
 	var instance struct{ Instance json.RawMessage }
-	var vm teardownComputeIdentity
-	if !proof("deployment-instance-"+operation+"-instance.verified.json", &instance) || json.Unmarshal(instance.Instance, &vm) != nil || !addCompute("compute-instance", "instance", vm) {
+	var vm struct {
+		teardownComputeIdentity
+		DeletionProtection *bool `json:"deletionProtection"`
+	}
+	if !proof("deployment-instance-"+operation+"-instance.verified.json", &instance) || json.Unmarshal(instance.Instance, &vm) != nil || vm.DeletionProtection == nil || !teardownSameTime(vm.Created, vm.Created) {
+		return fail()
+	}
+	if *vm.DeletionProtection && !addCompute("compute-instance-protection", "instance-protection", vm.teardownComputeIdentity) {
+		return fail()
+	}
+	if !addCompute("compute-instance", "instance", vm.teardownComputeIdentity) {
 		return fail()
 	}
 	for _, id := range []string{"data-disk", "boot-disk"} {

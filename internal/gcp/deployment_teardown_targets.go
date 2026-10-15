@@ -29,7 +29,7 @@ var (
 var teardownComputeScope = map[string]string{
 	"compute-firewall": "", "compute-network": "",
 	"compute-address": "region", "compute-router": "region", "compute-subnetwork": "region",
-	"compute-instance": "zone", "compute-disk": "zone",
+	"compute-instance-protection": "zone", "compute-instance": "zone", "compute-disk": "zone",
 }
 
 // teardownTarget addresses exactly one recorded resource for the fixed
@@ -67,7 +67,7 @@ func (t teardownTarget) scoped() bool {
 
 // validRead admits one observation of a recorded resource.
 func (t teardownTarget) validRead() bool {
-	if !t.common() || t.RequestID != "" || len(t.Body) != 0 || t.Etag != "" {
+	if t.Kind == "compute-instance-protection" || !t.common() || t.RequestID != "" || len(t.Body) != 0 || t.Etag != "" {
 		return false
 	}
 	switch t.Kind {

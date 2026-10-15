@@ -23,7 +23,7 @@ type teardownOperations struct {
 	stage func(string)
 	read  func(teardownTarget) (teardownObservation, error)
 	// remove proves current ownership, records intent, dispatches the single
-	// deletion and records its raw result. It never retries.
+	// deletion or reviewed protection change and records its raw result. It never retries.
 	remove func(step string, target teardownTarget) ([]byte, error)
 	record func(kind string, value any) error
 }
@@ -46,7 +46,8 @@ const (
 // already absent is verified absent twice and recorded; a present resource
 // must match its recorded identity exactly, is deleted once with a fresh
 // precondition and must then be observed absent twice. Any foreign identity,
-// failed dispatch or unconfirmed absence stops the teardown.
+// failed dispatch or unconfirmed absence stops the teardown. A separately
+// reviewed protection change must be verified before deleting a protected VM.
 func runTeardown(ctx context.Context, ops teardownOperations, review provision.TeardownReview) ([]TeardownOutcome, error) {
 	base := teardownTarget{Account: review.Account, Project: review.Project}
 	var outcomes []TeardownOutcome
@@ -55,7 +56,7 @@ func runTeardown(ctx context.Context, ops teardownOperations, review provision.T
 			return outcomes, errTeardown
 		}
 		ops.stage(r.Step)
-		state, err := teardownResource(ctx, ops, base, r)
+		state, err := teardownResource(ctx, ops, base, r, review.Resources)
 		if err != nil {
 			return outcomes, fmt.Errorf("%w: %s", errTeardown, r.Step)
 		}
@@ -72,6 +73,8 @@ func teardownReadTarget(base teardownTarget, r provision.TeardownResource) (tear
 		t.Kind, t.Name = "compute-firewall", r.ID
 	case "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-instance", "compute-disk":
 		t.Name, t.Scope = r.ID, r.Location
+	case "compute-instance-protection":
+		t.Kind, t.Name, t.Scope = "compute-instance", r.ID, r.Location
 	case "service-account":
 		t.Name = r.ID
 	case "project-binding":
@@ -109,6 +112,7 @@ func teardownBindingParent(name string) (string, error) {
 // other identity at the recorded name refuses.
 type teardownCurrent struct {
 	present              bool
+	protected            bool
 	etag, metageneration string
 	policy               json.RawMessage
 }
@@ -118,6 +122,12 @@ func teardownIdentify(r provision.TeardownResource, o teardownObservation) (tear
 		return teardownCurrent{}, nil
 	}
 	var v struct {
+		DeletionProtection *bool  `json:"deletionProtection"`
+		Created            string `json:"creationTimestamp"`
+		Zone               string `json:"zone"`
+		Disks              []struct {
+			AutoDelete *bool `json:"autoDelete"`
+		} `json:"disks"`
 		ID             string            `json:"id"`
 		Name           string            `json:"name"`
 		UniqueID       string            `json:"uniqueId"`
@@ -140,8 +150,19 @@ func teardownIdentify(r provision.TeardownResource, o teardownObservation) (tear
 	c := teardownCurrent{present: true, etag: v.Etag, metageneration: v.Metageneration.String()}
 	same := false
 	switch r.Kind {
-	case "compute-firewall-application", "compute-firewall-admin", "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-instance", "compute-disk":
+	case "compute-firewall-application", "compute-firewall-admin", "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-disk":
 		same = v.ID == r.ID && v.Name == r.Name
+	case "compute-instance-protection", "compute-instance":
+		same = v.ID == r.ID && v.Name == r.Name && teardownSameTime(v.Created, r.Created) && strings.HasSuffix(v.Zone, "/zones/"+r.Location) && v.DeletionProtection != nil && v.Disks != nil
+		if !same {
+			return teardownCurrent{}, errTeardown
+		}
+		c.protected = *v.DeletionProtection
+		for _, disk := range v.Disks {
+			if disk.AutoDelete == nil || *disk.AutoDelete {
+				return teardownCurrent{}, errTeardown
+			}
+		}
 	case "service-account":
 		same = v.UniqueID == r.ID && v.Email == r.Name
 	case "iam-role":
@@ -227,8 +248,11 @@ func teardownWithoutMember(raw []byte, role, member string) (json.RawMessage, bo
 
 func teardownDeleteTarget(read teardownTarget, r provision.TeardownResource, c teardownCurrent) (teardownTarget, error) {
 	t := read
+	if r.Kind == "compute-instance-protection" {
+		t.Kind = r.Kind
+	}
 	switch t.Kind {
-	case "compute-firewall", "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-instance", "compute-disk":
+	case "compute-firewall", "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-instance-protection", "compute-instance", "compute-disk":
 		id, err := newMonitoringRequestID()
 		if err != nil {
 			return teardownTarget{}, errTeardown
@@ -249,7 +273,7 @@ func teardownDeleteTarget(read teardownTarget, r provision.TeardownResource, c t
 	return t, nil
 }
 
-func teardownResource(ctx context.Context, ops teardownOperations, base teardownTarget, r provision.TeardownResource) (string, error) {
+func teardownResource(ctx context.Context, ops teardownOperations, base teardownTarget, r provision.TeardownResource, resources []provision.TeardownResource) (string, error) {
 	read, err := teardownReadTarget(base, r)
 	if err != nil {
 		return "", err
@@ -258,6 +282,11 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 		o, err := ops.read(read)
 		if err != nil {
 			return teardownCurrent{}, errTeardown
+		}
+		if o.Exists && (r.Kind == "compute-instance" || r.Kind == "compute-instance-protection") {
+			if err := teardownInstanceDisks(ops.read, base, r, resources, o.Resource); err != nil {
+				return teardownCurrent{}, err
+			}
 		}
 		return teardownIdentify(r, o)
 	}
@@ -276,6 +305,21 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 			return "", errTeardown
 		}
 		return "absent", nil
+	}
+	if r.Kind == "compute-instance" && current.protected {
+		return "", errTeardown
+	}
+	if r.Kind == "compute-instance-protection" && !current.protected {
+		if again, err := observe(); err != nil || !again.present || again.protected {
+			return "", errTeardown
+		}
+		if ops.record(r.Step+"-already-disabled", struct {
+			Schema   string
+			Resource provision.TeardownResource
+		}{"DeploymentTeardownProtectionAlreadyDisabledV1", r}) != nil {
+			return "", errTeardown
+		}
+		return "already-disabled", nil
 	}
 	if r.Kind == "bucket" {
 		if err := teardownBucketObjects(ctx, ops, base, r); err != nil {
@@ -297,6 +341,22 @@ func teardownResource(ctx context.Context, ops teardownOperations, base teardown
 		if err := teardownComputeOperation(ctx, ops, base, target, raw); err != nil {
 			return "", err
 		}
+	}
+	if r.Kind == "compute-instance-protection" {
+		for i := 0; i < 2; i++ {
+			again, err := observe()
+			if err != nil || !again.present || again.protected {
+				return "", errTeardown
+			}
+		}
+		if ops.record(r.Step+"-verified", struct {
+			Schema   string
+			Resource provision.TeardownResource
+			Response json.RawMessage
+		}{"DeploymentTeardownProtectionDisabledV1", r, json.RawMessage(validJSONOrNull(raw))}) != nil {
+			return "", errTeardown
+		}
+		return "protection-disabled", nil
 	}
 	// Some deletions complete asynchronously; require two consecutive absent
 	// observations within a bounded window.
@@ -332,7 +392,7 @@ func teardownComputeOperation(ctx context.Context, ops teardownOperations, base 
 		Name     string `json:"name"`
 		TargetID string `json:"targetId"`
 	}
-	if json.Unmarshal(raw, &operation) != nil || operation.Name == "" || operation.TargetID != deleted.Name {
+	if json.Unmarshal(raw, &operation) != nil || operation.Name == "" || operation.TargetID != deleted.Name || !teardownProtectionOperationMatches(deleted, raw) {
 		return errTeardown
 	}
 	t := base
@@ -346,7 +406,7 @@ func teardownComputeOperation(ctx context.Context, ops teardownOperations, base 
 			Status string          `json:"status"`
 			Error  json.RawMessage `json:"error"`
 		}
-		if err != nil || !o.Exists || json.Unmarshal(o.Resource, &op) != nil || op.Name != operation.Name || (len(op.Error) != 0 && !bytes.Equal(op.Error, []byte("null"))) {
+		if err != nil || !o.Exists || json.Unmarshal(o.Resource, &op) != nil || op.Name != operation.Name || !teardownProtectionOperationMatches(deleted, o.Resource) || (len(op.Error) != 0 && !bytes.Equal(op.Error, []byte("null"))) {
 			return errTeardown
 		}
 		if op.Status == "DONE" {
@@ -356,6 +416,27 @@ func teardownComputeOperation(ctx context.Context, ops teardownOperations, base 
 			return errTeardown
 		}
 	}
+}
+
+// Protection changes must remain bound to the original dispatch at every poll.
+func teardownProtectionOperationMatches(target teardownTarget, raw []byte) bool {
+	if target.Kind != "compute-instance-protection" {
+		return true
+	}
+	var op struct {
+		TargetID          string          `json:"targetId"`
+		ClientOperationID string          `json:"clientOperationId"`
+		User              string          `json:"user"`
+		Zone              string          `json:"zone"`
+		Status            string          `json:"status"`
+		Error             json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(raw, &op) != nil || (len(op.Error) != 0 && !bytes.Equal(op.Error, []byte("null"))) {
+		return false
+	}
+	return op.TargetID == target.Name && op.ClientOperationID == target.RequestID && op.User == target.Account &&
+		teardownComputePath(op.Zone) == "projects/"+target.Project+"/zones/"+target.Scope &&
+		slices.Contains([]string{"PENDING", "RUNNING", "DONE"}, op.Status)
 }
 
 // teardownBucketObjects removes every live and noncurrent object generation

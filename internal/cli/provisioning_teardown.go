@@ -65,7 +65,7 @@ func (run *invocation) provisioningTeardownReview(args []string) int {
 		run.outputf("  retained: %s — %s", kept.Name, kept.Reason)
 	}
 	run.outputf("Review valid until %s. SHA-256 %s", review.ValidUntil.Format("2006-01-02T15:04:05Z"), digest)
-	run.outputf("To delete every resource above, run:")
+	run.outputf("To execute the reviewed protection changes and deletions above, run:")
 	run.outputf("  ctrldb provision teardown --review %s --state-dir %s --gcloud %s --confirm-review %s --confirm-environment %s --confirm-operation %s", *output, *stateDir, *gcloud, digest, review.Environment, review.OperationID)
 	return ExitOK
 }

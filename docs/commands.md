@@ -539,6 +539,14 @@ resource whose current identity differs from the record stops the review. The
 review is valid for two hours and states what is retained: the permanent
 control and audit buckets, enabled APIs, and the protected backup storage.
 
+The review includes a separate `compute-instance-protection` step for an originally
+protected VM. Confirming the review authorizes disabling deletion protection
+before deleting that exact VM. Teardown verifies the change before deletion and
+refuses missing protection state, a changed VM identity, or attached disks with
+automatic deletion enabled. Attached disks must match the original reviewed
+identities and belong only to that VM. An uncertain protection change stops
+without retry.
+
 ```sh
 ctrldb provision teardown --review /abs/teardown-review.json \
   --state-dir /abs/state \

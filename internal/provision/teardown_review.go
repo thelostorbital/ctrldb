@@ -28,6 +28,7 @@ func TeardownKinds() []string {
 		"alert-policy",
 		"alert-channel",
 		"metric-descriptor",
+		"compute-instance-protection",
 		"compute-instance",
 		"compute-disk",
 		"project-binding",
@@ -146,9 +147,20 @@ func (r TeardownReview) validate() error {
 	for _, resource := range r.Resources {
 		rank := slices.Index(kinds, resource.Kind)
 		key := resource.Kind + "\x00" + resource.Name
-		located := slices.Contains([]string{"compute-address", "compute-router", "compute-subnetwork", "compute-instance", "compute-disk", "tag-binding"}, resource.Kind)
+		located := slices.Contains([]string{"compute-address", "compute-router", "compute-subnetwork", "compute-instance-protection", "compute-instance", "compute-disk", "tag-binding"}, resource.Kind)
 		if rank < last || rank < 0 || !teardownStepID.MatchString(resource.Step) || resource.Name == "" || resource.ID == "" || len(resource.Name) > 1024 || len(resource.ID) > 256 || seen[key] || located != teardownLocation.MatchString(resource.Location) {
 			return rejected("teardown review resources unordered, unsupported or duplicated")
+		}
+		if resource.Kind == "compute-instance-protection" {
+			paired := false
+			for _, next := range r.Resources {
+				if next.Kind == "compute-instance" && next.Name == resource.Name && next.ID == resource.ID && next.Location == resource.Location && next.Created == resource.Created && resource.Created != "" {
+					paired = true
+				}
+			}
+			if !paired {
+				return rejected("teardown protection change lacks matching instance deletion")
+			}
 		}
 		last = rank
 		seen[key] = true

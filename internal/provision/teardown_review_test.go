@@ -104,3 +104,34 @@ func TestTeardownReviewRefusesUnsupportedOrUnsafeInventories(t *testing.T) {
 		}
 	}
 }
+
+func TestTeardownProtectionReviewBindsMatchingDeletion(t *testing.T) {
+	for _, change := range []string{"", "missing-delete", "changed-id", "changed-created", "changed-zone", "changed-name", "reordered"} {
+		t.Run(change, func(t *testing.T) {
+			r := teardownReviewFixture(t)
+			vm := r.Resources[1]
+			protection := vm
+			protection.Kind, protection.Step = "compute-instance-protection", "instance-protection"
+			r.Resources = []TeardownResource{protection, vm}
+			switch change {
+			case "missing-delete":
+				r.Resources = r.Resources[:1]
+			case "changed-id":
+				r.Resources[1].ID = "333"
+			case "changed-created":
+				r.Resources[1].Created = "2026-10-08T00:00:00Z"
+			case "changed-zone":
+				r.Resources[1].Location = "asia-south1-b"
+			case "changed-name":
+				r.Resources[1].Name = "other"
+			case "reordered":
+				r.Resources[0], r.Resources[1] = r.Resources[1], r.Resources[0]
+			}
+			raw, _ := json.Marshal(r)
+			_, err := ParseTeardownReview(raw)
+			if (err == nil) != (change == "") {
+				t.Fatal(change, err)
+			}
+		})
+	}
+}

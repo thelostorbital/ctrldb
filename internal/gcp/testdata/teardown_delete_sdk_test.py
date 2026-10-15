@@ -92,6 +92,7 @@ CASES = {
     "compute-address": (dict(name="7003", requestId=RID, scope="asia-south1"), "DELETE", "/projects/example-project/regions/asia-south1/addresses/7003", {"requestId": [RID]}, None),
     "compute-router": (dict(name="7004", requestId=RID, scope="asia-south1"), "DELETE", "/projects/example-project/regions/asia-south1/routers/7004", {"requestId": [RID]}, None),
     "compute-subnetwork": (dict(name="7005", requestId=RID, scope="asia-south1"), "DELETE", "/projects/example-project/regions/asia-south1/subnetworks/7005", {"requestId": [RID]}, None),
+    "compute-instance-protection": (dict(name="7006", requestId=RID, scope="asia-south1-a"), "POST", "/projects/example-project/zones/asia-south1-a/instances/7006/setDeletionProtection", {"requestId": [RID], "deletionProtection": ["False"]}, None),
     "compute-instance": (dict(name="7006", requestId=RID, scope="asia-south1-a"), "DELETE", "/projects/example-project/zones/asia-south1-a/instances/7006", {"requestId": [RID]}, None),
     "compute-disk": (dict(name="7007", requestId=RID, scope="asia-south1-a"), "DELETE", "/projects/example-project/zones/asia-south1-a/disks/7007", {"requestId": [RID]}, None),
     "service-account": (dict(name="104000000000000000001"), "DELETE", "/v1/projects/-/serviceAccounts/104000000000000000001", {}, None),

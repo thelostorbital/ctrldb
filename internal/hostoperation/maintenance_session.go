@@ -1,0 +1,225 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package hostoperation
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+)
+
+const maintenanceIntentName = "operation.intent.json"
+
+// MaintenanceIntent is the create-only local fence written before service or
+// cloud effects. The reviewed request and a fresh live held-lock observation
+// select this exact original stack; this record is never self-authorizing.
+type MaintenanceIntent struct {
+	Schema                  string    `json:"schema"`
+	OperationID             string    `json:"operationId"`
+	Action                  string    `json:"action"`
+	RequestSHA256           string    `json:"requestSHA256"`
+	AuthorizationSHA256     string    `json:"authorizationSHA256"`
+	LockGeneration          string    `json:"lockGeneration"`
+	AutomationRecordsSHA256 string    `json:"automationRecordsSHA256"`
+	CreatedAt               time.Time `json:"createdAt"`
+}
+
+type maintenanceSession struct {
+	mu                        sync.Mutex
+	failed                    bool
+	gate                      *automationGate
+	native                    *bootHostCustody
+	root                      *os.Root
+	request                   ParsedMaintenanceRequest
+	pin                       string
+	enrollment                map[string]enrollmentFileRecord
+	activation                activationHistory
+	intent                    MaintenanceIntent
+	intentBytes               []byte
+	directoryInfo, intentInfo os.FileInfo
+	metadata, api             *http.Client
+}
+
+func (s *maintenanceSession) close() {
+	if s == nil {
+		return
+	}
+	if s.native != nil {
+		s.native.close()
+	}
+	if s.gate != nil {
+		_ = s.gate.close()
+	}
+	if s.metadata != nil {
+		s.metadata.CloseIdleConnections()
+	}
+	if s.api != nil {
+		s.api.CloseIdleConnections()
+	}
+}
+
+// beginRunningMaintenance is called only on the original running VM for stop
+// and restart. The caller authenticates the controller transport and supplies
+// the independently enrolled key pin. A separate resume path handles a VM
+// started after a durable stop. On failure, any written fence remains.
+func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string, request ParsedMaintenanceRequest) (*maintenanceSession, error) {
+	fail := func() (*maintenanceSession, error) { return nil, ErrMaintenanceRequest }
+	if ctx == nil || ctx.Err() != nil || root == nil || !request.fresh(time.Now().UTC()) || (request.review.Action != "stop" && request.review.Action != "restart") {
+		return fail()
+	}
+	ctx, cancel := context.WithDeadline(ctx, request.request.ValidUntil)
+	defer cancel()
+	gate, err := acquireAutomationGate(ctx)
+	if err != nil {
+		return fail()
+	}
+	session := &maintenanceSession{gate: gate, root: root, request: request, pin: pin, metadata: metadataClient(), api: escrowAPIClient()}
+	good := false
+	defer func() {
+		if !good {
+			session.close()
+		}
+	}()
+	if !noMaintenanceFence(root) {
+		return fail()
+	}
+	owner, err := observeEnrolledMaintenanceRequest(ctx, root, request, pin, session.metadata, session.api)
+	if err != nil || !owner.fresh(owner.target, time.Now().UTC()) {
+		return fail()
+	}
+	proof, enrollment, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	if err != nil || !request.matchesEnrollment(proof, enrollment) {
+		return fail()
+	}
+	native, err := proof.retainHost(ctx, root, releaseKey, version)
+	if err != nil {
+		return fail()
+	}
+	session.native, session.enrollment, session.activation = native, enrollment, activation
+	d, err := openEnrolledDatabase(ctx, root, releaseKey, version, pin)
+	if err != nil {
+		return fail()
+	}
+	records, recordErr := observeQuiescentAutomation(ctx, gate, root, d.desired, enrolledBackupReader{d})
+	d.close()
+	if recordErr != nil {
+		return fail()
+	}
+	if activation.revalidate(root) != nil || revalidateBootEnrollment(root, enrollment) != nil || gate.check(ctx) != nil || !noMaintenanceFence(root) {
+		return fail()
+	}
+	intent := MaintenanceIntent{"HostMaintenanceIntentV1", request.review.OperationID, request.review.Action, request.SHA256(), proof.SHA256(), owner.generation, records.Digest, time.Now().UTC()}
+	if err := session.writeIntent(ctx, intent); err != nil {
+		return fail()
+	}
+	good = true
+	return session, nil
+}
+
+func (s *maintenanceSession) writeIntent(ctx context.Context, intent MaintenanceIntent) error {
+	if s == nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
+		return ErrMaintenanceRequest
+	}
+	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
+	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.gate.check(ctx) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || !noMaintenanceFence(s.root) {
+		return ErrMaintenanceRequest
+	}
+	intent.LockGeneration = owner.generation
+	// Only an absent or empty root-owned directory is admissible. A crash
+	// after directory creation but before intent is safe: no effect followed.
+	if err := s.root.Mkdir(maintenanceDirectory, 0700); err == nil {
+		if syncRoot(s.root) != nil {
+			return ErrMaintenanceRequest
+		}
+	} else if !os.IsExist(err) {
+		return ErrMaintenanceRequest
+	}
+	dir, err := openMaintenanceDirectory(s.root)
+	if err != nil {
+		return ErrMaintenanceRequest
+	}
+	defer dir.Close()
+	if !noMaintenanceFence(s.root) || s.gate.check(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil {
+		return ErrMaintenanceRequest
+	}
+	info, err := dir.Stat(".")
+	if err != nil {
+		return ErrMaintenanceRequest
+	}
+	if err := writeStageRecord(dir, maintenanceIntentName, intent); err != nil {
+		return ErrMaintenanceRequest
+	}
+	raw, err := json.Marshal(intent)
+	if err != nil {
+		return ErrMaintenanceRequest
+	}
+	fileInfo, err := dir.Lstat(maintenanceIntentName)
+	if err != nil {
+		return ErrMaintenanceRequest
+	}
+	s.directoryInfo, s.intentInfo, s.intent, s.intentBytes = info, fileInfo, intent, raw
+	if s.checkJournal() != nil {
+		return ErrMaintenanceRequest
+	}
+	return nil
+}
+
+// Every later effect must retain the gate and re-read the same live held
+// ownership lineage. Expiry, changed local records or a lost native descriptor
+// permanently invalidates this session. There is no resume from journal bytes.
+func (s *maintenanceSession) revalidate(ctx context.Context) error {
+	if s == nil {
+		return ErrMaintenanceRequest
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fail := func() error { s.failed = true; return ErrMaintenanceRequest }
+	if s.failed || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil || s.checkJournal() != nil {
+		return fail()
+	}
+	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
+	if err != nil || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || s.checkJournal() != nil {
+		return fail()
+	}
+	return nil
+}
+
+func (s *maintenanceSession) checkJournal() error {
+	if s == nil || s.directoryInfo == nil || s.intentInfo == nil || len(s.intentBytes) == 0 {
+		return ErrMaintenanceRequest
+	}
+	dir, err := openMaintenanceDirectory(s.root)
+	if err != nil {
+		return ErrMaintenanceRequest
+	}
+	defer dir.Close()
+	currentDir, err := dir.Stat(".")
+	if err != nil || !os.SameFile(s.directoryInfo, currentDir) {
+		return ErrMaintenanceRequest
+	}
+	handle, err := dir.Open(".")
+	if err != nil {
+		return ErrMaintenanceRequest
+	}
+	entries, err := handle.ReadDir(2)
+	closeErr := handle.Close()
+	if err != nil && !errors.Is(err, io.EOF) || closeErr != nil || len(entries) != 1 || entries[0].Name() != maintenanceIntentName || !entries[0].Type().IsRegular() {
+		return ErrMaintenanceRequest
+	}
+	current, err := dir.Lstat(maintenanceIntentName)
+	if err != nil || !os.SameFile(s.intentInfo, current) {
+		return ErrMaintenanceRequest
+	}
+	raw, err := readEnrollmentFile(dir, maintenanceIntentName, 4096)
+	if err != nil || !bytes.Equal(raw, s.intentBytes) {
+		return ErrMaintenanceRequest
+	}
+	return nil
+}

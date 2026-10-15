@@ -91,7 +91,7 @@ type automationDispatchGuard struct {
 }
 
 func beginAutomationDispatch(ctx context.Context, d *enrolledDatabase) (*automationDispatchGuard, error) {
-	if d == nil || d.recheck(ctx) != nil {
+	if d == nil || d.recheck(ctx) != nil || !noMaintenanceFence(d.root) {
 		return nil, hostlock.ErrUnavailable
 	}
 	gate, err := acquireAutomationGate(ctx)
@@ -103,7 +103,7 @@ func beginAutomationDispatch(ctx context.Context, d *enrolledDatabase) (*automat
 	defer api.CloseIdleConnections()
 	c := d.proof.Configuration()
 	guard, err := bindAutomationDispatch(ctx, gate, c.Control, c.Resources, metadata, api)
-	if err != nil || d.recheck(ctx) != nil || guard.check(ctx) != nil {
+	if err != nil || d.recheck(ctx) != nil || !noMaintenanceFence(d.root) || guard.check(ctx) != nil {
 		_ = gate.close()
 		return nil, hostlock.ErrUnavailable
 	}
@@ -179,7 +179,7 @@ func writeEnrolledCanary(ctx context.Context, d *enrolledDatabase) (receipt host
 			receipt, err = hostmongo.CanaryReceipt{}, hostlock.ErrUnavailable
 		}
 	}()
-	if d.recheck(ctx) != nil || guard.check(ctx) != nil {
+	if d.recheck(ctx) != nil || !noMaintenanceFence(d.root) || guard.check(ctx) != nil {
 		return receipt, hostlock.ErrUnavailable
 	}
 	return hostmongo.WriteCanary(ctx, d.id, d.ca, d.password, time.Now().UTC().Truncate(time.Second))

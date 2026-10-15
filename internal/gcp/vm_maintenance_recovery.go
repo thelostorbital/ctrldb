@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -32,13 +33,48 @@ func (v originalVMMaintenanceRecovery) current(h *originalVMMaintenanceHistory, 
 type vmMaintenanceRecoveryReads struct {
 	protection   func(context.Context) (diskGrowthProtection, error)
 	availability func(context.Context) (diskGrowthAvailability, error)
+	drStorage    func(context.Context, growthStorageTarget) (growthStorageSnapshot, error)
+	drMetadata   func(context.Context, RestoreObject) ([]byte, error)
+}
+
+// Match every selected, rehearsed home object in the original DR bucket. The
+// metadata body is read separately; size and CRC for the other objects remain
+// provider metadata comparisons, not independent byte verification.
+func maintenanceDRRoute(snapshot growthStorageSnapshot, target growthStorageTarget, route growthRecoveryRoute, metadataName string, now time.Time) (RestoreObject, bool) {
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		return RestoreObject{}, false
+	}
+	parsed, err := parseGrowthStorage(raw, target, now)
+	if err != nil || len(route.Files) == 0 || !storageSHA256Pattern.MatchString(route.MetadataSHA256) || metadataName == "" {
+		return RestoreObject{}, false
+	}
+	objects := make(map[string]RestoreObject, len(parsed.Objects))
+	for _, object := range parsed.Objects {
+		objects[object.Name] = object
+	}
+	var metadata RestoreObject
+	for _, home := range route.Files {
+		copy, ok := objects[home.Name]
+		if !ok || home.Bucket == target.Bucket || copy.Bucket != target.Bucket || copy.Name != home.Name ||
+			copy.Size != home.Size || copy.CRC32C != home.CRC32C || copy.TimeCreated.Before(home.TimeCreated) {
+			return RestoreObject{}, false
+		}
+		if home.Name == metadataName {
+			if metadata.Name != "" {
+				return RestoreObject{}, false
+			}
+			metadata = copy
+		}
+	}
+	return metadata, metadata.Name != ""
 }
 
 func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMaintenanceHistory, clock func() time.Time, ttl time.Duration, read vmMaintenanceRecoveryReads) (originalVMMaintenanceRecovery, error) {
 	fail := func() (originalVMMaintenanceRecovery, error) {
 		return originalVMMaintenanceRecovery{}, errVMMaintenanceRecovery
 	}
-	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute || read.protection == nil || read.availability == nil {
+	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute || read.protection == nil || read.availability == nil || read.drStorage == nil || read.drMetadata == nil {
 		return fail()
 	}
 	started := clock().UTC()
@@ -96,7 +132,42 @@ func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMain
 		!protection.Access.MatchesConfiguration(b.protection, s.inputs.Account, now) {
 		return fail()
 	}
-	routeRaw, err := json.Marshal(availability.Route)
+	drBucket, err := s.originalBackupBucket("dr-backup")
+	if err != nil || drBucket.Identity.Name == bucket.Name || drBucket.Identity.Project != s.inputs.Project || !current() {
+		return fail()
+	}
+	drTarget := growthStorageTarget{retentionStorageTarget: retentionStorageTarget{Account: s.inputs.Account, Project: s.inputs.Project,
+		ProjectNumber: s.number, Bucket: drBucket.Identity.Name, Generation: strconv.FormatInt(drBucket.Generation, 10),
+		CreatedAt: drBucket.TimeCreated.Format(time.RFC3339Nano)}, Prefix: strings.TrimSuffix(r.review.Source.Prefix, "/") + "/"}
+	if !drTarget.valid() {
+		return fail()
+	}
+	drBefore, err := read.drStorage(ctx, drTarget)
+	if err != nil || !current() {
+		return fail()
+	}
+	metadata, ok := maintenanceDRRoute(drBefore, drTarget, availability.Route, r.review.Backup.MetadataObject, clock().UTC())
+	if !ok {
+		return fail()
+	}
+	drRaw, err := read.drMetadata(ctx, metadata)
+	drMetadataMatches := len(drRaw) > 0 && len(drRaw) <= 1<<20 && backupHash(drRaw) == availability.Route.MetadataSHA256
+	clear(drRaw)
+	if err != nil || !drMetadataMatches || !current() {
+		return fail()
+	}
+	drAfter, err := read.drStorage(ctx, drTarget)
+	if err != nil || !current() || !sameGrowthRecord(drBefore, drAfter) {
+		return fail()
+	}
+	secondMetadata, ok := maintenanceDRRoute(drAfter, drTarget, availability.Route, r.review.Backup.MetadataObject, clock().UTC())
+	if !ok || secondMetadata != metadata {
+		return fail()
+	}
+	routeRaw, err := json.Marshal(struct {
+		Home growthRecoveryRoute
+		DR   growthStorageSnapshot
+	}{availability.Route, drAfter})
 	if err != nil || !current() {
 		return fail()
 	}
@@ -121,6 +192,13 @@ func (c *ReadClient) readOriginalVMMaintenanceRecovery(ctx context.Context, h *o
 		},
 		availability: func(ctx context.Context) (diskGrowthAvailability, error) {
 			return c.readDiskGrowthAvailability(ctx, runtime, h.basis.source, h.basis.recovery)
+		},
+		drStorage: func(ctx context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
+			return c.readGrowthStorage(ctx, runtime, target)
+		},
+		drMetadata: func(ctx context.Context, object RestoreObject) ([]byte, error) {
+			return c.readRestoreObject(ctx, runtime, h.review.Account, h.review.Project, object.Bucket,
+				strings.TrimSuffix(h.basis.recovery.review.Source.Prefix, "/")+"/", object)
 		},
 	})
 }

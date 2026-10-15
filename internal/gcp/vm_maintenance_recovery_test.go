@@ -6,12 +6,41 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
+
+func maintenanceDRFixture(t *testing.T, h *originalVMMaintenanceHistory, now time.Time) (growthStorageTarget, growthStorageSnapshot, []byte) {
+	t.Helper()
+	s, r := h.basis.source, h.basis.recovery
+	bucket, err := s.originalBackupBucket("dr-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := growthStorageTarget{retentionStorageTarget: retentionStorageTarget{Account: s.inputs.Account, Project: s.inputs.Project,
+		ProjectNumber: s.number, Bucket: bucket.Identity.Name, Generation: "123", CreatedAt: bucket.TimeCreated.Format(time.RFC3339Nano)},
+		Prefix: strings.TrimSuffix(r.review.Source.Prefix, "/") + "/"}
+	objects := append([]RestoreObject(nil), r.originalObjects...)
+	for i := range objects {
+		objects[i].Bucket = target.Bucket
+		objects[i].TimeCreated = now
+	}
+	slices.SortFunc(objects, func(a, b RestoreObject) int { return strings.Compare(a.Name, b.Name) })
+	snapshot := growthStorageSnapshot{growthStorageTarget: target, Schema: "GrowthRecoveryStorageV1",
+		BucketState: growthStorageBucket{Name: target.Bucket, ProjectNumber: target.ProjectNumber, Generation: target.Generation,
+			Metageneration: "1", CreatedAt: target.CreatedAt}, Objects: objects}
+	metadata, _ := growthRecoveryMetadata(t, r.review, r.replica)
+	if _, err := parseGrowthStorage(growthSourceJSON(t, snapshot), target, now); err != nil {
+		t.Fatal(err)
+	}
+	return target, snapshot, metadata
+}
 
 func originalMaintenanceRecoveryFixture(t *testing.T) (*originalVMMaintenanceHistory, diskGrowthProtection, diskGrowthAvailability, time.Time) {
 	t.Helper()
@@ -61,14 +90,35 @@ func TestOriginalVMMaintenanceRecoveryUsesPinnedSDKReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	listingKey, objectKey := growthControllerRecoverySDK(t, f, path)
+	drTarget, drSnapshot, drMetadata := maintenanceDRFixture(t, h, now)
+	raw, err = os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &state) != nil {
+		t.Fatal("provider state", err)
+	}
+	drListingKey := backupHash([]byte(sdkGrowthStorageProgram)) + ":" + backupHash(growthSourceJSON(t, drTarget))
+	state.GrowthReadReplies[drListingKey] = growthSourceJSON(t, drSnapshot)
+	var drObject RestoreObject
+	for _, object := range drSnapshot.Objects {
+		if object.Name == h.basis.recovery.review.Backup.MetadataObject {
+			drObject = object
+		}
+	}
+	drRequest := restoreStorageTarget{Account: h.review.Account, Project: h.review.Project, Kind: "object", Bucket: drTarget.Bucket,
+		Prefix: drTarget.Prefix, Name: drObject.Name, Generation: drObject.Generation}
+	drObjectKey := backupHash([]byte(sdkRestoreStorageProgram)) + ":" + backupHash(growthSourceJSON(t, drRequest))
+	state.GrowthReadReplies[drObjectKey] = growthSourceJSON(t, restoreStorageReply{restoreStorageTarget: drRequest, Schema: "RestoreStorageV1", Object: &drObject, Content: base64.StdEncoding.EncodeToString(drMetadata)})
+	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
+		t.Fatal(err)
+	}
 	result, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h)
 	if err != nil || !result.current(h, c.clock().UTC()) {
 		t.Fatal("concrete recovery and protection reads", err)
 	}
 	raw, err = os.ReadFile(path)
-	if err != nil || json.Unmarshal(raw, &state) != nil || len(state.Events) != 0 || state.GrowthReadCounts[listingKey] != 2 || state.GrowthReadCounts[objectKey] != 1 {
+	if err != nil || json.Unmarshal(raw, &state) != nil || len(state.Events) != 0 || state.GrowthReadCounts[listingKey] != 2 || state.GrowthReadCounts[objectKey] != 1 || state.GrowthReadCounts[drListingKey] != 2 || state.GrowthReadCounts[drObjectKey] != 1 {
 		t.Fatal("unexpected provider writes or incomplete bracketed reads", err)
 	}
+	homeReply := state.GrowthReadReplies[listingKey]
 	delete(state.GrowthReadReplies, listingKey)
 	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
 		t.Fatal(err)
@@ -76,14 +126,24 @@ func TestOriginalVMMaintenanceRecoveryUsesPinnedSDKReads(t *testing.T) {
 	if _, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h); err == nil {
 		t.Fatal("missing rehearsed backup listing accepted")
 	}
+	state.GrowthReadReplies[listingKey] = homeReply
+	delete(state.GrowthReadReplies, drListingKey)
+	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h); err == nil {
+		t.Fatal("missing DR listing accepted")
+	}
 }
 
 func TestOriginalVMMaintenanceRecoveryRequiresCurrentRouteAndProtection(t *testing.T) {
 	h, originalProtection, originalAvailability, now := originalMaintenanceRecoveryFixture(t)
+	drTarget, originalDR, originalMetadata := maintenanceDRFixture(t, h, now)
 	for _, fault := range []string{
 		"none", "nil history", "canceled", "expired review", "protection error", "availability error", "expiry during protection", "expiry during availability", "clock reversal",
 		"protection source", "protection request", "protection access", "protection future", "protection expired", "protection beyond access",
 		"availability source", "availability recovery", "availability future", "availability expired", "availability beyond rehearsal", "missing files", "wrong base", "wrong point", "wrong metadata", "foreign bucket", "foreign project", "foreign generation", "foreign creation", "tampered history",
+		"dr error", "dr missing", "dr wrong bucket", "dr wrong generation", "dr wrong checksum", "dr malformed object generation", "dr metadata error", "dr metadata changed", "dr second missing", "dr second drift", "dr clock reversal", "dr expired",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			at := now
@@ -92,6 +152,8 @@ func TestOriginalVMMaintenanceRecoveryRequiresCurrentRouteAndProtection(t *testi
 			history := h
 			protection := originalProtection
 			availability := originalAvailability
+			dr := originalDR
+			metadata := bytes.Clone(originalMetadata)
 			if fault == "nil history" {
 				history = nil
 			}
@@ -165,10 +227,57 @@ func TestOriginalVMMaintenanceRecoveryRequiresCurrentRouteAndProtection(t *testi
 					}
 					return availability, nil
 				},
+				drStorage: func(_ context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
+					calls++
+					if target != drTarget {
+						t.Fatal("unreviewed DR target")
+					}
+					if fault == "dr error" {
+						return growthStorageSnapshot{}, errors.New("unavailable")
+					}
+					copy := dr
+					copy.Objects = append([]RestoreObject(nil), dr.Objects...)
+					if fault == "dr second missing" && calls == 5 {
+						copy.Objects = copy.Objects[1:]
+					}
+					if fault == "dr second drift" && calls == 5 {
+						copy.BucketState.Metageneration = "2"
+					}
+					switch fault {
+					case "dr missing":
+						copy.Objects = copy.Objects[1:]
+					case "dr wrong bucket":
+						copy.BucketState.Name = "foreign"
+					case "dr wrong generation":
+						copy.BucketState.Generation = "999"
+					case "dr wrong checksum":
+						copy.Objects[0].CRC32C = "AAAAAA=="
+					case "dr malformed object generation":
+						copy.Objects[0].Generation = "invalid"
+					case "dr clock reversal":
+						at = now.Add(-time.Second)
+					case "dr expired":
+						at = now.Add(time.Minute)
+					}
+					return copy, nil
+				},
+				drMetadata: func(_ context.Context, object RestoreObject) ([]byte, error) {
+					calls++
+					if object.Name != h.basis.recovery.review.Backup.MetadataObject || object.Bucket != drTarget.Bucket {
+						t.Fatal("wrong DR metadata target")
+					}
+					if fault == "dr metadata error" {
+						return nil, errors.New("unavailable")
+					}
+					if fault == "dr metadata changed" {
+						metadata[0] ^= 1
+					}
+					return metadata, nil
+				},
 			}
 			got, err := observeOriginalVMMaintenanceRecovery(ctx, history, func() time.Time { return at }, time.Minute, reads)
 			if fault == "none" {
-				if err != nil || !got.current(h, now) || got.current(h, got.validUntil) || got.historyDigest != h.digest || got.validUntil != now.Add(40*time.Second) || calls != 2 {
+				if err != nil || !got.current(h, now) || got.current(h, got.validUntil) || got.historyDigest != h.digest || got.validUntil != now.Add(40*time.Second) || calls != 5 {
 					t.Fatal("incomplete original maintenance recovery", got, err)
 				}
 			} else if err == nil || got.current(h, now) {

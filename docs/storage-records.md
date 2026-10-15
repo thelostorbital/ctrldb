@@ -720,10 +720,15 @@ running stop or restart whose predecessor is the completed first deployment.
 The maintenance reader independently binds the original VM, boot/data disks,
 volume, enrollment, completion and signed restore rehearsal to the canonical
 maintenance review. A separate read-only provider observation rechecks the
-rehearsed backup files and PITR chunks in their original bucket and the current
-home/DR backup protection and access matrix. Both reads must match the frozen
-source and rehearsal, and the earlier evidence expiry bounds the observation.
-This proves availability only through the rehearsed restore point; stopping a
+rehearsed backup files and PITR chunks in their original bucket, compares every
+selected object's size and CRC in the original DR bucket, reads the exact DR
+metadata generation and checks its SHA-256, and checks the current home/DR
+backup protection and access matrix. The DR listing is read before and after
+the metadata body; selected generations must remain stable. All reads must
+match the frozen source and rehearsal, and the earlier evidence expiry bounds
+the observation. Other DR objects are compared using provider metadata rather
+than downloaded bytes. This proves availability only through the rehearsed
+restore point; stopping a
 database additionally requires the current base/PITR, host, VM, recovery,
 pricing, approval and continuous-ownership checks. Later disk growth and VM
 maintenance require their own verified predecessor chain.

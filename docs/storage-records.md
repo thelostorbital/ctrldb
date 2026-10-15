@@ -910,6 +910,13 @@ receipt to the original bridge record and maintenance request. Authentication of
 the controller transport is a separate prerequisite. This single chunk does not
 prove the complete PITR window, base archive, DR copy or restore, and the record
 does not yet permit a service or VM stop.
+Immediately before any future service-stop decision, the host must re-read the
+paused configuration, empty PBM operation locks, index and bridge under its
+retained session. A second drain observation brackets the bridge read. The
+read-only continuity check requires the same indexed chunks and bridge identity
+and size, a still-fresh byte receipt, and live ownership on both sides of the
+native reads. This internal prerequisite is not a shutdown command or a
+substitute for complete recovery verification.
 Before a running maintenance intent, the host also reads and retains the
 original MongoDB and PBM container creation/start records. Their full container
 IDs, common daemon identity and fixed recipes must match the signed enrollment;

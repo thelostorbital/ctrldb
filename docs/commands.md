@@ -598,7 +598,9 @@ It contains:
 - the derived target: a VM, disks, an address and an IAP firewall rule in the
   deployment's restore subnet, run by its own service account, with an
   operation-scoped copy bucket;
-- the priced cost of the target for the review's two-hour validity.
+- the priced cost of the target for the review's two-hour validity;
+- explicit consent to disable deletion protection on the temporary target VM
+    during cleanup. Reviews without this consent are refused.
 
 ```sh
 ctrldb provision restore --review /abs/restore-review.json \
@@ -631,7 +633,9 @@ takes the environment lock as a new operation, then:
 7. Restores to one minute before the end of the copied oplog. It verifies
     that no canary is newer than that point and that the newest is at most ten
     minutes older.
-8. Deletes every created resource by its recorded identity, in dependency
+8. Verifies the original target VM and attached disk identities, disables the
+    target VM's deletion protection once, and verifies that change. It then
+    deletes every created resource by its recorded identity, in dependency
     order, and observes each one absent twice.
 
 Each creation is recorded before its single dispatch and is never retried.

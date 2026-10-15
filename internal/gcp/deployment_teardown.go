@@ -150,8 +150,10 @@ func teardownIdentify(r provision.TeardownResource, o teardownObservation) (tear
 	c := teardownCurrent{present: true, etag: v.Etag, metageneration: v.Metageneration.String()}
 	same := false
 	switch r.Kind {
-	case "compute-firewall-application", "compute-firewall-admin", "compute-network", "compute-address", "compute-router", "compute-subnetwork", "compute-disk":
+	case "compute-firewall-application", "compute-firewall-admin", "compute-network", "compute-address", "compute-router", "compute-subnetwork":
 		same = v.ID == r.ID && v.Name == r.Name
+	case "compute-disk":
+		same = v.ID == r.ID && v.Name == r.Name && teardownSameTime(v.Created, r.Created) && strings.HasSuffix(v.Zone, "/zones/"+r.Location)
 	case "compute-instance-protection", "compute-instance":
 		same = v.ID == r.ID && v.Name == r.Name && teardownSameTime(v.Created, r.Created) && strings.HasSuffix(v.Zone, "/zones/"+r.Location) && v.DeletionProtection != nil && v.Disks != nil
 		if !same {
@@ -480,4 +482,14 @@ func teardownBucketObjects(ctx context.Context, ops teardownOperations, base tea
 		return errTeardown
 	}
 	return nil
+}
+
+func validTeardownOutcomeState(outcome TeardownOutcome) bool {
+	if outcome.State == "absent" {
+		return true
+	}
+	if outcome.Kind == "compute-instance-protection" {
+		return outcome.State == "protection-disabled" || outcome.State == "already-disabled"
+	}
+	return outcome.State == "deleted"
 }

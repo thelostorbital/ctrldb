@@ -270,7 +270,7 @@ func (c *ReadClient) ReviewRestoreRehearsal(ctx context.Context, o RestoreReview
 		Schema: "RestoreReviewV1", Class: records.class, Account: scope.Account, Project: scope.Project, ProjectNumber: records.number, Environment: scope.Environment,
 		ApplyOperationID: scope.OperationID, OperationID: o.OperationID, ApplyApprovalSHA256: scope.EnvelopeSHA256, ApplyApprovedAt: applyAt, ApplyPlan: records.approval.PlanJSON(),
 		Source: s, Backup: backup, CopyObjects: int64(len(objects)), CopyBytes: total, MaxCopyBytes: 2*total + (256 << 20),
-		TargetPlan: plan.JSON(), Cost: cost, SubtotalMicros: subtotal, CreatedAt: at, ValidUntil: until,
+		DisableTargetDeletionProtection: true, TargetPlan: plan.JSON(), Cost: cost, SubtotalMicros: subtotal, CreatedAt: at, ValidUntil: until,
 	}
 	encoded, err := json.Marshal(review)
 	if err != nil {

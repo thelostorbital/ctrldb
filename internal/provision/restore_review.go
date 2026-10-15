@@ -65,6 +65,8 @@ type RestoreReview struct {
 	// TargetPlan is the compiled plan of the derived isolated target; only its
 	// RestoreTargetResources are created, then deleted.
 	TargetPlan json.RawMessage `json:"targetPlan"`
+	// Cleanup disables protection on the temporary VM before deleting it.
+	DisableTargetDeletionProtection bool `json:"disableTargetDeletionProtection"`
 	// Cost is the priced forecast of the target's compute and disks for the
 	// whole review validity; SubtotalMicros is the approved ceiling.
 	Cost           json.RawMessage `json:"cost"`
@@ -103,6 +105,9 @@ func ParseRestoreReview(raw []byte) (RestoreReview, error) {
 }
 
 func (r RestoreReview) validate() error {
+	if !r.DisableTargetDeletionProtection {
+		return rejected("restore review must explicitly include target protection cleanup")
+	}
 	if r.Schema != "RestoreReviewV1" || r.Account == "" || r.Project == "" || !teardownProjectNum.MatchString(r.ProjectNumber) || r.Environment == "" || (r.Class != "disposable" && r.Class != "staging" && r.Class != "production") {
 		return rejected("restore review identity invalid")
 	}

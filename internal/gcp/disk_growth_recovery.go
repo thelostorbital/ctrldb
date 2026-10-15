@@ -401,6 +401,7 @@ func growthRestoreCleanupShape(review provision.RestoreReview) ([]TeardownOutcom
 	}
 	name := "projects/" + review.Project + "/roles/" + role.RoleID
 	return []TeardownOutcome{
+		{Step: "cleanup-restore-instance-protection", Kind: "compute-instance-protection", Name: target.Instance},
 		{Step: "cleanup-restore-instance", Kind: "compute-instance", Name: target.Instance},
 		{Step: "cleanup-restore-data-disk", Kind: "compute-disk", Name: target.DataDisk},
 		{Step: "cleanup-restore-boot-disk", Kind: "compute-disk", Name: target.BootDisk},
@@ -419,7 +420,7 @@ func validGrowthRestoreCleanup(review provision.RestoreReview, outcomes []Teardo
 		return false
 	}
 	for i, got := range outcomes {
-		if got.State != "deleted" && got.State != "absent" {
+		if !validTeardownOutcomeState(got) {
 			return false
 		}
 		got.State = ""

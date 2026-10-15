@@ -29,6 +29,10 @@ identifier. Older approvals with `restore-…` or `teardown-…` identifiers rem
 readable for investigation with their original hashes and deadlines. They cannot
 acquire ownership: create and explicitly approve a fresh review to execute.
 Preserve the older records; do not edit their identifiers or recompute their seals.
+Restore reviews must also include `disableTargetDeletionProtection: true`.
+Earlier development reviews without that consent are rejected by current review
+validation and must be regenerated before execution. Preserve their original
+records for investigation; do not insert the field into an already sealed review.
 
 Bootstrap entry points verify the supplied envelope seal before retaining a
 separate copy. They reject missing or altered seals instead of recomputing them.

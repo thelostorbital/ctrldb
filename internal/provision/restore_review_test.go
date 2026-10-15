@@ -61,7 +61,7 @@ func restoreReviewFixture(t *testing.T) RestoreReview {
 		ApplyOperationID: "op-0000000000000001", OperationID: restoreReviewOperation, ApplyApprovalSHA256: strings.Repeat("a", 64), ApplyApprovedAt: request.Now, ApplyPlan: source.JSON(),
 		Source:      RestoreSource{Instance: request.Configuration.Instance(), Member: request.Configuration.Instance() + ".us-central1-a.c.example.internal:27017", Bucket: "example-home", BucketGeneration: "1700000000000001", Prefix: target.Prefix},
 		Backup:      RestoreBackup{Name: name, MetadataObject: target.Prefix + "/" + name + ".pbm.json", MetadataGeneration: "1700000000000002", LastWriteSeconds: 1, MetadataCreated: request.Now},
-		CopyObjects: 3, CopyBytes: 1000, MaxCopyBytes: 2000, TargetPlan: plan.JSON(), Cost: json.RawMessage(`{"schema":"synthetic"}`), SubtotalMicros: 1,
+		CopyObjects: 3, CopyBytes: 1000, MaxCopyBytes: 2000, DisableTargetDeletionProtection: true, TargetPlan: plan.JSON(), Cost: json.RawMessage(`{"schema":"synthetic"}`), SubtotalMicros: 1,
 		CreatedAt: created, ValidUntil: until,
 	}
 }
@@ -86,17 +86,18 @@ func TestRestoreReviewAcceptsOnlyTheDerivedTargetOfTheReviewedDeployment(t *test
 		t.Fatal("parsed review target", err)
 	}
 	for name, edit := range map[string]func(*RestoreReview){
-		"outlives target plan":  func(v *RestoreReview) { v.ValidUntil = v.CreatedAt.Add(RestoreReviewValidity + time.Minute) },
-		"other operation":       func(v *RestoreReview) { v.OperationID = "op-ffffffffffffffff" },
-		"same operation":        func(v *RestoreReview) { v.OperationID = v.ApplyOperationID },
-		"foreign source member": func(v *RestoreReview) { v.Source.Member = "other-db.example.internal:27017" },
-		"other prefix":          func(v *RestoreReview) { v.Source.Prefix = "r9" },
-		"foreign backup object": func(v *RestoreReview) { v.Backup.MetadataObject = "r9/" + v.Backup.Name + ".pbm.json" },
-		"future backup":         func(v *RestoreReview) { v.Backup.MetadataCreated = v.CreatedAt.Add(time.Second) },
-		"unbounded copy":        func(v *RestoreReview) { v.MaxCopyBytes = 2*v.CopyBytes + (1 << 30) + 1 },
-		"no cost":               func(v *RestoreReview) { v.SubtotalMicros = 0 },
-		"swapped plans":         func(v *RestoreReview) { v.TargetPlan, v.ApplyPlan = v.ApplyPlan, v.TargetPlan },
-		"approved after review": func(v *RestoreReview) { v.ApplyApprovedAt = v.CreatedAt },
+		"no protection cleanup consent": func(v *RestoreReview) { v.DisableTargetDeletionProtection = false },
+		"outlives target plan":          func(v *RestoreReview) { v.ValidUntil = v.CreatedAt.Add(RestoreReviewValidity + time.Minute) },
+		"other operation":               func(v *RestoreReview) { v.OperationID = "op-ffffffffffffffff" },
+		"same operation":                func(v *RestoreReview) { v.OperationID = v.ApplyOperationID },
+		"foreign source member":         func(v *RestoreReview) { v.Source.Member = "other-db.example.internal:27017" },
+		"other prefix":                  func(v *RestoreReview) { v.Source.Prefix = "r9" },
+		"foreign backup object":         func(v *RestoreReview) { v.Backup.MetadataObject = "r9/" + v.Backup.Name + ".pbm.json" },
+		"future backup":                 func(v *RestoreReview) { v.Backup.MetadataCreated = v.CreatedAt.Add(time.Second) },
+		"unbounded copy":                func(v *RestoreReview) { v.MaxCopyBytes = 2*v.CopyBytes + (1 << 30) + 1 },
+		"no cost":                       func(v *RestoreReview) { v.SubtotalMicros = 0 },
+		"swapped plans":                 func(v *RestoreReview) { v.TargetPlan, v.ApplyPlan = v.ApplyPlan, v.TargetPlan },
+		"approved after review":         func(v *RestoreReview) { v.ApplyApprovedAt = v.CreatedAt },
 	} {
 		v := restoreReviewFixture(t)
 		edit(&v)

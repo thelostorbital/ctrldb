@@ -63,6 +63,7 @@ func (run *invocation) provisioningRestoreReview(args []string) int {
 	run.outputf("  base backup:   %s (last write %d)", summary.Backup.Name, summary.Backup.LastWriteSeconds)
 	run.outputf("  copy:          %d objects, %d bytes into %s (deleted afterwards)", summary.CopyObjects, summary.CopyBytes, summary.Bucket)
 	run.outputf("  target VM:     %s in the restore subnet, no external address (deleted afterwards)", summary.Instance)
+	run.outputf("  cleanup:       disable deletion protection on the temporary VM, then delete it and its recorded resources")
 	run.outputf("  restores:      the base backup, then a point in time one minute before the newest copied oplog")
 	run.outputf("  cost ceiling:  USD %s for at most %s", formatMicros(summary.Subtotal), provision.RestoreReviewValidity)
 	run.outputf("Review valid until %s. SHA-256 %s", review.ValidUntil.Format("2006-01-02T15:04:05Z"), digest)

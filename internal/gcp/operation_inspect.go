@@ -209,7 +209,7 @@ func inspectTerminal(dir control.StateDirectory, approval control.DeploymentAppr
 		}
 		for n, outcome := range c.Outcomes {
 			expected := review.Resources[n]
-			if outcome.Step != expected.Step || outcome.Kind != expected.Kind || outcome.Name != expected.Name || (outcome.State != "deleted" && outcome.State != "absent") {
+			if outcome.Step != expected.Step || outcome.Kind != expected.Kind || outcome.Name != expected.Name || !validTeardownOutcomeState(outcome) {
 				return false
 			}
 		}
@@ -238,7 +238,7 @@ func inspectTerminal(dir control.StateDirectory, approval control.DeploymentAppr
 			return false
 		}
 		for _, outcome := range c.Result.Cleanup {
-			if outcome.State != "deleted" && outcome.State != "absent" {
+			if !validTeardownOutcomeState(outcome) {
 				return false
 			}
 		}

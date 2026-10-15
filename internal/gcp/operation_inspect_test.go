@@ -92,6 +92,9 @@ func TestOperationInspectionTeardownRequiresEveryReviewedOutcome(t *testing.T) {
 	}
 	at := source.CreatedAt
 	review := provision.TeardownReview{Schema: "TeardownReviewV1", Class: "disposable", Account: source.Account, Project: source.Project, ProjectNumber: source.ProjectNumber, Environment: source.Environment, ApplyOperationID: source.ApplyOperationID, ApplyApprovalSHA256: source.ApplyApprovalSHA256, ApplyApprovedAt: source.ApplyApprovedAt, ApplyPlan: source.ApplyPlan, OperationID: "op-3333333333333333", CreatedAt: at, ValidUntil: at.Add(provision.TeardownReviewValidity), Resources: []provision.TeardownResource{{Kind: "compute-firewall-application", Step: "application-firewall", Name: "ctrldb-test-app", ID: "111"}}, Retained: []provision.TeardownRetained{{Name: "example-control", Reason: "permanent"}}}
+	review.Resources = append(review.Resources,
+		provision.TeardownResource{Kind: "compute-instance-protection", Step: "instance-protection", Name: "ctrldb-test", ID: "222", Location: "us-central1-a", Created: "2026-10-07T00:00:00Z"},
+		provision.TeardownResource{Kind: "compute-instance", Step: "instance", Name: "ctrldb-test", ID: "222", Location: "us-central1-a", Created: "2026-10-07T00:00:00Z"})
 	raw, err = json.Marshal(review)
 	if err != nil {
 		t.Fatal(err)
@@ -106,9 +109,16 @@ func TestOperationInspectionTeardownRequiresEveryReviewedOutcome(t *testing.T) {
 	}
 	dir := inspectionDirectory(t)
 	outcomes := []TeardownOutcome{{Step: "application-firewall", Kind: "compute-firewall-application", Name: "ctrldb-test-app", State: "deleted"}}
-	for _, fault := range []string{"valid", "missing", "wrong-state", "wrong-resource"} {
+	outcomes = append(outcomes, TeardownOutcome{Step: "instance-protection", Kind: "compute-instance-protection", Name: "ctrldb-test", State: "protection-disabled"}, TeardownOutcome{Step: "instance", Kind: "compute-instance", Name: "ctrldb-test", State: "deleted"})
+	for _, fault := range []string{"valid", "already-disabled", "missing", "wrong-state", "wrong-resource", "protection-deleted", "instance-disabled"} {
 		out := append([]TeardownOutcome(nil), outcomes...)
 		switch fault {
+		case "already-disabled":
+			out[1].State = "already-disabled"
+		case "protection-deleted":
+			out[1].State = "deleted"
+		case "instance-disabled":
+			out[2].State = "protection-disabled"
 		case "missing":
 			out = nil
 		case "wrong-state":
@@ -136,7 +146,7 @@ func TestOperationInspectionTeardownRequiresEveryReviewedOutcome(t *testing.T) {
 		}
 		got, err := InspectOperation(context.Background(), dir, review.OperationID, at.Add(time.Second))
 		want := "invalid-evidence"
-		if fault == "valid" {
+		if fault == "valid" || fault == "already-disabled" {
 			want = "historical-terminal-recorded"
 		}
 		if err != nil || got.State != want {

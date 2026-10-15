@@ -119,9 +119,20 @@ func (p *restoreProvider) create(step string, i restoreInsert) ([]byte, time.Tim
 			readback["sourceImageId"] = "8001"
 			p.disks = append(p.disks, resource)
 		case "instances":
+			readback["deletionProtection"] = true
 			readback["serviceAccounts"] = []map[string]any{{"email": "ctrldb-rst-1a2b3c4d@" + p.project + ".iam.gserviceaccount.com"}}
 			readback["networkInterfaces"] = []map[string]any{{"subnetwork": compute + "/regions/us-central1/subnetworks/ctrldb-staging-restore", "networkIP": "10.20.0.10"}}
-			readback["disks"] = []map[string]any{{"source": scope + "/disks/" + p.disks[0]}, {"source": scope + "/disks/" + p.disks[1]}}
+			readback["disks"] = []map[string]any{{"source": scope + "/disks/" + p.disks[0], "autoDelete": false}, {"source": scope + "/disks/" + p.disks[1], "autoDelete": false}}
+		}
+		if collection == "instances" {
+			for key, raw := range p.resources {
+				if strings.HasPrefix(key, "compute-disk/") {
+					var disk map[string]any
+					_ = json.Unmarshal(raw, &disk)
+					disk["users"] = []string{scope + "/instances/" + resource}
+					p.resources[key], _ = json.Marshal(disk)
+				}
+			}
 		}
 		if p.fault != nil {
 			p.fault(step, readback)
@@ -169,7 +180,7 @@ func (p *restoreProvider) create(step string, i restoreInsert) ([]byte, time.Tim
 		var body provision.HostReadRoleBody
 		_ = json.Unmarshal(i.HostAccess.Body, &body)
 		name := "projects/" + p.project + "/roles/" + body.RoleID
-		p.put("iam-role", name, map[string]any{"name": name})
+		p.put("iam-role", name, map[string]any{"name": name, "etag": "BwX0"})
 		raw, _ := json.Marshal(map[string]any{"name": name, "includedPermissions": body.Role.IncludedPermissions, "title": body.Role.Title})
 		return raw, sent, received, nil
 	case i.HostAccess != nil:
@@ -258,7 +269,7 @@ func TestRestoreTargetCreatesEachResourceOnceAndRecordsItsIncarnation(t *testing
 	for _, r := range restoreCleanupOrder(state.Inventory) {
 		cleanup = append(cleanup, r.Step)
 	}
-	if want := []string{"restore-instance", "restore-data-disk", "restore-boot-disk", "restore-address", "restore-firewall", "restore-read-binding", "restore-read-role", "restore-bucket", "restore-identity"}; !slices.Equal(cleanup, want) {
+	if want := []string{"restore-instance-protection", "restore-instance", "restore-data-disk", "restore-boot-disk", "restore-address", "restore-firewall", "restore-read-binding", "restore-read-role", "restore-bucket", "restore-identity"}; !slices.Equal(cleanup, want) {
 		t.Fatal("cleanup order", cleanup)
 	}
 	bindings, _ := json.Marshal(p.policy["bindings"])
@@ -275,6 +286,26 @@ func TestRestoreTargetStopsAndKeepsCreatedResourcesForCleanup(t *testing.T) {
 		creates  int
 		inventry int
 	}{
+		"missing protection": {fault: func(step string, r map[string]any) {
+			if step == "restore-instance" {
+				delete(r, "deletionProtection")
+			}
+		}, last: "restore-instance", creates: 10, inventry: 7},
+		"automatic disk deletion": {fault: func(step string, r map[string]any) {
+			if step == "restore-instance" {
+				r["disks"].([]map[string]any)[0]["autoDelete"] = true
+			}
+		}, last: "restore-instance", creates: 10, inventry: 7},
+		"missing creation": {fault: func(step string, r map[string]any) {
+			if step == "restore-instance" {
+				delete(r, "creationTimestamp")
+			}
+		}, last: "restore-instance", creates: 10, inventry: 7},
+		"old creation": {fault: func(step string, r map[string]any) {
+			if step == "restore-instance" {
+				r["creationTimestamp"] = fixedClock().Add(-time.Hour).Format(time.RFC3339Nano)
+			}
+		}, last: "restore-instance", creates: 10, inventry: 7},
 		"external address": {fault: func(step string, r map[string]any) {
 			if step == "restore-instance" {
 				r["networkInterfaces"].([]map[string]any)[0]["accessConfigs"] = []map[string]any{{"natIP": "203.0.113.5"}}
@@ -317,6 +348,72 @@ func TestRestoreTargetStopsAndKeepsCreatedResourcesForCleanup(t *testing.T) {
 			}
 			if p.records["restore-target-verified"] != nil {
 				t.Fatal("completion recorded after a stop")
+			}
+		})
+	}
+}
+
+func TestRestoreCreatedTargetCanBeCleanedWithVerifiedProtectionTransition(t *testing.T) {
+	p, in := restoreCreateFixture(t)
+	state, err := createRestoreTarget(context.Background(), p.ops(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := restoreCleanupFixture(t, p, in)
+	review := provision.TeardownReview{Account: in.base.Account, Project: in.base.Project, Resources: restoreCleanupOrder(state.Inventory)}
+	got, err := runTeardown(context.Background(), m.ops(), review)
+	if err != nil {
+		t.Fatal(err, m.log)
+	}
+	if len(got) != len(state.Inventory)+1 || got[0].State != "protection-disabled" || got[1].Kind != "compute-instance" || got[1].State != "deleted" {
+		t.Fatal(got)
+	}
+	for _, r := range review.Resources {
+		if strings.HasPrefix(r.Kind, "compute-") && r.Created == "" {
+			t.Fatal("cleanup lost original creation time", r)
+		}
+	}
+	if strings.Count(strings.Join(m.log, ","), "remove:restore-instance-protection") != 1 {
+		t.Fatal("protection dispatch count", m.log)
+	}
+}
+
+func restoreCleanupFixture(t *testing.T, p *restoreProvider, in restoreCreateInput) *tdProvider {
+	t.Helper()
+	m := &tdProvider{now: p.now, resources: map[string]map[string]any{}}
+	for key, raw := range p.resources {
+		kind, name, _ := strings.Cut(key, "/")
+		if kind == "compute-firewall-admin" {
+			kind = "compute-firewall"
+		}
+		var value map[string]any
+		if json.Unmarshal(raw, &value) != nil {
+			t.Fatal("fixture decode")
+		}
+		m.resources[tdKey(kind, name)] = value
+	}
+	m.resources[tdKey("project-policy", in.base.Project)] = p.policy
+
+	return m
+}
+
+func TestRestoreUnverifiedVMIsNotUnprotectedOrDeleted(t *testing.T) {
+	for _, field := range []string{"creationTimestamp", "deletionProtection", "disks"} {
+		t.Run(field, func(t *testing.T) {
+			p, in := restoreCreateFixture(t)
+			p.fault = func(step string, value map[string]any) {
+				if step == "restore-instance" {
+					delete(value, field)
+				}
+			}
+			state, err := createRestoreTarget(context.Background(), p.ops(), in)
+			if err == nil {
+				t.Fatal("invalid VM accepted")
+			}
+			m := restoreCleanupFixture(t, p, in)
+			review := provision.TeardownReview{Account: in.base.Account, Project: in.base.Project, Resources: restoreCleanupOrder(state.Inventory)}
+			if _, err := runTeardown(context.Background(), m.ops(), review); err == nil || strings.Contains(strings.Join(m.log, ","), "remove:") {
+				t.Fatal("unverified VM cleanup dispatched", err, m.log)
 			}
 		})
 	}

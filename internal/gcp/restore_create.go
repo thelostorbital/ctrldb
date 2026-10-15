@@ -215,6 +215,12 @@ func restoreObserve(ops restoreOperations, base teardownTarget, r provision.Tear
 		if err != nil || !current.present {
 			return nil, errRestoreCreate
 		}
+		if strings.HasPrefix(r.Kind, "compute-") && r.Created != "" {
+			var identity teardownComputeIdentity
+			if json.Unmarshal(o.Resource, &identity) != nil || !teardownSameTime(identity.Created, r.Created) {
+				return nil, errRestoreCreate
+			}
+		}
 		resource = o.Resource
 	}
 	return resource, nil
@@ -426,6 +432,20 @@ func (s *restoreTargetState) createCompute(ctx context.Context, ops restoreOpera
 	if err := teardownComputeOperation(ctx, ops.teardown(), base, readTarget, raw); err != nil {
 		return errRestoreCreate
 	}
+	// Pin creation time from the original numeric target before the two
+	// consistency reads. A failed read leaves the provisional inventory entry
+	// incomplete; VM and disk cleanup refuses missing incarnation evidence.
+	first, err := ops.read(readTarget)
+	var initial teardownComputeIdentity
+	if err != nil || !first.Exists || json.Unmarshal(first.Resource, &initial) != nil || initial.ID != resourceID || initial.Name != name {
+		return errRestoreCreate
+	}
+	created, err := time.Parse(time.RFC3339Nano, initial.Created)
+	if err != nil || created.Before(sent) || created.After(ops.now()) {
+		return errRestoreCreate
+	}
+	r.Created = initial.Created
+	s.Inventory[len(s.Inventory)-1] = r
 	readback, err := restoreObserve(ops, base, r)
 	if err != nil {
 		return err
@@ -479,7 +499,8 @@ func (s *restoreTargetState) computeProperties(step string, in restoreCreateInpu
 		return json.Unmarshal(readback, &f) == nil && slices.Equal(f.TargetServiceAccounts, []string{s.ServiceAccount}) && f.Direction == "INGRESS"
 	case "restore-instance":
 		var vm struct {
-			ServiceAccounts []struct {
+			DeletionProtection *bool `json:"deletionProtection"`
+			ServiceAccounts    []struct {
 				Email string `json:"email"`
 			} `json:"serviceAccounts"`
 			NetworkInterfaces []struct {
@@ -488,10 +509,11 @@ func (s *restoreTargetState) computeProperties(step string, in restoreCreateInpu
 				AccessConfigs []json.RawMessage `json:"accessConfigs"`
 			} `json:"networkInterfaces"`
 			Disks []struct {
-				Source string `json:"source"`
+				Source     string `json:"source"`
+				AutoDelete *bool  `json:"autoDelete"`
 			} `json:"disks"`
 		}
-		if json.Unmarshal(readback, &vm) != nil || len(vm.ServiceAccounts) != 1 || vm.ServiceAccounts[0].Email != s.ServiceAccount || len(vm.NetworkInterfaces) != 1 || len(vm.Disks) != 2 {
+		if json.Unmarshal(readback, &vm) != nil || vm.DeletionProtection == nil || !*vm.DeletionProtection || len(vm.ServiceAccounts) != 1 || vm.ServiceAccounts[0].Email != s.ServiceAccount || len(vm.NetworkInterfaces) != 1 || len(vm.Disks) != 2 {
 			return false
 		}
 		nic := vm.NetworkInterfaces[0]
@@ -499,7 +521,7 @@ func (s *restoreTargetState) computeProperties(step string, in restoreCreateInpu
 			return false
 		}
 		for i, disk := range []teardownComputeIdentity{s.BootDisk, s.DataDisk} {
-			if !strings.HasSuffix(vm.Disks[i].Source, "/disks/"+disk.Name) {
+			if vm.Disks[i].AutoDelete == nil || *vm.Disks[i].AutoDelete || !strings.HasSuffix(vm.Disks[i].Source, "/disks/"+disk.Name) {
 				return false
 			}
 		}
@@ -623,8 +645,14 @@ func (s *restoreTargetState) grantBucket(ops restoreOperations, in restoreCreate
 // deleted: the VM before its disks and address, the binding before its role,
 // the copy bucket's objects with the bucket, and the identity last.
 func restoreCleanupOrder(inventory []provision.TeardownResource) []provision.TeardownResource {
-	rank := map[string]int{"restore-instance": 0, "restore-data-disk": 1, "restore-boot-disk": 2, "restore-address": 3, "restore-firewall": 4, "restore-read-binding": 5, "restore-read-role": 6, "restore-bucket": 7, "restore-identity": 8}
+	rank := map[string]int{"restore-instance-protection": -1, "restore-instance": 0, "restore-data-disk": 1, "restore-boot-disk": 2, "restore-address": 3, "restore-firewall": 4, "restore-read-binding": 5, "restore-read-role": 6, "restore-bucket": 7, "restore-identity": 8}
 	out := slices.Clone(inventory)
+	for _, r := range inventory {
+		if r.Kind == "compute-instance" && r.Step == "restore-instance" {
+			r.Kind, r.Step = "compute-instance-protection", "restore-instance-protection"
+			out = append(out, r)
+		}
+	}
 	slices.SortStableFunc(out, func(a, b provision.TeardownResource) int { return rank[a.Step] - rank[b.Step] })
 	return out
 }

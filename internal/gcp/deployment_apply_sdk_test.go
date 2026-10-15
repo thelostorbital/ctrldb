@@ -46,7 +46,9 @@ func verifyPublicApplyHostDisconnect(t *testing.T, f deploymentApplySDKFixture) 
 	verifyPublicApplyDisconnect(t, f, false)
 }
 
-func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, initialized bool) {
+type deploymentApplySessionPeer func(net.Conn, *ssh.ServerConfig, hostoperation.SessionEnrollmentInput) error
+
+func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer deploymentApplySessionPeer, beforeSession func()) (DeploymentApplyResult, []string, error) {
 	t.Helper()
 	scriptResponse(t, f.State.SDK, "secrets_list", "[]", 0)
 	inputs, err := f.Plan.HostBootstrap(time.Now().UTC())
@@ -88,6 +90,9 @@ func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, init
 	f.Options.Progress = func(stage string) {
 		reached = append(reached, stage)
 		t.Log(stage)
+		if stage == "initialization, protection and activation" && beforeSession != nil {
+			beforeSession()
+		}
 		if stage != "signed host installation" && stage != "protected backup storage" {
 			return
 		}
@@ -150,7 +155,7 @@ func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, init
 		guest.PrivateAddress = nic["networkIP"].(string)
 		served = make(chan error, 1)
 		go func() {
-			served <- servePublicApplyUntilDisconnect(listener, server, state.Installation, guest, initialized)
+			served <- servePublicApplyHost(listener, server, state.Installation, guest, peer)
 		}()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
@@ -168,6 +173,19 @@ func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, init
 	case <-time.After(5 * time.Second):
 		t.Fatal("host peer did not finish")
 	}
+	return result, reached, applyErr
+}
+
+func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, initialized bool) {
+	t.Helper()
+	result, reached, applyErr := runPublicApplyHostFixture(t, f, func(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput) error {
+		return serveHostSessionWithInitialization(conn, server, enrollment.RunnerInput, ed25519.PublicKey(enrollment.PublicKey), 2, initialized)
+	}, nil)
+	verifyPublicApplyStopped(t, f, result, reached, applyErr, control.DeploymentHostSessionProgress{AdmissionDispatched: true, ClaimRecorded: true, Initialized: initialized})
+}
+
+func verifyPublicApplyStopped(t *testing.T, f deploymentApplySDKFixture, result DeploymentApplyResult, reached []string, applyErr error, progress control.DeploymentHostSessionProgress) {
+	t.Helper()
 	want := []string{"control storage", "environment ownership", "network, router, address and identities", "administrative firewall", "boot and data disks", "private VM", "host resource access", "signed host installation", "data volume", "host runtime", "credential escrow", "protected backup storage", "host metric grant", "controller enrollment"}
 	if applyErr == nil || !strings.Contains(applyErr.Error(), "initialization, protection and activation") || !slices.Equal(result.Completed, want) || !slices.Equal(reached, append(slices.Clone(want), "initialization, protection and activation")) {
 		t.Fatal("unexpected apply boundary", result.Completed, reached, applyErr)
@@ -204,12 +222,17 @@ func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, init
 		Progress control.DeploymentHostSessionProgress
 		Verified map[string][]byte
 	}
-	if err != nil || json.Unmarshal(outcomeRaw, &outcome) != nil || outcome.Schema != "DeploymentHostSessionOutcomeV1" || !outcome.Progress.AdmissionDispatched || !outcome.Progress.ClaimRecorded || outcome.Progress.Initialized != initialized || outcome.Progress.ProtectionReady || outcome.Progress.Activated || outcome.Progress.ProtectionCompleted != 0 || len(outcome.Verified) != 0 {
+	if err != nil || json.Unmarshal(outcomeRaw, &outcome) != nil || outcome.Schema != "DeploymentHostSessionOutcomeV1" || outcome.Progress != progress || len(outcome.Verified) != progress.ProtectionCompleted {
 		t.Fatal("disconnect outcome lost partial progress", err, outcome.Progress)
+	}
+	for _, kind := range hostoperation.ProtectionKinds()[:progress.ProtectionCompleted] {
+		if len(outcome.Verified[kind]) == 0 {
+			t.Fatal("verified protection receipt missing", kind)
+		}
 	}
 	initializedPath := filepath.Join(f.Options.Directory.Path(), "host-admission-"+operation+".initialized.json")
 	milestoneRaw, milestoneErr := os.ReadFile(initializedPath)
-	if initialized {
+	if progress.Initialized {
 		var milestone struct {
 			Schema string                        `json:"schema"`
 			Frame  hostoperation.ControllerFrame `json:"frame"`
@@ -226,14 +249,14 @@ func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, init
 	}
 	// A second public apply with the same approval cannot reuse the partial
 	// environment or dispatch another write.
-	again, replayErr := f.Client.ApplyApprovedDeployment(ctx, f.Options)
+	again, replayErr := f.Client.ApplyApprovedDeployment(context.Background(), f.Options)
 	after, err := os.ReadFile(f.Path)
 	if replayErr == nil || len(again.Completed) != 0 || err != nil || !bytes.Equal(raw, after) {
 		t.Fatal("failed apply replay changed provider", replayErr, err)
 	}
 }
 
-func servePublicApplyUntilDisconnect(listener net.Listener, server *ssh.ServerConfig, artifacts *deploymentHostFixture, guest hosttransport.GuestIdentity, initialized bool) error {
+func servePublicApplyHost(listener net.Listener, server *ssh.ServerConfig, artifacts *deploymentHostFixture, guest hosttransport.GuestIdentity, peer deploymentApplySessionPeer) error {
 	var installation hosttransport.BootstrapReceipt
 	var volume hosttransport.VolumeReceipt
 	var runtime hostoperation.RuntimeTransferReceipt
@@ -257,7 +280,7 @@ func servePublicApplyUntilDisconnect(listener net.Listener, server *ssh.ServerCo
 		case pass < 9:
 			err = serveHostEnrollment(conn, server, pass-6, false, guest, &enrollment, &enrollmentReceipt, runnerInputs)
 		default:
-			err = serveHostSessionWithInitialization(conn, server, enrollment.RunnerInput, ed25519.PublicKey(enrollment.PublicKey), 2, initialized)
+			err = peer(conn, server, enrollment)
 		}
 		if err != nil {
 			return fmt.Errorf("session %d: %w", pass, err)

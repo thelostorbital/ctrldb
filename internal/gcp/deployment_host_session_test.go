@@ -66,6 +66,36 @@ func serveHostSession(raw net.Conn, config *ssh.ServerConfig, runner []byte, pub
 }
 
 func serveHostSessionWithInitialization(raw net.Conn, config *ssh.ServerConfig, runner []byte, public ed25519.PublicKey, acks int, initialized bool) error {
+	return servePreparedHostSession(raw, config, runner, public, func(channel io.ReadWriter, _ hostoperation.ValidatedRunnerInput, request hostoperation.Request, claim string) error {
+		for i := 0; i < acks; i++ {
+			frame, err := readTestControllerFrame(channel)
+			if err != nil || frame.Kind != "ownership" || len(frame.Signature) != ed25519.SignatureSize || !ed25519.Verify(public, frame.Document, frame.Signature) {
+				return errors.New("ownership refresh")
+			}
+			var proof hostoperation.ControllerOwnershipProof
+			if json.Unmarshal(frame.Document, &proof) != nil || proof.ClaimSHA256 != claim || proof.Sequence != uint64(i+1) {
+				return errors.New("ownership proof")
+			}
+			sum := sha256.Sum256(frame.Document)
+			recorded, _ := json.Marshal(hostoperation.ControllerOwnershipAcknowledgement{Schema: "HostControllerOwnershipRecordedV1", ClaimSHA256: claim, Sequence: proof.Sequence, ProofSHA256: hex.EncodeToString(sum[:])})
+			if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "ownership-recorded", Document: recorded}); err != nil {
+				return err
+			}
+			if initialized && i == 0 {
+				if err := writeTestHostInitialization(channel, request, claim); err != nil {
+					return err
+				}
+			}
+		}
+		// Like the host, keep the stream open: stop acknowledging and wait for the
+		// controller's next proof (or close), so the session ends on a missing
+		// acknowledgement rather than on a transport teardown.
+		_, _ = readTestControllerFrame(channel)
+		return nil
+	})
+}
+
+func servePreparedHostSession(raw net.Conn, config *ssh.ServerConfig, runner []byte, public ed25519.PublicKey, exchange func(io.ReadWriter, hostoperation.ValidatedRunnerInput, hostoperation.Request, string) error) error {
 	defer func() { _ = raw.Close() }()
 	_ = raw.SetDeadline(time.Now().Add(4 * time.Minute))
 	conn, channels, requests, err := ssh.NewServerConn(raw, config)
@@ -127,46 +157,32 @@ func serveHostSessionWithInitialization(raw net.Conn, config *ssh.ServerConfig, 
 	if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "claimed", Document: ack}); err != nil {
 		return err
 	}
-	for i := 0; i < acks; i++ {
-		frame, err := readTestControllerFrame(channel)
-		if err != nil || frame.Kind != "ownership" || len(frame.Signature) != ed25519.SignatureSize || !ed25519.Verify(public, frame.Document, frame.Signature) {
-			return errors.New("ownership refresh")
-		}
-		var proof hostoperation.ControllerOwnershipProof
-		if json.Unmarshal(frame.Document, &proof) != nil || proof.ClaimSHA256 != claim || proof.Sequence != uint64(i+1) {
-			return errors.New("ownership proof")
-		}
-		sum := sha256.Sum256(frame.Document)
-		recorded, _ := json.Marshal(hostoperation.ControllerOwnershipAcknowledgement{Schema: "HostControllerOwnershipRecordedV1", ClaimSHA256: claim, Sequence: proof.Sequence, ProofSHA256: hex.EncodeToString(sum[:])})
-		if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "ownership-recorded", Document: recorded}); err != nil {
-			return err
-		}
-		if initialized && i == 0 {
-			at := time.Now().UTC()
-			first := hostmongo.Snapshot{ReplicaSet: request.ReplicaSet, Node: request.MemberDNS + ":27017", RegistryID: strings.Repeat("1", 24), PBMVersion: "2.15.0", MongoVersion: "8.0.32", Heartbeat: hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: 1}, ClusterTime: hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: 1}, ObservedAt: at}
-			second := first
-			second.ObservedAt = time.Now().UTC()
-			second.Heartbeat.Increment++
-			second.ClusterTime = second.Heartbeat
-			event := struct {
-				Schema                   string                            `json:"schema"`
-				Heartbeat                hostoperation.PBMHeartbeatReceipt `json:"heartbeat"`
-				BackupProtectionVerified bool                              `json:"backupProtectionVerified"`
-				ClaimReleased            bool                              `json:"claimReleased"`
-			}{Schema: "HostControllerInitializationV1", Heartbeat: hostoperation.PBMHeartbeatReceipt{Schema: "HostPBMHeartbeatV1", ClaimSHA256: claim, ContainerID: strings.Repeat("a", 64), First: first, Second: second, VerifiedAt: time.Now().UTC()}}
-			document, err := json.Marshal(event)
-			if err != nil {
-				return err
-			}
-			if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "initialized", Document: document}); err != nil {
-				return err
-			}
-		}
+	return exchange(channel, input, request, claim)
+}
+
+func writeTestHostInitialization(channel io.Writer, request hostoperation.Request, claim string) error {
+	at := time.Now().UTC()
+	first := hostmongo.Snapshot{ReplicaSet: request.ReplicaSet, Node: request.MemberDNS + ":27017", RegistryID: strings.Repeat("1", 24), PBMVersion: "2.15.0", MongoVersion: "8.0.32", Heartbeat: hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: 1}, ClusterTime: hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: 1}, ObservedAt: at}
+	second := first
+	// Adjacent wall-clock reads can be identical on macOS. Observe again
+	// after a real interval so this fixture reports two distinct instants.
+	time.Sleep(time.Millisecond)
+	second.ObservedAt = time.Now().UTC()
+	second.Heartbeat.Increment++
+	second.ClusterTime = second.Heartbeat
+	event := struct {
+		Schema                   string                            `json:"schema"`
+		Heartbeat                hostoperation.PBMHeartbeatReceipt `json:"heartbeat"`
+		BackupProtectionVerified bool                              `json:"backupProtectionVerified"`
+		ClaimReleased            bool                              `json:"claimReleased"`
+	}{Schema: "HostControllerInitializationV1", Heartbeat: hostoperation.PBMHeartbeatReceipt{Schema: "HostPBMHeartbeatV1", ClaimSHA256: claim, ContainerID: strings.Repeat("a", 64), First: first, Second: second, VerifiedAt: time.Now().UTC()}}
+	document, err := json.Marshal(event)
+	if err != nil {
+		return err
 	}
-	// Like the host, keep the stream open: stop acknowledging and wait for the
-	// controller's next proof (or close), so the session ends on a missing
-	// acknowledgement rather than on a transport teardown.
-	_, _ = readTestControllerFrame(channel)
+	if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "initialized", Document: document}); err != nil {
+		return err
+	}
 	return nil
 }
 

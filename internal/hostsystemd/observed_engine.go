@@ -15,12 +15,13 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 )
 
-// EnabledEngine observes existing enabled services without reconstructing a
+// ObservedEngine observes the existing running services without reconstructing a
 // provisioning/start capability. It retains the current invocation and process
 // descriptors. The caller must separately prove host, volume, socket-directory
 // custody and fresh maintenance ownership before authorizing container changes.
-// Do not copy this handle after use.
-type EnabledEngine struct {
+// The engine must remain disabled for direct boot: only the separately
+// verified boot coordinator may start it. Do not copy this handle after use.
+type ObservedEngine struct {
 	mu          sync.Mutex
 	namespace   Namespace
 	files       host.EngineFiles
@@ -40,27 +41,27 @@ type engineInvocation struct {
 
 // Full provenance checks hash the pinned runtime in addition to bounded bus
 // reads. The caller's maintenance/ownership deadline always takes precedence.
-const enabledEngineTimeout = 2 * time.Minute
+const observedEngineTimeout = 2 * time.Minute
 
-// InspectEnabledEngine performs reads only. It never loads, references, starts,
+// InspectRunningEngine performs reads only. It never loads, references, starts,
 // enables or repairs a unit. installed remains caller-owned; Close closes the
 // retained process descriptors and bus connection, not installed itself.
-func (c *Client) InspectEnabledEngine(ctx context.Context, files host.EngineFiles, installed *hostruntime.Installation) (*EnabledEngine, error) {
+func (c *Client) InspectRunningEngine(ctx context.Context, files host.EngineFiles, installed *hostruntime.Installation) (*ObservedEngine, error) {
 	if installed == nil || installed.SHA256() != files.RuntimeSHA256() {
 		return nil, errManager
 	}
-	return c.inspectEnabledEngine(ctx, files, "/etc/systemd/system", installed, func(ctx context.Context, pid uint32, binary string, args []string, cgroup string) (processObservation, error) {
+	return c.inspectRunningEngine(ctx, files, "/etc/systemd/system", installed, func(ctx context.Context, pid uint32, binary string, args []string, cgroup string) (processObservation, error) {
 		return installed.ObserveProcess(ctx, pid, binary, args, cgroup)
 	})
 }
 
-func (c *Client) inspectEnabledEngine(ctx context.Context, files host.EngineFiles, directory string, runtime processObservation, observe func(context.Context, uint32, string, []string, string) (processObservation, error)) (*EnabledEngine, error) {
+func (c *Client) inspectRunningEngine(ctx context.Context, files host.EngineFiles, directory string, runtime processObservation, observe func(context.Context, uint32, string, []string, string) (processObservation, error)) (*ObservedEngine, error) {
 	if ctx == nil || ctx.Err() != nil || c == nil || c.state == nil || c.state.conn == nil || files.SHA256() == "" || runtime == nil || observe == nil {
 		return nil, errManager
 	}
-	ctx, cancel := context.WithTimeout(ctx, enabledEngineTimeout)
+	ctx, cancel := context.WithTimeout(ctx, observedEngineTimeout)
 	defer cancel()
-	e := &EnabledEngine{namespace: Namespace{client: c, digest: files.SHA256(), names: []string{files.ContainerdUnitName(), files.UnitName()}}, files: files, directory: directory, runtime: runtime, identities: map[string]os.FileInfo{}}
+	e := &ObservedEngine{namespace: Namespace{client: c, digest: files.SHA256(), names: []string{files.ContainerdUnitName(), files.UnitName()}}, files: files, directory: directory, runtime: runtime, identities: map[string]os.FileInfo{}}
 	good := false
 	defer func() {
 		if !good {
@@ -82,10 +83,10 @@ func (c *Client) inspectEnabledEngine(ctx context.Context, files host.EngineFile
 	}
 	var ok bool
 	e.namespace.paths, ok = paths.Value().([]string)
-	if !ok || !validPaths(e.namespace.paths) || e.namespace.installedBootState(ctx, files, directory, true) != nil {
+	if !ok || !validPaths(e.namespace.paths) || e.namespace.installedState(ctx, files, directory) != nil {
 		return nil, errManager
 	}
-	for _, name := range []string{files.ContainerdUnitName(), files.UnitName(), filepath.Join("multi-user.target.wants", files.UnitName())} {
+	for _, name := range []string{files.ContainerdUnitName(), files.UnitName()} {
 		path := filepath.Join(directory, name)
 		info, err := os.Lstat(path)
 		if err != nil {
@@ -94,7 +95,7 @@ func (c *Client) inspectEnabledEngine(ctx context.Context, files host.EngineFile
 		e.identities[path] = info
 	}
 	for _, unit := range e.namespace.names {
-		pid, invocation, err := checkRunningBootDefinition(ctx, c, files, unit, directory, true)
+		pid, invocation, err := checkRunningDefinition(ctx, c, files, unit, directory)
 		if err != nil {
 			return nil, errManager
 		}
@@ -126,8 +127,8 @@ func (c *Client) inspectEnabledEngine(ctx context.Context, files host.EngineFile
 }
 
 // Caller holds the bus gate and, after construction, e.mu.
-func (e *EnabledEngine) check(ctx context.Context, processes bool) error {
-	if e.closed || ctx.Err() != nil || len(e.invocations) != 2 || len(e.identities) != 3 || e.runtime.Revalidate(ctx) != nil || e.namespace.installedBootState(ctx, e.files, e.directory, true) != nil {
+func (e *ObservedEngine) check(ctx context.Context, processes bool) error {
+	if e.closed || ctx.Err() != nil || len(e.invocations) != 2 || len(e.identities) != 2 || e.runtime.Revalidate(ctx) != nil || e.namespace.installedState(ctx, e.files, e.directory) != nil {
 		return errManager
 	}
 	for path, identity := range e.identities {
@@ -137,7 +138,7 @@ func (e *EnabledEngine) check(ctx context.Context, processes bool) error {
 		}
 	}
 	for i, original := range e.invocations {
-		pid, invocation, err := checkRunningBootDefinition(ctx, e.namespace.client, e.files, original.unit, e.directory, true)
+		pid, invocation, err := checkRunningDefinition(ctx, e.namespace.client, e.files, original.unit, e.directory)
 		if err != nil || original.unit != e.namespace.names[i] || pid != original.pid || invocation != original.invocation {
 			return errManager
 		}
@@ -156,7 +157,7 @@ func (e *EnabledEngine) check(ctx context.Context, processes bool) error {
 	return nil
 }
 
-func (e *EnabledEngine) Revalidate(ctx context.Context) error {
+func (e *ObservedEngine) Revalidate(ctx context.Context) error {
 	if e == nil || ctx == nil {
 		return errManager
 	}
@@ -165,7 +166,7 @@ func (e *EnabledEngine) Revalidate(ctx context.Context) error {
 	if e.closed || e.namespace.client == nil {
 		return errManager
 	}
-	ctx, cancel := context.WithTimeout(ctx, enabledEngineTimeout)
+	ctx, cancel := context.WithTimeout(ctx, observedEngineTimeout)
 	defer cancel()
 	c := e.namespace.client
 	select {
@@ -182,7 +183,7 @@ func (e *EnabledEngine) Revalidate(ctx context.Context) error {
 	return nil
 }
 
-func (e *EnabledEngine) Close() {
+func (e *ObservedEngine) Close() {
 	if e == nil {
 		return
 	}
@@ -193,7 +194,7 @@ func (e *EnabledEngine) Close() {
 		e.closeResources()
 	}
 }
-func (e *EnabledEngine) closeResources() {
+func (e *ObservedEngine) closeResources() {
 	for _, p := range e.processes {
 		p.Close()
 	}
@@ -202,7 +203,7 @@ func (e *EnabledEngine) closeResources() {
 
 // OpenEngine brackets a non-reconnecting, kernel-authenticated Docker socket
 // connection with current systemd/proc checks. It grants no mutation authority.
-func (e *EnabledEngine) OpenEngine(ctx context.Context) (*hostdocker.Client, error) {
+func (e *ObservedEngine) OpenEngine(ctx context.Context) (*hostdocker.Client, error) {
 	var client *hostdocker.Client
 	err := e.connectEngine(ctx, func(ctx context.Context, socket string, pid uint32) (enginePeer, error) {
 		var err error
@@ -214,7 +215,7 @@ func (e *EnabledEngine) OpenEngine(ctx context.Context) (*hostdocker.Client, err
 	}
 	return client, nil
 }
-func (e *EnabledEngine) connectEngine(ctx context.Context, connect func(context.Context, string, uint32) (enginePeer, error)) error {
+func (e *ObservedEngine) connectEngine(ctx context.Context, connect func(context.Context, string, uint32) (enginePeer, error)) error {
 	if connect == nil || e.Revalidate(ctx) != nil {
 		return errManager
 	}

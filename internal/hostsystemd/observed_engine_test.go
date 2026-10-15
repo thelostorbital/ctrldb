@@ -11,13 +11,10 @@ import (
 	"testing"
 )
 
-func TestInspectEnabledEngineBindsCurrentProcessesWithoutMutation(t *testing.T) {
-	for _, fault := range []string{"", "disabled", "wrong bytes", "missing link", "first process", "second process", "process drift", "runtime drift", "restart", "invocation drift", "canceled"} {
+func TestInspectRunningEngineBindsCurrentProcessesWithoutMutation(t *testing.T) {
+	for _, fault := range []string{"", "enabled", "wrong bytes", "unexpected link", "first process", "second process", "process drift", "runtime drift", "restart", "invocation drift", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
-			r, b, j := enableFixture(t)
-			if _, _, err := r.EnableAtBoot(context.Background(), j); err != nil {
-				t.Fatal(err)
-			}
+			r, b, _ := enableFixture(t)
 			defer r.Close()
 			files, directory := r.loaded.files, r.loaded.directory
 			runtime := &processProof{}
@@ -26,8 +23,8 @@ func TestInspectEnabledEngineBindsCurrentProcessesWithoutMutation(t *testing.T) 
 			defer cancel()
 			b.mu.Lock()
 			b.calls = nil
-			if fault == "disabled" {
-				b.boot.enabled = false
+			if fault == "enabled" {
+				b.boot.enabled = true
 			}
 			b.mu.Unlock()
 			if fault == "wrong bytes" {
@@ -38,15 +35,18 @@ func TestInspectEnabledEngineBindsCurrentProcessesWithoutMutation(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			if fault == "missing link" {
-				if err := os.Remove(engineBootLink(directory, files.UnitName()).Path); err != nil {
+			if fault == "unexpected link" {
+				if err := os.MkdirAll(filepath.Join(directory, "multi-user.target.wants"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(engineBootLink(directory, files.UnitName()).Source, engineBootLink(directory, files.UnitName()).Path); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if fault == "canceled" {
 				cancel()
 			}
-			e, err := r.loaded.namespace.client.inspectEnabledEngine(ctx, files, directory, runtime, func(_ context.Context, pid uint32, binary string, args []string, cgroup string) (processObservation, error) {
+			e, err := r.loaded.namespace.client.inspectRunningEngine(ctx, files, directory, runtime, func(_ context.Context, pid uint32, binary string, args []string, cgroup string) (processObservation, error) {
 				index := len(proofs)
 				unit := files.ContainerdUnitName()
 				want := "/usr/bin/containerd"
@@ -107,17 +107,14 @@ func TestInspectEnabledEngineBindsCurrentProcessesWithoutMutation(t *testing.T) 
 	}
 }
 
-func TestEnabledEngineRejectsDriftAndFencesObservation(t *testing.T) {
-	for _, fault := range []string{"link replaced", "unit replaced", "process", "runtime", "PID", "invocation"} {
+func TestObservedEngineRejectsDriftAndFencesObservation(t *testing.T) {
+	for _, fault := range []string{"link added", "unit replaced", "process", "runtime", "PID", "invocation"} {
 		t.Run(fault, func(t *testing.T) {
-			r, b, j := enableFixture(t)
-			if _, _, err := r.EnableAtBoot(context.Background(), j); err != nil {
-				t.Fatal(err)
-			}
+			r, b, _ := enableFixture(t)
 			defer r.Close()
 			runtime := &processProof{}
 			var proofs []*processProof
-			e, err := r.loaded.namespace.client.inspectEnabledEngine(context.Background(), r.loaded.files, r.loaded.directory, runtime, func(context.Context, uint32, string, []string, string) (processObservation, error) {
+			e, err := r.loaded.namespace.client.inspectRunningEngine(context.Background(), r.loaded.files, r.loaded.directory, runtime, func(context.Context, uint32, string, []string, string) (processObservation, error) {
 				p := &processProof{}
 				proofs = append(proofs, p)
 				return p, nil
@@ -128,8 +125,8 @@ func TestEnabledEngineRejectsDriftAndFencesObservation(t *testing.T) {
 			defer e.Close()
 			link := engineBootLink(r.loaded.directory, r.loaded.files.UnitName())
 			switch fault {
-			case "link replaced":
-				if err := os.Rename(link.Path, link.Path+".old"); err != nil {
+			case "link added":
+				if err := os.MkdirAll(filepath.Dir(link.Path), 0755); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Symlink(link.Source, link.Path); err != nil {
@@ -172,16 +169,13 @@ func TestEnabledEngineRejectsDriftAndFencesObservation(t *testing.T) {
 	}
 }
 
-func TestEnabledEngineConnectionBindsFreshObservedInvocation(t *testing.T) {
+func TestObservedEngineConnectionBindsFreshObservedInvocation(t *testing.T) {
 	for _, fault := range []string{"", "wrong peer", "restart", "process", "nil peer", "disconnect", "cancel"} {
 		t.Run(fault, func(t *testing.T) {
-			r, b, j := enableFixture(t)
-			if _, _, err := r.EnableAtBoot(context.Background(), j); err != nil {
-				t.Fatal(err)
-			}
+			r, b, _ := enableFixture(t)
 			defer r.Close()
 			var proofs []*processProof
-			e, err := r.loaded.namespace.client.inspectEnabledEngine(context.Background(), r.loaded.files, r.loaded.directory, &processProof{}, func(context.Context, uint32, string, []string, string) (processObservation, error) {
+			e, err := r.loaded.namespace.client.inspectRunningEngine(context.Background(), r.loaded.files, r.loaded.directory, &processProof{}, func(context.Context, uint32, string, []string, string) (processObservation, error) {
 				p := &processProof{}
 				proofs = append(proofs, p)
 				return p, nil
@@ -226,8 +220,8 @@ func TestEnabledEngineConnectionBindsFreshObservedInvocation(t *testing.T) {
 	}
 }
 
-func TestEnabledEngineZeroValueRefuses(t *testing.T) {
-	for _, e := range []*EnabledEngine{nil, {}} {
+func TestObservedEngineZeroValueRefuses(t *testing.T) {
+	for _, e := range []*ObservedEngine{nil, {}} {
 		if e.Revalidate(context.Background()) == nil {
 			t.Fatal("zero observation accepted")
 		}
@@ -235,5 +229,32 @@ func TestEnabledEngineZeroValueRefuses(t *testing.T) {
 			t.Fatal("zero observation opened engine")
 		}
 		e.Close()
+	}
+}
+
+func TestInspectRunningEngineAcceptsGuardManagedActivation(t *testing.T) {
+	running, bus, units := automationFixture(t)
+	if receipt, err := running.InstallAutomation(context.Background(), units, &automationJournal{}); err != nil || !receipt.Verified {
+		t.Fatal("activation fixture", err)
+	}
+	bus.mu.Lock()
+	bus.calls = nil
+	bus.mu.Unlock()
+	observed, err := running.loaded.namespace.client.inspectRunningEngine(context.Background(), running.loaded.files, running.loaded.directory, &processProof{}, func(context.Context, uint32, string, []string, string) (processObservation, error) {
+		return &processProof{}, nil
+	})
+	if err != nil {
+		t.Fatal("activated engine could not be observed", err)
+	}
+	defer observed.Close()
+	if observed.Revalidate(context.Background()) != nil {
+		t.Fatal("activated engine lost custody")
+	}
+	bus.mu.Lock()
+	defer bus.mu.Unlock()
+	for _, method := range bus.calls {
+		if !slices.Contains([]string{"GetNameOwner", "GetConnectionUnixUser", "GetConnectionUnixProcessID", "Get", "ListUnitFilesByPatterns", "GetUnit"}, method) {
+			t.Fatal("observation mutated installed automation", method)
+		}
 	}
 }

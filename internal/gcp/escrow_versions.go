@@ -58,9 +58,11 @@ func (o EscrowVersionObservation) FreshAt(now time.Time) bool {
 	return o.digest != "" && !now.IsZero() && !now.Before(o.observedAt) && now.Before(o.validUntil)
 }
 
-// ObserveEscrowVersions reads every version, including disabled/destroyed ones,
-// twice for each exact parent. The pinned SDK paginates without a filter/limit.
-// Any error or drift rejects the entire observation; it cannot authorize retry
+// ObserveEscrowVersions checks every version, including disabled/destroyed ones,
+// in two passes for each exact parent. Standalone readers perform two provider
+// reads; long operations may reuse the first result within readDedupWindow.
+// The pinned SDK paginates without a filter/limit. Any observed error or drift
+// rejects the entire observation; it cannot authorize retry
 // of an uncertain addVersion. No access, add, disable or destroy call is exposed.
 func (client *ReadClient) ObserveEscrowVersions(ctx context.Context, account string, request EscrowVersionRequest) (EscrowVersionObservation, error) {
 	if client == nil || client.boundary == nil || client.clock == nil || client.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(account) {

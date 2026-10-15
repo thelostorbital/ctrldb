@@ -447,7 +447,7 @@ inventory observes them all again. Progress
 prints each stage name; a stopped apply prints the completed stages.
 
 After the host reports its four recovery-escrow writes, apply independently
-reads their complete version metadata twice. Each reported version must still
+reads their complete version metadata. Each reported version must still
 be enabled, have the expected replication regions and payload-checksum marker,
 and match the host's provider creation time and etag. Missing, changed or
 ambiguous metadata blocks the PBM configuration step and activation. The

@@ -827,7 +827,7 @@ Provisioning records independent recovery-escrow version metadata in
 `deployment-host-session-<operation>.escrow-versions.json` before authorizing
 the PBM configuration write. `DeploymentHostEscrowReadbackV1` binds the
 authenticated host receipt digest, the original secret-parent metadata and
-recorded policy digests, and the twice-read `EscrowVersionMetadataV1`
+recorded policy digests, and the `EscrowVersionMetadataV1`
 observation. Version names, provider creation times and etags must match the
 host receipt. The boot grant's protection digest includes this readback
 record's digest. Its private file identity, permissions and contents remain

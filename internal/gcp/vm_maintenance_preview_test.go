@@ -75,6 +75,57 @@ func TestOriginalVMMaintenancePreviewOnlyFinalizesMatchingFreshDraft(t *testing.
 	if got.EvidenceJSON()[0] != '{' {
 		t.Fatal("evidence alias")
 	}
+	approvedAt := time.Now().UTC()
+	reviewSHA, err := got.review.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := got.PrepareApproval(got.review.OperationID, got.review.Account, reviewSHA, got.review.Environment, approvedAt)
+	if err != nil || !approval.ValidAt(approvedAt) || !bytes.Equal(approval.PlanJSON(), got.JSON()) {
+		t.Fatal("exact preview consent refused", err)
+	}
+	for _, fault := range []string{"operation", "account", "digest", "environment", "backdated", "expired", "review", "evidence", "running forecast", "retained forecast", "resource observation"} {
+		t.Run("consent "+fault, func(t *testing.T) {
+			candidate := got
+			op, account, digest, environment, at := got.review.OperationID, got.review.Account, reviewSHA, got.review.Environment, approvedAt
+			switch fault {
+			case "operation":
+				op = fixture.ApplyOperationID
+			case "account":
+				account = "other@example.invalid"
+			case "digest":
+				digest = originalMaintenancePreviewHash
+			case "environment":
+				environment = "other"
+			case "backdated":
+				at = got.review.CreatedAt.Add(-time.Second)
+			case "expired":
+				candidate.evidenceUntil = approvedAt
+			case "review":
+				candidate.document = bytes.Clone(got.document)
+				candidate.document[0] = '!'
+			case "evidence":
+				candidate.evidence = bytes.Clone(got.evidence)
+				candidate.evidence[0] = '!'
+			case "running forecast":
+				candidate.cost.running = bytes.Clone(got.cost.running)
+				candidate.cost.running[0] = '!'
+			case "retained forecast":
+				candidate.cost.retained = bytes.Clone(got.cost.retained)
+				candidate.cost.retained[0] = '!'
+			case "resource observation":
+				var evidence vmMaintenancePreviewEvidence
+				if json.Unmarshal(got.evidence, &evidence) != nil {
+					t.Fatal("evidence fixture")
+				}
+				evidence.ResourceObservation = json.RawMessage(`{}`)
+				candidate.evidence, _ = json.Marshal(evidence)
+			}
+			if bound, err := candidate.PrepareApproval(op, account, digest, environment, at); err == nil || bound.JSON() != nil {
+				t.Fatal("invalid preview consent admitted", fault)
+			}
+		})
+	}
 	for _, fault := range []string{"cancel", "operation", "action", "cost", "recovery", "foreign recovery", "compute", "foreign VM", "host", "host tamper"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())

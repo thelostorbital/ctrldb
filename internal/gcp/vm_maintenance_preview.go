@@ -17,6 +17,8 @@ import (
 
 var errVMMaintenancePreview = errors.New("original VM maintenance preview needs current priced, provider and authenticated host evidence")
 
+var errVMMaintenanceConsent = errors.New("original VM maintenance approval needs the unchanged current preview and exact consent")
+
 type OriginalVMMaintenancePreviewOptions struct {
 	Directory                                                            control.StateDirectory
 	Account, Project, ApplyOperationID, RecoveryOperationID, OperationID string
@@ -36,10 +38,70 @@ type OriginalVMMaintenancePreview struct {
 	evidenceUntil time.Time
 }
 
+type vmMaintenancePreviewEvidence struct {
+	Schema, ReviewSHA256, DraftSHA256, SourceSHA256, RecoveryRecordsSHA256                          string
+	ResourceObservationSHA256, ServiceEvidenceSHA256, RunningForecastSHA256, RetainedForecastSHA256 string
+	ResourceObservation                                                                             json.RawMessage
+	ObservedAt, ValidUntil                                                                          time.Time
+}
+
 func (v OriginalVMMaintenancePreview) JSON() []byte                 { return bytes.Clone(v.document) }
 func (v OriginalVMMaintenancePreview) EvidenceJSON() []byte         { return bytes.Clone(v.evidence) }
 func (v OriginalVMMaintenancePreview) RunningForecastJSON() []byte  { return v.cost.RunningJSON() }
 func (v OriginalVMMaintenancePreview) RetainedForecastJSON() []byte { return v.cost.RetainedJSON() }
+
+// PrepareApproval binds the operator's exact reviewed digest to this still
+// current preview. The caller obtains explicit consent and supplies its digest;
+// this method creates neither an owner nor execution authority.
+func (v OriginalVMMaintenancePreview) PrepareApproval(operation, account, approvedHash, environment string, at time.Time) (control.DeploymentApproval, error) {
+	fail := func() (control.DeploymentApproval, error) {
+		return control.DeploymentApproval{}, errVMMaintenanceConsent
+	}
+	now := time.Now().UTC()
+	if at.IsZero() || at.Location() != time.UTC || at.After(now) || !now.Before(v.evidenceUntil) ||
+		len(v.document) == 0 || len(v.evidence) == 0 || len(v.cost.running) == 0 || len(v.cost.retained) == 0 {
+		return fail()
+	}
+	review, err := provision.ParseVMMaintenanceReview(v.document)
+	retainedReview, marshalErr := json.Marshal(v.review)
+	if err != nil || marshalErr != nil || !review.ValidAt(now) || !review.ValidAt(at) || !bytes.Equal(v.document, retainedReview) {
+		return fail()
+	}
+	digest, err := review.SHA256()
+	if err != nil || digest != approvedHash || operation != review.OperationID || account != review.Account || environment != review.Environment ||
+		review.Cost != v.cost.cost || review.Cost.RunningForecastSHA256 != backupHash(v.cost.running) ||
+		review.Cost.RetainedForecastSHA256 != backupHash(v.cost.retained) {
+		return fail()
+	}
+	var evidence vmMaintenancePreviewEvidence
+	if json.Unmarshal(v.evidence, &evidence) != nil {
+		return fail()
+	}
+	canonical, err := json.Marshal(evidence)
+	if err != nil || !bytes.Equal(canonical, v.evidence) || evidence.Schema != "OriginalVMMaintenancePreviewEvidenceV1" ||
+		evidence.ReviewSHA256 != digest || evidence.ResourceObservationSHA256 != review.ResourceObservationSHA256 ||
+		evidence.ServiceEvidenceSHA256 != review.ServiceEvidenceSHA256 ||
+		evidence.RunningForecastSHA256 != review.Cost.RunningForecastSHA256 || evidence.RetainedForecastSHA256 != review.Cost.RetainedForecastSHA256 ||
+		evidence.ResourceObservationSHA256 != backupHash(evidence.ResourceObservation) ||
+		!evidence.ObservedAt.Equal(review.CreatedAt) || !evidence.ValidUntil.Equal(v.evidenceUntil) || evidence.ValidUntil.After(review.ValidUntil) ||
+		evidence.ValidUntil.After(review.Cost.ValidUntil) || at.Before(evidence.ObservedAt) || !at.Before(evidence.ValidUntil) ||
+		!now.Before(evidence.ValidUntil) || evidence.ObservedAt.After(now) || !storageSHA256Pattern.MatchString(evidence.SourceSHA256) ||
+		evidence.SourceSHA256 != v.cost.sourceSHA || !storageSHA256Pattern.MatchString(evidence.RecoveryRecordsSHA256) {
+		return fail()
+	}
+	draft := review
+	draft.ServiceEvidenceSHA256 = originalMaintenancePreviewHash
+	draft.ResourceObservationSHA256 = originalMaintenancePreviewHash
+	draftDigest, err := draft.SHA256()
+	if err != nil || draftDigest != evidence.DraftSHA256 {
+		return fail()
+	}
+	a, err := control.PrepareVMMaintenanceApproval(v.document, operation, account, approvedHash, environment, at)
+	if err != nil {
+		return fail()
+	}
+	return a, nil
+}
 
 type vmMaintenancePreviewReads struct {
 	recovery   func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceRecovery, error)
@@ -112,12 +174,7 @@ func observeOriginalVMMaintenancePreview(ctx context.Context, b *diskGrowthBasis
 	if bound.validUntil.Before(until) {
 		until = bound.validUntil
 	}
-	evidence, err := json.Marshal(struct {
-		Schema, ReviewSHA256, DraftSHA256, SourceSHA256, RecoveryRecordsSHA256                          string
-		ResourceObservationSHA256, ServiceEvidenceSHA256, RunningForecastSHA256, RetainedForecastSHA256 string
-		ResourceObservation                                                                             json.RawMessage
-		ObservedAt, ValidUntil                                                                          time.Time
-	}{"OriginalVMMaintenancePreviewEvidenceV1", history.digest, draft.digest, b.sourceSHA, b.recoveryRecordsSHA,
+	evidence, err := json.Marshal(vmMaintenancePreviewEvidence{"OriginalVMMaintenancePreviewEvidenceV1", history.digest, draft.digest, b.sourceSHA, b.recoveryRecordsSHA,
 		snapshotSHA, host.RecordsSHA256(), cost.cost.RunningForecastSHA256, cost.cost.RetainedForecastSHA256,
 		snapshot, started, until})
 	if err != nil || !current() || !last.Before(until) || !history.review.ValidAt(last) || !bound.current(history, last) {

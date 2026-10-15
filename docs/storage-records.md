@@ -934,6 +934,13 @@ three observations are still fresh and match the unchanged draft. The caller
 must provide a valid short-lived original-host SSH credential. This API does
 not persist an approval, acquire the cloud lock, create a host fence or signal
 a service.
+The preview can prepare a `DeploymentApprovalV1` only after the operator has
+explicitly accepted the exact final review digest and scope. That binding checks
+the unchanged canonical review, both forecast receipts, the resource snapshot
+digest, and the short preview-evidence expiry at the consent time. The caller
+supplies the consent event; this helper does not establish who approved it or
+hold the cloud lock. A later execution must independently reprice and reobserve
+the original resources under its continuously held owner.
 The original-VM cost preview prices the eleven existing monthly workload groups
 from fresh scoped catalogs and observed storage, secret and NAT floors. Its
 running figure is that **modeled** workload baseline. Its retained figure

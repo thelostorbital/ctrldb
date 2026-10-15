@@ -60,7 +60,7 @@ func (s *maintenanceSession) recordRouteBytes(ctx context.Context, proof vmmaint
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now().UTC()
-	if s.failed || s.bytesFile == nil || s.routeBytesFile != nil || s.checkJournal() != nil ||
+	if s.failed || ctx.Err() != nil || !s.request.fresh(now) || s.bytesFile == nil || s.routeBytesFile != nil || s.checkJournal() != nil ||
 		maintenanceDigest(s.bytesFile.data) != bytesSHA || !proof.Matches(maintenanceDigest(s.request.request.Review), bridge.InputSHA256, pitr.ReceiptSHA256, now) {
 		s.failed = true
 		return ErrMaintenanceRequest

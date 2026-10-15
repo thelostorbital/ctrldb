@@ -16,6 +16,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -90,6 +91,16 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 		}
 	}
 	var calls []string
+	provider, err := observeOriginalVMMaintenanceProviderBoundary(context.Background(), h, approval, cost.RunningJSON(), cost.RetainedJSON(), clock, 5*time.Minute, reads(&calls))
+	providerRaw, marshalErr := json.Marshal(provider)
+	parsedProvider, parseErr := vmmaintenance.ParseProviderBoundary(providerRaw, clock())
+	if err != nil || marshalErr != nil || parseErr != nil || parsedProvider != provider ||
+		!provider.Matches(h.digest, approval.Scope().EnvelopeSHA256, b.recovery.digest, clock()) ||
+		provider.RecoveryRouteSHA256 != backupHash([]byte("current route")) || provider.ComputeSHA256 != backupHash([]byte("current instance")) ||
+		strings.Join(calls, ",") != "cost,recovery,compute" {
+		t.Fatal("fresh provider boundary missing or attempted to reacquire the host gate", err, calls)
+	}
+	calls = nil
 	receipt, until, err := observeOriginalVMMaintenanceAdmission(context.Background(), h, approval, cost.RunningJSON(), cost.RetainedJSON(), clock, 5*time.Minute, reads(&calls))
 	var report struct {
 		Schema, ApprovalSHA256, ReviewSHA256, SourceSHA256, RecoverySHA256                         string
@@ -186,9 +197,29 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 			if fault == "cancel during recovery" && strings.Join(stages, ",") != "cost,recovery" {
 				t.Fatal("canceled admission continued provider or host reads", stages)
 			}
+			if fault != "host" && fault != "ledger" {
+				ctx, cancel = context.WithCancel(context.Background())
+				defer cancel()
+				if fault == "canceled" {
+					cancel()
+				}
+				stages = nil
+				if result, err := observeOriginalVMMaintenanceProviderBoundary(ctx, candidateHistory, candidateApproval, cost.RunningJSON(), cost.RetainedJSON(), candidateClock, 5*time.Minute, candidate); err == nil || result != (vmmaintenance.ProviderBoundary{}) {
+					t.Fatal("unsafe provider boundary admitted", fault)
+				}
+				if (fault == "canceled" || fault == "stale approval") && len(stages) != 0 {
+					t.Fatal("invalid provider boundary dispatched reads", fault, stages)
+				}
+				if fault == "cancel during recovery" && strings.Join(stages, ",") != "cost,recovery" {
+					t.Fatal("canceled provider boundary continued to compute", stages)
+				}
+			}
 		})
 	}
 	c, sdk := testReadClient(t, "valid", 30*time.Second)
+	if result, err := c.InspectOriginalVMMaintenanceProviderBoundary(context.Background(), OriginalVMMaintenanceProviderBoundaryOptions{Directory: s.directory}); err == nil || result != (vmmaintenance.ProviderBoundary{}) || len(commandLog(t, sdk)) != 0 {
+		t.Fatal("invalid provider boundary approval dispatched SDK reads")
+	}
 	if raw, err := c.InspectOriginalVMMaintenanceAdmission(context.Background(), OriginalVMMaintenanceAdmissionOptions{Directory: s.directory}); err == nil || raw != nil || len(commandLog(t, sdk)) != 0 {
 		t.Fatal("invalid approval dispatched SDK reads")
 	}

@@ -58,6 +58,7 @@ type maintenanceSession struct {
 	bridgeFile                 *enrollmentFileRecord
 	bytesFile                  *enrollmentFileRecord
 	routeBytesFile             *enrollmentFileRecord
+	providerBoundaryFile       *enrollmentFileRecord
 	metadata, api              *http.Client
 }
 
@@ -261,6 +262,9 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.routeBytesFile != nil {
 		pauses++
 	}
+	if s.providerBoundaryFile != nil {
+		pauses++
+	}
 	if s.pauseFiles[1] != nil && s.pauseFiles[0] == nil {
 		return ErrMaintenanceRequest
 	}
@@ -290,6 +294,9 @@ func (s *maintenanceSession) checkJournal() error {
 	}
 	if s.routeBytesFile != nil {
 		names[maintenanceRouteBytesName] = true
+	}
+	if s.providerBoundaryFile != nil {
+		names[maintenanceProviderBoundaryName] = true
 	}
 	for _, entry := range entries {
 		if !names[entry.Name()] || !entry.Type().IsRegular() {
@@ -337,7 +344,10 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.checkBytesJournal(dir) != nil {
 		return ErrMaintenanceRequest
 	}
-	return s.checkRouteBytesJournal(dir)
+	if s.checkRouteBytesJournal(dir) != nil {
+		return ErrMaintenanceRequest
+	}
+	return s.checkProviderBoundaryJournal(dir)
 }
 
 func maintenanceRefreshName(index int) string { return fmt.Sprintf("refresh-%06d.json", index) }

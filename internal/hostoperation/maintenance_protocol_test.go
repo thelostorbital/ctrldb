@@ -83,9 +83,9 @@ func TestMaintenanceProtocolAuthenticatesOrderedPreparation(t *testing.T) {
 			Stage string `json:"stage"`
 		}{command.Kind}, nil
 	}
-	for _, kind := range []string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes"} {
+	for _, kind := range []string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes", "provider-boundary"} {
 		command := maintenanceProtocolCommand(p, kind)
-		if kind == "pitr-bytes" || kind == "route-bytes" {
+		if kind == "pitr-bytes" || kind == "route-bytes" || kind == "provider-boundary" {
 			// The cryptographic/order boundary authenticates exact payload
 			// bytes. Concrete host methods independently validate their schema.
 			command.Payload = []byte(`{"receipt":"fixture"}`)
@@ -101,11 +101,11 @@ func TestMaintenanceProtocolAuthenticatesOrderedPreparation(t *testing.T) {
 			t.Fatal("result was not bound into the next command")
 		}
 	}
-	if len(called) != 6 || p.stage != 6 || p.failed {
+	if len(called) != 7 || p.stage != 7 || p.failed {
 		t.Fatal("preparation did not complete its exact sequence")
 	}
 	stop := signMaintenanceCommand(t, key, maintenanceProtocolCommand(p, "stop"))
-	if _, err := p.dispatch(context.Background(), stop); err == nil || len(called) != 6 || !p.failed {
+	if _, err := p.dispatch(context.Background(), stop); err == nil || len(called) != 7 || !p.failed {
 		t.Fatal("preparation protocol admitted service stop")
 	}
 }

@@ -1044,7 +1044,8 @@ The internal maintenance preparation protocol uses a fresh random host challenge
 and separately signed commands. Each command binds the operation, current approved
 request, challenge, sequence, previous result digest, exact payload and expiry.
 Admission envelopes cannot themselves begin maintenance. Fixed preparation stages
-are begin, PITR pause, drain, bridge, PITR byte receipt and full route byte receipt.
+are begin, PITR pause, drain, bridge, PITR byte receipt, full route byte receipt
+and a fresh provider boundary.
 A signed refresh must retain the same unbroken acquisition and approval; subsequent
 commands must use its new request digest. Replays, changed keys, reordered stages,
 expiry or ambiguous host results permanently revoke that in-memory session while
@@ -1067,7 +1068,17 @@ requires at least the base archive, oplog, metadata and all indexed chunks, and
 bounds expiry by both the PITR receipt and reviewed authorization. The journal
 pins the file identity and exact bytes; missing, replaced or foreign records
 retain the maintenance fence. This internal stage still requires authenticated
-controller transport and a restore proof before any service-stop authority.
+controller transport and fresh protection of the reviewed restore proof before
+any service-stop authority.
+`maintenance/provider-boundary.verified.json` follows the complete byte receipt.
+The controller independently repeats approved cost, protection and availability
+of the reviewed isolated rehearsal’s recovery route, and original protected VM
+and disk checks. This provider-only check does not try to reacquire the host
+automation gate. Its separately signed command binds the provider result to the
+retained session; the host rechecks paused PITR and pins the result to the exact
+route-byte journal. The effective window ends at the earliest provider, byte
+receipt or approval expiry. This remains evidence for a later stop decision,
+not authority to signal a service.
 Immediately before any future service-stop decision, the host must re-read the
 paused configuration, empty PBM operation locks, index and bridge under its
 retained session. A second drain observation brackets the bridge read. The

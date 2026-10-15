@@ -90,7 +90,7 @@ func parseMaintenanceCommand(raw []byte, key ed25519.PublicKey, now time.Time) (
 		if len(command.Payload) == 0 || len(command.Payload) > MaxMaintenanceEnvelopeBytes {
 			return fail()
 		}
-	case "pitr-bytes", "route-bytes":
+	case "pitr-bytes", "route-bytes", "provider-boundary":
 		if len(command.Payload) == 0 || len(command.Payload) > 8192 {
 			return fail()
 		}

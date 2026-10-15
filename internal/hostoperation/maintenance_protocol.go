@@ -16,7 +16,7 @@ import (
 )
 
 // maintenanceProtocol is deliberately not exposed by the agent command line
-// until the restore-proof and service lifecycle are complete. It authenticates
+// until the controller session and service lifecycle are complete. It authenticates
 // preparation commands before their concrete host methods can run.
 type maintenanceProtocol struct {
 	mu        sync.Mutex
@@ -135,9 +135,9 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 
 func (p *maintenanceProtocol) accepts(kind string) bool {
 	if kind == "refresh" {
-		return p.stage > 0 && p.stage < 6
+		return p.stage > 0 && p.stage < 7
 	}
-	stages := [...]string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes"}
+	stages := [...]string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes", "provider-boundary"}
 	return p.stage >= 0 && p.stage < len(stages) && kind == stages[p.stage]
 }
 
@@ -208,6 +208,14 @@ func (p *maintenanceProtocol) executeHost(ctx context.Context, releaseKey []byte
 		return struct {
 			SHA256 string `json:"sha256"`
 		}{maintenanceDigest(s.routeBytesFile.data)}, nil
+	case "provider-boundary":
+		receipt, err := vmmaintenance.ParseProviderBoundary(command.Payload, time.Now().UTC())
+		if err != nil || s.recordProviderBoundary(ctx, receipt) != nil {
+			return nil, ErrMaintenanceRequest
+		}
+		return struct {
+			SHA256 string `json:"sha256"`
+		}{maintenanceDigest(s.providerBoundaryFile.data)}, nil
 	default:
 		return nil, ErrMaintenanceRequest
 	}

@@ -27,6 +27,15 @@ func verifyCreatedRecipe(data, body []byte, expectedName, entrypoint string, r C
 	return verifyContainerRecipe(data, body, expectedName, entrypoint, r, "created")
 }
 func verifyContainerRecipe(data, body []byte, expectedName, entrypoint string, r CreationReceipt, expectedStatus string) error {
+	return verifyContainerRecipeState(data, body, expectedName, entrypoint, r, expectedStatus, false)
+}
+
+// Maintenance may observe an explicitly stopped fixed service with its original
+// unless-stopped policy. Ordinary job completion continues to require policy no.
+func verifyContainerRecipeState(data, body []byte, expectedName, entrypoint string, r CreationReceipt, expectedStatus string, stoppedService bool) error {
+	if stoppedService && (expectedStatus != "exited" || (entrypoint != "/usr/bin/mongod" && entrypoint != "pbm-agent")) {
+		return errEngine
+	}
 	if expectedStatus != "created" && expectedStatus != "running" && expectedStatus != "exited" {
 		return errEngine
 	}
@@ -71,7 +80,7 @@ func verifyContainerRecipe(data, body []byte, expectedName, entrypoint string, r
 		return errEngine
 	}
 	if expectedStatus == "exited" {
-		if _, exited := observed.Exit(); !exited || finish.IsZero() || finish.Before(start) || finish.After(time.Now()) {
+		if _, exited := observed.Exit(); (!exited && !stoppedService) || finish.IsZero() || finish.Before(start) || finish.After(time.Now()) {
 			return errEngine
 		}
 	} else if !finish.IsZero() {
@@ -116,6 +125,15 @@ func verifyContainerRecipe(data, body []byte, expectedName, entrypoint string, r
 	var expectedHost map[string]json.RawMessage
 	if json.Unmarshal(expected["HostConfig"], &expectedHost) != nil {
 		return errEngine
+	}
+	if stoppedService {
+		var policy struct {
+			Name              string
+			MaximumRetryCount int
+		}
+		if json.Unmarshal(expectedHost["RestartPolicy"], &policy) != nil || policy.Name != "unless-stopped" || policy.MaximumRetryCount != 0 {
+			return errEngine
+		}
 	}
 	for key, want := range expectedHost {
 		if !sameJSON(actualHost[key], want) {

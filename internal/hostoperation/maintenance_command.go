@@ -82,7 +82,7 @@ func parseMaintenanceCommand(raw []byte, key ed25519.PublicKey, now time.Time) (
 		return fail()
 	}
 	switch command.Kind {
-	case "begin", "pause-pitr", "drain-pitr", "bridge-pitr", "stop-services", "stop-engine":
+	case "begin", "pause-pitr", "drain-pitr", "bridge-pitr", "stop-services", "stop-engine", "finish":
 		if command.Payload != nil {
 			return fail()
 		}

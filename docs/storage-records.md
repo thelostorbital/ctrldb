@@ -1050,8 +1050,8 @@ A signed refresh must retain the same unbroken acquisition and approval; subsequ
 commands must use its new request digest. Replays, changed keys, reordered stages,
 expiry or ambiguous host results permanently revoke that in-memory session while
 preserving its fence. The internal `stop-services` command follows the provider
-boundary; this dispatcher is not yet exposed by an agent CLI or SSH session
-endpoint.
+boundary; the agent exposes it through the fixed signed
+`run-maintenance-session` stream. Controller SSH orchestration remains incomplete.
 `maintenance/pitr-bytes.verified.json` may follow only when the controller sends
 one fresh independently downloaded object-generation receipt for that exact
 bridge input. The host matches the enrolled PBM bucket and prefix, object name,
@@ -1132,5 +1132,22 @@ systemd checks, retained host custody, ownership and the durable journal govern
 remaining steps. Failed and unverified outcomes remain auditable but cannot
 admit another effect. Missing replies, expiry or partial completion preserve the
 maintenance fence. No retry, repair, unit disablement, VM operation or fence
-release is implied. This engine stage is internal and has no public CLI or SSH
-session endpoint yet.
+release is implied. This engine stage is internal to the signed agent stream;
+no public VM-operation CLI is enabled.
+
+The internal maintenance stream uses a four-byte big-endian length prefix around
+canonical signed envelopes and results. Admission and command messages have
+separate size limits checked before allocation. One reader watches for EOF,
+invalid frames, request expiry and extra commands while a host stage executes;
+these conditions cancel the stage and preserve its durable outcomes before
+closing custody. Only a valid signed refresh extends the current request window,
+and the original review expiry still caps the stream.
+
+After the final engine-stop result, a signed `finish` command must bind that
+result's digest. It acknowledges receipt and closes the stream without a trailing
+response. EOF alone is never successful completion. Finishing closes retained
+host handles while leaving the maintenance fence and cloud ownership untouched;
+it is not a VM-operation result or a fence-release permit. The fixed agent
+command `run-maintenance-session` requires root Linux AMD64,
+stamped release trust, an original root-owned stack and the enrolled controller
+key pin. Controller SSH orchestration is not yet exposed.

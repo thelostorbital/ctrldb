@@ -15,9 +15,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
-// maintenanceProtocol is deliberately not exposed by the agent command line
-// until the controller session and service lifecycle are complete. It authenticates
-// preparation commands before their concrete host methods can run.
+// maintenanceProtocol authenticates each fixed command from the enrolled
+// maintenance stream before its concrete host method can run. The controller
+// must separately retain approval, continuous ownership and provider custody.
 type maintenanceProtocol struct {
 	mu        sync.Mutex
 	root      *os.Root
@@ -137,7 +137,7 @@ func (p *maintenanceProtocol) accepts(kind string) bool {
 	if kind == "refresh" {
 		return p.stage > 0 && p.stage < 9
 	}
-	stages := [...]string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes", "provider-boundary", "stop-services", "stop-engine"}
+	stages := [...]string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes", "provider-boundary", "stop-services", "stop-engine", "finish"}
 	return p.stage >= 0 && p.stage < len(stages) && kind == stages[p.stage]
 }
 
@@ -220,6 +220,23 @@ func (p *maintenanceProtocol) executeHost(ctx context.Context, releaseKey []byte
 		return s.stopServices(ctx)
 	case "stop-engine":
 		return s.stopEngine(ctx)
+	case "finish":
+		if s.revalidate(ctx) != nil {
+			return nil, ErrMaintenanceRequest
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.engineStopAttempted || s.engineStopFiles[1][2] == nil || s.checkJournal() != nil {
+			return nil, ErrMaintenanceRequest
+		}
+		var completed maintenanceEngineStopOutcomeRecord
+		if !decodeAutomationRecord(s.engineStopFiles[1][2].data, &completed) || completed.Receipt.Result != "done" || !completed.Receipt.StoppedVerified {
+			return nil, ErrMaintenanceRequest
+		}
+		return struct {
+			Schema        string `json:"schema"`
+			JournalSHA256 string `json:"journalSHA256"`
+		}{"HostMaintenanceSessionFinishedV1", maintenanceDigest(s.engineStopFiles[1][2].data)}, nil
 	default:
 		return nil, ErrMaintenanceRequest
 	}

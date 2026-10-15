@@ -31,11 +31,15 @@ func automationReleasedFixture() []byte {
 
 func automationLockFixture(t *testing.T, fault string, cancel context.CancelFunc) (hostlock.Target, BootResourceIdentity, *http.Client, *http.Client, *int) {
 	t.Helper()
+	return automationLockContentFixture(t, fault, cancel, automationReleasedFixture())
+}
+
+func automationLockContentFixture(t *testing.T, fault string, cancel context.CancelFunc, raw []byte) (hostlock.Target, BootResourceIdentity, *http.Client, *http.Client, *int) {
+	t.Helper()
 	resources := bootIdentityFixture()
 	target := hostlock.Target{Project: resources.Project, ProjectNumber: resources.ProjectNumber, Environment: "example", Bucket: "example-control", BucketGeneration: "123456789", BucketCreatedAt: time.Now().UTC().Add(-time.Hour)}
 	metadata, api, _ := bootClients(t, resources, fault, cancel)
 	calls := 0
-	raw := automationReleasedFixture()
 	if fault == "held" {
 		raw = bytes.Replace(raw, []byte(`"state":"released"`), []byte(`"state":"held"`), 1)
 	}

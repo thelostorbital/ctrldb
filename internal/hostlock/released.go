@@ -1,9 +1,9 @@
 // Copyright 2026 CtrlBoard.dev
 // SPDX-License-Identifier: Apache-2.0
 
-// Package hostlock provides the deliberately narrow V2 released-lock reader
-// used by host automation. A parsed record is an observation, never a permit
-// to dispatch work: provider identity, freshness and exclusion are separate.
+// Package hostlock provides narrow V2 lock readers for host automation and
+// maintenance. A parsed record is an observation, never a permit to dispatch
+// work: provider identity, freshness, review and exclusion are separate.
 package hostlock
 
 import (

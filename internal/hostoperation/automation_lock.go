@@ -47,7 +47,28 @@ const automationLockFields = "bucket,name,generation,metageneration,size,crc32c,
 // Google TLS endpoints. It neither creates nor renews a lock, caches a token,
 // retries a read, adopts a name-only bucket, nor treats absence as released.
 func observeAutomationLock(ctx context.Context, target hostlock.Target, resources BootResourceIdentity, metadata, api *http.Client) (automationLockObservation, error) {
-	fail := func() (automationLockObservation, error) { return automationLockObservation{}, hostlock.ErrUnavailable }
+	snapshot, err := readHostLockSnapshot(ctx, target, resources, metadata, api)
+	if err != nil {
+		return automationLockObservation{}, hostlock.ErrUnavailable
+	}
+	released, err := hostlock.ParseReleased(snapshot.raw, target.Project, target.Environment)
+	if err != nil {
+		return automationLockObservation{}, hostlock.ErrUnavailable
+	}
+	return automationLockObservation{target, snapshot.object.Generation.String(), released.SHA256(), snapshot.observedAt, snapshot.validUntil}, nil
+}
+
+type hostLockSnapshot struct {
+	raw                    []byte
+	object                 automationLockObject
+	observedAt, validUntil time.Time
+}
+
+// State classification occurs only after both original bucket identity and
+// exact object generation/metadata have bracketed the integrity-checked bytes.
+// This shared read cannot authorize either maintenance or ordinary automation.
+func readHostLockSnapshot(ctx context.Context, target hostlock.Target, resources BootResourceIdentity, metadata, api *http.Client) (hostLockSnapshot, error) {
+	fail := func() (hostLockSnapshot, error) { return hostLockSnapshot{}, hostlock.ErrUnavailable }
 	if ctx == nil || ctx.Err() != nil || metadata == nil || api == nil || !target.Valid() || !resources.valid() || target.Project != resources.Project || target.ProjectNumber != resources.ProjectNumber {
 		return fail()
 	}
@@ -81,10 +102,6 @@ func observeAutomationLock(ctx context.Context, target hostlock.Target, resource
 	if err != nil || len(checksum) != 4 || base64.StdEncoding.EncodeToString(checksum) != before.CRC32C || binary.BigEndian.Uint32(checksum) != crc32.Checksum(raw, crc32.MakeTable(crc32.Castagnoli)) {
 		return fail()
 	}
-	released, err := hostlock.ParseReleased(raw, target.Project, target.Environment)
-	if err != nil {
-		return fail()
-	}
 	after, err := readAutomationLockObject(ctx, api, token, objectPath, target)
 	if err != nil || before != after || readAutomationBucket(ctx, api, token, bucketPath, target) != nil || verifyHostIdentity(ctx, metadata, resources.request()) != nil {
 		return fail()
@@ -93,7 +110,7 @@ func observeAutomationLock(ctx context.Context, target hostlock.Target, resource
 	if ctx.Err() != nil || now.Before(started) || !now.Before(until) || !now.Before(token.expires) {
 		return fail()
 	}
-	return automationLockObservation{target, before.Generation.String(), released.SHA256(), started, until}, nil
+	return hostLockSnapshot{raw, before, started, until}, nil
 }
 
 func beforeSize(o automationLockObject) int64 {

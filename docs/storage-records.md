@@ -757,6 +757,9 @@ owner twice, then returns a short observation bound to the request and original
 authorization. The controller dispatch, host recovery proof and service-stop
 lifecycle are not connected yet. A successful SSH exit or observation cannot
 authorize shutdown.
+The controller's signed exchange guard now issues that request only inside a
+continuously observed approved-owner stage; its callback still must perform
+the fresh provider and host checks before any future effect.
 
 For an original running VM, a separate read-only Compute observation fetches
 the numeric instance twice around the existing numeric VM/boot/data capacity

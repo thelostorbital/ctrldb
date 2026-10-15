@@ -115,6 +115,25 @@ func TestVMMaintenanceHostRequestUsesLiveApprovedOwner(t *testing.T) {
 			if signed, err := owner.SignedVMMaintenanceHostRequest(ctx, a, broken, pin); err == nil || signed != nil {
 				t.Fatal("invalid private key signed")
 			}
+			calls := 0
+			evidence, err := DuringSignedVMMaintenanceHostStage(ctx, owner, a, key, pin, clock.Now().Add(time.Minute), func(callCtx context.Context, raw []byte) error {
+				calls++
+				var command hostoperation.MaintenanceEnvelope
+				if callCtx.Err() != nil || json.Unmarshal(raw, &command) != nil || !ed25519.Verify(public, hostoperation.MaintenanceSigningBytes(command.Request), command.Signature) {
+					t.Error("host exchange received unauthenticated request")
+				}
+				return nil
+			})
+			if err != nil || calls != 1 || !evidence.FreshAt(clock.Now()) {
+				t.Fatal("owned signed exchange", err, calls)
+			}
+			calls = 0
+			if _, err := DuringSignedVMMaintenanceHostStage(ctx, owner, a, broken, pin, clock.Now().Add(time.Minute), func(context.Context, []byte) error {
+				calls++
+				return nil
+			}); err == nil || calls != 0 {
+				t.Fatal("untrusted key reached host exchange")
+			}
 		})
 	}
 }

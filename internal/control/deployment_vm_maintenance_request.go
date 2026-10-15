@@ -99,3 +99,21 @@ func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context
 	}
 	return raw, nil
 }
+
+// DuringSignedVMMaintenanceHostStage keeps the reviewed owner under its
+// continuous-work monitor while issuing exactly one signed request and running
+// a caller-supplied host exchange. The callback must independently inspect the
+// original VM, host and recovery resources; this wrapper never authorizes a
+// maintenance effect by itself.
+func DuringSignedVMMaintenanceHostStage(ctx context.Context, owner *DeploymentOwnership, approval DeploymentApproval, key ed25519.PrivateKey, expectedPin string, until time.Time, exchange func(context.Context, []byte) error) (OwnershipEvidence, error) {
+	if exchange == nil {
+		return OwnershipEvidence{}, invalidBootstrapRecord("VM maintenance host exchange unavailable")
+	}
+	return DuringVMMaintenanceStage(ctx, owner, approval, until, func(callCtx context.Context) error {
+		signed, err := owner.SignedVMMaintenanceHostRequest(callCtx, approval, key, expectedPin)
+		if err != nil {
+			return err
+		}
+		return exchange(callCtx, signed)
+	})
+}

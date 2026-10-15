@@ -141,8 +141,8 @@ func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a 
 	if err != nil {
 		return fail()
 	}
-	if fresh.review.ValidUntil.Before(until) {
-		until = fresh.review.ValidUntil
+	if fresh.evidenceUntil.Before(until) {
+		until = fresh.evidenceUntil
 	}
 	permitted, err := permission(ctx)
 	finished := clock().UTC()

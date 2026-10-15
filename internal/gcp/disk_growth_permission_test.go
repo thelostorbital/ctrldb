@@ -112,7 +112,7 @@ func TestDiskGrowthPermissionRequiresExactFreshGrant(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || capacities != 2 || permissions != 2 || !got.matches(a, now) || got.validUntil != a.ValidUntil() || !json.Valid(got.JSON()) {
+			if err != nil || capacities != 2 || permissions != 2 || !got.matches(a, now) || got.validUntil != f.capacity.Attachment().ValidUntil() || !a.ValidAt(got.validUntil) || !json.Valid(got.JSON()) {
 				t.Fatal("valid grant rejected", err)
 			}
 			if got.matches(a, got.validUntil) || got.matches(a, now.Add(-time.Second)) || got.matches(control.DeploymentApproval{}, now) {

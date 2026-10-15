@@ -15,6 +15,7 @@ type diskGrowthReviewEvidence struct {
 	review             provision.DiskGrowthReview
 	document, evidence []byte
 	cost               diskGrowthCostReview
+	evidenceUntil      time.Time
 }
 
 func (v diskGrowthReviewEvidence) JSON() []byte         { return bytes.Clone(v.document) }
@@ -56,9 +57,18 @@ func assembleDiskGrowthReview(b *diskGrowthBasis, operation string, newGiB int64
 		return fail()
 	}
 	until := now.Add(provision.DiskGrowthReviewValidity)
-	for _, bound := range []time.Time{r.validUntil, capacity.Attachment().ValidUntil(), available.ValidUntil, protection.ValidUntil, cost.cost.ValidUntil} {
+	// Consent retains the reviewed cost and recovery limits. Transient provider
+	// observations must be fresh here and freshly repeated during execution;
+	// their shorter lifetime bounds evidence, not the operator's consent.
+	for _, bound := range []time.Time{r.validUntil, cost.cost.ValidUntil} {
 		if bound.Before(until) {
 			until = bound
+		}
+	}
+	evidenceUntil := until
+	for _, bound := range []time.Time{capacity.Attachment().ValidUntil(), available.ValidUntil, protection.ValidUntil} {
+		if bound.Before(evidenceUntil) {
+			evidenceUntil = bound
 		}
 	}
 	review := provision.DiskGrowthReview{
@@ -86,9 +96,9 @@ func assembleDiskGrowthReview(b *diskGrowthBasis, operation string, newGiB int64
 		Host                                                                                                               HostDiskTarget
 		Boot, Data                                                                                                         HostDiskCapacity
 		CapacityObservedAt, ObservedAt, ValidUntil                                                                         time.Time
-	}{"DiskGrowthReviewEvidenceV1", backupHash(raw), b.sourceSHA, b.recoveryRecordsSHA, backupHash(availability), protection.Access.SHA256(), monthly.documentSHA, s.host, s.boot, capacity.Data(), capacity.Attachment().ObservedAt(), now, until})
+	}{"DiskGrowthReviewEvidenceV1", backupHash(raw), b.sourceSHA, b.recoveryRecordsSHA, backupHash(availability), protection.Access.SHA256(), monthly.documentSHA, s.host, s.boot, capacity.Data(), capacity.Attachment().ObservedAt(), now, evidenceUntil})
 	if err != nil || !b.current(now) {
 		return fail()
 	}
-	return diskGrowthReviewEvidence{checked, raw, evidence, cost}, nil
+	return diskGrowthReviewEvidence{checked, raw, evidence, cost, evidenceUntil}, nil
 }

@@ -79,8 +79,12 @@ func TestDiskGrowthReviewAssemblesOnlyMatchingFreshEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	review, err := provision.ParseDiskGrowthReview(got.JSON())
-	if err != nil || review.ValidUntil != now.Add(20*time.Second) || review.RecoverySHA256 != r.digest || review.Cost.CurrentForecastSHA256 != backupHash(got.cost.CurrentJSON()) || review.Cost.IncrementForecastSHA256 != backupHash(got.cost.IncrementJSON()) || review.DataDisk.ID != source.host.Data.ID || review.FilesystemUUID != source.volume.FilesystemUUID {
+	if err != nil || review.ValidUntil != now.Add(time.Minute) || review.RecoverySHA256 != r.digest || review.Cost.CurrentForecastSHA256 != backupHash(got.cost.CurrentJSON()) || review.Cost.IncrementForecastSHA256 != backupHash(got.cost.IncrementJSON()) || review.DataDisk.ID != source.host.Data.ID || review.FilesystemUUID != source.volume.FilesystemUUID {
 		t.Fatal("review binding", err)
+	}
+	var evidenceWindow struct{ ValidUntil time.Time }
+	if json.Unmarshal(got.EvidenceJSON(), &evidenceWindow) != nil || evidenceWindow.ValidUntil != now.Add(20*time.Second) || got.evidenceUntil != evidenceWindow.ValidUntil || !review.ValidAt(now.Add(46*time.Second)) || review.ValidAt(review.ValidUntil) {
+		t.Fatal("consent and transient evidence lifetimes conflated")
 	}
 	digest, err := review.SHA256()
 	if err != nil {

@@ -933,6 +933,9 @@ The command creates four mode-0600 files: `$REVIEW.current.json`,
 already exist. A failed write preserves partial artifacts; inspect them and use
 a new output path. The output displays the operation, review hash, expiry,
 irreversible capacity change and recurring monthly increment.
+Review consent is bounded by the reviewed cost and recovery limits. Its evidence
+file has a separate, shorter freshness window; execution repeats provider checks
+and cannot use expired observations to authorize a resize.
 
 Inspect the review and both forecasts before recording local consent:
 

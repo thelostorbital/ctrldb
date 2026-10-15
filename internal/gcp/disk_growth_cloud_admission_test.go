@@ -70,7 +70,7 @@ func TestDiskGrowthCloudAdmissionBindsHistoryAndAllFreshComponents(t *testing.T)
 			}
 		})
 	}
-	for _, fault := range []string{"", "no approval", "monthly hash", "increment hash", "no inventory", "old monthly", "old protection", "old availability", "old capacity", "protection failure", "availability failure", "capacity failure", "permission failure", "wrong permission approval", "old permission", "permission expiry", "source changed", "cancelled", "clock reversal", "expired"} {
+	for _, fault := range []string{"", "no approval", "monthly hash", "increment hash", "no inventory", "old monthly", "old protection", "old availability", "old capacity", "protection failure", "availability failure", "capacity failure", "permission failure", "wrong permission approval", "old permission", "permission expiry", "evidence expiry", "source changed", "cancelled", "clock reversal", "expired"} {
 		t.Run(fault, func(t *testing.T) {
 			b := *f.basis
 			a := approval
@@ -154,6 +154,11 @@ func TestDiskGrowthCloudAdmissionBindsHistoryAndAllFreshComponents(t *testing.T)
 					p.observedAt = now.Add(-time.Second)
 				case "permission expiry":
 					p.validUntil = now
+				case "evidence expiry":
+					now = f.protection.ValidUntil
+					if !a.ValidAt(now) {
+						t.Fatal("consent expired before evidence test")
+					}
 				case "source changed":
 					b.sourceSHA = ""
 				case "cancelled":
@@ -188,7 +193,7 @@ func TestDiskGrowthCloudAdmissionBindsHistoryAndAllFreshComponents(t *testing.T)
 				}
 				return
 			}
-			if e != nil || calls != 5 || !got.matches(&b, a, now) || got.validUntil != a.ValidUntil() {
+			if e != nil || calls != 5 || !got.matches(&b, a, now) || got.validUntil != f.protection.ValidUntil {
 				t.Fatal("valid cloud admission refused", e)
 			}
 			var wire struct {
@@ -203,7 +208,7 @@ func TestDiskGrowthCloudAdmissionBindsHistoryAndAllFreshComponents(t *testing.T)
 			if !json.Valid(got.JSON()) {
 				t.Fatal("alias")
 			}
-			if got.matches(&b, a, a.ValidUntil()) || got.matches(&b, a, now.Add(-time.Second)) || got.matches(&b, control.DeploymentApproval{}, now) {
+			if got.matches(&b, a, f.protection.ValidUntil) || got.matches(&b, a, a.ValidUntil()) || got.matches(&b, a, now.Add(-time.Second)) || got.matches(&b, control.DeploymentApproval{}, now) {
 				t.Fatal("receipt escaped binding")
 			}
 		})

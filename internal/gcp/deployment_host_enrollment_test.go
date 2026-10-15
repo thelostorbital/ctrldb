@@ -48,6 +48,22 @@ func TestApprovedHostEnrollmentWithLiveLatencyThroughSDK(t *testing.T) {
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"})
 }
 
+// Exercise only policy creation at provider latency, with the real ownership
+// clock and renewal actor. The fixture's host artifacts select the real clock;
+// no host installation or cloud provider is involved in this test.
+func TestApprovedPolicySeedsWithLiveLatencyThroughSDK(t *testing.T) {
+	latency, err := time.ParseDuration(os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY"))
+	if err != nil || latency <= 0 {
+		t.Skip("set CTRLDB_TEST_PROVIDER_LATENCY to run")
+	}
+	t.Setenv("CTRLDB_TEST_POLICY_PROVIDER_LATENCY", latency.String())
+	if path := os.Getenv("CTRLDB_TEST_PROCESS_TRACE"); path != "" {
+		traceProviderProcesses(t, path)
+	}
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"policy"})
+}
+
 // traceProviderProcesses writes one line per provider process: its wall time,
 // mutation kind and a short label (the SDK program's first docstring line and
 // target kind, or the gcloud command words), for latency profiling.

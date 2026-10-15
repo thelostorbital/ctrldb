@@ -199,3 +199,100 @@ func TestOwnershipEvidenceReusesOnlyARecentVerifiedRenewal(t *testing.T) {
 		t.Fatal("stale renewal reused", err, store.swaps, store.reads)
 	}
 }
+
+// Model a caller queued behind provider work that takes longer than the reuse
+// scheduling interval. The verified proof must be delivered unchanged instead
+// of spending another interval renewing it before returning to the binding.
+func TestOwnershipQueuedObserverConsumesSlowRenewal(t *testing.T) {
+	for _, fault := range []string{"queued", "later request", "timer", "expired", "canceled", "different generation"} {
+		t.Run(fault, func(t *testing.T) {
+			manager, store, now := evidenceManager(t, "")
+			snapshot, _, _, err := manager.Snapshot(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime := &ownershipRuntime{lock: snapshot, lockStore: store, mode: ownershipLockV2, clock: func() time.Time { return now }, cliVersion: "v0.0.0-test"}
+			queued := time.Now()
+			store.afterRead = func() { now = now.Add(35 * time.Second) }
+			first, err := runtime.observeOwnership(context.Background(), time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.afterRead = nil
+			if now.Sub(first.ObservedAt()) <= OwnershipEvidenceReuse {
+				t.Fatal("renewal was not slow")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch fault {
+			case "later request":
+				queued = runtime.evidenceVerifiedAt.Add(time.Nanosecond)
+			case "timer":
+				queued = time.Time{}
+			case "expired":
+				now = first.ValidUntil()
+			case "canceled":
+				cancel()
+			case "different generation":
+				runtime.lock.Descriptor.Generation++
+			}
+			before := store.swaps
+			response := runtime.handle(ctx, ownershipRequest{ctx: ctx, operation: operationObserve, queuedAt: queued})
+			if fault == "queued" {
+				if response.err != nil || response.evidence.SHA256() != first.SHA256() || store.swaps != before || !response.evidence.ValidUntil().Equal(first.ValidUntil()) {
+					t.Fatal("queued observer repeated renewal or changed proof", response.err, store.swaps)
+				}
+			} else {
+				if response.err == nil && response.evidence.SHA256() == first.SHA256() {
+					t.Fatal("ineligible queued reuse", fault)
+				}
+				if fault == "canceled" && store.swaps != before {
+					t.Fatal("canceled request mutated")
+				}
+			}
+		})
+	}
+}
+
+func TestOwnershipQueuedTimerCannotOvertakeWaitingObserver(t *testing.T) {
+	// Both select branches may be ready. Either selection must deliver the
+	// completed proof before a new timer renewal, including its failure.
+	for i := 0; i < 32; i++ {
+		manager, store, now := evidenceManager(t, "")
+		snapshot, _, _, err := manager.Snapshot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime := &ownershipRuntime{lock: snapshot, lockStore: store, mode: ownershipLockV2, clock: func() time.Time { return now }, cliVersion: "v0.0.0-test"}
+		queued := time.Now()
+		store.afterRead = func() { now = now.Add(35 * time.Second) }
+		first, err := runtime.observeOwnership(context.Background(), time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.afterRead = nil
+		store.fault = "read"
+		ticker := &controllableTicker{ticks: make(chan time.Time, 1), stopped: make(chan struct{})}
+		ticker.ticks <- now
+		runtime.ticker = ticker
+		actor := &OwnershipManager{requests: make(chan ownershipRequest, 1), done: make(chan struct{})}
+		response := make(chan ownershipResponse, 1)
+		actor.requests <- ownershipRequest{ctx: context.Background(), operation: operationObserve, queuedAt: queued, response: response}
+		ctx, cancel := context.WithCancel(context.Background())
+		go actor.run(ctx, runtime)
+		select {
+		case got := <-response:
+			if got.err != nil || got.evidence.SHA256() != first.SHA256() {
+				t.Errorf("timer overtook waiting observer: %v", got.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("waiting observer starved")
+		}
+		cancel()
+		select {
+		case <-actor.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("actor did not stop")
+		}
+	}
+}

@@ -504,7 +504,7 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
 			c.evidenceTTL = 2 * time.Minute
-			if providerLatency > 0 {
+			if providerLatency > 0 || os.Getenv("CTRLDB_TEST_POLICY_PROVIDER_LATENCY") != "" {
 				// The live CLI's evidence and price-quote lifetimes.
 				c.evidenceTTL = 5 * time.Minute
 				c.pricingTTL = time.Hour
@@ -555,6 +555,16 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 				}
 				apply(t, deploymentApplySDKFixture{Client: c, Plan: p, State: state, Path: path, Options: DeploymentApplyOptions{Approval: a, Cost: parts, Seconds: 2592000, Directory: directory, Holder: holder, Version: "0.1.1", Executable: artifacts.Executable, Archive: artifacts.Archive, Key: artifacts.Key, Runtime: runtimeFixturePayload{}}})
 				return
+			}
+			// Delay the execution boundary, not the unrelated plan fixture builders.
+			if fault == "policy" && os.Getenv("CTRLDB_TEST_POLICY_PROVIDER_LATENCY") != "" {
+				latency, err := time.ParseDuration(os.Getenv("CTRLDB_TEST_POLICY_PROVIDER_LATENCY"))
+				if err != nil || latency <= 0 || artifacts == nil {
+					t.Fatal("policy latency requires positive delay and real clock")
+				}
+				saved := providerLatency
+				providerLatency = latency
+				t.Cleanup(func() { providerLatency = saved })
 			}
 			value, err := createApprovedDeploymentStorage(context.Background(), c, runtime, a, parts, 2592000, directory, holder)
 			raw, readErr := os.ReadFile(path)

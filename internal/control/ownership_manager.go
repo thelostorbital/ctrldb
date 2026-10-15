@@ -80,6 +80,7 @@ type ownershipRequest struct {
 	operation ownershipOperation
 	handle    BootstrapLockHandleV2
 	response  chan ownershipResponse
+	queuedAt  time.Time // Local monotonic time; never serialized as authority.
 }
 
 type ownershipResponse struct {
@@ -111,8 +112,9 @@ type ownershipRuntime struct {
 	heartbeatEmittedAt time.Time
 	lock               BootstrapLockHandleV2
 	// evidence is the newest verified renewal's ownership evidence.
-	evidence OwnershipEvidence
-	fatal    error
+	evidence           OwnershipEvidence
+	evidenceVerifiedAt time.Time // Local completion time of the exact readback.
+	fatal              error
 }
 
 func NewOwnershipManager(options OwnershipManagerOptions) (*OwnershipManager, error) {
@@ -169,26 +171,45 @@ func (manager *OwnershipManager) run(ctx context.Context, runtime *ownershipRunt
 				runtime.fatal = fmt.Errorf("%w: ownership ticker closed", ErrInvalidStoreRequest)
 				return
 			}
+			// A timer queued during a slow renewal must not start another
+			// renewal ahead of an observer already waiting for its result.
+			// Serve at most one request here, then still service the tick so
+			// snapshot traffic cannot starve automatic maintenance.
+			select {
+			case request := <-manager.requests:
+				if manager.answer(ctx, runtime, request) {
+					return
+				}
+			default:
+			}
 			if runtime.fatal == nil {
 				runtime.fatal = runtime.onTick(ctx, runtime.clock().UTC())
 			}
 		case request := <-manager.requests:
-			operationCtx, cancel := context.WithCancel(ctx)
-			stopCancel := context.AfterFunc(request.ctx, cancel)
-			if request.ctx.Err() != nil {
-				cancel()
-			}
-			response := runtime.handle(operationCtx, request)
-			stopCancel()
-			cancel()
-			response.handle = detachOwnershipHandle(response.handle)
-			request.response <- response
-			close(request.response)
-			if (request.operation == operationStop || request.operation == operationRelease) && response.err == nil {
+			if manager.answer(ctx, runtime, request) {
 				return
 			}
 		}
 	}
+}
+
+// answer serves one serialized request and reports whether the actor must stop.
+func (manager *OwnershipManager) answer(ctx context.Context, runtime *ownershipRuntime, request ownershipRequest) bool {
+	operationCtx, cancel := context.WithCancel(ctx)
+	stopCancel := context.AfterFunc(request.ctx, cancel)
+	if request.ctx.Err() != nil {
+		cancel()
+	}
+	response := runtime.handle(operationCtx, request)
+	stopCancel()
+	cancel()
+	response.handle = detachOwnershipHandle(response.handle)
+	request.response <- response
+	close(request.response)
+	if (request.operation == operationStop || request.operation == operationRelease) && response.err == nil {
+		return true
+	}
+	return false
 }
 
 func (runtime *ownershipRuntime) onTick(ctx context.Context, at time.Time) error {
@@ -215,7 +236,7 @@ func (runtime *ownershipRuntime) onTick(ctx context.Context, at time.Time) error
 		if runtime.mode == ownershipLockV2 {
 			// A heartbeat also reads the renewed record back, so observations
 			// can reuse its evidence instead of renewing again.
-			_, err := runtime.observeOwnership(ctx)
+			_, err := runtime.observeOwnership(ctx, time.Time{})
 			return err
 		}
 		_, err := runtime.renew(ctx, at)
@@ -264,7 +285,7 @@ func (runtime *ownershipRuntime) handle(ctx context.Context, request ownershipRe
 		handle, err := runtime.release(ctx)
 		return ownershipResponse{handle: handle, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: err}
 	case operationObserve:
-		evidence, err := runtime.observeOwnership(ctx)
+		evidence, err := runtime.observeOwnership(ctx, request.queuedAt)
 		return ownershipResponse{evidence: evidence, mode: runtime.mode, err: err}
 	case operationSnapshot:
 		return ownershipResponse{handle: runtime.lock, heartbeatRef: runtime.heartbeatRef, mode: runtime.mode, err: runtime.fatal}
@@ -467,7 +488,7 @@ func (manager *OwnershipManager) request(
 		return ownershipResponse{}, err
 	}
 	response := make(chan ownershipResponse, 1)
-	request := ownershipRequest{ctx: ctx, operation: operation, handle: detachOwnershipHandle(handle), response: response}
+	request := ownershipRequest{ctx: ctx, operation: operation, handle: detachOwnershipHandle(handle), response: response, queuedAt: time.Now()}
 	select {
 	case manager.requests <- request:
 	case <-manager.done:

@@ -104,6 +104,12 @@ It never acquires an existing held record, including an expired one. A stale
 expected generation detected before dispatch returns a precondition failure;
 this local check alone is not proof of a live provider CAS failure.
 
+An ownership observer queued behind a renewal can consume that renewal's exact
+verified proof while it remains fresh. Waiting does not change the proof's
+original timestamps or expiry. Later observations and automatic heartbeats keep
+the normal renewal schedule, and the deployment binding still refuses any gap
+between its previously published proof and the next verified proof.
+
 Every write requires a fresh admission-gate result recorded with the intent.
 Release additionally requires that gate to verify terminal records and provider
 quiescence for the exact owned acquisition. After upload and object readback,
@@ -156,10 +162,11 @@ the same acquired deployment lock. It checks ownership and admission around
 policy inspection, records admission with each write, and bounds work by the
 held lease. The first create requires both records to be absent; subsequent
 creates preserve this store's original generations. Matching preexisting records
-are never adopted. After an upload, the store verifies original readback, bucket
-state, ownership and the other seed before saving verification. Any failure
-disables further use of the store; dispatched failures preserve the original
-response for explicit investigation. The store cannot acquire or release locks
+are never adopted. After an upload, the store verifies the original object's
+readback within the admitted custody window, then the controller obtains current
+ownership before saving its verification. Any failure disables further use of
+the store; dispatched failures preserve the original response for explicit
+investigation. The store cannot acquire or release locks
 and does not enable public apply.
 
 Lock permissions do not establish policy permissions. Initial seeding separately

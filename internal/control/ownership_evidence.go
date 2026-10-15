@@ -34,14 +34,15 @@ func (e OwnershipEvidence) FreshAt(now time.Time) bool {
 
 // ObserveOwnership serializes with renewals/release. It returns evidence of a
 // verified renewal and exact provider readback: the newest one while it is at
-// most OwnershipEvidenceReuse old, otherwise a new one. A saved snapshot is
-// never sufficient to issue this evidence.
+// most OwnershipEvidenceReuse old, otherwise a new one. A caller queued behind
+// a renewal may consume it once verified, within its original expiry. A saved
+// snapshot is never sufficient to issue this evidence.
 func (m *OwnershipManager) ObserveOwnership(ctx context.Context) (OwnershipEvidence, error) {
 	response, err := m.request(ctx, operationObserve, BootstrapLockHandleV2{})
 	return response.evidence, err
 }
 
-func (r *ownershipRuntime) observeOwnership(ctx context.Context) (OwnershipEvidence, error) {
+func (r *ownershipRuntime) observeOwnership(ctx context.Context, queuedAt time.Time) (OwnershipEvidence, error) {
 	fail := func() (OwnershipEvidence, error) {
 		return OwnershipEvidence{}, invalidBootstrapRecord("ownership evidence readback")
 	}
@@ -49,7 +50,14 @@ func (r *ownershipRuntime) observeOwnership(ctx context.Context) (OwnershipEvide
 		return fail()
 	}
 	started := r.clock().UTC()
-	if e := r.evidence; e.FreshAt(started) && started.Sub(e.observedAt) < OwnershipEvidenceReuse && e.handle.Descriptor == r.lock.Descriptor && bytes.Equal(e.handle.Bytes, r.lock.Bytes) && ctx.Err() == nil {
+	// A slow renewal can already be older than the scheduling reuse interval
+	// when its exact readback finishes. An observer that waited behind that
+	// renewal consumes its fresh result; another CAS would delay delivery until
+	// the binding's previous proof expires. This changes no evidence timestamp,
+	// expiry, identity check or binding continuity requirement. Timer calls and
+	// requests made after verification still use the normal reuse interval.
+	completedWhileQueued := !queuedAt.IsZero() && !r.evidenceVerifiedAt.Before(queuedAt) && !r.evidenceVerifiedAt.After(time.Now())
+	if e := r.evidence; e.FreshAt(started) && (started.Sub(e.observedAt) < OwnershipEvidenceReuse || completedWhileQueued) && e.handle.Descriptor == r.lock.Descriptor && bytes.Equal(e.handle.Bytes, r.lock.Bytes) && ctx.Err() == nil {
 		return e, nil
 	}
 	renewed, err := r.renew(ctx, started)
@@ -98,6 +106,7 @@ func (r *ownershipRuntime) observeOwnership(ctx context.Context) (OwnershipEvide
 	}
 	digest := sha256.Sum256(document)
 	r.evidence = OwnershipEvidence{detachOwnershipHandle(observed), started, until, document, hex.EncodeToString(digest[:])}
+	r.evidenceVerifiedAt = time.Now()
 	return r.evidence, nil
 }
 

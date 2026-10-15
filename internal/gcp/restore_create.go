@@ -566,7 +566,7 @@ func (s *restoreTargetState) createBinding(ops restoreOperations, in restoreCrea
 	if err != nil {
 		return errRestoreCreate
 	}
-	result, err := iamParsePolicy(raw)
+	result, err := iamParseProjectPolicyResponse(raw)
 	if err != nil || result.Version != 3 || !iamEqualPolicyBindings(result, wanted) {
 		return errRestoreCreate
 	}

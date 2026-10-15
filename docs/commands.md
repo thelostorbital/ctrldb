@@ -446,6 +446,11 @@ are trusted by later stages instead of being re-read, until closure's final
 inventory observes them all again. Progress
 prints each stage name; a stopped apply prints the completed stages.
 
+Project IAM binding writes preserve the original full provider response. Their
+verification validates any returned audit-log configuration separately from
+the bindings, etag and version compared with policy readback. The write mask
+changes only those three fields; it does not change audit-log configuration.
+
 After the host reports its four recovery-escrow writes, apply independently
 reads their complete version metadata. Each reported version must still
 be enabled, have the expected replication regions and payload-checksum marker,

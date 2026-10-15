@@ -177,7 +177,7 @@ func (p *restoreProvider) create(step string, i restoreInsert) ([]byte, time.Tim
 		_ = json.Unmarshal(i.HostAccess.Body, &policy)
 		policy["etag"] = "BwYnewetag="
 		p.policy = policy
-		raw, _ := json.Marshal(policy)
+		raw, _ := json.Marshal(projectPolicySDKResponse(policy))
 		return raw, sent, received, nil
 	case i.Firewall != nil:
 		return operation(compute+"/global", "", "firewalls", name(i.Firewall.Body), i.Firewall.Account, i.Firewall.RequestID), sent, received, nil

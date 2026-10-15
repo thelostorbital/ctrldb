@@ -206,7 +206,7 @@ func (p *approvedPrivateNetwork) prepareMetricsBinding(ctx context.Context, comm
 	}
 	// The metric grant continues exactly the verified host-read policy; any
 	// other project IAM change since then stops the apply.
-	granted, err := iamParsePolicy(p.hostAccess.response)
+	granted, err := iamParseProjectPolicyResponse(p.hostAccess.response)
 	if err != nil || before.Etag != granted.Etag || before.Version != granted.Version || !iamEqualPolicyBindings(before, granted) {
 		return errHostMetrics
 	}
@@ -288,7 +288,7 @@ func (p *approvedPrivateNetwork) VerifyHostMetrics(ctx context.Context, r provis
 // that the host identity can now write time series in the project.
 func (p *approvedPrivateNetwork) verifyMetricsBinding(ctx context.Context, common commandContext, response []byte) ([]byte, error) {
 	s := p.hostMetrics
-	result, err := iamParsePolicy(response)
+	result, err := iamParseProjectPolicyResponse(response)
 	if err != nil || result.Etag == s.priorPolicy.Etag || result.Version != 3 || !iamEqualPolicyBindings(result, s.wantedPolicy) {
 		return nil, errHostMetrics
 	}

@@ -38,7 +38,7 @@ class HostAccessSDKTest(unittest.TestCase):
         role = kind in ("host-read-role", "host-metrics-role")
         service = "iam" if role else "cloudresourcemanager"
         payload = ROLE if role else POLICY
-        response = dict(ROLE["role"], name="projects/example-project/roles/ctrldbHostRead_example", etag="AQAB") if role else dict(POLICY, etag="AgAC")
+        response = dict(ROLE["role"], name="projects/example-project/roles/ctrldbHostRead_example", etag="AQAB") if role else dict(POLICY, etag="AgAC", auditConfigs=[dict(service="storage.googleapis.com", auditLogConfigs=[dict(logType="DATA_WRITE")])])
         target = dict(account="operator@example.invalid", project="example-project", kind=kind, requestId="11111111-2222-4333-8444-555555555555", body=payload)
         http = HTTP(status, response)
         client = (iam_v1_client.IamV1 if role else cloudresourcemanager_v1_client.CloudresourcemanagerV1)(get_credentials=False, http=http)

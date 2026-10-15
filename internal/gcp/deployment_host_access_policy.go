@@ -142,7 +142,7 @@ func (p *approvedPrivateNetwork) verifyHostBinding(ctx context.Context, common c
 	if s == nil || policy == nil || (policy != s && policy != p.hostMetrics) {
 		return nil, errHostAccess
 	}
-	result, err := iamParsePolicy(response)
+	result, err := iamParseProjectPolicyResponse(response)
 	if err != nil || result.Etag == policy.priorPolicy.Etag || result.Version != 3 || !iamEqualPolicyBindings(result, policy.wantedPolicy) {
 		return nil, errHostAccess
 	}

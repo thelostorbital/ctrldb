@@ -46,7 +46,7 @@ func hostMetricsSDKReply(t *testing.T, state *storageFactorySDKState, target sdk
 	raw, _ := json.Marshal(policy)
 	scriptResponse(t, state.SDK, "projects_get-iam-policy_"+target.Project, string(raw), 0)
 	persist()
-	return policy
+	return projectPolicySDKResponse(policy)
 }
 
 // verifyConnectedHostMetrics grants metric writes after protected storage and

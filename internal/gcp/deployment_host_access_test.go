@@ -66,7 +66,7 @@ func hostAccessSDKReply(t *testing.T, state *storageFactorySDKState, program str
 		_, _ = os.Stdout.Write(raw)
 		exit(23)
 	}
-	return policy, true
+	return projectPolicySDKResponse(policy), true
 }
 func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, result *approvedDeploymentPrerequisites, state *storageFactorySDKState, path, fault string) {
 	t.Helper()
@@ -229,4 +229,14 @@ func TestHostReadConditionRestrictsControlAccessToOneLock(t *testing.T) {
 			}
 		})
 	}
+}
+
+// SDK writes return full policies; gcloud readbacks use the selected fields.
+func projectPolicySDKResponse(policy map[string]any) map[string]any {
+	response := make(map[string]any, len(policy)+1)
+	for key, value := range policy {
+		response[key] = value
+	}
+	response["auditConfigs"] = []any{map[string]any{"service": "storage.googleapis.com", "auditLogConfigs": []any{map[string]any{"logType": "ADMIN_READ"}, map[string]any{"logType": "DATA_WRITE"}}}}
+	return response
 }

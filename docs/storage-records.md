@@ -951,6 +951,13 @@ they are scenario estimates, not a promise that every future byte or request is
 known. The one-GiB increment required by the shared pricing reader is excluded
 from both figures and never proposes a disk change. Before execution, pricing,
 workload assumptions, approval and the separate budget guard must be rechecked.
+The read-only approved-cost comparison extracts the explicit workload from the
+two saved forecast receipts, verifies their hashes against the approved review,
+and obtains a current quote for those same assumptions. It rejects a higher
+retained monthly estimate for either action; a restart also rejects a higher
+running estimate. A stop may still reduce an already increased running bill.
+The comparison receipt states that workload coverage is incomplete and grants
+no ownership, service signal or VM mutation.
 An active host session may append `maintenance/refresh-000001.json` and higher
 sequential records only while its old request is live and a newer request for
 the same review and acquisition has been independently checked against the

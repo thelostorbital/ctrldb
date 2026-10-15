@@ -926,6 +926,14 @@ controller uses an internal read-only draft with zero placeholders for those
 two evidence hashes. Its action, original identities, recovery, modeled cost
 and expiry are already fixed. A final review may replace only those two fields;
 the draft cannot be approved or executed.
+The read-only original-VM preview now prices the operator's explicit monthly
+workload, fixes that draft, observes the rehearsed recovery route and original
+numeric VM/disks, and inspects the authenticated host ledger last. It emits a
+canonical final review plus a separately expiring evidence receipt only if all
+three observations are still fresh and match the unchanged draft. The caller
+must provide a valid short-lived original-host SSH credential. This API does
+not persist an approval, acquire the cloud lock, create a host fence or signal
+a service.
 The original-VM cost preview prices the eleven existing monthly workload groups
 from fresh scoped catalogs and observed storage, secret and NAT floors. Its
 running figure is that **modeled** workload baseline. Its retained figure

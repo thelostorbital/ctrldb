@@ -16,9 +16,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func TestOriginalVMMaintenanceObservationsBindReviewToFreshProviderAndHost(t *testing.T) {
-	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
-	b, review, fixtureNow := originalMaintenanceFixture(t)
+func originalMaintenanceQuietPreview(t *testing.T, b *diskGrowthBasis) originalVMMaintenanceQuiescence {
+	t.Helper()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +46,13 @@ func TestOriginalVMMaintenanceObservationsBindReviewToFreshProviderAndHost(t *te
 	if err != nil {
 		t.Fatal("authenticated preview", err)
 	}
+	return quiet
+}
+
+func TestOriginalVMMaintenanceObservationsBindReviewToFreshProviderAndHost(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
+	b, review, fixtureNow := originalMaintenanceFixture(t)
+	quiet := originalMaintenanceQuietPreview(t, b)
 	now := time.Now().UTC()
 	if now.Before(fixtureNow) {
 		t.Fatal("fixture clock ahead of the host")

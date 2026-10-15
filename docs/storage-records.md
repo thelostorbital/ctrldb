@@ -1049,6 +1049,15 @@ receipt to the original bridge record and maintenance request. Authentication of
 the controller transport is a separate prerequisite. This single chunk does not
 prove the complete PITR window, base archive, DR copy or restore, and the record
 does not yet permit a service or VM stop.
+`maintenance/recovery-route-bytes.verified.json` can then pin the controller’s
+complete selected home/DR byte comparison. Its canonical shared receipt binds
+the reviewed history, bridge input, preceding PITR receipt, selected generations
+and verified byte digests. The host checks the paused native boundary again,
+requires at least the base archive, oplog, metadata and all indexed chunks, and
+bounds expiry by both the PITR receipt and reviewed authorization. The journal
+pins the file identity and exact bytes; missing, replaced or foreign records
+retain the maintenance fence. This internal stage still requires authenticated
+controller transport and a restore proof before any service-stop authority.
 Immediately before any future service-stop decision, the host must re-read the
 paused configuration, empty PBM operation locks, index and bridge under its
 retained session. A second drain observation brackets the bridge read. The

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 var errVMMaintenanceCurrentBytes = errors.New("current VM maintenance recovery bytes unavailable or changed")
@@ -27,13 +29,7 @@ type maintenanceVerifiedPair struct {
 
 // OriginalVMMaintenanceRouteBytes is a short read-only byte comparison for a
 // claimed host backup/PITR point. It is not a restore test or a stop permit.
-type OriginalVMMaintenanceRouteBytes struct {
-	Schema, HistorySHA256, InputSHA256, ByteReceiptSHA256     string
-	HomeRouteSHA256, SelectedPairsSHA256, VerifiedPairsSHA256 string
-	Objects                                                   int
-	DownloadedBytes                                           int64
-	ObservedAt, CompletedAt, ValidUntil                       time.Time
-}
+type OriginalVMMaintenanceRouteBytes = vmmaintenance.RouteBytes
 
 type maintenanceByteHash func(context.Context, backupObjectReadTarget) (backupObjectDigest, error)
 
@@ -111,9 +107,14 @@ func verifyCurrentMaintenanceRouteBytes(ctx context.Context, route CurrentVMMain
 	if err != nil || !current() {
 		return fail()
 	}
-	return OriginalVMMaintenanceRouteBytes{"OriginalVMMaintenanceRouteBytesV1", route.HistorySHA256, route.InputSHA256,
-		route.ByteReceiptSHA256, route.HomeSHA256, backupHash(selectedRaw), backupHash(verifiedRaw),
-		len(verified), total, started, previous, until}, nil
+	proof := OriginalVMMaintenanceRouteBytes{Schema: "OriginalVMMaintenanceRouteBytesV1", HistorySHA256: route.HistorySHA256,
+		InputSHA256: route.InputSHA256, ByteReceiptSHA256: route.ByteReceiptSHA256, HomeRouteSHA256: route.HomeSHA256,
+		SelectedPairsSHA256: backupHash(selectedRaw), VerifiedPairsSHA256: backupHash(verifiedRaw), Objects: len(verified),
+		DownloadedBytes: total, ObservedAt: started, CompletedAt: previous, ValidUntil: until}
+	if !proof.ValidAt(previous) {
+		return fail()
+	}
+	return proof, nil
 }
 
 // VerifyClaimedOriginalVMMaintenanceRouteBytes independently streams every
@@ -162,5 +163,8 @@ func (c *ReadClient) VerifyClaimedOriginalVMMaintenanceRouteBytes(ctx context.Co
 		proof.ValidUntil = second.ValidUntil
 	}
 	proof.CompletedAt = now
+	if !proof.ValidAt(now) {
+		return fail()
+	}
 	return proof, nil
 }

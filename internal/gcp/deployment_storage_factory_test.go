@@ -26,6 +26,7 @@ type storageFactorySDKState struct {
 	GrowthReadReplies              map[string]json.RawMessage
 	GrowthReadCounts               map[string]int
 	GrowthIAM                      map[string]json.RawMessage
+	GrowthCredential               *growthCredentialSDKFixture
 	Installation                   *deploymentHostFixture
 	RealClock                      bool
 	HostReadRole, HostReadPolicy   map[string]any
@@ -187,9 +188,13 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		output = state.PricingPages[request.Service]
 
 	case osloginCertificateProgram:
-		output = hostInstallCertificateReply(t, &state, payload)
+		if state.GrowthCredential != nil {
+			output = growthControllerCertificateReply(t, &state, payload)
+		} else {
+			output = hostInstallCertificateReply(t, &state, payload)
+		}
 		persist()
-		if state.Fault == "network-instance-access-install-certificate-uncertain" {
+		if state.Fault == "network-instance-access-install-certificate-uncertain" || state.Fault == "growth-certificate-uncertain" {
 			encoded, _ := json.Marshal(output)
 			_, _ = os.Stdout.Write(encoded)
 			exit(23)

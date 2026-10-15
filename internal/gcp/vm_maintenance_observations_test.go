@@ -63,7 +63,11 @@ func TestOriginalVMMaintenanceObservationsBindReviewToFreshProviderAndHost(t *te
 	if err != nil {
 		t.Fatal("final reviewed history", err)
 	}
-	recovery.historyDigest, compute.historyDigest = h.digest, h.digest
+	draft, ok := h.observationDraft(now)
+	if !ok || draft.review.ServiceEvidenceSHA256 != originalMaintenancePreviewHash || draft.review.ResourceObservationSHA256 != originalMaintenancePreviewHash {
+		t.Fatal("in-process observation draft")
+	}
+	recovery.historyDigest, compute.historyDigest = draft.digest, draft.digest
 	bound, err := bindOriginalVMMaintenanceObservations(h, recovery, compute, quiet, now)
 	if err != nil || !bound.current(h, now) || !bytes.Equal(bound.JSON(), raw) || bound.current(h, quiet.validUntil) {
 		t.Fatal("review did not bind its fresh resources", err)

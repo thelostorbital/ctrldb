@@ -921,6 +921,11 @@ in `serviceEvidenceSha256`. A controller must match both fields to fresh
 observations before asking for consent. These snapshot bytes include observation
 times and are not reusable as a later provider read: execution must observe the
 same original identities and current protection again under ownership.
+To break the dependency between the review digest and observations, the
+controller uses an internal read-only draft with zero placeholders for those
+two evidence hashes. Its action, original identities, recovery, modeled cost
+and expiry are already fixed. A final review may replace only those two fields;
+the draft cannot be approved or executed.
 The original-VM cost preview prices the eleven existing monthly workload groups
 from fresh scoped catalogs and observed storage, secret and NAT floors. Its
 running figure is that **modeled** workload baseline. Its retained figure

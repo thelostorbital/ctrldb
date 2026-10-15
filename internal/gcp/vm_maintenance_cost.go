@@ -27,14 +27,58 @@ type originalVMMaintenanceCost struct {
 	sourceSHA         string
 }
 
+type originalMaintenanceRunningWire struct {
+	Schema, SourceSHA256, RecoverySHA256, ProjectNumber string
+	Month                                               time.Time
+	Seconds, DataGiB, MonthlyMicros                     int64
+	CompleteWorkloadCoverage                            bool
+	ModeledMonthly                                      json.RawMessage
+	ObservedAt, ValidUntil                              time.Time
+}
+
+type originalMaintenanceRetainedWire struct {
+	Schema, SourceSHA256, RunningForecastSHA256, ProjectNumber                  string
+	Month                                                                       time.Time
+	Seconds, RunningMonthlyMicros, ExcludedComputeMicros, RetainedMonthlyMicros int64
+	CompleteWorkloadCoverage                                                    bool
+	ExcludedCompute                                                             []json.RawMessage
+	ObservedAt, ValidUntil                                                      time.Time
+}
+
 func (v originalVMMaintenanceCost) RunningJSON() []byte  { return bytes.Clone(v.running) }
 func (v originalVMMaintenanceCost) RetainedJSON() []byte { return bytes.Clone(v.retained) }
 
 func (v originalVMMaintenanceCost) current(b *diskGrowthBasis, now time.Time) bool {
-	return b != nil && b.current(now) && v.sourceSHA == b.sourceSHA && len(v.running) > 0 && len(v.retained) > 0 &&
-		backupHash(v.running) == v.cost.RunningForecastSHA256 && backupHash(v.retained) == v.cost.RetainedForecastSHA256 &&
-		!now.Before(v.cost.ObservedAt) && now.Before(v.cost.ValidUntil) &&
-		v.cost.RetainedMonthlyMicros >= 0 && v.cost.RetainedMonthlyMicros <= v.cost.RunningMonthlyMicros
+	if b == nil || !b.current(now) || v.sourceSHA != b.sourceSHA || len(v.running) == 0 || len(v.retained) == 0 ||
+		backupHash(v.running) != v.cost.RunningForecastSHA256 || backupHash(v.retained) != v.cost.RetainedForecastSHA256 ||
+		now.Before(v.cost.ObservedAt) || !now.Before(v.cost.ValidUntil) || v.cost.Currency != "USD" ||
+		v.cost.RetainedMonthlyMicros < 0 || v.cost.RetainedMonthlyMicros > v.cost.RunningMonthlyMicros {
+		return false
+	}
+	var running originalMaintenanceRunningWire
+	var retained originalMaintenanceRetainedWire
+	if decodeVersionJSON(v.running, &running) != nil || decodeVersionJSON(v.retained, &retained) != nil {
+		return false
+	}
+	canonicalRunning, err := json.Marshal(running)
+	if err != nil || !bytes.Equal(canonicalRunning, v.running) {
+		return false
+	}
+	canonicalRetained, err := json.Marshal(retained)
+	return err == nil && bytes.Equal(canonicalRetained, v.retained) &&
+		running.Schema == "OriginalVMMaintenanceRunningForecastV1" && retained.Schema == "OriginalVMMaintenanceRetainedForecastV1" &&
+		running.SourceSHA256 == b.sourceSHA && retained.SourceSHA256 == b.sourceSHA &&
+		running.RecoverySHA256 == b.recovery.digest && running.ProjectNumber == b.source.number && retained.ProjectNumber == b.source.number &&
+		running.Month.Equal(v.cost.Month) && retained.Month.Equal(v.cost.Month) &&
+		running.Seconds == v.cost.Seconds && retained.Seconds == v.cost.Seconds && running.DataGiB == b.source.data.SizeGiB &&
+		running.MonthlyMicros == v.cost.RunningMonthlyMicros && retained.RunningMonthlyMicros == v.cost.RunningMonthlyMicros &&
+		retained.RetainedMonthlyMicros == v.cost.RetainedMonthlyMicros && retained.ExcludedComputeMicros > 0 &&
+		retained.RetainedMonthlyMicros == retained.RunningMonthlyMicros-retained.ExcludedComputeMicros &&
+		retained.RunningForecastSHA256 == v.cost.RunningForecastSHA256 &&
+		!running.CompleteWorkloadCoverage && !retained.CompleteWorkloadCoverage &&
+		len(running.ModeledMonthly) > 0 && len(retained.ExcludedCompute) == 2 &&
+		running.ObservedAt.Equal(v.cost.ObservedAt) && retained.ObservedAt.Equal(v.cost.ObservedAt) &&
+		running.ValidUntil.Equal(v.cost.ValidUntil) && retained.ValidUntil.Equal(v.cost.ValidUntil)
 }
 
 func prepareOriginalVMMaintenanceCost(b *diskGrowthBasis, monthly diskGrowthMonthlyCost, now time.Time) (originalVMMaintenanceCost, error) {
@@ -128,27 +172,13 @@ func prepareOriginalVMMaintenanceCost(b *diskGrowthBasis, monthly diskGrowthMont
 	if !now.Before(until) || monthly.seconds != int64(monthly.month.AddDate(0, 1, 0).Sub(monthly.month)/time.Second) {
 		return fail()
 	}
-	running, err := json.Marshal(struct {
-		Schema, SourceSHA256, RecoverySHA256, ProjectNumber string
-		Month                                               time.Time
-		Seconds, DataGiB, MonthlyMicros                     int64
-		CompleteWorkloadCoverage                            bool
-		ModeledMonthly                                      json.RawMessage
-		ObservedAt, ValidUntil                              time.Time
-	}{"OriginalVMMaintenanceRunningForecastV1", b.sourceSHA, b.recovery.digest, b.source.number,
+	running, err := json.Marshal(originalMaintenanceRunningWire{"OriginalVMMaintenanceRunningForecastV1", b.sourceSHA, b.recovery.digest, b.source.number,
 		monthly.month, monthly.seconds, monthly.currentGiB, monthly.baselineMicros, false, monthly.JSON(), monthly.observedAt, until})
 	if err != nil {
 		return fail()
 	}
 	retainedMicros := monthly.baselineMicros - computeMicros
-	retained, err := json.Marshal(struct {
-		Schema, SourceSHA256, RunningForecastSHA256, ProjectNumber                  string
-		Month                                                                       time.Time
-		Seconds, RunningMonthlyMicros, ExcludedComputeMicros, RetainedMonthlyMicros int64
-		CompleteWorkloadCoverage                                                    bool
-		ExcludedCompute                                                             []json.RawMessage
-		ObservedAt, ValidUntil                                                      time.Time
-	}{"OriginalVMMaintenanceRetainedForecastV1", b.sourceSHA, backupHash(running), b.source.number,
+	retained, err := json.Marshal(originalMaintenanceRetainedWire{"OriginalVMMaintenanceRetainedForecastV1", b.sourceSHA, backupHash(running), b.source.number,
 		monthly.month, monthly.seconds, monthly.baselineMicros, computeMicros, retainedMicros,
 		false, computeReceipts, monthly.observedAt, until})
 	if err != nil {

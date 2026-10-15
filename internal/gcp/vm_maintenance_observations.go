@@ -17,12 +17,12 @@ var errVMMaintenanceObservations = errors.New("VM maintenance review does not ma
 // assertion that the cloud and host will remain unchanged. Execution must read
 // them again under the approved owner before any service or VM effect.
 type originalVMMaintenanceObservations struct {
-	historyDigest, resourceSHA string
-	recovery                   originalVMMaintenanceRecovery
-	compute                    originalVMMaintenanceCompute
-	quiescence                 originalVMMaintenanceQuiescence
-	validUntil                 time.Time
-	document                   []byte
+	historyDigest, draftDigest, resourceSHA string
+	recovery                                originalVMMaintenanceRecovery
+	compute                                 originalVMMaintenanceCompute
+	quiescence                              originalVMMaintenanceQuiescence
+	validUntil                              time.Time
+	document                                []byte
 }
 
 func (v originalVMMaintenanceObservations) JSON() []byte { return bytes.Clone(v.document) }
@@ -61,7 +61,8 @@ func bindOriginalVMMaintenanceObservations(h *originalVMMaintenanceHistory, reco
 	fail := func() (originalVMMaintenanceObservations, error) {
 		return originalVMMaintenanceObservations{}, errVMMaintenanceObservations
 	}
-	if h == nil || !h.current(now) || !recovery.current(h, now) || !compute.current(h, now) || !host.current(h.basis, now) ||
+	draft, ok := h.observationDraft(now)
+	if !ok || !recovery.current(draft, now) || !compute.current(draft, now) || !host.current(h.basis, now) ||
 		h.review.ServiceEvidenceSHA256 != host.RecordsSHA256() {
 		return fail()
 	}
@@ -78,7 +79,7 @@ func bindOriginalVMMaintenanceObservations(h *originalVMMaintenanceHistory, reco
 	if !now.Before(until) {
 		return fail()
 	}
-	v := originalVMMaintenanceObservations{h.digest, digest, recovery, compute, host, until, document}
+	v := originalVMMaintenanceObservations{h.digest, draft.digest, digest, recovery, compute, host, until, document}
 	if !v.current(h, now) {
 		return fail()
 	}
@@ -86,8 +87,9 @@ func bindOriginalVMMaintenanceObservations(h *originalVMMaintenanceHistory, reco
 }
 
 func (v originalVMMaintenanceObservations) current(h *originalVMMaintenanceHistory, now time.Time) bool {
-	if h == nil || !h.current(now) || !now.Before(v.validUntil) || v.historyDigest != h.digest ||
-		!v.recovery.current(h, now) || !v.compute.current(h, now) || !v.quiescence.current(h.basis, now) ||
+	draft, ok := h.observationDraft(now)
+	if !ok || !now.Before(v.validUntil) || v.historyDigest != h.digest || v.draftDigest != draft.digest ||
+		!v.recovery.current(draft, now) || !v.compute.current(draft, now) || !v.quiescence.current(h.basis, now) ||
 		h.review.ServiceEvidenceSHA256 != v.quiescence.RecordsSHA256() {
 		return false
 	}

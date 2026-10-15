@@ -6,6 +6,7 @@ package gcp
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -25,6 +26,26 @@ type originalVMMaintenanceHistory struct {
 	basis  *diskGrowthBasis
 	review provision.VMMaintenanceReview
 	digest string
+}
+
+// A preview must observe the provider before it can know either evidence hash
+// in the final review. The all-zero fields exist only in this in-process,
+// read-only draft. They are never approval or operation identifiers.
+var originalMaintenancePreviewHash = strings.Repeat("0", 64)
+
+func (h *originalVMMaintenanceHistory) observationDraft(now time.Time) (*originalVMMaintenanceHistory, bool) {
+	if h == nil || !h.current(now) {
+		return nil, false
+	}
+	draft := h.review
+	draft.ServiceEvidenceSHA256 = originalMaintenancePreviewHash
+	draft.ResourceObservationSHA256 = originalMaintenancePreviewHash
+	digest, err := draft.SHA256()
+	if err != nil {
+		return nil, false
+	}
+	result := &originalVMMaintenanceHistory{basis: h.basis, review: draft, digest: digest}
+	return result, result.current(now)
 }
 
 func readOriginalVMMaintenanceHistory(directory control.StateDirectory, reviewRaw []byte, now time.Time) (*originalVMMaintenanceHistory, error) {

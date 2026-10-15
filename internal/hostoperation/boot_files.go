@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
@@ -31,19 +32,23 @@ type bootFileState struct {
 // durable activation, release/runtime provenance, volume identity or TLS expiry;
 // those checks remain separate prerequisites of the normal-operation guard.
 func (s *SignedBootAuthorization) CheckConfigurationFiles(ctx context.Context, root *os.Root) error {
+	_, err := s.retainConfigurationFiles(ctx, root)
+	return err
+}
+
+// retainConfigurationFiles keeps the originally observed file and directory
+// identities for a startup coordinator. It grants no execution authority.
+func (s *SignedBootAuthorization) retainConfigurationFiles(ctx context.Context, root *os.Root) (*bootConfigurationCustody, error) {
 	if s == nil || ctx == nil || ctx.Err() != nil || root == nil || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || os.Getegid() != 0 {
-		return errBootAuthorization
+		return nil, errBootAuthorization
 	}
 	verified, err := VerifyBootAuthorization(s.key, s.document, s.signature, time.Now().UTC())
 	if err != nil || root.Name() != verified.grant.Configuration.StackDirectory || verifyVisibleBootRoot(root) != nil {
-		return errBootAuthorization
+		return nil, errBootAuthorization
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if checkBootConfigurationFiles(ctx, root, verified.grant.Configuration, 10001, 10001) != nil || verifyVisibleBootRoot(root) != nil || ctx.Err() != nil {
-		return errBootAuthorization
-	}
-	return nil
+	return retainBootConfigurationFiles(ctx, root, verified.grant.Configuration, 10001, 10001)
 }
 func verifyVisibleBootRoot(root *os.Root) error {
 	visible, err := os.Lstat(root.Name())
@@ -60,8 +65,20 @@ func verifyVisibleBootRoot(root *os.Root) error {
 // The container owner seam is private and exists for non-root filesystem tests.
 // Production always requires native root and the pinned container UID/GID.
 func checkBootConfigurationFiles(ctx context.Context, root *os.Root, configuration BootConfiguration, containerUID, containerGID uint32) error {
+	_, err := retainBootConfigurationFiles(ctx, root, configuration, containerUID, containerGID)
+	return err
+}
+
+type bootConfigurationCustody struct {
+	mu     sync.Mutex
+	root   *os.Root
+	states []bootFileState
+	failed bool
+}
+
+func retainBootConfigurationFiles(ctx context.Context, root *os.Root, configuration BootConfiguration, containerUID, containerGID uint32) (*bootConfigurationCustody, error) {
 	if ctx == nil || ctx.Err() != nil || root == nil || !configuration.valid() {
-		return errBootAuthorization
+		return nil, errBootAuthorization
 	}
 	rootUID, rootGID := uint32(os.Geteuid()), uint32(os.Getegid())
 	states := []bootFileState{}
@@ -81,14 +98,36 @@ func checkBootConfigurationFiles(ctx context.Context, root *os.Root, configurati
 		}
 		states = append(states, bootFileState{name: file.Path, mode: 0400, uid: uid, gid: gid, digest: file.SHA256})
 	}
+	custody := &bootConfigurationCustody{root: root, states: states}
+	if custody.revalidate(ctx) != nil {
+		return nil, errBootAuthorization
+	}
+	return custody, nil
+}
+
+// Any failed observation permanently invalidates this custody. A subsequent
+// restoration cannot revive a startup attempt that already observed drift.
+func (c *bootConfigurationCustody) revalidate(ctx context.Context) error {
+	if c == nil {
+		return errBootAuthorization
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fail := func() error { c.failed = true; return errBootAuthorization }
+	if c.failed || ctx == nil || ctx.Err() != nil || c.root == nil || len(c.states) == 0 || verifyVisibleBootRoot(c.root) != nil {
+		return fail()
+	}
 	for range 2 {
-		for i := range states {
-			if ctx.Err() != nil || checkBootFile(root, &states[i]) != nil {
-				return errBootAuthorization
+		for i := range c.states {
+			if ctx.Err() != nil || checkBootFile(c.root, &c.states[i]) != nil {
+				return fail()
 			}
 		}
 	}
-	return ctx.Err()
+	if ctx.Err() != nil || verifyVisibleBootRoot(c.root) != nil {
+		return fail()
+	}
+	return nil
 }
 func checkBootFile(root *os.Root, expected *bootFileState) error {
 	info, err := root.Lstat(expected.name)

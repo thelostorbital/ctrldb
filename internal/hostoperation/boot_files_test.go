@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
@@ -203,4 +204,100 @@ func TestBootConfigurationFileNativeGate(t *testing.T) {
 	if proof.CheckConfigurationFiles(context.Background(), root) != errBootAuthorization {
 		t.Fatal("unsupported host admitted")
 	}
+}
+
+func TestRetainedBootConfigurationCannotAdoptReplacementOrRecoverFromDrift(t *testing.T) {
+	for _, fault := range []string{"replacement", "directory replacement", "contents", "permissions", "root replacement", "cancellation"} {
+		t.Run(fault, func(t *testing.T) {
+			root, config := bootFilesFixture(t)
+			ctx := context.Background()
+			custody, err := retainBootConfigurationFiles(ctx, root, config, uint32(os.Geteuid()), uint32(os.Getegid()))
+			if err != nil || custody.revalidate(ctx) != nil {
+				t.Fatal("initial custody refused", err)
+			}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			const name = "secrets/pbm-agent.yaml"
+			raw, err := root.ReadFile(name)
+			must(err)
+			restore := func() {}
+			switch fault {
+			case "replacement":
+				must(root.Rename(name, name+".saved"))
+				must(root.WriteFile(name, raw, 0400))
+				restore = func() { must(root.Remove(name)); must(root.Rename(name+".saved", name)) }
+			case "directory replacement":
+				must(root.Rename("secrets", "secrets.saved"))
+				must(root.Mkdir("secrets", 0700))
+				for _, file := range config.Files {
+					if filepath.Dir(file.Path) == "secrets" {
+						must(root.Rename("secrets.saved/"+filepath.Base(file.Path), file.Path))
+					}
+				}
+				restore = func() {
+					for _, file := range config.Files {
+						if filepath.Dir(file.Path) == "secrets" {
+							must(root.Rename(file.Path, "secrets.saved/"+filepath.Base(file.Path)))
+						}
+					}
+					must(root.Remove("secrets"))
+					must(root.Rename("secrets.saved", "secrets"))
+				}
+			case "contents":
+				must(root.Chmod(name, 0600))
+				must(root.WriteFile(name, []byte("changed"), 0600))
+				must(root.Chmod(name, 0400))
+				restore = func() {
+					must(root.Chmod(name, 0600))
+					must(root.WriteFile(name, raw, 0600))
+					must(root.Chmod(name, 0400))
+				}
+			case "permissions":
+				must(root.Chmod(name, 0600))
+				restore = func() { must(root.Chmod(name, 0400)) }
+			case "root replacement":
+				must(os.Rename(root.Name(), root.Name()+".saved"))
+				must(os.Mkdir(root.Name(), 0700))
+				restore = func() { must(os.Remove(root.Name())); must(os.Rename(root.Name()+".saved", root.Name())) }
+			case "cancellation":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			if custody.revalidate(ctx) != errBootAuthorization {
+				restore()
+				t.Fatal("drift retained custody")
+			}
+			restore()
+			if custody.revalidate(context.Background()) != errBootAuthorization {
+				t.Fatal("restored files revived failed custody")
+			}
+			// The files are valid again, but only a new independent observation
+			// may retain them; it cannot rescue the failed operation handle.
+			if checkBootConfigurationFiles(context.Background(), root, config, uint32(os.Geteuid()), uint32(os.Getegid())) != nil {
+				t.Fatal("test did not restore fixture")
+			}
+		})
+	}
+}
+
+func TestRetainedBootConfigurationSerializesReaders(t *testing.T) {
+	root, config := bootFilesFixture(t)
+	custody, err := retainBootConfigurationFiles(context.Background(), root, config, uint32(os.Geteuid()), uint32(os.Getegid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if err := custody.revalidate(context.Background()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 }

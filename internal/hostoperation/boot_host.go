@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
@@ -40,7 +41,77 @@ type BootHostObservation struct {
 // Release trust/version must come from the installed agent's independent trust
 // anchor, not from the boot authorization or an adjacent untrusted key file.
 func (s *SignedBootAuthorization) InspectHost(ctx context.Context, root *os.Root, releaseKey []byte, version string) (BootHostObservation, error) {
-	fail := func() (BootHostObservation, error) { return BootHostObservation{}, errBootAuthorization }
+	custody, err := s.retainHost(ctx, root, releaseKey, version)
+	if err != nil {
+		return BootHostObservation{}, err
+	}
+	defer custody.close()
+	return custody.observation, nil
+}
+
+// bootHostCustody retains native runtime and mounted-volume handles plus the
+// original configuration identities. This is read-only custody, not startup
+// authority: the coordinator must also retain enrollment, activation, operation
+// fences and exclusive automation ownership through every effect.
+type bootHostCustody struct {
+	mu             sync.Mutex
+	root           *os.Root
+	proof          *SignedBootAuthorization
+	configuration  *bootConfigurationCustody
+	runtime        *hostruntime.Installation
+	volume         *hostvolume.Volume
+	releaseKey     []byte
+	version        string
+	observation    BootHostObservation
+	closed, failed bool
+}
+
+func (c *bootHostCustody) close() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	c.closed = true
+	if c.runtime != nil {
+		c.runtime.Close()
+	}
+	if c.volume != nil {
+		c.volume.Close()
+	}
+	clear(c.releaseKey)
+	c.releaseKey = nil
+}
+
+// Fresh provider, TLS and release observations cannot replace retained local
+// custody. Recheck both before and after the fresh observation. Any refusal
+// permanently invalidates this handle; restored paths do not revive it.
+func (c *bootHostCustody) revalidate(ctx context.Context) error {
+	if c == nil {
+		return errBootAuthorization
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fail := func() error { c.failed = true; return errBootAuthorization }
+	if c.closed || c.failed || ctx == nil || ctx.Err() != nil || c.root == nil || c.proof == nil || c.runtime == nil || c.volume == nil || c.configuration == nil {
+		return fail()
+	}
+	if c.configuration.revalidate(ctx) != nil || c.runtime.Revalidate(ctx) != nil || c.volume.Revalidate(ctx) != nil {
+		return fail()
+	}
+	current, err := c.proof.InspectHost(ctx, c.root, c.releaseKey, c.version)
+	if err != nil || current.ObservedAt.Before(c.observation.ObservedAt) || current.AuthorizationSHA256 != c.observation.AuthorizationSHA256 || current.BundleSHA256 != c.observation.BundleSHA256 || current.RuntimeSHA256 != c.observation.RuntimeSHA256 || current.CertificateSHA256 != c.observation.CertificateSHA256 || current.EffectiveTLSExpiresAt != c.observation.EffectiveTLSExpiresAt || current.Volume != c.observation.Volume || c.configuration.revalidate(ctx) != nil || c.runtime.Revalidate(ctx) != nil || c.volume.Revalidate(ctx) != nil || ctx.Err() != nil {
+		return fail()
+	}
+	c.observation = current
+	return nil
+}
+
+func (s *SignedBootAuthorization) retainHost(ctx context.Context, root *os.Root, releaseKey []byte, version string) (*bootHostCustody, error) {
+	fail := func() (*bootHostCustody, error) { return nil, errBootAuthorization }
 	if s == nil || ctx == nil || ctx.Err() != nil || root == nil || version == "" || len(releaseKey) == 0 || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || os.Getegid() != 0 {
 		return fail()
 	}
@@ -48,7 +119,11 @@ func (s *SignedBootAuthorization) InspectHost(ctx context.Context, root *os.Root
 	defer cancel()
 	started := time.Now().UTC()
 	verified, err := VerifyBootAuthorization(s.key, s.document, s.signature, started)
-	if err != nil || verified.CheckConfigurationFiles(ctx, root) != nil {
+	if err != nil {
+		return fail()
+	}
+	configuration, err := verified.retainConfigurationFiles(ctx, root)
+	if err != nil {
 		return fail()
 	}
 	c := verified.grant.Configuration
@@ -63,7 +138,12 @@ func (s *SignedBootAuthorization) InspectHost(ctx context.Context, root *os.Root
 	if err != nil {
 		return fail()
 	}
-	defer installed.Close()
+	retained := false
+	defer func() {
+		if !retained {
+			installed.Close()
+		}
+	}()
 	if installed.SHA256() != c.RuntimeSHA256 {
 		return fail()
 	}
@@ -75,7 +155,11 @@ func (s *SignedBootAuthorization) InspectHost(ctx context.Context, root *os.Root
 	if err != nil {
 		return fail()
 	}
-	defer volume.Close()
+	defer func() {
+		if !retained {
+			volume.Close()
+		}
+	}()
 	metadata := metadataClient()
 	defer metadata.CloseIdleConnections()
 	request := c.Resources.request()
@@ -89,7 +173,7 @@ func (s *SignedBootAuthorization) InspectHost(ctx context.Context, root *os.Root
 		return fail()
 	}
 	certificate, expires, err := inspectBootTLS(ctx, root, c, time.Now().UTC())
-	if err != nil || installed.Revalidate(ctx) != nil || volume.Revalidate(ctx) != nil || verified.CheckConfigurationFiles(ctx, root) != nil {
+	if err != nil || installed.Revalidate(ctx) != nil || volume.Revalidate(ctx) != nil || configuration.revalidate(ctx) != nil {
 		return fail()
 	}
 	current, err := hostinstall.Inspect(ctx, root, releaseKey)
@@ -101,10 +185,12 @@ func (s *SignedBootAuthorization) InspectHost(ctx context.Context, root *os.Root
 	if expires.Before(until) {
 		until = expires
 	}
-	if ctx.Err() != nil || now.Before(started) || now.Before(resources.ObservedAt) || !now.Before(until) || verifyVisibleBootRoot(root) != nil {
+	if ctx.Err() != nil || now.Before(started) || now.Before(resources.ObservedAt) || !now.Before(until) || configuration.revalidate(ctx) != nil {
 		return fail()
 	}
-	return BootHostObservation{"HostBootPrerequisitesV1", verified.SHA256(), resources, volume.Receipt(), bundle.Digest(), installed.SHA256(), certificate, expires, now, until}, nil
+	observation := BootHostObservation{"HostBootPrerequisitesV1", verified.SHA256(), resources, volume.Receipt(), bundle.Digest(), installed.SHA256(), certificate, expires, now, until}
+	retained = true
+	return &bootHostCustody{root: root, proof: verified, configuration: configuration, runtime: installed, volume: volume, releaseKey: append([]byte(nil), releaseKey...), version: version, observation: observation}, nil
 }
 
 func inspectBootTLS(ctx context.Context, root *os.Root, c BootConfiguration, now time.Time) (string, time.Time, error) {

@@ -1,0 +1,182 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"testing"
+	"time"
+)
+
+func originalMaintenanceRecoveryFixture(t *testing.T) (*originalVMMaintenanceHistory, diskGrowthProtection, diskGrowthAvailability, time.Time) {
+	t.Helper()
+	basis, review, now := originalMaintenanceFixture(t)
+	h, err := readOriginalVMMaintenanceHistory(basis.source.directory, growthSourceJSON(t, review), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protection, err := observeGrowthProtection(context.Background(), basis.source, func() time.Time { return now }, 40*time.Second, func(_ context.Context, account string, request BackupConfigurationRequest) (BackupAccessObservation, error) {
+		binding, err := backupConfigurationRequestBinding(request)
+		raw := []byte(`{"synthetic":"maintenance-access"}`)
+		return BackupAccessObservation{data: raw, hash: backupHash(raw), requestSHA256: binding, account: account, observedAt: now, validUntil: now.Add(time.Minute)}, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := basis.recovery
+	target := r.storageTarget(basis.source)
+	snapshot := growthStorageSnapshot{growthStorageTarget: target, Schema: "GrowthRecoveryStorageV1", BucketState: growthStorageBucket{Name: target.Bucket, Generation: target.Generation, ProjectNumber: target.ProjectNumber, Metageneration: "1", CreatedAt: target.CreatedAt}, Objects: append([]RestoreObject(nil), r.originalObjects...)}
+	metadata, _ := growthRecoveryMetadata(t, r.review, r.replica)
+	available, err := observeGrowthAvailability(context.Background(), basis.source, r, func() time.Time { return now }, 40*time.Second, growthAvailabilityReads{
+		storage:  func(context.Context, growthStorageTarget) (growthStorageSnapshot, error) { return snapshot, nil },
+		metadata: func(context.Context, RestoreObject) ([]byte, error) { return bytes.Clone(metadata), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, protection, available, now
+}
+
+func TestOriginalVMMaintenanceRecoveryUsesPinnedSDKReads(t *testing.T) {
+	basis, review, now := originalMaintenanceFixture(t)
+	h, err := readOriginalVMMaintenanceHistory(basis.source.directory, growthSourceJSON(t, review), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := growthReviewFixtureInputs{basis: basis, now: now}
+	c, _, path := growthControllerStorageSDK(t, f)
+	growthControllerProtectionSDK(t, f, path)
+	raw, err := os.ReadFile(path)
+	var state storageFactorySDKState
+	if err != nil || json.Unmarshal(raw, &state) != nil {
+		t.Fatal("provider state", err)
+	}
+	state.GrowthReadReplies = map[string]json.RawMessage{}
+	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
+		t.Fatal(err)
+	}
+	listingKey, objectKey := growthControllerRecoverySDK(t, f, path)
+	result, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h)
+	if err != nil || !result.current(h, c.clock().UTC()) {
+		t.Fatal("concrete recovery and protection reads", err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &state) != nil || len(state.Events) != 0 || state.GrowthReadCounts[listingKey] != 2 || state.GrowthReadCounts[objectKey] != 1 {
+		t.Fatal("unexpected provider writes or incomplete bracketed reads", err)
+	}
+	delete(state.GrowthReadReplies, listingKey)
+	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h); err == nil {
+		t.Fatal("missing rehearsed backup listing accepted")
+	}
+}
+
+func TestOriginalVMMaintenanceRecoveryRequiresCurrentRouteAndProtection(t *testing.T) {
+	h, originalProtection, originalAvailability, now := originalMaintenanceRecoveryFixture(t)
+	for _, fault := range []string{
+		"none", "nil history", "canceled", "expired review", "protection error", "availability error", "expiry during protection", "expiry during availability", "clock reversal",
+		"protection source", "protection request", "protection access", "protection future", "protection expired", "protection beyond access",
+		"availability source", "availability recovery", "availability future", "availability expired", "availability beyond rehearsal", "missing files", "wrong base", "wrong point", "wrong metadata", "foreign bucket", "foreign project", "foreign generation", "foreign creation", "tampered history",
+	} {
+		t.Run(fault, func(t *testing.T) {
+			at := now
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			history := h
+			protection := originalProtection
+			availability := originalAvailability
+			if fault == "nil history" {
+				history = nil
+			}
+			if fault == "canceled" {
+				cancel()
+			}
+			if fault == "expired review" {
+				at = h.review.ValidUntil
+			}
+			calls := 0
+			reads := vmMaintenanceRecoveryReads{
+				protection: func(context.Context) (diskGrowthProtection, error) {
+					calls++
+					switch fault {
+					case "protection error":
+						return diskGrowthProtection{}, errors.New("unavailable")
+					case "expiry during protection":
+						at = now.Add(time.Minute)
+					case "protection source":
+						protection.SourceSHA256 = ""
+					case "protection request":
+						protection.RequestSHA256 = ""
+					case "protection access":
+						protection.Access.hash = ""
+					case "protection future":
+						protection.ObservedAt = now.Add(time.Second)
+					case "protection expired":
+						protection.ValidUntil = now
+					case "protection beyond access":
+						protection.ValidUntil = now.Add(2 * time.Minute)
+					}
+					return protection, nil
+				},
+				availability: func(context.Context) (diskGrowthAvailability, error) {
+					calls++
+					switch fault {
+					case "availability error":
+						return diskGrowthAvailability{}, errors.New("unavailable")
+					case "expiry during availability":
+						at = now.Add(time.Minute)
+					case "clock reversal":
+						at = now.Add(-time.Second)
+					case "availability source":
+						availability.SourceSHA256 = ""
+					case "availability recovery":
+						availability.RecoverySHA256 = ""
+					case "availability future":
+						availability.ObservedAt = now.Add(time.Second)
+					case "availability expired":
+						availability.ValidUntil = now
+					case "availability beyond rehearsal":
+						availability.ValidUntil = h.basis.recovery.validUntil.Add(time.Second)
+					case "missing files":
+						availability.Route.Files = nil
+					case "wrong base":
+						availability.Route.Base.Seconds++
+					case "wrong point":
+						availability.Route.Point++
+					case "wrong metadata":
+						availability.Route.MetadataSHA256 = ""
+					case "foreign bucket":
+						availability.Route.Bucket.Name = "foreign"
+					case "foreign project":
+						availability.Route.Bucket.ProjectNumber = "123"
+					case "foreign generation":
+						availability.Route.Bucket.Generation = "999999"
+					case "foreign creation":
+						availability.Route.Bucket.CreatedAt = now.Format(time.RFC3339Nano)
+					case "tampered history":
+						history.review.EnrollmentSHA256 = ""
+					}
+					return availability, nil
+				},
+			}
+			got, err := observeOriginalVMMaintenanceRecovery(ctx, history, func() time.Time { return at }, time.Minute, reads)
+			if fault == "none" {
+				if err != nil || !got.current(h, now) || got.current(h, got.validUntil) || got.historyDigest != h.digest || got.validUntil != now.Add(40*time.Second) || calls != 2 {
+					t.Fatal("incomplete original maintenance recovery", got, err)
+				}
+			} else if err == nil || got.current(h, now) {
+				t.Fatal("unmatched maintenance recovery accepted", got, calls)
+			}
+			if (fault == "nil history" || fault == "canceled" || fault == "expired review") && calls != 0 {
+				t.Fatal("invalid history caused provider reads")
+			}
+		})
+	}
+}

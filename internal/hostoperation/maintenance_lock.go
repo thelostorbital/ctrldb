@@ -20,19 +20,20 @@ import (
 type maintenanceLockObservation struct {
 	target                 hostlock.Target
 	held                   hostlock.Held
+	review                 hostlock.ReviewBinding
 	generation             string
 	observedAt, validUntil time.Time
 }
 
 func (o maintenanceLockObservation) fresh(target hostlock.Target, now time.Time) bool {
-	return o.target == target && target.Valid() && validBootNumber(o.generation) && o.held.Fresh(now) && !now.Before(o.observedAt) && now.Before(o.validUntil)
+	return o.target == target && target.Valid() && o.review.Project == target.Project && o.review.Environment == target.Environment && validBootNumber(o.generation) && o.held.MatchesReview(o.review, now) && !now.Before(o.observedAt) && now.Before(o.validUntil)
 }
 
-func observeMaintenanceLock(ctx context.Context, target hostlock.Target, resources BootResourceIdentity, previous hostlock.Held, previousGeneration string, metadata, api *http.Client) (maintenanceLockObservation, error) {
+func observeMaintenanceLock(ctx context.Context, target hostlock.Target, resources BootResourceIdentity, review hostlock.ReviewBinding, previous hostlock.Held, previousGeneration string, metadata, api *http.Client) (maintenanceLockObservation, error) {
 	fail := func() (maintenanceLockObservation, error) {
 		return maintenanceLockObservation{}, hostlock.ErrHeldUnavailable
 	}
-	if ctx == nil || ctx.Err() != nil || !previous.Fresh(time.Now().UTC()) || !validBootNumber(previousGeneration) {
+	if ctx == nil || ctx.Err() != nil || review.Project != target.Project || review.Environment != target.Environment || !previous.MatchesReview(review, time.Now().UTC()) || !validBootNumber(previousGeneration) {
 		return fail()
 	}
 	snapshot, err := readHostLockSnapshot(ctx, target, resources, metadata, api)
@@ -41,14 +42,14 @@ func observeMaintenanceLock(ctx context.Context, target hostlock.Target, resourc
 	}
 	now := time.Now().UTC()
 	held, err := hostlock.ParseHeld(snapshot.raw, target.Project, target.Environment, now)
-	if err != nil || !held.Continues(previous, now) || (held.SHA256() == previous.SHA256()) != (snapshot.object.Generation.String() == previousGeneration) {
+	if err != nil || !held.MatchesReview(review, now) || !held.Continues(previous, now) || (held.SHA256() == previous.SHA256()) != (snapshot.object.Generation.String() == previousGeneration) {
 		return fail()
 	}
 	until := snapshot.validUntil
 	if held.ValidUntil().Before(until) {
 		until = held.ValidUntil()
 	}
-	result := maintenanceLockObservation{target, held, snapshot.object.Generation.String(), snapshot.observedAt, until}
+	result := maintenanceLockObservation{target, held, review, snapshot.object.Generation.String(), snapshot.observedAt, until}
 	if !result.fresh(target, time.Now().UTC()) {
 		return fail()
 	}

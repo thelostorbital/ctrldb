@@ -41,7 +41,7 @@ func TestMaintenanceLockObservationProvesOriginalAcquisition(t *testing.T) {
 		if renewed {
 			generation = "998"
 		}
-		o, err := observeMaintenanceLock(context.Background(), target, resources, previous, generation, metadata, api)
+		o, err := observeMaintenanceLock(context.Background(), target, resources, maintenanceReviewFixture(at, previous), previous, generation, metadata, api)
 		if err != nil || *calls != 5 || !o.fresh(target, time.Now().UTC()) || o.generation != "999" || o.held.AcquisitionSHA256() != previous.AcquisitionSHA256() {
 			t.Fatal("current owned acquisition refused", err, *calls)
 		}
@@ -99,7 +99,7 @@ func TestMaintenanceLockRefusesForeignUncertainAndExpiredOwnership(t *testing.T)
 			if fault == "invalid prior generation" {
 				generation = "0"
 			}
-			o, err := observeMaintenanceLock(ctx, target, resources, previous, generation, metadata, api)
+			o, err := observeMaintenanceLock(ctx, target, resources, maintenanceReviewFixture(at, previous), previous, generation, metadata, api)
 			if err != hostlock.ErrHeldUnavailable || o.generation != "" || o.held.SHA256() != "" {
 				t.Fatal("invalid ownership accepted", err)
 			}
@@ -116,5 +116,44 @@ func TestAutomationNeverAcceptsValidHeldMaintenanceLock(t *testing.T) {
 	target, resources, metadata, api, _ := automationLockContentFixture(t, "", nil, raw)
 	if o, err := observeAutomationLock(context.Background(), target, resources, metadata, api); err != hostlock.ErrUnavailable || o.digest != "" {
 		t.Fatal("held maintenance lock permitted normal automation")
+	}
+}
+
+func maintenanceReviewFixture(at time.Time, held hostlock.Held) hostlock.ReviewBinding {
+	return hostlock.ReviewBinding{Account: "operator@example.test", Project: "example-project", Environment: "example", WorkflowID: "WF-DISK-GROWTH-01", OperationID: "op-1234567890abcdef", PlanID: "plan-1234567890abcdef", ReviewSHA256: strings.Repeat("b", 64), ApprovalSHA256: strings.Repeat("d", 64), AcquisitionSHA256: held.AcquisitionSHA256(), AuthorizationValidUntil: at.Add(time.Hour)}
+}
+
+func TestMaintenanceLockRejectsWrongReviewBeforeProviderAccess(t *testing.T) {
+	for _, fault := range []string{"review", "approval", "workflow", "acquisition", "deadline", "project", "environment"} {
+		t.Run(fault, func(t *testing.T) {
+			at := time.Now().UTC().Add(-time.Minute)
+			raw := maintenanceHeldFixture(at, at, 1, strings.Repeat("3", 32))
+			previous, err := hostlock.ParseHeld(raw, "example-project", "example", at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			review := maintenanceReviewFixture(at, previous)
+			switch fault {
+			case "review":
+				review.ReviewSHA256 = strings.Repeat("f", 64)
+			case "approval":
+				review.ApprovalSHA256 = strings.Repeat("f", 64)
+			case "workflow":
+				review.WorkflowID = "WF-VM-MAINTENANCE-01"
+			case "acquisition":
+				review.AcquisitionSHA256 = strings.Repeat("f", 64)
+			case "deadline":
+				review.AuthorizationValidUntil = review.AuthorizationValidUntil.Add(time.Second)
+			case "project":
+				review.Project = "foreign-project"
+			case "environment":
+				review.Environment = "foreign"
+			}
+			target, resources, metadata, api, calls := automationLockContentFixture(t, "", nil, raw)
+			o, err := observeMaintenanceLock(context.Background(), target, resources, review, previous, "999", metadata, api)
+			if err != hostlock.ErrHeldUnavailable || o.generation != "" || *calls != 0 {
+				t.Fatal("wrong review reached provider", err, *calls)
+			}
+		})
 	}
 }

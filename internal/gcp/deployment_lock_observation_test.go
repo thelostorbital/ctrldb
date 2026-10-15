@@ -52,7 +52,7 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 	}
 	r.Project = a.Scope().Project
 	r.Environment = a.Scope().Environment
-	if mode == "held-expired" {
+	if mode == "held-expired" || mode == "legacy-held" {
 		acquired, heartbeat, lease, authorized := now.Add(-time.Hour), now.Add(-59*time.Minute), now.Add(-54*time.Minute), now.Add(time.Hour)
 		r.AcquiredAt, r.HeartbeatAt, r.LeaseUntil, r.AuthorizationValidUntil = &acquired, &heartbeat, &lease, &authorized
 		r.Client.HeartbeatSequence = 2
@@ -68,6 +68,19 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 	_, content, err := control.SealLockRecordV2(r)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode == "legacy-held" || mode == "legacy-released" {
+		legacy := control.LockRecordV1{Schema: control.LockRecordSchemaV1, Environment: r.Environment, State: r.State, Readers: []string{}, CLIVersion: r.CLIVersion}
+		if r.State == control.LockStateHeld {
+			legacy.WorkflowID, legacy.OperationID, legacy.PlanID = r.WorkflowID, r.OperationID, r.PlanID
+			legacy.Holder = &control.LockHolder{Account: r.Holder.Account, Hostname: r.Holder.Hostname, PID: r.Holder.PID}
+			legacy.AcquiredAt, legacy.HeartbeatAt, legacy.LeaseUntil = r.AcquiredAt, r.HeartbeatAt, r.LeaseUntil
+			legacy.ExcludesHostAutomations = true
+		}
+		content, err = json.Marshal(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	name, err := control.LockObjectName(a.Scope().Environment)
 	if err != nil {
@@ -221,6 +234,32 @@ func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
 			result, err := c.observeDeploymentLock(ctx, runtime, a, access)
 			if err == nil || result.exists || len(result.document) != 0 || len(result.handle.Bytes) != 0 {
 				t.Fatal("ambiguous baseline accepted", err)
+			}
+		})
+	}
+}
+
+func TestCurrentDeploymentLockRejectsLegacyWireRecords(t *testing.T) {
+	for _, mode := range []string{"legacy-held", "legacy-released"} {
+		t.Run(mode, func(t *testing.T) {
+			// Metadata size and CRC are computed from the complete V1 payload,
+			// so refusal must not depend on a corrupt provider response.
+			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			result, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
+			if err == nil || result.exists || len(result.document) != 0 || len(result.handle.Bytes) != 0 {
+				t.Fatal("legacy cloud record accepted", err)
+			}
+			reads := 0
+			for _, line := range commandLog(t, sdk) {
+				if strings.HasPrefix(line, "storage cat ") {
+					reads++
+					if !strings.Contains(line, "#124") {
+						t.Fatal("legacy payload was not generation-pinned")
+					}
+				}
+			}
+			if reads != 1 {
+				t.Fatal("legacy payload did not reach the provider reader", reads)
 			}
 		})
 	}

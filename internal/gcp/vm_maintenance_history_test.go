@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -18,11 +19,16 @@ import (
 )
 
 func originalMaintenanceFixture(t *testing.T) (*diskGrowthBasis, provision.VMMaintenanceReview, time.Time) {
+	basis, review, now, _ := originalMaintenanceFixtureWithKey(t)
+	return basis, review, now
+}
+
+func originalMaintenanceFixtureWithKey(t *testing.T) (*diskGrowthBasis, provision.VMMaintenanceReview, time.Time, ed25519.PrivateKey) {
 	t.Helper()
 	source, recoveryOp, now := growthRecoveryFixture(t)
 	growthRecoveryProtection(t, source)
 	growthInitialBucketRecords(t, source)
-	growthOriginalBootRecords(t, source)
+	key := growthOriginalBootRecords(t, source)
 	growthOriginalSecretRecords(t, source)
 	growthOriginalRouterRecords(t, source)
 	basis, err := readDiskGrowthBasis(source.directory, source.approval.Scope().OperationID, recoveryOp, now)
@@ -71,7 +77,7 @@ func originalMaintenanceFixture(t *testing.T) (*diskGrowthBasis, provision.VMMai
 	if _, err := provision.ParseVMMaintenanceReview(growthSourceJSON(t, review)); err != nil {
 		t.Fatal("fixture review", err)
 	}
-	return basis, review, now
+	return basis, review, now, key
 }
 
 func TestOriginalVMMaintenanceHistoryBindsCreationAndRehearsedRecovery(t *testing.T) {

@@ -760,6 +760,15 @@ authorize shutdown.
 The controller's signed exchange guard now issues that request only inside a
 continuously observed approved-owner stage; its callback still must perform
 the fresh provider and host checks before any future effect.
+A read-only provider adapter can carry that signed request through a second
+original-VM IAP connection. It freshly rechecks numeric project identity, the
+OS Login profile and independently pinned SSH host key before dispatch, then
+brackets the short host reply with the same checks. The adapter itself does not
+start a maintenance session or prove the current backup route recoverable.
+An owner-bound inspection now composes fresh cost/recovery/compute/backup-ledger
+admission with that signed host read in one continuously monitored owner stage.
+Its expiring receipt records both input digests and the final owner evidence;
+it remains read-only and cannot be passed as a service-stop permit.
 
 For an original running VM, a separate read-only Compute observation fetches
 the numeric instance twice around the existing numeric VM/boot/data capacity

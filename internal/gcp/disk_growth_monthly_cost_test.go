@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func growthMonthlyCatalogFixture(t *testing.T, source *diskGrowthSource, u growthMonthlyWorkload, month, now time.Time) (diskGrowthPricingShape, map[PricingCatalogRequest]PricingCatalog) {
+func growthMonthlyCatalogFixture(t *testing.T, source *diskGrowthSource, u growthMonthlyWorkload, month, now time.Time, pages ...map[string]json.RawMessage) (diskGrowthPricingShape, map[PricingCatalogRequest]PricingCatalog) {
 	t.Helper()
 	_, parts, _, _ := deploymentCostPartsFixture(t)
 	// Merge synthetic catalogs with unique fictional SKU identities. Duplicate
@@ -59,6 +59,9 @@ func growthMonthlyCatalogFixture(t *testing.T, source *diskGrowthSource, u growt
 		raw, err := json.Marshal(map[string]any{"skus": skus[r.Service]})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if len(pages) > 0 {
+			pages[0][r.Service] = bytes.Clone(raw)
 		}
 		parsed, err := pricing.ParseCatalog(r.Service, []pricing.CatalogPage{{ObservedAt: now, Response: raw}})
 		if err != nil {

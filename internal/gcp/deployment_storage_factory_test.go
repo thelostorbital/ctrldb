@@ -23,6 +23,9 @@ import (
 type storageFactorySDKState struct {
 	PricingPages                   map[string]json.RawMessage
 	PricingReads                   int
+	GrowthReadReplies              map[string]json.RawMessage
+	GrowthReadCounts               map[string]int
+	GrowthIAM                      map[string]json.RawMessage
 	Installation                   *deploymentHostFixture
 	RealClock                      bool
 	HostReadRole, HostReadPolicy   map[string]any
@@ -114,6 +117,24 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		}
 	}
 	switch args[3] {
+	case sdkRetentionStorageProgram, sdkGrowthStorageProgram, sdkRestoreStorageProgram:
+		if args[3] == sdkRestoreStorageProgram {
+			var target restoreStorageTarget
+			if json.Unmarshal(payload, &target) != nil || target.Kind != "object" {
+				exit(95)
+			}
+		}
+		key := backupHash([]byte(args[3])) + ":" + backupHash(payload)
+		response, ok := state.GrowthReadReplies[key]
+		if !ok {
+			exit(95)
+		}
+		if state.GrowthReadCounts == nil {
+			state.GrowthReadCounts = map[string]int{}
+		}
+		state.GrowthReadCounts[key]++
+		persist()
+		output = response
 	case sdkServiceUsageReadProgram:
 		var request serviceUsageReadTarget
 		if json.Unmarshal(payload, &request) != nil || !request.valid() {
@@ -220,6 +241,10 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			exit(23)
 		}
 	case sdkIAMContextProgram:
+		if response, ok := state.GrowthIAM[backupHash(payload)]; ok {
+			output = response
+			break
+		}
 		var request sdkIAMContextTarget
 		if json.Unmarshal(payload, &request) != nil {
 			exit(94)
@@ -334,6 +359,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		}
 		metadata := map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": generation, "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": created.Format(time.RFC3339Nano), "contentType": "application/json"}
 		if isLock {
+			growthControllerRetainLock(t, &state, metadata)
 			state.Lock = metadata
 		} else if isPolicy {
 			if state.Policies == nil {

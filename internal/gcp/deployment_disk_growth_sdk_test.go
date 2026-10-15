@@ -79,6 +79,7 @@ func TestDeploymentDiskGrowthAcquiresReleasedOriginalStorageThroughSDK(t *testin
 		t.Fatal(err)
 	}
 	c, runtime, path := growthControllerStorageSDK(t, f)
+	growthControllerCostSDK(t, f, path)
 	storage, err := openReleasedDeploymentStorage(c, approval, f.basis.source.directory)
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +104,24 @@ func TestDeploymentDiskGrowthAcquiresReleasedOriginalStorageThroughSDK(t *testin
 	for _, event := range state.Events {
 		if event != "renew" {
 			t.Fatal("unexpected provider mutation", event)
+		}
+	}
+	for _, entry := range f.basis.storage {
+		if entry.Profile.ResourceID != "control" {
+			continue
+		}
+		key := backupHash([]byte(sdkRetentionStorageProgram)) + ":" + backupHash(growthSourceJSON(t, entry.Target))
+		snapshot, err := parseRetentionStorage(state.GrowthReadReplies[key], entry.Target, c.clock().UTC())
+		if err != nil || len(snapshot.Objects) != len(state.Events)+1 {
+			t.Fatal("retained ownership generations missing from cost inventory", err)
+		}
+		for i, object := range snapshot.Objects {
+			if object.live() != (i == len(snapshot.Objects)-1) {
+				t.Fatal("incorrect live ownership generation")
+			}
+		}
+		if snapshot.Objects[len(snapshot.Objects)-1].Generation != state.Lock["generation"] {
+			t.Fatal("cost inventory is not current with held lock")
 		}
 	}
 }

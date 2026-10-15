@@ -878,3 +878,9 @@ and scheduled automation refuse any record in that directory, including
 unknown or partial entries. A crash leaves the fence for manual recovery;
 deleting or editing records is not a resume procedure. The controller-facing
 maintenance command and completion procedure are still under development.
+An active host session may append `maintenance/refresh-000001.json` and higher
+sequential records only while its old request is live and a newer request for
+the same review and acquisition has been independently checked against the
+current cloud lock. Each record links the previous and new request hashes,
+lock hashes and generations. Missing, altered or extra refresh files invalidate
+the session; these records never extend an expired review or authorize recovery.

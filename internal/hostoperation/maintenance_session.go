@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -44,6 +45,7 @@ type maintenanceSession struct {
 	intent                    MaintenanceIntent
 	intentBytes               []byte
 	directoryInfo, intentInfo os.FileInfo
+	refreshFiles              []enrollmentFileRecord
 	metadata, api             *http.Client
 }
 
@@ -192,7 +194,7 @@ func (s *maintenanceSession) revalidate(ctx context.Context) error {
 }
 
 func (s *maintenanceSession) checkJournal() error {
-	if s == nil || s.directoryInfo == nil || s.intentInfo == nil || len(s.intentBytes) == 0 {
+	if s == nil || s.directoryInfo == nil || s.intentInfo == nil || len(s.intentBytes) == 0 || len(s.refreshFiles) > 64 {
 		return ErrMaintenanceRequest
 	}
 	dir, err := openMaintenanceDirectory(s.root)
@@ -208,9 +210,22 @@ func (s *maintenanceSession) checkJournal() error {
 	if err != nil {
 		return ErrMaintenanceRequest
 	}
-	entries, err := handle.ReadDir(2)
+	entries, err := handle.ReadDir(2 + len(s.refreshFiles))
 	closeErr := handle.Close()
-	if err != nil && !errors.Is(err, io.EOF) || closeErr != nil || len(entries) != 1 || entries[0].Name() != maintenanceIntentName || !entries[0].Type().IsRegular() {
+	if err != nil && !errors.Is(err, io.EOF) || closeErr != nil || len(entries) != 1+len(s.refreshFiles) {
+		return ErrMaintenanceRequest
+	}
+	names := map[string]bool{maintenanceIntentName: true}
+	for i := range s.refreshFiles {
+		names[maintenanceRefreshName(i+1)] = true
+	}
+	for _, entry := range entries {
+		if !names[entry.Name()] || !entry.Type().IsRegular() {
+			return ErrMaintenanceRequest
+		}
+		delete(names, entry.Name())
+	}
+	if len(names) != 0 {
 		return ErrMaintenanceRequest
 	}
 	current, err := dir.Lstat(maintenanceIntentName)
@@ -221,5 +236,24 @@ func (s *maintenanceSession) checkJournal() error {
 	if err != nil || !bytes.Equal(raw, s.intentBytes) {
 		return ErrMaintenanceRequest
 	}
+	previousSHA, previousLockSHA, previousGeneration, previousAt := s.intent.RequestSHA256, "", s.intent.LockGeneration, s.intent.CreatedAt
+	for i, record := range s.refreshFiles {
+		name := maintenanceRefreshName(i + 1)
+		info, err := dir.Lstat(name)
+		if err != nil || !os.SameFile(record.identity, info) {
+			return ErrMaintenanceRequest
+		}
+		raw, err := readEnrollmentFile(dir, name, int64(len(record.data)))
+		if err != nil || !bytes.Equal(raw, record.data) {
+			return ErrMaintenanceRequest
+		}
+		var refresh MaintenanceRefreshRecord
+		if json.Unmarshal(raw, &refresh) != nil || refresh.Schema != "HostMaintenanceRefreshV1" || refresh.OperationID != s.intent.OperationID || refresh.ApprovalSHA256 != s.request.request.ApprovalSHA256 || refresh.AcquisitionSHA256 != s.request.request.AcquisitionSHA256 || refresh.PreviousRequestSHA256 != previousSHA || !hashPattern.MatchString(refresh.RequestSHA256) || refresh.RequestSHA256 == previousSHA || !hashPattern.MatchString(refresh.PreviousLockSHA256) || !hashPattern.MatchString(refresh.LockSHA256) || !validBootNumber(refresh.LockGeneration) || refresh.PreviousGeneration != previousGeneration || (refresh.PreviousLockSHA256 == refresh.LockSHA256) != (refresh.PreviousGeneration == refresh.LockGeneration) || refresh.RecordedAt.IsZero() || refresh.RecordedAt.Location() != time.UTC || refresh.RecordedAt.Before(previousAt) || refresh.RecordedAt.After(time.Now().UTC()) || (i > 0 && refresh.PreviousLockSHA256 != previousLockSHA) {
+			return ErrMaintenanceRequest
+		}
+		previousSHA, previousLockSHA, previousGeneration, previousAt = refresh.RequestSHA256, refresh.LockSHA256, refresh.LockGeneration, refresh.RecordedAt
+	}
 	return nil
 }
+
+func maintenanceRefreshName(index int) string { return fmt.Sprintf("refresh-%06d.json", index) }

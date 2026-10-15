@@ -31,7 +31,7 @@ func bootInstanceFixture(b BootResourceIdentity) map[string]any {
 func bootDiskFixture(b BootResourceIdentity, d BootDiskIdentity) map[string]any {
 	return map[string]any{"id": d.ID, "name": d.Name, "zone": b.selfLink(""), "status": "READY", "users": []string{b.selfLink("/instances/" + b.InstanceName)}}
 }
-func bootClients(t *testing.T, b BootResourceIdentity, fault string, cancel context.CancelFunc) (*http.Client, *http.Client, *int) {
+func bootClients(t *testing.T, b BootResourceIdentity, fault string, cancel context.CancelFunc, useTargetMetadata ...bool) (*http.Client, *http.Client, *int) {
 	t.Helper()
 	calls := 0
 	metadata := metadataClient()
@@ -40,6 +40,14 @@ func bootClients(t *testing.T, b BootResourceIdentity, fault string, cancel cont
 			t.Fatal("unsafe metadata request")
 		}
 		values := fixtureMetadataValues()
+		if len(useTargetMetadata) > 0 && useTargetMetadata[0] {
+			values["/computeMetadata/v1/project/project-id"] = b.Project
+			values["/computeMetadata/v1/project/numeric-project-id"] = b.ProjectNumber
+			values["/computeMetadata/v1/instance/zone"] = "projects/" + b.ProjectNumber + "/zones/" + b.Zone
+			values["/computeMetadata/v1/instance/id"] = b.InstanceID
+			disks, _ := json.Marshal([]map[string]any{{"deviceName": b.BootDisk.DeviceName, "index": 0, "interface": "SCSI", "mode": "READ_WRITE", "type": "PERSISTENT"}, {"deviceName": b.DataDisk.DeviceName, "index": 1, "interface": "SCSI", "mode": "READ_WRITE", "type": "PERSISTENT"}})
+			values["/computeMetadata/v1/instance/disks/"] = string(disks)
+		}
 		base := "/computeMetadata/v1/instance/service-accounts/" + b.ServiceAccount
 		values[base+"/email"] = b.ServiceAccount
 		values[base+"/scopes"] = "https://www.googleapis.com/auth/cloud-platform\n"

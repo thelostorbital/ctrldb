@@ -15,6 +15,7 @@ import (
 	"hash/crc32"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,7 +39,12 @@ func automationLockContentFixture(t *testing.T, fault string, cancel context.Can
 	t.Helper()
 	resources := bootIdentityFixture()
 	target := hostlock.Target{Project: resources.Project, ProjectNumber: resources.ProjectNumber, Environment: "example", Bucket: "example-control", BucketGeneration: "123456789", BucketCreatedAt: time.Now().UTC().Add(-time.Hour)}
-	metadata, api, _ := bootClients(t, resources, fault, cancel)
+	return automationLockContentForTargetFixture(t, fault, cancel, raw, target, resources)
+}
+
+func automationLockContentForTargetFixture(t *testing.T, fault string, cancel context.CancelFunc, raw []byte, target hostlock.Target, resources BootResourceIdentity) (hostlock.Target, BootResourceIdentity, *http.Client, *http.Client, *int) {
+	t.Helper()
+	metadata, api, _ := bootClients(t, resources, fault, cancel, true)
 	calls := 0
 	if fault == "held" {
 		raw = bytes.Replace(raw, []byte(`"state":"released"`), []byte(`"state":"held"`), 1)
@@ -76,7 +82,7 @@ func automationLockContentFixture(t *testing.T, fault string, cancel context.Can
 				value["extra"] = true
 			}
 		case 2, 4:
-			if r.URL.Path != bucketPath+"/o/"+target.ObjectName() || !strings.Contains(r.URL.EscapedPath(), "locks%2Fexample.json") || r.URL.Query().Get("fields") != automationLockFields || len(r.URL.Query()) != 1 {
+			if r.URL.Path != bucketPath+"/o/"+target.ObjectName() || !strings.Contains(r.URL.EscapedPath(), url.PathEscape(target.ObjectName())) || r.URL.Query().Get("fields") != automationLockFields || len(r.URL.Query()) != 1 {
 				t.Fatal("unbound current lock metadata lookup")
 			}
 			value = map[string]any{"bucket": target.Bucket, "name": target.ObjectName(), "generation": "999", "metageneration": "1", "size": strconv.Itoa(len(raw)), "crc32c": base64.StdEncoding.EncodeToString(checksum), "timeCreated": created}

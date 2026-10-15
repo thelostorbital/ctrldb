@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 // DiskGrowthReviewValidity bounds consent, not the recurring storage charge.
@@ -20,11 +21,7 @@ const DiskGrowthReviewValidity = 30 * time.Minute
 
 // DiskGrowthIdentity must be established from original creation/adoption
 // evidence and freshly re-read. Parsing an identity is not custody proof.
-type DiskGrowthIdentity struct {
-	Name      string    `json:"name"`
-	ID        string    `json:"id"`
-	CreatedAt time.Time `json:"createdAt"`
-}
+type DiskGrowthIdentity = vmmaintenance.Identity
 
 // DiskGrowthCost is reviewed proposal data. Execution must independently
 // reprice the whole deployment and the increment and enforce its cost policy.

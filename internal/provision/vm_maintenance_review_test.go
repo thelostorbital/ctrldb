@@ -30,7 +30,7 @@ func vmMaintenanceReviewFixture(t *testing.T) VMMaintenanceReview {
 		PreviousOperationID: g.ApplyOperationID, PreviousKind: "provision", PreviousCompletionSHA256: strings.Repeat("a", 64), Zone: g.Zone, MachineType: c.MachineType(), Instance: g.Instance, BootDisk: g.BootDisk, DataDisk: g.DataDisk,
 		BootSizeGiB: g.BootSizeGiB, BootType: g.BootType, DataSizeGiB: g.OldSizeGiB, DataType: g.DataType, DeviceName: g.DeviceName, Stack: g.Stack, MountPoint: g.MountPoint, FilesystemUUID: g.FilesystemUUID, OriginalVolumeSHA256: g.OriginalVolumeSHA256,
 		InstanceStatus: "RUNNING", DeletionProtection: true, EnrollmentSHA256: strings.Repeat("b", 64), ServiceEvidenceSHA256: strings.Repeat("c", 64), ResourceObservationSHA256: strings.Repeat("d", 64), RecoveryOperationID: g.RecoveryOperationID, RecoverySHA256: g.RecoverySHA256,
-		Cost:                 VMMaintenanceCost{"USD", g.Cost.Month, g.Cost.Seconds, 1000000, 500000, g.Cost.CurrentForecastSHA256, g.Cost.IncrementForecastSHA256, g.CreatedAt, g.ValidUntil},
+		Cost:                 VMMaintenanceCost{Currency: "USD", Month: g.Cost.Month, Seconds: g.Cost.Seconds, RunningMonthlyMicros: 1000000, RetainedMonthlyMicros: 500000, RunningForecastSHA256: g.Cost.CurrentForecastSHA256, RetainedForecastSHA256: g.Cost.IncrementForecastSHA256, ObservedAt: g.CreatedAt, ValidUntil: g.ValidUntil},
 		DowntimeAcknowledged: true, PITREnabled: true, PITRGapAcknowledged: true, RecurringChargesAcknowledged: true, ManualRecoveryOnFailure: true, CreatedAt: g.CreatedAt, ValidUntil: g.ValidUntil,
 	}
 }

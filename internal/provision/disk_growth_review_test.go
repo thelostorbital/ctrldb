@@ -24,7 +24,7 @@ func diskGrowthReviewFixture(t *testing.T) DiskGrowthReview {
 	at := request.Now.Add(time.Minute)
 	until := at.Add(20 * time.Minute)
 	identity := func(name, id string) DiskGrowthIdentity {
-		return DiskGrowthIdentity{name, id, request.Now.Add(time.Second)}
+		return DiskGrowthIdentity{Name: name, ID: id, CreatedAt: request.Now.Add(time.Second)}
 	}
 	return DiskGrowthReview{
 		Schema: "DiskGrowthReviewV1", Account: request.Account, Project: c.Project(), ProjectNumber: "123456789012", Environment: c.Environment(),

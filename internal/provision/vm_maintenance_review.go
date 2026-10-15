@@ -3,7 +3,6 @@
 package provision
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,95 +10,23 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 const VMMaintenanceReviewValidity = 30 * time.Minute
 
-// VMMaintenanceCost shows both running and retained infrastructure charges.
-// Stopping compute does not erase storage/network charges. These forecasts
-// must be independently repriced at execution; imported hashes prove no price.
-type VMMaintenanceCost struct {
-	Currency               string    `json:"currency"`
-	Month                  time.Time `json:"month"`
-	Seconds                int64     `json:"seconds"`
-	RunningMonthlyMicros   int64     `json:"runningMonthlyMicros"`
-	RetainedMonthlyMicros  int64     `json:"retainedMonthlyMicros"`
-	RunningForecastSHA256  string    `json:"runningForecastSha256"`
-	RetainedForecastSHA256 string    `json:"retainedForecastSha256"`
-	ObservedAt             time.Time `json:"observedAt"`
-	ValidUntil             time.Time `json:"validUntil"`
-}
-
-// VMMaintenanceReview describes one stop, start or restart of the same owned
-// single-node VM and disks. The executor must read the complete operation chain
-// and original creation records; hashes and names are not custody evidence.
-// Stop ends in TERMINATED. Start requires a verified preceding stop. Restart
-// retains one owner through shutdown, startup and renewed protection checks.
-type VMMaintenanceReview struct {
-	Schema                       string             `json:"schema"`
-	Action                       string             `json:"action"`
-	Account                      string             `json:"account"`
-	Project                      string             `json:"project"`
-	ProjectNumber                string             `json:"projectNumber"`
-	Environment                  string             `json:"environment"`
-	OperationID                  string             `json:"operationId"`
-	ApplyOperationID             string             `json:"applyOperationId"`
-	ApplyApprovalSHA256          string             `json:"applyApprovalSha256"`
-	ApplyApprovedAt              time.Time          `json:"applyApprovedAt"`
-	ApplyPlan                    json.RawMessage    `json:"applyPlan"`
-	PreviousOperationID          string             `json:"previousOperationId"`
-	PreviousKind                 string             `json:"previousKind"`
-	PreviousCompletionSHA256     string             `json:"previousCompletionSha256"`
-	PreviousGrowthOperationID    string             `json:"previousGrowthOperationId,omitempty"`
-	PreviousGrowthSHA256         string             `json:"previousGrowthSha256,omitempty"`
-	Zone                         string             `json:"zone"`
-	MachineType                  string             `json:"machineType"`
-	Instance                     DiskGrowthIdentity `json:"instance"`
-	BootDisk                     DiskGrowthIdentity `json:"bootDisk"`
-	DataDisk                     DiskGrowthIdentity `json:"dataDisk"`
-	BootSizeGiB                  int64              `json:"bootSizeGiB"`
-	BootType                     string             `json:"bootType"`
-	DataSizeGiB                  int64              `json:"dataSizeGiB"`
-	DataType                     string             `json:"dataType"`
-	DeviceName                   string             `json:"deviceName"`
-	Stack                        string             `json:"stack"`
-	MountPoint                   string             `json:"mountPoint"`
-	FilesystemUUID               string             `json:"filesystemUUID"`
-	OriginalVolumeSHA256         string             `json:"originalVolumeSha256"`
-	InstanceStatus               string             `json:"instanceStatus"`
-	DeletionProtection           bool               `json:"deletionProtection"`
-	BootDiskAutoDelete           bool               `json:"bootDiskAutoDelete"`
-	DataDiskAutoDelete           bool               `json:"dataDiskAutoDelete"`
-	EnrollmentSHA256             string             `json:"enrollmentSha256"`
-	ServiceEvidenceSHA256        string             `json:"serviceEvidenceSha256"`
-	ResourceObservationSHA256    string             `json:"resourceObservationSha256"`
-	RecoveryOperationID          string             `json:"recoveryOperationId"`
-	RecoverySHA256               string             `json:"recoverySha256"`
-	Cost                         VMMaintenanceCost  `json:"cost"`
-	DowntimeAcknowledged         bool               `json:"downtimeAcknowledged"`
-	PITREnabled                  bool               `json:"pitrEnabled"`
-	PITRGapAcknowledged          bool               `json:"pitrGapAcknowledged"`
-	RecurringChargesAcknowledged bool               `json:"recurringChargesAcknowledged"`
-	ManualRecoveryOnFailure      bool               `json:"manualRecoveryOnFailure"`
-	CreatedAt                    time.Time          `json:"createdAt"`
-	ValidUntil                   time.Time          `json:"validUntil"`
-}
+// VMMaintenanceReview is the shared wire proposal with full controller-side
+// validation of the embedded provisioning plan and reviewed lifecycle semantics.
+type VMMaintenanceReview vmmaintenance.Review
+type VMMaintenanceCost = vmmaintenance.Cost
 
 func ParseVMMaintenanceReview(raw []byte) (VMMaintenanceReview, error) {
 	fail := func() (VMMaintenanceReview, error) {
 		return VMMaintenanceReview{}, rejected("VM maintenance review invalid or noncanonical")
 	}
-	if len(raw) == 0 || len(raw) > MaxPlanBytes+(64<<10) {
-		return fail()
-	}
-	var r VMMaintenanceReview
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&r) != nil {
-		return fail()
-	}
-	canonical, err := json.Marshal(r)
-	if err != nil || !bytes.Equal(canonical, raw) || r.validate() != nil {
+	wire, err := vmmaintenance.Parse(raw)
+	r := VMMaintenanceReview(wire)
+	if err != nil || r.validate() != nil {
 		return fail()
 	}
 	return r, nil
@@ -217,7 +144,7 @@ func (r VMMaintenanceReview) validate() error {
 			return fail()
 		}
 	}
-	if !r.Cost.valid(r.CreatedAt, r.ValidUntil) {
+	if !validVMMaintenanceCost(r.Cost, r.CreatedAt, r.ValidUntil) {
 		return fail()
 	}
 	// Stop can reduce an already excessive running bill. Starting or restarting
@@ -228,7 +155,7 @@ func (r VMMaintenanceReview) validate() error {
 	return nil
 }
 
-func (c VMMaintenanceCost) valid(created, until time.Time) bool {
+func validVMMaintenanceCost(c VMMaintenanceCost, created, until time.Time) bool {
 	if c.Currency != "USD" || !growthUTC(c.Month) || c.Month.Day() != 1 || c.Month.Hour() != 0 || c.Month.Minute() != 0 || c.Month.Second() != 0 || c.Month.Nanosecond() != 0 {
 		return false
 	}

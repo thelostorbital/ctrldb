@@ -1,0 +1,91 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+)
+
+func TestVMMaintenanceHostRequestUsesLiveApprovedOwner(t *testing.T) {
+	for _, fault := range []string{"none", "nil owner", "canceled", "expired", "lost", "stopped", "foreign approval"} {
+		t.Run(fault, func(t *testing.T) {
+			a, r := vmMaintenanceApprovalFixture(t)
+			clock := &coordinatorClock{now: r.CreatedAt.Add(time.Second)}
+			store, err := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(clock.Now), r.Environment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := fixtureHolderV2()
+			holder.Account = r.Account
+			ticker := &controllableTicker{ticks: make(chan time.Time), stopped: make(chan struct{})}
+			manager, err := acquireApprovedDeploymentOwnership(DeploymentAcquisitionOptions{Context: context.Background(), Approval: a, Holder: holder, Directory: fixtureStateDirectory(t), Store: store, Revalidator: &deploymentAdmissionProbe{clock: clock}, CLIVersion: "v0.0.0-test"}, clock.Now, ticker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stopDeploymentManager(t, manager)
+			owner, err := bindDeploymentOwnership(context.Background(), manager, a.Scope(), clock.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch fault {
+			case "nil owner":
+				owner = nil
+			case "canceled":
+				cancel()
+			case "expired":
+				clock.Advance(30 * time.Minute)
+			case "lost":
+				owner.mu.Lock()
+				owner.lost = true
+				owner.mu.Unlock()
+			case "stopped":
+				stopDeploymentManager(t, manager)
+			case "foreign approval":
+				r.OperationID = "op-ffffffffffffffff"
+				raw, _ := json.Marshal(r)
+				digest, _ := r.SHA256()
+				a, err = PrepareVMMaintenanceApproval(raw, r.OperationID, r.Account, digest, r.Environment, r.CreatedAt)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, err := owner.VMMaintenanceHostRequest(ctx, a)
+			if fault != "none" {
+				if err == nil || raw != nil {
+					t.Fatal("unsafe request emitted", err)
+				}
+				return
+			}
+			parsed, err := hostoperation.ParseMaintenanceRequest(raw, clock.Now())
+			if err != nil || parsed.SHA256() == "" {
+				t.Fatal("host rejected approved live request", err)
+			}
+			var request hostoperation.MaintenanceRequest
+			if json.Unmarshal(raw, &request) != nil {
+				t.Fatal("request encoding")
+			}
+			if request.ValidUntil.After(owner.last.ValidUntil()) || request.ValidUntil.After(a.ValidUntil()) || request.ApprovalSHA256 != a.Scope().EnvelopeSHA256 || string(request.Lock) != string(owner.last.handle.Bytes) {
+				t.Fatal("request exceeds observed owner")
+			}
+			if _, err := hostoperation.ParseMaintenanceRequest(raw, request.ValidUntil); err == nil {
+				t.Fatal("expired request accepted")
+			}
+			// Caller-owned returned bytes cannot mutate either the approval or owner.
+			raw[0] = '!'
+			again, err := owner.VMMaintenanceHostRequest(ctx, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := hostoperation.ParseMaintenanceRequest(again, clock.Now()); err != nil {
+				t.Fatal("request aliased owner", err)
+			}
+		})
+	}
+}

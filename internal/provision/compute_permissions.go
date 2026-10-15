@@ -75,7 +75,7 @@ func instanceCreationPermissions(c config.ProvisioningConfiguration) []Permissio
 }
 
 // HostResourceReadRequirements describes only the native host's resource-identity
-// reads. It is not the complete host IAM policy or proof of effective access.
+// and environment-lock reads. It is not the complete host IAM policy or proof of effective access.
 // The attached identity, rather than the operator, must have these permissions.
 type HostResourceReadRequirements struct {
 	Principal string             `json:"principal"`
@@ -93,6 +93,8 @@ func hostResourceReads(c config.ProvisioningConfiguration) HostResourceReadRequi
 			{"compute.instances.get", "instance", c.Project(), c.Zone(), c.Instance(), "instance"},
 			{"compute.disks.get", "boot-disk", c.Project(), c.Zone(), c.Instance() + "-boot", "disk"},
 			{"compute.disks.get", "data-disk", c.Project(), c.Zone(), c.DataDisk(), "disk"},
+			{"storage.buckets.get", "control", c.Project(), "global", c.ControlBucket(), "bucket"},
+			{"storage.objects.get", "environment-lock", c.Project(), "global", c.ControlBucket() + "/locks/" + c.Environment() + ".json", "object"},
 		},
 	}
 }

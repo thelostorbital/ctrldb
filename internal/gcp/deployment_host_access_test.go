@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,13 +118,18 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 	if (err == nil) != success || (len(result.HostReadBinding.JSON()) > 0) != success || state.HostReadRole == nil {
 		t.Fatal("host access outcome", err, state.Events)
 	}
-	if (state.HostReadPolicy != nil) != (success || fault == "network-instance-access-uncertain") {
+	if (state.HostReadPolicy != nil) != (success || fault == "network-instance-access-uncertain" || fault == "network-instance-access-bucket-denied" || fault == "network-instance-access-lock-denied") {
 		t.Fatal("unauthorized policy write", state.Events)
 	}
 	if fault == "network-instance-access-uncertain" && len(response) == 0 {
 		t.Fatal("lost policy response")
 	}
 	if success {
+		for _, permission := range []string{"storage.buckets.get", "storage.objects.get"} {
+			if !slices.Contains(state.Events, "host-control-read:"+permission) {
+				t.Fatal("host lock read permission was not verified")
+			}
+		}
 		policyRaw, _ := json.Marshal(state.HostReadPolicy)
 		policy, parseErr := iamParsePolicy(policyRaw)
 		if parseErr != nil || len(policy.Bindings) != 2 {
@@ -184,6 +190,42 @@ func TestHostReadPolicyMergePreservesUnrelatedGrants(t *testing.T) {
 			changed.Binding, _ = json.Marshal(binding)
 			if changed.valid() {
 				t.Fatal("unsafe policy delta accepted")
+			}
+		})
+	}
+}
+
+func TestHostReadConditionRestrictsControlAccessToOneLock(t *testing.T) {
+	plan, _, _ := plannedCostFixture(t)
+	requests, err := plan.HostAccessRequests(fixedClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var binding provision.HostReadBindingBody
+	if json.Unmarshal(requests[1].Body, &binding) != nil {
+		t.Fatal("binding")
+	}
+	expression := binding.Condition.Expression
+	if !validHostReadCondition("example-project", expression) {
+		t.Fatal("reviewed condition refused")
+	}
+	matches := hostReadQuoted.FindAllStringSubmatch(expression, -1)
+	bucket, object := matches[8][1], matches[10][1]
+	for name, changed := range map[string]string{
+		"unconditional":            expression + " || true",
+		"bucket-prefix":            strings.ReplaceAll(expression, "resource.name == '"+bucket+"'", "resource.name.startsWith('"+bucket+"')"),
+		"object-prefix":            strings.ReplaceAll(expression, "resource.name == '"+object+"'", "resource.name.startsWith('"+object+"')"),
+		"other-object-bucket":      strings.ReplaceAll(expression, object, "projects/_/buckets/example-foreign/objects/locks/example.json"),
+		"policy-object":            strings.ReplaceAll(expression, "/objects/locks/", "/objects/policy/"),
+		"object-suffix":            strings.ReplaceAll(expression, object, object+"/extra"),
+		"invalid-environment":      strings.ReplaceAll(expression, object, bucket+"/objects/locks/../example.json"),
+		"wrong-service":            strings.ReplaceAll(expression, "'storage.googleapis.com'", "'compute.googleapis.com'"),
+		"wrong-type":               strings.ReplaceAll(expression, "storage.googleapis.com/Object", "storage.googleapis.com/Bucket"),
+		"project-qualified-bucket": strings.ReplaceAll(expression, "projects/_/buckets/", "projects/example-project/buckets/"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if changed == expression || validHostReadCondition("example-project", changed) {
+				t.Fatal("broadened or malformed control read accepted")
 			}
 		})
 	}

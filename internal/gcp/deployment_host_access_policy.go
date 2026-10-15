@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"regexp"
 	"slices"
@@ -176,6 +177,16 @@ func (p *approvedPrivateNetwork) verifyHostBinding(ctx context.Context, common c
 		name := "projects/" + common.project + "/zones/" + common.zone + "/" + collection + "/" + resource.id
 		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-read-binding", Principal: principal, Permission: resource.permission, FullResourceName: "//compute.googleapis.com/" + name, ResourceName: name, ResourceService: "compute.googleapis.com", ResourceType: "compute.googleapis.com/" + resource.kind}, Expectation: backupAccessGranted})
 	}
+	lock, err := control.LockObjectName(p.owner.store.approval.Scope().Environment)
+	if err != nil {
+		return canonical, errHostAccess
+	}
+	bucket := "projects/_/buckets/" + p.owner.store.original.Identity.Name
+	for _, resource := range []struct{ kind, name, permission string }{{"Bucket", bucket, "storage.buckets.get"}, {"Object", bucket + "/objects/" + lock.String(), "storage.objects.get"}} {
+		// GCS troubleshooting names the bucket as the full resource even when
+		// evaluating an exact object in the condition context.
+		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-read-binding", Principal: principal, Permission: resource.permission, FullResourceName: "//storage.googleapis.com/" + bucket, ResourceName: resource.name, ResourceService: "storage.googleapis.com", ResourceType: "storage.googleapis.com/" + resource.kind}, Expectation: backupAccessGranted})
+	}
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
 		decisions, err := reader.readDecisions(ctx, probes)
@@ -195,10 +206,10 @@ var hostReadQuoted = regexp.MustCompile(`'([^']*)'`)
 
 func validHostReadCondition(project, expression string) bool {
 	matches := hostReadQuoted.FindAllStringSubmatch(expression, -1)
-	if len(matches) != 6 {
+	if len(matches) != 11 {
 		return false
 	}
-	values := make([]string, 6)
+	values := make([]string, 11)
 	for i, m := range matches {
 		values[i] = m[1]
 	}
@@ -220,5 +231,19 @@ func validHostReadCondition(project, expression string) bool {
 		return false
 	}
 	expected := "resource.service == 'compute.googleapis.com' && ((resource.type == 'compute.googleapis.com/Instance' && resource.name == '" + values[2] + "') || (resource.type == 'compute.googleapis.com/Disk' && resource.name in ['" + values[4] + "', '" + values[5] + "']))"
+	if values[6] != "storage.googleapis.com" || values[7] != "storage.googleapis.com/Bucket" || values[9] != "storage.googleapis.com/Object" {
+		return false
+	}
+	bucket := strings.TrimPrefix(values[8], "projects/_/buckets/")
+	if values[8] != "projects/_/buckets/"+bucket || !storageBucketNamePattern.MatchString(bucket) {
+		return false
+	}
+	prefix := values[8] + "/objects/locks/"
+	environment := strings.TrimSuffix(strings.TrimPrefix(values[10], prefix), ".json")
+	lock, err := control.LockObjectName(environment)
+	if err != nil || values[10] != values[8]+"/objects/"+lock.String() {
+		return false
+	}
+	expected = "(" + expected + ") || (resource.service == 'storage.googleapis.com' && ((resource.type == 'storage.googleapis.com/Bucket' && resource.name == '" + values[8] + "') || (resource.type == 'storage.googleapis.com/Object' && resource.name == '" + values[10] + "')))"
 	return expression == expected
 }

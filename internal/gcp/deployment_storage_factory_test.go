@@ -252,6 +252,16 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if (state.Fault == "owner-permission" || (state.Fault == "policy-permission" && strings.Contains(probe.ResourceName, "/objects/policy/"))) && probe.Permission == "storage.objects.create" {
 				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 			}
+			if probe.StepID == "host-read-binding" && strings.HasPrefix(probe.Permission, "storage.") {
+				if probe.FullResourceName != "//storage.googleapis.com/"+strings.Split(probe.ResourceName, "/objects/")[0] || !strings.HasSuffix(probe.Principal, ".iam.gserviceaccount.com") {
+					t.Fatal("host control read probe identity")
+				}
+				state.Events = append(state.Events, "host-control-read:"+probe.Permission)
+				persist()
+				if (state.Fault == "network-instance-access-bucket-denied" && probe.Permission == "storage.buckets.get") || (state.Fault == "network-instance-access-lock-denied" && probe.Permission == "storage.objects.get") {
+					overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+				}
+			}
 			// IAM evaluation of the new control bucket lags once, then grants.
 			if state.Fault == "ownership-transient" && !state.TransientDenied && probe.Permission == "storage.objects.create" && strings.Contains(probe.ResourceName, "/objects/locks/") {
 				overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
@@ -385,7 +395,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 }
 
 func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
-	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control", "ownership-transient"})
+	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance-access-bucket-denied", "network-instance-access-lock-denied", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control", "ownership-transient"})
 }
 func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, faults []string) {
 	var executor *provision.HostExecutorReview

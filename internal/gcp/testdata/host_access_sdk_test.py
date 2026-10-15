@@ -22,7 +22,7 @@ spec = importlib.util.spec_from_file_location("bridge", Path(__file__).parent.pa
 bridge = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bridge)
 
-ROLE = dict(roleId="ctrldbHostRead_example", role=dict(title="CtrlDB host resource observer", description="ctrldb-provision/v1 review=" + "a" * 64, includedPermissions=["compute.disks.get", "compute.instances.get"], stage="GA"))
+ROLE = dict(roleId="ctrldbHostRead_example", role=dict(title="CtrlDB host resource observer", description="ctrldb-provision/v1 review=" + "a" * 64, includedPermissions=["compute.disks.get", "compute.instances.get", "storage.buckets.get", "storage.objects.get"], stage="GA"))
 POLICY = dict(bindings=[dict(role="roles/viewer", members=["user:other@example.invalid"])], etag="AQAB", version=3)
 
 class HTTP:

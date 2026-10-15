@@ -38,6 +38,9 @@ type networkProvisioningWire struct {
 
 type provisioningManifestWire struct {
 	Spec struct {
+		Control struct {
+			StateBucket string `json:"stateBucket"`
+		} `json:"control"`
 		Policy struct {
 			PlanValidity string      `json:"planValidity"`
 			MonthlyCost  json.Number `json:"costCeilingUSDPerMonth"`
@@ -244,7 +247,9 @@ func provisioningError(reason string) error {
 func (c ProvisioningConfiguration) Manifest() ManifestDocument {
 	return ManifestDocument{identity: c.document.Identity(), normalizedJSON: c.document.JSON()}
 }
-func (c ProvisioningConfiguration) Revision() string    { return c.revision }
+func (c ProvisioningConfiguration) Revision() string      { return c.revision }
+func (c ProvisioningConfiguration) ControlBucket() string { return c.wire.Spec.Control.StateBucket }
+
 func (c ProvisioningConfiguration) Environment() string { return c.document.Identity().Metadata.Name }
 func (c ProvisioningConfiguration) Project() string     { return c.wire.Spec.GCP.Project }
 func (c ProvisioningConfiguration) Region() string      { return c.wire.Spec.GCP.Region }

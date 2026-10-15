@@ -372,8 +372,13 @@ Host grants, activation and live VM attachment/cleanup acceptance remain
 unfinished. Public provision apply remains disabled.
 
 The internal VM continuation can create a dedicated host observer role containing
-only `compute.instances.get` and `compute.disks.get`. Its reviewed project binding
-is limited by resource service, type, zone and the exact VM/two disk names. The
+`compute.instances.get`, `compute.disks.get`, `storage.buckets.get` and
+`storage.objects.get`. Its reviewed project binding limits compute reads by
+service, type, zone and the exact VM/two disk names. Storage reads are limited
+to the manifest control bucket metadata and `locks/<environment>.json` in that
+bucket; this role grants no storage listing or writes. Plans made before these
+control reads were included must be regenerated. The grant enables observation;
+it does not by itself establish exclusion between host automation and an operator. The
 controller refuses an existing role or host project grant, preserves unrelated
 project bindings, and uses the observed policy etag and a bindings-only update
 (with policy version) so audit settings are not overwritten. It rechecks the

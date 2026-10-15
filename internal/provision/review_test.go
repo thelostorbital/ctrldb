@@ -324,6 +324,8 @@ func TestDeploymentReviewRequiresAttachedHostResourceReads(t *testing.T) {
 		{"compute.instances.get", "instance", c.Project(), c.Zone(), c.Instance(), "instance"},
 		{"compute.disks.get", "boot-disk", c.Project(), c.Zone(), c.Instance() + "-boot", "disk"},
 		{"compute.disks.get", "data-disk", c.Project(), c.Zone(), c.DataDisk(), "disk"},
+		{"storage.buckets.get", "control", c.Project(), "global", c.ControlBucket(), "bucket"},
+		{"storage.objects.get", "environment-lock", c.Project(), "global", c.ControlBucket() + "/locks/" + c.Environment() + ".json", "object"},
 	}
 	for _, candidate := range []Plan{plan, parsed} {
 		view, err := candidate.Review(request.Now)

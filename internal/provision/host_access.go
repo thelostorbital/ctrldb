@@ -10,7 +10,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/config"
 )
 
-// HostReadRoleID names the deployment's two-permission resource observer role.
+// HostReadRoleID names the deployment's scoped resource observer role.
 // It grants no access until the separately reviewed conditional binding exists.
 func HostReadRoleID(c config.ProvisioningConfiguration) string {
 	return "ctrldbHostRead_" + strings.ReplaceAll(strings.SplitN(c.HostServiceAccount(), "@", 2)[0], "-", "_")
@@ -42,11 +42,13 @@ func renderHostAccessRequests(c config.ProvisioningConfiguration, marker string)
 	}
 	role := HostReadRoleBody{RoleID: HostReadRoleID(c)}
 	role.Role.Title, role.Role.Description, role.Role.Stage = "CtrlDB host resource observer", marker, "GA"
-	role.Role.IncludedPermissions = []string{"compute.disks.get", "compute.instances.get"}
+	role.Role.IncludedPermissions = []string{"compute.disks.get", "compute.instances.get", "storage.buckets.get", "storage.objects.get"}
 	binding := HostReadBindingBody{Role: "projects/" + c.Project() + "/roles/" + role.RoleID, Members: []string{"serviceAccount:" + c.HostServiceAccount()}}
 	binding.Condition.Title, binding.Condition.Description = "ctrldb-host-resource-observer", marker
 	base := "projects/" + c.Project() + "/zones/" + c.Zone()
 	binding.Condition.Expression = "resource.service == 'compute.googleapis.com' && ((resource.type == 'compute.googleapis.com/Instance' && resource.name == '" + base + "/instances/" + c.Instance() + "') || (resource.type == 'compute.googleapis.com/Disk' && resource.name in ['" + base + "/disks/" + c.Instance() + "-boot', '" + base + "/disks/" + c.DataDisk() + "']))"
+	bucket := "projects/_/buckets/" + c.ControlBucket()
+	binding.Condition.Expression = "(" + binding.Condition.Expression + ") || (resource.service == 'storage.googleapis.com' && ((resource.type == 'storage.googleapis.com/Bucket' && resource.name == '" + bucket + "') || (resource.type == 'storage.googleapis.com/Object' && resource.name == '" + bucket + "/objects/locks/" + c.Environment() + ".json')))"
 	a, err := json.Marshal(role)
 	if err != nil {
 		return nil, err

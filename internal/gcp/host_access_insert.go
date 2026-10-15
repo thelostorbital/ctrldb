@@ -36,7 +36,7 @@ func (t sdkHostAccessTarget) valid() bool {
 			return false
 		}
 		var b provision.HostReadRoleBody
-		if decodeProviderJSON(t.Body, &b, false) != nil || !iamRoleIDPattern.MatchString(b.RoleID) || !strings.HasPrefix(b.RoleID, "ctrldbHostRead_") || b.Role.Title != "CtrlDB host resource observer" || !provisionedNetworkDescription.MatchString(b.Role.Description) || b.Role.Stage != "GA" || !slices.Equal(b.Role.IncludedPermissions, []string{"compute.disks.get", "compute.instances.get"}) {
+		if decodeProviderJSON(t.Body, &b, false) != nil || !iamRoleIDPattern.MatchString(b.RoleID) || !strings.HasPrefix(b.RoleID, "ctrldbHostRead_") || b.Role.Title != "CtrlDB host resource observer" || !provisionedNetworkDescription.MatchString(b.Role.Description) || b.Role.Stage != "GA" || !slices.Equal(b.Role.IncludedPermissions, []string{"compute.disks.get", "compute.instances.get", "storage.buckets.get", "storage.objects.get"}) {
 			return false
 		}
 		raw, _ := json.Marshal(b)

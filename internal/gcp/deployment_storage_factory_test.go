@@ -443,6 +443,20 @@ func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance-access-bucket-denied", "network-instance-access-lock-denied", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control", "ownership-transient"})
 }
 func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, faults []string) {
+	runApprovedStorageFactoryWithApply(t, artifacts, faults, nil)
+}
+
+// deploymentApplySDKFixture supplies reviewed inputs and synthetic provider state;
+// a public apply test owns the controller call instead of invoking stages directly.
+type deploymentApplySDKFixture struct {
+	Client  *ReadClient
+	Plan    provision.Plan
+	Options DeploymentApplyOptions
+	State   storageFactorySDKState
+	Path    string
+}
+
+func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostFixture, faults []string, apply func(*testing.T, deploymentApplySDKFixture)) {
 	var executor *provision.HostExecutorReview
 	if artifacts != nil {
 		executor = &artifacts.Review
@@ -528,6 +542,13 @@ func runApprovedStorageFactory(t *testing.T, artifacts *deploymentHostFixture, f
 			}
 			keepStateDirectory(t, local)
 			holder := control.BootstrapHolderV1{Account: r.Account, WorkstationID: "ws-" + strings.Repeat("a", 32), Hostname: "example-host", PID: 123, SessionID: strings.Repeat("b", 32)}
+			if apply != nil {
+				if artifacts == nil {
+					t.Fatal("public apply requires host artifacts")
+				}
+				apply(t, deploymentApplySDKFixture{Client: c, Plan: p, State: state, Path: path, Options: DeploymentApplyOptions{Approval: a, Cost: parts, Seconds: 2592000, Directory: directory, Holder: holder, Version: "0.1.1", Executable: artifacts.Executable, Archive: artifacts.Archive, Key: artifacts.Key, Runtime: runtimeFixturePayload{}}})
+				return
+			}
 			value, err := createApprovedDeploymentStorage(context.Background(), c, runtime, a, parts, 2592000, directory, holder)
 			raw, readErr := os.ReadFile(path)
 			if readErr != nil || json.Unmarshal(raw, &state) != nil {

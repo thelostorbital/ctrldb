@@ -906,6 +906,13 @@ ledger again under its maintenance gate and held cloud owner, then refuses an
 intent if its digest differs from the review. The original MongoDB and PBM
 creation/start receipts are independently checked and retained as service
 identity evidence; the ledger digest does not replace those checks.
+For an original-VM review, the controller can obtain that ledger digest through
+an existing pinned SSH inspection after fresh project identity, OS Login profile
+and original numeric host-key checks. The command requires the original control
+bucket and attached-VM identity preflight before the guest inspection runs.
+This read-only preview requires an already issued short-lived credential and
+grants no cloud ownership. Execution must repeat the host inspection under its
+approved, continuously held cloud lock.
 An active host session may append `maintenance/refresh-000001.json` and higher
 sequential records only while its old request is live and a newer request for
 the same review and acquisition has been independently checked against the

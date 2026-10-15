@@ -18,8 +18,9 @@ import (
 var errAutomationQuiescence = errors.New("host automation quiescence unavailable; preserve ownership and investigate")
 
 // AutomationQuiescenceInspection comes only from a fresh pinned SSH command.
-// It cannot recreate cloud ownership, and is usable only by a controller that
-// already holds the environment lock and retains it through its operation.
+// It cannot recreate cloud ownership. A preview may use it as a short-lived
+// read-only input; execution must repeat it while continuously owning the
+// environment lock.
 type AutomationQuiescenceInspection struct {
 	report                 hostoperation.AutomationQuiescenceObservation
 	observedAt, validUntil time.Time
@@ -31,6 +32,8 @@ func (v AutomationQuiescenceInspection) Matches(grant *hostoperation.SignedBootA
 func (v AutomationQuiescenceInspection) ObservedAt() time.Time { return v.observedAt }
 func (v AutomationQuiescenceInspection) ValidUntil() time.Time { return v.validUntil }
 func (v AutomationQuiescenceInspection) JSON() []byte          { raw, _ := json.Marshal(v.report); return raw }
+func (v AutomationQuiescenceInspection) RecordsSHA256() string { return v.report.RecordsSHA256 }
+func (v AutomationQuiescenceInspection) CompletedRuns() int    { return v.report.CompletedRuns }
 
 func validAutomationQuiescenceReport(r hostoperation.AutomationQuiescenceObservation, grant *hostoperation.SignedBootAuthorization, storageSHA string, started, now time.Time) bool {
 	if grant == nil {

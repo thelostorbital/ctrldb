@@ -34,7 +34,19 @@ func TestApplyApprovedDeploymentHostDisconnectThroughSDK(t *testing.T) {
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, verifyPublicApplyHostDisconnect)
 }
 
+func TestApplyApprovedDeploymentInitializedDisconnectThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
+		verifyPublicApplyDisconnect(t, f, true)
+	})
+}
+
 func verifyPublicApplyHostDisconnect(t *testing.T, f deploymentApplySDKFixture) {
+	t.Helper()
+	verifyPublicApplyDisconnect(t, f, false)
+}
+
+func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, initialized bool) {
 	t.Helper()
 	scriptResponse(t, f.State.SDK, "secrets_list", "[]", 0)
 	inputs, err := f.Plan.HostBootstrap(time.Now().UTC())
@@ -137,7 +149,9 @@ func verifyPublicApplyHostDisconnect(t *testing.T, f deploymentApplySDKFixture) 
 		nic := state.Instance["networkInterfaces"].([]any)[0].(map[string]any)
 		guest.PrivateAddress = nic["networkIP"].(string)
 		served = make(chan error, 1)
-		go func() { served <- servePublicApplyUntilDisconnect(listener, server, state.Installation, guest) }()
+		go func() {
+			served <- servePublicApplyUntilDisconnect(listener, server, state.Installation, guest, initialized)
+		}()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
@@ -190,8 +204,21 @@ func verifyPublicApplyHostDisconnect(t *testing.T, f deploymentApplySDKFixture) 
 		Progress control.DeploymentHostSessionProgress
 		Verified map[string][]byte
 	}
-	if err != nil || json.Unmarshal(outcomeRaw, &outcome) != nil || outcome.Schema != "DeploymentHostSessionOutcomeV1" || !outcome.Progress.AdmissionDispatched || !outcome.Progress.ClaimRecorded || outcome.Progress.Initialized || outcome.Progress.Activated || outcome.Progress.ProtectionCompleted != 0 || len(outcome.Verified) != 0 {
+	if err != nil || json.Unmarshal(outcomeRaw, &outcome) != nil || outcome.Schema != "DeploymentHostSessionOutcomeV1" || !outcome.Progress.AdmissionDispatched || !outcome.Progress.ClaimRecorded || outcome.Progress.Initialized != initialized || outcome.Progress.ProtectionReady || outcome.Progress.Activated || outcome.Progress.ProtectionCompleted != 0 || len(outcome.Verified) != 0 {
 		t.Fatal("disconnect outcome lost partial progress", err, outcome.Progress)
+	}
+	initializedPath := filepath.Join(f.Options.Directory.Path(), "host-admission-"+operation+".initialized.json")
+	milestoneRaw, milestoneErr := os.ReadFile(initializedPath)
+	if initialized {
+		var milestone struct {
+			Schema string                        `json:"schema"`
+			Frame  hostoperation.ControllerFrame `json:"frame"`
+		}
+		if milestoneErr != nil || json.Unmarshal(milestoneRaw, &milestone) != nil || milestone.Schema != "DeploymentHostMilestoneV1" || milestone.Frame.Kind != "initialized" || len(milestone.Frame.Document) == 0 {
+			t.Fatal("initialization milestone missing", milestoneErr)
+		}
+	} else if !errors.Is(milestoneErr, os.ErrNotExist) {
+		t.Fatal("uninitialized host left initialization evidence", milestoneErr)
 	}
 	terminal := &deploymentWriteJournalFiles{directory: f.Options.Directory, prefix: "deployment-storage-admission-" + operation}
 	if _, err := os.Stat(terminal.path("deployment-terminal-result")); !errors.Is(err, os.ErrNotExist) {
@@ -206,7 +233,7 @@ func verifyPublicApplyHostDisconnect(t *testing.T, f deploymentApplySDKFixture) 
 	}
 }
 
-func servePublicApplyUntilDisconnect(listener net.Listener, server *ssh.ServerConfig, artifacts *deploymentHostFixture, guest hosttransport.GuestIdentity) error {
+func servePublicApplyUntilDisconnect(listener net.Listener, server *ssh.ServerConfig, artifacts *deploymentHostFixture, guest hosttransport.GuestIdentity, initialized bool) error {
 	var installation hosttransport.BootstrapReceipt
 	var volume hosttransport.VolumeReceipt
 	var runtime hostoperation.RuntimeTransferReceipt
@@ -230,7 +257,7 @@ func servePublicApplyUntilDisconnect(listener net.Listener, server *ssh.ServerCo
 		case pass < 9:
 			err = serveHostEnrollment(conn, server, pass-6, false, guest, &enrollment, &enrollmentReceipt, runnerInputs)
 		default:
-			err = serveHostSession(conn, server, enrollment.RunnerInput, ed25519.PublicKey(enrollment.PublicKey), 2)
+			err = serveHostSessionWithInitialization(conn, server, enrollment.RunnerInput, ed25519.PublicKey(enrollment.PublicKey), 2, initialized)
 		}
 		if err != nil {
 			return fmt.Errorf("session %d: %w", pass, err)

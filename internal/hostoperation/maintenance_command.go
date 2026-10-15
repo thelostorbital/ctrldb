@@ -62,7 +62,9 @@ func MaintenanceCommandSigningBytes(command []byte) []byte {
 	return append([]byte("CtrlDB Host VM Maintenance Command V1\n"), command...)
 }
 
-func parseMaintenanceCommand(raw []byte, key ed25519.PublicKey, now time.Time) (MaintenanceCommand, string, error) {
+// VerifyMaintenanceCommand authenticates detached command bytes only. It does
+// not establish live ownership, a session sequence or permission for an effect.
+func VerifyMaintenanceCommand(raw []byte, key ed25519.PublicKey, now time.Time) (MaintenanceCommand, string, error) {
 	fail := func() (MaintenanceCommand, string, error) { return MaintenanceCommand{}, "", ErrMaintenanceRequest }
 	if len(key) != ed25519.PublicKeySize || len(raw) == 0 || len(raw) > MaxMaintenanceCommandBytes || now.IsZero() || now.Location() != time.UTC {
 		return fail()

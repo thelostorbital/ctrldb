@@ -90,7 +90,7 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 	if ctx == nil || ctx.Err() != nil || p.failed || p.execute == nil || !p.request.fresh(now) || !p.keyUnchanged() {
 		return fail()
 	}
-	command, digest, err := parseMaintenanceCommand(raw, p.key, now)
+	command, digest, err := VerifyMaintenanceCommand(raw, p.key, now)
 	if err != nil || command.OperationID != p.request.review.OperationID || command.RequestSHA256 != p.request.SHA256() ||
 		command.ChallengeNonce != p.challenge.Nonce || command.Sequence != p.sequence+1 || command.PreviousSHA256 != p.previous ||
 		command.IssuedAt.Before(p.challenge.IssuedAt) || command.ValidUntil.After(p.request.request.ValidUntil) || !p.accepts(command.Kind) {
@@ -134,11 +134,17 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 }
 
 func (p *maintenanceProtocol) accepts(kind string) bool {
+	return MaintenanceCommandAllowed(p.stage, kind)
+}
+
+// MaintenanceCommandAllowed describes wire ordering only; it grants no host or
+// provider authority. Both peers use this fixed sequence.
+func MaintenanceCommandAllowed(stage int, kind string) bool {
 	if kind == "refresh" {
-		return p.stage > 0 && p.stage < 9
+		return stage > 0 && stage < 9
 	}
 	stages := [...]string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes", "provider-boundary", "stop-services", "stop-engine", "finish"}
-	return p.stage >= 0 && p.stage < len(stages) && kind == stages[p.stage]
+	return stage >= 0 && stage < len(stages) && kind == stages[stage]
 }
 
 // Caller holds p.mu. Closing capabilities never clears the durable fence.

@@ -28,6 +28,12 @@ type MaintenanceRefreshRecord struct {
 // authenticated controller message for the same approval and unbroken cloud
 // acquisition. Neither the old journal nor a matching later provider state
 // can extend an expired request or adopt a new acquisition.
+// CanRefresh checks detached request continuity. Callers must separately
+// authenticate the next envelope and independently retain the live cloud owner.
+func (previous ParsedMaintenanceRequest) CanRefresh(next ParsedMaintenanceRequest, now time.Time) bool {
+	return validMaintenanceRefresh(previous, next, now)
+}
+
 func validMaintenanceRefresh(previous, next ParsedMaintenanceRequest, now time.Time) bool {
 	return now.Location() == time.UTC && previous.fresh(now) && next.fresh(now) &&
 		previous.binding == next.binding && bytes.Equal(previous.request.Review, next.request.Review) &&

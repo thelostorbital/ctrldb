@@ -1151,3 +1151,21 @@ it is not a VM-operation result or a fence-release permit. The fixed agent
 command `run-maintenance-session` requires root Linux AMD64,
 stamped release trust, an original root-owned stack and the enrolled controller
 key pin. Controller SSH orchestration is not yet exposed.
+
+The maintenance SSH transport opens only the fixed agent stream, behind the
+original-VM control-read check. It snapshots the enrolled controller key,
+signed request and control target, and binds them to the original boot grant,
+release and numeric VM/disk identities. The host challenge must match that
+request and its exact expiry. Each exchange verifies the command signature,
+sequence, preceding result digest, response schema, request digest and timestamps.
+A required stage-specific receipt validator must accept the detached receipt
+before the transport advances; SSH authenticity alone is not recovery proof.
+
+An idle request expires even while the SSH connection remains open. A signed
+same-acquisition refresh replaces its request deadline; receipt rejection,
+cancellation, lost replies or malformed responses permanently close the session.
+`finish` additionally requires EOF with no trailing bytes and a successful SSH
+exit. Copies share the same revoked state. This transport neither signs commands
+nor acquires an owner, records controller effect intents, reconnects or retries.
+The provider workflow must supply continuous ownership and those durable records;
+that orchestration and the public VM-operation CLI remain incomplete.

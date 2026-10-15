@@ -17,8 +17,12 @@ const RestoreWorkflowID = "WF-RESTORE-01"
 // disk and its XFS filesystem under a separate, current approval.
 const DiskGrowthWorkflowID = "WF-DISK-GROWTH-01"
 
+// VMMaintenanceWorkflowID identifies one database-aware stop, start or restart
+// of an existing VM under a separate approval and continuous ownership.
+const VMMaintenanceWorkflowID = "WF-VM-MAINTENANCE-01"
+
 // DeploymentWorkflowID reports whether id names an operation that may hold a
 // deployment environment lock. The set is closed; unknown ids fail closed.
 func DeploymentWorkflowID(id string) bool {
-	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID || id == DiskGrowthWorkflowID
+	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID || id == DiskGrowthWorkflowID || id == VMMaintenanceWorkflowID
 }

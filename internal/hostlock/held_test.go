@@ -72,7 +72,7 @@ func TestHeldHostReaderMatchesProductionWriterAndRenewal(t *testing.T) {
 	if original.SHA256() != hex.EncodeToString(sum[:]) {
 		t.Fatal("input alias")
 	}
-	for _, workflow := range []string{domain.ProvisioningWorkflowID, domain.RestoreWorkflowID, domain.TeardownWorkflowID} {
+	for _, workflow := range []string{domain.ProvisioningWorkflowID, domain.RestoreWorkflowID, domain.TeardownWorkflowID, domain.VMMaintenanceWorkflowID} {
 		r.WorkflowID = workflow
 		_, data, err := control.SealLockRecordV2(r)
 		if err != nil {

@@ -100,7 +100,16 @@ func pbmStorageFindCommand() bson.D {
 
 func parsePBMStorage(result, hello bson.Raw, id Identity, desired host.PBMStorageConfiguration, now time.Time) (PBMStorageSnapshot, error) {
 	expected, err := expectedPBMStorage(desired)
-	if err != nil || verifyHello(hello, id) != nil {
+	if err != nil {
+		return PBMStorageSnapshot{}, errStorageObservation
+	}
+	return parsePBMStorageExpected(result, hello, id, desired, expected, now)
+}
+
+// Only package-owned maintenance code may provide a different exact projection.
+// The ordinary observer always uses the original approved configuration above.
+func parsePBMStorageExpected(result, hello bson.Raw, id Identity, desired host.PBMStorageConfiguration, expected bson.Raw, now time.Time) (PBMStorageSnapshot, error) {
+	if verifyHello(hello, id) != nil {
 		return PBMStorageSnapshot{}, errStorageObservation
 	}
 	ct, err := clusterClock(hello, now)

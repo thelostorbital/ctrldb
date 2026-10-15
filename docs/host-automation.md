@@ -5,7 +5,9 @@ original running engine, in the persistent unit directory. They run fixed
 commands of the installed signed release; nothing is configurable on the host.
 
 - `<stack>-boot.service` is the verified boot guard. It runs
-  `ctrldb-agent inspect-boot` and then starts the stack engine, once per boot
+  `ctrldb-agent boot-start` once per boot. The one agent invocation retains
+  the automation gate and original host custody while it references and starts
+  the stack engine through native systemd D-Bus
   (enabled for `multi-user.target`).
 - `<stack>-health.timer` and `.service` run `ctrldb-agent publish-health` two
   minutes after boot and then every five minutes.
@@ -22,7 +24,14 @@ certificate or a replaced release — the database does not start. The health
 publisher then cannot publish either, and the critical `vm_heartbeat` absence
 alert opens. Investigate with `ctrldb-agent inspect-boot` and
 `ctrldb-agent inspect-health`; do not start the engine by hand to work around a
-failed guard.
+failed guard. The guard also refuses held cloud ownership, an outstanding VM
+maintenance fence, incomplete original activation, a changed systemd definition,
+or an incomplete prior boot journal. It records each manager outcome before
+continuing and requires MongoDB and PBM health before marking a boot complete.
+A failed or ambiguous boot is left for manual investigation, without an automatic
+retry or journal deletion.
+Health publication and backup dispatch require that completed record on later
+boots, so a timer firing while the guard is still starting cannot resume work.
 
 ## Health publication
 
@@ -106,5 +115,5 @@ at the earliest. The forecast does not price those charges, so installation
 refuses from that date.
 
 **Verification status:** unit, fixture, SDK-serialization and loopback tests
-cover these paths. Native Linux execution, reboot behaviour and delivered alerts
+cover these paths. Native Linux execution, repeated reboot behaviour and delivered alerts
 still need disposable live acceptance.

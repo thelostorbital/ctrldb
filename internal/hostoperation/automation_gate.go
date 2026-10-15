@@ -88,10 +88,11 @@ type automationDispatchGuard struct {
 	gate        *automationGate
 	observation automationLockObservation
 	target      hostlock.Target
+	database    *enrolledDatabase
 }
 
 func beginAutomationDispatch(ctx context.Context, d *enrolledDatabase) (*automationDispatchGuard, error) {
-	if d == nil || d.recheck(ctx) != nil || !noMaintenanceFence(d.root) {
+	if d == nil || d.recheck(ctx) != nil || currentBootAuthorized(d.root, d.activation, d.proof) != nil || !noMaintenanceFence(d.root) {
 		return nil, hostlock.ErrUnavailable
 	}
 	gate, err := acquireAutomationGate(ctx)
@@ -103,7 +104,12 @@ func beginAutomationDispatch(ctx context.Context, d *enrolledDatabase) (*automat
 	defer api.CloseIdleConnections()
 	c := d.proof.Configuration()
 	guard, err := bindAutomationDispatch(ctx, gate, c.Control, c.Resources, metadata, api)
-	if err != nil || d.recheck(ctx) != nil || !noMaintenanceFence(d.root) || guard.check(ctx) != nil {
+	if err != nil || d.recheck(ctx) != nil || currentBootAuthorized(d.root, d.activation, d.proof) != nil || !noMaintenanceFence(d.root) {
+		_ = gate.close()
+		return nil, hostlock.ErrUnavailable
+	}
+	guard.database = d
+	if guard.check(ctx) != nil {
 		_ = gate.close()
 		return nil, hostlock.ErrUnavailable
 	}
@@ -119,7 +125,7 @@ func bindAutomationDispatch(ctx context.Context, gate *automationGate, target ho
 		return nil, hostlock.ErrUnavailable
 	}
 	observation, err := observeAutomationLock(ctx, target, resources, metadata, api)
-	guard := &automationDispatchGuard{gate, observation, target}
+	guard := &automationDispatchGuard{gate: gate, observation: observation, target: target}
 	if err != nil || guard.check(ctx) != nil {
 		_ = gate.close()
 		return nil, hostlock.ErrUnavailable
@@ -129,6 +135,9 @@ func bindAutomationDispatch(ctx context.Context, gate *automationGate, target ho
 
 func (g *automationDispatchGuard) check(ctx context.Context) error {
 	if g == nil || g.gate.check(ctx) != nil || !g.observation.fresh(g.target, time.Now().UTC()) {
+		return hostlock.ErrUnavailable
+	}
+	if g.database != nil && (g.database.recheck(ctx) != nil || currentBootAuthorized(g.database.root, g.database.activation, g.database.proof) != nil || !noMaintenanceFence(g.database.root)) {
 		return hostlock.ErrUnavailable
 	}
 	return nil

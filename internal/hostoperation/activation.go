@@ -122,12 +122,16 @@ func (s *InitializedHost) Activate(ctx context.Context, key, document, signature
 	install := func(ctx context.Context, a hostsystemd.AutomationAuthority, units hostsystemd.AutomationUnits) (hostsystemd.AutomationReceipt, error) {
 		return engine.running.InstallAutomation(ctx, units, a)
 	}
-	return s.activate(ctx, key, document, signature, 10001, 10001, install)
+	bootID, err := currentBootID()
+	if err != nil {
+		return ActivationResult{}, errActivation
+	}
+	return s.activate(ctx, key, document, signature, 10001, 10001, bootID, install)
 }
 
-func (s *InitializedHost) activate(ctx context.Context, key, document, signature []byte, containerUID, containerGID uint32, install automationInstaller) (ActivationResult, error) {
+func (s *InitializedHost) activate(ctx context.Context, key, document, signature []byte, containerUID, containerGID uint32, bootID string, install automationInstaller) (ActivationResult, error) {
 	fail := func() (ActivationResult, error) { return ActivationResult{}, errActivation }
-	if s == nil || s.claim == nil || ctx == nil || ctx.Err() != nil || install == nil {
+	if s == nil || s.claim == nil || ctx == nil || ctx.Err() != nil || install == nil || !bootIDPattern.MatchString(bootID) {
 		return fail()
 	}
 	c := s.claim
@@ -181,6 +185,10 @@ func (s *InitializedHost) activate(ctx context.Context, key, document, signature
 	authority := &activationAutomationAuthority{claim: c, pin: pin, proof: proof, units: units}
 	automation, err := install(ctx, authority, units)
 	if err != nil || !authority.verified || !expectedAutomation(automation, units) {
+		return fail()
+	}
+	initialBoot := activationBootRecord{"HostActivationBootV1", c.Digest(), proof.SHA256(), bootID, time.Now().UTC()}
+	if writeStageRecord(c.root, activationBootName, initialBoot) != nil {
 		return fail()
 	}
 	return ActivationResult{Schema: "HostActivationResultV1", ClaimSHA256: c.Digest(), AuthorizationSHA256: proof.SHA256(), Automation: automation, RecordedAt: time.Now().UTC()}, nil

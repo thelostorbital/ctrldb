@@ -127,7 +127,12 @@ func (r enrolledBackupReader) ObserveProgress(ctx context.Context, b hostmongo.B
 func (r enrolledBackupReader) ObserveBackup(ctx context.Context, b hostmongo.BackupIdentity) (hostmongo.BackupSnapshot, error) {
 	return hostmongo.ObservePBMBackup(ctx, r.d.id, r.d.ca, r.d.password, r.d.desired, b)
 }
-func (r enrolledBackupReader) Recheck(ctx context.Context) error { return r.d.recheck(ctx) }
+func (r enrolledBackupReader) Recheck(ctx context.Context) error {
+	if r.d.recheck(ctx) != nil || currentBootAuthorized(r.d.root, r.d.activation, r.d.proof) != nil {
+		return errScheduledBackup
+	}
+	return nil
+}
 
 // scheduledBackupAuthority admits one dispatch per UTC day. The create-only
 // intent record is the once-per-day guard; it is never removed or replaced.

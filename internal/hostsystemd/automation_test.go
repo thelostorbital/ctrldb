@@ -203,11 +203,11 @@ func TestRenderAutomationBindsReleaseAndPin(t *testing.T) {
 		t.Fatal("render", err, units.Names())
 	}
 	guard := string(units.files[0].data)
-	inspect := "ExecStart=/opt/ctrldb-example/.release-" + strings.Repeat("b", 64) + "/ctrldb-agent inspect-boot --stack /opt/ctrldb-example --session-key-sha256 " + strings.Repeat("c", 64) + "\n"
-	start := "ExecStart=/usr/bin/systemctl start ctrldb-example-engine.service\n"
-	if !strings.Contains(guard, inspect) || !strings.Contains(guard, start) || strings.Index(guard, inspect) > strings.Index(guard, start) || !strings.Contains(guard, "Type=oneshot\n") || !strings.Contains(guard, "RequiresMountsFor=/opt/ctrldb-example /srv/example-data\n") || !strings.Contains(guard, "WantedBy=multi-user.target\n") {
-		t.Fatal("boot guard does not verify before starting the engine", guard)
+	start := "ExecStart=/opt/ctrldb-example/.release-" + strings.Repeat("b", 64) + "/ctrldb-agent boot-start --stack /opt/ctrldb-example --session-key-sha256 " + strings.Repeat("c", 64) + "\n"
+	if !strings.Contains(guard, start) || strings.Count(guard, "ExecStart=") != 1 || strings.Contains(guard, "/usr/bin/systemctl") || strings.Contains(guard, "inspect-boot") || !strings.Contains(guard, "Type=oneshot\n") || !strings.Contains(guard, "RequiresMountsFor=/opt/ctrldb-example /srv/example-data\n") || !strings.Contains(guard, "WantedBy=multi-user.target\n") || !strings.Contains(guard, "ProtectSystem=strict\nReadWritePaths=/opt/ctrldb-example\n") {
+		t.Fatal("boot guard does not retain one native startup", guard)
 	}
+
 	for _, f := range units.files[1:] {
 		text := string(f.data)
 		switch filepath.Ext(f.name) {

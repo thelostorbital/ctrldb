@@ -80,7 +80,8 @@ func (b BackupSchedule) Valid() bool {
 // RenderAutomation binds the services to the exact installed release, data
 // mount and enrolled controller key pin. The engine itself is never enabled:
 // at boot the guard runs the full signed-configuration, disk, release,
-// identity and TLS inspection and starts the engine only if it passes. The
+// identity, released ownership and TLS inspection, retaining the automation
+// gate and local custody through native D-Bus engine startup. The
 // backup runs daily at the signed schedule; Persistent catches up a run
 // missed while the VM was off.
 func RenderAutomation(stack, dataMount, bundle, pin string, backup BackupSchedule) (AutomationUnits, error) {
@@ -132,16 +133,17 @@ Type=oneshot
 User=root
 Group=root
 UMask=0077
-ExecStart=%s inspect-boot --stack %s --session-key-sha256 %s
-ExecStart=/usr/bin/systemctl start %s-engine.service
-TimeoutStartSec=300
+ExecStart=%s boot-start --stack %s --session-key-sha256 %s
+TimeoutStartSec=600
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=%s
 
 [Install]
 WantedBy=multi-user.target
-`, stem, stack, dataMount, agent, stack, pin, stem)
+`, stem, stack, dataMount, agent, stack, pin, stack)
 	files := []automationFile{
 		{stem + "-boot.service", guard},
 		{stem + "-health.service", service("CtrlDB health publication", "publish-health", "120")},

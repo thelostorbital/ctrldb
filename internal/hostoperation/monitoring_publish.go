@@ -172,6 +172,10 @@ func PublishEnrolledHealth(ctx context.Context, root *os.Root, releaseKey []byte
 	if err != nil {
 		return HealthPublication{}, errMonitoringPublish
 	}
+	proof, _, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
+	if err != nil || currentBootAuthorized(root, activation, proof) != nil || !noMaintenanceFence(root) {
+		return HealthPublication{}, errMonitoringPublish
+	}
 	metadata := metadataClient()
 	defer metadata.CloseIdleConnections()
 	return publishObservation(ctx, metadata, escrowAPIClient(), observation, time.Now().UTC())

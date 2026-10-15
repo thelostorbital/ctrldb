@@ -50,6 +50,9 @@ func run(parent context.Context, args []string, input io.ReadCloser, output, dia
 	if len(args) > 0 && args[0] == "publish-health" {
 		return publishHealth(parent, args[1:], output, diagnostics)
 	}
+	if len(args) > 0 && args[0] == "boot-start" {
+		return startBoot(parent, args[1:], output, diagnostics)
+	}
 	if len(args) > 0 && args[0] == "inspect-boot" {
 		return inspectBoot(parent, args[1:], output, diagnostics)
 	}

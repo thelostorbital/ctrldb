@@ -25,6 +25,10 @@ func inspectBoot(ctx context.Context, args []string, output, diagnostics io.Writ
 	return inspectInstalled(ctx, args, output, diagnostics, "boot")
 }
 
+func startBoot(ctx context.Context, args []string, output, diagnostics io.Writer) int {
+	return inspectInstalled(ctx, args, output, diagnostics, "boot-start")
+}
+
 // publish-health is the health timer's only command: one bounded observation
 // and one metric write. It never repairs, restarts or backs up anything.
 func publishHealth(ctx context.Context, args []string, output, diagnostics io.Writer) int {
@@ -40,7 +44,7 @@ func scheduledBackup(ctx context.Context, args []string, output, diagnostics io.
 
 func inspectInstalled(ctx context.Context, args []string, output, diagnostics io.Writer, mode string) int {
 	fail := func(message string) int { _, _ = fmt.Fprintln(diagnostics, message); return 1 }
-	flags := flag.NewFlagSet("inspect-boot", flag.ContinueOnError)
+	flags := flag.NewFlagSet(mode, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	stack := flags.String("stack", "", "installed stack directory")
 	pin := flags.String("session-key-sha256", "", "independently enrolled public key digest")
@@ -70,6 +74,16 @@ func inspectInstalled(ctx context.Context, args []string, output, diagnostics io
 	opened, err := root.Stat(".")
 	if err != nil || !os.SameFile(before, opened) {
 		return fail("installed stack identity changed")
+	}
+	if mode == "boot-start" {
+		result, err := hostoperation.StartEnrolledBoot(ctx, root, releaseKey, releaseVersion, *pin)
+		if err != nil {
+			return fail("guarded boot startup refused or incomplete; preserve durable records and investigate")
+		}
+		if json.NewEncoder(output).Encode(result) != nil {
+			return fail("guarded boot result output failed; inspect durable records")
+		}
+		return 0
 	}
 	if mode == "automation-quiescence" {
 		observation, err := hostoperation.InspectEnrolledAutomationQuiescence(ctx, root, releaseKey, releaseVersion, *pin)

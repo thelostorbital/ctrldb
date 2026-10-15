@@ -180,6 +180,9 @@ func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []by
 		return fail()
 	}
 	defer d.close()
+	if (protection || canary) && currentBootAuthorized(root, d.activation, d.proof) != nil {
+		return fail()
+	}
 	result, err := readConfiguredDatabaseHealth(ctx, d.id, d.ca, d.password, d.desired, hostmongo.ObservePrimary, hostmongo.ObservePBM, hostmongo.ObservePBMStorage, time.Now)
 	if err != nil {
 		return fail()
@@ -207,7 +210,7 @@ func inspectEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []by
 	}
 	after, err := d.after(ctx)
 	now := time.Now().UTC()
-	if err != nil || ctx.Err() != nil {
+	if err != nil || ctx.Err() != nil || ((protection || canary) && currentBootAuthorized(root, d.activation, d.proof) != nil) {
 		return fail()
 	}
 	observation.Health, err = bindDatabaseHealth(d.before, after, result, now)

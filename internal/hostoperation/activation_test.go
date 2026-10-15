@@ -122,7 +122,7 @@ func TestActivationProposesDigestsAndInstallsOneSelfVerifiedGrant(t *testing.T) 
 	raw, sig := signBootFixture(t, grant, f.key)
 	uid, gid := uint32(os.Geteuid()), uint32(os.Getegid())
 	installer := &installerFixture{}
-	result, err := state.activate(context.Background(), f.public, raw, sig, uid, gid, installer.install)
+	result, err := state.activate(context.Background(), f.public, raw, sig, uid, gid, priorBootID, installer.install)
 	sum := sha256.Sum256(raw)
 	if err != nil || result.ClaimSHA256 != f.claim.Digest() || result.AuthorizationSHA256 != hex.EncodeToString(sum[:]) || installer.calls != 1 {
 		t.Fatal("activation", err)
@@ -153,7 +153,7 @@ func TestActivationProposesDigestsAndInstallsOneSelfVerifiedGrant(t *testing.T) 
 	second.InstallBefore = second.IssuedAt.Add(30 * time.Second)
 	raw2, sig2 := signBootFixture(t, second, f.key)
 	second2 := &installerFixture{}
-	if _, err := state.activate(context.Background(), f.public, raw2, sig2, uid, gid, second2.install); err == nil || second2.calls != 0 {
+	if _, err := state.activate(context.Background(), f.public, raw2, sig2, uid, gid, priorBootID, second2.install); err == nil || second2.calls != 0 {
 		t.Fatal("activation replaced an installed grant")
 	}
 	installed, err := f.root.ReadFile(bootAuthorizationName)
@@ -196,7 +196,7 @@ func TestActivationRefusesUnboundGrantWithoutWriting(t *testing.T) {
 			public, key := mutate(t, f, &grant)
 			raw, sig := signBootFixture(t, grant, key)
 			installer := &installerFixture{}
-			if _, err := state.activate(context.Background(), public, raw, sig, uint32(os.Geteuid()), uint32(os.Getegid()), installer.install); err == nil || installer.calls != 0 {
+			if _, err := state.activate(context.Background(), public, raw, sig, uint32(os.Geteuid()), uint32(os.Getegid()), priorBootID, installer.install); err == nil || installer.calls != 0 {
 				t.Fatal("unbound grant installed")
 			}
 			for _, name := range []string{bootAuthorizationName, bootSignatureName} {
@@ -226,7 +226,7 @@ func TestActivationRequiresVerifiedBootGuardAndTimers(t *testing.T) {
 			f, state, grant := activationFixture(t)
 			raw, sig := signBootFixture(t, grant, f.key)
 			installer := &installerFixture{fault: fault}
-			if _, err := state.activate(context.Background(), f.public, raw, sig, uint32(os.Geteuid()), uint32(os.Getegid()), installer.install); err == nil || installer.calls != 1 {
+			if _, err := state.activate(context.Background(), f.public, raw, sig, uint32(os.Geteuid()), uint32(os.Getegid()), priorBootID, installer.install); err == nil || installer.calls != 1 {
 				t.Fatal("unverified automation accepted")
 			}
 			if installed, err := f.root.ReadFile(bootAuthorizationName); err != nil || !bytes.Equal(installed, raw) {

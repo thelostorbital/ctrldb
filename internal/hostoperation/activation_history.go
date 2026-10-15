@@ -18,8 +18,19 @@ import (
 // activationHistory retains original file identities for the complete native
 // installation journal. It conveys historical evidence only, never authority
 // to start services. Enrollment, current host custody and fences are separate.
+const activationBootName = "activation.boot.json"
+
+type activationBootRecord struct {
+	Schema              string    `json:"schema"`
+	ClaimSHA256         string    `json:"claimSHA256"`
+	AuthorizationSHA256 string    `json:"authorizationSHA256"`
+	BootID              string    `json:"bootId"`
+	RecordedAt          time.Time `json:"recordedAt"`
+}
+
 type activationHistory struct {
 	records map[string]enrollmentFileRecord
+	bootID  string
 }
 
 func readActivationHistory(root *os.Root, proof *SignedBootAuthorization, now time.Time) (activationHistory, error) {
@@ -61,13 +72,38 @@ func readActivationHistory(root *os.Root, proof *SignedBootAuthorization, now ti
 		history.records[name] = enrollmentFileRecord{raw, after}
 		receipts = append(receipts, record.Receipt)
 	}
-	if !units.VerifyAutomationHistory(receipts[0], receipts[1:], proof.grant.IssuedAt, now) || history.revalidate(root) != nil {
+	if !units.VerifyAutomationHistory(receipts[0], receipts[1:], proof.grant.IssuedAt, now) {
+		return fail()
+	}
+	before, err := root.Lstat(activationBootName)
+	if err != nil {
+		return fail()
+	}
+	raw, err := readEnrollmentFile(root, activationBootName, 4096)
+	if err != nil {
+		return fail()
+	}
+	after, err := root.Lstat(activationBootName)
+	if err != nil || !os.SameFile(before, after) {
+		return fail()
+	}
+	var boot activationBootRecord
+	if json.Unmarshal(raw, &boot) != nil {
+		return fail()
+	}
+	canonical, err := json.Marshal(boot)
+	if err != nil || !bytes.Equal(raw, canonical) || boot.Schema != "HostActivationBootV1" || boot.ClaimSHA256 != proof.grant.ClaimSHA256 || boot.AuthorizationSHA256 != proof.SHA256() || !bootIDPattern.MatchString(boot.BootID) || boot.RecordedAt.IsZero() || boot.RecordedAt.Location() != time.UTC || boot.RecordedAt.Before(receipts[4].ObservedAt) || boot.RecordedAt.After(now) {
+		return fail()
+	}
+	history.records[activationBootName] = enrollmentFileRecord{raw, after}
+	history.bootID = boot.BootID
+	if history.revalidate(root) != nil {
 		return fail()
 	}
 	return history, nil
 }
 func (h activationHistory) revalidate(root *os.Root) error {
-	if root == nil || len(h.records) != 5 || verifyVisibleBootRoot(root) != nil {
+	if root == nil || len(h.records) != 6 || verifyVisibleBootRoot(root) != nil {
 		return errActivation
 	}
 	// Refuse extra, malformed or partial sequence entries instead of ignoring
@@ -81,17 +117,21 @@ func (h activationHistory) revalidate(root *os.Root) error {
 	if err != nil && !errors.Is(err, io.EOF) || closeErr != nil || len(entries) > 16384 {
 		return errActivation
 	}
-	count := 0
+	count, bootCount := 0, 0
 	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), "activation.automation.") {
+		if !strings.HasPrefix(entry.Name(), "activation.automation.") && !strings.HasPrefix(entry.Name(), "activation.boot.") {
 			continue
 		}
 		if _, ok := h.records[entry.Name()]; !ok || !entry.Type().IsRegular() {
 			return errActivation
 		}
-		count++
+		if entry.Name() == activationBootName {
+			bootCount++
+		} else {
+			count++
+		}
 	}
-	if count != 5 {
+	if count != 5 || bootCount != 1 || !bootIDPattern.MatchString(h.bootID) {
 		return errActivation
 	}
 	for name, saved := range h.records {

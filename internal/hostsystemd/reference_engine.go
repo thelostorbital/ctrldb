@@ -28,7 +28,10 @@ func (c *Client) referenceInstalledEngine(ctx context.Context, files host.Engine
 	if ctx == nil || ctx.Err() != nil || c == nil || c.state == nil || c.state.conn == nil || a == nil || files.SHA256() == "" || !c.state.referenceAttempted.CompareAndSwap(false, true) {
 		return nil, errManager
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	// Boot and maintenance authorities re-read the live cloud lock before each
+	// manager effect. Bound the complete reference sequence independently of
+	// the ten-second per-call/receipt limits.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	select {
 	case c.state.gate <- struct{}{}:

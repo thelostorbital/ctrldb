@@ -49,11 +49,14 @@ func activationHistoryFixture(t *testing.T) (*os.Root, *SignedBootAuthorization,
 	record("activation.automation.03.json")
 	r.Verified = true
 	record("activation.automation.04.json")
+	if err := writeStageRecord(root, activationBootName, activationBootRecord{"HostActivationBootV1", proof.grant.ClaimSHA256, proof.SHA256(), priorBootID, at}); err != nil {
+		t.Fatal(err)
+	}
 	return root, proof, at
 }
 
 func TestActivationHistoryRequiresCompleteOriginalJournal(t *testing.T) {
-	for _, fault := range []string{"none", "missing", "extra", "unknown field", "duplicate field", "claim", "grant", "early verified", "wrong link", "writable", "symlink"} {
+	for _, fault := range []string{"none", "missing", "extra", "unknown field", "duplicate field", "claim", "grant", "early verified", "wrong link", "writable", "symlink", "boot missing", "boot id", "boot extra"} {
 		t.Run(fault, func(t *testing.T) {
 			root, proof, at := activationHistoryFixture(t)
 			name := "activation.automation.02.json"
@@ -97,6 +100,28 @@ func TestActivationHistoryRequiresCompleteOriginalJournal(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := root.Symlink("saved-record", name); err != nil {
+					t.Fatal(err)
+				}
+			case "boot missing":
+				if err := root.Remove(activationBootName); err != nil {
+					t.Fatal(err)
+				}
+			case "boot extra":
+				if err := root.WriteFile("activation.boot.extra.json", []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "boot id":
+				bootRaw, err := root.ReadFile(activationBootName)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var boot activationBootRecord
+				if json.Unmarshal(bootRaw, &boot) != nil {
+					t.Fatal("invalid fixture")
+				}
+				boot.BootID = "00000000"
+				changed, _ := json.Marshal(boot)
+				if err := root.WriteFile(activationBootName, changed, 0600); err != nil {
 					t.Fatal(err)
 				}
 			}

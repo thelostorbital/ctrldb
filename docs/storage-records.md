@@ -860,3 +860,21 @@ record's digest. Its private file identity, permissions and contents remain
 checked throughout the session. The record contains no secret values; value
 hashes are host claims and do not establish recovery acceptance. Existing
 session-outcome records retain their `DeploymentHostSessionOutcomeV1` format.
+
+## Host boot and maintenance fences
+
+The activated host keeps two create-only, root-owned journal directories under
+its signed stack. `boot-runs/<kernel-boot-id>/` records the original grant and
+engine digest, both native unit references, each start intent and result, a
+MongoDB/PBM health observation, and completion. The boot guard refuses a second
+attempt in the same kernel boot and refuses a later boot if any earlier run is
+missing a step, has extra or changed files, or lacks verified completion.
+Inspection of these records does not authorize replay or cleanup.
+
+`maintenance/operation.intent.json` is written before a running VM can begin
+a reviewed stop or restart. It binds the original activated stack, fresh held
+cloud ownership and the completed automation record set. The host boot guard
+and scheduled automation refuse any record in that directory, including
+unknown or partial entries. A crash leaves the fence for manual recovery;
+deleting or editing records is not a resume procedure. The controller-facing
+maintenance command and completion procedure are still under development.

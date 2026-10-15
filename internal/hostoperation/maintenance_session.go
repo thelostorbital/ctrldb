@@ -95,7 +95,7 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 		return fail()
 	}
 	proof, enrollment, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
-	if err != nil || !request.matchesEnrollment(proof, enrollment) {
+	if err != nil || !request.matchesEnrollment(proof, enrollment) || currentBootAuthorized(root, activation, proof) != nil {
 		return fail()
 	}
 	native, err := proof.retainHost(ctx, root, releaseKey, version)

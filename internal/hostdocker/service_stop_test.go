@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func (j *stopJournal) RecordServiceStopped(_ context.Context, r ServiceStoppedRe
 
 func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 	for _, kind := range []string{"mongodb", "pbm"} {
-		for _, fault := range []string{"", "pending", "refused", "revalidate", "lost ownership", "wrong ID", "changed process", "changed mount", "disconnect", "signal record", "stop record", "exit error", "OOM", "exec", "old exit", "changed start", "restart policy"} {
+		for _, fault := range []string{"", "pending", "refused", "revalidate", "lost ownership", "wrong ID", "changed process", "changed mount", "disconnect", "signal record", "stop record", "exit error", "OOM", "exec", "old exit", "changed start", "restart policy", "recheck/running", "recheck/finish", "recheck/start", "recheck/created", "recheck/mount", "recheck/ownership", "recheck/cancel", "recheck/expiry"} {
 			t.Run(kind+"/"+fault, func(t *testing.T) {
 				mongoService, pbmService := serviceFixture(t), pbmServiceFixture(t)
 				body, name, entrypoint, image, digest, signal, schema := mongoService.body, mongoService.name, "/usr/bin/mongod", host.MongoImageConfigDigest, mongoService.digest, "SIGTERM", "HostMongoServiceCreationV1"
@@ -63,7 +64,8 @@ func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 				created, started := time.Now().UTC().Add(-time.Hour), time.Now().UTC().Add(-time.Minute)
 				journal := &stopJournal{fault: fault}
 				var posts, reads atomic.Int32
-				var finished atomic.Bool
+				var finished, rechecking atomic.Bool
+				var finishedAt atomic.Value
 				finished.Store(fault != "pending")
 				socket, connections := socketServer(t, func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
@@ -91,7 +93,7 @@ func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 							fixture["Mounts"].([]any)[0].(map[string]any)["Source"] = "/foreign"
 						}
 						if posts.Load() > 0 && finished.Load() {
-							state["Status"], state["Running"], state["Pid"], state["FinishedAt"] = "exited", false, 0, time.Now().UTC().Format(time.RFC3339Nano)
+							state["Status"], state["Running"], state["Pid"], state["FinishedAt"] = "exited", false, 0, finishedAt.Load().(string)
 							switch fault {
 							case "exit error":
 								state["ExitCode"] = 1
@@ -107,10 +109,25 @@ func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 								fixture["HostConfig"].(map[string]any)["RestartPolicy"].(map[string]any)["Name"] = "always"
 							}
 						}
+						if rechecking.Load() {
+							switch fault {
+							case "recheck/running":
+								state["Status"], state["Running"], state["Pid"] = "running", true, 123
+							case "recheck/finish":
+								state["FinishedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
+							case "recheck/start":
+								state["StartedAt"] = started.Add(time.Second).Format(time.RFC3339Nano)
+							case "recheck/created":
+								fixture["Created"] = created.Add(time.Second).Format(time.RFC3339Nano)
+							case "recheck/mount":
+								fixture["Mounts"].([]any)[0].(map[string]any)["Source"] = "/foreign"
+							}
+						}
 						if json.NewEncoder(w).Encode(fixture) != nil {
 							t.Error("encode failed")
 						}
 					case api + "/containers/" + testID + "/kill":
+						finishedAt.Store(time.Now().UTC().Format(time.RFC3339Nano))
 						posts.Add(1)
 						if r.Method != "POST" || r.URL.RawQuery != "signal="+signal || !journal.written.Load() {
 							t.Error("unapproved signal or target")
@@ -180,9 +197,41 @@ func TestServiceStopUsesOneFixedSignalAndSeparateCleanExit(t *testing.T) {
 						finished.Store(true)
 						out, pending, err = capability.InspectStopped(context.Background())
 					}
-					if fault == "" || fault == "pending" {
+					if fault == "" || fault == "pending" || strings.HasPrefix(fault, "recheck/") {
 						if err != nil || pending || out.Signal != receipt || journal.stops != 1 {
 							t.Fatal("clean exit not verified", err)
+						}
+						if err := copy.RecheckStopped(context.Background()); err != nil {
+							t.Fatal("unchanged stopped service refused", err)
+						}
+						rechecking.Store(true)
+						checkCtx, cancelCheck := context.WithCancel(context.Background())
+						if fault == "recheck/ownership" {
+							journal.fault = "revalidate"
+						}
+						if fault == "recheck/cancel" {
+							cancelCheck()
+						}
+						originalUntil := capability.state.until
+						if fault == "recheck/expiry" {
+							capability.state.until = time.Now().UTC().Add(-time.Second)
+						}
+						checkErr := copy.RecheckStopped(checkCtx)
+						cancelCheck()
+						if (checkErr != nil) != strings.HasPrefix(fault, "recheck/") {
+							t.Fatal("still-stopped recheck decision", checkErr)
+						}
+						if checkErr != nil {
+							rechecking.Store(false)
+							journal.fault = ""
+							capability.state.until = originalUntil
+							before := reads.Load()
+							if capability.RecheckStopped(context.Background()) == nil || reads.Load() != before {
+								t.Fatal("failed recheck regained authority")
+							}
+						}
+						if journal.signals != 1 || journal.stops != 1 {
+							t.Fatal("recheck replayed outcome callback")
 						}
 					} else if err == nil || pending || out != (ServiceStoppedReceipt{}) {
 						t.Fatal("unverified exit accepted", err)

@@ -59,6 +59,7 @@ type serviceStopState struct {
 	authority                      ServiceStopAuthority
 	attempted, recordAttempted     bool
 	acknowledged                   ServiceStopSignalReceipt
+	stopped                        ServiceStoppedReceipt
 }
 
 // PrepareMongoServiceStop consumes a fresh engine connection for maintenance.
@@ -264,5 +265,46 @@ func (s ServiceStop) InspectStopped(ctx context.Context) (result ServiceStoppedR
 	if state.authority.RecordServiceStopped(ctx, result) != nil || ctx.Err() != nil {
 		return fail()
 	}
+	state.stopped = result
 	return result, false, nil
+}
+
+// RecheckStopped proves that the original acknowledged clean exit still holds.
+// It only reads; it cannot signal again or replay an outcome callback. Any
+// failed recheck permanently invalidates this capability's fresh exit proof.
+func (s ServiceStop) RecheckStopped(ctx context.Context) (err error) {
+	if s.state == nil {
+		return errEngine
+	}
+	state := s.state
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	defer func() {
+		if err != nil {
+			state.stopped = ServiceStoppedReceipt{}
+			state.client.Close()
+		}
+	}()
+	if ctx == nil || ctx.Err() != nil || state.stopped.Schema != "HostServiceStoppedV1" || !state.recordAttempted || !time.Now().Before(state.until) {
+		return errEngine
+	}
+	ctx, cancel := context.WithDeadline(ctx, state.until)
+	defer cancel()
+	intent := state.acknowledged.Intent
+	if state.authority.RevalidateServiceStop(ctx, intent) != nil {
+		return errEngine
+	}
+	data, err := state.client.get(ctx, api+"/containers/"+intent.Running.Creation.ContainerID+"/json")
+	if err != nil {
+		return errEngine
+	}
+	binding := CreationReceipt{ContainerID: intent.Running.Creation.ContainerID, DaemonID: intent.Running.Creation.DaemonID}
+	if verifyContainerRecipeState(data, state.body, state.name, state.entrypoint, binding, "exited", true) != nil {
+		return errEngine
+	}
+	inspection, err := parseInspect(data, binding.ContainerID, binding.DaemonID)
+	if err != nil || inspection.createdAt != intent.Running.ProviderCreatedAt || inspection.startedAt != intent.Running.ProviderStartedAt || inspection.finishedAt != state.stopped.ProviderFinishedAt || state.authority.RevalidateServiceStop(ctx, intent) != nil || ctx.Err() != nil || !time.Now().Before(state.until) {
+		return errEngine
+	}
+	return nil
 }

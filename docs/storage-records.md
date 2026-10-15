@@ -1044,13 +1044,14 @@ The internal maintenance preparation protocol uses a fresh random host challenge
 and separately signed commands. Each command binds the operation, current approved
 request, challenge, sequence, previous result digest, exact payload and expiry.
 Admission envelopes cannot themselves begin maintenance. Fixed preparation stages
-are begin, PITR pause, drain, bridge, PITR byte receipt, full route byte receipt
-and a fresh provider boundary.
+are begin, PITR pause, drain, bridge, PITR byte receipt, full route byte receipt,
+a fresh provider boundary, and service shutdown.
 A signed refresh must retain the same unbroken acquisition and approval; subsequent
 commands must use its new request digest. Replays, changed keys, reordered stages,
 expiry or ambiguous host results permanently revoke that in-memory session while
-preserving its fence. This dispatcher has no service-stop command and is not yet
-exposed by an agent CLI or SSH session endpoint.
+preserving its fence. The internal `stop-services` command follows the provider
+boundary; this dispatcher is not yet exposed by an agent CLI or SSH session
+endpoint.
 `maintenance/pitr-bytes.verified.json` may follow only when the controller sends
 one fresh independently downloaded object-generation receipt for that exact
 bridge input. The host matches the enrolled PBM bucket and prefix, object name,
@@ -1079,7 +1080,7 @@ retained session; the host rechecks paused PITR and pins the result to the exact
 route-byte journal. The effective window ends at the earliest provider, byte
 receipt or approval expiry. This remains evidence for a later stop decision,
 not authority to signal a service.
-Immediately before any future service-stop decision, the host must re-read the
+Immediately before each service-stop decision, the host must re-read the
 paused configuration, empty PBM operation locks, index and bridge under its
 retained session. A second drain observation brackets the bridge read. The
 read-only continuity check requires the same indexed chunks and bridge identity
@@ -1092,3 +1093,23 @@ IDs, common daemon identity and fixed recipes must match the signed enrollment;
 later host checks pin those four files by inode and exact bytes. Historical
 container records are inputs to fresh engine inspection, not authority to stop
 or resume a process.
+
+The separately signed `stop-services` command consumes one shutdown attempt.
+It pins both running container incarnations before sending PBM's fixed SIGINT,
+then MongoDB's fixed SIGTERM. Each service has three create-only records under
+`maintenance/`: `service-pbm-stop.intent.json`,
+`service-pbm-stop.signal.json`, `service-pbm-stop.stopped.json`, and the
+corresponding `service-mongo-stop.*.json` files. Each record binds its preceding
+record, original container creation, live process and daemon identities, and
+short authorization deadline. MongoDB's intent additionally binds PBM's clean
+exit record. The signal acknowledgement alone never proves a clean exit.
+
+Fresh read-only checks require PBM to remain stopped before and while MongoDB
+stops, and both exact clean exits must still hold before returning success.
+These checks retain each original creation, start and finish timestamp and fixed
+recipe; a failed check permanently invalidates the in-memory proof. Missing,
+replaced, extra or contradictory journal files, ownership loss, cancellation,
+expiry or ambiguous outcomes preserve the fence and prevent further effects.
+There is no force-kill fallback or automatic retry. This internal stage does not
+stop Docker or the VM, restart services, release the maintenance fence, or expose
+a public VM-operation command.

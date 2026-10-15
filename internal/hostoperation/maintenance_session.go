@@ -15,7 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
+	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 )
 
 const maintenanceIntentName = "operation.intent.json"
@@ -59,12 +61,23 @@ type maintenanceSession struct {
 	bytesFile                  *enrollmentFileRecord
 	routeBytesFile             *enrollmentFileRecord
 	providerBoundaryFile       *enrollmentFileRecord
+	serviceStopFiles           [2][3]*enrollmentFileRecord
+	serviceStopAttempted       bool
+	serviceStops               [2]hostdocker.ServiceStop
+	serviceStopClients         [2]*hostdocker.Client
+	engine                     *hostsystemd.ObservedEngine
 	metadata, api              *http.Client
 }
 
 func (s *maintenanceSession) close() {
 	if s == nil {
 		return
+	}
+	for _, client := range s.serviceStopClients {
+		client.Close()
+	}
+	if s.engine != nil {
+		s.engine.Close()
 	}
 	if s.native != nil {
 		s.native.close()
@@ -265,6 +278,13 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.providerBoundaryFile != nil {
 		pauses++
 	}
+	for _, files := range s.serviceStopFiles {
+		for _, file := range files {
+			if file != nil {
+				pauses++
+			}
+		}
+	}
 	if s.pauseFiles[1] != nil && s.pauseFiles[0] == nil {
 		return ErrMaintenanceRequest
 	}
@@ -297,6 +317,13 @@ func (s *maintenanceSession) checkJournal() error {
 	}
 	if s.providerBoundaryFile != nil {
 		names[maintenanceProviderBoundaryName] = true
+	}
+	for index, files := range s.serviceStopFiles {
+		for stage, file := range files {
+			if file != nil {
+				names[maintenanceServiceStopNames[index][stage]] = true
+			}
+		}
 	}
 	for _, entry := range entries {
 		if !names[entry.Name()] || !entry.Type().IsRegular() {
@@ -347,7 +374,10 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.checkRouteBytesJournal(dir) != nil {
 		return ErrMaintenanceRequest
 	}
-	return s.checkProviderBoundaryJournal(dir)
+	if s.checkProviderBoundaryJournal(dir) != nil {
+		return ErrMaintenanceRequest
+	}
+	return s.checkServiceStopJournal(dir)
 }
 
 func maintenanceRefreshName(index int) string { return fmt.Sprintf("refresh-%06d.json", index) }

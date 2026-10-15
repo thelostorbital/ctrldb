@@ -44,8 +44,8 @@ type MaintenanceCommandEnvelope struct {
 	Signature []byte `json:"signature"`
 }
 
-// MaintenanceCommandResult acknowledges only a completed preparation step.
-// Even the final recovery receipt is not a service/VM stop permit.
+// MaintenanceCommandResult acknowledges a completed fixed host stage.
+// A service-stop result does not authorize an engine or VM operation.
 type MaintenanceCommandResult struct {
 	Schema         string    `json:"schema"`
 	OperationID    string    `json:"operationId"`
@@ -82,7 +82,7 @@ func parseMaintenanceCommand(raw []byte, key ed25519.PublicKey, now time.Time) (
 		return fail()
 	}
 	switch command.Kind {
-	case "begin", "pause-pitr", "drain-pitr", "bridge-pitr":
+	case "begin", "pause-pitr", "drain-pitr", "bridge-pitr", "stop-services":
 		if command.Payload != nil {
 			return fail()
 		}

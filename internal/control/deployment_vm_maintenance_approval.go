@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
@@ -26,7 +27,8 @@ func PrepareVMMaintenanceApproval(review []byte, operation, account, approvedHas
 		return fail()
 	}
 	digest, err := r.SHA256()
-	if err != nil || !validUTC(at) || !r.ValidAt(at) || operation != r.OperationID || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != r.Account || approvedHash != digest || environment != r.Environment {
+	if err != nil || !validUTC(at) || !r.ValidAt(at) || operation != r.OperationID || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != r.Account || approvedHash != digest || environment != r.Environment ||
+		r.ServiceEvidenceSHA256 == strings.Repeat("0", 64) || r.ResourceObservationSHA256 == strings.Repeat("0", 64) {
 		return fail()
 	}
 	stepsHash, err := hashJSON(r.Steps())

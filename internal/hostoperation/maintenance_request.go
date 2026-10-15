@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
@@ -92,6 +93,9 @@ func ParseMaintenanceRequest(raw []byte, now time.Time) (ParsedMaintenanceReques
 		if !hashPattern.MatchString(hash) {
 			return fail()
 		}
+	}
+	if review.ServiceEvidenceSHA256 == strings.Repeat("0", 64) || review.ResourceObservationSHA256 == strings.Repeat("0", 64) {
+		return fail()
 	}
 	digest := maintenanceDigest(r.Review)
 	binding := hostlock.ReviewBinding{Account: review.Account, Project: review.Project, Environment: review.Environment, WorkflowID: domain.VMMaintenanceWorkflowID, OperationID: review.OperationID, PlanID: "plan-" + digest[:16], ReviewSHA256: digest, ApprovalSHA256: r.ApprovalSHA256, AcquisitionSHA256: r.AcquisitionSHA256, AuthorizationValidUntil: review.ValidUntil}

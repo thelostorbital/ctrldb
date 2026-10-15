@@ -99,6 +99,17 @@ func TestMaintenanceRequestBindsReviewAndFreshAcquisition(t *testing.T) {
 func TestMaintenanceRequestRejectsTamperingAndNoncanonicalInput(t *testing.T) {
 	review := maintenanceWireFixture(t)
 	at := review.CreatedAt.Add(time.Second)
+	for _, field := range []string{"service", "resource"} {
+		draft := review
+		if field == "service" {
+			draft.ServiceEvidenceSHA256 = strings.Repeat("0", 64)
+		} else {
+			draft.ResourceObservationSHA256 = strings.Repeat("0", 64)
+		}
+		if got, err := ParseMaintenanceRequest(marshalMaintenance(t, maintenanceRequestFixture(t, draft, at)), at); err != ErrMaintenanceRequest || got.SHA256() != "" {
+			t.Fatal("unobserved preview hash admitted", field, err)
+		}
+	}
 	for _, fault := range []string{"schema", "lock after issuance", "approval", "acquisition", "generation", "future", "expired", "too long", "unknown review", "changed review", "lock", "empty review"} {
 		t.Run(fault, func(t *testing.T) {
 			r := maintenanceRequestFixture(t, review, at)

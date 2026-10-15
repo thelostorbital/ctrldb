@@ -925,7 +925,8 @@ To break the dependency between the review digest and observations, the
 controller uses an internal read-only draft with zero placeholders for those
 two evidence hashes. Its action, original identities, recovery, modeled cost
 and expiry are already fixed. A final review may replace only those two fields;
-the draft cannot be approved or executed.
+the controller approval parser and host request parser both reject either zero
+placeholder, so the draft cannot be approved or executed.
 The read-only original-VM preview now prices the operator's explicit monthly
 workload, fixes that draft, observes the rehearsed recovery route and original
 numeric VM/disks, and inspects the authenticated host ledger last. It emits a

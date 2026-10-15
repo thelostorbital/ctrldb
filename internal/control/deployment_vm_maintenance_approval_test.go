@@ -82,6 +82,25 @@ func TestVMMaintenanceApprovalBindsExactConsentAndDetachesReview(t *testing.T) {
 			t.Fatal("stale consent admitted")
 		}
 	}
+	for _, field := range []string{"service", "resource"} {
+		draft := r
+		if field == "service" {
+			draft.ServiceEvidenceSHA256 = strings.Repeat("0", 64)
+		} else {
+			draft.ResourceObservationSHA256 = strings.Repeat("0", 64)
+		}
+		raw, err := json.Marshal(draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest, err := draft.SHA256()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := PrepareVMMaintenanceApproval(raw, r.OperationID, r.Account, digest, r.Environment, r.CreatedAt); err == nil {
+			t.Fatal("unobserved preview hash approved", field)
+		}
+	}
 	for _, fault := range []string{"workflow", "deadline", "cost", "storage", "plan", "steps"} {
 		v := a.record
 		switch fault {

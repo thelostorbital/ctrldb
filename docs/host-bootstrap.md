@@ -130,9 +130,9 @@ The bounded observation expires no later than the resource observation or
 certificate expiry. Checks revalidate local runtime, volume and file identity;
 they do not constitute an atomic snapshot.
 
-This composition performs no writes, mounting or service startup. It still
-requires integration with independently verified activation, operation fences,
-revocation, protection and completion before it can guard a real reboot.
+This composition performs no writes, mounting or service startup. The separate
+activation path installs the signed boot authorization and automation units
+under the original controller session after its protection checks.
 Metadata network checks do not prove firewall policy or absence of public
 exposure. Native composite execution and disposable-GCP reboot acceptance
 remain unverified.
@@ -149,9 +149,10 @@ Historical enrollment/admission validation establishes provenance only; it
 cannot renew installation approval, clear a claim, or permit startup.
 
 The diagnostic emits `HostBootPrerequisitesV1` JSON on success. It is not a
-systemd startup guard and must not be used as one. The activation writer and
-terminal-closure path are not yet available, so ordinary initialization does
-not yet produce the boot authorization files required by this diagnostic.
+systemd startup guard and must not be used as one. Successful provisioning
+activation writes the boot authorization files required by this diagnostic;
+initialization alone does not. Provisioning performs terminal closure after
+activation, monitoring, DR configuration and application-firewall creation.
 
 ### Database health diagnostic
 
@@ -178,9 +179,9 @@ The command exits nonzero if any is false; invalid prerequisites produce no
 health report. Provider errors and credential values are omitted. Storage
 reachability does not prove backup integrity, PITR continuity or restoration.
 
-This diagnostic requires the same currently unavailable activation/closure
-integration described above. It is not a scheduled publisher or evidence of
-alert delivery, and its composed live host path remains unverified.
+This diagnostic requires the installed activation records described above.
+It is not a scheduled publisher or evidence of alert delivery, and its composed
+live host path remains unverified.
 
 ### Backup completion observations
 
@@ -199,8 +200,9 @@ The host independently checks that retained record, its original file identity,
 claim and exact command bytes before and after observing metadata.
 This is PBM-reported completion only: stored object integrity, DR copies,
 PITR continuity and successful restoration require separate checks. Backup
-provider-backed authorization and final protection/closure integration remain pending;
-this observer has not yet passed live GCP acceptance.
+provider-backed authorization is integrated into the provisioning host session,
+with terminal closure performed by the controller afterward. This observer has
+not yet passed live GCP acceptance.
 
 The database adapter can dispatch one fixed full logical-backup command under
 an operation authority. It allocates and records the command ID and exact bytes
@@ -212,9 +214,9 @@ never adjusts an admitted timestamp to bypass a conflict or retries a request.
 After dispatch, it preserves acknowledgement/readback evidence even when the
 caller is canceled; an uncertain outcome stays uncertain.
 
-The controller provider-verification and scheduling integrations remain required
-before CLI use. The controller must prove current process custody,
-exclusive operation ownership, storage protection, deletion/overwrite denial,
+The provisioning controller supplies provider verification and installs the
+signed automation configuration during activation. It must prove current
+process custody, exclusive operation ownership, storage protection, deletion/overwrite denial,
 budget and absence of conflicting work. A test authority or saved configuration
 is insufficient. Dispatch acknowledgement is not agent execution, backup
 completion, cleanup safety or restoration proof. No live dispatch is claimed.

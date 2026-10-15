@@ -27,6 +27,7 @@ type storageFactorySDKState struct {
 	GrowthReadCounts               map[string]int
 	GrowthIAM                      map[string]json.RawMessage
 	GrowthCredential               *growthCredentialSDKFixture
+	GrowthResize                   *growthResizeSDKFixture
 	Installation                   *deploymentHostFixture
 	RealClock                      bool
 	HostReadRole, HostReadPolicy   map[string]any
@@ -187,6 +188,12 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		}
 		output = state.PricingPages[request.Service]
 
+	case diskResizeProgram:
+		output = growthControllerResizeReply(t, &state, payload)
+		persist()
+		if state.Fault == "growth-resize-uncertain" {
+			exit(23)
+		}
 	case osloginCertificateProgram:
 		if state.GrowthCredential != nil {
 			output = growthControllerCertificateReply(t, &state, payload)
@@ -347,10 +354,17 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 				event = "renew"
 			}
 			record, err := control.ParseLockRecordV2(request.Content)
-			if err != nil || record.State != control.LockStateHeld {
+			if err != nil {
 				exit(95)
 			}
-			created = *record.HeartbeatAt
+			if record.State == control.LockStateReleased && state.GrowthResize != nil && previous != 0 {
+				growthControllerReleaseCheck(t, &state, request, record)
+				event = "growth-release"
+			} else if record.State == control.LockStateHeld {
+				created = *record.HeartbeatAt
+			} else {
+				exit(95)
+			}
 			if state.RealClock || !state.WallStart.IsZero() {
 				created = state.now()
 			}

@@ -274,7 +274,7 @@ func originalMaintenanceHostAccessMatches(b *diskGrowthBasis, access hosttranspo
 	target := hosttransport.ControlReadTarget{Control: grant.Control, InstanceID: b.source.host.Instance.ID,
 		Instance: b.source.host.Instance.Name, Zone: b.source.host.Zone, ServiceAccount: grant.Resources.ServiceAccount}
 	signerKey := access.Signer.PublicKey()
-	return *access.ControlRead == target && signerKey != nil && bytes.Equal(access.HostKey.Marshal(), signerKey.Marshal()) &&
+	return *access.ControlRead == target && signerKey != nil &&
 		access.SessionKeySHA256 == b.boot.grant.SessionKeySHA256() &&
 		access.Stack == b.source.inputs.StackDirectory && access.ReleaseSHA256 == b.source.inputs.Executor.BundleSHA256 &&
 		iamValidUTC(access.ExpiresAt) && access.ExpiresAt.Nanosecond() == 0 &&

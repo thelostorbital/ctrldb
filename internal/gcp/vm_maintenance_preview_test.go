@@ -6,13 +6,48 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"github.com/thelostorbital/ctrldb/internal/provision"
+	"golang.org/x/crypto/ssh"
 )
+
+func TestOriginalMaintenanceHostAccessKeepsSeparateHostAndLoginKeys(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
+	b, _, _ := originalMaintenanceFixture(t)
+	_, hostPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, loginPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := ssh.NewSignerFromKey(hostPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := ssh.NewSignerFromKey(loginPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := b.boot.grant.Configuration()
+	target := hosttransport.ControlReadTarget{Control: c.Control, InstanceID: c.Resources.InstanceID, Instance: c.Resources.InstanceName, Zone: c.Resources.Zone, ServiceAccount: c.Resources.ServiceAccount}
+	access := hosttransport.Request{User: "operator", Stack: c.StackDirectory, ReleaseSHA256: c.BundleSHA256, SessionKeySHA256: b.boot.grant.SessionKeySHA256(), HostKey: host.PublicKey(), Signer: login, ExpiresAt: time.Now().UTC().Add(time.Minute).Truncate(time.Second), ControlRead: &target}
+	if !originalMaintenanceHostAccessMatches(b, access, time.Now().UTC()) {
+		t.Fatal("distinct original host and OS Login keys refused")
+	}
+	access.ControlRead.InstanceID = "999"
+	if originalMaintenanceHostAccessMatches(b, access, time.Now().UTC()) {
+		t.Fatal("changed original host target accepted")
+	}
+}
 
 func TestOriginalVMMaintenancePreviewOnlyFinalizesMatchingFreshDraft(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))

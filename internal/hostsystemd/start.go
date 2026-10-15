@@ -225,7 +225,7 @@ func waitStartJob(ctx context.Context, c *Client, feed *jobFeed, want StartRecei
 	}
 }
 func (l *LoadedUnits) checkStartState(ctx context.Context, started []StartReceipt) error {
-	if l.namespace.installedState(ctx, l.files, l.directory) != nil {
+	if l.checkIdentities() != nil || l.namespace.installedState(ctx, l.files, l.directory) != nil {
 		return errManager
 	}
 	for index, unit := range l.namespace.names {
@@ -240,7 +240,7 @@ func (l *LoadedUnits) checkStartState(ctx context.Context, started []StartReceip
 			return errManager
 		}
 	}
-	if ctx.Err() != nil || l.namespace.client.state.untrusted.Load() || l.namespace.client.verifyOwner(ctx, false) != nil {
+	if ctx.Err() != nil || l.checkIdentities() != nil || l.namespace.client.state.untrusted.Load() || l.namespace.client.verifyOwner(ctx, false) != nil {
 		return errManager
 	}
 	return nil

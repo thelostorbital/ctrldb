@@ -39,11 +39,12 @@ type Client struct {
 }
 
 type connectionState struct {
-	conn      *dbus.Conn
-	owner     atomic.Value
-	untrusted atomic.Bool
-	gate      chan struct{}
-	jobs      atomic.Pointer[jobFeed]
+	referenceAttempted atomic.Bool
+	conn               *dbus.Conn
+	owner              atomic.Value
+	untrusted          atomic.Bool
+	gate               chan struct{}
+	jobs               atomic.Pointer[jobFeed]
 }
 
 // Open never consults DBUS_* environment variables or a session bus. The caller

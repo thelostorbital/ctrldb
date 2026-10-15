@@ -46,12 +46,14 @@ func (r LoadReceipt) ValidFor(files host.EngineFiles) bool {
 // LoadedUnits retains references through this exact bus connection. It does not
 // certify binary provenance, mounted disks, host identity, or running isolation.
 type LoadedUnits struct {
-	namespace      Namespace
-	files          host.EngineFiles
-	directory      string
-	receipts       []LoadReceipt
-	startAttempted *atomic.Bool
-	bootAttempted  *atomic.Bool
+	identities      map[string]os.FileInfo
+	referenceFailed *atomic.Bool
+	namespace       Namespace
+	files           host.EngineFiles
+	directory       string
+	receipts        []LoadReceipt
+	startAttempted  *atomic.Bool
+	bootAttempted   *atomic.Bool
 }
 
 func (l *LoadedUnits) Receipts() []LoadReceipt {
@@ -214,7 +216,13 @@ func unitPath(name string) dbus.ObjectPath {
 	}
 	return dbus.ObjectPath(result)
 }
-func (l *LoadedUnits) Revalidate(ctx context.Context) error {
+func (l *LoadedUnits) Revalidate(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil && l != nil && l.referenceFailed != nil {
+			l.referenceFailed.Store(true)
+			l.Close()
+		}
+	}()
 	if l == nil || ctx == nil || l.namespace.client == nil || len(l.receipts) != 2 {
 		return errManager
 	}
@@ -227,7 +235,7 @@ func (l *LoadedUnits) Revalidate(ctx context.Context) error {
 	case <-ctx.Done():
 		return errManager
 	}
-	if l.namespace.installedState(ctx, l.files, l.directory) != nil {
+	if l.checkIdentities() != nil || l.namespace.installedState(ctx, l.files, l.directory) != nil {
 		return errManager
 	}
 	for _, name := range l.namespace.names {
@@ -236,7 +244,7 @@ func (l *LoadedUnits) Revalidate(ctx context.Context) error {
 			return errManager
 		}
 	}
-	if ctx.Err() != nil || c.state.untrusted.Load() || c.verifyOwner(ctx, false) != nil {
+	if ctx.Err() != nil || l.checkIdentities() != nil || c.state.untrusted.Load() || c.verifyOwner(ctx, false) != nil {
 		return errManager
 	}
 	return nil

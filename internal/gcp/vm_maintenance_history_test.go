@@ -1,0 +1,157 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
+)
+
+func originalMaintenanceFixture(t *testing.T) (*diskGrowthBasis, provision.VMMaintenanceReview, time.Time) {
+	t.Helper()
+	source, recoveryOp, now := growthRecoveryFixture(t)
+	growthRecoveryProtection(t, source)
+	growthInitialBucketRecords(t, source)
+	growthOriginalBootRecords(t, source)
+	growthOriginalSecretRecords(t, source)
+	growthOriginalRouterRecords(t, source)
+	basis, err := readDiskGrowthBasis(source.directory, source.approval.Scope().OperationID, recoveryOp, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := basis.source
+	var plan struct{ Manifest json.RawMessage }
+	if json.Unmarshal(s.plan.JSON(), &plan) != nil {
+		t.Fatal("fixture plan")
+	}
+	manifest, err := config.DecodeManifest(plan.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configuration, err := config.ProvisioningConfigurationFromManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := now.Add(-time.Minute)
+	until := now.Add(20 * time.Minute)
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	identity := func(v ComputeIdentity) vmmaintenance.Identity {
+		return vmmaintenance.Identity{Name: v.Name, ID: v.ID, CreatedAt: v.CreatedAt}
+	}
+	op := s.approval.Scope().OperationID
+	review := provision.VMMaintenanceReview{
+		Schema: "VMMaintenanceReviewV1", Action: "stop", Account: s.inputs.Account, Project: s.inputs.Project, ProjectNumber: s.number,
+		Environment: s.approval.Scope().Environment, OperationID: "op-9999999999999999", ApplyOperationID: op,
+		ApplyApprovalSHA256: s.approval.Scope().EnvelopeSHA256, ApplyApprovedAt: approvedAt(s.approval), ApplyPlan: s.plan.JSON(),
+		PreviousOperationID: op, PreviousKind: "provision", PreviousCompletionSHA256: backupHash(s.files["deployment-storage-admission-"+op+".deployment-terminal-result.json"]),
+		Zone: s.host.Zone, MachineType: configuration.MachineType(), Instance: identity(s.host.Instance),
+		BootDisk: identity(s.host.Boot.ComputeIdentity), DataDisk: identity(s.host.Data.ComputeIdentity),
+		BootSizeGiB: s.boot.SizeGiB, BootType: s.boot.Type, DataSizeGiB: s.data.SizeGiB, DataType: s.data.Type,
+		DeviceName: s.volume.DeviceName, Stack: s.volume.Stack, MountPoint: s.volume.MountPoint, FilesystemUUID: s.volume.FilesystemUUID,
+		OriginalVolumeSHA256: s.volumeHash, InstanceStatus: "RUNNING", DeletionProtection: true,
+		EnrollmentSHA256:      backupHash(s.files["deployment-host-enrollment-"+op+".receipt.json"]),
+		ServiceEvidenceSHA256: strings.Repeat("c", 64), ResourceObservationSHA256: strings.Repeat("d", 64),
+		RecoveryOperationID: recoveryOp, RecoverySHA256: basis.recovery.digest,
+		Cost: vmmaintenance.Cost{Currency: "USD", Month: month, Seconds: int64(month.AddDate(0, 1, 0).Sub(month) / time.Second),
+			RunningMonthlyMicros: 1000000, RetainedMonthlyMicros: 500000, RunningForecastSHA256: strings.Repeat("a", 64),
+			RetainedForecastSHA256: strings.Repeat("b", 64), ObservedAt: created.Add(-time.Minute), ValidUntil: until},
+		DowntimeAcknowledged: true, PITREnabled: true, PITRGapAcknowledged: true,
+		RecurringChargesAcknowledged: true, ManualRecoveryOnFailure: true, CreatedAt: created, ValidUntil: until,
+	}
+	if _, err := provision.ParseVMMaintenanceReview(growthSourceJSON(t, review)); err != nil {
+		t.Fatal("fixture review", err)
+	}
+	return basis, review, now
+}
+
+func TestOriginalVMMaintenanceHistoryBindsCreationAndRehearsedRecovery(t *testing.T) {
+	basis, review, now := originalMaintenanceFixture(t)
+	raw := growthSourceJSON(t, review)
+	history, err := readOriginalVMMaintenanceHistory(basis.source.directory, raw, now)
+	if err != nil || !history.current(now) || history.current(review.ValidUntil) || history.digest != backupHash(raw) {
+		t.Fatal("original maintenance history rejected or outlived approval", err)
+	}
+	if history.basis.source.approval.ValidAt(now) || history.basis.recovery.records.approval.ValidAt(now) {
+		t.Fatal("expired historical approval renewed")
+	}
+	history.review.EnrollmentSHA256 = strings.Repeat("f", 64)
+	if history.current(now) {
+		t.Fatal("in-memory review replacement retained history binding")
+	}
+	history.review = review
+	if !history.current(now) {
+		t.Fatal("restored review rejected")
+	}
+	for name, mutate := range map[string]func(*provision.VMMaintenanceReview){
+		"completion": func(r *provision.VMMaintenanceReview) { r.PreviousCompletionSHA256 = strings.Repeat("f", 64) },
+		"enrollment": func(r *provision.VMMaintenanceReview) { r.EnrollmentSHA256 = strings.Repeat("f", 64) },
+		"recovery":   func(r *provision.VMMaintenanceReview) { r.RecoverySHA256 = strings.Repeat("f", 64) },
+		"volume":     func(r *provision.VMMaintenanceReview) { r.OriginalVolumeSHA256 = strings.Repeat("f", 64) },
+		"instance":   func(r *provision.VMMaintenanceReview) { r.Instance.ID = "9001" },
+		"boot":       func(r *provision.VMMaintenanceReview) { r.BootDisk.ID = "9002" },
+		"data":       func(r *provision.VMMaintenanceReview) { r.DataDisk.ID = "9003" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := review
+			mutate(&changed)
+			if _, err := readOriginalVMMaintenanceHistory(basis.source.directory, growthSourceJSON(t, changed), now); err == nil {
+				t.Fatal("foreign historical identity accepted")
+			}
+		})
+	}
+	changed := review
+	changed.PreviousKind = "disk-growth"
+	changed.PreviousOperationID = "op-8888888888888888"
+	changed.PreviousGrowthOperationID = changed.PreviousOperationID
+	changed.PreviousGrowthSHA256 = changed.PreviousCompletionSHA256
+	changed.DataSizeGiB++
+	if _, err := provision.ParseVMMaintenanceReview(growthSourceJSON(t, changed)); err != nil {
+		t.Fatal("later growth fixture", err)
+	}
+	if _, err := readOriginalVMMaintenanceHistory(basis.source.directory, growthSourceJSON(t, changed), now); err == nil {
+		t.Fatal("later growth misread as original deployment")
+	}
+	changed = review
+	changed.Action, changed.InstanceStatus, changed.PreviousKind = "start", "TERMINATED", "vm-stop"
+	changed.PreviousOperationID = "op-8888888888888888"
+	if _, err := readOriginalVMMaintenanceHistory(basis.source.directory, growthSourceJSON(t, changed), now); err == nil {
+		t.Fatal("start misread as running-host maintenance")
+	}
+	for _, name := range []string{
+		"deployment-host-volume-" + review.ApplyOperationID + ".receipt.json",
+		"deployment-operation-" + review.RecoveryOperationID + ".deployment-terminal-result.json",
+	} {
+		t.Run("tampered-"+name, func(t *testing.T) {
+			path := filepath.Join(basis.source.directory.Path(), name)
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(`{}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if history.current(now) {
+				t.Fatal("tampered history remained current")
+			}
+			if _, err := readOriginalVMMaintenanceHistory(basis.source.directory, raw, now); err == nil {
+				t.Fatal("tampered history reloaded")
+			}
+			if err := os.WriteFile(path, original, 0600); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if !history.current(now) || !bytes.Equal(raw, growthSourceJSON(t, review)) {
+		t.Fatal("unchanged history lost after fixture restoration")
+	}
+}

@@ -921,6 +921,15 @@ in `serviceEvidenceSha256`. A controller must match both fields to fresh
 observations before asking for consent. These snapshot bytes include observation
 times and are not reusable as a later provider read: execution must observe the
 same original identities and current protection again under ownership.
+The original-VM cost preview prices the eleven existing monthly workload groups
+from fresh scoped catalogs and observed storage, secret and NAT floors. Its
+running figure is that **modeled** workload baseline. Its retained figure
+subtracts only the original VM's priced CPU and memory; all other modeled
+charges remain. Both receipts explicitly say `completeWorkloadCoverage:false`:
+they are scenario estimates, not a promise that every future byte or request is
+known. The one-GiB increment required by the shared pricing reader is excluded
+from both figures and never proposes a disk change. Before execution, pricing,
+workload assumptions, approval and the separate budget guard must be rechecked.
 An active host session may append `maintenance/refresh-000001.json` and higher
 sequential records only while its old request is live and a newer request for
 the same review and acquisition has been independently checked against the

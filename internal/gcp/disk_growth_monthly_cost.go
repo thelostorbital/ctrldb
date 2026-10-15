@@ -107,6 +107,7 @@ type diskGrowthMonthlyCost struct {
 	retained                                     *diskGrowthRetained
 	secrets                                      *diskGrowthSecrets
 	nat                                          *diskGrowthNAT
+	infrastructure                               []InfrastructureCost
 }
 
 func (v diskGrowthMonthlyCost) JSON() []byte { return bytes.Clone(v.document) }
@@ -182,6 +183,7 @@ func priceDiskGrowthMonthly(source *diskGrowthSource, shape diskGrowthPricingSha
 		{"publicNAT", network.natMicros, network.validUntil, network.JSON()},
 	}
 	v := diskGrowthMonthlyCost{incrementMicros: infrastructure.incrementMicros, observedAt: now, validUntil: infrastructure.validUntil}
+	v.infrastructure = append([]InfrastructureCost(nil), infrastructure.current...)
 	for _, p := range parts {
 		if p.Micros < 0 || v.baselineMicros > math.MaxInt64-p.Micros || !now.Before(p.ValidUntil) || !json.Valid(p.Receipt) {
 			return fail()

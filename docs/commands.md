@@ -870,6 +870,14 @@ API](https://docs.cloud.google.com/storage/docs/json_api/v1/objects/insert).
 The adapter still exposes only generation-conditioned replacement; it has no
 object deletion command. Metadata-update permission alone cannot renew a lock.
 
+For deployment host preparation, the exact lock-object read is checked directly
+on the original VM as its attached service account before each SSH host command.
+The check verifies the VM identity and original control bucket, and requires an
+unambiguous successful object metadata read. If access is denied or the read
+fails, the host command does not start. This preflight does not change IAM,
+write the lock, or print credentials; the binding verification record does not
+claim that object access was already proven by Policy Troubleshooter.
+
 ### Host-secret escrow review
 
 A provisioning review includes the four escrow secret parents and the custom

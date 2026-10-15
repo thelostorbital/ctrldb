@@ -177,16 +177,11 @@ func (p *approvedPrivateNetwork) verifyHostBinding(ctx context.Context, common c
 		name := "projects/" + common.project + "/zones/" + common.zone + "/" + collection + "/" + resource.id
 		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-read-binding", Principal: principal, Permission: resource.permission, FullResourceName: "//compute.googleapis.com/" + name, ResourceName: name, ResourceService: "compute.googleapis.com", ResourceType: "compute.googleapis.com/" + resource.kind}, Expectation: backupAccessGranted})
 	}
-	lock, err := control.LockObjectName(p.owner.store.approval.Scope().Environment)
-	if err != nil {
-		return canonical, errHostAccess
-	}
+	// Troubleshooter cannot authoritatively evaluate object permissions using a
+	// bucket full resource name. The exact lock read is checked as the attached
+	// VM identity immediately before every deployment host command instead.
 	bucket := "projects/_/buckets/" + p.owner.store.original.Identity.Name
-	for _, resource := range []struct{ kind, name, permission string }{{"Bucket", bucket, "storage.buckets.get"}, {"Object", bucket + "/objects/" + lock.String(), "storage.objects.get"}} {
-		// GCS troubleshooting names the bucket as the full resource even when
-		// evaluating an exact object in the condition context.
-		probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-read-binding", Principal: principal, Permission: resource.permission, FullResourceName: "//storage.googleapis.com/" + bucket, ResourceName: resource.name, ResourceService: "storage.googleapis.com", ResourceType: "storage.googleapis.com/" + resource.kind}, Expectation: backupAccessGranted})
-	}
+	probes = append(probes, backupAccessProbe{Probe: IAMProbe{StepID: "host-read-binding", Principal: principal, Permission: "storage.buckets.get", FullResourceName: "//storage.googleapis.com/" + bucket, ResourceName: bucket, ResourceService: "storage.googleapis.com", ResourceType: "storage.googleapis.com/Bucket"}, Expectation: backupAccessGranted})
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
 		decisions, err := reader.readDecisions(ctx, probes)
@@ -199,7 +194,10 @@ func (p *approvedPrivateNetwork) verifyHostBinding(ctx context.Context, common c
 		}
 		previous = raw
 	}
-	return json.Marshal(struct{ Policy, Permissions json.RawMessage }{canonical, previous})
+	return json.Marshal(struct {
+		Policy, Permissions json.RawMessage
+		ObjectAccessCheck   string
+	}{canonical, previous, "required-as-attached-identity-before-each-host-command"})
 }
 
 var hostReadQuoted = regexp.MustCompile(`'([^']*)'`)

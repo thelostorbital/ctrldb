@@ -179,3 +179,8 @@ func TestApprovedHostInstallerUncertainCertificateThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-certificate-uncertain"})
 }
+
+func TestApprovedHostInstallerControlReadDeniedThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-control-read-denied"})
+}

@@ -118,6 +118,11 @@ func servePreparedHostSession(raw net.Conn, config *ssh.ServerConfig, runner []b
 	if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &command) != nil {
 		return errors.New("missing runner command")
 	}
+	command.Command, err = fixtureControlRead(command.Command, conn.Permissions)
+	if err != nil {
+		return err
+	}
+
 	_ = exec.Reply(true, nil)
 	input, err := hostoperation.ParseRunnerInput(runner, time.Now().UTC())
 	if err != nil {

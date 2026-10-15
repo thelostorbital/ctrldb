@@ -398,7 +398,15 @@ preserves unrelated
 project bindings, and uses the observed policy etag and a bindings-only update
 (with policy version) so audit settings are not overwritten. It rechecks the
 original role immediately before the write, then verifies the returned policy,
-effective host permissions and original VM/disk identities. Unknown outcomes
+effective compute/bucket permissions and original VM/disk identities. The binding
+record explicitly leaves exact lock-object access for the host-command preflight.
+Before each deployment SSH command, a fixed read-only preflight reads that object
+as the attached VM service account. It checks the numeric VM/project identity,
+zone and service account, and brackets the object read with original bucket
+generation/creation-time checks. A failed or ambiguous read prevents the host
+command from starting. The certificate intent records the exact preflight target;
+each stage revalidates it against original custody. Credentials stay in VM memory
+and preflight diagnostics contain no provider response. Unknown outcomes
 remain incomplete; neither retry nor cleanup is inferred from matching state.
 This does not yet establish live host installation or enable public apply.
 

@@ -159,6 +159,11 @@ func serveHostVolume(raw net.Conn, config *ssh.ServerConfig, pass int, uncertain
 	if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &command) != nil {
 		return errors.New("missing volume command")
 	}
+	command.Command, err = fixtureControlRead(command.Command, conn.Permissions)
+	if err != nil {
+		return err
+	}
+
 	_ = exec.Reply(true, nil)
 	data, err := bufio.NewReader(io.LimitReader(channel, 8193)).ReadBytes('\n')
 	var request hosttransport.VolumeRequest

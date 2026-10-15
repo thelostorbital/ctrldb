@@ -176,6 +176,10 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 // sign-intent/result journal prevents a second dispatch after any uncertainty.
 func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 	c, runtime := s.env.stageClient()
+	controlRead, err := s.env.stageControlRead(s)
+	if err != nil {
+		return err
+	}
 	profile, err := c.ObserveOSLoginProfile(ctx, s.inputs.Account, s.inputs.Project)
 	if err != nil {
 		return err
@@ -204,8 +208,9 @@ func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 	if err = s.journal.write("sign-intent", struct {
 		Schema, PublicKeySHA256, ProfileSHA256 string
 		Target                                 BootstrapHostKeyTarget
+		ControlRead                            *hosttransport.ControlReadTarget
 		At                                     time.Time
-	}{"DeploymentHostCertificateIntentV1", backupHash(login.PublicKey()), profile.SHA256(), s.pin, now}); err != nil {
+	}{"DeploymentHostCertificateIntentV1", backupHash(login.PublicKey()), profile.SHA256(), s.pin, controlRead, now}); err != nil {
 		return err
 	}
 	if !s.journal.unchanged() || !s.env.stageCurrent(ctx) {
@@ -235,7 +240,7 @@ func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 	if end := time.Unix(int64(cert.ValidBefore), 0).UTC(); end.Before(expires) {
 		expires = end
 	}
-	s.request = hosttransport.BootstrapRequest{OperationID: s.env.stageOperation().OperationID, Project: s.inputs.Project, Zone: s.inputs.Zone, InstanceID: s.pin.InstanceID, BootstrapSHA256: s.inputs.Executor.BootstrapSHA256, SSH: hosttransport.Request{User: profile.Username(), Stack: s.inputs.StackDirectory, ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: s.host, Signer: signer, ExpiresAt: expires.UTC().Truncate(time.Second)}}
+	s.request = hosttransport.BootstrapRequest{OperationID: s.env.stageOperation().OperationID, Project: s.inputs.Project, Zone: s.inputs.Zone, InstanceID: s.pin.InstanceID, BootstrapSHA256: s.inputs.Executor.BootstrapSHA256, SSH: hosttransport.Request{ControlRead: controlRead, User: profile.Username(), Stack: s.inputs.StackDirectory, ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: s.host, Signer: signer, ExpiresAt: expires.UTC().Truncate(time.Second)}}
 	return nil
 }
 

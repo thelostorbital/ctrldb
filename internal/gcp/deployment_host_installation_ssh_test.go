@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -135,6 +136,11 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	instance, _ := json.Marshal(bootstrapInstanceWire{original.ID, original.Name, original.CreatedAt.Format(time.RFC3339Nano), "RUNNING"})
 	projection := "--format=json(id,name,creationTimestamp,status)"
 	scriptResponse(t, state.SDK, "compute_instances_describe_"+original.ID+"."+backupHash([]byte(projection)), string(instance), 0)
+	expectedControl, err := result.provider.stageControlRead(&deploymentHostInstaller{inputs: inputs, pin: BootstrapHostKeyTarget{InstanceID: original.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedControlJSON, _ := json.Marshal(expectedControl)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +152,7 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 			return nil, errors.New("fixture rejected login")
 		}
 		checker := ssh.CertChecker{}
-		return nil, checker.CheckCert(metadata.User(), cert)
+		return &ssh.Permissions{Extensions: map[string]string{"control-read": string(expectedControlJSON), "fault": state.Fault}}, checker.CheckCert(metadata.User(), cert)
 	}}
 	server.AddHostKey(host)
 	fixture, _ := json.Marshal(hostInstallIAPFixture{listener.Addr().String(), inputs.Instance})
@@ -203,6 +209,27 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 		after, err := os.ReadFile(path)
 		if err != nil || !bytes.Equal(before, after) {
 			t.Fatal("retry changed provider state")
+		}
+		return
+	}
+	if state.Fault == "network-instance-access-install-control-read-denied" {
+		if installErr == nil || len(result.HostInstallation) != 0 {
+			t.Fatal("denied control read claimed installation")
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, errFixtureControlRead) {
+				t.Fatal("wrong preflight refusal", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("preflight fixture did not stop")
+		}
+		records := result.provider.hostInstaller.journal.records
+		if len(records["sign-intent"].data) == 0 || len(records["verified"].data) != 0 || len(records["readback"].data) != 0 {
+			t.Fatal("denied read crossed installation boundary")
+		}
+		if _, err := result.installHost(context.Background(), f.Executable, f.Archive, f.Key); err == nil {
+			t.Fatal("denied installation replayed")
 		}
 		return
 	}
@@ -271,6 +298,11 @@ func serveHostInstallation(raw net.Conn, cfg *ssh.ServerConfig, f *deploymentHos
 	if !ok || request.Type != "exec" || ssh.Unmarshal(request.Payload, &command) != nil {
 		return errors.New("missing command")
 	}
+	command.Command, err = fixtureControlRead(command.Command, conn.Permissions)
+	if err != nil {
+		return err
+	}
+
 	_ = request.Reply(true, nil)
 	payload, err := io.ReadAll(io.LimitReader(channel, 2<<20))
 	if err != nil {
@@ -307,4 +339,39 @@ func serveHostInstallation(raw net.Conn, cfg *ssh.ServerConfig, f *deploymentHos
 	}
 	_, err = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
 	return err
+}
+
+var errFixtureControlRead = errors.New("fixture denied exact control-object read")
+
+// The provider fixture verifies the exact production preflight and its custody
+// target before it simulates any host command. Python behavior is tested with
+// the embedded script separately; this fixture never claims a real GCS read.
+func fixtureControlRead(command string, permissions *ssh.Permissions) (string, error) {
+	program, err := os.ReadFile("../hosttransport/control_read.py")
+	if err != nil {
+		return "", err
+	}
+	prefix := `/usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(program) + `"))' `
+	if !strings.HasPrefix(command, prefix) {
+		return "", errors.New("missing exact control preflight")
+	}
+	encoded, suffix, ok := strings.Cut(strings.TrimPrefix(command, prefix), " && ")
+	raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	var target hosttransport.ControlReadTarget
+	if !ok || suffix == "" || err != nil || json.Unmarshal(raw, &target) != nil || !target.Valid() {
+		return "", errors.New("invalid control read target")
+	}
+	canonical, _ := json.Marshal(target)
+	if !bytes.Equal(raw, canonical) {
+		return "", errors.New("noncanonical control read target")
+	}
+	if permissions != nil {
+		if expected := permissions.Extensions["control-read"]; expected != "" && expected != string(raw) {
+			return "", errors.New("wrong original control read target")
+		}
+		if permissions.Extensions["fault"] == "network-instance-access-install-control-read-denied" {
+			return "", errFixtureControlRead
+		}
+	}
+	return suffix, nil
 }

@@ -4,9 +4,12 @@ package gcp
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/hostlock"
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
 // hostStageLifetime bounds one host preparation stage. Every stage call still
@@ -29,6 +32,8 @@ type hostStageEnvironment interface {
 	stageDirectory() control.StateDirectory
 	// stageVM is the original VM identity recorded in stage intents.
 	stageVM() ComputeIdentity
+	// stageControlRead binds the deployment command preflight to original custody.
+	stageControlRead(*deploymentHostInstaller) (*hosttransport.ControlReadTarget, error)
 	// stageCurrent rechecks continuous ownership and operation admission.
 	stageCurrent(context.Context) bool
 	// stageRevalidate performs the full original-custody revalidation of one
@@ -54,3 +59,17 @@ func (p *approvedPrivateNetwork) stageRevalidate(ctx context.Context, s *deploym
 }
 
 var _ hostStageEnvironment = (*approvedPrivateNetwork)(nil)
+
+func (p *approvedPrivateNetwork) stageControlRead(s *deploymentHostInstaller) (*hosttransport.ControlReadTarget, error) {
+	original := p.owner.store.original
+	scope := p.owner.storage.gate.approval.Scope()
+	vm := p.instanceObservation.identity
+	target := hosttransport.ControlReadTarget{
+		Control:    hostlock.Target{Project: original.Identity.Project, ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, Environment: scope.Environment, Bucket: original.Identity.Name, BucketGeneration: fmt.Sprint(original.Generation), BucketCreatedAt: original.TimeCreated},
+		InstanceID: vm.ID, Instance: vm.Name, Zone: s.inputs.Zone, ServiceAccount: s.inputs.ServiceAccount,
+	}
+	if !target.Valid() || target.Control.Project != s.inputs.Project || target.Instance != s.inputs.Instance || target.InstanceID != s.pin.InstanceID || original.TimeCreated.After(p.owner.store.read.clock().UTC()) {
+		return nil, errDeploymentHostInstallation
+	}
+	return &target, nil
+}

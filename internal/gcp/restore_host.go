@@ -567,3 +567,9 @@ func (s *restoreHostSession) VerifyHostProtectionResult(ctx context.Context, kin
 }
 
 var _ control.RestoreHostGate = (*restoreHostSession)(nil)
+
+// Restore uses its separate approved restore access checks and has no deployment
+// control-object grant. It never inherits the deployment preflight target.
+func (e *restoreHostEnvironment) stageControlRead(*deploymentHostInstaller) (*hosttransport.ControlReadTarget, error) {
+	return nil, nil
+}

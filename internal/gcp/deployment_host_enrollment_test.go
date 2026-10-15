@@ -255,6 +255,11 @@ func serveHostEnrollment(raw net.Conn, config *ssh.ServerConfig, pass int, uncer
 	if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &command) != nil {
 		return errors.New("missing enrollment command")
 	}
+	command.Command, err = fixtureControlRead(command.Command, conn.Permissions)
+	if err != nil {
+		return err
+	}
+
 	_ = exec.Reply(true, nil)
 	data, err := io.ReadAll(io.LimitReader(channel, 3<<20))
 	if err != nil {

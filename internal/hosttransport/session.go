@@ -31,6 +31,7 @@ type Request struct {
 	HostKey                                      ssh.PublicKey
 	Signer                                       ssh.Signer
 	ExpiresAt                                    time.Time
+	ControlRead                                  *ControlReadTarget
 }
 
 type Session struct {
@@ -69,6 +70,13 @@ func openCommand(parent context.Context, conn net.Conn, r Request, command strin
 	}
 	if cert, ok := r.Signer.PublicKey().(*ssh.Certificate); ok && validateLoginCertificate(cert, r.User, now) != nil {
 		return nil, errSession
+	}
+	if r.ControlRead != nil {
+		var err error
+		command, err = controlReadCommand(*r.ControlRead, command)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// Snapshot trust bytes: callbacks must not depend on a mutable caller slice.
 	hostKey := bytes.Clone(r.HostKey.Marshal())

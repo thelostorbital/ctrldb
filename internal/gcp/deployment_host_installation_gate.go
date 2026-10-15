@@ -23,7 +23,18 @@ func (s *deploymentHostInstaller) revalidateUntil(ctx context.Context) (time.Tim
 	if s == nil || s.env == nil {
 		return time.Time{}, errDeploymentHostInstallation
 	}
-	return s.env.stageRevalidate(ctx, s)
+	until, err := s.env.stageRevalidate(ctx, s)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if s.request.SSH.Signer != nil {
+		target, err := s.env.stageControlRead(s)
+		actual := s.request.SSH.ControlRead
+		if err != nil || (target == nil) != (actual == nil) || (target != nil && *target != *actual) {
+			return time.Time{}, errDeploymentHostInstallation
+		}
+	}
+	return until, nil
 }
 
 // revalidateHostStage is the deployment's full original-custody revalidation

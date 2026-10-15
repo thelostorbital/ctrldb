@@ -118,16 +118,16 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 	if (err == nil) != success || (len(result.HostReadBinding.JSON()) > 0) != success || state.HostReadRole == nil {
 		t.Fatal("host access outcome", err, state.Events)
 	}
-	if (state.HostReadPolicy != nil) != (success || fault == "network-instance-access-uncertain" || fault == "network-instance-access-bucket-denied" || fault == "network-instance-access-lock-denied") {
+	if (state.HostReadPolicy != nil) != (success || fault == "network-instance-access-uncertain" || fault == "network-instance-access-bucket-denied") {
 		t.Fatal("unauthorized policy write", state.Events)
 	}
 	if fault == "network-instance-access-uncertain" && len(response) == 0 {
 		t.Fatal("lost policy response")
 	}
 	if success {
-		for _, permission := range []string{"storage.buckets.get", "storage.objects.get"} {
+		for _, permission := range []string{"storage.buckets.get"} {
 			if !slices.Contains(state.Events, "host-control-read:"+permission) {
-				t.Fatal("host lock read permission was not verified")
+				t.Fatal("host bucket read permission was not verified")
 			}
 		}
 		policyRaw, _ := json.Marshal(state.HostReadPolicy)

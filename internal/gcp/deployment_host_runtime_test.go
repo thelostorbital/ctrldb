@@ -191,6 +191,11 @@ func serveHostRuntime(raw net.Conn, config *ssh.ServerConfig, pass int, uncertai
 	if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &command) != nil {
 		return errors.New("runtime command")
 	}
+	command.Command, err = fixtureControlRead(command.Command, conn.Permissions)
+	if err != nil {
+		return err
+	}
+
 	_ = exec.Reply(true, nil)
 	reader := bufio.NewReaderSize(channel, 8192)
 	line, err := reader.ReadSlice('\n')

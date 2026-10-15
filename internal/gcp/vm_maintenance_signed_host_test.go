@@ -10,9 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
-	"os"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -69,19 +67,16 @@ func signedOriginalMaintenanceFixture(t *testing.T, h *originalVMMaintenanceHist
 
 func maintenanceSignedSSH(t *testing.T, hostKey ssh.Signer, h *originalVMMaintenanceHistory, signed []byte, requestSHA string) net.Conn {
 	t.Helper()
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientFile, serverFile := os.NewFile(uintptr(fds[0]), "maintenance-ssh-client"), os.NewFile(uintptr(fds[1]), "maintenance-ssh-server")
-	clientSide, err := net.FileConn(clientFile)
-	_ = clientFile.Close()
+	defer func() { _ = listener.Close() }()
+	clientSide, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
 	if err != nil {
-		_ = serverFile.Close()
 		t.Fatal(err)
 	}
-	serverSide, err := net.FileConn(serverFile)
-	_ = serverFile.Close()
+	serverSide, err := listener.Accept()
 	if err != nil {
 		_ = clientSide.Close()
 		t.Fatal(err)

@@ -728,6 +728,15 @@ database additionally requires the current base/PITR, host, VM, recovery,
 pricing, approval and continuous-ownership checks. Later disk growth and VM
 maintenance require their own verified predecessor chain.
 
+For an original running VM, a separate read-only Compute observation fetches
+the numeric instance twice around the existing numeric VM/boot/data capacity
+and attachment reader. Both instance reads must retain the original identity,
+machine type, running state, deletion protection, two non-auto-delete disks and
+unchanged provider representation. Disk incarnation, creation time, size, type
+and attachment are checked independently by the bracketed capacity reader.
+The earlier observation expiry limits this evidence. It does not establish
+guest health, current recovery protection, approval or permission to stop.
+
 The growth review assembler combines the frozen historical basis with fresh
 numeric-ID disk capacity, rehearsed backup/PITR availability, matching backup
 protection and the retained-storage-bound monthly estimate. It produces the

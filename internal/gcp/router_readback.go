@@ -49,8 +49,10 @@ func matchProvisionedRouter(raw []byte, s routerSubmission, op routerSubmissionW
 	if actual.ID != s.routerID || actual.Name != s.routerName || !computeSelfLinkMatches(actual.SelfLink, scope+"/routers/"+s.routerName) || !computeSelfLinkMatches(actual.Region, scope) || (!computeSelfLinkMatches(actual.Network, expected.Network) && !computeSelfLinkMatches(actual.Network, "projects/"+s.target.Project+"/global/networks/"+s.target.NetworkID)) || actual.Created.Before(s.dispatchedAt) || actual.Created.After(op.EndTime) || actual.Description != expected.Description || len(actual.Interfaces) != 0 || len(actual.Peers) != 0 || len(actual.BGP) != 0 || actual.Encrypted || actual.NCC != "" || len(actual.Keys) != 0 || len(actual.NATs) != 1 {
 		return nil, errRouterInsert
 	}
+	// The provider documents either 30s or 120s when no TIME_WAIT override
+	// was requested. Keep rejecting every other effective value.
 	var nat natReadback
-	if decodeProviderJSON(actual.NATs[0], &nat, false) != nil || len(nat.NATIPs) != 0 || len(nat.DrainIPs) != 0 || (len(nat.Endpoints) != 0 && (len(nat.Endpoints) != 1 || nat.Endpoints[0] != "ENDPOINT_TYPE_VM")) || nat.Mapping || (nat.EffectiveWait != 0 && nat.EffectiveWait != 120) || len(nat.Subnets) != 2 {
+	if decodeProviderJSON(actual.NATs[0], &nat, false) != nil || len(nat.NATIPs) != 0 || len(nat.DrainIPs) != 0 || (len(nat.Endpoints) != 0 && (len(nat.Endpoints) != 1 || nat.Endpoints[0] != "ENDPOINT_TYPE_VM")) || nat.Mapping || (nat.EffectiveWait != 0 && nat.EffectiveWait != 30 && nat.EffectiveWait != 120) || len(nat.Subnets) != 2 {
 		return nil, errRouterInsert
 	}
 	for i := range nat.Subnets {
@@ -135,7 +137,9 @@ func (p *approvedPrivateNetwork) verifyRouterReadbackUncached(ctx context.Contex
 		}
 		router = current
 		p.stage = "router dependency NAT inventory"
-		raw, err = c.run(ctx, "router NAT allocation inventory", globalArguments(common, "compute", "routers", "get-nat-ip-info", s.routerID, "--region="+s.target.Region, "--format=json(result.natName,result.natIpInfoMappings)"))
+		// Nested field projection can discard a NAT entry before it has any IPs.
+		// Read the full response; parseRouterNATIPs rejects unknown fields.
+		raw, err = c.run(ctx, "router NAT allocation inventory", globalArguments(common, "compute", "routers", "get-nat-ip-info", s.routerID, "--region="+s.target.Region, "--format=json"))
 		if err != nil {
 			return nil, err
 		}

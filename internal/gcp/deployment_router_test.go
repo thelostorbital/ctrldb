@@ -50,7 +50,7 @@ func routerSDKReply(t *testing.T, state *storageFactorySDKState, program string,
 		at := state.now()
 		region := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/regions/" + target.Region
 		path := region + "/routers/" + body.Name
-		state.Router = map[string]any{"id": "4001", "name": body.Name, "selfLink": path, "creationTimestamp": at, "region": region, "network": state.Network["selfLink"], "description": body.Description, "nats": body.NATs}
+		state.Router = map[string]any{"id": "4001", "name": body.Name, "selfLink": path, "creationTimestamp": at, "region": region, "network": state.Network["selfLink"], "description": body.Description, "nats": []natReadback{{provisionedRouterNAT: body.NATs[0], EffectiveWait: 30}}}
 		op := map[string]any{"kind": "compute#operation", "id": "9004", "name": "operation-example-router", "selfLink": region + "/operations/operation-example-router", "targetId": "4001", "targetLink": path, "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": at, "startTime": at, "endTime": at, "clientOperationId": target.RequestID, "progress": 100, "region": region}
 		scriptResponse(t, state.SDK, "compute_operations_describe_operation-example-router", encode(op), 0)
 		observed := map[string]any{}
@@ -107,6 +107,18 @@ func verifyRouterFactory(t *testing.T, owner *approvedDeploymentOwnership, state
 		t.Fatal("original uncertain response lost")
 	}
 	if fault == "network-egress" {
+		seenNAT := false
+		for _, command := range commandLog(t, state.SDK) {
+			if strings.HasPrefix(command, "compute routers get-nat-ip-info ") {
+				seenNAT = true
+				if !strings.Contains(command, "--format=json ") && !strings.HasSuffix(command, "--format=json") {
+					t.Fatal("NAT inventory must retain full response", command)
+				}
+			}
+		}
+		if !seenNAT {
+			t.Fatal("NAT inventory not read")
+		}
 		proof := router.JSON()
 		if len(address.JSON()) == 0 || len(network.JSON()) == 0 || !bytes.Contains(proof, []byte("DeploymentRouterVerifiedV1")) || !bytes.Contains(proof, []byte("203.0.113.11")) {
 			t.Fatal("original router/NAT evidence absent")

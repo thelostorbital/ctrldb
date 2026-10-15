@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func routerTargetFixture(t *testing.T) sdkRouterInsertTarget {
@@ -110,5 +111,44 @@ func TestRouterPermissionsSanitizedProviderResponse(t *testing.T) {
 	got, err := parseRouterPermissions(raw, target)
 	if err != nil || !got.granted() {
 		t.Fatal("live shape rejected", err)
+	}
+}
+
+func TestRouterReadbackAcceptsOnlyDocumentedEffectiveTimeouts(t *testing.T) {
+	target := routerTargetFixture(t)
+	var body provisionedRouterBody
+	if err := json.Unmarshal(target.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	scope := "projects/example-project/regions/us-central1"
+	submission := routerSubmission{target: target, routerID: "4001", routerName: body.Name, dispatchedAt: at}
+	op := routerSubmissionWire{EndTime: at.Add(time.Second)}
+	for _, seconds := range []int{0, 30, 120, -1, 1, 29, 31, 119, 121} {
+		nat := natReadback{provisionedRouterNAT: body.NATs[0], EffectiveWait: seconds, Endpoints: []string{"ENDPOINT_TYPE_VM"}}
+		rawNat, err := json.Marshal(nat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actual := provisionedRouterReadback{ID: "4001", Name: body.Name, SelfLink: "https://www.googleapis.com/compute/v1/" + scope + "/routers/" + body.Name, Created: at, Region: "https://www.googleapis.com/compute/v1/" + scope, Network: "https://www.googleapis.com/compute/v1/" + body.Network, Description: body.Description, NATs: []json.RawMessage{rawNat}}
+		raw, err := json.Marshal(actual)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = matchProvisionedRouter(raw, submission, op)
+		if (err == nil) != (seconds == 0 || seconds == 30 || seconds == 120) {
+			t.Fatalf("timeout %d: %v", seconds, err)
+		}
+	}
+}
+func TestRouterNATInventoryBeforeAddressAllocation(t *testing.T) {
+	raw := []byte(`{"result":[{"natName":"example-nat"}]}`)
+	if _, err := parseRouterNATIPs(raw, "example-nat"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{`null`, `{}`, `{"result":null}`, `{"result":[]}`, `{"result":[{"natName":"foreign-nat"}]}`, `{"result":[{"natName":"example-nat","unknown":true}]}`} {
+		if _, err := parseRouterNATIPs([]byte(bad), "example-nat"); err == nil {
+			t.Fatal("ambiguous empty inventory accepted", bad)
+		}
 	}
 }

@@ -203,7 +203,12 @@ configuration with the primary and restore subnet ranges only. It retains both
 original subnet controllers, checks their original operations and routes, and
 records the router request before a single SDK dispatch. Verification binds
 the original operation to the router's numeric identity and records runtime
-automatic NAT addresses. Those address records are dependencies of that
+automatic NAT addresses. NAT inventory uses the complete JSON response and a
+strict parser; the expected named NAT may have no allocated addresses before
+VM creation. Router verification accepts the documented 30-second or 120-second
+effective TCP TIME_WAIT default when no override was requested
+([provider reference](https://docs.cloud.google.com/compute/docs/reference/rest/v1/routers)).
+Those address records are dependencies of that
 original router/NAT, not authority to delete independently discovered
 addresses. Denied, uncertain or replaced resources stop the chain and preserve
 investigation evidence. New reviews include a router ownership description;

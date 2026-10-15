@@ -148,7 +148,7 @@ func (b *fakeBus) reply(t *testing.T, r *dbus.Message) *dbus.Message {
 		return b.boot.reply(t, b, r, m)
 	}
 	switch method {
-	case "AddMatch", "Subscribe", "StartUnit":
+	case "AddMatch", "Subscribe", "StartUnit", "StopUnit":
 		if b.startup == nil {
 			t.Errorf("unexpected start subscription or mutation: %s", method)
 			return nil

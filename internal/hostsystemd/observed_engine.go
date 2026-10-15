@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -22,15 +23,16 @@ import (
 // The engine must remain disabled for direct boot: only the separately
 // verified boot coordinator may start it. Do not copy this handle after use.
 type ObservedEngine struct {
-	mu          sync.Mutex
-	namespace   Namespace
-	files       host.EngineFiles
-	directory   string
-	identities  map[string]os.FileInfo
-	invocations []engineInvocation
-	runtime     processObservation
-	processes   []processObservation
-	closed      bool
+	mu            sync.Mutex
+	namespace     Namespace
+	files         host.EngineFiles
+	directory     string
+	identities    map[string]os.FileInfo
+	invocations   []engineInvocation
+	runtime       processObservation
+	processes     []processObservation
+	stopAttempted atomic.Bool
+	closed        bool
 }
 
 type engineInvocation struct {

@@ -21,6 +21,8 @@ type startBus struct {
 	subscribed    bool
 	matches       int
 	starts        []string
+	stops         []string
+	permittedStop string
 	fault         string
 	afterDispatch func()
 }
@@ -86,6 +88,47 @@ func (s *startBus) reply(t *testing.T, b *fakeBus, r, m *dbus.Message, method st
 		if s.fault != "missing signal" {
 			b.pendingSignals = append(b.pendingSignals, signal)
 		}
+	case "StopUnit":
+		if !s.subscribed || len(r.Body) != 2 || r.Body[1] != "fail" || r.Body[0] != s.permittedStop {
+			t.Fatal("stop lacks exact intent or would replace jobs")
+		}
+		unit := r.Body[0].(string)
+		if slices.Contains(s.stops, unit) || s.running[unit] <= 1 {
+			t.Fatal("repeated or inactive stop")
+		}
+		s.stops = append(s.stops, unit)
+		id := uint32(40 + len(s.stops))
+		job := dbus.ObjectPath("/org/freedesktop/systemd1/job/" + strconv.FormatUint(uint64(id), 10))
+		m.Body = []any{job}
+		if s.fault == "lost stop reply" {
+			return nil
+		}
+		if s.fault == "bad stop path" {
+			m.Body = []any{dbus.ObjectPath("/foreign/job")}
+			break
+		}
+		result := "done"
+		if s.fault == "failed stop job" {
+			result = "failed"
+		}
+		if result == "done" && s.fault != "active after stop" {
+			delete(s.running, unit)
+		}
+		sender := b.owner
+		if s.fault == "forged stop signal" {
+			sender = ":1.999"
+		}
+		signal := &dbus.Message{Type: dbus.TypeSignal, Headers: map[dbus.HeaderField]dbus.Variant{
+			dbus.FieldPath: dbus.MakeVariant(managerPath), dbus.FieldInterface: dbus.MakeVariant(manager), dbus.FieldMember: dbus.MakeVariant("JobRemoved"), dbus.FieldSender: dbus.MakeVariant(sender), dbus.FieldDestination: dbus.MakeVariant(":1.400"),
+		}, Body: []any{id, job, unit, result}}
+		if s.fault == "wrong stop job" {
+			signal.Body[0] = id + 1
+			signal.Body[1] = dbus.ObjectPath("/org/freedesktop/systemd1/job/" + strconv.FormatUint(uint64(id+1), 10))
+		}
+		signal.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(signal.Body...))
+		if s.fault != "missing stop signal" {
+			b.pendingSignals = append(b.pendingSignals, signal)
+		}
 	}
 	if len(m.Body) > 0 {
 		m.Headers[dbus.FieldSignature] = dbus.MakeVariant(dbus.SignatureOf(m.Body...))
@@ -137,6 +180,15 @@ func (s *startBus) property(r *dbus.Message, d *definitionBus) (dbus.Variant, bo
 					}
 					return dbus.MakeVariant([]execCommand{command}), true
 				}
+			}
+		}
+	}
+	if s.fault == "wrong stopped command" && len(s.stops) > 0 && r.Headers[dbus.FieldPath].Value() == unitPath(s.stops[0]) && r.Body[1] == "ExecStartEx" {
+		for _, p := range definitionProperties(d.files, s.stops[0], d.directory) {
+			if p.Name == "ExecStartEx" {
+				command := p.Value.([]execCommand)[0]
+				command.Args = []string{"/foreign"}
+				return dbus.MakeVariant([]execCommand{command}), true
 			}
 		}
 	}

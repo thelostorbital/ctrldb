@@ -35,26 +35,28 @@ type MaintenanceIntent struct {
 }
 
 type maintenanceSession struct {
-	mu                        sync.Mutex
-	failed                    bool
-	pauseAttempted            bool
-	gate                      *automationGate
-	native                    *bootHostCustody
-	database                  *enrolledDatabase
-	backup                    hostmongo.BackupSnapshot
-	root                      *os.Root
-	request                   ParsedMaintenanceRequest
-	pin                       string
-	enrollment                map[string]enrollmentFileRecord
-	activation                activationHistory
-	intent                    MaintenanceIntent
-	intentBytes               []byte
-	directoryInfo, intentInfo os.FileInfo
-	refreshFiles              []enrollmentFileRecord
-	pauseFiles                [2]*enrollmentFileRecord
-	drainFile                 *enrollmentFileRecord
-	bridgeFile                *enrollmentFileRecord
-	metadata, api             *http.Client
+	mu                         sync.Mutex
+	failed                     bool
+	pauseAttempted             bool
+	gate                       *automationGate
+	native                     *bootHostCustody
+	database                   *enrolledDatabase
+	backupBucket, backupPrefix string
+	backup                     hostmongo.BackupSnapshot
+	root                       *os.Root
+	request                    ParsedMaintenanceRequest
+	pin                        string
+	enrollment                 map[string]enrollmentFileRecord
+	activation                 activationHistory
+	intent                     MaintenanceIntent
+	intentBytes                []byte
+	directoryInfo, intentInfo  os.FileInfo
+	refreshFiles               []enrollmentFileRecord
+	pauseFiles                 [2]*enrollmentFileRecord
+	drainFile                  *enrollmentFileRecord
+	bridgeFile                 *enrollmentFileRecord
+	bytesFile                  *enrollmentFileRecord
+	metadata, api              *http.Client
 }
 
 func (s *maintenanceSession) close() {
@@ -121,6 +123,10 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 		return fail()
 	}
 	session.database = d
+	session.backupBucket, session.backupPrefix = maintenanceBackupTarget(d.desired.JSON())
+	if session.backupBucket == "" || session.backupPrefix == "" {
+		return fail()
+	}
 	records, recordErr := observeQuiescentAutomation(ctx, gate, root, d.desired, enrolledBackupReader{d})
 	if recordErr != nil || records.CompletedRuns < 1 || records.LatestBackup.Name == "" {
 		return fail()
@@ -235,6 +241,9 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.bridgeFile != nil {
 		pauses++
 	}
+	if s.bytesFile != nil {
+		pauses++
+	}
 	if s.pauseFiles[1] != nil && s.pauseFiles[0] == nil {
 		return ErrMaintenanceRequest
 	}
@@ -258,6 +267,9 @@ func (s *maintenanceSession) checkJournal() error {
 	}
 	if s.bridgeFile != nil {
 		names[maintenanceBridgeName] = true
+	}
+	if s.bytesFile != nil {
+		names[maintenanceBytesName] = true
 	}
 	for _, entry := range entries {
 		if !names[entry.Name()] || !entry.Type().IsRegular() {
@@ -299,7 +311,10 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.checkDrainJournal(dir) != nil {
 		return ErrMaintenanceRequest
 	}
-	return s.checkBridgeJournal(dir)
+	if s.checkBridgeJournal(dir) != nil {
+		return ErrMaintenanceRequest
+	}
+	return s.checkBytesJournal(dir)
 }
 
 func maintenanceRefreshName(index int) string { return fmt.Sprintf("refresh-%06d.json", index) }

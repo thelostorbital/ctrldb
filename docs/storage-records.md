@@ -901,3 +901,12 @@ does not certify the indexed object bytes or grant shutdown authority.
 index window matched to that same backup and unchanged drained index. It binds
 the input hash for an independent cloud-object byte read. The bridge record is
 metadata only; it cannot substitute for the resulting byte-verification receipt.
+`maintenance/pitr-bytes.verified.json` may follow only when the controller sends
+one fresh independently downloaded object-generation receipt for that exact
+bridge input. The host matches the enrolled PBM bucket and prefix, object name,
+input hash and size, validates the receipt's generation, checksum fields and
+short evidence window, then pins the
+receipt to the original bridge record and maintenance request. Authentication of
+the controller transport is a separate prerequisite. This single chunk does not
+prove the complete PITR window, base archive, DR copy or restore, and the record
+does not yet permit a service or VM stop.

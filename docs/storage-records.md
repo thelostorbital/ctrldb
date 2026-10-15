@@ -733,6 +733,20 @@ database additionally requires the current base/PITR, host, VM, recovery,
 pricing, approval and continuous-ownership checks. Later disk growth and VM
 maintenance require their own verified predecessor chain.
 
+A separate internal current-route selector compares a host-observed completed
+scheduled backup and paused PITR window with one home-bucket inventory. It
+parses the PBM metadata object, matches the backup operation, times, write
+timestamps, size, storage and source member, requires the referenced dump and
+oplog objects, and checks object-level chunk continuity/count/bytes through
+the exact indexed timestamp increment. The first bridge object must retain the
+generation and CRC in the controller's byte-verification receipt. Its result
+retains that exact end increment and the host input and byte-receipt digests.
+An internal provider reader brackets home and DR inventories around exact-
+generation metadata reads, matches the selected route in both buckets, and
+rechecks home after the DR reads. The host input and byte receipt still need an
+authenticated maintenance transport; other backup/chunk bytes and a current
+isolated restore remain unproved. This reader gives no service-stop authority.
+
 For an original running VM, a separate read-only Compute observation fetches
 the numeric instance twice around the existing numeric VM/boot/data capacity
 and attachment reader. Both instance reads must retain the original identity,

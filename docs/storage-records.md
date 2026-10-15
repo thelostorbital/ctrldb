@@ -958,6 +958,14 @@ retained monthly estimate for either action; a restart also rejects a higher
 running estimate. A stop may still reduce an already increased running bill.
 The comparison receipt states that workload coverage is incomplete and grants
 no ownership, service signal or VM mutation.
+The read-only original-VM admission combines that approved-cost comparison
+with fresh protection of the rehearsed recovery route, the original protected
+RUNNING VM and both attached disks, and an authenticated host ledger read. The
+host must still report the exact scheduled-backup digest in the approved review.
+Its receipt records a new resource-observation hash, distinct from the
+consent-time hash because timestamps change, and expires at the earliest input
+deadline. It cannot be replayed as a cloud lock, host fence or effect permit;
+execution must repeat the relevant observations under continuous ownership.
 An active host session may append `maintenance/refresh-000001.json` and higher
 sequential records only while its old request is live and a newer request for
 the same review and acquisition has been independently checked against the

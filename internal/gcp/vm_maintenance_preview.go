@@ -241,18 +241,7 @@ func (c *ReadClient) ReviewOriginalVMMaintenance(ctx context.Context, o Original
 		!b.current(started) || o.OperationID == o.ApplyOperationID || o.OperationID == o.RecoveryOperationID {
 		return fail()
 	}
-	grant := b.boot.grant.Configuration()
-	controlTarget := hosttransport.ControlReadTarget{Control: grant.Control, InstanceID: b.source.host.Instance.ID,
-		Instance: b.source.host.Instance.Name, Zone: b.source.host.Zone, ServiceAccount: grant.Resources.ServiceAccount}
-	if o.HostAccess.ControlRead == nil || *o.HostAccess.ControlRead != controlTarget || o.HostAccess.HostKey == nil || o.HostAccess.Signer == nil {
-		return fail()
-	}
-	signerKey := o.HostAccess.Signer.PublicKey()
-	if signerKey == nil || !bytes.Equal(o.HostAccess.HostKey.Marshal(), signerKey.Marshal()) ||
-		o.HostAccess.SessionKeySHA256 != b.boot.grant.SessionKeySHA256() ||
-		o.HostAccess.Stack != b.source.inputs.StackDirectory || o.HostAccess.ReleaseSHA256 != b.source.inputs.Executor.BundleSHA256 ||
-		!iamValidUTC(o.HostAccess.ExpiresAt) || o.HostAccess.ExpiresAt.Nanosecond() != 0 ||
-		!started.Before(o.HostAccess.ExpiresAt) || o.HostAccess.ExpiresAt.Sub(started) > 5*time.Minute {
+	if !originalMaintenanceHostAccessMatches(b, o.HostAccess, started) {
 		return fail()
 	}
 	if _, err := checkGrowthMonthlyWorkload(b.source, input.Workload, input.Month, started); err != nil {
@@ -275,4 +264,19 @@ func (c *ReadClient) ReviewOriginalVMMaintenance(ctx context.Context, o Original
 		return fail()
 	}
 	return result, nil
+}
+
+func originalMaintenanceHostAccessMatches(b *diskGrowthBasis, access hosttransport.Request, now time.Time) bool {
+	if b == nil || !b.current(now) || access.ControlRead == nil || access.HostKey == nil || access.Signer == nil {
+		return false
+	}
+	grant := b.boot.grant.Configuration()
+	target := hosttransport.ControlReadTarget{Control: grant.Control, InstanceID: b.source.host.Instance.ID,
+		Instance: b.source.host.Instance.Name, Zone: b.source.host.Zone, ServiceAccount: grant.Resources.ServiceAccount}
+	signerKey := access.Signer.PublicKey()
+	return *access.ControlRead == target && signerKey != nil && bytes.Equal(access.HostKey.Marshal(), signerKey.Marshal()) &&
+		access.SessionKeySHA256 == b.boot.grant.SessionKeySHA256() &&
+		access.Stack == b.source.inputs.StackDirectory && access.ReleaseSHA256 == b.source.inputs.Executor.BundleSHA256 &&
+		iamValidUTC(access.ExpiresAt) && access.ExpiresAt.Nanosecond() == 0 &&
+		now.Before(access.ExpiresAt) && access.ExpiresAt.Sub(now) <= 5*time.Minute
 }

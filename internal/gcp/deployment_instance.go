@@ -73,15 +73,6 @@ func (p *approvedPrivateNetwork) PrepareInstance(ctx context.Context, scope cont
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	p.stage = "VM reviewed boot metadata"
-	metadata, err := c.RevalidatePlannedBootMetadata(ctx, p.plan)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	if metadata.validUntil.Before(until) {
-		until = metadata.validUntil
-		p.until = until
-	}
 	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project, zone: r.Zone})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, time.Time{}, errInstanceInsert
@@ -111,7 +102,23 @@ func (p *approvedPrivateNetwork) PrepareInstance(ctx context.Context, scope cont
 		permissions = encoded
 	}
 	after, err := p.instanceDependencies(ctx, nil)
-	if err != nil || !bytes.Equal(before, after) || !metadata.FreshFor(p.plan, c.clock().UTC()) || !c.clock().UTC().Before(until) || ctx.Err() != nil {
+	if err != nil || !bytes.Equal(before, after) || !c.clock().UTC().Before(until) || ctx.Err() != nil {
+		return nil, time.Time{}, errInstanceInsert
+	}
+	// Inherited boot metadata has a one-minute lifetime. Observe it after the
+	// slower dependency and permission reads so those cannot consume that
+	// window. The controller still refuses expiry during final ownership
+	// observation or before dispatch; no evidence lifetime is extended.
+	p.stage = "VM reviewed boot metadata"
+	metadata, err := c.RevalidatePlannedBootMetadata(ctx, p.plan)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if metadata.validUntil.Before(until) {
+		until = metadata.validUntil
+		p.until = until
+	}
+	if !metadata.FreshFor(p.plan, c.clock().UTC()) || !c.clock().UTC().Before(until) || ctx.Err() != nil {
 		return nil, time.Time{}, errInstanceInsert
 	}
 	raw, err = json.Marshal(struct {

@@ -45,6 +45,9 @@ func (p *routerControllerProbe) PrepareDeploymentResource(ctx context.Context, s
 			return nil, time.Time{}, err
 		}
 	}
+	if p.fault == "expired-preparation" {
+		return []byte(`{"prepared":true}`), p.clock.Now(), nil
+	}
 	return []byte(`{"prepared":true}`), p.clock.Now().Add(time.Minute), nil
 }
 func (p *routerControllerProbe) InsertDeploymentResource(ctx context.Context, r provision.NetworkCreationRequest, id string, prep []byte) ([]byte, error) {
@@ -66,7 +69,7 @@ func (p *routerControllerProbe) VerifyDeploymentResource(ctx context.Context, r 
 	return []byte(`{"verified":true}`), nil
 }
 func TestDeploymentRouterRequiresOriginalDependenciesAndSingleAttempt(t *testing.T) {
-	for _, fault := range []string{"none", "tamper-primary", "uncertain", "expired", "canceled", "missing-parents", "verify-secret"} {
+	for _, fault := range []string{"none", "tamper-primary", "uncertain", "expired", "expired-preparation", "canceled", "missing-parents", "verify-secret"} {
 		t.Run(fault, func(t *testing.T) {
 			seed, seedProbe, owner, _ := policySeedFixture(t, "")
 			directory := fixtureStateDirectory(t)

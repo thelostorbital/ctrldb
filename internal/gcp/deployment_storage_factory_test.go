@@ -504,7 +504,7 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
 			c.evidenceTTL = 2 * time.Minute
-			if providerLatency > 0 || os.Getenv("CTRLDB_TEST_POLICY_PROVIDER_LATENCY") != "" {
+			if providerLatency > 0 || os.Getenv("CTRLDB_TEST_POLICY_PROVIDER_LATENCY") != "" || os.Getenv("CTRLDB_TEST_INSTANCE_PROVIDER_LATENCY") != "" {
 				// The live CLI's evidence and price-quote lifetimes.
 				c.evidenceTTL = 5 * time.Minute
 				c.pricingTTL = time.Hour

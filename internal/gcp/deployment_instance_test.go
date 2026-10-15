@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -106,6 +107,13 @@ func instanceSDKReply(t *testing.T, state *storageFactorySDKState, program strin
 
 func verifyInstanceFactory(t *testing.T, owner *approvedDeploymentOwnership, result *approvedDeploymentPrerequisites, state *storageFactorySDKState, path, fault string) {
 	t.Helper()
+	if os.Getenv("CTRLDB_TEST_INSTANCE_PROVIDER_LATENCY") != "" && fault == "network-instance" {
+		if !state.RealClock {
+			t.Fatal("instance latency requires real clock")
+		}
+		instanceLatencyStage.Store(true)
+		defer instanceLatencyStage.Store(false)
+	}
 	var response []byte
 	var err error
 	if fault == "network-instance" {
@@ -260,4 +268,38 @@ func TestInstanceInheritedPermissionProviderResponses(t *testing.T) {
 			t.Fatal(permission, err)
 		}
 	}
+}
+
+var instanceLatencyStage atomic.Bool
+
+// Reproduce the measured VM permission latency with the real ownership clock.
+// Only VM preparation and execution are delayed; plan/network setup stays fast.
+func TestApprovedInstanceWithLiveLatencyThroughSDK(t *testing.T) {
+	latency, err := time.ParseDuration(os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY"))
+	if err != nil || latency <= 0 {
+		t.Skip("set CTRLDB_TEST_PROVIDER_LATENCY to run")
+	}
+	t.Setenv("CTRLDB_TEST_INSTANCE_PROVIDER_LATENCY", latency.String())
+	if path := os.Getenv("CTRLDB_TEST_PROCESS_TRACE"); path != "" {
+		traceProviderProcesses(t, path)
+	}
+	savedTrace := processTrace
+	processTrace = func(args []string, mutation string) {
+		if savedTrace != nil {
+			savedTrace(args, mutation)
+		}
+		if !instanceLatencyStage.Load() {
+			return
+		}
+		time.Sleep(latency)
+		if len(args) > 4 && args[2] == "-c" && args[3] == sdkIAMContextBatchProgram {
+			var target sdkIAMContextBatchTarget
+			if json.Unmarshal([]byte(args[len(args)-1]), &target) == nil && len(target.Probes) > 0 && target.Probes[0].StepID == "instance" {
+				time.Sleep(24 * time.Second)
+			}
+		}
+	}
+	t.Cleanup(func() { processTrace = savedTrace })
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance"})
 }

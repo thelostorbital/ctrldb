@@ -130,8 +130,13 @@ func TestOriginalVMMaintenanceCurrentRouteBracketsHomeAndDR(t *testing.T) {
 			if fault == "none" || fault == "old backup observation" {
 				if err != nil || got.HistorySHA256 != h.digest || got.End != candidate.Window.End || got.InputSHA256 != candidate.SHA256() ||
 					!storageSHA256Pattern.MatchString(got.HomeSHA256) || !storageSHA256Pattern.MatchString(got.DRSHA256) ||
-					got.ValidUntil != receipt.ValidUntil || homeReads != 3 || homeBodies != 1 || drReads != 2 || drBodies != 1 {
+					got.ValidUntil != receipt.ValidUntil || len(got.pairs) < 4 || homeReads != 3 || homeBodies != 1 || drReads != 2 || drBodies != 1 {
 					t.Fatal("incomplete current route observation", got, err, homeReads, homeBodies, drReads, drBodies)
+				}
+				for _, pair := range got.pairs {
+					if pair.Home.Bucket != homeTarget.Bucket || pair.DR.Bucket != drTarget.Bucket || pair.Home.Name != pair.DR.Name || pair.Home.Size != pair.DR.Size || pair.Home.CRC32C != pair.DR.CRC32C {
+						t.Fatal("selected byte pair escaped reviewed route")
+					}
 				}
 			} else if err == nil || got.HistorySHA256 != "" {
 				t.Fatal("unavailable current route accepted", fault, got)

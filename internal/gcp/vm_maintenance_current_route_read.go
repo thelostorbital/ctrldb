@@ -26,6 +26,7 @@ type CurrentVMMaintenanceRouteObservation struct {
 	HistorySHA256, HomeSHA256, DRSHA256, InputSHA256, ByteReceiptSHA256 string
 	End                                                                 hostmongo.Timestamp
 	ObservedAt, ValidUntil                                              time.Time
+	pairs                                                               []maintenanceBytePair
 }
 
 type maintenanceCurrentRouteReads struct {
@@ -173,8 +174,20 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 	if homeErr != nil || drErr != nil || !current() {
 		return fail()
 	}
+	drObjects := make(map[string]RestoreObject, len(drAfter.Objects))
+	for _, object := range drAfter.Objects {
+		drObjects[object.Name] = object
+	}
+	pairs := make([]maintenanceBytePair, 0, len(homeRoute.Home.Files))
+	for _, home := range homeRoute.Home.Files {
+		dr, found := drObjects[home.Name]
+		if !found || home.Name != dr.Name || home.Size != dr.Size || home.CRC32C != dr.CRC32C {
+			return fail()
+		}
+		pairs = append(pairs, maintenanceBytePair{Home: home, DR: dr})
+	}
 	return CurrentVMMaintenanceRouteObservation{h.digest, backupHash(homeRaw), backupHash(drRaw), homeRoute.InputSHA256,
-		homeRoute.ByteReceiptSHA256, homeRoute.End, started, until}, nil
+		homeRoute.ByteReceiptSHA256, homeRoute.End, started, until, pairs}, nil
 }
 
 // readOriginalVMMaintenanceCurrentRoute reads home/DR objects for host data

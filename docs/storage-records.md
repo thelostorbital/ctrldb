@@ -746,6 +746,15 @@ generation metadata reads, matches the selected route in both buckets, and
 rechecks home after the DR reads. The host input and byte receipt still need an
 authenticated maintenance transport; other backup/chunk bytes and a current
 isolated restore remain unproved. This reader gives no service-stop authority.
+`VerifyClaimedOriginalVMMaintenanceRouteBytes` adds a bounded read-only check
+for every selected base, oplog, metadata and PITR object in that current route.
+It streams each exact home and DR generation through the existing size/CRC32C
+hasher, compares the independent SHA-256 results, enforces the caller's total
+download cap and a short deadline, then reselects the route to reject changed
+object generations. The receipt stores digests and counts, never payload bytes.
+The caller-supplied host point and bridge receipt remain unauthenticated in
+this diagnostic. It does not prove a current isolated restore, hold protection,
+guest state or approved ownership, and does not permit a service or VM stop.
 
 The controller can now sign one fresh maintenance owner request with the
 original enrolled Ed25519 key, using a domain-separated message. The host-side

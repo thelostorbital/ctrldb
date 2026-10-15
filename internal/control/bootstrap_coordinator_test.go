@@ -393,8 +393,13 @@ func assertLockMutationHistory(t *testing.T, events []controlMutationEvent, lock
 			heldUpdates++
 		}
 	}
-	if creates != 1 || heldUpdates < 5 || releases != 1 {
-		t.Fatalf("lock creates=%d held updates=%d releases=%d; want 1/>=5/1", creates, heldUpdates, releases)
+	// Adoption, the two K3 permission-continuity renewals, and K5 continuity
+	// require four held CAS writes. The injected timer may share a renewal with
+	// an explicit request: OwnershipManager deliberately coalesces recent ticks.
+	// Timer scheduling/expiry is checked in ownership_expiry_test.go; it must not
+	// make this lifecycle/lineage assertion depend on actor scheduling order.
+	if creates != 1 || heldUpdates < 4 || releases != 1 {
+		t.Fatalf("lock creates=%d held updates=%d releases=%d; want 1/>=4/1", creates, heldUpdates, releases)
 	}
 }
 

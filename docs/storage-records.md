@@ -1040,6 +1040,16 @@ does not certify the indexed object bytes or grant shutdown authority.
 index window matched to that same backup and unchanged drained index. It binds
 the input hash for an independent cloud-object byte read. The bridge record is
 metadata only; it cannot substitute for the resulting byte-verification receipt.
+The internal maintenance preparation protocol uses a fresh random host challenge
+and separately signed commands. Each command binds the operation, current approved
+request, challenge, sequence, previous result digest, exact payload and expiry.
+Admission envelopes cannot themselves begin maintenance. Fixed preparation stages
+are begin, PITR pause, drain, bridge, PITR byte receipt and full route byte receipt.
+A signed refresh must retain the same unbroken acquisition and approval; subsequent
+commands must use its new request digest. Replays, changed keys, reordered stages,
+expiry or ambiguous host results permanently revoke that in-memory session while
+preserving its fence. This dispatcher has no service-stop command and is not yet
+exposed by an agent CLI or SSH session endpoint.
 `maintenance/pitr-bytes.verified.json` may follow only when the controller sends
 one fresh independently downloaded object-generation receipt for that exact
 bridge input. The host matches the enrolled PBM bucket and prefix, object name,

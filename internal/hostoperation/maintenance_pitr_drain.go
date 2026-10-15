@@ -71,7 +71,7 @@ func (s *maintenanceSession) observePITRDrain(ctx context.Context) (hostmongo.PB
 		s.failed = true
 		return hostmongo.PBMPITRDrainObservation{}, ErrMaintenanceRequest
 	}
-	file, err := s.writePauseFile(maintenanceDrainName, record)
+	file, err := s.writeMaintenanceStageFile(maintenanceDrainName, record)
 	if err != nil {
 		s.failed = true
 		return hostmongo.PBMPITRDrainObservation{}, ErrMaintenanceRequest
@@ -91,7 +91,7 @@ func (s *maintenanceSession) checkDrainJournal(dir *os.Root) error {
 	if s.pauseFiles[1] == nil {
 		return ErrMaintenanceRequest
 	}
-	raw, err := readPinnedPauseFile(dir, maintenanceDrainName, s.drainFile)
+	raw, err := readPinnedMaintenanceStageFile(dir, maintenanceDrainName, s.drainFile)
 	if err != nil {
 		return ErrMaintenanceRequest
 	}

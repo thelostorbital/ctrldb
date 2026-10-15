@@ -897,3 +897,7 @@ scheduled-backup completion record, the paused configuration, empty PBM operatio
 locks, and a contiguous PITR index. A
 missing, changed or foreign drain record keeps the original fence. This record
 does not certify the indexed object bytes or grant shutdown authority.
+`maintenance/pitr-bridge.observed.json` may follow with a fresh bridge chunk and
+index window matched to that same backup and unchanged drained index. It binds
+the input hash for an independent cloud-object byte read. The bridge record is
+metadata only; it cannot substitute for the resulting byte-verification receipt.

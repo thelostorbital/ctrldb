@@ -16,13 +16,13 @@ import (
 func drainJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenanceDrainRecord) {
 	t.Helper()
 	s, root, dir, intent, outcome := pauseJournalFixture(t)
-	first, err := s.writePauseFile(maintenancePauseIntentName, intent)
+	first, err := s.writeMaintenanceStageFile(maintenancePauseIntentName, intent)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.pauseFiles[0] = first
 	outcome.IntentSHA256 = maintenanceDigest(first.data)
-	second, err := s.writePauseFile(maintenancePauseOutcomeName, outcome)
+	second, err := s.writeMaintenanceStageFile(maintenancePauseOutcomeName, outcome)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestMaintenancePITRDrainJournalPinsOneObservation(t *testing.T) {
 			case "bad-clock":
 				record.RecordedAt = record.Observation.ObservedAt.Add(-time.Second)
 			}
-			file, err := s.writePauseFile(maintenanceDrainName, record)
+			file, err := s.writeMaintenanceStageFile(maintenanceDrainName, record)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,7 +112,7 @@ func TestMaintenancePITRDrainJournalPinsOneObservation(t *testing.T) {
 
 func TestMaintenancePITRDrainRemainsBoundAcrossApprovedRefresh(t *testing.T) {
 	s, root, _, record := drainJournalFixture(t)
-	file, err := s.writePauseFile(maintenanceDrainName, record)
+	file, err := s.writeMaintenanceStageFile(maintenanceDrainName, record)
 	if err != nil {
 		t.Fatal(err)
 	}

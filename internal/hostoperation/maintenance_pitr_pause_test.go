@@ -63,7 +63,7 @@ func TestMaintenancePITRPauseJournalPinsIncompleteAndCompletedEffects(t *testing
 			if s.checkJournal() != nil {
 				t.Fatal("initial maintenance fence invalid")
 			}
-			intentFile, err := s.writePauseFile(maintenancePauseIntentName, intent)
+			intentFile, err := s.writeMaintenanceStageFile(maintenancePauseIntentName, intent)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,7 +78,7 @@ func TestMaintenancePITRPauseJournalPinsIncompleteAndCompletedEffects(t *testing
 			if fault == "wrong-outcome" {
 				outcome.Paused.Storage.Epoch.Seconds++
 			}
-			outcomeFile, err := s.writePauseFile(maintenancePauseOutcomeName, outcome)
+			outcomeFile, err := s.writeMaintenanceStageFile(maintenancePauseOutcomeName, outcome)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,13 +180,13 @@ func TestMaintenancePITRPauseAndRequestRefreshShareOneFence(t *testing.T) {
 				intent.RecordedAt = secondWire.IssuedAt.Add(2 * time.Second)
 				outcome.RecordedAt = secondWire.IssuedAt.Add(3 * time.Second)
 			}
-			first, err := s.writePauseFile(maintenancePauseIntentName, intent)
+			first, err := s.writeMaintenanceStageFile(maintenancePauseIntentName, intent)
 			if err != nil {
 				t.Fatal(err)
 			}
 			s.pauseFiles[0] = first
 			outcome.IntentSHA256 = maintenanceDigest(first.data)
-			secondFile, err := s.writePauseFile(maintenancePauseOutcomeName, outcome)
+			secondFile, err := s.writeMaintenanceStageFile(maintenancePauseOutcomeName, outcome)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -94,7 +94,7 @@ func (a *maintenancePauseAuthority) BeforePBMPITRMaintenance(ctx context.Context
 		return ErrMaintenanceRequest
 	}
 	record := maintenancePauseIntentRecord{"HostMaintenancePITRPauseIntentV1", s.intent.OperationID, s.request.SHA256(), s.intent.AuthorizationSHA256, s.database.desired.SHA256(), intent, time.Now().UTC()}
-	file, err := s.writePauseFile(maintenancePauseIntentName, record)
+	file, err := s.writeMaintenanceStageFile(maintenancePauseIntentName, record)
 	if err != nil {
 		s.failed = true
 		return ErrMaintenanceRequest
@@ -129,7 +129,7 @@ func (a *maintenancePauseAuthority) RecordPBMPITRMaintenance(ctx context.Context
 	}
 	sum := sha256.Sum256(s.pauseFiles[0].data)
 	record := maintenancePauseOutcomeRecord{"HostMaintenancePITRPauseOutcomeV1", s.intent.OperationID, hex.EncodeToString(sum[:]), paused, time.Now().UTC()}
-	file, err := s.writePauseFile(maintenancePauseOutcomeName, record)
+	file, err := s.writeMaintenanceStageFile(maintenancePauseOutcomeName, record)
 	if err != nil {
 		s.failed = true
 		s.mu.Unlock()
@@ -161,7 +161,7 @@ func timestampAtLeast(current, previous hostmongo.Timestamp) bool {
 
 // The caller holds s.mu. Each file is create-only, fsynced and read back by
 // inode, mode and exact canonical bytes before another effect can be admitted.
-func (s *maintenanceSession) writePauseFile(name string, value any) (*enrollmentFileRecord, error) {
+func (s *maintenanceSession) writeMaintenanceStageFile(name string, value any) (*enrollmentFileRecord, error) {
 	dir, err := openMaintenanceDirectory(s.root)
 	if err != nil {
 		return nil, ErrMaintenanceRequest
@@ -188,7 +188,7 @@ func (s *maintenanceSession) checkPauseJournal(dir *os.Root) error {
 		}
 		return nil
 	}
-	raw, err := readPinnedPauseFile(dir, maintenancePauseIntentName, s.pauseFiles[0])
+	raw, err := readPinnedMaintenanceStageFile(dir, maintenancePauseIntentName, s.pauseFiles[0])
 	if err != nil {
 		return ErrMaintenanceRequest
 	}
@@ -205,7 +205,7 @@ func (s *maintenanceSession) checkPauseJournal(dir *os.Root) error {
 	if s.pauseFiles[1] == nil {
 		return nil
 	}
-	outcomeRaw, err := readPinnedPauseFile(dir, maintenancePauseOutcomeName, s.pauseFiles[1])
+	outcomeRaw, err := readPinnedMaintenanceStageFile(dir, maintenancePauseOutcomeName, s.pauseFiles[1])
 	if err != nil {
 		return ErrMaintenanceRequest
 	}
@@ -227,7 +227,7 @@ func (s *maintenanceSession) validPauseIntentRecord(record maintenancePauseInten
 		!record.RecordedAt.Before(s.intent.CreatedAt) && !record.RecordedAt.After(time.Now().UTC()) && s.journalHasRequest(record.RequestSHA256)
 }
 
-func readPinnedPauseFile(dir *os.Root, name string, file *enrollmentFileRecord) ([]byte, error) {
+func readPinnedMaintenanceStageFile(dir *os.Root, name string, file *enrollmentFileRecord) ([]byte, error) {
 	if file == nil || len(file.data) == 0 || len(file.data) > 8192 {
 		return nil, ErrMaintenanceRequest
 	}

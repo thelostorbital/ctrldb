@@ -187,7 +187,12 @@ func verifyPublicApplyDisconnect(t *testing.T, f deploymentApplySDKFixture, init
 func verifyPublicApplyStopped(t *testing.T, f deploymentApplySDKFixture, result DeploymentApplyResult, reached []string, applyErr error, progress control.DeploymentHostSessionProgress) {
 	t.Helper()
 	want := []string{"control storage", "environment ownership", "network, router, address and identities", "administrative firewall", "boot and data disks", "private VM", "host resource access", "signed host installation", "data volume", "host runtime", "credential escrow", "protected backup storage", "host metric grant", "controller enrollment"}
-	if applyErr == nil || !strings.Contains(applyErr.Error(), "initialization, protection and activation") || !slices.Equal(result.Completed, want) || !slices.Equal(reached, append(slices.Clone(want), "initialization, protection and activation")) {
+	stoppedAt := "initialization, protection and activation"
+	if progress.Activated {
+		want = append(want, stoppedAt)
+		stoppedAt = "host metrics and alert policies"
+	}
+	if applyErr == nil || !strings.Contains(applyErr.Error(), stoppedAt) || !slices.Equal(result.Completed, want) || !slices.Equal(reached, append(slices.Clone(want), stoppedAt)) {
 		t.Fatal("unexpected apply boundary", result.Completed, reached, applyErr)
 	}
 	if result.Completion != nil || result.Monitoring != nil || result.DRTransfer != nil || result.ApplicationFirewall != nil {

@@ -146,6 +146,12 @@ func serveEscrowProtectedHostSession(conn net.Conn, server *ssh.ServerConfig, en
 }
 
 func serveProtectedHostSession(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput, stopAfter int, publishAccess func(hostoperation.AccessReceipt) error) error {
+	return serveProtectedHostSessionThen(conn, server, enrollment, stopAfter, publishAccess, nil)
+}
+
+type applyProtectionContinuation func(io.ReadWriter, ed25519.PublicKey, hostoperation.ValidatedRunnerInput, hostoperation.Request, string, uint64, hostmongo.BackupDispatchReceipt) error
+
+func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput, stopAfter int, publishAccess func(hostoperation.AccessReceipt) error, next applyProtectionContinuation) error {
 	public := ed25519.PublicKey(enrollment.PublicKey)
 	return servePreparedHostSession(conn, server, enrollment.RunnerInput, public, func(channel io.ReadWriter, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, claim string) error {
 		sequence, completed := uint64(0), 0
@@ -240,6 +246,13 @@ func serveProtectedHostSession(conn net.Conn, server *ssh.ServerConfig, enrollme
 					return err
 				}
 				completed++
+				if frame.Kind == "backup" && next != nil {
+					var dispatch hostmongo.BackupDispatchReceipt
+					if json.Unmarshal(receipt, &dispatch) != nil {
+						return errors.New("backup dispatch receipt")
+					}
+					return next(channel, public, input, request, claim, sequence, dispatch)
+				}
 			default:
 				return fmt.Errorf("unexpected protection command %s", frame.Kind)
 			}

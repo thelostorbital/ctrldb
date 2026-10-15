@@ -747,6 +747,14 @@ rechecks home after the DR reads. The host input and byte receipt still need an
 authenticated maintenance transport; other backup/chunk bytes and a current
 isolated restore remain unproved. This reader gives no service-stop authority.
 
+The controller can now sign one fresh maintenance owner request with the
+original enrolled Ed25519 key, using a domain-separated message. The host-side
+envelope verifier reads the key from the original enrollment, checks its
+independent pin, requires canonical envelope and request bytes, and rejects
+expiry or changed signatures. This is an internal authentication component;
+the fixed SSH command, controller dispatch, host recovery proof and service
+stop lifecycle are not connected yet.
+
 For an original running VM, a separate read-only Compute observation fetches
 the numeric instance twice around the existing numeric VM/boot/data capacity
 and attachment reader. Both instance reads must retain the original identity,

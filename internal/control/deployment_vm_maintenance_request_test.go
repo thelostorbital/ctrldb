@@ -4,6 +4,10 @@ package control
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 	"time"
@@ -85,6 +89,31 @@ func TestVMMaintenanceHostRequestUsesLiveApprovedOwner(t *testing.T) {
 			}
 			if _, err := hostoperation.ParseMaintenanceRequest(again, clock.Now()); err != nil {
 				t.Fatal("request aliased owner", err)
+			}
+			public, key, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(public)
+			pin := hex.EncodeToString(sum[:])
+			signed, err := owner.SignedVMMaintenanceHostRequest(ctx, a, key, pin)
+			if err != nil {
+				t.Fatal("signed current owner request", err)
+			}
+			var envelope hostoperation.MaintenanceEnvelope
+			if json.Unmarshal(signed, &envelope) != nil || !ed25519.Verify(public, hostoperation.MaintenanceSigningBytes(envelope.Request), envelope.Signature) {
+				t.Fatal("controller did not sign the exact request")
+			}
+			if _, err := hostoperation.ParseMaintenanceRequest(envelope.Request, clock.Now()); err != nil {
+				t.Fatal("signed request not fresh", err)
+			}
+			if signed, err := owner.SignedVMMaintenanceHostRequest(ctx, a, key, hex.EncodeToString(make([]byte, 32))); err == nil || signed != nil {
+				t.Fatal("foreign enrollment pin signed")
+			}
+			broken := append(ed25519.PrivateKey(nil), key...)
+			broken[ed25519.SeedSize] ^= 1
+			if signed, err := owner.SignedVMMaintenanceHostRequest(ctx, a, broken, pin); err == nil || signed != nil {
+				t.Fatal("invalid private key signed")
 			}
 		})
 	}

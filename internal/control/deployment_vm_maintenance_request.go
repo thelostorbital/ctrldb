@@ -3,7 +3,11 @@
 package control
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strconv"
 	"time"
@@ -60,6 +64,37 @@ func (b *DeploymentOwnership) VMMaintenanceHostRequest(ctx context.Context, a De
 	matched = !b.lost && b.scope == a.Scope()
 	b.mu.Unlock()
 	if !matched {
+		return fail()
+	}
+	return raw, nil
+}
+
+// SignedVMMaintenanceHostRequest uses the original enrolled controller key to
+// authenticate a fresh owner observation. The expected pin comes from the
+// original enrollment, independently of the private key supplied here. A
+// signed envelope still requires live host-side owner and resource checks.
+func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context, a DeploymentApproval, key ed25519.PrivateKey, expectedPin string) ([]byte, error) {
+	fail := func() ([]byte, error) {
+		return nil, invalidBootstrapRecord("VM maintenance signing requires original controller enrollment")
+	}
+	if len(key) != ed25519.PrivateKeySize || !bytes.Equal(key, ed25519.NewKeyFromSeed(key.Seed())) {
+		return fail()
+	}
+	public := key.Public().(ed25519.PublicKey)
+	sum := sha256.Sum256(public)
+	if hex.EncodeToString(sum[:]) != expectedPin {
+		return fail()
+	}
+	request, err := b.VMMaintenanceHostRequest(ctx, a)
+	if err != nil || ctx.Err() != nil {
+		return fail()
+	}
+	envelope := hostoperation.MaintenanceEnvelope{
+		Schema: "HostVMMaintenanceEnvelopeV1", Request: request,
+		Signature: ed25519.Sign(key, hostoperation.MaintenanceSigningBytes(request)),
+	}
+	raw, err := json.Marshal(envelope)
+	if err != nil || ctx.Err() != nil {
 		return fail()
 	}
 	return raw, nil

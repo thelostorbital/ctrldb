@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
@@ -66,6 +67,10 @@ type maintenanceSession struct {
 	serviceStops               [2]hostdocker.ServiceStop
 	serviceStopClients         [2]*hostdocker.Client
 	engine                     *hostsystemd.ObservedEngine
+	engineFiles                host.EngineFiles
+	engineStopAttempted        bool
+	engineStopIntentFile       *enrollmentFileRecord
+	engineStopFiles            [2][3]*enrollmentFileRecord
 	metadata, api              *http.Client
 }
 
@@ -285,6 +290,16 @@ func (s *maintenanceSession) checkJournal() error {
 			}
 		}
 	}
+	if s.engineStopIntentFile != nil {
+		pauses++
+	}
+	for _, files := range s.engineStopFiles {
+		for _, file := range files {
+			if file != nil {
+				pauses++
+			}
+		}
+	}
 	if s.pauseFiles[1] != nil && s.pauseFiles[0] == nil {
 		return ErrMaintenanceRequest
 	}
@@ -322,6 +337,16 @@ func (s *maintenanceSession) checkJournal() error {
 		for stage, file := range files {
 			if file != nil {
 				names[maintenanceServiceStopNames[index][stage]] = true
+			}
+		}
+	}
+	if s.engineStopIntentFile != nil {
+		names[maintenanceEngineStopIntentName] = true
+	}
+	for index, files := range s.engineStopFiles {
+		for stage, file := range files {
+			if file != nil {
+				names[maintenanceEngineStopNames[index][stage]] = true
 			}
 		}
 	}
@@ -377,7 +402,10 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.checkProviderBoundaryJournal(dir) != nil {
 		return ErrMaintenanceRequest
 	}
-	return s.checkServiceStopJournal(dir)
+	if s.checkServiceStopJournal(dir) != nil {
+		return ErrMaintenanceRequest
+	}
+	return s.checkEngineStopJournal(dir)
 }
 
 func maintenanceRefreshName(index int) string { return fmt.Sprintf("refresh-%06d.json", index) }

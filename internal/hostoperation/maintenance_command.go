@@ -45,7 +45,7 @@ type MaintenanceCommandEnvelope struct {
 }
 
 // MaintenanceCommandResult acknowledges a completed fixed host stage.
-// A service-stop result does not authorize an engine or VM operation.
+// Each later native or VM stage requires its own admission.
 type MaintenanceCommandResult struct {
 	Schema         string    `json:"schema"`
 	OperationID    string    `json:"operationId"`
@@ -82,7 +82,7 @@ func parseMaintenanceCommand(raw []byte, key ed25519.PublicKey, now time.Time) (
 		return fail()
 	}
 	switch command.Kind {
-	case "begin", "pause-pitr", "drain-pitr", "bridge-pitr", "stop-services":
+	case "begin", "pause-pitr", "drain-pitr", "bridge-pitr", "stop-services", "stop-engine":
 		if command.Payload != nil {
 			return fail()
 		}

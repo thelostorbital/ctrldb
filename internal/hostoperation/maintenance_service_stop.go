@@ -92,7 +92,7 @@ func (s *maintenanceSession) stopServices(ctx context.Context) (MaintenanceServi
 		manager.Close()
 		return fail()
 	}
-	s.engine = engine
+	s.engine, s.engineFiles = engine, files
 	var stops [2]hostdocker.ServiceStop
 	var clients [2]*hostdocker.Client
 	retained := false

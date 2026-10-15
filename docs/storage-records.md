@@ -1045,7 +1045,7 @@ and separately signed commands. Each command binds the operation, current approv
 request, challenge, sequence, previous result digest, exact payload and expiry.
 Admission envelopes cannot themselves begin maintenance. Fixed preparation stages
 are begin, PITR pause, drain, bridge, PITR byte receipt, full route byte receipt,
-a fresh provider boundary, and service shutdown.
+a fresh provider boundary, service shutdown, and engine shutdown.
 A signed refresh must retain the same unbroken acquisition and approval; subsequent
 commands must use its new request digest. Replays, changed keys, reordered stages,
 expiry or ambiguous host results permanently revoke that in-memory session while
@@ -1113,3 +1113,24 @@ expiry or ambiguous outcomes preserve the fence and prevent further effects.
 There is no force-kill fallback or automatic retry. This internal stage does not
 stop Docker or the VM, restart services, release the maintenance fence, or expose
 a public VM-operation command.
+
+The next separately signed command, `stop-engine`, requires both retained service
+exit capabilities and the same fresh recovery window. It records
+`maintenance/engine-stop.intent.json`, binding the original service exit records,
+provider boundary, exact engine files, systemd manager and reverse unit order.
+For each unit it writes `engine-dockerd-stop.intent.json`,
+`engine-dockerd-stop.queued.json`, `engine-dockerd-stop.completed.json`, then the
+corresponding `engine-containerd-stop.*.json` records. Unit intents bind the
+original PID and systemd invocation; the dockerd PID must also match the daemon
+that acknowledged the service signals. Job outcomes bind the exact returned job
+path and ID. A queued job never permits advancement, and containerd cannot stop
+without a verified successful dockerd completion.
+
+Before dockerd shutdown, fresh checks require both services to remain stopped.
+After the first queued native stop, the pinned Docker connections close; native
+systemd checks, retained host custody, ownership and the durable journal govern
+remaining steps. Failed and unverified outcomes remain auditable but cannot
+admit another effect. Missing replies, expiry or partial completion preserve the
+maintenance fence. No retry, repair, unit disablement, VM operation or fence
+release is implied. This engine stage is internal and has no public CLI or SSH
+session endpoint yet.

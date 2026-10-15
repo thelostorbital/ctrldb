@@ -135,9 +135,9 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 
 func (p *maintenanceProtocol) accepts(kind string) bool {
 	if kind == "refresh" {
-		return p.stage > 0 && p.stage < 8
+		return p.stage > 0 && p.stage < 9
 	}
-	stages := [...]string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes", "provider-boundary", "stop-services"}
+	stages := [...]string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes", "provider-boundary", "stop-services", "stop-engine"}
 	return p.stage >= 0 && p.stage < len(stages) && kind == stages[p.stage]
 }
 
@@ -218,6 +218,8 @@ func (p *maintenanceProtocol) executeHost(ctx context.Context, releaseKey []byte
 		}{maintenanceDigest(s.providerBoundaryFile.data)}, nil
 	case "stop-services":
 		return s.stopServices(ctx)
+	case "stop-engine":
+		return s.stopEngine(ctx)
 	default:
 		return nil, ErrMaintenanceRequest
 	}

@@ -70,6 +70,7 @@ func InspectEnrolledMonitoring(ctx context.Context, root *os.Root, releaseKey []
 // enrolledDatabase holds verified local access to the activated stack. The CA
 // bytes are cleared by close; the credential is never serialized.
 type enrolledDatabase struct {
+	activation  activationHistory
 	root        *os.Root
 	releaseKey  []byte
 	version     string
@@ -95,7 +96,7 @@ func openEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []byte,
 	if err != nil {
 		return nil, errDatabaseHealth
 	}
-	proof, records, err := loadEnrolledBoot(root, pin, time.Now().UTC())
+	proof, records, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
 	if err != nil || proof.SHA256() != before.AuthorizationSHA256 {
 		return nil, errDatabaseHealth
 	}
@@ -113,7 +114,7 @@ func openEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []byte,
 	if json.Unmarshal(desired.JSON(), &pitr) != nil || pitr.PITR.Span < 1 || pitr.PITR.Span > 24*60 {
 		return nil, errDatabaseHealth
 	}
-	d := &enrolledDatabase{root: root, releaseKey: releaseKey, version: version, pin: pin, before: before, proof: proof, records: records, desired: desired,
+	d := &enrolledDatabase{activation: activation, root: root, releaseKey: releaseKey, version: version, pin: pin, before: before, proof: proof, records: records, desired: desired,
 		id: hostmongo.Identity{ReplicaSet: config.ReplicaSet, MemberDNS: config.MemberDNS}, pitrEnabled: pitr.PITR.Enabled, pitrSpan: time.Duration(pitr.PITR.Span) * time.Minute}
 	var agent []byte
 	defer func() { clear(agent) }()
@@ -141,9 +142,9 @@ func openEnrolledDatabase(ctx context.Context, root *os.Root, releaseKey []byte,
 
 func (d *enrolledDatabase) close() { clear(d.ca) }
 
-// recheck confirms the signed files and enrollment records are unchanged.
+// recheck confirms signed files, enrollment and activation records are unchanged.
 func (d *enrolledDatabase) recheck(ctx context.Context) error {
-	if ctx == nil || ctx.Err() != nil || d.proof.CheckConfigurationFiles(ctx, d.root) != nil || revalidateBootEnrollment(d.root, d.records) != nil {
+	if ctx == nil || ctx.Err() != nil || d.proof.CheckConfigurationFiles(ctx, d.root) != nil || revalidateBootEnrollment(d.root, d.records) != nil || d.activation.revalidate(d.root) != nil {
 		return errDatabaseHealth
 	}
 	return nil

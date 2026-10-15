@@ -123,13 +123,13 @@ func observeEnrolledMaintenanceRequest(ctx context.Context, root *os.Root, r Par
 	}
 	ctx, cancel := context.WithDeadline(ctx, r.request.ValidUntil)
 	defer cancel()
-	proof, records, err := loadEnrolledBoot(root, pin, time.Now().UTC())
+	proof, records, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
 	if err != nil || !r.matchesEnrollment(proof, records) {
 		return fail()
 	}
 	c := proof.Configuration()
 	owner, err := observeMaintenanceLock(ctx, c.Control, c.Resources, r.binding, r.prior, r.request.LockGeneration, metadata, api)
-	if err != nil || ctx.Err() != nil || !r.fresh(time.Now().UTC()) || revalidateBootEnrollment(root, records) != nil {
+	if err != nil || ctx.Err() != nil || !r.fresh(time.Now().UTC()) || revalidateBootEnrollment(root, records) != nil || activation.revalidate(root) != nil {
 		return fail()
 	}
 	if r.request.ValidUntil.Before(owner.validUntil) {

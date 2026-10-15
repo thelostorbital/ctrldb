@@ -24,12 +24,12 @@ func InspectEnrolledBoot(ctx context.Context, root *os.Root, releaseKey []byte, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	proof, records, err := loadEnrolledBoot(root, pin, time.Now().UTC())
+	proof, records, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
 	if err != nil || root.Name() != proof.grant.Configuration.StackDirectory {
 		return fail()
 	}
 	observed, err := proof.InspectHost(ctx, root, releaseKey, version)
-	if err != nil || revalidateBootEnrollment(root, records) != nil || ctx.Err() != nil {
+	if err != nil || revalidateBootEnrollment(root, records) != nil || activation.revalidate(root) != nil || ctx.Err() != nil {
 		return fail()
 	}
 	now := time.Now().UTC()

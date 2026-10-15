@@ -142,7 +142,8 @@ func TestMaintenanceRequestRejectsTamperingAndNoncanonicalInput(t *testing.T) {
 }
 
 func TestMaintenanceRequestMatchesOriginalEnrolledResourcesOnly(t *testing.T) {
-	root, pin, at, _ := enrolledBootFixture(t)
+	root, originalProof, at := activationHistoryFixture(t)
+	pin := originalProof.SessionKeySHA256()
 	proof, records, err := loadEnrolledBoot(root, pin, at)
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +189,7 @@ func TestMaintenanceRequestMatchesOriginalEnrolledResourcesOnly(t *testing.T) {
 	_ = json.Unmarshal(input.input.Manifest, &manifest)
 	review.PITREnabled = manifest.Spec.PBM.PITR.Enabled
 	review.PITRGapAcknowledged = review.PITREnabled
-	for _, fault := range []string{"none", "enrollment", "instance", "boot disk", "data disk", "project number", "filesystem", "device", "machine", "stack", "mount", "PITR", "apply operation"} {
+	for _, fault := range []string{"none", "enrollment", "instance", "boot disk", "data disk", "project number", "filesystem", "device", "machine", "stack", "mount", "PITR", "apply operation", "activation"} {
 		t.Run(fault, func(t *testing.T) {
 			v := review
 			switch fault {
@@ -215,6 +216,10 @@ func TestMaintenanceRequestMatchesOriginalEnrolledResourcesOnly(t *testing.T) {
 			case "PITR":
 				v.PITREnabled = !v.PITREnabled
 				v.PITRGapAcknowledged = v.PITREnabled
+			case "activation":
+				if err := root.Remove("activation.automation.04.json"); err != nil {
+					t.Fatal(err)
+				}
 			case "apply operation":
 				v.ApplyOperationID = "op-ffffffffffffffff"
 			}
@@ -222,7 +227,7 @@ func TestMaintenanceRequestMatchesOriginalEnrolledResourcesOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.matchesEnrollment(proof, records) != (fault == "none") {
+			if r.matchesEnrollment(proof, records) != (fault == "none" || fault == "activation") {
 				t.Fatal("wrong enrollment binding")
 			}
 
@@ -242,8 +247,9 @@ func TestMaintenanceRequestMatchesOriginalEnrolledResourcesOnly(t *testing.T) {
 				}
 			}
 			if fault != "none" {
-				o, err := observeEnrolledMaintenanceRequest(context.Background(), root, r, pin, nil, nil)
-				if err != ErrMaintenanceRequest || o.generation != "" {
+				_, _, metadata, api, calls := automationLockContentForTargetFixture(t, "", nil, r.request.Lock, c.Control, c.Resources)
+				o, err := observeEnrolledMaintenanceRequest(context.Background(), root, r, pin, metadata, api)
+				if err != ErrMaintenanceRequest || o.generation != "" || *calls != 0 {
 					t.Fatal("unbound request reached provider", err)
 				}
 			}

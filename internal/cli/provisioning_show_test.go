@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,13 @@ func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantReads := []provision.PermissionTarget{
+		{Permission: "compute.instances.get", ResourceID: "instance", Project: hostConfig.Project(), Location: hostConfig.Zone(), Name: hostConfig.Instance(), Kind: "instance"},
+		{Permission: "compute.disks.get", ResourceID: "boot-disk", Project: hostConfig.Project(), Location: hostConfig.Zone(), Name: hostConfig.Instance() + "-boot", Kind: "disk"},
+		{Permission: "compute.disks.get", ResourceID: "data-disk", Project: hostConfig.Project(), Location: hostConfig.Zone(), Name: hostConfig.DataDisk(), Kind: "disk"},
+		{Permission: "storage.buckets.get", ResourceID: "control", Project: hostConfig.Project(), Location: "global", Name: hostConfig.ControlBucket(), Kind: "bucket"},
+		{Permission: "storage.objects.get", ResourceID: "environment-lock", Project: hostConfig.Project(), Location: "global", Name: hostConfig.ControlBucket() + "/locks/" + hostConfig.Environment() + ".json", Kind: "object"},
+	}
 	offline := Providers{Provisioning: provisioningObserverFunc(func(context.Context, gcp.ProvisioningReadRequest) (observation.ProvisioningInventory, error) {
 		t.Fatal("inspection contacted provider")
 		return observation.ProvisioningInventory{}, nil
@@ -60,7 +68,7 @@ func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
 		if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &review) != nil || review.Validity != test.state || review.EvidenceValidity != test.evidence || review.ApprovalReady || review.MonthlyCostCeilingMicros != 300000000 || !review.EnforceCostCeiling || review.DocumentSHA256 == "" || review.PolicySHA256 != policy.SHA256() || review.BootImage == nil || review.BootImage.Image.ID != "12345" {
 			t.Fatal("incorrect review", result)
 		}
-		if review.HostResourceReads.Principal != "serviceAccount:"+hostConfig.HostServiceAccount() || len(review.HostResourceReads.Targets) != 3 {
+		if review.HostResourceReads.Principal != "serviceAccount:"+hostConfig.HostServiceAccount() || !reflect.DeepEqual(review.HostResourceReads.Targets, wantReads) {
 			t.Fatal("host read requirements missing from JSON", result)
 		}
 	}
@@ -72,6 +80,8 @@ func TestProvisioningShowIsOfflineAndReportsSavedValidity(t *testing.T) {
 		"Required host read for serviceAccount:" + hostConfig.HostServiceAccount() + ": compute.instances.get on instance " + hostConfig.Project() + "/" + hostConfig.Instance(),
 		"compute.disks.get on disk " + hostConfig.Project() + "/" + hostConfig.Instance() + "-boot",
 		"compute.disks.get on disk " + hostConfig.Project() + "/" + hostConfig.DataDisk(),
+		"storage.buckets.get on bucket " + hostConfig.Project() + "/" + hostConfig.ControlBucket(),
+		"storage.objects.get on object " + hostConfig.Project() + "/" + hostConfig.ControlBucket() + "/locks/" + hostConfig.Environment() + ".json",
 	} {
 		if !strings.Contains(result.stdout, expected) {
 			t.Fatal("host read requirement missing from text", result)

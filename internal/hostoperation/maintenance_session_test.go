@@ -38,7 +38,7 @@ func TestMaintenanceAutomationMatchesApprovedLedger(t *testing.T) {
 }
 
 func TestMaintenanceJournalPinsIntentAndRefusesAmbiguity(t *testing.T) {
-	for _, fault := range []string{"none", "missing", "replacement", "content", "mode", "extra", "directory replacement", "review digest mismatch"} {
+	for _, fault := range []string{"none", "missing", "replacement", "content", "mode", "extra", "directory replacement", "review digest mismatch", "missing request generation", "invalid request generation", "missing observed generation"} {
 		t.Run(fault, func(t *testing.T) {
 			root, _ := bootFilesFixture(t)
 			if err := root.Mkdir(maintenanceDirectory, 0700); err != nil {
@@ -48,8 +48,12 @@ func TestMaintenanceJournalPinsIntentAndRefusesAmbiguity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dir.Close()
-			intent := MaintenanceIntent{Schema: "HostMaintenanceIntentV1", OperationID: "op-1111111111111111", Action: "stop", RequestSHA256: "a", AuthorizationSHA256: "b", LockGeneration: "1", AutomationRecordsSHA256: "c", CreatedAt: time.Now().UTC()}
+			defer func() {
+				if err := dir.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			intent := MaintenanceIntent{Schema: "HostMaintenanceIntentV1", OperationID: "op-1111111111111111", Action: "stop", RequestSHA256: "a", AuthorizationSHA256: "b", LockGeneration: "1", RequestLockGeneration: "1", AutomationRecordsSHA256: "c", CreatedAt: time.Now().UTC()}
 			if err := writeStageRecord(dir, maintenanceIntentName, intent); err != nil {
 				t.Fatal(err)
 			}
@@ -93,6 +97,12 @@ func TestMaintenanceJournalPinsIntentAndRefusesAmbiguity(t *testing.T) {
 				if err == nil {
 					err = root.WriteFile("maintenance/"+maintenanceIntentName, raw, 0600)
 				}
+			case "missing request generation":
+				s.intent.RequestLockGeneration = ""
+			case "invalid request generation":
+				s.intent.RequestLockGeneration = "01"
+			case "missing observed generation":
+				s.intent.LockGeneration = ""
 			case "review digest mismatch":
 				s.request.review.ServiceEvidenceSHA256 = "different"
 			}

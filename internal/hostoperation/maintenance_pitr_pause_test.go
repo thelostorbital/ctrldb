@@ -31,7 +31,7 @@ func pauseJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = dir.Close() })
-	base := MaintenanceIntent{"HostMaintenanceIntentV1", review.OperationID, review.Action, request.SHA256(), strings.Repeat("b", 64), wire.LockGeneration, strings.Repeat("c", 64), issued}
+	base := MaintenanceIntent{"HostMaintenanceIntentV1", review.OperationID, review.Action, request.SHA256(), strings.Repeat("b", 64), wire.LockGeneration, wire.LockGeneration, strings.Repeat("c", 64), issued}
 	if err := writeStageRecord(dir, maintenanceIntentName, base); err != nil {
 		t.Fatal(err)
 	}

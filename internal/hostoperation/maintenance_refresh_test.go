@@ -85,7 +85,7 @@ func TestMaintenanceRefreshRequiresUnbrokenApprovedAcquisition(t *testing.T) {
 }
 
 func TestMaintenanceRefreshJournalPinsExactSequence(t *testing.T) {
-	for _, fault := range []string{"none", "missing", "same bytes replacement", "changed bytes", "extra", "directory replacement"} {
+	for _, fault := range []string{"none", "renewed before fence", "missing", "same bytes replacement", "changed bytes", "extra", "directory replacement"} {
 		t.Run(fault, func(t *testing.T) {
 			review := maintenanceWireFixture(t)
 			issued := review.CreatedAt.Add(time.Second)
@@ -109,8 +109,17 @@ func TestMaintenanceRefreshJournalPinsExactSequence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer dir.Close()
-			intent := MaintenanceIntent{Schema: "HostMaintenanceIntentV1", OperationID: review.OperationID, Action: review.Action, RequestSHA256: first.SHA256(), AuthorizationSHA256: review.ApplyApprovalSHA256, LockGeneration: firstWire.LockGeneration, AutomationRecordsSHA256: review.ServiceEvidenceSHA256, CreatedAt: issued}
+			defer func() {
+				if err := dir.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			intent := MaintenanceIntent{Schema: "HostMaintenanceIntentV1", OperationID: review.OperationID, Action: review.Action, RequestSHA256: first.SHA256(), AuthorizationSHA256: review.ApplyApprovalSHA256, LockGeneration: firstWire.LockGeneration, RequestLockGeneration: firstWire.LockGeneration, AutomationRecordsSHA256: review.ServiceEvidenceSHA256, CreatedAt: issued}
+			if fault == "renewed before fence" {
+				// A fresh host read can see a later heartbeat than the signed
+				// request. Refresh still chains from the signed generation.
+				intent.LockGeneration = "1000"
+			}
 			if err := writeStageRecord(dir, maintenanceIntentName, intent); err != nil {
 				t.Fatal(err)
 			}
@@ -169,7 +178,7 @@ func TestMaintenanceRefreshJournalPinsExactSequence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if fault == "none" {
+			if fault == "none" || fault == "renewed before fence" {
 				if s.checkJournal() != nil {
 					t.Fatal("unchanged refresh refused")
 				}

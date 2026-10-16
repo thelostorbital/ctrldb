@@ -26,6 +26,9 @@ const maintenanceIntentName = "operation.intent.json"
 // MaintenanceIntent is the create-only local fence written before service or
 // cloud effects. The reviewed request and a fresh live held-lock observation
 // select this exact original stack; this record is never self-authorizing.
+// LockGeneration is the independently observed generation at fence creation.
+// RequestLockGeneration anchors the signed request chain; a legitimate renewal
+// between signing and fence creation may make these generations different.
 type MaintenanceIntent struct {
 	Schema                  string    `json:"schema"`
 	OperationID             string    `json:"operationId"`
@@ -33,6 +36,7 @@ type MaintenanceIntent struct {
 	RequestSHA256           string    `json:"requestSHA256"`
 	AuthorizationSHA256     string    `json:"authorizationSHA256"`
 	LockGeneration          string    `json:"lockGeneration"`
+	RequestLockGeneration   string    `json:"requestLockGeneration"`
 	AutomationRecordsSHA256 string    `json:"automationRecordsSHA256"`
 	CreatedAt               time.Time `json:"createdAt"`
 }
@@ -167,7 +171,7 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 	if activation.revalidate(root) != nil || revalidateBootEnrollment(root, enrollment) != nil || gate.check(ctx) != nil || !noMaintenanceFence(root) {
 		return fail()
 	}
-	intent := MaintenanceIntent{"HostMaintenanceIntentV1", request.review.OperationID, request.review.Action, request.SHA256(), proof.SHA256(), owner.generation, records.Digest, time.Now().UTC()}
+	intent := MaintenanceIntent{"HostMaintenanceIntentV1", request.review.OperationID, request.review.Action, request.SHA256(), proof.SHA256(), owner.generation, request.request.LockGeneration, records.Digest, time.Now().UTC()}
 	if err := session.writeIntent(ctx, intent); err != nil {
 		return fail()
 	}
@@ -176,7 +180,7 @@ func beginRunningMaintenance(ctx context.Context, root *os.Root, releaseKey []by
 }
 
 func (s *maintenanceSession) writeIntent(ctx context.Context, intent MaintenanceIntent) error {
-	if s == nil || intent.AutomationRecordsSHA256 != s.request.review.ServiceEvidenceSHA256 || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
+	if s == nil || intent.AutomationRecordsSHA256 != s.request.review.ServiceEvidenceSHA256 || s.services == nil || s.services.revalidate(s.root) != nil || s.gate.check(ctx) != nil || s.native.revalidate(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !noMaintenanceFence(s.root) || intent.Schema != "HostMaintenanceIntentV1" || intent.OperationID != s.request.review.OperationID || intent.Action != s.request.review.Action || intent.RequestSHA256 != s.request.SHA256() || intent.RequestLockGeneration != s.request.request.LockGeneration || intent.AuthorizationSHA256 != s.native.proof.SHA256() {
 		return ErrMaintenanceRequest
 	}
 	owner, err := observeEnrolledMaintenanceRequest(ctx, s.root, s.request, s.pin, s.metadata, s.api)
@@ -197,7 +201,7 @@ func (s *maintenanceSession) writeIntent(ctx context.Context, intent Maintenance
 	if err != nil {
 		return ErrMaintenanceRequest
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	if !noMaintenanceFence(s.root) || s.gate.check(ctx) != nil || !s.request.fresh(time.Now().UTC()) || !owner.fresh(s.native.proof.Configuration().Control, time.Now().UTC()) || s.services.revalidate(s.root) != nil || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil {
 		return ErrMaintenanceRequest
 	}
@@ -245,6 +249,7 @@ func (s *maintenanceSession) revalidate(ctx context.Context) error {
 
 func (s *maintenanceSession) checkJournal() error {
 	if s == nil || s.directoryInfo == nil || s.intentInfo == nil || len(s.intentBytes) == 0 || len(s.refreshFiles) > 64 ||
+		!validBootNumber(s.intent.LockGeneration) || !validBootNumber(s.intent.RequestLockGeneration) ||
 		(s.request.review.OperationID != "" && s.intent.AutomationRecordsSHA256 != s.request.review.ServiceEvidenceSHA256) {
 		return ErrMaintenanceRequest
 	}
@@ -252,7 +257,7 @@ func (s *maintenanceSession) checkJournal() error {
 	if err != nil {
 		return ErrMaintenanceRequest
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	currentDir, err := dir.Stat(".")
 	if err != nil || !os.SameFile(s.directoryInfo, currentDir) {
 		return ErrMaintenanceRequest
@@ -367,7 +372,7 @@ func (s *maintenanceSession) checkJournal() error {
 	if err != nil || !bytes.Equal(raw, s.intentBytes) {
 		return ErrMaintenanceRequest
 	}
-	previousSHA, previousLockSHA, previousGeneration, previousAt := s.intent.RequestSHA256, "", s.intent.LockGeneration, s.intent.CreatedAt
+	previousSHA, previousLockSHA, previousGeneration, previousAt := s.intent.RequestSHA256, "", s.intent.RequestLockGeneration, s.intent.CreatedAt
 	for i, record := range s.refreshFiles {
 		name := maintenanceRefreshName(i + 1)
 		info, err := dir.Lstat(name)

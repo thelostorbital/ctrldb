@@ -1021,8 +1021,12 @@ An active host session may append `maintenance/refresh-000001.json` and higher
 sequential records only while its old request is live and a newer request for
 the same review and acquisition has been independently checked against the
 current cloud lock. Each record links the previous and new request hashes,
-lock hashes and generations. Missing, altered or extra refresh files invalidate
-the session; these records never extend an expired review or authorize recovery.
+lock hashes and generations. The original intent records both the signed
+request’s `requestLockGeneration` and the independently observed
+`lockGeneration`; a heartbeat between signing and fence creation can advance
+the latter. Refresh continuity starts from the signed request generation.
+Missing, altered or extra refresh files invalidate the session; these records
+never extend an expired review or authorize recovery.
 The internal PITR-pause step writes `maintenance/pitr-pause.intent.json` before
 its one conditional PBM configuration update and
 `maintenance/pitr-pause.outcome.json` only after the exact paused configuration

@@ -3,13 +3,16 @@
 """Guard tests use synthetic block observations; they never format a device."""
 import contextlib
 import datetime
+import fcntl
 import importlib.util
 import json
+import os
 import pathlib
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from types import SimpleNamespace
@@ -29,6 +32,76 @@ def request():
 
 
 class VolumeGuards(unittest.TestCase):
+    def test_udev_can_probe_without_admitting_another_formatter(self):
+        # Distinct file descriptions exercise real BSD lock compatibility,
+        # including the shared lock taken by systemd-udevd on the device.
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "device"
+            with path.open("w+b") as original, path.open("rb") as reader:
+                fd, other = original.fileno(), reader.fileno()
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                commands = []
+
+                def run(args, _deadline):
+                    commands.append(args)
+                    fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    fcntl.flock(other, fcntl.LOCK_UN)
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                def filesystem(_fd, _request):
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+                with mock.patch.object(volume, "inspect_device", return_value=("8:16", "/sys/devices/synthetic")), \
+                     mock.patch.object(volume, "command", side_effect=run), \
+                     mock.patch.object(volume, "filesystem", side_effect=filesystem) as checked, \
+                     mock.patch.object(volume.os, "stat", return_value=SimpleNamespace(st_rdev=os.fstat(fd).st_rdev)):
+                    volume.publish_filesystem(fd, request(), "/sys/devices/synthetic", time.time() + 30)
+                self.assertEqual(commands, [["/usr/bin/udevadm", "trigger", "--action=change", "--", "/sys/devices/synthetic"],
+                                            ["/usr/bin/udevadm", "settle", "--timeout=10"]])
+                checked.assert_called_once()
+
+    def test_udev_failure_or_lock_contention_stops_publication(self):
+        for failure in ["trigger", "settle", "relock"]:
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                path = pathlib.Path(directory) / "device"
+                with path.open("w+b") as original, path.open("rb") as reader:
+                    fd, other = original.fileno(), reader.fileno()
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    commands = []
+
+                    def run(args, _deadline):
+                        commands.append(args[1])
+                        if args[1] == failure:
+                            raise InterruptedError("synthetic interrupted udev command")
+                        if failure == "relock" and args[1] == "settle":
+                            fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)
+
+                    with mock.patch.object(volume, "inspect_device", return_value=("8:16", "/sys/devices/synthetic")), \
+                         mock.patch.object(volume, "command", side_effect=run), \
+                         mock.patch.object(volume, "filesystem") as checked:
+                        with self.assertRaises((InterruptedError, BlockingIOError)):
+                            volume.publish_filesystem(fd, request(), "/sys/devices/synthetic", time.time() + 30)
+                    checked.assert_not_called()
+                    self.assertEqual(commands, ["trigger"] if failure == "trigger" else ["trigger", "settle"])
+
+    def test_udev_publication_rechecks_original_device_and_uuid(self):
+        for failure in ["device", "uuid", "alias"]:
+            with self.subTest(failure=failure), tempfile.TemporaryFile() as original:
+                fd = original.fileno()
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                observations = [("8:16", "/sys/devices/synthetic"),
+                                ("8:16", "/sys/devices/other" if failure == "device" else "/sys/devices/synthetic")]
+                with mock.patch.object(volume, "inspect_device", side_effect=observations), \
+                     mock.patch.object(volume, "command"), \
+                     mock.patch.object(volume, "filesystem", side_effect=ValueError("changed UUID") if failure == "uuid" else None), \
+                     mock.patch.object(volume.os, "stat", return_value=SimpleNamespace(st_rdev=os.fstat(fd).st_rdev + 1)):
+                    with self.assertRaises(ValueError):
+                        volume.publish_filesystem(fd, request(), "/sys/devices/synthetic", time.time() + 30)
+
     def test_request_rejects_ambiguous_scope(self):
         self.assertGreater(volume.validate(request()), time.time())
         cases = {"instanceId": "0123", "diskId": "0", "deviceName": "data;mkfs", "mountPoint": "/",

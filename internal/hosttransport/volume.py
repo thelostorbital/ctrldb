@@ -292,6 +292,21 @@ def verify_mount(fd, request, system, wants, unit_name, unit_body, deadline):
     return device, mount_id
 
 
+def publish_filesystem(fd, request, sysfs, deadline):
+    # udev needs LOCK_SH to probe the newly formatted filesystem. Keeping our
+    # formatting LOCK_EX through trigger/settle suppresses that probe and leaves
+    # the UUID link unavailable. Retain a shared lock while udev reads, then
+    # reacquire exclusive custody and recheck identity/UUID before any mount.
+    require(inspect_device(fd, request)[1] == sysfs)
+    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    command(["/usr/bin/udevadm", "trigger", "--action=change", "--", sysfs], deadline)
+    command(["/usr/bin/udevadm", "settle", "--timeout=10"], deadline)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    require(inspect_device(fd, request)[1] == sysfs)
+    filesystem(fd, request)
+    require(os.stat("/dev/disk/by-uuid/" + request["filesystemUUID"]).st_rdev == os.fstat(fd).st_rdev)
+
+
 def prepare(request, deadline, root, system, wants, fd, unit_name, unit_body):
     operation = request["operationId"]
     intent_name, result_name = ".volume-" + operation + ".intent.json", ".volume-" + operation + ".result.json"
@@ -315,9 +330,7 @@ def prepare(request, deadline, root, system, wants, fd, unit_name, unit_body):
         command(["/usr/sbin/mkfs.xfs", "-q", "-m", "crc=1,uuid=" + request["filesystemUUID"], target], deadline, (fd,))
         filesystem(fd, request)
         os.fsync(fd)
-        command(["/usr/bin/udevadm", "trigger", "--action=change", "--", sysfs], deadline)
-        command(["/usr/bin/udevadm", "settle", "--timeout=10"], deadline)
-        require(os.stat("/dev/disk/by-uuid/" + request["filesystemUUID"]).st_rdev == os.fstat(fd).st_rdev)
+        publish_filesystem(fd, request, sysfs, deadline)
         inspect_device(fd, request)
         volume_mount(mount_rows(), request["mountPoint"], device, False)
         os.mkdir(os.path.basename(request["mountPoint"]), 0o700, dir_fd=parent)

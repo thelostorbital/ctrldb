@@ -267,6 +267,10 @@ func (c *ReadClient) ReviewOriginalVMMaintenance(ctx context.Context, o Original
 }
 
 func originalMaintenanceHostAccessMatches(b *diskGrowthBasis, access hosttransport.Request, now time.Time) bool {
+	return originalMaintenanceAccessMatches(b, access, now, 5*time.Minute)
+}
+
+func originalMaintenanceAccessMatches(b *diskGrowthBasis, access hosttransport.Request, now time.Time, maximum time.Duration) bool {
 	if b == nil || !b.current(now) || access.ControlRead == nil || access.HostKey == nil || access.Signer == nil {
 		return false
 	}
@@ -278,5 +282,5 @@ func originalMaintenanceHostAccessMatches(b *diskGrowthBasis, access hosttranspo
 		access.SessionKeySHA256 == b.boot.grant.SessionKeySHA256() &&
 		access.Stack == b.source.inputs.StackDirectory && access.ReleaseSHA256 == b.source.inputs.Executor.BundleSHA256 &&
 		iamValidUTC(access.ExpiresAt) && access.ExpiresAt.Nanosecond() == 0 &&
-		now.Before(access.ExpiresAt) && access.ExpiresAt.Sub(now) <= 5*time.Minute
+		now.Before(access.ExpiresAt) && access.ExpiresAt.Sub(now) <= maximum
 }

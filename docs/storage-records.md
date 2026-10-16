@@ -1025,6 +1025,8 @@ lock hashes and generations. The original intent records both the signed
 request’s `requestLockGeneration` and the independently observed
 `lockGeneration`; a heartbeat between signing and fence creation can advance
 the latter. Refresh continuity starts from the signed request generation.
+A refresh must extend the current expiry; signing a reused owner observation
+again does not grant an extension.
 Missing, altered or extra refresh files invalidate the session; these records
 never extend an expired review or authorize recovery.
 The internal PITR-pause step writes `maintenance/pitr-pause.intent.json` before
@@ -1171,5 +1173,23 @@ cancellation, lost replies or malformed responses permanently close the session.
 `finish` additionally requires EOF with no trailing bytes and a successful SSH
 exit. Copies share the same revoked state. This transport neither signs commands
 nor acquires an owner, records controller effect intents, reconnects or retries.
-The provider workflow must supply continuous ownership and those durable records;
-that orchestration and the public VM-operation CLI remain incomplete.
+The private GCP controller boundary now keeps the SSH session inside the approved
+ownership monitor. Before opening it, the controller repeats admission, signs a
+fresh request and writes a create-only session intent. It independently refreshes
+the project number, OS Login profile and original numeric VM host-key pin, and
+rechecks project identity after the SSH challenge. The short admission timer is
+separate from the retained session lifetime.
+
+Controller records use `deployment-vm-maintenance-<operation>-host.*.json`.
+The intent contains the approved review, signed request and admission receipt;
+the challenge starts its command chain. Each numbered command has a signed
+intent persisted before transmission, a receipt persisted before semantic
+validation, and an outcome. Missing, changed, replaced or unexpected journal
+files refuse further commands. Failed or uncertain stages close the connection,
+preserve records and cannot reopen the same operation. A final session record
+binds the signed finish outcome and fresh owner evidence. It proves neither VM
+shutdown nor permission to clear the host fence or release ownership.
+
+Concrete stage receipt validation, recovery/provider coordination, VM stop/start,
+guarded resume and the public VM-operation CLI remain incomplete. The internal
+controller boundary supplies no implicit recovery authority to its callbacks.

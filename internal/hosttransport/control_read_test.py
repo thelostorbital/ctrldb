@@ -26,8 +26,8 @@ class Response:
     def read(self, count): return self.data[:count]
 
 class Provider:
-    def __init__(self, fault=""):
-        self.fault, self.calls, self.buckets = fault, [], 0
+    def __init__(self, fault="", created="2026-01-01T00:00:00.000Z"):
+        self.fault, self.calls, self.buckets, self.created = fault, [], 0, created
     def open(self, request, timeout):
         self.calls.append(request.full_url)
         assert request.method == "GET" and timeout == 10
@@ -56,12 +56,45 @@ class Provider:
             if self.fault == "oversized": return Response("x" * 4097)
             return Response(json.dumps(value))
         self.buckets += 1
-        value = {"name": "example-control", "projectNumber": "123456789", "generation": "12345", "timeCreated": "2026-01-01T00:00:00.000Z"}
+        value = {"name": "example-control", "projectNumber": "123456789", "generation": "12345", "timeCreated": self.created}
         if self.fault == "bucket-replaced" and self.buckets == 2: value["generation"] = "54321"
+        if self.fault == "bucket-time-replaced" and self.buckets == 2: value["timeCreated"] = "2026-01-01T00:00:00.000000001Z"
         if self.fault == "wrong-project": value["projectNumber"] = "333"
         return Response(json.dumps(value))
 
 class Tests(unittest.TestCase):
+    def test_go_fractional_timestamp_precision(self):
+        base = "2026-01-01T00:00:00"
+        self.assertEqual(module.timestamp(base + "Z"), module.timestamp(base + ".000000000Z"))
+        for length in range(1, 10):
+            fraction = "123456789"[:length]
+            with self.subTest(length=length):
+                self.assertEqual(module.timestamp(base + "." + fraction + "Z"),
+                                 module.timestamp(base + "." + fraction.ljust(9, "0") + "Z"))
+        self.assertNotEqual(module.timestamp(base + ".310000000Z"), module.timestamp(base + ".310000001Z"))
+
+    def test_invalid_timestamps_refuse(self):
+        for value in [None, 123, "2026-01-01", "2026-01-01T00:00:00", "2026-01-01T00:00:00+00:00",
+                      "2026-01-01 00:00:00Z", "2026-01-01T00:00:00.Z", "2026-01-01T00:00:00.1234567890Z",
+                      "2026-02-30T00:00:00Z", "2026-01-01T24:00:00Z", "2026-01-01T00:00:00Z\n"]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                module.timestamp(value)
+
+    def test_trimmed_fraction_matches_original_bucket(self):
+        target = copy.deepcopy(TARGET)
+        target["control"]["bucketCreatedAt"] = "2026-01-01T00:00:00.31Z"
+        for created in ["2026-01-01T00:00:00.310Z", "2026-01-01T00:00:00.310000000Z"]:
+            provider = Provider(created=created)
+            with self.subTest(created=created), mock.patch.object(module.urllib.request, "build_opener", return_value=provider):
+                module.check(target)
+            self.assertEqual(provider.buckets, 2)
+        provider = Provider(created="2026-01-01T00:00:00.310000001Z")
+        with mock.patch.object(module.urllib.request, "build_opener", return_value=provider):
+            with self.assertRaisesRegex(ValueError, "bucket identity"):
+                module.check(target)
+        self.assertEqual(provider.buckets, 1)
+        self.assertFalse(any("/o/" in call for call in provider.calls))
+
     def test_exact_host_and_bucket_read(self):
         provider = Provider()
         with mock.patch.object(module.urllib.request, "build_opener", return_value=provider):
@@ -73,7 +106,7 @@ class Tests(unittest.TestCase):
         faults = ["instance/id", "instance/name", "project/project-id", "project/numeric-project-id", "instance/zone",
                   "instance/service-accounts/default/email", "instance/service-accounts/default/token", "metadata-header",
                   "denied", "wrong-object", "object-generation", "large-lock", "unknown", "duplicate", "oversized",
-                  "bucket-replaced", "wrong-project"]
+                  "bucket-replaced", "bucket-time-replaced", "wrong-project"]
         for fault in faults:
             with self.subTest(fault=fault), mock.patch.object(module.urllib.request, "build_opener", return_value=Provider(fault)):
                 with self.assertRaises(Exception): module.check(copy.deepcopy(TARGET))

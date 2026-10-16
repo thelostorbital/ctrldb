@@ -40,9 +40,14 @@ def number(value):
 
 
 def timestamp(value):
-    if not isinstance(value, str) or not value.endswith("Z"):
+    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z", value) if isinstance(value, str) else None
+    if match is None:
         raise ValueError("timestamp")
-    return datetime.datetime.fromisoformat(value[:-1] + "+00:00")
+    # Go's RFC3339Nano trims trailing zeros; Python 3.10's fromisoformat
+    # accepts only three or six fractional digits. Keep nanoseconds separately
+    # so compatibility never makes distinct bucket creation times compare equal.
+    seconds = datetime.datetime.strptime(match[1], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    return seconds, int((match[2] or "").ljust(9, "0"))
 
 
 def check(target):

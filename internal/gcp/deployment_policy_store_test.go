@@ -319,3 +319,19 @@ func TestDeploymentPolicyStoreConcurrentCreatesDoNotOverwrite(t *testing.T) {
 		t.Fatal("competing create did not dispatch exactly once")
 	}
 }
+
+func TestDeploymentPolicyStoreRefusesFullGateInsideCreate(t *testing.T) {
+	f := newPolicyStoreFixture(t, "")
+	*f.lock.now = f.lock.store.custodyUntil.Add(-f.lock.store.custodyFloor())
+	before := f.lock.gate.calls
+	seed := f.store.seeds[0]
+	if _, err := f.store.Create(context.Background(), seed.Name, seed.Content); err == nil {
+		t.Fatal("unprepared create succeeded")
+	}
+	if f.lock.gate.calls != before {
+		t.Fatal("create ran the full gate while blocking ownership renewal")
+	}
+	if _, err := os.Stat(f.marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unprepared create dispatched", err)
+	}
+}

@@ -71,6 +71,7 @@ type deploymentLockStore struct {
 	// refreshes enables the background custody refresh; refreshing is set
 	// while one renews the custody evidence outside s.mu.
 	refreshes, refreshing bool
+	refreshDone           chan struct{}
 }
 
 func newDeploymentLockStore(c *ReadClient, runtime sdkRuntime, a control.DeploymentApproval, directory control.StateDirectory, gate deploymentLockStoreGate) (*deploymentLockStore, error) {
@@ -200,6 +201,7 @@ func (s *deploymentLockStore) reusesCustody(ctx context.Context, at time.Time) b
 	}
 	if s.refreshes && !at.Add(s.custodyMargin()).Before(s.custodyUntil) && !s.refreshing {
 		s.refreshing = true
+		s.refreshDone = make(chan struct{})
 		go s.refreshCustody()
 	}
 	return true
@@ -215,9 +217,17 @@ func (s *deploymentLockStore) reusesCustody(ctx context.Context, at time.Time) b
 // any other failure leaves the old custody to expire, so the next
 // observation at the floor runs the full gate itself.
 func (s *deploymentLockStore) refreshCustody() {
+	defer func() {
+		s.mu.Lock()
+		s.refreshing = false
+		if s.refreshDone != nil {
+			close(s.refreshDone)
+			s.refreshDone = nil
+		}
+		s.mu.Unlock()
+	}()
 	s.mu.Lock()
 	if s.failed || s.released || s.owned == nil {
-		s.refreshing = false
 		s.mu.Unlock()
 		return
 	}
@@ -225,11 +235,6 @@ func (s *deploymentLockStore) refreshCustody() {
 	original, guard := s.original, s.guardSHA256
 	until := s.custodyUntil
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.refreshing = false
-		s.mu.Unlock()
-	}()
 	start := s.read.clock().UTC()
 	if !s.approval.ValidAt(start) || !start.Before(until) {
 		return
@@ -279,6 +284,45 @@ func (s *deploymentLockStore) refreshCustody() {
 	// read after the original write's duplicate window elapsed.
 	s.verifiedAt = finished
 	s.ownedAccess, s.custodyUntil, s.custodyReceipt = access, accessUntil, bytes.Clone(receipt)
+}
+
+// preparePolicyCustody waits for full admission outside the policy critical
+// section, allowing the ownership actor to renew while provider reads run.
+// A failed refresh cannot authorize a write with the old custody evidence.
+func (s *deploymentLockStore) preparePolicyCustody(ctx context.Context) error {
+	if ctx == nil || ctx.Err() != nil {
+		return errDeploymentLockInsert
+	}
+	s.mu.Lock()
+	at := s.read.clock().UTC()
+	if s.failed || s.released || s.owned == nil || !s.approval.ValidAt(at) || at.Before(s.last) {
+		s.mu.Unlock()
+		return errDeploymentLockInsert
+	}
+	if at.Add(s.custodyMargin()).Before(s.custodyUntil) {
+		s.mu.Unlock()
+		return nil
+	}
+	old := s.custodyUntil
+	if !s.refreshing {
+		s.refreshing = true
+		s.refreshDone = make(chan struct{})
+		go s.refreshCustody()
+	}
+	done := s.refreshDone
+	s.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return errDeploymentLockInsert
+	case <-done:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at = s.read.clock().UTC()
+	if ctx.Err() != nil || !s.custodyUntil.After(old) || !s.reusesCustody(ctx, at) {
+		return errDeploymentLockInsert
+	}
+	return nil
 }
 
 func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {

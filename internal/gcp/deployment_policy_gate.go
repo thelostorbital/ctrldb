@@ -38,6 +38,16 @@ func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context,
 		}
 	}
 	l := o.store
+	// The controller supervises this admission with duringWork, so slow full
+	// custody reads can run while the actor keeps ownership current.
+	if err := l.preparePolicyCustody(ctx); err != nil {
+		return nil, time.Time{}, err
+	}
+	var err error
+	evidence, err = o.binding.Observe(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	g := o.storage.gate

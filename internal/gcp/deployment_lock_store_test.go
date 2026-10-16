@@ -834,3 +834,100 @@ func TestDeploymentLockStoreFailedCustodyRefreshCannotRefreshReadback(t *testing
 		})
 	}
 }
+
+// A full policy admission must not monopolize the mutex used by the actor.
+func TestDeploymentLockStorePolicyPreparationAllowsOwnershipRead(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	held, err := f.store.CreateHeld(context.Background(), f.records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := f.store.custodyUntil
+	*f.now = old.Add(-f.store.custodyMargin())
+	f.gate.access.validUntil = old.Add(time.Minute)
+	entered, release := make(chan struct{}), make(chan struct{})
+	f.gate.afterRead = func() { close(entered); <-release }
+	result := make(chan error, 1)
+	go func() { result <- f.store.preparePolicyCustody(context.Background()) }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("preparation never started")
+	}
+	// The gate is blocked. An ownership observation must still get the lock.
+	observed := make(chan error, 1)
+	go func() {
+		got, err := f.store.ReadExact(context.Background())
+		if err == nil && got.Descriptor != held.Descriptor {
+			err = errors.New("changed ownership")
+		}
+		observed <- err
+	}()
+	select {
+	case err := <-observed:
+		close(release)
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		close(release)
+		<-result
+		t.Fatal("custody preparation blocked the ownership observer")
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if !f.store.custodyUntil.After(old) {
+		t.Fatal("custody did not advance")
+	}
+}
+
+func TestDeploymentLockStorePolicyPreparationRefusesFailedRefresh(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+		t.Fatal(err)
+	}
+	old := f.store.custodyUntil
+	*f.now = old.Add(-f.store.custodyMargin())
+	f.gate.deny = true
+	if err := f.store.preparePolicyCustody(context.Background()); err == nil {
+		t.Fatal("failed refresh admitted policy work")
+	}
+	if !f.store.custodyUntil.Equal(old) {
+		t.Fatal("failure extended custody")
+	}
+}
+
+func TestDeploymentLockStorePolicyPreparationCancellation(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+		t.Fatal(err)
+	}
+	old := f.store.custodyUntil
+	*f.now = old.Add(-f.store.custodyMargin())
+	entered, release := make(chan struct{}), make(chan struct{})
+	f.gate.afterRead = func() { close(entered); <-release }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- f.store.preparePolicyCustody(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("preparation never started")
+	}
+	f.store.mu.Lock()
+	done := f.store.refreshDone
+	f.store.mu.Unlock()
+	cancel()
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("canceled preparation accepted")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancellation did not unblock preparation")
+	}
+	close(release)
+	<-done
+}

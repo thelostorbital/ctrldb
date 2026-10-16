@@ -81,6 +81,11 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 		return fail()
 	}
 	l := s.lock
+	// Full custody admission must finish before entering this critical section.
+	// Otherwise it can starve renewal past the ownership proof deadline.
+	if !l.reusesCustody(ctx, l.read.clock().UTC()) {
+		return fail()
+	}
 	owned := cloneDeploymentLockHandle(*l.owned)
 	ctx, cancel := context.WithTimeout(ctx, owned.Record.LeaseUntil.Sub(l.read.clock().UTC()))
 	defer cancel()
@@ -167,6 +172,9 @@ func (s *deploymentPolicyStore) ReadPolicySeeds(ctx context.Context) ([2]*contro
 	var objects [2]*control.StoredObject
 	if s == nil {
 		return objects, errDeploymentPolicyInsert
+	}
+	if err := s.lock.preparePolicyCustody(ctx); err != nil {
+		return objects, err
 	}
 	s.lock.mu.Lock()
 	defer s.lock.mu.Unlock()

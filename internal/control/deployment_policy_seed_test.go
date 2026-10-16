@@ -31,6 +31,8 @@ func (p *policySeedProbe) RevalidatePolicySeeds(ctx context.Context, a Deploymen
 	}
 	until := p.clock.Now().Add(time.Minute)
 	switch p.fault {
+	case "renew during create", "ownership gap during create":
+		until = p.clock.Now().Add(10 * time.Minute)
 	case "fresh second admission":
 		if p.gates == 1 {
 			until = p.clock.Now().Add(2 * time.Second)
@@ -137,6 +139,15 @@ func (p *policySeedProbe) Create(ctx context.Context, name ControlObjectName, ra
 		return descriptor, errors.New("synthetic readback mismatch")
 	}
 	switch p.fault {
+	case "renew during create":
+		for i := 0; i < 4; i++ {
+			p.clock.Advance(OwnershipEvidenceReuse + time.Second)
+			if _, err := p.step.owner.Observe(ctx); err != nil {
+				return descriptor, err
+			}
+		}
+	case "ownership gap during create":
+		p.clock.Advance(OwnershipEvidenceValidity + time.Second)
 	case "ambiguous":
 		return descriptor, &ambiguousDeploymentResponse{raw: []byte(`{"synthetic":"original"}`)}
 	case "second ambiguous":
@@ -376,5 +387,26 @@ func TestDeploymentPolicySeedsUseEachFreshAdmissionDeadline(t *testing.T) {
 	}
 	if json.Unmarshal(a, &first) != nil || json.Unmarshal(b, &second) != nil || !first.ValidUntil.Before(second.ValidUntil) || !first.ValidUntil.Before(probe.clock.Now()) || second.ValidUntil.After(step.approval.ValidUntil()) {
 		t.Fatal("distinct reviewed write windows not preserved")
+	}
+}
+
+func TestDeploymentPolicySeedCreateRequiresContinuousOwnership(t *testing.T) {
+	for _, fault := range []string{"renew during create", "ownership gap during create"} {
+		t.Run(fault, func(t *testing.T) {
+			step, probe, _, ctx := policySeedFixture(t, fault)
+			outcomes, err := step.Execute(ctx)
+			if fault == "renew during create" {
+				if err != nil || len(outcomes) != 2 {
+					t.Fatal("continuous renewals failed", err)
+				}
+			} else {
+				if err == nil || probe.creates != 1 {
+					t.Fatal("ownership gap did not stop subsequent write", err, probe.creates)
+				}
+				if _, err := os.Stat(step.path("0.verified")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("lost ownership was verified", err)
+				}
+			}
+		})
 	}
 }

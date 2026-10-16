@@ -335,3 +335,61 @@ func TestDeploymentPolicyStoreRefusesFullGateInsideCreate(t *testing.T) {
 		t.Fatal("unprepared create dispatched", err)
 	}
 }
+
+func TestDeploymentPolicyStoreAllowsOwnershipObservationDuringPolicyReads(t *testing.T) {
+	for _, lose := range []bool{false, true} {
+		t.Run(strconv.FormatBool(lose), func(t *testing.T) {
+			f := newPolicyStoreFixture(t, "")
+			seed := f.store.seeds[0]
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			previous := processTrace
+			processTrace = func(args []string, mutation string) {
+				if mutation == "" && strings.Contains(strings.Join(args, " "), seed.Name.String()) {
+					once.Do(func() { close(entered); <-release })
+				}
+			}
+			defer func() { processTrace = previous }()
+			result := make(chan error, 1)
+			go func() { _, err := f.store.Create(context.Background(), seed.Name, seed.Content); result <- err }()
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("policy read not reached")
+			}
+			observed := make(chan error, 1)
+			go func() {
+				_, err := f.lock.store.ReadExact(context.Background())
+				if lose {
+					f.lock.store.mu.Lock()
+					f.lock.store.failed = true
+					f.lock.store.mu.Unlock()
+				}
+				observed <- err
+			}()
+			select {
+			case err := <-observed:
+				close(release)
+				if err != nil {
+					<-result
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				close(release)
+				<-result
+				t.Fatal("policy read blocked ownership observation")
+			}
+			err := <-result
+			if (err != nil) != lose {
+				t.Fatal("policy result", err)
+			}
+			writes, _ := os.ReadFile(f.marker)
+			if lose && len(writes) != 0 {
+				t.Fatal("lost ownership dispatched policy write")
+			}
+			if !lose && string(writes) != "x" {
+				t.Fatal("policy create missing")
+			}
+		})
+	}
+}

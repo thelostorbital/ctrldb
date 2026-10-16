@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -18,6 +19,7 @@ import (
 // controller additionally admits the exact seed estimate through the concrete
 // storage/ownership factory. This store is not standalone mutation authority.
 type deploymentPolicyStore struct {
+	mu       sync.Mutex
 	lock     *deploymentLockStore
 	estimate int64
 	seeds    []control.SeedObject
@@ -52,8 +54,8 @@ func newDeploymentPolicyStore(lock *deploymentLockStore, estimate int64) (*deplo
 	return s, nil
 }
 
-// All store state is guarded by lock.mu, including provider work. This prevents
-// a concurrent local renewal/release from crossing a policy write's evidence.
+// Policy operations are serialized by mu. The lock store mutex protects
+// ownership checks and dispatch, but is released during read-only policy probes.
 func (s *deploymentPolicyStore) alive() bool {
 	l := s.lock
 	if s.failed || l.failed || l.released || l.read == nil || l.read.clock == nil || l.owned == nil || l.owned.Record.State != control.LockStateHeld || l.owned.Record.LeaseUntil == nil || l.owned.Record.AuthorizationValidUntil == nil {
@@ -102,9 +104,20 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 	previous := l.last
 	callCtx, done := context.WithTimeout(ctx, until.Sub(previous))
 	defer done()
-	policyAccess, err := l.read.observeDeploymentPolicyAccess(callCtx, l.approval, l.original)
-	checked := l.read.clock().UTC()
-	if err != nil || callCtx.Err() != nil || checked.Before(previous) || policyAccess.observedAt.Before(previous) || !policyAccess.freshFor(l.approval, l.original, checked) {
+	// These probes concern bucket/policy custody, not a particular lock
+	// generation. Allow same-acquisition renewals while they run, then check
+	// the exact current owned generation before any dispatch.
+	read, approval, original, runtime := l.read, l.approval, l.original, l.runtime
+	l.mu.Unlock()
+	relocked := false
+	defer func() {
+		if !relocked {
+			l.mu.Lock()
+		}
+	}()
+	policyAccess, err := read.observeDeploymentPolicyAccess(callCtx, approval, original)
+	checked := read.clock().UTC()
+	if err != nil || callCtx.Err() != nil || checked.Before(previous) || policyAccess.observedAt.Before(previous) || !policyAccess.freshFor(approval, original, checked) {
 		return fail()
 	}
 	if policyAccess.validUntil.Before(until) {
@@ -113,15 +126,25 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 	previous = checked
 	callCtx, policyDone := context.WithTimeout(callCtx, until.Sub(checked))
 	defer policyDone()
-	state, err := l.read.observeDeploymentPolicySeedState(callCtx, l.runtime, l.approval, access, s.estimate)
-	at := l.read.clock().UTC()
-	if err != nil || callCtx.Err() != nil || at.Before(previous) || state.observedAt.Before(previous) || !state.freshForSeedState(l.approval, l.original, at) || !at.Before(until) || len(state.records) != 2 {
+	state, err := read.observeDeploymentPolicySeedState(callCtx, runtime, approval, access, s.estimate)
+	at := read.clock().UTC()
+	if err != nil || callCtx.Err() != nil || at.Before(previous) || state.observedAt.Before(previous) || !state.freshForSeedState(approval, original, at) || !at.Before(until) || len(state.records) != 2 {
 		return fail()
 	}
 	for _, record := range state.records {
 		if original, ok := s.created[record.Name]; ok && (!record.Exists || record.Descriptor != original) {
 			return fail()
 		}
+	}
+	l.mu.Lock()
+	relocked = true
+	if !s.alive() || l.owned.Record.AcquisitionID != owned.Record.AcquisitionID {
+		return fail()
+	}
+	owned = cloneDeploymentLockHandle(*l.owned)
+	at = read.clock().UTC()
+	if at.Before(l.last) || !at.Before(until) || !state.freshForSeedState(approval, original, at) {
+		return fail()
 	}
 	l.last = at
 	// Recheck the lock after the policy reads by reading the lock object again
@@ -173,6 +196,8 @@ func (s *deploymentPolicyStore) ReadPolicySeeds(ctx context.Context) ([2]*contro
 	if s == nil {
 		return objects, errDeploymentPolicyInsert
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.lock.preparePolicyCustody(ctx); err != nil {
 		return objects, err
 	}
@@ -202,6 +227,8 @@ func (s *deploymentPolicyStore) Read(ctx context.Context, name control.ControlOb
 	if s == nil {
 		return control.StoredObject{}, errDeploymentPolicyInsert
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.lock.mu.Lock()
 	defer s.lock.mu.Unlock()
 	i := s.index(name)
@@ -224,6 +251,8 @@ func (s *deploymentPolicyStore) Create(ctx context.Context, name control.Control
 	if s == nil {
 		return control.ObjectDescriptor{}, errDeploymentPolicyInsert
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.lock.mu.Lock()
 	defer s.lock.mu.Unlock()
 	var response []byte

@@ -304,9 +304,8 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		if !s.vacant(prefix+".intent", prefix+".result", prefix+".verified", "verified") {
 			return fail(nil)
 		}
-		// The create holds the lock store for its reads, write and readback,
-		// so it starts under the newest proof (renewed when it is no longer
-		// reusable), not one aged by the admission.
+		// Start with current ownership, then supervise the create so read-only
+		// probes can overlap renewals without a gap in verified ownership.
 		stage = "policy dispatch ownership"
 		if ownership, err = s.owner.Observe(ctx); err != nil || !s.fresh(ctx, until) || !ownership.FreshAt(s.last) {
 			return fail(err)
@@ -320,16 +319,24 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 			return fail(nil)
 		}
 		dispatchUntil := until
-		if ownership.ValidUntil().Before(dispatchUntil) {
-			dispatchUntil = ownership.ValidUntil()
-		}
+		// duringWork cancels on any ownership-proof gap; verified renewals may
+		// carry the operation forward only within the original admission.
 		sent := s.last
 		callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(sent))
 		stage = "conditional policy create"
-		descriptor, createErr := s.store.Create(callCtx, seed.Name, bytes.Clone(seed.Content))
+		var descriptor ObjectDescriptor
+		createErr := ErrSeedIncompatible
+		var received time.Time
+		_, ownershipErr := s.owner.duringWork(callCtx, dispatchUntil, func(workCtx context.Context) error {
+			descriptor, createErr = s.store.Create(workCtx, seed.Name, bytes.Clone(seed.Content))
+			received = s.clock().UTC()
+			return createErr
+		})
 		canceled := callCtx.Err() != nil
 		cancel()
-		received := s.clock().UTC()
+		if received.IsZero() {
+			received = s.clock().UTC()
+		}
 		attempts = append(attempts, deploymentPolicySeedAttempt{seed.Name.String(), descriptor, createErr == nil})
 		var original []byte
 		var response interface{ OriginalResponse() []byte }
@@ -346,7 +353,7 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 			TransportSucceeded bool
 			ReceivedAt         time.Time
 		}{"DeploymentPolicySeedResultV1", descriptor, original, createErr == nil, received})
-		if journalErr != nil || createErr != nil || canceled || received.Before(sent) || !s.fresh(ctx, dispatchUntil) || s.last.Before(received) || !descriptor.MatchesContent(seed.Content) || descriptor.TimeCreated.Before(sent) || descriptor.TimeCreated.After(received) {
+		if journalErr != nil || createErr != nil || ownershipErr != nil || canceled || received.Before(sent) || !s.fresh(ctx, dispatchUntil) || s.last.Before(received) || !descriptor.MatchesContent(seed.Content) || descriptor.TimeCreated.Before(sent) || descriptor.TimeCreated.After(received) {
 			return fail(createErr)
 		}
 		stage = "created policy ownership"

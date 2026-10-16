@@ -687,6 +687,44 @@ func TestDeploymentLockStoreImmediateReadbackReusesWriteCustody(t *testing.T) {
 	}
 }
 
+func TestDeploymentLockStoreExactReadCanCrossReuseDeadlineWithinCustody(t *testing.T) {
+	for _, expireCustody := range []bool{false, true} {
+		t.Run(fmt.Sprint("expireCustody=", expireCustody), func(t *testing.T) {
+			f := newDeploymentStoreFixture(t, true)
+			held, err := f.store.CreateHeld(context.Background(), f.records[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			*f.now = f.store.ownedUntil.Add(-time.Second)
+			calls, commands := f.gate.calls, len(commandLog(t, f.sdk))
+			crossed := false
+			f.store.read.clock = func() time.Time {
+				if !crossed && len(commandLog(t, f.sdk)) > commands {
+					crossed = true
+					*f.now = f.store.ownedUntil.Add(time.Second)
+					if expireCustody {
+						*f.now = f.store.custodyUntil
+					}
+				}
+				return *f.now
+			}
+			observed, err := f.store.ReadExact(withFreshReads(context.Background()))
+			if !crossed || f.gate.calls != calls {
+				t.Fatal("expected exact provider read inside existing custody")
+			}
+			if expireCustody {
+				if err == nil || !f.store.failed {
+					t.Fatal("expired custody accepted")
+				}
+				return
+			}
+			if err != nil || observed.Descriptor != held.Descriptor || !bytes.Equal(observed.Bytes, held.Bytes) {
+				t.Fatal("reuse deadline cut off independently verified current lock", err)
+			}
+		})
+	}
+}
+
 func TestDeploymentLockStoreRefreshesCustodyInTheBackground(t *testing.T) {
 	f := newDeploymentStoreFixture(t, true)
 	f.store.refreshes = true

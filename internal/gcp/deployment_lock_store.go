@@ -342,29 +342,10 @@ func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapL
 		if at := s.read.clock().UTC(); !at.Before(s.last) && !s.verifiedAt.IsZero() && at.Sub(s.verifiedAt) < readDedupWindow && at.Before(s.ownedUntil) {
 			return cloneDeploymentLockHandle(*s.owned), nil
 		}
-		// The verified write established guarded custody and observed the
-		// bucket seconds ago. Re-read only the lock object inside that
-		// unexpired evidence; any mismatch poisons the store.
-		at := s.read.clock().UTC()
-		if !at.Before(s.last) && at.Before(s.ownedUntil) && s.approval.ValidAt(at) && s.ownedAccess.guardedFor(s.approval, s.original, s.ownedAccess.guard, at) {
-			callCtx, done := context.WithTimeout(ctx, s.ownedUntil.Sub(at))
-			scope := s.approval.Scope()
-			fresh := func() bool {
-				now := s.read.clock().UTC()
-				return callCtx.Err() == nil && !now.Before(at) && now.Before(s.ownedUntil) && s.ownedAccess.freshFor(s.approval, s.original, now)
-			}
-			object, err := s.read.readDeploymentLockObject(callCtx, s.runtime, s.approval, s.ownedAccess, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
-			canceled := callCtx.Err() != nil
-			done()
-			finished := s.read.clock().UTC()
-			if err != nil || canceled || finished.Before(at) || !finished.Before(s.ownedUntil) || !object.exists || object.handle.Descriptor != s.owned.Descriptor || !bytes.Equal(object.handle.Bytes, s.owned.Bytes) {
-				s.failed = true
-				return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
-			}
-			s.last = finished
-			return cloneDeploymentLockHandle(object.handle), nil
-		}
 	}
+	// An independent reread uses the custody deadline and its minimum margin,
+	// not the short window for reusing a completed write's readback. Starting
+	// near that reuse deadline otherwise truncates a valid provider read.
 	observed, _, _, _, err := s.observeReusing(ctx, nil)
 	if err != nil {
 		return control.BootstrapLockHandleV2{}, err

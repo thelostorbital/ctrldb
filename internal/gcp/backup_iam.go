@@ -43,6 +43,48 @@ func backupViewer(member string) bool {
 	return false
 }
 
+// Storage SetIamPolicy returns a resource envelope and an explicit version;
+// the pinned SDK's get-iam-policy selects only bindings and etag. Validate the
+// complete response and target before projecting to that readback shape. The
+// original response remains in the journal, and bucket incarnation checks still
+// bracket both policy readbacks.
+func compareBackupIAMResponse(raw []byte, r BackupDenyRequest) (string, string, error) {
+	target, err := backupTarget(r)
+	if err != nil {
+		return "", "", err
+	}
+	var fields map[string]json.RawMessage
+	if len(raw) > 64<<10 || decodeNetworkProviderJSON(raw, &fields) != nil || len(fields) != 5 {
+		return "", "", errBackupDeny
+	}
+	for key, value := range fields {
+		if !slices.Contains([]string{"bindings", "etag", "version", "kind", "resourceId"}, key) || string(value) == "null" {
+			return "", "", errBackupDeny
+		}
+	}
+	var kind, resource string
+	if json.Unmarshal(fields["kind"], &kind) != nil || kind != "storage#policy" || json.Unmarshal(fields["resourceId"], &resource) != nil || resource != "projects/_/buckets/"+target.bucket {
+		return "", "", errBackupDeny
+	}
+	delete(fields, "kind")
+	delete(fields, "resourceId")
+	policy, err := json.Marshal(fields)
+	if err != nil {
+		return "", "", errBackupDeny
+	}
+	if _, _, err := compareBackupIAM(policy, r); err != nil {
+		return "", "", err
+	}
+	// The exact profile forbids conditions; validate version above, then omit it
+	// only from this response projection. Read-only version drift stays checked.
+	delete(fields, "version")
+	projected, err := json.Marshal(fields)
+	if err != nil {
+		return "", "", errBackupDeny
+	}
+	return compareBackupIAM(projected, r)
+}
+
 func compareBackupIAM(raw []byte, r BackupDenyRequest) (string, string, error) {
 	if _, err := backupTarget(r); err != nil {
 		return "", "", err

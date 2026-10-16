@@ -94,8 +94,13 @@ func backupStorageSDKReply(t *testing.T, state *storageFactorySDKState, program 
 			t.Fatal("bucket policy not conditioned on observed etag")
 		}
 		body["etag"] = "CAI="
-		raw, _ := json.Marshal(body)
+		// The CLI selects only bindings/etag; the mutation API returns the
+		// complete storage policy envelope and a version for the same policy.
+		raw, _ := json.Marshal(map[string]any{"bindings": body["bindings"], "etag": body["etag"]})
 		scriptResponse(t, state.SDK, "storage_buckets_get-iam-policy_gs:__"+target.Bucket, string(raw), 0)
+		body["kind"] = "storage#policy"
+		body["resourceId"] = "projects/_/buckets/" + target.Bucket
+		body["version"] = 1
 		output = body
 	case "backup-tag-binding", "dr-backup-tag-binding":
 		parent, value := body["parent"].(string), body["tagValue"].(string)
@@ -209,6 +214,11 @@ func verifyConnectedBackupStorage(t *testing.T, result *approvedDeploymentPrereq
 		t.Fatal("backup storage replay changed provider")
 	}
 	return true
+}
+
+func TestApprovedBackupStorageThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-backup"})
 }
 
 func TestApprovedBackupStorageUncertainThroughSDK(t *testing.T) {

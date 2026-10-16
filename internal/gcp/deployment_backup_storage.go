@@ -566,7 +566,7 @@ func (p *approvedPrivateNetwork) verifyBackupTarget(ctx context.Context, common 
 		if err != nil {
 			return nil, err
 		}
-		etag, digest, err := compareBackupIAM(response, request)
+		etag, digest, err := compareBackupIAMResponse(response, request)
 		if err != nil || etag == s.iam[class+"-prior"] {
 			return nil, errDeploymentBackupStorage
 		}

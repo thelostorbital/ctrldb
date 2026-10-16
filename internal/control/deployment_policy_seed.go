@@ -332,7 +332,7 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 			received = s.clock().UTC()
 			return createErr
 		})
-		canceled := callCtx.Err() != nil
+		completionContextErr := callCtx.Err()
 		cancel()
 		if received.IsZero() {
 			received = s.clock().UTC()
@@ -353,8 +353,40 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 			TransportSucceeded bool
 			ReceivedAt         time.Time
 		}{"DeploymentPolicySeedResultV1", descriptor, original, createErr == nil, received})
-		if journalErr != nil || createErr != nil || ownershipErr != nil || canceled || received.Before(sent) || !s.fresh(ctx, dispatchUntil) || s.last.Before(received) || !descriptor.MatchesContent(seed.Content) || descriptor.TimeCreated.Before(sent) || descriptor.TimeCreated.After(received) {
+		// Preserve the successful store result even when its enclosing ownership
+		// monitor fails. Distinct fixed stages identify the failed boundary without
+		// exposing provider errors or confusing an accepted write with a retryable
+		// create failure.
+		if journalErr != nil {
+			stage = "policy create result journal"
+			return fail(journalErr)
+		}
+		if createErr != nil {
 			return fail(createErr)
+		}
+		if ownershipErr != nil {
+			stage = "policy create ownership completion"
+			return fail(ownershipErr)
+		}
+		if completionContextErr != nil {
+			stage = "policy create context completion"
+			return fail(completionContextErr)
+		}
+		if received.Before(sent) {
+			stage = "policy create observation interval"
+			return fail(nil)
+		}
+		if !s.fresh(ctx, dispatchUntil) || s.last.Before(received) {
+			stage = "policy create admission completion"
+			return fail(ctx.Err())
+		}
+		if !descriptor.MatchesContent(seed.Content) {
+			stage = "policy create descriptor content"
+			return fail(nil)
+		}
+		if descriptor.TimeCreated.Before(sent) || descriptor.TimeCreated.After(received) {
+			stage = "policy create descriptor interval"
+			return fail(nil)
 		}
 		stage = "created policy ownership"
 		// The store's create already read the object back exactly and

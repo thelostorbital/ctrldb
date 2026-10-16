@@ -327,6 +327,37 @@ func TestDeploymentPolicySeedStepPreservesOriginalAcquisitionAndWrites(t *testin
 		})
 	}
 }
+
+func TestDeploymentPolicySeedSuccessfulWriteReportsFailedCompletionCheck(t *testing.T) {
+	for _, row := range []struct{ fault, stage string }{
+		{"ownership gap during create", "policy create ownership completion"},
+		{"bad descriptor", "policy create descriptor content"},
+	} {
+		t.Run(row.fault, func(t *testing.T) {
+			step, probe, _, ctx := policySeedFixture(t, row.fault)
+			outcomes, err := step.Execute(ctx)
+			var failure *deploymentPolicySeedFailure
+			if err == nil || outcomes != nil || !strings.Contains(err.Error(), row.stage) || !errors.As(err, &failure) {
+				t.Fatal("post-write failure lost its specific stage", err)
+			}
+			attempts := failure.Attempts()
+			if probe.creates != 1 || len(attempts) != 1 || !attempts[0].TransportSucceeded {
+				t.Fatal("successful write was lost or repeated")
+			}
+			var result struct{ TransportSucceeded bool }
+			raw, readErr := os.ReadFile(step.path("0.result"))
+			if readErr != nil || json.Unmarshal(raw, &result) != nil || !result.TransportSucceeded {
+				t.Fatal("original successful result not preserved")
+			}
+			if _, statErr := os.Stat(step.path("0.verified")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatal("failed completion marked verified")
+			}
+			if _, err := step.Execute(context.Background()); err == nil || probe.creates != 1 {
+				t.Fatal("failed completion permitted redispatch")
+			}
+		})
+	}
+}
 func TestDeploymentPolicySeedsBindApprovedPolicyAndRejectInvalidInputs(t *testing.T) {
 	plan, a, clock := deploymentApprovalFixture(t)
 	review, err := plan.Review(clock.Now())

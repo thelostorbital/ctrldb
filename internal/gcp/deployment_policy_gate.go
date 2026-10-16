@@ -14,8 +14,8 @@ import (
 // The seed controller checks cost/ownership here; the same concrete store
 // independently checks current identity, original bucket/guard, exact policy
 // permissions and object generations at every read and conditional create.
-func (o *approvedDeploymentOwnership) RevalidatePolicySeeds(ctx context.Context, a control.DeploymentApproval, evidence control.OwnershipEvidence, estimate int64) ([]byte, time.Time, error) {
-	return o.revalidatePolicySeeds(ctx, a, evidence, estimate, true, nil)
+func (o *approvedDeploymentOwnership) RevalidatePolicySeeds(ctx context.Context, a control.DeploymentApproval, evidence control.OwnershipEvidence, estimate int64, report func(string)) ([]byte, time.Time, error) {
+	return o.revalidatePolicySeeds(ctx, a, evidence, estimate, true, report)
 }
 func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context, a control.DeploymentApproval, evidence control.OwnershipEvidence, estimate int64, refresh bool, report func(string)) ([]byte, time.Time, error) {
 	step := func(name string) {

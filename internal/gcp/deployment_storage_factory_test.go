@@ -664,7 +664,7 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 							if json.Unmarshal(cost, &forecast) != nil {
 								t.Fatal("forecast")
 							}
-							admission, admittedUntil, err := ownership.RevalidatePolicySeeds(context.Background(), a, evidence, forecast.SubtotalMicros)
+							admission, admittedUntil, err := ownership.RevalidatePolicySeeds(context.Background(), a, evidence, forecast.SubtotalMicros, nil)
 							if err != nil || !admittedUntil.After(evidence.ValidUntil()) || admittedUntil.After(value.gate.until) || admittedUntil.After(a.ValidUntil()) {
 								t.Fatal("cost admission and ownership lifetimes confused", err)
 							}
@@ -676,10 +676,10 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 								t.Fatal("admission lost durable review or original ownership evidence")
 							}
 							var admissionStage string
-							if _, _, err := ownership.revalidatePolicySeeds(context.Background(), a, evidence, -1, true, func(stage string) { admissionStage = stage }); err == nil || admissionStage != "cost ceiling" {
+							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, evidence, -1, func(stage string) { admissionStage = stage }); err == nil || admissionStage != "cost ceiling" {
 								t.Fatal("unapproved seed estimate admitted or diagnostic lost", admissionStage)
 							}
-							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, control.OwnershipEvidence{}, 0); err == nil {
+							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, control.OwnershipEvidence{}, 0, nil); err == nil {
 								t.Fatal("missing ownership admitted")
 							}
 						}

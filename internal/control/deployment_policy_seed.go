@@ -20,8 +20,10 @@ import (
 // initial-bootstrap authority, current permissions, complete spending coverage
 // for the exact estimate, and cleanup readiness. This gate is required before
 // EACH create. Matching proposed contents alone never grant that authority.
+// The report callback is synchronous with the gate call and supplies fixed
+// local phase names only; the controller allowlists them before displaying.
 type deploymentPolicySeedGate interface {
-	RevalidatePolicySeeds(context.Context, DeploymentApproval, OwnershipEvidence, int64) ([]byte, time.Time, error)
+	RevalidatePolicySeeds(context.Context, DeploymentApproval, OwnershipEvidence, int64, func(string)) ([]byte, time.Time, error)
 }
 
 type deploymentPolicySeedStore interface {
@@ -277,7 +279,7 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		// write retains its recorded deadline; it must not cap fresh evidence
 		// for the next write. Original operator consent still bounds both.
 		until = s.approval.ValidUntil()
-		stage = "policy cost admission"
+		stage = "policy admission initial ownership"
 		ownership, err := s.owner.Observe(ctx)
 		if err != nil {
 			return fail(err)
@@ -285,16 +287,39 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 		var receipt []byte
 		var admittedUntil time.Time
 		initial := ownership
+		gateStage := "not started"
+		var gateErr error
+		report := func(step string) {
+			// Only fixed local stages may enter diagnostics. Never include
+			// provider errors, arbitrary callback text or receipt contents.
+			switch step {
+			case "initial ownership freshness", "price validation", "custody refresh", "current ownership observation", "current approval and custody", "same acquisition", "cost ceiling", "final admission deadline and journal":
+				gateStage = step
+			default:
+				gateStage = "unrecognized stage"
+			}
+		}
 		ownership, err = s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
-			var gateErr error
-			receipt, admittedUntil, gateErr = s.gate.RevalidatePolicySeeds(callCtx, s.approval, initial, s.estimate)
+			gateStage = "started"
+			receipt, admittedUntil, gateErr = s.gate.RevalidatePolicySeeds(callCtx, s.approval, initial, s.estimate, report)
 			receipt = bytes.Clone(receipt)
 			return gateErr
 		})
 		if admittedUntil.Before(until) {
 			until = admittedUntil
 		}
-		if err != nil || !validUTC(admittedUntil) || !validUTC(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) || !s.fresh(ctx, until) || !ownership.FreshAt(s.last) {
+		// duringWork waits for the callback before returning, including
+		// cancellation, so its stage and result are safe to inspect here.
+		if gateErr != nil {
+			stage = "policy admission gate: " + gateStage
+			return fail(gateErr)
+		}
+		if err != nil {
+			stage = "policy admission ownership supervision: " + gateStage
+			return fail(err)
+		}
+		stage = "policy admission receipt validation"
+		if !validUTC(admittedUntil) || !validUTC(until) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) || !s.fresh(ctx, until) || !ownership.FreshAt(s.last) {
 			return fail(err)
 		}
 		// The earlier seed was created, read back and verified by this run;

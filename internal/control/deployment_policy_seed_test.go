@@ -24,7 +24,7 @@ type policySeedProbe struct {
 	cancel                context.CancelFunc
 }
 
-func (p *policySeedProbe) RevalidatePolicySeeds(ctx context.Context, a DeploymentApproval, e OwnershipEvidence, estimate int64) ([]byte, time.Time, error) {
+func (p *policySeedProbe) RevalidatePolicySeeds(ctx context.Context, a DeploymentApproval, e OwnershipEvidence, estimate int64, report func(string)) ([]byte, time.Time, error) {
 	p.gates++
 	if ctx.Err() != nil || !a.ValidAt(p.clock.Now()) || !e.FreshAt(p.clock.Now()) || estimate != 123 {
 		return nil, time.Time{}, errors.New("binding")
@@ -41,8 +41,14 @@ func (p *policySeedProbe) RevalidatePolicySeeds(ctx context.Context, a Deploymen
 			until = p.clock.Now().Add(time.Minute)
 		}
 	case "denied":
+		if report != nil {
+			report("SYNTHETIC_SECRET")
+		}
 		return nil, time.Time{}, errors.New("SYNTHETIC_SECRET")
 	case "second denied":
+		if report != nil {
+			report("custody refresh")
+		}
 		if p.gates == 2 {
 			return nil, time.Time{}, errors.New("SYNTHETIC_SECRET")
 		}
@@ -272,6 +278,15 @@ func TestDeploymentPolicySeedStepPreservesOriginalAcquisitionAndWrites(t *testin
 			} else {
 				if err == nil || got != nil || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
 					t.Fatal("invalid completion", err)
+				}
+				if fault == "second denied" && !strings.Contains(err.Error(), "policy admission gate: custody refresh") {
+					t.Fatal("gate failure stage missing", err)
+				}
+				if fault == "denied" && !strings.Contains(err.Error(), "policy admission gate: unrecognized stage") {
+					t.Fatal("untrusted stage was not sanitized", err)
+				}
+				if fault == "receipt" && !strings.Contains(err.Error(), "policy admission receipt validation") {
+					t.Fatal("receipt failure stage missing", err)
 				}
 				if _, err := os.Stat(step.path("verified")); !errors.Is(err, os.ErrNotExist) {
 					t.Fatal("failed pair marked complete")

@@ -299,9 +299,19 @@ func (s *deploymentPolicyStore) Create(ctx context.Context, name control.Control
 	if err != nil {
 		return fail()
 	}
-	verified, err := journal.verifyReadback(ctx, l.read)
+	// The policy object is separate from the lock object. Its pinned readback
+	// must not block a conditional lock renewal after the upload has completed.
+	// Keep policy creates serialized, then require the same live acquisition
+	// after reacquiring the lock-store mutex before accepting the result.
+	acquisition := l.owned.Record.AcquisitionID
+	read := l.read
+	l.mu.Unlock()
+	verified, err := func() (control.StoredObject, error) {
+		defer l.mu.Lock()
+		return journal.verifyReadback(ctx, read)
+	}()
 	checked := l.read.clock().UTC()
-	if err != nil || ctx.Err() != nil || checked.Before(l.last) || !checked.Before(until) || !s.alive() || !bytes.Equal(verified.Content, content) {
+	if err != nil || ctx.Err() != nil || checked.Before(l.last) || !checked.Before(until) || !s.alive() || l.owned.Record.AcquisitionID != acquisition || !bytes.Equal(verified.Content, content) {
 		return fail()
 	}
 	l.last = checked

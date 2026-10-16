@@ -393,3 +393,76 @@ func TestDeploymentPolicyStoreAllowsOwnershipObservationDuringPolicyReads(t *tes
 		})
 	}
 }
+
+func TestDeploymentPolicyReadbackDoesNotBlockOwnershipAndPreservesDispatchedWrite(t *testing.T) {
+	for _, mode := range []string{"same acquisition", "lost ownership", "changed acquisition"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newPolicyStoreFixture(t, "")
+			seed := f.store.seeds[0]
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			previous := processTrace
+			processTrace = func(args []string, mutation string) {
+				if mutation == "" && strings.Contains(strings.Join(args, " "), seed.Name.String()) {
+					if _, err := os.Stat(f.marker); err == nil {
+						once.Do(func() { close(entered); <-release })
+					}
+				}
+			}
+			defer func() { processTrace = previous }()
+			result := make(chan error, 1)
+			go func() { _, err := f.store.Create(context.Background(), seed.Name, seed.Content); result <- err }()
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				close(release)
+				<-result
+				t.Fatal("post-dispatch readback not reached")
+			}
+			observed := make(chan error, 1)
+			go func() {
+				_, err := f.lock.store.ReadExact(context.Background())
+				f.lock.store.mu.Lock()
+				if mode == "lost ownership" {
+					f.lock.store.failed = true
+				}
+				if mode == "changed acquisition" {
+					f.lock.store.owned.Record.AcquisitionID = "different"
+				}
+				f.lock.store.mu.Unlock()
+				observed <- err
+			}()
+			select {
+			case err := <-observed:
+				close(release)
+				if err != nil {
+					<-result
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				close(release)
+				<-result
+				<-observed
+				t.Fatal("policy readback blocked ownership observation")
+			}
+			err := <-result
+			if mode == "same acquisition" {
+				if err != nil {
+					t.Fatal("verified creation failed", err)
+				}
+			} else {
+				var original interface{ OriginalResponse() []byte }
+				if err == nil || !errors.As(err, &original) || !bytes.Equal(original.OriginalResponse(), []byte(f.responses[0])) {
+					t.Fatal("lost ownership did not retain original dispatched response", err)
+				}
+				if _, retryErr := f.store.Create(context.Background(), seed.Name, seed.Content); retryErr == nil {
+					t.Fatal("failed creation permitted retry")
+				}
+			}
+			writes, _ := os.ReadFile(f.marker)
+			if string(writes) != "x" {
+				t.Fatal("dispatched write was repeated or lost")
+			}
+		})
+	}
+}

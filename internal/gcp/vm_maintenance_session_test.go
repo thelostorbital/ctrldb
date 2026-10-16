@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 	"golang.org/x/crypto/ssh"
@@ -223,6 +224,13 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 				}
 				result.Receipt, _ = json.Marshal(fence)
 			}
+			if command.Kind == "pause-pitr" {
+				paused := hostmongo.PBMPITRMaintenanceState{Storage: hostmongo.PBMStorageSnapshot{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("c", 64), ConfigurationSHA256: f.h.basis.boot.storage.SHA256(), ManifestSHA256: f.h.basis.boot.grant.Configuration().ManifestSHA256, Epoch: hostmongo.Timestamp{Seconds: 10}, ClusterTime: hostmongo.Timestamp{Seconds: 11}, ObservedAt: result.CompletedAt}}
+				if fault == "wrong pause binding" {
+					paused.Storage.ConfigurationSHA256 = strings.Repeat("f", 64)
+				}
+				result.Receipt, _ = json.Marshal(paused)
+			}
 			if command.Kind == "refresh" {
 				var nextEnvelope hostoperation.MaintenanceEnvelope
 				if !canonicalGrowthRecord(command.Payload, &nextEnvelope) {
@@ -254,7 +262,7 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.T) {
 	base := newMaintenanceSessionFixture(t)
 	_ = base.manager.Stop(context.Background())
-	for index, fault := range []string{"none", "refresh", "wrong begin binding", "nil validator", "stage skip", "reject receipt", "lost reply", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled", "changed history"} {
+	for index, fault := range []string{"none", "refresh", "wrong begin binding", "wrong pause binding", "nil validator", "stage skip", "reject receipt", "lost reply", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled", "changed history"} {
 		t.Run(fault, func(t *testing.T) {
 			f := base.forOperation(t, fmt.Sprintf("op-%016x", index+100))
 			var received atomic.Int32
@@ -372,6 +380,11 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 					var exchangeErr error
 					if kind == "begin" && (fault == "none" || fault == "refresh" || fault == "wrong begin binding") {
 						exchangeErr = s.begin(s.requestUntil)
+					} else if kind == "pause-pitr" && (fault == "none" || fault == "refresh" || fault == "wrong pause binding") {
+						_, exchangeErr = s.pausePITR(s.requestUntil)
+						if exchangeErr == nil && s.paused == nil {
+							t.Fatal("pause acknowledgement not retained")
+						}
 					} else {
 						_, exchangeErr = s.exchange(kind, payload, s.requestUntil, validator)
 					}
@@ -424,6 +437,19 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 			case "nil validator", "stage skip", "changed history", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled":
 				if received.Load() != 0 {
 					t.Fatal("command after refusal")
+				}
+			}
+			if fault == "wrong pause binding" {
+				if received.Load() != 2 || leaked.paused != nil {
+					t.Fatal("rejected pause advanced or dispatched another command")
+				}
+				var outcome struct{ Succeeded bool }
+				raw, err := os.ReadFile(leaked.journal.path("command-000002-outcome"))
+				if err != nil || json.Unmarshal(raw, &outcome) != nil || outcome.Succeeded {
+					t.Fatal("rejected pause outcome missing")
+				}
+				if _, err := os.Stat(leaked.journal.path("command-000002-receipt")); err != nil {
+					t.Fatal("rejected pause receipt missing")
 				}
 			}
 			if fault == "reject receipt" || fault == "wrong begin binding" || fault == "lost reply" {

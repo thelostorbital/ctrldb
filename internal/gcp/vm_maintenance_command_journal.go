@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
@@ -34,6 +35,7 @@ type maintenanceControllerSession struct {
 	clock                                     func() time.Time
 	until, requestUntil, admissionUntil, last time.Time
 	failed, finished                          bool
+	paused                                    *hostmongo.PBMPITRMaintenanceState
 }
 
 func prepareMaintenanceCommandJournal(directory control.StateDirectory, approval control.DeploymentApproval, signed, admission []byte, at, until time.Time) (*deploymentWriteJournalFiles, error) {

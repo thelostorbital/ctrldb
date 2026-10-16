@@ -1198,6 +1198,13 @@ both lock hashes and generations, approval and acquisition, and the host record'
 time. It authenticates and checks continuity before sending a refresh and advances
 the retained parsed request only after accepting the persisted receipt.
 
+The concrete PITR-pause command validates that the authenticated acknowledgement
+reports disabled PITR for the original storage configuration and manifest. It
+checks the configuration/document identifiers, epoch ordering and observation
+time, then retains that exact state for the later drain check. A rejected receipt
+is preserved and terminates the session before another command; a successful
+pause alone proves neither draining nor protected recovery bytes.
+
 The remaining stage receipt validation, recovery/provider coordination, automatic
 refresh during provider reads, VM stop/start, guarded resume and the public
 VM-operation CLI remain incomplete. The internal

@@ -6,10 +6,55 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"strings"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
+
+// pausePITR retains the acknowledged configuration for the later drain check.
+// A pause alone never proves a drained worker or recoverable oplog bytes.
+func (s *maintenanceControllerSession) pausePITR(until time.Time) (hostmongo.PBMPITRMaintenanceState, error) {
+	if s == nil {
+		return hostmongo.PBMPITRMaintenanceState{}, s.refuseReceiptCommand()
+	}
+	s.mu.Lock()
+	if !s.current() || s.paused != nil {
+		s.failed = true
+		s.mu.Unlock()
+		return hostmongo.PBMPITRMaintenanceState{}, s.refuseReceiptCommand()
+	}
+	request, started := s.request.SHA256(), s.last
+	configuration := s.history.basis.boot.storage.SHA256()
+	manifest := s.history.basis.boot.grant.Configuration().ManifestSHA256
+	s.mu.Unlock()
+	var paused hostmongo.PBMPITRMaintenanceState
+	_, err := s.exchange("pause-pitr", nil, until, func(ctx context.Context, result hostoperation.MaintenanceCommandResult) error {
+		if ctx.Err() != nil || s.request.SHA256() != request || !canonicalGrowthRecord(result.Receipt, &paused) ||
+			!validMaintenancePauseReceipt(paused, configuration, manifest, started, result.CompletedAt) ||
+			!validMaintenancePauseReceipt(paused, configuration, manifest, started, s.clock().UTC()) {
+			return errVMMaintenanceSession
+		}
+		copy := paused
+		s.paused = &copy
+		return nil
+	})
+	if err != nil {
+		return hostmongo.PBMPITRMaintenanceState{}, err
+	}
+	return paused, nil
+}
+
+func validMaintenancePauseReceipt(paused hostmongo.PBMPITRMaintenanceState, configuration, manifest string, started, now time.Time) bool {
+	p := paused.Storage
+	return !paused.Enabled && storageSHA256Pattern.MatchString(configuration) && storageSHA256Pattern.MatchString(manifest) &&
+		p.ConfigurationSHA256 == configuration && p.ManifestSHA256 == manifest &&
+		len(p.ConfigID) == 24 && strings.Trim(p.ConfigID, "0123456789abcdef") == "" && storageSHA256Pattern.MatchString(p.DocumentSHA256) &&
+		p.Epoch.Seconds != 0 && p.ClusterTime.Seconds != 0 &&
+		(p.ClusterTime.Seconds > p.Epoch.Seconds || p.ClusterTime.Seconds == p.Epoch.Seconds && p.ClusterTime.Increment >= p.Epoch.Increment) &&
+		iamValidUTC(started) && iamValidUTC(now) && iamValidUTC(p.ObservedAt) && !p.ObservedAt.Before(started) && !p.ObservedAt.After(now)
+}
 
 // begin accepts the fence only after checking its complete request, original
 // authorization and automation-history binding inside the journaled exchange.

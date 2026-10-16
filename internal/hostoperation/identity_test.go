@@ -54,7 +54,7 @@ func wireMetadataClient(t *testing.T, handler http.HandlerFunc) *http.Client {
 	return client
 }
 func TestHostAcquisitionVerifiesMetadataBeforeWritingClaim(t *testing.T) {
-	for _, fault := range []string{"none", "project", "project number", "leading zero", "zone", "zone project", "instance", "newline", "oversize", "empty", "missing flavor", "duplicate flavor", "encoding", "status", "redirect", "canceled", "deadline"} {
+	for _, fault := range []string{"none", "balanced disks", "project", "project number", "leading zero", "zone", "zone project", "instance", "newline", "oversize", "empty", "missing flavor", "duplicate flavor", "encoding", "status", "redirect", "canceled", "deadline"} {
 		t.Run(fault, func(t *testing.T) {
 			root, request, key, now := fixture(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -69,6 +69,8 @@ func TestHostAcquisitionVerifiesMetadataBeforeWritingClaim(t *testing.T) {
 			}
 			values := fixtureMetadataValues()
 			switch fault {
+			case "balanced disks":
+				values["/computeMetadata/v1/instance/disks/"] = strings.ReplaceAll(values["/computeMetadata/v1/instance/disks/"], "PERSISTENT", "PERSISTENT-BALANCED")
 			case "project":
 				values["/computeMetadata/v1/project/project-id"] = "wrong-project"
 			case "project number":
@@ -125,7 +127,7 @@ func TestHostAcquisitionVerifiesMetadataBeforeWritingClaim(t *testing.T) {
 				}
 			})
 			claim, err := acquireOnHost(ctx, root, request, key, now, client)
-			if fault == "none" {
+			if fault == "none" || fault == "balanced disks" {
 				if err != nil {
 					t.Fatal(err)
 				}

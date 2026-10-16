@@ -28,7 +28,10 @@ func matchesAttachments(data string, request Request) bool {
 	names := [2]string{}
 	for count := 0; count < 2; count++ {
 		fields, ok := attachmentFields(decoder)
-		if !ok || fields["mode"] != "READ_WRITE" || fields["type"] != "PERSISTENT" || fields["interface"] != "SCSI" {
+		// Balanced PD metadata reports PERSISTENT-BALANCED, rather than the
+		// generic PERSISTENT value. Keep an exact allowlist: a shared prefix
+		// does not establish that an unknown disk type is supported.
+		if !ok || fields["mode"] != "READ_WRITE" || (fields["type"] != "PERSISTENT" && fields["type"] != "PERSISTENT-BALANCED") || fields["interface"] != "SCSI" {
 			return false
 		}
 		var index int

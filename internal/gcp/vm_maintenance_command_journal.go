@@ -44,6 +44,8 @@ type maintenanceControllerSession struct {
 	providerBoundary                          *vmmaintenance.ProviderBoundary
 	pitrRecordedAt, routeRecordedAt           time.Time
 	providerJournalSHA256                     string
+	servicesStopped                           *hostoperation.MaintenanceServicesStopped
+	engineStopped                             *hostoperation.MaintenanceEngineStopped
 }
 
 func prepareMaintenanceCommandJournal(directory control.StateDirectory, approval control.DeploymentApproval, signed, admission []byte, at, until time.Time) (*deploymentWriteJournalFiles, error) {

@@ -253,6 +253,20 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 					result.Receipt = []byte(`{"sha256":""}`)
 				}
 			}
+			if command.Kind == "stop-services" {
+				receipt := maintenanceStoppedServicesFixture(f, result.CompletedAt, command.ValidUntil.Truncate(time.Second))
+				if fault == "wrong stopped services" {
+					receipt.ProviderBoundarySHA256 = strings.Repeat("f", 64)
+				}
+				result.Receipt, _ = json.Marshal(receipt)
+			}
+			if command.Kind == "stop-engine" {
+				receipt := maintenanceStoppedEngineFixture(f, result.CompletedAt)
+				if fault == "wrong stopped engine" {
+					receipt.Units[1].StoppedVerified = false
+				}
+				result.Receipt, _ = json.Marshal(receipt)
+			}
 			if command.Kind == "refresh" {
 				var nextEnvelope hostoperation.MaintenanceEnvelope
 				if !canonicalGrowthRecord(command.Payload, &nextEnvelope) {

@@ -263,6 +263,15 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			exit(94)
 		}
 		overall, allow := "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED"
+		if strings.HasPrefix(state.Fault, "preflight-denied-") && request.Probe.Permission == "iam.denypolicies."+strings.TrimPrefix(state.Fault, "preflight-denied-") {
+			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
+		}
+		if state.Fault == "preflight-unknown" && request.Probe.Permission == "iam.denypolicies.create" {
+			overall, allow = "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_UNKNOWN_INFO"
+		}
+		if state.Fault == "preflight-unavailable" && request.Probe.Permission == "iam.denypolicies.create" {
+			exit(23)
+		}
 		if state.Fault == "network-instance-access-denied" && request.Probe.Permission == "resourcemanager.projects.setIamPolicy" {
 			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 		}
@@ -446,6 +455,10 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 	exit(0)
 }
 
+func TestApprovedStorageFactoryRejectsMissingBackupPermissionsBeforeMutation(t *testing.T) {
+	runApprovedStorageFactory(t, nil, []string{"preflight-denied-create", "preflight-denied-get", "preflight-denied-list", "preflight-unknown", "preflight-unavailable"})
+}
+
 func TestApprovedStorageFactoryRunsConcreteGateThroughSDK(t *testing.T) {
 	runApprovedStorageFactory(t, nil, []string{"none", "custody-tamper", "ownership", "network", "network-denied", "network-uncertain", "network-subnet-denied", "network-subnet-uncertain", "network-restore-denied", "network-restore-uncertain", "network-restore-primary-drift", "network-instance-access", "network-instance-access-denied", "network-instance-access-uncertain", "network-instance-access-role-drift", "network-instance-access-bucket-denied", "network-instance", "network-instance-denied", "network-instance-uncertain", "network-instance-replaced", "network-instance-foreign-disk", "network-instance-nat-overrun", "network-disks", "network-disks-denied", "network-disks-uncertain", "network-disks-replaced", "network-disks-operation-drift", "network-firewall", "network-firewall-denied", "network-firewall-uncertain", "network-firewall-replaced", "network-firewall-broad", "network-identities", "network-identity-denied", "network-identity-uncertain", "network-identity-replaced", "network-identity-keys", "network-services", "network-services-uncertain", "network-services-failed", "network-address-denied", "network-address-uncertain", "network-address-replaced", "network-egress", "network-egress-denied", "network-egress-uncertain", "network-egress-replaced", "policy", "policy-admission", "policy-permission", "policy-uncertain", "owner-permission", "uncertain-control", "ownership-transient"})
 }
@@ -572,6 +585,12 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 				t.Fatal("read state")
 			}
 			want := []string{"bucket:" + names[0], "owner", "bucket:" + names[1]}
+			if strings.HasPrefix(fault, "preflight-") {
+				if !errors.Is(err, errDeploymentBackupPermissions) || len(state.Events) != 0 || len(state.Created) != 0 {
+					t.Fatal("preflight must reject before any cloud mutation", err, state.Events, state.Created)
+				}
+				return
+			}
 			if fault == "owner-permission" {
 				want = want[:1]
 			}

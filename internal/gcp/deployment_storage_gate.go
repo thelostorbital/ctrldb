@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -13,6 +14,50 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 )
+
+var errDeploymentBackupPermissions = errors.New("deployment prerequisite failed: operator deny-policy create/get/list permissions could not be verified; no deployment resources created")
+
+// Check this prerequisite before creating even the bootstrap buckets. Project
+// Owner does not itself grant deny-policy creation. The later per-operation
+// checks remain necessary because permissions can change during provisioning.
+func (g *approvedDeploymentStorageGate) verifyBackupPermissions(ctx context.Context, runtime sdkRuntime) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	fail := func() error { g.failed = true; return errDeploymentBackupPermissions }
+	if !g.current(ctx, g.approval) {
+		return fail()
+	}
+	scope := g.approval.Scope()
+	common, _, err := g.read.readSDKIdentity(ctx, runtime, commandContext{account: scope.Account, project: scope.Project})
+	if err != nil || common.projectNumber != g.guard.ProjectNumber {
+		return fail()
+	}
+	reader, err := g.read.prepareBackupAccessReader(ctx, common)
+	if err != nil {
+		return fail()
+	}
+	probe, ok := backupStorageProbe("backup-deny", scope.Account, scope.Project, "", "")
+	if !ok {
+		return fail()
+	}
+	decisions := make([]backupAccessDecision, 0, 3)
+	for _, permission := range []string{"iam.denypolicies.create", "iam.denypolicies.get", "iam.denypolicies.list"} {
+		probe.Permission = permission
+		decision, err := reader.readDecision(ctx, backupAccessProbe{Probe: probe, Expectation: backupAccessGranted})
+		if err != nil || !g.current(ctx, g.approval) {
+			return fail()
+		}
+		decisions = append(decisions, decision)
+	}
+	if g.journal.write("backup-permissions-verified", struct {
+		ApprovalSHA256, ProjectNumber string
+		ObservedAt                    time.Time
+		Decisions                     []backupAccessDecision
+	}{scope.EnvelopeSHA256, common.projectNumber, g.last, decisions}) != nil || !g.current(ctx, g.approval) {
+		return fail()
+	}
+	return nil
+}
 
 // This gate admits only the two bootstrap buckets and owner election, under
 // explicit retained-on-failure consent. It cannot lock retention, create later
@@ -198,6 +243,9 @@ func createApprovedDeploymentStorage(ctx context.Context, c *ReadClient, runtime
 	gate, err := newApprovedDeploymentStorageGate(c, a, parts, seconds, directory)
 	if err != nil {
 		return fail()
+	}
+	if err := gate.verifyBackupPermissions(ctx, runtime); err != nil {
+		return approvedDeploymentStorage{}, err
 	}
 	audit, err := newDeploymentAuditBucketProvider(c, runtime, gate)
 	if err != nil {

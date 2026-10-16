@@ -141,3 +141,64 @@ func TestDeploymentPreparedRenewalRefusesContinuityLoss(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploymentPreparedRenewalPreservesNewerCustody(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	ctx := context.Background()
+	held, err := f.store.CreateHeld(ctx, f.records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	*f.now = f.now.Add(time.Second)
+	if err := f.store.PrepareRenewal(ctx, held.Descriptor.Generation, f.records[1]); err != nil {
+		t.Fatal("prepare", err)
+	}
+	preparedUntil := f.store.prepared.until
+	// A background refresh can finish between preparation and the actor's CAS.
+	// Its bucket/permission evidence is newer, while the prepared write retains
+	// the original deadline and exact generation.
+	f.gate.access.validUntil = preparedUntil.Add(time.Minute)
+	f.store.refreshCustody()
+	refreshedUntil := f.store.custodyUntil
+	refreshedReceipt := string(f.store.custodyReceipt)
+	if !refreshedUntil.After(preparedUntil) {
+		t.Fatal("refresh did not advance custody")
+	}
+	got, err := f.store.CompareAndSwap(ctx, held.Descriptor.Generation, f.records[1])
+	if err != nil {
+		t.Fatal("renewal", err)
+	}
+	if !got.Record.AcquiredAt.Equal(*held.Record.AcquiredAt) || f.store.ownedUntil.After(preparedUntil) {
+		t.Fatal("renewal changed acquisition or extended prepared write authority")
+	}
+	if !f.store.custodyUntil.Equal(refreshedUntil) || !f.store.ownedAccess.validUntil.Equal(refreshedUntil) || string(f.store.custodyReceipt) != refreshedReceipt {
+		t.Fatal("prepared renewal discarded newer verified custody")
+	}
+}
+
+func TestDeploymentPreparedRenewalNewerCustodyCannotExtendPreparedWrite(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	ctx := context.Background()
+	held, err := f.store.CreateHeld(ctx, f.records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	*f.now = f.now.Add(time.Second)
+	if err := f.store.PrepareRenewal(ctx, held.Descriptor.Generation, f.records[1]); err != nil {
+		t.Fatal("prepare", err)
+	}
+	preparedUntil := f.store.prepared.until
+	f.gate.access.validUntil = preparedUntil.Add(time.Minute)
+	f.store.refreshCustody()
+	if !f.store.custodyUntil.After(preparedUntil) {
+		t.Fatal("refresh did not advance custody")
+	}
+	*f.now = preparedUntil
+	if _, err := f.store.CompareAndSwap(ctx, held.Descriptor.Generation, f.records[1]); err == nil {
+		t.Fatal("fresh custody authorized an expired prepared write")
+	}
+	writes, err := os.ReadFile(f.marker)
+	if err != nil || string(writes) != "x" {
+		t.Fatal("expired prepared renewal dispatched")
+	}
+}

@@ -141,7 +141,9 @@ func (p *approvedPrivateNetwork) admitResource(ctx context.Context, scope contro
 		return time.Time{}, errNetworkInsert
 	}
 	p.stage = kind + " cost admission"
-	cost, until, err := p.owner.RevalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate)
+	cost, until, err := p.owner.revalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate, true, func(step string) {
+		p.stage = kind + " cost admission: " + step
+	})
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -198,7 +200,7 @@ func (p *approvedPrivateNetwork) current(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	_, _, err = p.owner.revalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate, false)
+	_, _, err = p.owner.revalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate, false, nil)
 	at := g.read.clock().UTC()
 	return err == nil && at.Before(p.until) && evidence.FreshAt(at) && ctx.Err() == nil
 }

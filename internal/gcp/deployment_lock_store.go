@@ -535,10 +535,16 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 	s.released = next.State == control.LockStateReleased
 	v := cloneDeploymentLockHandle(verified)
 	s.owned = &v
-	// Only the immediate readback of this write may reuse its custody
-	// evidence; later reads revalidate the full gate.
-	s.ownedAccess, s.ownedUntil = access, until
-	s.custodyUntil, s.custodyReceipt = until, bytes.Clone(admission)
+	// A full refresh may finish after renewal preparation but before this
+	// CAS. Its exact readback checked the same owned generation, and its
+	// bucket/guard/permission evidence remains valid for the renewed record.
+	// Keep that newer custody instead of replacing it with the preparation's
+	// older evidence. The write and its immediate reuse keep their own deadline.
+	if !s.custodyUntil.After(until) {
+		s.ownedAccess = access
+		s.custodyUntil, s.custodyReceipt = until, bytes.Clone(admission)
+	}
+	s.ownedUntil = until
 	s.verifiedAt = final
 	if bound := final.Add(deploymentLockReadbackReuse); bound.Before(until) {
 		s.ownedUntil = bound

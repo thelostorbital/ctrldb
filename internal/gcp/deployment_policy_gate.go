@@ -15,9 +15,15 @@ import (
 // independently checks current identity, original bucket/guard, exact policy
 // permissions and object generations at every read and conditional create.
 func (o *approvedDeploymentOwnership) RevalidatePolicySeeds(ctx context.Context, a control.DeploymentApproval, evidence control.OwnershipEvidence, estimate int64) ([]byte, time.Time, error) {
-	return o.revalidatePolicySeeds(ctx, a, evidence, estimate, true)
+	return o.revalidatePolicySeeds(ctx, a, evidence, estimate, true, nil)
 }
-func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context, a control.DeploymentApproval, evidence control.OwnershipEvidence, estimate int64, refresh bool) ([]byte, time.Time, error) {
+func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context, a control.DeploymentApproval, evidence control.OwnershipEvidence, estimate int64, refresh bool, report func(string)) ([]byte, time.Time, error) {
+	step := func(name string) {
+		if report != nil {
+			report(name)
+		}
+	}
+	step("initial ownership freshness")
 	if o == nil || o.store == nil || o.storage.gate == nil || o.binding == nil {
 		return nil, time.Time{}, errDeploymentPolicyInsert
 	}
@@ -25,6 +31,7 @@ func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context,
 		return nil, time.Time{}, errDeploymentPolicyInsert
 	}
 	if refresh {
+		step("price validation")
 		changed, err := o.storage.gate.refreshPrices(ctx, a, true)
 		if err != nil {
 			return nil, time.Time{}, err
@@ -40,10 +47,12 @@ func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context,
 	l := o.store
 	// The controller supervises this admission with duringWork, so slow full
 	// custody reads can run while the actor keeps ownership current.
+	step("custody refresh")
 	if err := l.preparePolicyCustody(ctx); err != nil {
 		return nil, time.Time{}, err
 	}
 	var err error
+	step("current ownership observation")
 	evidence, err = o.binding.Observe(ctx)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -54,14 +63,17 @@ func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context,
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errDeploymentPolicyInsert }
+	step("current approval and custody")
 	at := g.read.clock().UTC()
 	if l.failed || l.released || l.owned == nil || l.owned.Record.State != control.LockStateHeld || !bytes.Equal(l.approval.JSON(), a.JSON()) || !g.current(ctx, a) || !evidence.FreshAt(at) {
 		return fail()
 	}
+	step("same acquisition")
 	r := evidence.Record()
 	if !deploymentLiveLockMatchesApproval(r, a, at) || !deploymentLiveLockMatchesApproval(l.owned.Record, a, at) || r.State != control.LockStateHeld || r.AcquisitionID != l.owned.Record.AcquisitionID || r.Holder == nil || l.owned.Record.Holder == nil || *r.Holder != *l.owned.Record.Holder || r.AcquiredAt == nil || l.owned.Record.AcquiredAt == nil || !r.AcquiredAt.Equal(*l.owned.Record.AcquiredAt) {
 		return fail()
 	}
+	step("cost ceiling")
 	at = g.read.clock().UTC()
 	review, err := g.parts.ReviewApproval(a, g.seconds, at)
 	var cost struct {
@@ -82,6 +94,7 @@ func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context,
 			until = limit
 		}
 	}
+	step("final admission deadline and journal")
 	now := g.read.clock().UTC()
 	if now.Before(at) || !now.Before(until) || !evidence.FreshAt(now) || ctx.Err() != nil || !g.journal.unchanged() {
 		return fail()

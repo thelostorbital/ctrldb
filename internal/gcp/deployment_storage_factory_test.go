@@ -675,8 +675,9 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 							if len(admission) > 128<<10 || json.Unmarshal(admission, &saved) != nil || saved.ReviewSHA256 != backupHash(value.gate.journal.records["review"].data) || saved.OwnershipSHA256 != evidence.SHA256() || !bytes.Equal(saved.Ownership, evidence.JSON()) {
 								t.Fatal("admission lost durable review or original ownership evidence")
 							}
-							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, evidence, -1); err == nil {
-								t.Fatal("unapproved seed estimate admitted")
+							var admissionStage string
+							if _, _, err := ownership.revalidatePolicySeeds(context.Background(), a, evidence, -1, true, func(stage string) { admissionStage = stage }); err == nil || admissionStage != "cost ceiling" {
+								t.Fatal("unapproved seed estimate admitted or diagnostic lost", admissionStage)
 							}
 							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, control.OwnershipEvidence{}, 0); err == nil {
 								t.Fatal("missing ownership admitted")

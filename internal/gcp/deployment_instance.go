@@ -105,6 +105,14 @@ func (p *approvedPrivateNetwork) PrepareInstance(ctx context.Context, scope cont
 	if err != nil || !bytes.Equal(before, after) || !c.clock().UTC().Before(until) || ctx.Err() != nil {
 		return nil, time.Time{}, errInstanceInsert
 	}
+	// Refresh custody before starting the short metadata window. Otherwise the
+	// final dispatch gate may wait for a full custody refresh and consume that
+	// window before it can submit the VM. Dispatch still rechecks live ownership,
+	// custody and the original preparation deadline.
+	p.stage = "VM custody before boot metadata"
+	if err = p.owner.store.preparePolicyCustody(ctx); err != nil {
+		return nil, time.Time{}, err
+	}
 	// Inherited boot metadata has a one-minute lifetime. Observe it after the
 	// slower dependency and permission reads so those cannot consume that
 	// window. The controller still refuses expiry during final ownership

@@ -223,17 +223,25 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 	if err != nil || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) || s.checkDirectory() != nil || !s.journalVacant("result", "verification", "verified") {
 		return fail(nil)
 	}
-	dispatchUntil := authorizedUntil
-	if ownership.ValidUntil().Before(dispatchUntil) {
-		dispatchUntil = ownership.ValidUntil()
+	// Provider insertion includes read-only custody checks before dispatch.
+	// Keep the same owner continuously observed through that work, bounded by
+	// the unchanged preparation deadline rather than one older observation.
+	var response []byte
+	var insertErr error
+	var receivedAt time.Time
+	transportSucceeded := false
+	currentOwnership, dispatchErr := s.owner.duringWork(ctx, authorizedUntil, func(workCtx context.Context) error {
+		response, insertErr = s.provider.InsertDisk(workCtx, detachDiskRequest(s.request), requestID)
+		response = bytes.Clone(response)
+		receivedAt = s.clock().UTC()
+		transportSucceeded = insertErr == nil
+		return insertErr
+	})
+	if receivedAt.IsZero() {
+		receivedAt = s.clock().UTC()
 	}
-	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(now))
+	ownership = currentOwnership
 	stage = "insert response and result journal"
-	response, insertErr := s.provider.InsertDisk(callCtx, detachDiskRequest(s.request), requestID)
-	insertCanceled := callCtx.Err() != nil
-	cancel()
-	response = bytes.Clone(response)
-	receivedAt := s.clock().UTC()
 	// Persist bounded original bytes even on cancellation or an ambiguous provider
 	// error. Never serialize raw provider error text into operational records.
 	if len(response) > 128<<10 {
@@ -244,9 +252,9 @@ func (s *deploymentDiskStep) Execute(ctx context.Context) ([]byte, error) {
 		Response           []byte
 		TransportSucceeded bool
 		ReceivedAt         time.Time
-	}{"DeploymentDiskResultV1", requestID, response, insertErr == nil, receivedAt})
+	}{"DeploymentDiskResultV1", requestID, response, transportSucceeded, receivedAt})
 	now = s.clock().UTC()
-	if err != nil || receivedAt.Before(dispatchedAt) || insertErr != nil || insertCanceled || len(response) == 0 || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
+	if err != nil || receivedAt.Before(dispatchedAt) || insertErr != nil || dispatchErr != nil || len(response) == 0 || ctx.Err() != nil || now.Before(dispatchedAt) || !now.Before(authorizedUntil) || !ownership.FreshAt(now) {
 		return fail(response)
 	}
 	verificationStarted := s.clock().UTC()

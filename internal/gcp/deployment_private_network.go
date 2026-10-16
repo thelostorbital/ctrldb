@@ -201,6 +201,12 @@ func (p *approvedPrivateNetwork) current(ctx context.Context) bool {
 		return false
 	}
 	_, _, err = p.owner.revalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate, false, nil)
+	if err != nil {
+		return false
+	}
+	// Custody reads can outlast the initial observation while the same owner
+	// is renewed. Require the latest actual proof immediately before dispatch.
+	evidence, err = p.owner.binding.Observe(ctx)
 	at := g.read.clock().UTC()
 	return err == nil && at.Before(p.until) && evidence.FreshAt(at) && ctx.Err() == nil
 }

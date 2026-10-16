@@ -83,7 +83,7 @@ func (p *subnetStepProvider) InsertSubnet(ctx context.Context, r provision.Netwo
 		return nil, errors.New("preparation changed")
 	}
 	deadline, ok := ctx.Deadline()
-	if !ok || time.Until(deadline) > OwnershipEvidenceValidity {
+	if !ok {
 		return nil, errors.New("unbounded insert")
 	}
 	path := filepath.Join(p.directory, "deployment-subnet-"+p.operation+"-"+p.resource+".intent.json")
@@ -100,6 +100,9 @@ func (p *subnetStepProvider) InsertSubnet(ctx context.Context, r provision.Netwo
 	}
 	if json.Unmarshal(raw, &intent) != nil || (p.fault == "long-deadline" && !intent.AuthorizedUntil.Equal(p.approvalUntil)) || intent.RequestID != id || !bytes.Equal(intent.Preparation, p.prepared) || !json.Valid(intent.Request.Body) || len(intent.Request.IndirectResources) != 1 || intent.Request.IndirectResources[0] != "provider-created subnet routes" || intent.DispatchedAt.IsZero() || intent.AuthorizedUntil.IsZero() {
 		return nil, errors.New("original intent absent")
+	}
+	if time.Until(deadline) > intent.AuthorizedUntil.Sub(intent.DispatchedAt) {
+		return nil, errors.New("preparation deadline extended")
 	}
 	prep[0] = '!'
 	r.Body[0] = '!'

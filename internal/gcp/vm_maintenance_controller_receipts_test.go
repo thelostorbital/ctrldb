@@ -10,7 +10,7 @@ import (
 )
 
 func TestMaintenanceConcreteReceiptCommandRefusalPoisonsSession(t *testing.T) {
-	for _, kind := range []string{"begin", "pause", "empty refresh", "invalid session refresh"} {
+	for _, kind := range []string{"begin", "pause", "drain", "empty refresh", "invalid session refresh"} {
 		t.Run(kind, func(t *testing.T) {
 			s := &maintenanceControllerSession{}
 			var err error
@@ -19,6 +19,8 @@ func TestMaintenanceConcreteReceiptCommandRefusalPoisonsSession(t *testing.T) {
 				err = s.begin(time.Now().UTC())
 			case "pause":
 				_, err = s.pausePITR(time.Now().UTC())
+			case "drain":
+				_, err = s.drainPITR(time.Now().UTC())
 			case "empty refresh":
 				err = s.refresh(nil, time.Now().UTC())
 			default:

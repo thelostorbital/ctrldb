@@ -1205,6 +1205,14 @@ time, then retains that exact state for the later drain check. A rejected receip
 is preserved and terminates the session before another command; a successful
 pause alone proves neither draining nor protected recovery bytes.
 
+The concrete drain command requires that retained pause acknowledgement and
+checks the returned configuration, epoch, replica set, backup metadata shape,
+index bounds and observation ordering before retaining the authenticated index.
+A mismatch preserves the receipt, fails the session and prevents later commands.
+This receipt contains a fresh backup snapshot, not the original completion
+observation: the subsequent bridge stage must bind that original observation to
+the retained snapshot and unchanged index before independent object-byte checks.
+
 The remaining stage receipt validation, recovery/provider coordination, automatic
 refresh during provider reads, VM stop/start, guarded resume and the public
 VM-operation CLI remain incomplete. The internal

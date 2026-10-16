@@ -59,6 +59,10 @@ func duringOwnedOriginalVMMaintenanceSession(ctx context.Context, h *originalVMM
 		if err != nil || !canonicalGrowthRecord(signed, &envelope) || !canonicalGrowthRecord(envelope.Request, &request) || !clock().UTC().Before(admission.ValidUntil) {
 			return errVMMaintenanceSession
 		}
+		parsed, err := hostoperation.ParseMaintenanceRequest(envelope.Request, clock().UTC())
+		if err != nil {
+			return errVMMaintenanceSession
+		}
 		journal, err = prepareMaintenanceCommandJournal(h.basis.source.directory, approval, signed, provider, clock().UTC(), until)
 		if err != nil {
 			return errVMMaintenanceSession
@@ -70,7 +74,7 @@ func duringOwnedOriginalVMMaintenanceSession(ctx context.Context, h *originalVMM
 			if err != nil || sessionCtx.Err() != nil || now.Before(started) || !now.Before(admission.ValidUntil) || !h.current(now) || !maintenanceJournalUnchanged(journal) || journal.write("challenge", challenge) != nil {
 				return errVMMaintenanceSession
 			}
-			session := &maintenanceControllerSession{history: h, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, last: now}
+			session := &maintenanceControllerSession{history: h, request: parsed, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, last: now}
 			workErr := work(session)
 			session.mu.Lock()
 			defer session.mu.Unlock()

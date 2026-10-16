@@ -1190,6 +1190,15 @@ preserve records and cannot reopen the same operation. A final session record
 binds the signed finish outcome and fresh owner evidence. It proves neither VM
 shutdown nor permission to clear the host fence or release ownership.
 
-Concrete stage receipt validation, recovery/provider coordination, VM stop/start,
-guarded resume and the public VM-operation CLI remain incomplete. The internal
+The controller's concrete begin validator binds the fence to the signed request,
+original boot authorization and reviewed automation history. The host-observed
+lock generation may reflect a legitimate renewal; the separate signed-request
+generation must match exactly. Its refresh validator checks both request hashes,
+both lock hashes and generations, approval and acquisition, and the host record's
+time. It authenticates and checks continuity before sending a refresh and advances
+the retained parsed request only after accepting the persisted receipt.
+
+The remaining stage receipt validation, recovery/provider coordination, automatic
+refresh during provider reads, VM stop/start, guarded resume and the public
+VM-operation CLI remain incomplete. The internal
 controller boundary supplies no implicit recovery authority to its callbacks.

@@ -216,13 +216,29 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 				return
 			}
 			result := hostoperation.MaintenanceCommandResult{Schema: "HostMaintenanceCommandResultV1", OperationID: command.OperationID, RequestSHA256: command.RequestSHA256, ChallengeNonce: command.ChallengeNonce, Sequence: sequence, CommandSHA256: digest, Kind: command.Kind, Receipt: []byte(`{"fixture":true}`), CompletedAt: f.clock()}
+			if command.Kind == "begin" {
+				fence := hostoperation.MaintenanceIntent{Schema: "HostMaintenanceIntentV1", OperationID: f.h.review.OperationID, Action: f.h.review.Action, RequestSHA256: backupHash(envelope.Request), AuthorizationSHA256: f.h.basis.boot.grant.SHA256(), LockGeneration: "1000", RequestLockGeneration: request.LockGeneration, AutomationRecordsSHA256: f.h.review.ServiceEvidenceSHA256, CreatedAt: result.CompletedAt}
+				if fault == "wrong begin binding" {
+					fence.RequestLockGeneration = "999999"
+				}
+				result.Receipt, _ = json.Marshal(fence)
+			}
 			if command.Kind == "refresh" {
 				var nextEnvelope hostoperation.MaintenanceEnvelope
 				if !canonicalGrowthRecord(command.Payload, &nextEnvelope) {
 					done <- errors.New("bad refresh")
 					return
 				}
+				var nextRequest hostoperation.MaintenanceRequest
+				if !canonicalGrowthRecord(nextEnvelope.Request, &nextRequest) {
+					done <- errors.New("bad refresh request")
+					return
+				}
+				receipt := hostoperation.MaintenanceRefreshRecord{Schema: "HostMaintenanceRefreshV1", OperationID: f.h.review.OperationID, ApprovalSHA256: request.ApprovalSHA256, AcquisitionSHA256: request.AcquisitionSHA256, PreviousRequestSHA256: backupHash(envelope.Request), RequestSHA256: backupHash(nextEnvelope.Request), PreviousLockSHA256: backupHash(request.Lock), LockSHA256: backupHash(nextRequest.Lock), PreviousGeneration: request.LockGeneration, LockGeneration: nextRequest.LockGeneration, RecordedAt: result.CompletedAt}
+				receiptRaw, _ := json.Marshal(receipt)
+				result.Receipt, _ = json.Marshal(receiptRaw)
 				result.RequestSHA256 = backupHash(nextEnvelope.Request)
+				envelope, request = nextEnvelope, nextRequest
 			}
 			body, _ := json.Marshal(result)
 			if err := hostoperation.WriteMaintenanceMessage(channel, body, 32768); err != nil {
@@ -238,7 +254,7 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.T) {
 	base := newMaintenanceSessionFixture(t)
 	_ = base.manager.Stop(context.Background())
-	for index, fault := range []string{"none", "refresh", "nil validator", "stage skip", "reject receipt", "lost reply", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled", "changed history"} {
+	for index, fault := range []string{"none", "refresh", "wrong begin binding", "nil validator", "stage skip", "reject receipt", "lost reply", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled", "changed history"} {
 		t.Run(fault, func(t *testing.T) {
 			f := base.forOperation(t, fmt.Sprintf("op-%016x", index+100))
 			var received atomic.Int32
@@ -333,7 +349,11 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 							clear(signed) // Caller-owned bytes cannot rewrite the command snapshot.
 							return validator(ctx, result)
 						}
-						if _, err := s.exchange("refresh", signed, before, refreshValidator); err != nil {
+						if refreshes == 0 {
+							if err := s.refresh(signed, before); err != nil {
+								return err
+							}
+						} else if _, err := s.exchange("refresh", signed, before, refreshValidator); err != nil {
 							return err
 						}
 						if !s.requestUntil.After(before) {
@@ -349,21 +369,30 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 							return err
 						}
 					}
-					if _, err := s.exchange(kind, payload, s.requestUntil, validator); err != nil {
+					var exchangeErr error
+					if kind == "begin" && (fault == "none" || fault == "refresh" || fault == "wrong begin binding") {
+						exchangeErr = s.begin(s.requestUntil)
+					} else {
+						_, exchangeErr = s.exchange(kind, payload, s.requestUntil, validator)
+					}
+					if err := exchangeErr; err != nil {
 						t.Logf("exchange %s refused with request remaining %s and context %v", kind, time.Until(s.requestUntil), s.ctx.Err())
 						return err
 					}
 					if fault == "refresh" && kind == "begin" {
-						// Signing again may reuse a recent proof. Wait for actual renewal.
-						timer := time.NewTimer(control.OwnershipEvidenceReuse + time.Second)
-						select {
-						case <-s.ctx.Done():
-							timer.Stop()
-							return s.ctx.Err()
-						case <-timer.C:
-						}
-						if err := renew(); err != nil {
-							return err
+						// Exercise both the concrete validator and the mutable-caller
+						// regression. Each request must use genuinely renewed evidence.
+						for range 2 {
+							timer := time.NewTimer(control.OwnershipEvidenceReuse + time.Second)
+							select {
+							case <-s.ctx.Done():
+								timer.Stop()
+								return s.ctx.Err()
+							case <-timer.C:
+							}
+							if err := renew(); err != nil {
+								return err
+							}
 						}
 					}
 				}
@@ -374,7 +403,7 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 				expected := int32(10)
 				if fault == "refresh" {
 					expected += refreshes
-					if refreshes < 1 {
+					if refreshes < 2 {
 						t.Fatal("refresh case never renewed")
 					}
 				}
@@ -397,19 +426,19 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 					t.Fatal("command after refusal")
 				}
 			}
-			if fault == "reject receipt" || fault == "lost reply" {
+			if fault == "reject receipt" || fault == "wrong begin binding" || fault == "lost reply" {
 				if received.Load() != 1 {
 					t.Fatal("uncertain command retried")
 				}
 			}
-			if fault == "reject receipt" || fault == "lost reply" {
+			if fault == "reject receipt" || fault == "wrong begin binding" || fault == "lost reply" {
 				var outcome struct{ Succeeded bool }
 				raw, err := os.ReadFile(leaked.journal.path("command-000001-outcome"))
 				if err != nil || json.Unmarshal(raw, &outcome) != nil || outcome.Succeeded {
 					t.Fatal("failed exchange not durably recorded")
 				}
 				_, receiptErr := os.Stat(leaked.journal.path("command-000001-receipt"))
-				if fault == "reject receipt" && receiptErr != nil || fault == "lost reply" && !os.IsNotExist(receiptErr) {
+				if (fault == "reject receipt" || fault == "wrong begin binding") && receiptErr != nil || fault == "lost reply" && !os.IsNotExist(receiptErr) {
 					t.Fatal("receipt presence misstates returned evidence")
 				}
 			}

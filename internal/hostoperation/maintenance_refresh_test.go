@@ -50,6 +50,10 @@ func TestMaintenanceRefreshRequiresUnbrokenApprovedAcquisition(t *testing.T) {
 	if err != nil || renewed.prior.SHA256() == first.prior.SHA256() || !validMaintenanceRefresh(first, renewed, now) {
 		t.Fatal("renewed heartbeat in same acquisition refused", err)
 	}
+	ack := MaintenanceRefreshRecord{"HostMaintenanceRefreshV1", review.OperationID, firstWire.ApprovalSHA256, firstWire.AcquisitionSHA256, first.SHA256(), renewed.SHA256(), first.prior.SHA256(), renewed.prior.SHA256(), firstWire.LockGeneration, renewedWire.LockGeneration, now}
+	if !ack.Matches(first, renewed, secondWire.IssuedAt, now) {
+		t.Fatal("receipt for renewed lock generation refused")
+	}
 	for _, fault := range []string{"same request", "same issuance", "no extension", "rewritten same bytes", "changed bytes same generation", "changed approval", "changed review", "changed acquisition", "expired old", "expired next"} {
 		t.Run(fault, func(t *testing.T) {
 			candidate := second

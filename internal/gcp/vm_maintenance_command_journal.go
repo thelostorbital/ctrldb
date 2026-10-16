@@ -23,6 +23,7 @@ import (
 // between commands. A concrete coordinator must validate each stage's receipt.
 type maintenanceControllerSession struct {
 	history                                   *originalVMMaintenanceHistory
+	request                                   hostoperation.ParsedMaintenanceRequest
 	sequence                                  uint64
 	mu                                        sync.Mutex
 	ctx                                       context.Context
@@ -140,6 +141,11 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 		if !canonicalGrowthRecord(command.Payload, &envelope) || !canonicalGrowthRecord(envelope.Request, &request) {
 			return fail()
 		}
+		parsed, err := hostoperation.ParseMaintenanceRequest(envelope.Request, s.clock().UTC())
+		if err != nil {
+			return fail()
+		}
+		s.request = parsed
 		s.requestUntil = request.ValidUntil
 	}
 	s.sequence = command.Sequence

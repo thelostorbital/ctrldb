@@ -247,6 +247,12 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 				}
 				result.Receipt, _ = json.Marshal(input)
 			}
+			if command.Kind == "pitr-bytes" || command.Kind == "route-bytes" || command.Kind == "provider-boundary" {
+				result.Receipt = []byte(`{"sha256":"` + strings.Repeat("a", 64) + `"}`)
+				if fault == "wrong "+command.Kind+" acknowledgement" {
+					result.Receipt = []byte(`{"sha256":""}`)
+				}
+			}
 			if command.Kind == "refresh" {
 				var nextEnvelope hostoperation.MaintenanceEnvelope
 				if !canonicalGrowthRecord(command.Payload, &nextEnvelope) {

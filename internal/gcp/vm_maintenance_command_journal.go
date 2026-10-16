@@ -17,6 +17,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
 // This is private, live custody. Serialized journal bytes cannot reconstruct
@@ -38,6 +39,11 @@ type maintenanceControllerSession struct {
 	paused                                    *hostmongo.PBMPITRMaintenanceState
 	drained                                   *hostmongo.PBMPITRDrainObservation
 	bridged                                   *hostoperation.PITRVerificationInput
+	pitrBytes                                 *hostoperation.PITRByteVerification
+	routeBytes                                *vmmaintenance.RouteBytes
+	providerBoundary                          *vmmaintenance.ProviderBoundary
+	pitrRecordedAt, routeRecordedAt           time.Time
+	providerJournalSHA256                     string
 }
 
 func prepareMaintenanceCommandJournal(directory control.StateDirectory, approval control.DeploymentApproval, signed, admission []byte, at, until time.Time) (*deploymentWriteJournalFiles, error) {

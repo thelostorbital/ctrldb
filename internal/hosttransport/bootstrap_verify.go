@@ -38,14 +38,25 @@ type BootstrapVerification struct {
 // Key/signature hashes and file count must come from independently verified
 // release artifacts, never from this remote report. No installation is retried.
 func VerifyBootstrapInstallation(ctx context.Context, conn net.Conn, request BootstrapRequest, receipt BootstrapReceipt, keySHA256, signatureSHA256 string, files int) (BootstrapVerification, error) {
+	return VerifyBootstrapInstallationWithAccess(ctx, conn, request, request.SSH, receipt, keySHA256, signatureSHA256, files)
+}
+
+// VerifyBootstrapInstallationWithAccess permits a fresh read-only SSH session
+// after the original installation authorization expires. The original request
+// and receipt remain immutable; access must pin the same host, user, release,
+// stack and control objects. It never dispatches an installation.
+func VerifyBootstrapInstallationWithAccess(ctx context.Context, conn net.Conn, request BootstrapRequest, access Request, receipt BootstrapReceipt, keySHA256, signatureSHA256 string, files int) (BootstrapVerification, error) {
 	fail := func() (BootstrapVerification, error) { return BootstrapVerification{}, errBootstrap }
 	if conn == nil {
 		return fail()
 	}
 	defer func() { _ = conn.Close() }()
 	now := time.Now().UTC()
+	if !validBootstrapSSH(access, now) || !validBootstrapSSH(request.SSH, receipt.RecordedAt) || access.User != request.SSH.User || access.Stack != request.SSH.Stack || access.ReleaseSHA256 != request.SSH.ReleaseSHA256 || !bytes.Equal(access.HostKey.Marshal(), request.SSH.HostKey.Marshal()) || (access.ControlRead == nil) != (request.SSH.ControlRead == nil) || (access.ControlRead != nil && *access.ControlRead != *request.SSH.ControlRead) {
+		return fail()
+	}
 	id, idErr := strconv.ParseUint(request.InstanceID, 10, 64)
-	if ctx == nil || ctx.Err() != nil || !validBootstrapSSH(request.SSH, now) || !bootstrapOperation.MatchString(request.OperationID) || !bootstrapProject.MatchString(request.Project) || !bootstrapZone.MatchString(request.Zone) || idErr != nil || id == 0 || strconv.FormatUint(id, 10) != request.InstanceID || !digestPattern.MatchString(keySHA256) || !digestPattern.MatchString(signatureSHA256) || files < 1 || files > 1024 || receipt.Schema != "BootstrapResultV1" || receipt.State != "installed" || receipt.Operation != request.OperationID || receipt.Stack != filepath.Base(request.SSH.Stack) || receipt.Digest != request.SSH.ReleaseSHA256 || receipt.ExpiresAt != request.SSH.ExpiresAt || !receipt.Created || !receipt.ActivationPossible || !receipt.Activated || receipt.RecordedAt.IsZero() || receipt.RecordedAt.Location() != time.UTC || receipt.RecordedAt.After(now.Add(5*time.Second)) || !receipt.RecordedAt.Before(receipt.ExpiresAt) {
+	if ctx == nil || ctx.Err() != nil || !bootstrapOperation.MatchString(request.OperationID) || !bootstrapProject.MatchString(request.Project) || !bootstrapZone.MatchString(request.Zone) || idErr != nil || id == 0 || strconv.FormatUint(id, 10) != request.InstanceID || !digestPattern.MatchString(keySHA256) || !digestPattern.MatchString(signatureSHA256) || files < 1 || files > 1024 || receipt.Schema != "BootstrapResultV1" || receipt.State != "installed" || receipt.Operation != request.OperationID || receipt.Stack != filepath.Base(request.SSH.Stack) || receipt.Digest != request.SSH.ReleaseSHA256 || receipt.ExpiresAt != request.SSH.ExpiresAt || !receipt.Created || !receipt.ActivationPossible || !receipt.Activated || receipt.RecordedAt.IsZero() || receipt.RecordedAt.Location() != time.UTC || receipt.RecordedAt.After(now.Add(5*time.Second)) || !receipt.RecordedAt.Before(receipt.ExpiresAt) {
 		return fail()
 	}
 	encoded, err := json.Marshal(receipt)
@@ -53,14 +64,14 @@ func VerifyBootstrapInstallation(ctx context.Context, conn net.Conn, request Boo
 		return fail()
 	}
 	resultSHA := bootstrapDigest(encoded)
-	ctx, cancel := context.WithDeadline(ctx, request.SSH.ExpiresAt)
+	ctx, cancel := context.WithDeadline(ctx, access.ExpiresAt)
 	defer cancel()
 	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(bootstrapVerifier) + `"))' ` + request.SSH.ReleaseSHA256 + " " + keySHA256 + " " + signatureSHA256 + " " + resultSHA + " " + request.OperationID + " " + filepath.Base(request.SSH.Stack)
 	// Shared SSH validation pin; no enrollment or controller key is issued.
-	request.SSH.SessionKeySHA256 = bootstrapDigest(bootstrapVerifier)
-	session, err := openCommand(ctx, conn, request.SSH, command)
+	access.SessionKeySHA256 = bootstrapDigest(bootstrapVerifier)
+	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return fail()
 	}

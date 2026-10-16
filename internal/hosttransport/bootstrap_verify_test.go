@@ -62,3 +62,58 @@ func TestBootstrapVerificationUsesPinnedReadOnlyCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestBootstrapVerificationFreshAccessPreservesExpiredInstallation(t *testing.T) {
+	for _, mode := range []string{"ok", "expired-access", "wrong-host", "wrong-user", "wrong-stack", "wrong-release", "wrong-control", "changed-receipt", "late-receipt", "old-api"} {
+		t.Run(mode, func(t *testing.T) {
+			digest := strings.Repeat("a", 64)
+			conn, original, payload, commands := bootstrapSSH(t, digest, "verify-ok")
+			access := original.SSH
+			original.SSH.ExpiresAt = time.Now().UTC().Add(-time.Minute)
+			receipt := BootstrapReceipt{"BootstrapResultV1", "installed", original.OperationID, "ctrldb-test", digest, true, true, true, original.SSH.ExpiresAt.Add(-time.Minute), original.SSH.ExpiresAt}
+			switch mode {
+			case "expired-access":
+				access.ExpiresAt = original.SSH.ExpiresAt
+			case "wrong-host":
+				access.HostKey = signer(t).PublicKey()
+			case "wrong-user":
+				access.User = "another_user"
+			case "wrong-stack":
+				access.Stack = "/opt/another-stack"
+			case "wrong-release":
+				access.ReleaseSHA256 = strings.Repeat("f", 64)
+			case "wrong-control":
+				access.ControlRead = &ControlReadTarget{}
+			case "changed-receipt":
+				receipt.ExpiresAt = access.ExpiresAt
+			case "late-receipt":
+				receipt.RecordedAt = original.SSH.ExpiresAt.Add(time.Second)
+			}
+			key, sig := strings.Repeat("b", 64), strings.Repeat("c", 64)
+			var got BootstrapVerification
+			var err error
+			if mode == "old-api" {
+				got, err = VerifyBootstrapInstallation(context.Background(), conn, original, receipt, key, sig, 3)
+			} else {
+				got, err = VerifyBootstrapInstallationWithAccess(context.Background(), conn, original, access, receipt, key, sig, 3)
+			}
+			if mode != "ok" {
+				if err == nil || got != (BootstrapVerification{}) {
+					t.Fatal("invalid renewed access accepted", err)
+				}
+				select {
+				case <-commands:
+					t.Fatal("invalid renewed access dispatched")
+				default:
+				}
+				return
+			}
+			if err != nil || got.ManifestSHA256 != digest {
+				t.Fatal("fresh read-only verification failed", got, err)
+			}
+			if len(<-payload) != 0 {
+				t.Fatal("verification uploaded installation payload")
+			}
+		})
+	}
+}

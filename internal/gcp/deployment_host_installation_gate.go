@@ -11,8 +11,8 @@ import (
 )
 
 // Revalidation refreshes evidence for this one installation attempt without
-// extending operator consent, its outer deadline, or permitting another sign or
-// install dispatch. IAP and SSH also enforce their current provider authorization.
+// extending operator consent, its outer deadline, or permitting another
+// installation dispatch. IAP and SSH also enforce their current provider authorization.
 func (s *deploymentHostInstaller) revalidate(ctx context.Context) error {
 	_, err := s.revalidateUntil(ctx)
 	return err

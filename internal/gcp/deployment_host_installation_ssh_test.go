@@ -32,7 +32,9 @@ func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payloa
 		t.Fatal("invalid or duplicate certificate request")
 	}
 	event := "host-certificate"
-	if slices.Contains(s.Events, event) {
+	if slices.Contains(s.Events, event) && !slices.Contains(s.Events, "host-readback-certificate") {
+		event = "host-readback-certificate"
+	} else if slices.Contains(s.Events, event) {
 		if !strings.HasPrefix(s.Fault, "network-instance-access-install-volume") {
 			t.Fatal("duplicate certificate")
 		}
@@ -212,6 +214,36 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 		}
 		return
 	}
+	if state.Fault == "network-instance-access-install-readback-certificate-uncertain" {
+		if installErr == nil || len(result.HostInstallation) != 0 {
+			t.Fatal("uncertain readback certificate claimed verified installation")
+		}
+		records := result.provider.hostInstaller.journal.records
+		var signed struct{ Succeeded bool }
+		if len(records["receipt"].data) == 0 || len(records["outcome"].data) == 0 || len(records["readback-sign-intent"].data) == 0 || json.Unmarshal(records["readback-sign-result"].data, &signed) != nil || signed.Succeeded || len(records["readback"].data) != 0 || len(records["verified"].data) != 0 {
+			t.Fatal("uncertain readback signing lost installation receipt or claimed verification")
+		}
+		select {
+		case serverErr := <-done:
+			if serverErr == nil {
+				t.Fatal("verification connected after uncertain signing")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("SSH fixture did not stop")
+		}
+		before, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(before, state) != nil || !slices.Contains(state.Events, "host-readback-certificate") {
+			t.Fatal("readback certificate issuance not reached")
+		}
+		if _, err := result.installHost(context.Background(), f.Executable, f.Archive, f.Key); err == nil {
+			t.Fatal("uncertain readback signing replayed installation")
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatal("retry changed provider state")
+		}
+		return
+	}
 	if state.Fault == "network-instance-access-install-control-read-denied" {
 		if installErr == nil || len(result.HostInstallation) != 0 {
 			t.Fatal("denied control read claimed installation")
@@ -255,7 +287,7 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	if len(raw) == 0 || !bytes.Equal(raw, result.HostInstallation) || result.provider.phase != "host-installed" {
 		t.Fatal("missing verified installation")
 	}
-	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback", "verified"} {
+	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
 		if len(result.provider.hostInstaller.journal.records[kind].data) == 0 {
 			t.Fatal("missing durable installation record", kind)
 		}
@@ -266,6 +298,9 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	}
 	if len(slices.DeleteFunc(slices.Clone(state.Events), func(s string) bool { return s != "host-certificate" })) != 1 {
 		t.Fatal("certificate dispatch count")
+	}
+	if len(slices.DeleteFunc(slices.Clone(state.Events), func(s string) bool { return s != "host-readback-certificate" })) != 1 {
+		t.Fatal("read-only certificate dispatch count")
 	}
 	if _, err := result.installHost(context.Background(), f.Executable, f.Archive, f.Key); err == nil {
 		t.Fatal("installation replay")

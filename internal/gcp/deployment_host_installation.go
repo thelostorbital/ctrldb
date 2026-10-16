@@ -124,7 +124,7 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 		return errDeploymentHostInstallation
 	}
 	s.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-install-" + s.env.stageOperation().OperationID, records: map[string]deploymentLockJournalFile{}}
-	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback", "verified"} {
+	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
 		if _, err := os.Lstat(s.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return errDeploymentHostInstallation
 		}
@@ -155,11 +155,20 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if err != nil || s.outcome.Receipt == nil {
 		return errDeploymentHostInstallation
 	}
+	// Revalidation can outlast the installation certificate. Obtain a separate
+	// bounded read-only session, retaining the original dispatch and receipt.
+	original := s.request
+	if err = s.revalidate(ctx); err != nil {
+		return err
+	}
+	if err = s.authorizeFor(ctx, "readback-"); err != nil {
+		return err
+	}
 	stream, err = s.connect(ctx)
 	if err != nil {
 		return err
 	}
-	s.verification, err = hosttransport.VerifyBootstrapInstallation(ctx, stream, s.request, *s.outcome.Receipt, s.inputs.Executor.ReleaseKeySHA256, s.inputs.Executor.SignatureSHA256, s.inputs.Executor.Files)
+	s.verification, err = hosttransport.VerifyBootstrapInstallationWithAccess(ctx, stream, original, s.request.SSH, *s.outcome.Receipt, s.inputs.Executor.ReleaseKeySHA256, s.inputs.Executor.SignatureSHA256, s.inputs.Executor.Files)
 	if writeErr := s.journal.write("readback", struct {
 		Verification hosttransport.BootstrapVerification
 		Succeeded    bool
@@ -172,9 +181,16 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	return s.revalidate(ctx)
 }
 
-// Each host preparation stage issues one fresh scoped certificate. The shared
-// sign-intent/result journal prevents a second dispatch after any uncertainty.
+// Host preparation has one installation certificate and a separate read-only
+// verification certificate. Each signing attempt has its own durable journal.
 func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
+	return s.authorizeFor(ctx, "")
+}
+
+func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix string) error {
+	if prefix != "" && prefix != "readback-" {
+		return errDeploymentHostInstallation
+	}
 	c, runtime := s.env.stageClient()
 	controlRead, err := s.env.stageControlRead(s)
 	if err != nil {
@@ -205,7 +221,7 @@ func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 	if !target.valid() || !profile.FreshFor(s.inputs.Account, s.inputs.Project, now) || !pin.FreshFor(s.pin, now) || !s.env.stageCurrent(ctx) {
 		return errDeploymentHostInstallation
 	}
-	if err = s.journal.write("sign-intent", struct {
+	if err = s.journal.write(prefix+"sign-intent", struct {
 		Schema, PublicKeySHA256, ProfileSHA256 string
 		Target                                 BootstrapHostKeyTarget
 		ControlRead                            *hosttransport.ControlReadTarget
@@ -217,7 +233,7 @@ func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 		return errDeploymentHostInstallation
 	}
 	certificate, signErr := c.boundary.signOSLoginCertificate(ctx, runtime, target)
-	if err = s.journal.write("sign-result", struct {
+	if err = s.journal.write(prefix+"sign-result", struct {
 		Schema            string
 		Succeeded         bool
 		CertificateSHA256 string

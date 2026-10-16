@@ -202,7 +202,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			output = hostInstallCertificateReply(t, &state, payload)
 		}
 		persist()
-		if state.Fault == "network-instance-access-install-certificate-uncertain" || state.Fault == "growth-certificate-uncertain" {
+		if state.Fault == "network-instance-access-install-certificate-uncertain" || state.Fault == "growth-certificate-uncertain" || (state.Fault == "network-instance-access-install-readback-certificate-uncertain" && slices.Contains(state.Events, "host-readback-certificate")) {
 			encoded, _ := json.Marshal(output)
 			_, _ = os.Stdout.Write(encoded)
 			exit(23)

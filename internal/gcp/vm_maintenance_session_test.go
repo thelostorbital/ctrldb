@@ -188,6 +188,7 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 			return
 		}
 		previous := backupHash(challengeRaw)
+		var drained hostmongo.PBMPITRDrainObservation
 		for sequence := uint64(1); ; sequence++ {
 			raw, err := hostoperation.ReadMaintenanceMessage(channel, hostoperation.MaxMaintenanceCommandBytes)
 			if err != nil {
@@ -233,11 +234,18 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 			}
 			if command.Kind == "drain-pitr" {
 				paused := hostmongo.PBMPITRMaintenanceState{Storage: hostmongo.PBMStorageSnapshot{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("c", 64), ConfigurationSHA256: f.h.basis.boot.storage.SHA256(), ManifestSHA256: f.h.basis.boot.grant.Configuration().ManifestSHA256, Epoch: hostmongo.Timestamp{Seconds: 10}, ClusterTime: hostmongo.Timestamp{Seconds: 11}, ObservedAt: result.CompletedAt}}
-				drained := maintenanceDrainFixture(paused, f.h.basis.boot.grant.Configuration().ReplicaSet, result.CompletedAt)
+				drained = maintenanceDrainFixture(paused, f.h.basis.boot.grant.Configuration().ReplicaSet, result.CompletedAt)
 				if fault == "wrong drain binding" {
 					drained.Paused.Storage.Epoch.Seconds++
 				}
 				result.Receipt, _ = json.Marshal(drained)
+			}
+			if command.Kind == "bridge-pitr" {
+				input := maintenanceBridgeFixture(drained, result.CompletedAt)
+				if fault == "wrong bridge binding" {
+					input.Window.IndexSHA256 = strings.Repeat("b", 64)
+				}
+				result.Receipt, _ = json.Marshal(input)
 			}
 			if command.Kind == "refresh" {
 				var nextEnvelope hostoperation.MaintenanceEnvelope
@@ -270,7 +278,7 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.T) {
 	base := newMaintenanceSessionFixture(t)
 	_ = base.manager.Stop(context.Background())
-	for index, fault := range []string{"none", "refresh", "wrong begin binding", "wrong pause binding", "wrong drain binding", "nil validator", "stage skip", "reject receipt", "lost reply", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled", "changed history"} {
+	for index, fault := range []string{"none", "refresh", "wrong begin binding", "wrong pause binding", "wrong drain binding", "wrong bridge binding", "nil validator", "stage skip", "reject receipt", "lost reply", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled", "changed history"} {
 		t.Run(fault, func(t *testing.T) {
 			f := base.forOperation(t, fmt.Sprintf("op-%016x", index+100))
 			var received atomic.Int32
@@ -388,15 +396,20 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 					var exchangeErr error
 					if kind == "begin" && (fault == "none" || fault == "refresh" || fault == "wrong begin binding") {
 						exchangeErr = s.begin(s.requestUntil)
-					} else if kind == "pause-pitr" && (fault == "none" || fault == "refresh" || fault == "wrong pause binding" || fault == "wrong drain binding") {
+					} else if kind == "pause-pitr" && (fault == "none" || fault == "refresh" || fault == "wrong pause binding" || fault == "wrong drain binding" || fault == "wrong bridge binding") {
 						_, exchangeErr = s.pausePITR(s.requestUntil)
 						if exchangeErr == nil && s.paused == nil {
 							t.Fatal("pause acknowledgement not retained")
 						}
-					} else if kind == "drain-pitr" && (fault == "none" || fault == "refresh" || fault == "wrong drain binding") {
+					} else if kind == "drain-pitr" && (fault == "none" || fault == "refresh" || fault == "wrong drain binding" || fault == "wrong bridge binding") {
 						_, exchangeErr = s.drainPITR(s.requestUntil)
 						if exchangeErr == nil && s.drained == nil {
 							t.Fatal("drained index not retained")
+						}
+					} else if kind == "bridge-pitr" && (fault == "none" || fault == "refresh" || fault == "wrong bridge binding") {
+						_, exchangeErr = s.bridgePITR(s.requestUntil)
+						if exchangeErr == nil && s.bridged == nil {
+							t.Fatal("bridge input not retained")
 						}
 					} else {
 						_, exchangeErr = s.exchange(kind, payload, s.requestUntil, validator)
@@ -476,6 +489,19 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 				}
 				if _, err := os.Stat(leaked.journal.path("command-000003-receipt")); err != nil {
 					t.Fatal("rejected drain receipt missing")
+				}
+			}
+			if fault == "wrong bridge binding" {
+				if received.Load() != 4 || leaked.bridged != nil {
+					t.Fatal("rejected bridge advanced or dispatched another command")
+				}
+				var outcome struct{ Succeeded bool }
+				raw, err := os.ReadFile(leaked.journal.path("command-000004-outcome"))
+				if err != nil || json.Unmarshal(raw, &outcome) != nil || outcome.Succeeded {
+					t.Fatal("rejected bridge outcome missing")
+				}
+				if _, err := os.Stat(leaked.journal.path("command-000004-receipt")); err != nil {
+					t.Fatal("rejected bridge receipt missing")
 				}
 			}
 			if fault == "reject receipt" || fault == "wrong begin binding" || fault == "lost reply" {

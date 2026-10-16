@@ -37,6 +37,7 @@ type maintenanceControllerSession struct {
 	failed, finished                          bool
 	paused                                    *hostmongo.PBMPITRMaintenanceState
 	drained                                   *hostmongo.PBMPITRDrainObservation
+	bridged                                   *hostoperation.PITRVerificationInput
 }
 
 func prepareMaintenanceCommandJournal(directory control.StateDirectory, approval control.DeploymentApproval, signed, admission []byte, at, until time.Time) (*deploymentWriteJournalFiles, error) {

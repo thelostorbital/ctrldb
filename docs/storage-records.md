@@ -1210,8 +1210,11 @@ checks the returned configuration, epoch, replica set, backup metadata shape,
 index bounds and observation ordering before retaining the authenticated index.
 A mismatch preserves the receipt, fails the session and prevents later commands.
 This receipt contains a fresh backup snapshot, not the original completion
-observation: the subsequent bridge stage must bind that original observation to
-the retained snapshot and unchanged index before independent object-byte checks.
+observation. The concrete bridge command binds the host-supplied original
+completion observation to that retained snapshot, requires an unchanged index
+and a matching first oplog chunk, and rejects stale or reordered observations.
+It retains the authenticated verification input for subsequent independent
+object-byte checks; accepting the metadata does not authorize a stop.
 
 The remaining stage receipt validation, recovery/provider coordination, automatic
 refresh during provider reads, VM stop/start, guarded resume and the public

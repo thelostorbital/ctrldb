@@ -12,7 +12,7 @@ import (
 
 func TestBootMetadataReviewIsScopeBoundAndNotLiveEvidence(t *testing.T) {
 	now := time.Date(2026, 9, 20, 0, 0, 0, 0, time.UTC)
-	evidence := BootMetadataEvidence{"operator@example.invalid", "example-project", "us-central1-a", now, now.Add(time.Minute), strings.Repeat("a", 64)}
+	evidence := BootMetadataEvidence{"operator@example.invalid", "example-project", "us-central1-a", now, now.Add(bootMetadataEvidenceLifetime), strings.Repeat("a", 64)}
 	raw := evidence.JSON()
 	until, err := InspectBootMetadataDocument(raw, evidence.account, evidence.project, evidence.zone, now)
 	if err != nil || !until.Equal(evidence.validUntil) {

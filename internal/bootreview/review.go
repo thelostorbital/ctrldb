@@ -15,6 +15,15 @@ import (
 )
 
 var ErrInvalid = errors.New("invalid boot review data")
+
+// MaxMetadataEvidenceLifetime bounds inherited boot metadata review evidence.
+// The provider reader (internal/gcp) uses this same bound, so a VM insert can
+// finish the final ownership check and its own pre-dispatch revalidation at
+// live latency (about 25-40 seconds each). A one-minute bound expired before
+// dispatch in attempt43 (2026-10-17). Every deployment still re-reads the
+// metadata and expiry still refuses the insert.
+const MaxMetadataEvidenceLifetime = 3 * time.Minute
+
 var accountPattern = regexp.MustCompile(`^[^[:space:]@]+@[^[:space:]@]+$`)
 var projectPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 var namePattern = regexp.MustCompile(`^[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
@@ -111,7 +120,7 @@ func InspectMetadata(data []byte, account, project, zone string, now time.Time) 
 		return time.Time{}, ErrInvalid
 	}
 	canonical, err := json.Marshal(p)
-	if err != nil || !bytes.Equal(canonical, data) || p.Schema != "BootMetadataReviewV1" || !accountPattern.MatchString(p.Account) || !projectPattern.MatchString(p.Project) || !zonePattern.MatchString(p.Zone) || p.Account != account || p.Project != project || p.Zone != zone || !hashPattern.MatchString(p.SHA256) || p.ObservedAt.IsZero() || p.ObservedAt.Location() != time.UTC || p.ValidUntil.Location() != time.UTC || !p.ValidUntil.After(p.ObservedAt) || p.ValidUntil.Sub(p.ObservedAt) > time.Minute || now.IsZero() || now.Before(p.ObservedAt) || !now.Before(p.ValidUntil) {
+	if err != nil || !bytes.Equal(canonical, data) || p.Schema != "BootMetadataReviewV1" || !accountPattern.MatchString(p.Account) || !projectPattern.MatchString(p.Project) || !zonePattern.MatchString(p.Zone) || p.Account != account || p.Project != project || p.Zone != zone || !hashPattern.MatchString(p.SHA256) || p.ObservedAt.IsZero() || p.ObservedAt.Location() != time.UTC || p.ValidUntil.Location() != time.UTC || !p.ValidUntil.After(p.ObservedAt) || p.ValidUntil.Sub(p.ObservedAt) > MaxMetadataEvidenceLifetime || now.IsZero() || now.Before(p.ObservedAt) || !now.Before(p.ValidUntil) {
 		return time.Time{}, ErrInvalid
 	}
 	return p.ValidUntil, nil

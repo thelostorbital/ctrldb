@@ -103,7 +103,7 @@ func TestSavedImageRejectsMalformedAndChangedIncarnations(t *testing.T) {
 }
 func TestSavedMetadataRejectsScopeTimeAndNoncanonicalData(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	original := MetadataDocument{"BootMetadataReviewV1", "operator@example.test", "example-project", "us-central1-a", strings.Repeat("a", 64), now, now.Add(time.Minute)}
+	original := MetadataDocument{"BootMetadataReviewV1", "operator@example.test", "example-project", "us-central1-a", strings.Repeat("a", 64), now, now.Add(MaxMetadataEvidenceLifetime)}
 	raw, _ := json.Marshal(original)
 	if _, err := InspectMetadata(raw, original.Account, original.Project, original.Zone, now); err != nil {
 		t.Fatal(err)

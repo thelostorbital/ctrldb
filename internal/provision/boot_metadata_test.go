@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/bootreview"
 )
 
 func metadataReviewFixture(t *testing.T, r Request, until time.Time) []byte {
@@ -72,7 +74,7 @@ func TestDeploymentPlanBindsInheritedMetadataAndShorterExpiry(t *testing.T) {
 			case "future":
 				r.Now = r.Now.Add(-time.Second)
 			case "too long":
-				r.BootMetadata = metadataReviewFixture(t, r, r.Now.Add(2*time.Minute))
+				r.BootMetadata = metadataReviewFixture(t, r, r.Now.Add(bootreview.MaxMetadataEvidenceLifetime+time.Second))
 			}
 			if _, err := Compile(r); err == nil {
 				t.Fatal("invalid metadata bound")

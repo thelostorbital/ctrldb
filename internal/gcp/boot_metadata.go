@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/bootreview"
 )
 
 type BootMetadataEvidence struct {
@@ -107,7 +109,7 @@ func parseZonalBootMetadata(keysRaw, countRaw []byte, project, zone string) ([]b
 // live latency, so a one-minute bound expired before dispatch (attempt43,
 // 2026-10-17). Expiry still refuses the insert and every deployment re-reads
 // the metadata; only the window between that read and dispatch is wider.
-const bootMetadataEvidenceLifetime = 3 * time.Minute
+const bootMetadataEvidenceLifetime = bootreview.MaxMetadataEvidenceLifetime
 
 func (c *ReadClient) ObserveBootMetadata(ctx context.Context, account, project, zone string) (BootMetadataEvidence, error) {
 	fail := func() (BootMetadataEvidence, error) {

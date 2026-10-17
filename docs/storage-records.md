@@ -378,7 +378,7 @@ The original disk pair can continue into one reviewed private VM insertion under
 the same owner. The request binds the original numeric disk, network and subnet
 identities, the reserved private address and the original host service account.
 Preparation rechecks machine shape, absence and resource-scoped permissions,
-then observes boot metadata last. Its one-minute evidence lifetime still bounds
+then observes boot metadata last. Its three-minute evidence lifetime still bounds
 dispatch, including the final ownership check; expiry refuses the VM insert.
 Verification binds the returned operation and numeric VM identity
 to the exact configuration and original disk/address attachments. Concurrent

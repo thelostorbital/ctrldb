@@ -95,8 +95,8 @@ func (c *ReadClient) ObserveProjectBootMetadata(ctx context.Context, account, pr
 		return fail()
 	}
 	ttl := c.evidenceTTL
-	if ttl > time.Minute {
-		ttl = time.Minute
+	if ttl > bootMetadataEvidenceLifetime {
+		ttl = bootMetadataEvidenceLifetime
 	}
 	until := start.Add(ttl)
 	ctx, cancel := context.WithTimeout(ctx, ttl)

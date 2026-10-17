@@ -62,7 +62,7 @@ func TestBootMetadataRepeatsBothScopesAndRefusesDrift(t *testing.T) {
 						return fixedClock()
 					}
 					if fault == "expired" {
-						return fixedClock().Add(time.Minute)
+						return fixedClock().Add(bootMetadataEvidenceLifetime)
 					}
 					return fixedClock().Add(-time.Second)
 				}
@@ -85,7 +85,7 @@ func TestBootMetadataRepeatsBothScopesAndRefusesDrift(t *testing.T) {
 			if err != nil || !p.FreshFor("operator@example.invalid", "example-project", "us-central1-a", fixedClock()) {
 				t.Fatal(err)
 			}
-			if p.FreshFor("operator@example.invalid", "example-project", "us-central1-b", fixedClock()) || p.FreshFor("operator@example.invalid", "example-project", "us-central1-a", fixedClock().Add(time.Minute)) {
+			if p.FreshFor("operator@example.invalid", "example-project", "us-central1-b", fixedClock()) || p.FreshFor("operator@example.invalid", "example-project", "us-central1-a", fixedClock().Add(bootMetadataEvidenceLifetime)) {
 				t.Fatal("unbound evidence")
 			}
 			calls := providerCommandLog(t, sdk)

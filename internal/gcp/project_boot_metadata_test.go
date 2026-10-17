@@ -29,7 +29,7 @@ func TestProjectBootMetadataReadsKeysOnlyAndBindsDistinctComputeID(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.FreshFor("operator@example.invalid", "example-project", fixedClock()) || p.FreshFor("operator@example.invalid", "foreign-project", fixedClock()) || p.FreshFor("operator@example.invalid", "example-project", fixedClock().Add(time.Minute)) {
+	if !p.FreshFor("operator@example.invalid", "example-project", fixedClock()) || p.FreshFor("operator@example.invalid", "foreign-project", fixedClock()) || p.FreshFor("operator@example.invalid", "example-project", fixedClock().Add(bootMetadataEvidenceLifetime)) {
 		t.Fatal("unbound metadata evidence")
 	}
 	calls := providerCommandLog(t, sdk)

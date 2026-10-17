@@ -101,6 +101,14 @@ func parseZonalBootMetadata(keysRaw, countRaw []byte, project, zone string) ([]b
 // fingerprint binds the zonal key-list and count projections. This is bounded
 // observation, not an atomic provider fence, IAM proof or creation authority.
 // All four instance-level security overrides remain required at execution.
+// bootMetadataEvidenceLifetime bounds inherited boot metadata evidence. A VM
+// insert must complete the protocol's final ownership check and the insert's
+// own pre-dispatch revalidation inside it; each takes about 25-40 seconds at
+// live latency, so a one-minute bound expired before dispatch (attempt43,
+// 2026-10-17). Expiry still refuses the insert and every deployment re-reads
+// the metadata; only the window between that read and dispatch is wider.
+const bootMetadataEvidenceLifetime = 3 * time.Minute
+
 func (c *ReadClient) ObserveBootMetadata(ctx context.Context, account, project, zone string) (BootMetadataEvidence, error) {
 	fail := func() (BootMetadataEvidence, error) {
 		return BootMetadataEvidence{}, &ReadError{kind: ReadFailureIdentity, source: "inherited boot metadata requires review"}
@@ -113,8 +121,8 @@ func (c *ReadClient) ObserveBootMetadata(ctx context.Context, account, project, 
 		return fail()
 	}
 	ttl := c.evidenceTTL
-	if ttl > time.Minute {
-		ttl = time.Minute
+	if ttl > bootMetadataEvidenceLifetime {
+		ttl = bootMetadataEvidenceLifetime
 	}
 	until := start.Add(ttl)
 	ctx, cancel := context.WithTimeout(ctx, ttl)

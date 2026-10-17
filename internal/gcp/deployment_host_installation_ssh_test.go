@@ -44,7 +44,11 @@ func hostInstallCertificateReply(t *testing.T, s *storageFactorySDKState, payloa
 				t.Fatal("duplicate volume certificate")
 			}
 			event = "runtime-certificate"
-			if slices.Contains(s.Events, event) {
+			// The runtime stage takes a second, read-only certificate for its
+			// readback, as installation does.
+			if slices.Contains(s.Events, event) && !slices.Contains(s.Events, "runtime-readback-certificate") {
+				event = "runtime-readback-certificate"
+			} else if slices.Contains(s.Events, event) {
 				if !strings.HasPrefix(s.Fault, "network-instance-access-install-volume-enroll") {
 					t.Fatal("duplicate runtime certificate")
 				}

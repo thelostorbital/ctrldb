@@ -80,6 +80,26 @@ type runtimeTransferAuthority struct {
 	targets    []hostruntime.InstallTarget
 	receipts   int
 	started    bool
+	// A read-only verification may run after the transfer authorization
+	// expired. It is then bounded by a separate short readback deadline and
+	// requires the original request to have been valid when its receipt was
+	// recorded. Staging never sets these fields.
+	verifyUntil, verifyRecordedAt time.Time
+}
+
+// validFor keeps the transfer request strict for staging and switches only a
+// read-only verification to historical validity plus its readback deadline.
+func (a *runtimeTransferAuthority) validFor(now time.Time) bool {
+	if a.verifyUntil.IsZero() {
+		return a.request.ValidAt(now)
+	}
+	return validRuntimeReadbackDeadline(a.verifyUntil, now) && a.request.ValidAt(a.verifyRecordedAt)
+}
+
+// validRuntimeReadbackDeadline accepts a UTC, second-precision deadline in
+// the future and at most five minutes away, matching transfer authorizations.
+func validRuntimeReadbackDeadline(until, now time.Time) bool {
+	return until.Location() == time.UTC && until.Nanosecond() == 0 && !now.IsZero() && now.Before(until) && until.Sub(now) <= 5*time.Minute
 }
 
 func stageRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRequest, input io.Reader, key []byte, version string, client *http.Client) (RuntimeTransferReceipt, error) {
@@ -128,7 +148,7 @@ func stageRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRequest, 
 }
 
 func (a *runtimeTransferAuthority) Revalidate(ctx context.Context) error {
-	if a == nil || ctx == nil || ctx.Err() != nil || a.root == nil || a.root.Name() != a.request.Stack || a.version == "" || !a.request.ValidAt(time.Now().UTC()) {
+	if a == nil || ctx == nil || ctx.Err() != nil || a.root == nil || a.root.Name() != a.request.Stack || a.version == "" || !a.validFor(time.Now().UTC()) {
 		return errRuntimeTransfer
 	}
 	info, err := a.root.Stat(".")
@@ -198,13 +218,34 @@ func (a *runtimeTransferAuthority) RecordInstalled(ctx context.Context, r hostru
 // VerifyStagedRuntime reads the original request/result and independently hashes
 // the source tree. It cannot create, install, repair or execute files.
 func VerifyStagedRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRequest, receipt RuntimeTransferReceipt, key []byte, version string) (RuntimeTransferReceipt, error) {
+	if !r.ValidAt(time.Now().UTC()) {
+		return RuntimeTransferReceipt{}, errRuntimeTransfer
+	}
+	return verifyStagedRuntime(ctx, root, r, receipt, key, version, time.Time{})
+}
+
+// VerifyStagedRuntimeUntil performs the same read-only verification after the
+// transfer authorization may have expired. until is a fresh readback deadline
+// (UTC, second precision, at most five minutes away); the original request
+// must have been valid when the staging receipt was recorded.
+func VerifyStagedRuntimeUntil(ctx context.Context, root *os.Root, r RuntimeTransferRequest, receipt RuntimeTransferReceipt, key []byte, version string, until time.Time) (RuntimeTransferReceipt, error) {
+	if !validRuntimeReadbackDeadline(until, time.Now().UTC()) || !r.ValidAt(receipt.RecordedAt) {
+		return RuntimeTransferReceipt{}, errRuntimeTransfer
+	}
+	return verifyStagedRuntime(ctx, root, r, receipt, key, version, until)
+}
+
+func verifyStagedRuntime(ctx context.Context, root *os.Root, r RuntimeTransferRequest, receipt RuntimeTransferReceipt, key []byte, version string, until time.Time) (RuntimeTransferReceipt, error) {
 	fail := func() (RuntimeTransferReceipt, error) { return RuntimeTransferReceipt{}, errRuntimeTransfer }
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || os.Getegid() != 0 || ctx == nil || ctx.Err() != nil || !r.ValidAt(time.Now().UTC()) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 || os.Getegid() != 0 || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
 	client := metadataClient()
 	defer client.CloseIdleConnections()
 	a := &runtimeTransferAuthority{root: root, request: r, releaseKey: bytes.Clone(key), version: version, client: client, records: map[string]enrollmentFileRecord{}}
+	if !until.IsZero() {
+		a.verifyUntil, a.verifyRecordedAt = until, receipt.RecordedAt
+	}
 	if a.Revalidate(ctx) != nil {
 		return fail()
 	}

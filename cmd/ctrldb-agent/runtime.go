@@ -33,6 +33,7 @@ func runRuntimeTransfer(parent context.Context, args []string, input io.ReadClos
 	stack := flags.String("stack", "", "original installed stack")
 	requestPin := flags.String("request-sha256", "", "independently reviewed request digest")
 	receiptPin := flags.String("receipt-sha256", "", "original staging receipt digest")
+	readbackUntil := flags.String("readback-expires-at", "", "fresh read-only verification deadline (RFC 3339 UTC)")
 	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 		return fail()
 	}
@@ -40,8 +41,19 @@ func runRuntimeTransfer(parent context.Context, args []string, input io.ReadClos
 	if err != nil || len(pin) != 32 || hex.EncodeToString(pin) != *requestPin {
 		return fail()
 	}
-	if args[0] == "stage-runtime" && *receiptPin != "" {
+	if args[0] == "stage-runtime" && (*receiptPin != "" || *readbackUntil != "") {
 		return fail()
+	}
+	// A readback deadline lets a read-only verification run after the transfer
+	// authorization expired; the original request must still have been valid
+	// when its receipt was recorded (checked by VerifyStagedRuntimeUntil).
+	var readback time.Time
+	if *readbackUntil != "" {
+		parsed, err := time.Parse(time.RFC3339, *readbackUntil)
+		if err != nil || parsed.Format(time.RFC3339) != *readbackUntil || parsed.Location() != time.UTC {
+			return fail()
+		}
+		readback = parsed
 	}
 	if args[0] == "verify-runtime" {
 		pin, err = hex.DecodeString(*receiptPin)
@@ -64,10 +76,14 @@ func runRuntimeTransfer(parent context.Context, args []string, input io.ReadClos
 		return fail()
 	}
 	canonical, err := json.Marshal(request)
-	if err != nil || !bytes.Equal(line, append(canonical, '\n')) || request.Stack != *stack || request.SHA256() != *requestPin || !request.ValidAt(time.Now().UTC()) {
+	if err != nil || !bytes.Equal(line, append(canonical, '\n')) || request.Stack != *stack || request.SHA256() != *requestPin || (readback.IsZero() && !request.ValidAt(time.Now().UTC())) {
 		return fail()
 	}
-	ctx, bound := context.WithDeadline(ctx, request.ExpiresAt)
+	deadline := request.ExpiresAt
+	if !readback.IsZero() {
+		deadline = readback
+	}
+	ctx, bound := context.WithDeadline(ctx, deadline)
 	defer bound()
 	stopBound := context.AfterFunc(ctx, func() { _ = input.Close() })
 	defer stopBound()
@@ -92,7 +108,11 @@ func runRuntimeTransfer(parent context.Context, args []string, input io.ReadClos
 		if _, readErr := reader.ReadByte(); readErr != io.EOF {
 			return fail()
 		}
-		result, err = hostoperation.VerifyStagedRuntime(ctx, root, request, receipt, key, releaseVersion)
+		if readback.IsZero() {
+			result, err = hostoperation.VerifyStagedRuntime(ctx, root, request, receipt, key, releaseVersion)
+		} else {
+			result, err = hostoperation.VerifyStagedRuntimeUntil(ctx, root, request, receipt, key, releaseVersion, readback)
+		}
 	}
 	if err != nil || ctx.Err() != nil || json.NewEncoder(output).Encode(result) != nil {
 		return fail()

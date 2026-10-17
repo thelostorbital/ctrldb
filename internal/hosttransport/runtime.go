@@ -133,24 +133,55 @@ func (w *runtimePayloadWriter) Write(p []byte) (int, error) {
 // VerifyRuntime uses a fresh original-host connection and checks the complete
 // staged tree and original records without installing or executing runtime files.
 func VerifyRuntime(ctx context.Context, conn net.Conn, access Request, r hostoperation.RuntimeTransferRequest, receipt hostoperation.RuntimeTransferReceipt) (hostoperation.RuntimeTransferReceipt, error) {
+	if conn == nil {
+		return hostoperation.RuntimeTransferReceipt{}, errRuntimeTransfer
+	}
+	if ctx == nil || ctx.Err() != nil || !runtimeAccess(access, r, time.Now().UTC()) {
+		_ = conn.Close()
+		return hostoperation.RuntimeTransferReceipt{}, errRuntimeTransfer
+	}
+	return verifyRuntime(ctx, conn, access, r, receipt, r.ExpiresAt, "")
+}
+
+// VerifyRuntimeWithAccess permits a fresh read-only SSH session after the
+// transfer authorization expired, as installation readback does. The original
+// request, its SSH authorization and the staging receipt stay immutable and
+// must have been valid when the receipt was recorded. access must pin the same
+// user, stack, release, host key and control objects; its own short expiry
+// bounds the session and the host's read-only verification.
+func VerifyRuntimeWithAccess(ctx context.Context, conn net.Conn, original, access Request, r hostoperation.RuntimeTransferRequest, receipt hostoperation.RuntimeTransferReceipt) (hostoperation.RuntimeTransferReceipt, error) {
+	fail := func() (hostoperation.RuntimeTransferReceipt, error) {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return hostoperation.RuntimeTransferReceipt{}, errRuntimeTransfer
+	}
+	now := time.Now().UTC()
+	if conn == nil || ctx == nil || ctx.Err() != nil || !runtimeAccess(original, r, receipt.RecordedAt) || !validBootstrapSSH(access, now) ||
+		access.User != original.User || access.Stack != original.Stack || access.ReleaseSHA256 != original.ReleaseSHA256 ||
+		!bytes.Equal(access.HostKey.Marshal(), original.HostKey.Marshal()) || (access.ControlRead == nil) != (original.ControlRead == nil) ||
+		(access.ControlRead != nil && *access.ControlRead != *original.ControlRead) ||
+		access.ExpiresAt.Location() != time.UTC || access.ExpiresAt.Nanosecond() != 0 || access.ExpiresAt.Sub(now) > 5*time.Minute {
+		return fail()
+	}
+	return verifyRuntime(ctx, conn, access, r, receipt, access.ExpiresAt, " --readback-expires-at "+access.ExpiresAt.Format(time.RFC3339))
+}
+
+// verifyRuntime is the shared read-only exchange; callers have validated the
+// access and chosen the session deadline.
+func verifyRuntime(ctx context.Context, conn net.Conn, access Request, r hostoperation.RuntimeTransferRequest, receipt hostoperation.RuntimeTransferReceipt, deadline time.Time, readbackFlag string) (hostoperation.RuntimeTransferReceipt, error) {
 	fail := func() (hostoperation.RuntimeTransferReceipt, error) {
 		return hostoperation.RuntimeTransferReceipt{}, errRuntimeTransfer
 	}
-	if conn == nil {
-		return fail()
-	}
 	defer func() { _ = conn.Close() }()
 	raw, _ := json.Marshal(receipt)
-	if ctx == nil || ctx.Err() != nil || !runtimeAccess(access, r, time.Now().UTC()) {
-		return fail()
-	}
 	if _, ok := runtimeReceipt(append(bytes.Clone(raw), '\n'), r, "HostRuntimeStagedV1", receipt.RecordedAt); !ok {
 		return fail()
 	}
-	ctx, cancel := context.WithDeadline(ctx, r.ExpiresAt)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	access.SessionKeySHA256 = r.CatalogSHA256
-	command := "/usr/bin/sudo -n -- " + access.Stack + "/.release-" + access.ReleaseSHA256 + "/ctrldb-agent verify-runtime --stack " + access.Stack + " --request-sha256 " + r.SHA256() + " --receipt-sha256 " + bootstrapDigest(raw)
+	command := "/usr/bin/sudo -n -- " + access.Stack + "/.release-" + access.ReleaseSHA256 + "/ctrldb-agent verify-runtime --stack " + access.Stack + " --request-sha256 " + r.SHA256() + " --receipt-sha256 " + bootstrapDigest(raw) + readbackFlag
 	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return fail()

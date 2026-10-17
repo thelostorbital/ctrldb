@@ -221,8 +221,12 @@ func serveHostRuntime(raw net.Conn, config *ssh.ServerConfig, pass int, uncertai
 		*receipt = hostoperation.RuntimeTransferReceipt{Schema: "HostRuntimeStagedV1", RequestSHA256: request.SHA256(), CatalogSHA256: request.CatalogSHA256, SourceDirectory: source, RecordedAt: time.Now().UTC()}
 	} else {
 		result, _ := json.Marshal(receipt)
-		expected := prefix + "verify-runtime --stack " + request.Stack + " --request-sha256 " + request.SHA256() + " --receipt-sha256 " + backupHash(result)
-		if command.Command != expected {
+		// Readback uses its own fresh credential; the host receives that
+		// credential's short expiry as the read-only verification deadline.
+		expected := prefix + "verify-runtime --stack " + request.Stack + " --request-sha256 " + request.SHA256() + " --receipt-sha256 " + backupHash(result) + " --readback-expires-at "
+		deadline, err := time.Parse(time.RFC3339, strings.TrimPrefix(command.Command, expected))
+		now := time.Now().UTC()
+		if !strings.HasPrefix(command.Command, expected) || err != nil || deadline.Location() != time.UTC || !now.Before(deadline) || deadline.Sub(now) > 5*time.Minute {
 			return errors.New("runtime verification command")
 		}
 		got, err := io.ReadAll(io.LimitReader(reader, 8193))

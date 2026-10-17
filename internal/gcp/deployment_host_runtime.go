@@ -120,7 +120,7 @@ func (s *deploymentHostRuntime) stage(ctx context.Context) error {
 		return errDeploymentHostRuntime
 	}
 	a.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-runtime-" + s.request.OperationID, records: map[string]deploymentLockJournalFile{}}
-	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback", "verified"} {
+	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
 		if _, err := os.Lstat(a.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return errDeploymentHostRuntime
 		}
@@ -151,11 +151,22 @@ func (s *deploymentHostRuntime) stage(ctx context.Context) error {
 	if err != nil || s.outcome.Receipt == nil {
 		return errDeploymentHostRuntime
 	}
+	// Revalidation and the host-key check can outlast the ~5-minute transfer
+	// certificate at live latency (attempt44, 2026-10-17). Obtain a separate
+	// bounded read-only session, retaining the original request and receipt,
+	// exactly as installation readback does.
+	original := a.request.SSH
+	if err = a.revalidate(ctx); err != nil {
+		return err
+	}
+	if err = a.authorizeFor(ctx, "readback-"); err != nil {
+		return err
+	}
 	stream, err = a.connect(ctx)
 	if err != nil {
 		return err
 	}
-	s.verification, err = hosttransport.VerifyRuntime(ctx, stream, a.request.SSH, s.request, *s.outcome.Receipt)
+	s.verification, err = hosttransport.VerifyRuntimeWithAccess(ctx, stream, original, a.request.SSH, s.request, *s.outcome.Receipt)
 	if writeErr := a.journal.write("readback", struct {
 		Verification hostoperation.RuntimeTransferReceipt
 		Succeeded    bool

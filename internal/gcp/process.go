@@ -563,6 +563,26 @@ func (boundary *processBoundary) deleteProvisionedInstanceByID(ctx context.Conte
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// changeOriginalInstancePowerByID is a single-dispatch stop or start, never
+// maintenance admission. The only selector is the original numeric VM
+// incarnation. The direct response is retained on ambiguous process failure;
+// no retry or name fallback is available.
+func (boundary *processBoundary) changeOriginalInstancePowerByID(ctx context.Context, runtime sdkRuntime, target sdkInstancePowerIDTarget) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || !runtime.matches(boundary) || !target.valid() {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return nil, &processFailure{kind: processFailureInvalid}
+	}
+	request := runner.Request{Arguments: []string{"-I", "-S", "-c", instancePowerIDProgram, runtime.root, string(data)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "all")
+	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
+		return append([]byte(nil), result.Stdout...), errInstancePowerID
+	}
+	return append([]byte(nil), result.Stdout...), nil
+}
+
 // deleteProvisionedDiskByID is a single-dispatch transport, never cleanup
 // admission. The only provider selector is the original numeric disk ID.
 // Preserve any response on ambiguous process failure; never retry or fall back

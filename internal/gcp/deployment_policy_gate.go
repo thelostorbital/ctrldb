@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -49,6 +50,10 @@ func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context,
 	// custody reads can run while the actor keeps ownership current.
 	step("custody refresh")
 	if err := l.preparePolicyCustody(ctx); err != nil {
+		var refresh custodyRefreshError
+		if errors.As(err, &refresh) {
+			step("custody refresh: " + refresh.reason)
+		}
 		return nil, time.Time{}, err
 	}
 	var err error

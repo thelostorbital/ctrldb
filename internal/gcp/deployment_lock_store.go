@@ -72,6 +72,9 @@ type deploymentLockStore struct {
 	// while one renews the custody evidence outside s.mu.
 	refreshes, refreshing bool
 	refreshDone           chan struct{}
+	// refreshFailure is the fixed local reason the last custody refresh
+	// installed no evidence ("" after success). Never provider text.
+	refreshFailure string
 }
 
 func newDeploymentLockStore(c *ReadClient, runtime sdkRuntime, a control.DeploymentApproval, directory control.StateDirectory, gate deploymentLockStoreGate) (*deploymentLockStore, error) {
@@ -217,9 +220,11 @@ func (s *deploymentLockStore) reusesCustody(ctx context.Context, at time.Time) b
 // any other failure leaves the old custody to expire, so the next
 // observation at the floor runs the full gate itself.
 func (s *deploymentLockStore) refreshCustody() {
+	reason := "not started"
 	defer func() {
 		s.mu.Lock()
 		s.refreshing = false
+		s.refreshFailure = reason
 		if s.refreshDone != nil {
 			close(s.refreshDone)
 			s.refreshDone = nil
@@ -229,22 +234,46 @@ func (s *deploymentLockStore) refreshCustody() {
 	s.mu.Lock()
 	if s.failed || s.released || s.owned == nil {
 		s.mu.Unlock()
+		reason = "lock not owned"
 		return
 	}
 	owned := cloneDeploymentLockHandle(*s.owned)
 	original, guard := s.original, s.guardSHA256
-	until := s.custodyUntil
 	s.mu.Unlock()
 	start := s.read.clock().UTC()
-	if !s.approval.ValidAt(start) || !start.Before(until) {
+	// A refresh is a complete fresh proof: the full gate re-proves credentials,
+	// guard, bucket and permissions, and the exact current lock object is then
+	// read inside that new evidence. It does not depend on the old custody, so
+	// it is bounded by the approval and the held lease rather than by the old
+	// custody's remaining time. Bounding it by the old custody made a refresh
+	// that began close to expiry (for example after a long price validation)
+	// time out deterministically, and an already expired custody could never
+	// be renewed, stopping the router cost admission (attempt42, 2026-10-17).
+	deadline := s.approval.ValidUntil()
+	if owned.Record.State != control.LockStateHeld || owned.Record.LeaseUntil == nil {
+		reason = "lock not held"
 		return
 	}
-	// Bounded by the old custody, measured on the store's clock.
-	ctx, cancel := context.WithTimeout(withFreshReads(context.Background()), until.Sub(start))
+	if owned.Record.LeaseUntil.Before(deadline) {
+		deadline = *owned.Record.LeaseUntil
+	}
+	if !s.approval.ValidAt(start) || !start.Before(deadline) {
+		reason = "approval or lease expired"
+		return
+	}
+	ctx, cancel := context.WithTimeout(withFreshReads(context.Background()), deadline.Sub(start))
 	defer cancel()
 	access, receipt, accessUntil, err := s.gate.RevalidateLockStore(ctx, s.approval, &owned, nil)
 	now := s.read.clock().UTC()
-	if err != nil || ctx.Err() != nil || access.original != original || access.guardSHA256 != guard || !access.guardedFor(s.approval, access.original, access.guard, now) || !iamValidUTC(accessUntil) || !now.Before(accessUntil) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+	if err != nil || ctx.Err() != nil {
+		reason = "full gate"
+		if ctx.Err() != nil {
+			reason = "full gate deadline"
+		}
+		return
+	}
+	if access.original != original || access.guardSHA256 != guard || !access.guardedFor(s.approval, access.original, access.guard, now) || !iamValidUTC(accessUntil) || !now.Before(accessUntil) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+		reason = "full gate evidence"
 		return
 	}
 	if access.validUntil.Before(accessUntil) {
@@ -256,6 +285,7 @@ func (s *deploymentLockStore) refreshCustody() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed || s.released || s.owned == nil || s.owned.Record.AcquisitionID != owned.Record.AcquisitionID {
+		reason = "ownership changed"
 		return
 	}
 	current := cloneDeploymentLockHandle(*s.owned)
@@ -267,14 +297,17 @@ func (s *deploymentLockStore) refreshCustody() {
 	}
 	object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, access, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
 	if err != nil {
+		reason = "lock read"
 		return
 	}
 	if !object.exists || object.handle.Descriptor != current.Descriptor || !bytes.Equal(object.handle.Bytes, current.Bytes) {
 		s.failed = true
+		reason = "lock replaced"
 		return
 	}
 	finished := s.read.clock().UTC()
 	if !finished.Before(accessUntil) || finished.Before(s.last) {
+		reason = "evidence expired before install"
 		return
 	}
 	s.last = finished
@@ -284,6 +317,7 @@ func (s *deploymentLockStore) refreshCustody() {
 	// read after the original write's duplicate window elapsed.
 	s.verifiedAt = finished
 	s.ownedAccess, s.custodyUntil, s.custodyReceipt = access, accessUntil, bytes.Clone(receipt)
+	reason = ""
 }
 
 // preparePolicyCustody waits for full admission outside the policy critical
@@ -319,11 +353,31 @@ func (s *deploymentLockStore) preparePolicyCustody(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	at = s.read.clock().UTC()
-	if ctx.Err() != nil || !s.custodyUntil.After(old) || !s.reusesCustody(ctx, at) {
-		return errDeploymentLockInsert
+	if ctx.Err() != nil {
+		return custodyRefreshError{"caller canceled"}
+	}
+	if !s.custodyUntil.After(old) {
+		reason := s.refreshFailure
+		if reason == "" {
+			reason = "not extended"
+		}
+		return custodyRefreshError{reason}
+	}
+	if !s.reusesCustody(ctx, at) {
+		return custodyRefreshError{"refreshed custody not reusable"}
 	}
 	return nil
 }
+
+// custodyRefreshError carries only a fixed local reason for diagnostics; it
+// unwraps to the sanitized lock-store error and never includes provider text.
+type custodyRefreshError struct{ reason string }
+
+func (e custodyRefreshError) Error() string { return errDeploymentLockInsert.Error() }
+func (e custodyRefreshError) Unwrap() error { return errDeploymentLockInsert }
+
+// custodyRefreshReasons lists every reason custodyRefreshError may carry.
+var custodyRefreshReasons = []string{"caller canceled", "not extended", "refreshed custody not reusable", "not started", "lock not owned", "lock not held", "approval or lease expired", "full gate", "full gate deadline", "full gate evidence", "ownership changed", "lock read", "lock replaced", "evidence expired before install"}
 
 func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {
 	if s == nil {

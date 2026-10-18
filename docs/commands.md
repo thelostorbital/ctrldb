@@ -686,6 +686,14 @@ worker that cannot answer is not used again, and reads then run as separate
 processes. Request deadlines include waiting for an available worker and any
 process fallback; cancellation while queued prevents dispatch.
 
+With `CTRLDB_PROVIDER_TRACE=<new file>` set, every provider call appends one
+JSON line to that file (created with mode 0600; it must not exist): command,
+worker or process path, start time, duration, exit status, failure kind,
+redacted stderr and the output digest and length. Output bytes are kept only
+for compute reads and the subnet permission decision; embedded SDK programs
+and their arguments are recorded by digest. The account is replaced with
+`<account>`. The trace is forensic only and never changes a call's outcome.
+
 Bucket inventory includes the provider generation as an exact decimal
 `immutableId`. A same-name bucket with a different generation changes the
 observation revision and requires a new plan. Missing or malformed generations

@@ -158,7 +158,18 @@ var processTrace func(arguments []string, mutation string)
 //
 // mutation names the kind of provider resource an insertion transport may
 // change ("" for reads); it invalidates the dependency checks of that kind.
-func runPinnedProcessCapture(ctx context.Context, request runner.Request, executable string, environment []string, mutation string) (runner.Result, error) {
+func runPinnedProcessCapture(ctx context.Context, request runner.Request, executable string, environment []string, mutation string) (result runner.Result, err error) {
+	if providerTraceEnabled() {
+		path, startedAt := "process", time.Now()
+		defer func() { traceProvider(request.Arguments, mutation, path, startedAt, result, err) }()
+		return runPinnedProcessTraced(ctx, request, executable, environment, mutation, &path)
+	}
+	return runPinnedProcessTraced(ctx, request, executable, environment, mutation, nil)
+}
+
+// runPinnedProcessTraced runs one provider call; path, when non-nil, is set to
+// "worker" if a persistent worker served it.
+func runPinnedProcessTraced(ctx context.Context, request runner.Request, executable string, environment []string, mutation string, path *string) (runner.Result, error) {
 	retainInsertionOutput := mutation != ""
 	if retainInsertionOutput {
 		noteProviderMutation(mutation)
@@ -180,6 +191,9 @@ func runPinnedProcessCapture(ctx context.Context, request runner.Request, execut
 	if !retainInsertionOutput {
 		if pool, request2, ok := routeSDKWorker(executable, environment, request.Arguments); ok {
 			if result, err, served := pool.run(runContext, request, request2); served {
+				if path != nil {
+					*path = "worker"
+				}
 				return result, err
 			}
 		}

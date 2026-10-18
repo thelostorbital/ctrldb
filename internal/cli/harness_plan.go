@@ -310,6 +310,13 @@ func (run *invocation) readClient(gcloudPath string) (*gcp.ReadClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read client: %w", err)
 	}
+	// An operator-requested forensic record of every provider call; it never
+	// changes a call's outcome.
+	if path := run.environment.Getenv("CTRLDB_PROVIDER_TRACE"); path != "" {
+		if err := gcp.EnableProviderTrace(path); err != nil {
+			return nil, fmt.Errorf("provider trace: %w", err)
+		}
+	}
 	return client, nil
 }
 

@@ -6,11 +6,13 @@ package provision
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 var applicationAccountID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -102,6 +104,40 @@ func renderApplicationFirewall(c config.ProvisioningConfiguration) (*NetworkCrea
 		return nil, rejected("application firewall encoding")
 	}
 	return &NetworkCreationRequest{ResourceID: "application-firewall", Collection: "firewalls", Project: c.Project(), DependsOn: []string{"network", "host-identity", "instance"}, Body: encoded}, nil
+}
+
+// ApplicationServiceAccounts are the distinct, sorted application client
+// service accounts named by the manifest's application profiles. A plan
+// requires each to exist already; CtrlDB never creates them.
+func ApplicationServiceAccounts(c config.ProvisioningConfiguration) ([]string, error) {
+	request, err := renderApplicationFirewall(c)
+	if err != nil {
+		return nil, err
+	}
+	var body applicationFirewallBody
+	if json.Unmarshal(request.Body, &body) != nil {
+		return nil, rejected("application firewall encoding")
+	}
+	return body.SourceServiceAccounts, nil
+}
+
+// validateApplicationIdentities refuses a plan whose application sources name
+// a service account absent from the fresh inventory. The application firewall
+// and the CA certificate grant need the existing identity; without it the
+// apply would stop at credential escrow after creating the VM.
+func validateApplicationIdentities(c config.ProvisioningConfiguration, v observation.ProvisioningInventory) error {
+	accounts, err := ApplicationServiceAccounts(c)
+	if err != nil {
+		return err
+	}
+	for _, account := range accounts {
+		if !slices.ContainsFunc(v.Resources(), func(r observation.Resource) bool {
+			return r.Kind == observation.ResourceServiceAccount && r.Name == account && r.Location == "global"
+		}) {
+			return rejected("application service account " + account + " does not exist; create it before planning")
+		}
+	}
+	return nil
 }
 
 // ApplicationFirewallRequest is a detached network review only. Application

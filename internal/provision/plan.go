@@ -169,6 +169,9 @@ func compile(r Request, scope []string) (Plan, error) {
 	if err := validateNewResourceNames(c, checked, v); err != nil {
 		return Plan{}, err
 	}
+	if err := validateApplicationIdentities(c, v); err != nil {
+		return Plan{}, err
+	}
 	expires := v.ValidUntil().UTC()
 	if len(r.BootImage) > 0 {
 		request, err := BootImageRequest(c, r.Account)

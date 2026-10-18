@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +62,10 @@ func plannedCostFixtureWithExecutor(t *testing.T, withMetadata bool, executor *p
 		MachineTypes: []observation.MachineType{{Name: cfg.MachineType(), Zone: cfg.Zone(), GuestCPUs: 2, MemoryMiB: 8192, ProviderID: provider("zones/" + cfg.Zone() + "/machineTypes/" + cfg.MachineType())}}}
 	for _, name := range observation.ProvisioningInventoryAPIs() {
 		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
+	}
+	accounts, _ := provision.ApplicationServiceAccounts(cfg)
+	for i, account := range accounts {
+		seed.Resources = append(seed.Resources, observation.Resource{Kind: observation.ResourceServiceAccount, Name: account, Project: cfg.Project(), Location: "global", ProviderID: "projects/" + cfg.Project() + "/serviceAccounts/" + account, ImmutableID: fmt.Sprintf("1%020d", i)})
 	}
 	inventory, err := observation.NewProvisioningInventory(seed, cfg.Revision())
 	if err != nil {

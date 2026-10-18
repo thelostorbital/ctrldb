@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,10 @@ func growthRecoveryReview(t *testing.T, source *diskGrowthSource) (control.Deplo
 		}}
 	for _, name := range observation.ProvisioningInventoryAPIs() {
 		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
+	}
+	accounts, _ := provision.ApplicationServiceAccounts(c)
+	for i, account := range accounts {
+		seed.Resources = append(seed.Resources, observation.Resource{Kind: observation.ResourceServiceAccount, Name: account, Project: c.Project(), Location: "global", ProviderID: "projects/" + c.Project() + "/serviceAccounts/" + account, ImmutableID: fmt.Sprintf("1%020d", i)})
 	}
 	inventory, err := observation.NewProvisioningInventory(seed, c.Revision())
 	if err != nil {

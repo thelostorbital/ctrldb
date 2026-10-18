@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/thelostorbital/ctrldb/internal/bootreview"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"os"
@@ -32,8 +33,12 @@ func planningCLIObserver(t *testing.T, collision bool) ProvisioningObserver {
 		for _, name := range observation.ProvisioningInventoryAPIs() {
 			seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
 		}
+		accounts, _ := provision.ApplicationServiceAccounts(c)
+		for i, account := range accounts {
+			seed.Resources = append(seed.Resources, observation.Resource{Kind: observation.ResourceServiceAccount, Name: account, Project: c.Project(), Location: "global", ProviderID: provider("serviceAccounts/" + account), ImmutableID: fmt.Sprintf("1%020d", i)})
+		}
 		if collision {
-			seed.Resources = []observation.Resource{{Kind: observation.ResourceInstance, Name: c.Instance(), Project: c.Project(), Location: c.Zone(), ProviderID: provider("zones/" + c.Zone() + "/instances/" + c.Instance())}}
+			seed.Resources = append(seed.Resources, observation.Resource{Kind: observation.ResourceInstance, Name: c.Instance(), Project: c.Project(), Location: c.Zone(), ProviderID: provider("zones/" + c.Zone() + "/instances/" + c.Instance())})
 		}
 		result, err := observation.NewProvisioningInventory(seed, c.Revision())
 		if err != nil {

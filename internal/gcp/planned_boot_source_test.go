@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"context"
+	"fmt"
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -39,6 +40,10 @@ func plannedSourceFixture(t *testing.T, source PublicBootSource, metadata ...Boo
 	}
 	for _, name := range observation.ProvisioningInventoryAPIs() {
 		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
+	}
+	accounts, _ := provision.ApplicationServiceAccounts(target)
+	for i, account := range accounts {
+		seed.Resources = append(seed.Resources, observation.Resource{Kind: observation.ResourceServiceAccount, Name: account, Project: target.Project(), Location: "global", ProviderID: "projects/" + target.Project() + "/serviceAccounts/" + account, ImmutableID: fmt.Sprintf("1%020d", i)})
 	}
 	inventory, err := observation.NewProvisioningInventory(seed, target.Revision())
 	if err != nil {

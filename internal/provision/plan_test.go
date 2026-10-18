@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,11 +52,40 @@ func requestFixtureWith(t testing.TB, edit func(string) string) (Request, observ
 	for _, name := range observation.ProvisioningInventoryAPIs() {
 		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
 	}
+	seed.Resources = append(seed.Resources, applicationIdentityResources(target)...)
 	inventory, err := observation.NewProvisioningInventory(seed, target.Revision())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return Request{Configuration: target, Inventory: inventory, Account: seed.Account, Now: now}, seed
+}
+
+// applicationIdentityResources are the existing application client service
+// accounts a plan requires, as discovery reports them.
+func applicationIdentityResources(c config.ProvisioningConfiguration) []observation.Resource {
+	accounts, _ := ApplicationServiceAccounts(c)
+	var resources []observation.Resource
+	for i, account := range accounts {
+		resources = append(resources, observation.Resource{Kind: observation.ResourceServiceAccount, Name: account, Project: c.Project(), Location: "global",
+			ProviderID: "projects/" + c.Project() + "/serviceAccounts/" + account, ImmutableID: fmt.Sprintf("1%020d", i)})
+	}
+	return resources
+}
+
+func TestPlanRefusesMissingApplicationServiceAccount(t *testing.T) {
+	request, seed := requestFixture(t)
+	if _, err := Compile(request); err != nil {
+		t.Fatal("plan with existing application identity refused", err)
+	}
+	seed.Resources = slices.DeleteFunc(seed.Resources, func(r observation.Resource) bool { return r.Kind == observation.ResourceServiceAccount })
+	inventory, err := observation.NewProvisioningInventory(seed, request.Configuration.Revision())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Inventory = inventory
+	if _, err := Compile(request); err == nil || !strings.Contains(err.Error(), "application service account example-api@example-project.iam.gserviceaccount.com does not exist") {
+		t.Fatal("plan accepted a missing application identity", err)
+	}
 }
 
 func TestDeploymentPlanPinsCompleteManifestAndCannotAuthorizeApply(t *testing.T) {
@@ -207,7 +238,7 @@ func TestDeploymentPlanRejectsDuplicateGlobalBucketAcrossLocations(t *testing.T)
 
 func TestDeploymentPlanDistinguishesNATParentRouter(t *testing.T) {
 	request, seed := requestFixture(t)
-	seed.Resources = []observation.Resource{{Kind: observation.ResourceNAT, Name: request.Configuration.NAT(), Project: seed.Project, Location: seed.Region, ProviderID: "projects/" + seed.Project + "/regions/" + seed.Region + "/routers/other-router/nats/" + request.Configuration.NAT()}}
+	seed.Resources = append(seed.Resources, observation.Resource{Kind: observation.ResourceNAT, Name: request.Configuration.NAT(), Project: seed.Project, Location: seed.Region, ProviderID: "projects/" + seed.Project + "/regions/" + seed.Region + "/routers/other-router/nats/" + request.Configuration.NAT()})
 	inventory, err := observation.NewProvisioningInventory(seed, request.Configuration.Revision())
 	if err != nil {
 		t.Fatal(err)

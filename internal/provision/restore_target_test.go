@@ -125,11 +125,11 @@ func TestRestoreTargetPlanRequiresOnlyItsOwnResourcesAbsent(t *testing.T) {
 	}
 	c := target.Configuration
 	provider := func(path string) string { return "projects/" + c.Project() + "/" + path }
-	shared := []observation.Resource{
-		{Kind: observation.ResourceNetwork, Name: c.Network(), Project: c.Project(), Location: "global", ProviderID: provider("global/networks/" + c.Network())},
-		{Kind: observation.ResourceSubnetwork, Name: c.Subnet(), Project: c.Project(), Location: c.Region(), ProviderID: provider("regions/" + c.Region() + "/subnetworks/" + c.Subnet())},
-		{Kind: observation.ResourceSubnetwork, Name: request.Configuration.Subnet(), Project: c.Project(), Location: c.Region(), ProviderID: provider("regions/" + c.Region() + "/subnetworks/" + request.Configuration.Subnet())},
-	}
+	shared := append(applicationIdentityResources(request.Configuration),
+		observation.Resource{Kind: observation.ResourceNetwork, Name: c.Network(), Project: c.Project(), Location: "global", ProviderID: provider("global/networks/" + c.Network())},
+		observation.Resource{Kind: observation.ResourceSubnetwork, Name: c.Subnet(), Project: c.Project(), Location: c.Region(), ProviderID: provider("regions/" + c.Region() + "/subnetworks/" + c.Subnet())},
+		observation.Resource{Kind: observation.ResourceSubnetwork, Name: request.Configuration.Subnet(), Project: c.Project(), Location: c.Region(), ProviderID: provider("regions/" + c.Region() + "/subnetworks/" + request.Configuration.Subnet())},
+	)
 	inventory := func(extra ...observation.Resource) Request {
 		s := seed
 		s.Resources = append(append([]observation.Resource(nil), shared...), extra...)

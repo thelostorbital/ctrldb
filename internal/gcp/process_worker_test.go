@@ -54,6 +54,8 @@ class CLI:
 	def Execute(self, args):
 		if args[0] == "echo":
 			print(" ".join(args[1:]))
+		elif args[0] == "storage":
+			print("worker: " + " ".join(args))
 		elif args[0] == "fail":
 			sys.stderr.write("boom\n")
 			raise SystemExit(5)
@@ -120,10 +122,32 @@ func TestSDKWorkerServesReadsLikeTheirProcesses(t *testing.T) {
 	if result, err := boundary.Run(ctx, request); err != nil || string(result.Stdout) != "again\n" {
 		t.Fatal("worker after timeout", string(result.Stdout), err)
 	}
-	// gcloud storage always runs as a process.
-	request.Arguments = []string{"storage", "cat", "gs://example/object"}
-	if result, err := boundary.Run(ctx, request); err != nil || string(result.Stdout) != "process: storage cat gs://example/object\n" {
-		t.Fatal("storage used a worker", string(result.Stdout), err)
+	// gcloud storage data and write commands always run as processes; only
+	// bucket and object metadata reads may use a worker.
+	for _, args := range [][]string{
+		{"storage", "cat", "gs://example/object"},
+		{"storage", "cp", "gs://example/object", "-"},
+		{"storage", "buckets", "update", "gs://example"},
+		{"storage", "objects", "update", "gs://example/object"},
+		{"storage", "buckets"},
+		{"storage"},
+	} {
+		request.Arguments = args
+		if result, err := boundary.Run(ctx, request); err != nil || string(result.Stdout) != "process: "+strings.Join(args, " ")+"\n" {
+			t.Fatal("storage command used a worker", args, string(result.Stdout), err)
+		}
+	}
+	for _, args := range [][]string{
+		{"storage", "buckets", "describe", "gs://example"},
+		{"storage", "buckets", "get-iam-policy", "gs://example"},
+		{"storage", "buckets", "list"},
+		{"storage", "objects", "describe", "gs://example/object"},
+		{"storage", "objects", "list", "gs://example"},
+	} {
+		request.Arguments = args
+		if result, err := boundary.Run(ctx, request); err != nil || string(result.Stdout) != "worker: "+strings.Join(args, " ")+"\n" {
+			t.Fatal("storage metadata read did not use a worker", args, string(result.Stdout), err)
+		}
 	}
 	// Mutations never use a worker.
 	mutation := runner.Request{Arguments: []string{"echo", "write"}, Timeout: 20 * time.Second, StdoutLimitBytes: 1024, StderrLimitBytes: 1024}

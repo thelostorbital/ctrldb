@@ -677,7 +677,11 @@ end), once the pinned SDK's interpreter is discovered, provider reads run in up
 to three long-lived worker processes of that interpreter, each executing gcloud
 or a fixed embedded SDK program per read, instead of one new process per
 read; each read still returns its own output, exit status and limits, and a
-timed-out read ends its worker. Writes always run as one process each. A
+timed-out read ends its worker. Writes always run as one process each, and so
+do gcloud storage commands other than bucket and object metadata reads
+(`buckets describe`, `buckets get-iam-policy`, `buckets list`, `objects
+describe`, `objects list`); object content reads such as `storage cat` stay
+separate processes. A
 worker that cannot answer is not used again, and reads then run as separate
 processes. Request deadlines include waiting for an available worker and any
 process fallback; cancellation while queued prevents dispatch.

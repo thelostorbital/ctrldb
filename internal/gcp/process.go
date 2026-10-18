@@ -1459,9 +1459,11 @@ func routeSDKWorker(executable string, environment, arguments []string) (*sdkWor
 		return nil, nil, false
 	}
 	env := joinedEnvironment(environment)
-	// gcloud storage streams object data and may start its own transfer
-	// processes; it always runs as a process.
-	if key, ok := r.gclouds[executable+"\x00"+env]; ok && r.pools[key] != nil && (len(arguments) == 0 || arguments[0] != "storage") {
+	// gcloud storage object data commands stream bytes and may start their
+	// own transfer processes; they always run as processes. Only the fixed
+	// metadata reads below, which return one bounded JSON document, may use a
+	// worker.
+	if key, ok := r.gclouds[executable+"\x00"+env]; ok && r.pools[key] != nil && (len(arguments) == 0 || arguments[0] != "storage" || storageMetadataRead(arguments)) {
 		return r.pools[key], map[string]any{"cli": slices.Clone(arguments)}, true
 	}
 	if len(arguments) >= 5 && arguments[0] == "-I" && arguments[1] == "-S" && arguments[2] == "-c" {
@@ -1470,6 +1472,18 @@ func routeSDKWorker(executable string, environment, arguments []string) (*sdkWor
 		}
 	}
 	return nil, nil, false
+}
+
+// storageMetadataRead reports a gcloud storage bucket or object metadata read.
+func storageMetadataRead(arguments []string) bool {
+	if len(arguments) < 3 || arguments[0] != "storage" {
+		return false
+	}
+	switch arguments[1] + " " + arguments[2] {
+	case "buckets describe", "buckets get-iam-policy", "buckets list", "objects describe", "objects list":
+		return true
+	}
+	return false
 }
 
 // acquire returns a locked live worker, starting one when a slot is free.

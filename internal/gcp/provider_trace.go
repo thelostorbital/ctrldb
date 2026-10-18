@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/runner"
@@ -28,9 +29,11 @@ var providerTrace struct {
 	file *os.File
 }
 
-// EnableProviderTrace starts appending provider call records to path, which
-// must not exist yet; enabling the same path again is a no-op. It is off
-// unless the operator asks for it.
+// EnableProviderTrace starts appending provider call records to path, so the
+// separate plan, cost, approval and apply invocations share one file. The file
+// is created with mode 0600 when absent; an existing one must be a private
+// regular file, never a symlink. Enabling the same path again is a no-op. It is
+// off unless the operator asks for it.
 func EnableProviderTrace(path string) error {
 	if path == "" {
 		return errors.New("provider trace path is empty")
@@ -43,9 +46,13 @@ func EnableProviderTrace(path string) error {
 		}
 		return errors.New("provider trace already enabled")
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
+	}
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		_ = file.Close()
+		return errors.New("provider trace must be a private regular file")
 	}
 	providerTrace.path, providerTrace.file = path, file
 	return nil

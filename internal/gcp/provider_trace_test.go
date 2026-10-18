@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 func enableTestProviderTrace(t *testing.T) string {
@@ -100,5 +103,44 @@ func TestProviderTraceRecordsCallsWithoutAccountOrUnlistedOutput(t *testing.T) {
 	}
 	if embedded.Path != "worker" || len(embedded.Command) != 2 || !strings.HasPrefix(embedded.Command[0], "sdk-program:") || !strings.HasPrefix(embedded.Command[1], "argv:") || embedded.Stdout != "" {
 		t.Fatal("embedded program not digested", embedded)
+	}
+}
+
+func TestProviderTraceAppendsAcrossInvocationsAndRefusesUnsafeFiles(t *testing.T) {
+	path := enableTestProviderTrace(t)
+	traceProvider([]string{"compute", "first"}, "", "process", time.Now(), runner.Result{}, nil)
+	// A later CLI invocation (plan, cost, approval, apply) reopens the same file.
+	providerTrace.mu.Lock()
+	_ = providerTrace.file.Close()
+	providerTrace.file, providerTrace.path = nil, ""
+	providerTrace.mu.Unlock()
+	if err := EnableProviderTrace(path); err != nil {
+		t.Fatal("existing private trace not reopened", err)
+	}
+	traceProvider([]string{"compute", "second"}, "", "process", time.Now(), runner.Result{}, nil)
+	if records := readProviderTrace(t, path); len(records) != 2 || records[0].Command[1] != "first" || records[1].Command[1] != "second" {
+		t.Fatal("trace not appended", records)
+	}
+	providerTrace.mu.Lock()
+	_ = providerTrace.file.Close()
+	providerTrace.file, providerTrace.path = nil, ""
+	providerTrace.mu.Unlock()
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link.jsonl")
+	if os.Symlink(path, link) != nil {
+		t.Fatal("symlink fixture")
+	}
+	if EnableProviderTrace(link) == nil {
+		t.Fatal("symlinked trace accepted")
+	}
+	shared := filepath.Join(dir, "shared.jsonl")
+	if os.WriteFile(shared, nil, 0o644) != nil {
+		t.Fatal("shared fixture")
+	}
+	if EnableProviderTrace(shared) == nil {
+		t.Fatal("non-private trace accepted")
+	}
+	if EnableProviderTrace(path) != nil {
+		t.Fatal("trace not re-enabled for cleanup")
 	}
 }

@@ -687,7 +687,9 @@ processes. Request deadlines include waiting for an available worker and any
 process fallback; cancellation while queued prevents dispatch.
 
 With `CTRLDB_PROVIDER_TRACE=<new file>` set, every provider call appends one
-JSON line to that file (created with mode 0600; it must not exist): command,
+JSON line to that file (created with mode 0600 when absent; an existing file
+must be a private regular file, not a symlink, and is appended to so plan,
+cost, approval and apply share it): command,
 worker or process path, start time, duration, exit status, failure kind,
 redacted stderr and the output digest and length. Output bytes are kept only
 for compute reads and the subnet permission decision; embedded SDK programs

@@ -1131,6 +1131,19 @@ func (boundary *processBoundary) insertProvisionedFirewall(ctx context.Context, 
 	return append([]byte(nil), result.Stdout...), nil
 }
 
+// backupIAMEffect reports a protected storage mutation that changes IAM
+// permission decisions: deny policies, bucket IAM and the tag bindings deny
+// conditions read. It also invalidates every reused check that reads IAM
+// decisions (attempt50: the home deny policy changed the host access decision
+// batch, and the DR step compared a fresh batch with a cached pre-deny one).
+func backupIAMEffect(kind string) bool {
+	switch kind {
+	case "backup-deny", "dr-backup-deny", "backup-iam", "dr-backup-iam", "backup-tag-binding", "dr-backup-tag-binding":
+		return true
+	}
+	return false
+}
+
 // Each protected storage mutation dispatches once. Tags, deny policies and
 // buckets have no idempotency token; bucket IAM uses the observed policy etag.
 func (boundary *processBoundary) insertBackupStorage(ctx context.Context, runtime sdkRuntime, target sdkBackupStorageTarget) ([]byte, error) {
@@ -1142,6 +1155,9 @@ func (boundary *processBoundary) insertBackupStorage(ctx context.Context, runtim
 		return nil, errDeploymentBackupStorage
 	}
 	request := runner.Request{Arguments: []string{"-I", "-S", "-c", backupStorageInsertProgram, runtime.root, string(raw)}, Timeout: sdkCallTimeout, StdoutLimitBytes: 128 << 10, StderrLimitBytes: 1024}
+	if backupIAMEffect(target.Kind) {
+		noteProviderMutation("iam")
+	}
 	result, err := runPinnedProcessCapture(ctx, request, runtime.python, boundary.environment, "backup")
 	if err != nil || ctx.Err() != nil || result.Stderr.String() != "" {
 		return append([]byte(nil), result.Stdout...), errDeploymentBackupStorage

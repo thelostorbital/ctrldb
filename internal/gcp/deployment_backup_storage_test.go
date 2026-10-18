@@ -149,7 +149,8 @@ func verifyConnectedBackupStorage(t *testing.T, result *approvedDeploymentPrereq
 	for _, group := range []string{"keys", "values"} {
 		scriptProjected(t, sdk, "resource-manager_tags_"+group+"_list", backupTagListFormat, "[]")
 	}
-	scriptResponse(t, sdk, "iam_policies_list", "[]", 0)
+	// A project without deny policies lists as "null", as the live provider returns it.
+	scriptResponse(t, sdk, "iam_policies_list", "null", 0)
 	plan := result.provider.plan
 	requests, err := plan.BackupStorageRequests(time.Now().UTC())
 	if err != nil {

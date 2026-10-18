@@ -356,7 +356,12 @@ func (p *approvedPrivateNetwork) prepareBackupTarget(ctx context.Context, common
 		var rows []struct {
 			Name string `json:"name"`
 		}
-		if err != nil || decodeNetworkProviderJSON(raw, &rows) != nil || rows == nil {
+		// A project without deny policies lists as exactly "null" (the
+		// provider omits the empty field); any other non-array is refused.
+		if err != nil {
+			return errDeploymentBackupStorage
+		}
+		if string(bytes.TrimSpace(raw)) != "null" && (decodeNetworkProviderJSON(raw, &rows) != nil || rows == nil) {
 			return errDeploymentBackupStorage
 		}
 		for _, row := range rows {

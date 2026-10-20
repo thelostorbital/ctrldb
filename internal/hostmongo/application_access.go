@@ -154,24 +154,9 @@ func ProveApplicationAccess(ctx context.Context, id Identity, ca []byte, address
 	}
 	probe := client.Database(database).Collection("ctrldb_access_probe")
 	if user.Role == "readWrite" {
-		marker := make([]byte, 16)
-		if _, err := rand.Read(marker); err != nil {
-			_ = closeClient()
-			return proof, errApplicationAccess
-		}
-		key := hex.EncodeToString(marker)
 		majority := options.Collection().SetWriteConcern(writeconcern.Majority())
 		probe = client.Database(database).Collection("ctrldb_access_probe", majority)
-		if _, err := probe.InsertOne(ctx, bson.D{{Key: "_id", Value: key}}); err != nil {
-			_ = closeClient()
-			return proof, errApplicationAccess
-		}
-		var got struct {
-			ID string `bson:"_id"`
-		}
-		found := probe.FindOne(ctx, bson.D{{Key: "_id", Value: key}}).Decode(&got)
-		deleted, deleteErr := probe.DeleteOne(ctx, bson.D{{Key: "_id", Value: key}})
-		if found != nil || got.ID != key || deleteErr != nil || deleted.DeletedCount != 1 || probe.Drop(ctx) != nil {
+		if proveApplicationWrite(ctx, probe) != nil {
 			_ = closeClient()
 			return proof, errApplicationAccess
 		}
@@ -214,6 +199,29 @@ func ProveApplicationAccess(ctx context.Context, id Identity, ca []byte, address
 		return proof, errApplicationAccess
 	}
 	return proof, nil
+}
+
+// proveApplicationWrite removes only its random marker. The collection may
+// already contain application data or markers from concurrent probes.
+func proveApplicationWrite(ctx context.Context, probe *mongo.Collection) error {
+	marker := make([]byte, 16)
+	if _, err := rand.Read(marker); err != nil {
+		return errApplicationAccess
+	}
+	key := hex.EncodeToString(marker)
+	if _, err := probe.InsertOne(ctx, bson.D{{Key: "_id", Value: key}}); err != nil {
+		return errApplicationAccess
+	}
+	var got struct {
+		ID string `bson:"_id"`
+	}
+	filter := bson.D{{Key: "_id", Value: key}}
+	found := probe.FindOne(ctx, filter).Decode(&got)
+	deleted, deleteErr := probe.DeleteOne(ctx, filter)
+	if found != nil || got.ID != key || deleteErr != nil || deleted.DeletedCount != 1 {
+		return errApplicationAccess
+	}
+	return nil
 }
 
 // isAuthenticationFailure accepts only the server's AuthenticationFailed

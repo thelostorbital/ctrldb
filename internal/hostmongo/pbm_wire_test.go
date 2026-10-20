@@ -16,6 +16,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/wiremessage"
 )
 
 // Exercise the pinned driver's actual wire serialization. Authentication/TLS
@@ -107,6 +108,7 @@ func testPBMFindWire(t *testing.T, query bson.D, collection string) {
 type pbmWireFixture struct {
 	commands        chan bson.Raw
 	dropInsertReply bool
+	commandReply    func(bson.Raw) (bson.D, bool)
 	work            sync.WaitGroup
 }
 
@@ -150,18 +152,48 @@ func (f *pbmWireFixture) serve(conn net.Conn) {
 				return
 			}
 			command = bson.Raw(body[end+9:])
-		case 2013: // OP_MSG command, a single BSON body section.
+		case 2013: // OP_MSG body and optional document sequences.
 			if len(body) < 5 || body[4] != 0 {
 				return
 			}
-			command = bson.Raw(body[5:])
+			doc, rest, ok := wiremessage.ReadMsgSectionSingleDocument(body[5:])
+			if !ok {
+				return
+			}
+			command = bson.Raw(doc)
+			if len(rest) != 0 {
+				var fields bson.D
+				if bson.Unmarshal(command, &fields) != nil {
+					return
+				}
+				for len(rest) != 0 {
+					if rest[0] != 1 {
+						return
+					}
+					identifier, docs, remaining, ok := wiremessage.ReadMsgSectionDocumentSequence(rest[1:])
+					if !ok {
+						return
+					}
+					values := bson.A{}
+					for _, d := range docs {
+						values = append(values, bson.Raw(d))
+					}
+					fields = append(fields, bson.E{Key: identifier, Value: values})
+					rest = remaining
+				}
+				encoded, err := bson.Marshal(fields)
+				if err != nil {
+					return
+				}
+				command = bson.Raw(encoded)
+			}
 		default:
 			return
 		}
 		if command.Validate() != nil {
 			return
 		}
-		response := bson.D{{Key: "ok", Value: 1}, {Key: "isWritablePrimary", Value: true}, {Key: "ismaster", Value: true}, {Key: "minWireVersion", Value: 0}, {Key: "maxWireVersion", Value: 25}, {Key: "setName", Value: "example"}, {Key: "hosts", Value: bson.A{"127.0.0.1:27017"}}, {Key: "me", Value: "127.0.0.1:27017"}, {Key: "logicalSessionTimeoutMinutes", Value: 30}}
+		response := bson.D{{Key: "ok", Value: 1}, {Key: "isWritablePrimary", Value: true}, {Key: "ismaster", Value: true}, {Key: "minWireVersion", Value: 0}, {Key: "maxWireVersion", Value: 25}, {Key: "maxBsonObjectSize", Value: 16777216}, {Key: "maxMessageSizeBytes", Value: 48000000}, {Key: "maxWriteBatchSize", Value: 100000}, {Key: "setName", Value: "example"}, {Key: "hosts", Value: bson.A{"127.0.0.1:27017"}}, {Key: "me", Value: "127.0.0.1:27017"}, {Key: "logicalSessionTimeoutMinutes", Value: 30}}
 		if textIs(command.Lookup("insert"), "pbmCmd") || textIs(command.Lookup("find"), "pbmCmd") || textIs(command.Lookup("find"), "pbmBackups") || textIs(command.Lookup("find"), "pbmAgents") || textIs(command.Lookup("find"), "pbmConfig") || textIs(command.Lookup("insert"), "pbmConfig") || textIs(command.Lookup("listIndexes"), "pbmConfig") {
 			select {
 			case f.commands <- append(bson.Raw(nil), command...):
@@ -191,6 +223,11 @@ func (f *pbmWireFixture) serve(conn net.Conn) {
 					break
 				}
 				seen[element.Key()] = true
+			}
+		}
+		if f.commandReply != nil {
+			if custom, handled := f.commandReply(command); handled {
+				response = custom
 			}
 		}
 		encoded, err := bson.Marshal(response)

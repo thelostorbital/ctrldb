@@ -8,9 +8,10 @@ Keep connection strings, passwords, CA keys, and secret payloads out of tickets,
 shell history, and copied command output.
 
 **Release status:** default builds refuse live mutations. Separately approved
-development builds include provisioning, isolated restore rehearsals, and
-disposable teardown. The restore and teardown commands require a completed
-apply's records; they cannot take over an interrupted operation. These paths
+development builds include provisioning, isolated restore rehearsals, original
+VM restart/recovery, and disposable teardown. The restore and teardown commands
+require a completed apply's records; they cannot take over an interrupted
+operation. These paths
 still require live acceptance. This guide does not authorize mutations.
 
 ## Lost operator workstation or interrupted CtrlDB operation
@@ -59,6 +60,48 @@ disposable harness and a bounded set of provider scopes. Its `quiescent` value
 does not prove database health, backup health, or authority to release a
 production deployment lock. The generated private bootstrap runbook and
 inventory are historical snapshots, not a fresh provider read.
+
+## Interrupted original VM restart
+
+A restart spans signed host preparation, provider stop/start, post-boot recovery,
+and ownership release. A failure can leave the VM stopped, the original host
+services stopped, PITR paused, or recovery complete with release still uncertain.
+Exit 8 does not identify which of those states holds. The controller preserves
+records; it does not automatically compensate or retry ambiguous changes.
+
+1. Preserve the original apply and recovery records, inspection and maintenance
+    approvals, exact running/retained forecasts, and all maintenance command,
+    power-operation, credential and terminal journals. Investigate every retained
+    file even if the generic offline inspection report cannot attribute it.
+    A credential issuance result alone does not prove that SSH access or host
+    recovery succeeded.
+2. Use fresh read-only provider observations to establish the original numeric
+    VM and disk identities, power state, exact submitted stop/start operation
+    outcomes and environment ownership. Follow the lock and quiescence checks
+    above. Do not issue a second stop/start to discover whether the first worked.
+3. Preserve the host maintenance and resume journals. A boot fence deliberately
+    prevents ordinary automation while maintenance is incomplete. Do not delete
+    those journals, manually start the database/PBM or enable PITR to bypass it.
+    Successful recovery needs the authenticated host history, verified stored-byte
+    recovery evidence, current health and terminal ownership checks together.
+4. If the controller signing agent is unavailable, retain the original public
+    selection and recover access to that same private key. Loading it into a
+    trusted agent restores signing availability only; it does not authorize
+    replay or resume of the interrupted operation. A replacement key cannot
+    substitute for the enrolled identity. Temporary OS Login certificates have
+    separate expiry bounds; reloading the controller key does not renew them.
+5. If host recovery appears complete but release is unverified, independently
+    check the original cloud lock and terminal records. Keep the operation blocked
+    until the complete evidence supports an explicit recovery decision. A host
+    completion record alone cannot release ownership.
+
+There is no supported command to take over or resume a failed restart. A second
+maintenance operation is also refused after successful completion because
+completed-journal rollover is not implemented. Preserve completed records and
+use an evidence-reviewed incident recovery procedure; do not edit journals or
+renew approval timestamps to make a new invocation pass. See the
+[maintenance command reference](commands.md#original-vm-inspection-and-maintenance-consent)
+for the supported first-operation workflow.
 
 ## Recover from a protected backup into an isolated target
 

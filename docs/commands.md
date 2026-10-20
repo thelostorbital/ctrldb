@@ -1,7 +1,9 @@
 # CLI reference
 
-The current development build provides local manifest checks and read-only
-harness discovery. Live apply remains disabled.
+Default builds provide local checks and read-only discovery and refuse live
+mutations. Explicitly enabled development builds expose the guarded execution
+commands documented below; full live acceptance remains pending. Start with the
+[development quick start](quick-start.md) for the supported workflow and limits.
 
 ## Validate a manifest
 

@@ -23,8 +23,12 @@ scriptable, non-interactive commands.
 
 The current CLI supports [manifest validation and read-only inventory](docs/commands.md),
 harness planning, and [local preparation and envelope confirmation](docs/bootstrap-preparation.md).
-Cloud apply remains disabled. See [local distribution builds](docs/distribution.md)
-for development archives, checksums, and installation instructions.
+Default builds refuse live mutations. Explicitly enabled development builds
+include guarded provisioning, isolated recovery rehearsals and original VM
+restart, with full live acceptance still pending. See the
+[development quick start](docs/quick-start.md) for the workflow and limits, and
+[local distribution builds](docs/distribution.md) for archives, checksums and
+installation instructions.
 The [incident and recovery procedure](docs/incident-recovery.md) records the
 manual investigation and isolated-backup recovery steps being prepared for
 the first release; they have not passed live acceptance in this development build.

@@ -42,10 +42,12 @@ func (u ApplicationUser) valid() bool {
 	if !applicationUser.MatchString(u.Name) || (u.Role != "read" && u.Role != "readWrite") || len(u.Databases) == 0 || len(u.Databases) > 16 || u.OperationID == "" || len(u.OperationID) > 128 {
 		return false
 	}
+	seen := map[string]bool{}
 	for _, d := range u.Databases {
-		if !applicationDatabase.MatchString(d) || d == "admin" || d == "config" || d == "local" {
+		if seen[d] || !applicationDatabase.MatchString(d) || d == "admin" || d == "config" || d == "local" {
 			return false
 		}
+		seen[d] = true
 	}
 	return true
 }
@@ -102,29 +104,42 @@ func CreateApplicationUser(ctx context.Context, id Identity, ca []byte, rootPass
 			err = errApplicationAccess
 		}
 	}()
-	admin := client.Database("admin")
-	var existing struct {
-		Users []bson.Raw `bson:"users"`
+	return createApplicationUser(ctx, client.Database("admin"), user, password)
+}
+
+func createApplicationUser(ctx context.Context, admin *mongo.Database, user ApplicationUser, password host.Secret) error {
+	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !user.valid() {
+		return errApplicationAccess
 	}
-	if admin.RunCommand(ctx, bson.D{{Key: "usersInfo", Value: bson.D{{Key: "user", Value: user.Name}, {Key: "db", Value: "admin"}}}}).Decode(&existing) != nil || len(existing.Users) != 0 {
+	value := password.CopyBytes()
+	defer clear(value)
+	if _, err := host.DatabasePasswordFromBytes(value); err != nil {
+		return errApplicationAccess
+	}
+	before, err := observeApplicationUser(ctx, admin, user)
+	if err != nil || before.State != "absent" {
 		return errApplicationAccess
 	}
 	roles := bson.A{}
 	databases := slices.Clone(user.Databases)
 	slices.Sort(databases)
-	for _, d := range databases {
-		roles = append(roles, bson.D{{Key: "role", Value: user.Role}, {Key: "db", Value: d}})
+	for _, database := range databases {
+		roles = append(roles, bson.D{{Key: "role", Value: user.Role}, {Key: "db", Value: database}})
 	}
-	command := bson.D{
-		{Key: "createUser", Value: user.Name}, {Key: "pwd", Value: string(value)},
+	command := bson.D{{Key: "createUser", Value: user.Name}, {Key: "pwd", Value: string(value)},
 		{Key: "mechanisms", Value: bson.A{"SCRAM-SHA-256"}}, {Key: "roles", Value: roles},
 		{Key: "customData", Value: bson.D{{Key: "ctrldbOperation", Value: user.OperationID}}},
-		{Key: "writeConcern", Value: writeconcern.Majority()},
+		{Key: "writeConcern", Value: writeconcern.Majority()}}
+	raw, err := pbmCommand(ctx, admin, command)
+	if err != nil || ctx.Err() != nil {
+		return errApplicationAccess
 	}
-	var reply struct {
-		OK float64 `bson:"ok"`
+	fields, err := document(raw, "ok $clusterTime operationTime")
+	if err != nil || !number(fields["ok"], 1) {
+		return errApplicationAccess
 	}
-	if admin.RunCommand(ctx, command).Decode(&reply) != nil || reply.OK != 1 {
+	after, err := observeApplicationUser(ctx, admin, user)
+	if err != nil || after.State != "active" {
 		return errApplicationAccess
 	}
 	return nil

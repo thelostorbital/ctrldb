@@ -5,6 +5,9 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,7 +115,7 @@ func TestApprovedHostEnrollmentUncertainThroughSDK(t *testing.T) {
 }
 func TestHostEnrollmentRequiresOriginalCustody(t *testing.T) {
 	for _, r := range []*approvedDeploymentPrerequisites{nil, {}, {provider: &approvedPrivateNetwork{phase: "host-installed"}}} {
-		if raw, err := r.enrollHost(context.Background()); err == nil || len(raw) != 0 {
+		if raw, err := enrollFixtureHost(t, r); err == nil || len(raw) != 0 {
 			t.Fatal("enrollment without custody")
 		}
 	}
@@ -168,7 +171,11 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 		}
 		done <- nil
 	}()
-	raw, enrollErr := result.enrollHost(context.Background())
+	signer, signerPin := enrollmentSignerFixture(t)
+	if raw, err := result.enrollHost(context.Background(), signer, strings.Repeat("0", 64)); err == nil || raw != nil || result.provider.hostEnrollment != nil {
+		t.Fatal("mismatched signer pin reached enrollment")
+	}
+	raw, enrollErr := result.enrollHost(context.Background(), signer, signerPin)
 	_ = listener.Close()
 	select {
 	case serverErr := <-done:
@@ -179,6 +186,9 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 		t.Fatal("enrollment server did not finish")
 	}
 	s := result.provider.hostEnrollment
+	if s == nil || !bytes.Equal(s.public, signer.Public().(ed25519.PublicKey)) {
+		t.Fatal("enrollment did not retain the selected external public key")
+	}
 	if s == nil || s.access.journal == nil {
 		t.Fatal("missing enrollment attempt", enrollErr)
 	}
@@ -220,7 +230,7 @@ func verifyConnectedHostEnrollment(t *testing.T, result *approvedDeploymentPrere
 	if err != nil || json.Unmarshal(before, state) != nil || !slices.Contains(state.Events, "enrollment-certificate") {
 		t.Fatal("fresh certificate not observed")
 	}
-	if _, err := result.enrollHost(context.Background()); err == nil {
+	if _, err := enrollFixtureHost(t, result); err == nil {
 		t.Fatal("enrollment replay")
 	}
 	after, err := os.ReadFile(path)
@@ -312,4 +322,65 @@ func inputStack(raw []byte) string {
 		return ""
 	}
 	return input.StackDirectory()
+}
+
+func enrollmentSignerFixture(t *testing.T) (crypto.Signer, string) {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return maintenanceOpaqueSigner{public: public, sign: func(message []byte) ([]byte, error) { return ed25519.Sign(private, message), nil }}, backupHash(public)
+}
+
+func enrollFixtureHost(t *testing.T, r *approvedDeploymentPrerequisites) ([]byte, error) {
+	t.Helper()
+	signer, pin := enrollmentSignerFixture(t)
+	return r.enrollHost(context.Background(), signer, pin)
+}
+
+func TestDeploymentApplyRejectsUnavailableSignerBeforeProvider(t *testing.T) {
+	for _, fault := range []string{"missing", "wrong pin", "signing error", "wrong signature", "canceled during signing"} {
+		t.Run(fault, func(t *testing.T) {
+			client, sdkConfig := testReadClient(t, "valid", 5*time.Second)
+			public, private, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			var signer crypto.Signer = maintenanceOpaqueSigner{public: public, sign: func(message []byte) ([]byte, error) {
+				calls++
+				switch fault {
+				case "signing error":
+					return nil, errors.New("private backend diagnostic")
+				case "wrong signature":
+					return make([]byte, ed25519.SignatureSize), nil
+				case "canceled during signing":
+					cancel()
+				}
+				return ed25519.Sign(private, message), nil
+			}}
+			pin := backupHash(public)
+			if fault == "missing" {
+				signer = nil
+			}
+			if fault == "wrong pin" {
+				pin = strings.Repeat("0", 64)
+			}
+			progress := 0
+			result, err := client.ApplyApprovedDeployment(ctx, DeploymentApplyOptions{Runtime: runtimeFixturePayload{}, Executable: []byte("x"), Archive: []byte("x"), Key: []byte("x"), Version: "test", ControllerKey: signer, ControllerKeySHA256: pin, Progress: func(string) { progress++ }})
+			expectedCalls := 1
+			if fault == "missing" || fault == "wrong pin" {
+				expectedCalls = 0
+			}
+			if err == nil || strings.Contains(err.Error(), "private backend") || progress != 0 || len(result.Completed) != 0 || calls != expectedCalls {
+				t.Fatal("signer failure escaped preflight", err, calls, progress)
+			}
+			if _, err := os.Stat(filepath.Join(sdkConfig, "commands.log")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("signer failure reached provider", err)
+			}
+		})
+	}
 }

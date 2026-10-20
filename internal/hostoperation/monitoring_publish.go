@@ -173,7 +173,7 @@ func PublishEnrolledHealth(ctx context.Context, root *os.Root, releaseKey []byte
 		return HealthPublication{}, errMonitoringPublish
 	}
 	proof, _, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
-	if err != nil || currentBootAuthorized(root, activation, proof) != nil || !noMaintenanceFence(root) {
+	if err != nil || currentBootAuthorized(root, activation, proof) != nil || !noMaintenanceFence(root, proof.SHA256()) {
 		return HealthPublication{}, errMonitoringPublish
 	}
 	metadata := metadataClient()

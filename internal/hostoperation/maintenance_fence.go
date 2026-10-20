@@ -14,13 +14,16 @@ import (
 
 const maintenanceDirectory = "maintenance"
 
-// A native actor may proceed only while the maintenance journal is absent or
-// empty. Every record, including an incomplete or unrecognized one, is an
-// outstanding fence. The automation gate must be held between this observation
-// and any effect, and the eventual maintenance writer must hold the same gate.
-func noMaintenanceFence(root *os.Root) bool {
+// A completed operation is recognized only with the authorization digest the
+// caller has independently verified. Without it, only an absent/empty journal
+// and absent resume directory are clear. The automation gate must be held
+// between this observation and any effect; all writers hold the same gate.
+func noMaintenanceFence(root *os.Root, authorizationSHA ...string) bool {
 	if root == nil || verifyVisibleBootRoot(root) != nil {
 		return false
+	}
+	if _, err := root.Lstat(maintenanceResumeDirectory); !errors.Is(err, fs.ErrNotExist) {
+		return err == nil && len(authorizationSHA) == 1 && completedMaintenanceFence(root, authorizationSHA[0])
 	}
 	dir, err := openMaintenanceDirectory(root)
 	if errors.Is(err, fs.ErrNotExist) {

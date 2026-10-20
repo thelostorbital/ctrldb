@@ -402,7 +402,6 @@ func (e *restoreHostEnvironment) runRestoreSession(ctx context.Context, installe
 	}()
 	key := enrolled.controllerKey()
 	session, err := control.RunRestoreHostSession(sessionCtx, control.RestoreHostSessionOptions{Owner: e.binding, RunnerInput: enrolled.runner, ControllerKey: key, Directory: e.directory, Gate: s, Clock: e.read.clock, Stream: stream})
-	clear(key)
 	cancel()
 	<-refreshed
 	outcomeErr := a.journal.write("outcome", struct {

@@ -108,7 +108,7 @@ func inspectBootRuns(root *os.Root, bootID, authorizationSHA string, files host.
 	if err != nil {
 		return errBootAuthorization
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 	parentInfo, err := parent.Stat(".")
 	if err != nil {
 		return errBootAuthorization
@@ -226,6 +226,14 @@ func verifyBootHistory(child *os.Root, id, authorizationSHA string, files host.E
 	if err != nil {
 		return errBootAuthorization
 	}
+	return verifyBootSteps(steps, id, authorizationSHA, files, now)
+}
+
+func verifyBootSteps(steps []bootStep, id, authorizationSHA string, files host.EngineFiles, now time.Time) error {
+	if len(steps) != len(bootSteps) || !bootIDPattern.MatchString(id) || !hashPattern.MatchString(authorizationSHA) ||
+		files.SHA256() == "" || now.IsZero() || now.Location() != time.UTC {
+		return errBootAuthorization
+	}
 	manager := ""
 	previous := time.Time{}
 	names := []string{files.ContainerdUnitName(), files.UnitName()}
@@ -310,6 +318,7 @@ type bootJournal struct {
 	next                            int
 	identities                      []os.FileInfo
 	raw                             [][]byte
+	resume                          *maintenanceResumeSession
 }
 
 func (j *bootJournal) close() {
@@ -324,7 +333,7 @@ func (j *bootJournal) close() {
 	}
 }
 func newBootJournal(ctx context.Context, gate *automationGate, root *os.Root, id, authorizationSHA string, files host.EngineFiles) (*bootJournal, error) {
-	if gate.check(ctx) != nil || !noMaintenanceFence(root) || inspectPriorBootRuns(root, id, authorizationSHA, files) != nil {
+	if gate.check(ctx) != nil || !noMaintenanceFence(root, authorizationSHA) || inspectPriorBootRuns(root, id, authorizationSHA, files) != nil {
 		return nil, errBootAuthorization
 	}
 	if err := root.Mkdir(bootRunsDirectory, 0700); err == nil {
@@ -346,7 +355,7 @@ func newBootJournal(ctx context.Context, gate *automationGate, root *os.Root, id
 		}
 	}()
 	j.parentInfo, err = parent.Stat(".")
-	if err != nil || gate.check(ctx) != nil || !noMaintenanceFence(root) || inspectPriorBootRuns(root, id, authorizationSHA, files) != nil {
+	if err != nil || gate.check(ctx) != nil || !noMaintenanceFence(root, authorizationSHA) || inspectPriorBootRuns(root, id, authorizationSHA, files) != nil {
 		return nil, errBootAuthorization
 	}
 	if err := parent.Mkdir(id, 0700); err != nil || syncRoot(parent) != nil {
@@ -416,7 +425,7 @@ func (j *bootJournal) appendStep(ctx context.Context, step bootStep, requireGate
 	if j == nil || ctx == nil || j.next == len(bootSteps) || j.revalidate() != nil || step.Step != bootSteps[j.next] {
 		return errBootAuthorization
 	}
-	if requireGate && (j.gate.check(ctx) != nil || !noMaintenanceFence(j.root)) {
+	if requireGate && (j.gate.check(ctx) != nil || !j.effectFence(ctx)) {
 		return errBootAuthorization
 	}
 	step.Schema = "HostBootStepV1"
@@ -445,4 +454,18 @@ func (j *bootJournal) appendStep(ctx context.Context, step bootStep, requireGate
 		return errBootAuthorization
 	}
 	return nil
+}
+
+func (j *bootJournal) effectFence(ctx context.Context) bool {
+	if j == nil {
+		return false
+	}
+	if j.resume == nil {
+		return noMaintenanceFence(j.root, j.authorizationSHA)
+	}
+	s := j.resume
+	return s.bootJournal == j && s.root == j.root && s.gate == j.gate &&
+		s.bootID == j.id && s.engineAttempted && s.journal != nil && len(s.journal.records) > 0 &&
+		s.expected.engine.SHA256() == j.engineSHA && s.native != nil &&
+		s.native.proof != nil && s.native.proof.SHA256() == j.authorizationSHA && s.revalidate(ctx) == nil
 }

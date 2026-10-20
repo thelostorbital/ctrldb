@@ -51,3 +51,46 @@ func TestMaintenanceFenceRejectsEveryPendingOrUnrecognizedRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestMaintenanceFenceRejectsOrphanedResumeJournal(t *testing.T) {
+	for _, oldJournal := range []string{"absent", "empty"} {
+		for _, resume := range []string{"empty", "intent", "completion", "file", "symlink", "dangling symlink"} {
+			t.Run(oldJournal+"/"+resume, func(t *testing.T) {
+				root, _ := bootFilesFixture(t)
+				must := func(err error) {
+					t.Helper()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if oldJournal == "empty" {
+					must(root.Mkdir(maintenanceDirectory, 0700))
+				}
+				if !noMaintenanceFence(root) {
+					t.Fatal("clean fixture is fenced")
+				}
+				switch resume {
+				case "file":
+					must(root.WriteFile(maintenanceResumeDirectory, []byte("{}"), 0600))
+				case "symlink":
+					must(root.Mkdir("resume.saved", 0700))
+					must(root.Symlink("resume.saved", maintenanceResumeDirectory))
+				case "dangling symlink":
+					must(root.Symlink("missing", maintenanceResumeDirectory))
+				default:
+					must(root.Mkdir(maintenanceResumeDirectory, 0700))
+					if resume != "empty" {
+						index := 0
+						if resume == "completion" {
+							index = len(maintenanceResumeSteps) - 1
+						}
+						must(root.WriteFile(maintenanceResumeDirectory+"/"+resumeStepName(index), []byte("{}"), 0600))
+					}
+				}
+				if noMaintenanceFence(root) {
+					t.Fatal("orphaned resume evidence released the automation fence")
+				}
+			})
+		}
+	}
+}

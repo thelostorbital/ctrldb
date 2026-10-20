@@ -60,6 +60,17 @@ func TestVMMaintenanceReviewBindsActionAndOperationLineage(t *testing.T) {
 			t.Fatal("validity")
 		}
 		steps := got.Steps()
+		preparationCertificate := slices.Index(steps, "authorize-preparation-admin-certificate")
+		recoveryCertificate := slices.Index(steps, "authorize-recovery-admin-certificate")
+		if (preparationCertificate >= 0) != (action != "start") || (recoveryCertificate >= 0) != (action != "stop") {
+			t.Fatal("certificate consent does not match the action")
+		}
+		if action != "start" && preparationCertificate >= slices.Index(steps, "exclude-host-automation") {
+			t.Fatal("preparation access missing before host effects")
+		}
+		if action != "stop" && (recoveryCertificate <= slices.Index(steps, "start-original-vm") || recoveryCertificate >= slices.Index(steps, "verify-original-host-and-disks")) {
+			t.Fatal("recovery access is not bound to the started host")
+		}
 		stop := slices.Index(steps, "stop-original-vm")
 		start := slices.Index(steps, "start-original-vm")
 		if steps[len(steps)-1] != "record-completion-and-release" || slices.Index(steps[:len(steps)-1], "record-completion-and-release") >= 0 {

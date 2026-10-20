@@ -11,27 +11,71 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostdocker"
+	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 )
 
-func serviceStopJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenanceProviderBoundaryRecord) {
+func serviceStopJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *os.Root, *os.Root, maintenanceProviderBoundaryRecord) {
 	t.Helper()
-	s, root, dir, provider := providerBoundaryJournalFixture(t)
+	s, root, dir, provider := providerBoundaryJournalFixture(t, action...)
 	file, err := s.writeMaintenanceStageFile(maintenanceProviderBoundaryName, provider)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.providerBoundaryFile = file
 	created := provider.RecordedAt.Add(-time.Hour)
-	service := func(kind, id string) maintenanceService {
+	layout, err := hostlayout.New("/opt/ctrldb-example", "/srv/example-data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe := hostdocker.MongoServiceRequest{Layout: layout, ClaimSHA256: strings.Repeat("c", 64),
+		BundleSHA256: strings.Repeat("d", 64), OperationID: s.intent.OperationID, ExpiresAt: created.Add(time.Minute).Truncate(time.Second)}
+	mongo, err := hostdocker.RenderMongoService(recipe, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pbm, err := hostdocker.RenderPBMService(hostdocker.PBMServiceRequest(recipe), created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := func(kind, id, name, digest string) maintenanceService {
 		prefix := "HostMongoService"
 		if kind == "pbm" {
 			prefix = "HostPBMService"
 		}
 		creation := hostdocker.ServiceCreationReceipt{Schema: prefix + "CreationV1", DaemonID: "fictional-daemon", ContainerID: strings.Repeat(id, 64),
-			ServiceSHA256: strings.Repeat(id, 64), Name: "example-" + kind, ObservedAt: created}
+			ServiceSHA256: digest, Name: name, ObservedAt: created}
 		return maintenanceService{creation, hostdocker.ServiceStartReceipt{Schema: prefix + "StartV1", Creation: creation, ProviderCreatedAt: created, ObservedAt: created, ProviderAcknowledged: true}}
 	}
-	s.services = &maintenanceServices{pbm: service("pbm", "a"), mongo: service("mongodb", "b")}
+	s.services = &maintenanceServices{pbm: service("pbm", "a", pbm.Name(), pbm.SHA256()),
+		mongo: service("mongodb", "b", mongo.Name(), mongo.SHA256()), mongoRecipe: mongo, pbmRecipe: pbm,
+		files: map[string]enrollmentFileRecord{}}
+	for name, receipt := range map[string]any{
+		"mongo.service.create.result.json": struct {
+			Schema      string                            `json:"schema"`
+			ClaimSHA256 string                            `json:"claimSHA256"`
+			Receipt     hostdocker.ServiceCreationReceipt `json:"receipt"`
+		}{"HostMongoServiceCreationResultV1", recipe.ClaimSHA256, s.services.mongo.creation},
+		"mongo.service.start.result.json": struct {
+			Schema      string                         `json:"schema"`
+			ClaimSHA256 string                         `json:"claimSHA256"`
+			Receipt     hostdocker.ServiceStartReceipt `json:"receipt"`
+		}{"HostMongoServiceStartResultV1", recipe.ClaimSHA256, s.services.mongo.started},
+		"pbm.service.create.result.json": s.services.pbm.creation,
+		"pbm.service.start.result.json":  s.services.pbm.started,
+	} {
+		raw, err := json.Marshal(receipt)
+		if err != nil || writeStageRecord(root, name, receipt) != nil {
+			t.Fatal("service evidence fixture", err)
+		}
+		info, err := root.Lstat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.services.files[name] = enrollmentFileRecord{data: raw, identity: info}
+	}
+	if s.services.revalidate(root) != nil {
+		t.Fatal("service file pins")
+	}
 	if s.checkJournal() != nil {
 		t.Fatal("provider fixture invalid")
 	}

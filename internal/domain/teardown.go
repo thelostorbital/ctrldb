@@ -21,8 +21,12 @@ const DiskGrowthWorkflowID = "WF-DISK-GROWTH-01"
 // of an existing VM under a separate approval and continuous ownership.
 const VMMaintenanceWorkflowID = "WF-VM-MAINTENANCE-01"
 
+// HostInspectionWorkflowID identifies explicitly approved temporary credential
+// issuance and read-only inspection of an existing deployment.
+const HostInspectionWorkflowID = "WF-HOST-INSPECTION-01"
+
 // DeploymentWorkflowID reports whether id names an operation that may hold a
 // deployment environment lock. The set is closed; unknown ids fail closed.
 func DeploymentWorkflowID(id string) bool {
-	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID || id == DiskGrowthWorkflowID || id == VMMaintenanceWorkflowID
+	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID || id == DiskGrowthWorkflowID || id == VMMaintenanceWorkflowID || id == HostInspectionWorkflowID
 }

@@ -178,7 +178,14 @@ func (w hostComputeWire) matches(t HostDiskTarget, id ComputeIdentity, collectio
 	return err == nil && created.Equal(id.CreatedAt) && w.ID == id.ID && w.Name == id.Name && w.Status == status && computeSelfLinkMatches(w.SelfLink, hostComputePath(t, collection, id.Name)) && computeSelfLinkMatches(w.Zone, "projects/"+t.Project+"/zones/"+t.Zone)
 }
 func (w hostInstanceWire) matches(t HostDiskTarget) bool {
-	if !w.hostComputeWire.matches(t, t.Instance, "instances", "RUNNING") || len(w.Disks) != 2 {
+	return w.matchesPowerState(t, "RUNNING")
+}
+
+// The stopped-state form is only for provider power readback. It must not mint
+// a HostDiskBinding, which continues to require a running guest.
+func (w hostInstanceWire) matchesPowerState(t HostDiskTarget, state string) bool {
+	if (state != "RUNNING" && state != "TERMINATED") ||
+		!w.hostComputeWire.matches(t, t.Instance, "instances", state) || len(w.Disks) != 2 {
 		return false
 	}
 	seen := [2]bool{}

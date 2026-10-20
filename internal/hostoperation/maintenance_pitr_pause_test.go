@@ -4,6 +4,7 @@
 package hostoperation
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -13,9 +14,53 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 )
 
-func pauseJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenancePauseIntentRecord, maintenancePauseOutcomeRecord) {
+func TestMaintenancePauseAcceptsFreshReadOfUnchangedConfiguration(t *testing.T) {
+	_, _, _, record, _ := pauseJournalFixture(t)
+	now := time.Now().UTC()
+	previous := record.Intent.Previous
+	previous.Storage.ObservedAt = now.Add(-2 * time.Second)
+	current := previous
+	current.Storage.ObservedAt = now.Add(-time.Second)
+	current.Storage.ClusterTime.Increment++
+	if current == previous || !sameFreshMaintenanceConfiguration(previous, current, now) {
+		t.Fatal("fresh reread of same document refused")
+	}
+	for _, mutate := range []func(*hostmongo.PBMPITRMaintenanceState){
+		func(s *hostmongo.PBMPITRMaintenanceState) { s.Enabled = !s.Enabled },
+		func(s *hostmongo.PBMPITRMaintenanceState) { s.Storage.ConfigID = "foreign" },
+		func(s *hostmongo.PBMPITRMaintenanceState) { s.Storage.DocumentSHA256 = "foreign" },
+		func(s *hostmongo.PBMPITRMaintenanceState) { s.Storage.ConfigurationSHA256 = "foreign" },
+		func(s *hostmongo.PBMPITRMaintenanceState) { s.Storage.ManifestSHA256 = "foreign" },
+		func(s *hostmongo.PBMPITRMaintenanceState) { s.Storage.Epoch.Increment++ },
+		func(s *hostmongo.PBMPITRMaintenanceState) { s.Storage.ClusterTime.Seconds-- },
+		func(s *hostmongo.PBMPITRMaintenanceState) {
+			s.Storage.ObservedAt = previous.Storage.ObservedAt.Add(-time.Nanosecond)
+		},
+		func(s *hostmongo.PBMPITRMaintenanceState) { s.Storage.ObservedAt = now.Add(time.Nanosecond) },
+	} {
+		bad := current
+		mutate(&bad)
+		if sameFreshMaintenanceConfiguration(previous, bad, now) {
+			t.Fatal("drift or time reversal accepted")
+		}
+	}
+	if sameFreshMaintenanceConfiguration(previous, current, now.Add(time.Minute)) {
+		t.Fatal("stale comparison accepted")
+	}
+	var absent *maintenancePauseAuthority
+	if absent.BeforePBMPITRMaintenance(context.Background(), record.Intent) == nil {
+		t.Fatal("nil authority accepted")
+	}
+}
+
+func pauseJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *os.Root, *os.Root, maintenancePauseIntentRecord, maintenancePauseOutcomeRecord) {
 	t.Helper()
 	review := maintenanceWireFixture(t)
+	if len(action) == 1 {
+		review.Action = action[0]
+	} else if len(action) != 0 {
+		t.Fatal("one maintenance action required")
+	}
 	issued := review.CreatedAt.Add(time.Second)
 	wire := maintenanceRequestFixture(t, review, issued)
 	request, err := ParseMaintenanceRequest(marshalMaintenance(t, wire), issued)

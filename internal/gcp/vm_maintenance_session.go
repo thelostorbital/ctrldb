@@ -22,12 +22,20 @@ var errVMMaintenanceSession = errors.New("original maintenance session incomplet
 // challenge itself has no host effect. Command admission and durable command
 // records are separate responsibilities of the controller callback.
 func duringOriginalVMMaintenanceSession(parent context.Context, h *originalVMMaintenanceHistory, access hosttransport.Request, public ed25519.PublicKey, signed []byte, clock func() time.Time, read growthGuestReads, work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+	return duringOriginalVMMaintenanceStream(parent, h, access, public, signed, clock, read, work, false)
+}
+
+func duringOriginalVMMaintenanceResumeSession(parent context.Context, h *originalVMMaintenanceHistory, access hosttransport.Request, public ed25519.PublicKey, signed []byte, clock func() time.Time, read growthGuestReads, work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+	return duringOriginalVMMaintenanceStream(parent, h, access, public, signed, clock, read, work, true)
+}
+
+func duringOriginalVMMaintenanceStream(parent context.Context, h *originalVMMaintenanceHistory, access hosttransport.Request, public ed25519.PublicKey, signed []byte, clock func() time.Time, read growthGuestReads, work func(context.Context, *hosttransport.MaintenanceSession) error, resume bool) error {
 	if parent == nil || parent.Err() != nil || h == nil || clock == nil || work == nil || read.identity == nil || read.profile == nil || read.pin == nil || read.connect == nil || len(public) != ed25519.PublicKeySize {
 		return errVMMaintenanceSession
 	}
 	started := clock().UTC()
 	public, signed = bytes.Clone(public), bytes.Clone(signed)
-	if !h.current(started) || !h.review.PITREnabled || !originalMaintenanceAccessMatches(h.basis, access, started, 30*time.Minute) || backupHash(public) != h.basis.boot.grant.SessionKeySHA256() || len(signed) == 0 || len(signed) > hostoperation.MaxMaintenanceEnvelopeBytes {
+	if !h.current(started) || !h.review.PITREnabled || (resume && h.review.Action != "restart") || !originalMaintenanceAccessMatches(h.basis, access, started, 30*time.Minute) || backupHash(public) != h.basis.boot.grant.SessionKeySHA256() || len(signed) == 0 || len(signed) > hostoperation.MaxMaintenanceEnvelopeBytes {
 		return errVMMaintenanceSession
 	}
 	controlRead := *access.ControlRead
@@ -95,7 +103,11 @@ func duringOriginalVMMaintenanceSession(parent context.Context, h *originalVMMai
 		_ = conn.Close()
 		return errVMMaintenanceSession
 	}
-	wire, err := hosttransport.OpenMaintenance(ctx, conn, access, h.basis.boot.grant, public, signed)
+	open := hosttransport.OpenMaintenance
+	if resume {
+		open = hosttransport.OpenMaintenanceResume
+	}
+	wire, err := open(ctx, conn, access, h.basis.boot.grant, public, signed)
 	if err != nil {
 		return errVMMaintenanceSession
 	}
@@ -112,6 +124,14 @@ func duringOriginalVMMaintenanceSession(parent context.Context, h *originalVMMai
 }
 
 func (c *ReadClient) duringOriginalVMMaintenanceSession(ctx context.Context, h *originalVMMaintenanceHistory, access hosttransport.Request, public ed25519.PublicKey, signed []byte, work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+	return c.duringOriginalVMMaintenanceStream(ctx, h, access, public, signed, work, false)
+}
+
+func (c *ReadClient) duringOriginalVMMaintenanceResumeSession(ctx context.Context, h *originalVMMaintenanceHistory, access hosttransport.Request, public ed25519.PublicKey, signed []byte, work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+	return c.duringOriginalVMMaintenanceStream(ctx, h, access, public, signed, work, true)
+}
+
+func (c *ReadClient) duringOriginalVMMaintenanceStream(ctx context.Context, h *originalVMMaintenanceHistory, access hosttransport.Request, public ed25519.PublicKey, signed []byte, work func(context.Context, *hosttransport.MaintenanceSession) error, resume bool) error {
 	if c == nil || c.boundary == nil || c.clock == nil || h == nil || ctx == nil || ctx.Err() != nil || !h.current(c.clock().UTC()) {
 		return errVMMaintenanceSession
 	}
@@ -120,7 +140,7 @@ func (c *ReadClient) duringOriginalVMMaintenanceSession(ctx context.Context, h *
 		return errVMMaintenanceSession
 	}
 	s := h.basis.source
-	return duringOriginalVMMaintenanceSession(ctx, h, access, public, signed, c.clock, growthGuestReads{
+	return duringOriginalVMMaintenanceStream(ctx, h, access, public, signed, c.clock, growthGuestReads{
 		identity: func(ctx context.Context) (string, error) {
 			identity, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project})
 			return identity.projectNumber, err
@@ -134,5 +154,5 @@ func (c *ReadClient) duringOriginalVMMaintenanceSession(ctx context.Context, h *
 		connect: func(ctx context.Context) (net.Conn, error) {
 			return c.boundary.startIAP(ctx, iapTarget{s.inputs.Account, s.inputs.Project, s.host.Zone, s.host.Instance.Name}, access.ExpiresAt)
 		},
-	}, work)
+	}, work, resume)
 }

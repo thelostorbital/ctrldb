@@ -75,6 +75,7 @@ type maintenanceSession struct {
 	engineStopAttempted        bool
 	engineStopIntentFile       *enrollmentFileRecord
 	engineStopFiles            [2][3]*enrollmentFileRecord
+	stopSealFile               *enrollmentFileRecord
 	metadata, api              *http.Client
 }
 
@@ -298,6 +299,9 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.engineStopIntentFile != nil {
 		pauses++
 	}
+	if s.stopSealFile != nil {
+		pauses++
+	}
 	for _, files := range s.engineStopFiles {
 		for _, file := range files {
 			if file != nil {
@@ -347,6 +351,9 @@ func (s *maintenanceSession) checkJournal() error {
 	}
 	if s.engineStopIntentFile != nil {
 		names[maintenanceEngineStopIntentName] = true
+	}
+	if s.stopSealFile != nil {
+		names[maintenanceStopSealName] = true
 	}
 	for index, files := range s.engineStopFiles {
 		for stage, file := range files {
@@ -410,7 +417,10 @@ func (s *maintenanceSession) checkJournal() error {
 	if s.checkServiceStopJournal(dir) != nil {
 		return ErrMaintenanceRequest
 	}
-	return s.checkEngineStopJournal(dir)
+	if s.checkEngineStopJournal(dir) != nil {
+		return ErrMaintenanceRequest
+	}
+	return s.checkStopSealJournal(dir)
 }
 
 func maintenanceRefreshName(index int) string { return fmt.Sprintf("refresh-%06d.json", index) }

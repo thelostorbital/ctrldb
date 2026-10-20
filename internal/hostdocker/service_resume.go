@@ -56,6 +56,7 @@ type serviceResumeState struct {
 	authority              ServiceResumeAuthority
 	attempted, observed    bool
 	acknowledged           ServiceResumeReceipt
+	running                ServiceRunningReceipt
 }
 
 func (c *Client) PrepareMongoServiceResume(ctx context.Context, service MongoService, stopped ServiceStoppedReceipt, until time.Time, authority ServiceResumeAuthority) (ServiceResume, error) {
@@ -209,5 +210,42 @@ func (s ServiceResume) InspectRunning(ctx context.Context) (result ServiceResume
 	if state.authority.RecordServiceResumed(ctx, result) != nil || ctx.Err() != nil || !time.Now().Before(state.until) {
 		return ServiceResumedReceipt{}, errEngine
 	}
+	state.running = current
 	return result, nil
+}
+
+// RecheckRunning observes the same resumed process through the retained
+// connection. It cannot adopt a later restart or issue another start.
+func (s ServiceResume) RecheckRunning(ctx context.Context) (err error) {
+	if s.state == nil || ctx == nil {
+		return errEngine
+	}
+	state := s.state
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	defer func() {
+		if err != nil {
+			state.client.Close()
+		}
+	}()
+	if state.running.Schema == "" || ctx.Err() != nil || !time.Now().Before(state.until) {
+		return errEngine
+	}
+	ctx, cancel := context.WithDeadline(ctx, state.until)
+	defer cancel()
+	if state.authority.RevalidateServiceResume(ctx, state.acknowledged.Intent) != nil {
+		return errEngine
+	}
+	r := state.running
+	data, err := state.client.get(ctx, api+"/containers/"+r.Creation.ContainerID+"/json")
+	if err != nil {
+		return errEngine
+	}
+	current, err := readMaintenanceService(data, state.body, state.name, state.entrypoint, state.kind, r.Creation, r.ProviderCreatedAt, time.Now().UTC())
+	if err != nil || current.PID != r.PID || !current.ProviderStartedAt.Equal(r.ProviderStartedAt) ||
+		state.authority.RevalidateServiceResume(ctx, state.acknowledged.Intent) != nil ||
+		ctx.Err() != nil || !time.Now().Before(state.until) {
+		return errEngine
+	}
+	return nil
 }

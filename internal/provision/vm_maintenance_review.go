@@ -184,8 +184,9 @@ func (r VMMaintenanceReview) Steps() []string {
 	if r.validate() != nil {
 		return nil
 	}
-	steps := []string{"verify-current-lineage-recovery-and-ownership", "exclude-host-automation"}
+	steps := []string{"verify-current-lineage-recovery-and-ownership"}
 	if r.Action != "start" {
+		steps = append(steps, "authorize-preparation-admin-certificate", "exclude-host-automation")
 		if r.PITREnabled {
 			steps = append(steps, "pause-and-drain-pitr", "verify-protected-drain-bytes")
 		} else {
@@ -194,7 +195,7 @@ func (r VMMaintenanceReview) Steps() []string {
 		steps = append(steps, "stop-original-pbm", "stop-original-mongodb", "stop-original-vm", "verify-stopped-vm-and-disks")
 	}
 	if r.Action != "stop" {
-		steps = append(steps, "start-original-vm", "verify-original-host-and-disks", "resume-original-mongodb", "verify-tls-and-primary", "resume-original-pbm")
+		steps = append(steps, "start-original-vm", "authorize-recovery-admin-certificate", "verify-original-host-and-disks", "resume-original-mongodb", "verify-tls-and-primary", "resume-original-pbm")
 		if r.PITREnabled {
 			steps = append(steps, "restore-pitr-and-verify-protection")
 		} else {

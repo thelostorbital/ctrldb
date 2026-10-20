@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/runner"
@@ -46,16 +45,38 @@ func EnableProviderTrace(path string) error {
 		}
 		return errors.New("provider trace already enabled")
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	before, err := os.Lstat(path)
+	flags := os.O_RDWR | os.O_APPEND
+	if errors.Is(err, os.ErrNotExist) {
+		before = nil
+		flags |= os.O_CREATE | os.O_EXCL
+	} else if err != nil || !privateProviderTraceFile(before) {
+		return errors.New("provider trace must be a private regular file")
+	}
+	// Exclusive creation cannot follow a substituted final symlink. For an
+	// existing file, no bytes are written until the descriptor and both path
+	// observations identify the same private regular file.
+	file, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
 		return err
 	}
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+	opened, statErr := file.Stat()
+	current, pathErr := os.Lstat(path)
+	if statErr != nil || pathErr != nil || !providerTraceFileMatches(before, opened, current) {
 		_ = file.Close()
 		return errors.New("provider trace must be a private regular file")
 	}
 	providerTrace.path, providerTrace.file = path, file
 	return nil
+}
+
+func privateProviderTraceFile(info os.FileInfo) bool {
+	return info != nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o600
+}
+
+func providerTraceFileMatches(before, opened, current os.FileInfo) bool {
+	return privateProviderTraceFile(opened) && privateProviderTraceFile(current) &&
+		os.SameFile(opened, current) && (before == nil || (privateProviderTraceFile(before) && os.SameFile(before, opened)))
 }
 
 func providerTraceEnabled() bool {

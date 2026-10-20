@@ -65,23 +65,39 @@ func MaintenanceCommandSigningBytes(command []byte) []byte {
 // VerifyMaintenanceCommand authenticates detached command bytes only. It does
 // not establish live ownership, a session sequence or permission for an effect.
 func VerifyMaintenanceCommand(raw []byte, key ed25519.PublicKey, now time.Time) (MaintenanceCommand, string, error) {
+	return verifyMaintenanceCommand(raw, key, now, false)
+}
+
+func verifyMaintenanceCommand(raw []byte, key ed25519.PublicKey, now time.Time, resume bool) (MaintenanceCommand, string, error) {
 	fail := func() (MaintenanceCommand, string, error) { return MaintenanceCommand{}, "", ErrMaintenanceRequest }
+	envelopeSchema, commandSchema := "HostMaintenanceCommandEnvelopeV1", "HostMaintenanceCommandV1"
+	signingBytes, maximumSequence := MaintenanceCommandSigningBytes, uint64(128)
+	if resume {
+		envelopeSchema, commandSchema = "HostMaintenanceResumeCommandEnvelopeV1", "HostMaintenanceResumeCommandV1"
+		signingBytes, maximumSequence = MaintenanceResumeCommandSigningBytes, 256
+	}
 	if len(key) != ed25519.PublicKeySize || len(raw) == 0 || len(raw) > MaxMaintenanceCommandBytes || now.IsZero() || now.Location() != time.UTC {
 		return fail()
 	}
 	var envelope MaintenanceCommandEnvelope
-	if !decodeExactMaintenance(raw, &envelope) || envelope.Schema != "HostMaintenanceCommandEnvelopeV1" ||
-		len(envelope.Signature) != ed25519.SignatureSize || !ed25519.Verify(key, MaintenanceCommandSigningBytes(envelope.Command), envelope.Signature) {
+	if !decodeExactMaintenance(raw, &envelope) || envelope.Schema != envelopeSchema ||
+		len(envelope.Signature) != ed25519.SignatureSize || !ed25519.Verify(key, signingBytes(envelope.Command), envelope.Signature) {
 		return fail()
 	}
 	var command MaintenanceCommand
-	if !decodeExactMaintenance(envelope.Command, &command) || command.Schema != "HostMaintenanceCommandV1" ||
+	if !decodeExactMaintenance(envelope.Command, &command) || command.Schema != commandSchema ||
 		!operationPattern.MatchString(command.OperationID) || !hashPattern.MatchString(command.RequestSHA256) ||
 		!hashPattern.MatchString(command.ChallengeNonce) || !hashPattern.MatchString(command.PreviousSHA256) ||
-		command.Sequence < 1 || command.Sequence > 128 || command.IssuedAt.IsZero() || command.IssuedAt.Location() != time.UTC ||
+		command.Sequence < 1 || command.Sequence > maximumSequence || command.IssuedAt.IsZero() || command.IssuedAt.Location() != time.UTC ||
 		command.ValidUntil.Location() != time.UTC || now.Before(command.IssuedAt) || !now.Before(command.ValidUntil) ||
 		command.ValidUntil.After(command.IssuedAt.Add(MaintenanceRequestLifetime)) {
 		return fail()
+	}
+	if resume {
+		if !validMaintenanceResumePayload(command) {
+			return fail()
+		}
+		return command, maintenanceDigest(envelope.Command), nil
 	}
 	switch command.Kind {
 	case "begin", "pause-pitr", "drain-pitr", "bridge-pitr", "stop-services", "stop-engine", "finish":

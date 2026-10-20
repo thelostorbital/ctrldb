@@ -21,8 +21,16 @@ import (
 )
 
 func runMaintenanceSession(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer) int {
+	return runMaintenanceStream(parent, args, input, output, diagnostics, false)
+}
+
+func runMaintenanceStream(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer, resume bool) int {
 	fail := func(message string) int { _, _ = fmt.Fprintln(diagnostics, message); return 1 }
-	flags := flag.NewFlagSet("run-maintenance-session", flag.ContinueOnError)
+	name := "run-maintenance-session"
+	if resume {
+		name = "run-maintenance-resume-session"
+	}
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	stack := flags.String("stack", "", "original enrolled stack directory")
 	pin := flags.String("session-key-sha256", "", "independently enrolled controller key digest")
@@ -67,7 +75,11 @@ func runMaintenanceSession(parent context.Context, args []string, input io.ReadC
 	// The framing reader cancels a disconnected active operation. Stay in this
 	// goroutine until its acknowledged-outcome recording returns; exiting the
 	// process immediately on pipe EOF could lose that durable audit record.
-	err = hostoperation.ServeEnrolledMaintenance(ctx, root, releaseKey, releaseVersion, *pin, host)
+	serve := hostoperation.ServeEnrolledMaintenance
+	if resume {
+		serve = hostoperation.ServeEnrolledMaintenanceResume
+	}
+	err = serve(ctx, root, releaseKey, releaseVersion, *pin, host)
 	cancel()
 	<-relayDone
 	if err != nil {

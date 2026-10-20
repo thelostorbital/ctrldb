@@ -12,9 +12,9 @@ import (
 	"time"
 )
 
-func bytesJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenanceBytesRecord) {
+func bytesJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *os.Root, *os.Root, maintenanceBytesRecord) {
 	t.Helper()
-	s, root, dir, bridge := bridgeJournalFixture(t)
+	s, root, dir, bridge := bridgeJournalFixture(t, action...)
 	file, err := s.writeMaintenanceStageFile(maintenanceBridgeName, bridge)
 	if err != nil {
 		t.Fatal(err)

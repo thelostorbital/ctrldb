@@ -5,6 +5,7 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
@@ -24,6 +26,9 @@ import (
 // it. The owner monitor encloses its entire lifetime, including provider reads
 // between commands. A concrete coordinator must validate each stage's receipt.
 type maintenanceControllerSession struct {
+	preparationCredential                     *maintenanceCredentialEvidence
+	owner                                     *control.DeploymentOwnership
+	recoveryPhase                             *maintenanceRecoveryPhase
 	history                                   *originalVMMaintenanceHistory
 	request                                   hostoperation.ParsedMaintenanceRequest
 	sequence                                  uint64
@@ -32,10 +37,12 @@ type maintenanceControllerSession struct {
 	wire                                      *hosttransport.MaintenanceSession
 	journal                                   *deploymentWriteJournalFiles
 	approval                                  control.DeploymentApproval
-	key                                       ed25519.PrivateKey
+	key                                       crypto.Signer
+	public                                    ed25519.PublicKey
 	clock                                     func() time.Time
 	until, requestUntil, admissionUntil, last time.Time
 	failed, finished                          bool
+	fenceAcknowledged                         bool
 	paused                                    *hostmongo.PBMPITRMaintenanceState
 	drained                                   *hostmongo.PBMPITRDrainObservation
 	bridged                                   *hostoperation.PITRVerificationInput
@@ -46,6 +53,9 @@ type maintenanceControllerSession struct {
 	providerJournalSHA256                     string
 	servicesStopped                           *hostoperation.MaintenanceServicesStopped
 	engineStopped                             *hostoperation.MaintenanceEngineStopped
+	powerStopped, powerStarted                *instancePowerReadback
+	powerStopRequest                          string
+	resumeAttempted                           bool
 }
 
 func prepareMaintenanceCommandJournal(directory control.StateDirectory, approval control.DeploymentApproval, signed, admission []byte, at, until time.Time) (*deploymentWriteJournalFiles, error) {
@@ -111,11 +121,15 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 	if err != nil {
 		return fail()
 	}
-	signed, err := json.Marshal(hostoperation.MaintenanceCommandEnvelope{Schema: "HostMaintenanceCommandEnvelopeV1", Command: raw, Signature: ed25519.Sign(s.key, hostoperation.MaintenanceCommandSigningBytes(raw))})
+	signature, err := controllerkey.Sign(s.key, s.history.basis.boot.grant.SessionKeySHA256(), hostoperation.MaintenanceCommandSigningBytes(raw))
+	if err != nil || s.ctx.Err() != nil {
+		return fail()
+	}
+	signed, err := json.Marshal(hostoperation.MaintenanceCommandEnvelope{Schema: "HostMaintenanceCommandEnvelopeV1", Command: raw, Signature: signature})
 	if err != nil {
 		return fail()
 	}
-	if _, _, err := hostoperation.VerifyMaintenanceCommand(signed, s.key.Public().(ed25519.PublicKey), s.clock().UTC()); err != nil {
+	if _, _, err := hostoperation.VerifyMaintenanceCommand(signed, s.public, s.clock().UTC()); err != nil {
 		return fail()
 	}
 	prefix := fmt.Sprintf("command-%06d", command.Sequence)
@@ -168,11 +182,11 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 }
 
 func (s *maintenanceControllerSession) current() bool {
-	if s == nil || s.failed || s.finished || s.ctx == nil || s.ctx.Err() != nil || s.wire == nil || s.clock == nil || s.journal == nil || len(s.key) != ed25519.PrivateKeySize {
+	if s == nil || s.failed || s.finished || s.ctx == nil || s.ctx.Err() != nil || s.wire == nil || s.clock == nil || s.journal == nil || s.key == nil || len(s.public) != ed25519.PublicKeySize {
 		return false
 	}
 	now := s.clock().UTC()
-	ok := !now.Before(s.last) && now.Before(s.until) && now.Before(s.requestUntil) && s.approval.ValidAt(now) && s.history != nil && s.history.current(now) && maintenanceJournalUnchanged(s.journal)
+	ok := !now.Before(s.last) && now.Before(s.until) && now.Before(s.requestUntil) && s.approval.ValidAt(now) && s.history != nil && s.history.current(now) && s.credentialEvidenceUnchanged() && maintenanceJournalUnchanged(s.journal)
 	s.last = now
 	return ok
 }

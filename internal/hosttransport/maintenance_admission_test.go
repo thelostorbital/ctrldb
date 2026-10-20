@@ -20,7 +20,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
-func signedMaintenanceTransportFixture(t *testing.T, grant *hostoperation.SignedBootAuthorization, key ed25519.PrivateKey) []byte {
+func signedMaintenanceTransportFixture(t *testing.T, grant *hostoperation.SignedBootAuthorization, key ed25519.PrivateKey, action ...string) []byte {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	reviewRaw, err := os.ReadFile("../control/testdata/vm-maintenance-review.json")
@@ -39,6 +39,9 @@ func signedMaintenanceTransportFixture(t *testing.T, grant *hostoperation.Signed
 	review.DataDisk.Name, review.DataDisk.ID = r.DataDisk.Name, r.DataDisk.ID
 	review.DeviceName, review.Stack, review.MountPoint, review.FilesystemUUID = r.DataDisk.DeviceName, c.StackDirectory, c.DataMount, c.FilesystemUUID
 	review.CreatedAt, review.ValidUntil = now.Add(-time.Second), now.Add(10*time.Minute)
+	if len(action) == 1 {
+		review.Action = action[0]
+	}
 	reviewRaw, err = json.Marshal(review)
 	if err != nil {
 		t.Fatal(err)

@@ -5,7 +5,7 @@ package control
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
@@ -40,7 +41,7 @@ type deploymentHostAdmission struct {
 	gate                               deploymentHostRevalidator
 	clock                              func() time.Time
 	public                             []byte
-	sign                               func([]byte) []byte // closure keeps private bytes out of formatting/serialization
+	sign                               func([]byte) ([]byte, error) // closure keeps signer out of formatting/serialization
 	prepared, document, signature      []byte
 	issuedEvidence                     OwnershipEvidence
 	until                              time.Time
@@ -65,14 +66,15 @@ type deploymentHostAdmission struct {
 	activation                         deploymentHostActivation
 }
 
-func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key ed25519.PrivateKey, directory StateDirectory, gate deploymentHostRevalidator, clock func() time.Time) (*deploymentHostAdmission, error) {
+func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key crypto.Signer, directory StateDirectory, gate deploymentHostRevalidator, clock func() time.Time) (*deploymentHostAdmission, error) {
 	fail := func() (*deploymentHostAdmission, error) {
 		return nil, invalidBootstrapRecord("production host admission")
 	}
-	if owner == nil || gate == nil || clock == nil || len(key) != ed25519.PrivateKeySize || len(raw) == 0 || len(raw) > 2<<20 {
+	if owner == nil || gate == nil || clock == nil || len(raw) == 0 || len(raw) > 2<<20 {
 		return fail()
 	}
-	if !bytes.Equal(key, ed25519.NewKeyFromSeed(key.Seed())) {
+	public, err := controllerkey.PublicKey(key)
+	if err != nil {
 		return fail()
 	}
 	input, err := hostoperation.ParseRunnerInput(raw, clock().UTC())
@@ -83,7 +85,6 @@ func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key ed25
 	if json.Unmarshal(raw, &runner) != nil {
 		return fail()
 	}
-	public := bytes.Clone(key.Public().(ed25519.PublicKey))
 	sum := sha256.Sum256(public)
 	pin := hex.EncodeToString(sum[:])
 	owner.mu.Lock()
@@ -100,14 +101,44 @@ func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key ed25
 	if err != nil {
 		return fail()
 	}
-	private := bytes.Clone(key)
-	return &deploymentHostAdmission{owner: owner, input: input, directory: directory, directoryIdentity: identity, gate: gate, clock: clock, public: public, sign: func(data []byte) []byte { return ed25519.Sign(ed25519.PrivateKey(private), data) }, operation: request.OperationID, replicaSet: request.ReplicaSet, expires: request.ExpiresAt, records: map[string]deploymentAdmissionFile{}}, nil
+	return &deploymentHostAdmission{owner: owner, input: input, directory: directory, directoryIdentity: identity, gate: gate, clock: clock, public: public, sign: func(data []byte) ([]byte, error) { return controllerkey.Sign(key, pin, data) }, operation: request.OperationID, replicaSet: request.ReplicaSet, expires: request.ExpiresAt, records: map[string]deploymentAdmissionFile{}}, nil
 }
 func (a *deploymentHostAdmission) fail() error {
 	a.lost = true
 	a.sign = nil
 	return invalidBootstrapRecord("host admission incomplete; preserve records and investigate")
 }
+
+// External signing may block. A valid signature cannot revive expired evidence
+// or an owner that stopped while the signer was working. Caller holds a.mu.
+func (a *deploymentHostAdmission) signCurrent(ctx context.Context, document []byte, evidence OwnershipEvidence, until time.Time) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || a.lost || a.sign == nil || a.owner == nil {
+		return nil, a.fail()
+	}
+	started := a.clock().UTC()
+	signature, err := a.sign(document)
+	if err != nil {
+		return nil, a.fail()
+	}
+	b := a.owner
+	b.mu.Lock()
+	active := !b.lost && b.manager != nil && b.manager.done != nil
+	if active {
+		select {
+		case <-b.manager.done:
+			active = false
+		default:
+		}
+	}
+	b.mu.Unlock()
+	now := a.clock().UTC()
+	if !active || ctx.Err() != nil || now.Before(started) || !now.Before(until) ||
+		!now.Before(a.expires) || !evidence.FreshAt(now) || !b.window.Load().freshAt(now) {
+		return nil, a.fail()
+	}
+	return signature, nil
+}
+
 func (a *deploymentHostAdmission) checkRecords() error {
 	if _, err := NewStateDirectory(a.directory.path); err != nil {
 		return err
@@ -171,7 +202,10 @@ func (a *deploymentHostAdmission) IssueAdmission(ctx context.Context, prepared [
 	if err != nil {
 		return nil, nil, a.fail()
 	}
-	signature := a.sign(document)
+	signature, err := a.signCurrent(ctx, document, evidence, until)
+	if err != nil {
+		return nil, nil, err
+	}
 	if _, err := hostoperation.VerifyAdmission(a.public, document, signature, a.clock().UTC()); err != nil || ctx.Err() != nil {
 		return nil, nil, a.fail()
 	}

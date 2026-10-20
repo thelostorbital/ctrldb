@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +20,8 @@ type resumeJournal struct {
 	fault                   string
 	intent                  ServiceResumeIntent
 	checks, starts, running int
+	resumed                 ServiceResumedReceipt
+	observations            int
 }
 
 func (j *resumeJournal) BeforeServiceResume(_ context.Context, i ServiceResumeIntent) error {
@@ -53,6 +56,16 @@ func (j *resumeJournal) RecordServiceResumed(_ context.Context, r ServiceResumed
 	if r.Start.Intent != j.intent || j.fault == "running record" {
 		return errEngine
 	}
+	j.resumed = r
+	return nil
+}
+
+func (j *resumeJournal) RevalidateResumedObservation(_ context.Context, r ServiceResumedReceipt, until time.Time) error {
+	j.observations++
+	if r != j.resumed || !time.Now().Before(until) || j.fault == "observe owner" ||
+		(j.fault == "observe lost" && j.observations > 1) {
+		return errEngine
+	}
 	return nil
 }
 
@@ -70,7 +83,7 @@ func resumeStopFixture(kind, name, digest string) ServiceStoppedReceipt {
 
 func TestServiceResumeRequiresOriginalCleanStopAndFreshAuthority(t *testing.T) {
 	for _, kind := range []string{"mongodb", "pbm"} {
-		for _, fault := range []string{"", "wrong ID", "changed process", "changed mount", "changed finish", "refused", "revalidate", "disconnect", "already running", "start record", "lost ownership", "old start", "future start", "running mount", "exit error", "running record", "cancel before", "cancel admission", "cancel record", "expired"} {
+		for _, fault := range []string{"", "wrong ID", "changed process", "changed mount", "changed finish", "refused", "revalidate", "disconnect", "already running", "start record", "lost ownership", "old start", "future start", "running mount", "exit error", "running record", "cancel before", "cancel admission", "cancel record", "expired", "recheck PID", "recheck start", "recheck mount", "recheck owner", "recheck cancel", "recheck expiry", "observe extended", "observe PID", "observe start", "observe mount", "observe owner", "observe lost", "observe closed", "observe nil", "observe expired", "observe too long"} {
 			t.Run(kind+"/"+fault, func(t *testing.T) {
 				mongo, pbm := serviceFixture(t), pbmServiceFixture(t)
 				body, name, digest, entrypoint, image := mongo.body, mongo.name, mongo.digest, "/usr/bin/mongod", host.MongoImageConfigDigest
@@ -127,6 +140,16 @@ func TestServiceResumeRequiresOriginalCleanStopAndFreshAuthority(t *testing.T) {
 								fixture["Mounts"].([]any)[0].(map[string]any)["Source"] = "/foreign"
 							case "exit error":
 								state["ExitCode"] = 1
+							}
+							if reads >= 4 {
+								switch fault {
+								case "recheck PID", "observe PID":
+									state["Pid"] = 457
+								case "recheck start", "observe start":
+									state["StartedAt"] = started.Add(time.Nanosecond).Format(time.RFC3339Nano)
+								case "recheck mount", "observe mount":
+									fixture["Mounts"].([]any)[0].(map[string]any)["Source"] = "/foreign"
+								}
 							}
 						}
 						if json.NewEncoder(w).Encode(fixture) != nil {
@@ -195,12 +218,69 @@ func TestServiceResumeRequiresOriginalCleanStopAndFreshAuthority(t *testing.T) {
 					t.Fatal("start replay")
 				}
 				out, err := capability.InspectRunning(context.Background())
-				if fault == "" {
+				if strings.HasPrefix(fault, "observe ") {
+					if err != nil || out.Start != start || out.Running.Creation != old.Creation {
+						t.Fatal("initial running evidence", err)
+					}
+					// Simulate expiration of the original start capability. A new
+					// observation must neither alter that deadline nor reenable POST.
+					expired := time.Now().UTC().Add(-time.Second)
+					capability.state.until = expired
+					observeUntil := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+					var authority ServiceResumeObservationAuthority = journal
+					switch fault {
+					case "observe closed":
+						c.Close()
+					case "observe nil":
+						authority = nil
+					case "observe expired":
+						observeUntil = expired.Truncate(time.Second)
+					case "observe too long":
+						observeUntil = time.Now().UTC().Add(6 * time.Minute).Truncate(time.Second)
+					}
+					err = capability.ReobserveRunning(context.Background(), observeUntil, authority)
+					if (err != nil) != (fault != "observe extended") || capability.state.until != expired || capability.state.acknowledged != start {
+						t.Fatal("read-only observation changed start custody", err)
+					}
+					if _, err := capability.Start(context.Background()); err == nil {
+						t.Fatal("fresh observation revived start")
+					}
+					if fault != "observe extended" {
+						journal.fault = ""
+						if capability.ReobserveRunning(context.Background(), time.Now().UTC().Add(time.Minute).Truncate(time.Second), journal) == nil {
+							t.Fatal("failed observation revived")
+						}
+					}
+				} else if fault == "" || strings.HasPrefix(fault, "recheck ") {
 					if err != nil || out.Start != start || out.Running.Creation != old.Creation || out.Running.ProviderStartedAt.Equal(old.ProviderStartedAt) || journal.starts != 1 || journal.running != 1 {
 						t.Fatal("running evidence", err)
 					}
+					checkCtx := context.Background()
+					if fault == "recheck owner" {
+						journal.fault = "revalidate"
+					}
+					if fault == "recheck cancel" {
+						cancel()
+						checkCtx = ctx
+					}
+					if fault == "recheck expiry" {
+						capability.state.until = time.Now().UTC().Add(-time.Second)
+					}
+					err = capability.RecheckRunning(checkCtx)
+					if (err != nil) != (fault != "") {
+						t.Fatal("recheck decision", err)
+					}
+					if fault != "" && capability.RecheckRunning(context.Background()) == nil {
+						t.Fatal("failed recheck revived")
+					}
 				} else if err == nil || out != (ServiceResumedReceipt{}) {
 					t.Fatal("failed resume returned proof")
+				}
+				if out.Schema == "" {
+					if capability.ReobserveRunning(context.Background(), time.Now().UTC().Add(time.Minute).Truncate(time.Second), journal) == nil ||
+						journal.observations != 0 {
+						t.Fatal("unproven running state acquired observation custody")
+					}
 				}
 				if startFail && start != (ServiceResumeReceipt{}) {
 					t.Fatal("failed start returned proof")

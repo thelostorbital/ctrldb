@@ -405,6 +405,8 @@ See [provisioning review](provisioning-review.md) for their flags and limits.
 ctrldb provision apply \
   --state-dir /absolute/private/operation-records \
   --host-runtime /absolute/path/to/reviewed-runtime-tree \
+  --controller-public-key /absolute/path/to/controller.pub \
+  --controller-agent-socket /absolute/path/to/agent.sock \
   --confirm-operation <operation ID from the approval> \
   --host-bootstrap <installer> --host-bootstrap-sha256 <sha256> \
   --host-release <release.tar> --host-release-key <key> \
@@ -414,6 +416,15 @@ ctrldb provision apply \
   --seconds <approved duration> --cost-month <YYYY-MM> \
   <every other forecast flag given to provision cost>
 ```
+
+The controller public-key file must contain one Ed25519 OpenSSH public key,
+already loaded into the explicitly selected SSH agent. CtrlDB checks signing
+before cloud mutation and enrolls that exact key. It does not create, import,
+export, remove, or automatically substitute agent keys. Closing the CLI's agent
+connection leaves the key loaded, so another process can use the same enrolled
+identity. Retain the original key and a way to reload it: an agent restart or
+key removal can make it unavailable, and CtrlDB will refuse operations requiring
+that enrollment. The public-key file alone cannot recover signing access.
 
 Apply is refused unless the binary was built with live apply authorized
 (`ctrldb version` reports it). It re-runs the complete `provision cost`
@@ -1032,3 +1043,125 @@ acceptance remains pending. Use `operation inspect --state-dir "$STATE"
 --operation "$GROWTH_OPERATION"` to check saved growth completion against its
 approval, resize evidence and filesystem receipts. This remains a local report;
 it cannot authorize a retry or establish current provider state.
+
+## Original VM inspection and maintenance consent
+
+Preparing a VM maintenance review needs authenticated host inspection. The
+temporary OS Login administrator certificate is an explicit, separately approved
+effect. First build an inspection proposal from the original local apply records:
+
+```sh
+ctrldb provision vm-inspection-review \
+  --state-dir "$STATE" --apply-operation "$APPLY_OPERATION" \
+  --operation "$INSPECTION_OPERATION" --account "$ACCOUNT" --project "$PROJECT" \
+  --gcloud "$GCLOUD" --output "$INSPECTION_REVIEW"
+```
+
+All paths must be absolute. This command reads local history and creates a review;
+it makes no provider requests. Inspect the target instance, original apply,
+administrator access level, proposed operation and credential window before
+recording local consent:
+
+```sh
+ctrldb provision vm-inspection-approve \
+  --review "$INSPECTION_REVIEW" --account "$ACCOUNT" --project "$PROJECT" \
+  --confirm-review "$INSPECTION_REVIEW_SHA256" \
+  --confirm-environment "$ENVIRONMENT" \
+  --confirm-operation "$INSPECTION_OPERATION" \
+  --accept-admin-certificate --approval-out "$INSPECTION_APPROVAL"
+```
+
+This consent permits inspection credential issuance only. A live-enabled build
+can then acquire the environment lock, revalidate original identity and access,
+issue the temporary credential, inspect the host and prepare a stop or restart
+review. Controller use of the credential is bounded to five minutes or its
+earlier actual expiry. The certificate lifetime returned by the provider is
+independently checked; a local controller deadline does not revoke a certificate.
+
+```sh
+ctrldb provision vm-review-prepare \
+  --inspection-approval "$INSPECTION_APPROVAL" --state-dir "$STATE" \
+  --recovery-operation "$RECOVERY_OPERATION" --operation "$VM_OPERATION" \
+  --action restart --workload "$WORKLOAD" \
+  --account "$ACCOUNT" --project "$PROJECT" --gcloud "$GCLOUD" \
+  --output "$VM_REVIEW"
+```
+
+The workload is explicit `VMMaintenanceWorkloadInputV1` JSON for the original
+apply and billing month. Preparation requires a verified recovery rehearsal,
+current running and retained-cost forecasts, and fresh provider and authenticated
+host observations. It records the actual review durably before verified lock
+release. It never stops or restarts the VM.
+
+On success, the command saves create-only `.running.json`, `.retained.json` and
+`.evidence.json` sidecars, followed by the review itself. An uncertain preparation
+or release returns exit 8, retains the operation records and does not publish a
+review bundle. A failed output write also returns exit 8 and preserves partial
+files; the message distinguishes a verified release from an uncertain release.
+Investigate the saved records before another operation.
+
+Inspect all four files before approving the VM action:
+
+```sh
+ctrldb provision vm-approve \
+  --review "$VM_REVIEW" \
+  --running-forecast "$VM_REVIEW.running.json" \
+  --retained-forecast "$VM_REVIEW.retained.json" \
+  --account "$ACCOUNT" --project "$PROJECT" \
+  --confirm-review "$VM_REVIEW_SHA256" --confirm-environment "$ENVIRONMENT" \
+  --confirm-operation "$VM_OPERATION" --confirm-action restart \
+  --accept-admin-certificate --accept-downtime --accept-pitr-gap \
+  --accept-recurring-charge \
+  --accept-manual-recovery --approval-out "$VM_APPROVAL"
+```
+
+`--accept-admin-certificate` explicitly permits temporary OS Login administrator
+certificates for the approved action: preparation access for stop/restart and
+recovery access after start/restart. Each credential has at most five minutes
+of controller use, clipped to its actual certificate expiry. These permissions
+are fixed steps covered by the approval hash; earlier approvals with a different
+step set must be recreated with explicit consent.
+
+`--accept-pitr-gap` is required when the review has PITR enabled. Consent is local,
+binds the exact action, review and forecast bytes, and does not renew expired
+evidence or establish execution admission. Stopping a VM retains billable
+storage and network resources. Execution must independently revalidate costs,
+identity, recovery, permissions and ownership.
+
+A live-enabled build can execute a reviewed restart with PITR enabled:
+
+```sh
+ctrldb provision vm-restart \
+  --approval "$VM_APPROVAL" \
+  --running-forecast "$VM_REVIEW.running.json" \
+  --retained-forecast "$VM_REVIEW.retained.json" --state-dir "$STATE" \
+  --account "$ACCOUNT" --project "$PROJECT" --gcloud "$GCLOUD" \
+  --controller-public-key "$CONTROLLER_PUBLIC_KEY" \
+  --controller-agent-socket "$CONTROLLER_AGENT_SOCKET" \
+  --max-recovery-bytes "$MAX_RECOVERY_BYTES"
+```
+
+The selected SSH-agent key must be the retained controller key from the original
+host enrollment. Select it through its public-key file and SSH-agent socket, and
+keep the agent available throughout the operation. `--max-recovery-bytes` is an explicit
+per-stage recovery-verification download limit from 1 through 1099511627776 bytes;
+choose it to cover the reviewed recovery objects and PITR window.
+
+Execution acquires the original environment lock, issues a preparation
+administrator certificate, fences host automation, verifies recovery bytes,
+stops the services and engine, and verifies provider stop/start by original
+instance identity. It then issues a different short-lived certificate and
+verifies host, service, PITR and recovery protection before releasing ownership.
+Each SSH transport is bounded by its own credential expiry; credential rotation
+does not extend the approval or operation deadline. Credential evidence remains
+bound to the operation through final release.
+
+Local input and approval failures use the normal usage and precondition exits.
+A lifecycle error or unverified release returns exit 8 and preserves the journals
+and any retained lock. Do not retry an uncertain operation; investigate the records
+and follow the incident procedure. Success requires verified recovery and
+verified ownership release. Stop-only and start-only execution commands are not
+exposed. Only the first maintenance operation on the original deployment is
+supported; a second operation is refused because completed-journal rollover is
+not implemented. Preserve completed journals. Live-provider restart acceptance
+remains pending.

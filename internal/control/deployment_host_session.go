@@ -4,6 +4,7 @@ package control
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"io"
 	"time"
@@ -27,7 +28,7 @@ type DeploymentHostGate interface {
 type DeploymentHostSessionOptions struct {
 	Owner         *DeploymentOwnership
 	RunnerInput   []byte
-	ControllerKey ed25519.PrivateKey
+	ControllerKey crypto.Signer
 	Directory     StateDirectory
 	Gate          DeploymentHostGate
 	Clock         func() time.Time
@@ -99,7 +100,7 @@ type RestoreHostGate interface {
 type RestoreHostSessionOptions struct {
 	Owner         *DeploymentOwnership
 	RunnerInput   []byte
-	ControllerKey ed25519.PrivateKey
+	ControllerKey crypto.Signer
 	Directory     StateDirectory
 	Gate          RestoreHostGate
 	Clock         func() time.Time

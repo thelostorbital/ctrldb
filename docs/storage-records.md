@@ -1057,7 +1057,8 @@ commands must use its new request digest. Replays, changed keys, reordered stage
 expiry or ambiguous host results permanently revoke that in-memory session while
 preserving its fence. The internal `stop-services` command follows the provider
 boundary; the agent exposes it through the fixed signed
-`run-maintenance-session` stream. Controller SSH orchestration remains incomplete.
+`run-maintenance-session` stream. The GCP restart coordinator drives this stream
+under continuous ownership monitoring.
 `maintenance/pitr-bytes.verified.json` may follow only when the controller sends
 one fresh independently downloaded object-generation receipt for that exact
 bridge input. The host matches the enrolled PBM bucket and prefix, object name,
@@ -1141,6 +1142,71 @@ maintenance fence. No retry, repair, unit disablement, VM operation or fence
 release is implied. This engine stage is internal to the signed agent stream;
 no public VM-operation CLI is enabled.
 
+The signed `finish` command now writes `maintenance/stop.completed.json` only
+after both engine units have verified successful stop outcomes. This create-only
+seal binds the stopped kernel boot ID, original boot authorization, engine
+recipe, exact canonical maintenance request, and hashes of every prerequisite,
+refresh, service-stop and engine-stop record. The host checks native custody,
+live ownership and the complete journal around the write. Missing, changed or
+partial evidence refuses the seal; an uncertain write is never retried.
+
+The stop seal remains part of the maintenance fence. It does not authorize
+startup or prove database recovery. Post-boot resume must authenticate fresh
+authority, verify the original resources and a different kernel boot, and
+complete the recovery protocol before automation can resume.
+
+The private host resume implementation records a separate create-only
+`maintenance-resume/` directory. Its ordered stages are `intent`,
+`engine-completed`, `mongo-intent`, `mongo-acknowledged`, `mongo-started`,
+`pbm-intent`, `pbm-acknowledged`, `pbm-started`, `health`, `pitr-intent`,
+`pitr-completed`, `recovered-health`, `completion-health`, and `complete`.
+Each filename begins with its two-digit zero-based stage index. Up to 64
+`request-refresh.NNN.json` records preserve continuous signed-request renewal;
+each names the preceding stage and request. Neither renewal nor later health
+observations change earlier records or extend the original start authority.
+
+Before PITR is enabled again, the controller must independently verify the
+original recovery bytes and current provider protection. The recovered-health
+record then identifies contiguous coverage through the new PITR epoch and a
+fresh observation of the original bridge. Final controller proofs cover the
+home and DR bytes for that window. A separate completion-health probe observes
+the database, original processes, TLS and unchanged PITR configuration after
+those proofs, preserving at least the verified coverage. Only then can the
+new boot journal complete. The terminal resume record binds every preceding
+stage and refresh, the original stop seal, and the exact completed boot journal.
+
+Ordinary automation recognizes this completed fence only when its caller
+supplies an independently verified boot-authorization digest. The reader reloads
+the matching signed enrollment, original services and backup target, and checks
+the semantics of the complete stop/resume history and boot records. Hashes or
+stage filenames alone are insufficient. Missing, foreign, partial, changed or
+unrecognized records remain fenced, including an orphaned resume directory
+whose original stop journal disappeared. Recognition is historical; the actor
+still requires its own current native admission, boot authorization, automation
+gate and released cloud ownership. No journal is deleted.
+
+These host components are locally tested but not yet live-verified on Linux.
+The host now accepts a separate signed post-boot stream through the fixed
+`run-maintenance-resume-session` agent command, using the same root Linux AMD64,
+release trust and original enrolled stack checks as preparation. Recovery has
+distinct challenge, command, envelope and result schemas and its own signing
+domain; preparation commands cannot be replayed into recovery.
+The ordered commands are `resume-begin`, `resume-engine`, `resume-services`,
+`resume-health`, `resume-pitr`, `resume-recovered-health`,
+`resume-completion-health`, `resume-complete-boot`, `resume-complete`, and
+`finish`. A pending recovered-health receipt stays at that stage, with at most
+64 probes. Refreshes remain bound to the same live acquisition and are refused
+after completion health. The terminal `finish` acknowledges the preceding
+completion result without repeating the seal write; disconnect still cancels
+the active step before closing retained custody. Admission alone creates no
+recovery intent or native mutation authority.
+
+Controller SSH recovery orchestration is implemented and covered by SDK
+integration tests. The public lifecycle CLI and live Linux acceptance remain
+unfinished. The current stack journal supports one maintenance
+operation; a second operation is refused because completed-journal rollover
+has not been implemented.
+
 The internal maintenance stream uses a four-byte big-endian length prefix around
 canonical signed envelopes and results. Admission and command messages have
 separate size limits checked before allocation. One reader watches for EOF,
@@ -1156,7 +1222,8 @@ host handles while leaving the maintenance fence and cloud ownership untouched;
 it is not a VM-operation result or a fence-release permit. The fixed agent
 command `run-maintenance-session` requires root Linux AMD64,
 stamped release trust, an original root-owned stack and the enrolled controller
-key pin. Controller SSH orchestration is not yet exposed.
+key pin. The Go restart API supplies the controller orchestration; a CLI is
+not yet exposed.
 
 The maintenance SSH transport opens only the fixed agent stream, behind the
 original-VM control-read check. It snapshots the enrolled controller key,
@@ -1216,7 +1283,43 @@ and a matching first oplog chunk, and rejects stale or reordered observations.
 It retains the authenticated verification input for subsequent independent
 object-byte checks; accepting the metadata does not authorize a stop.
 
-The remaining stage receipt validation, recovery/provider coordination, automatic
-refresh during provider reads, VM stop/start, guarded resume and the public
-VM-operation CLI remain incomplete. The internal
-controller boundary supplies no implicit recovery authority to its callbacks.
+The restart coordinator validates the remaining preparation and recovery
+receipts, independently downloads generation-pinned recovery bytes from home
+and DR storage, refreshes signed requests when needed, and performs one STOP
+and one START with durable request, response and readback records. Ambiguous
+STOP prevents START. Post-start completion requires fresh PITR coverage and
+independent byte verification after PITR resumes. Provider RUNNING alone is
+insufficient.
+
+`RestartOwnedOriginalVM` returns the exact
+`deployment-vm-maintenance-<operation>-host.restart-completed.json` bytes and
+retains the caller's ownership. Its separate resume journal uses
+`deployment-vm-maintenance-<operation>-host-resume.*.json`.
+`RestartOriginalVM` wraps the same coordinator with original-storage ownership
+acquisition and verified release. Both APIs require previously issued host
+credentials; neither implicitly issues credentials.
+
+Release requires a private completion capability constructed by the running
+coordinator. It rechecks both controller journals and the original history before
+and after observing ownership. A saved completion or terminal-intent file cannot
+reconstruct that authority. The storage release gate checks it again around
+fresh provider reads and bounds the write by both the recovery-proof deadline
+and the final health observation's 30-second freshness limit.
+
+The lifecycle writes
+`deployment-operation-<operation>.deployment-terminal-intent.json` before
+release, binding the exact restart result. Verified release is followed by
+`deployment-terminal-result.json` with schema
+`OriginalVMRestartLifecycleCompletedV1`, the released provider descriptor and
+hash, and the restart evidence. The API's `Released` flag becomes true only
+after that record is durable. The result embedded in the terminal record is the
+pre-release result bound by the intent; its `released` flag remains false.
+An uncertain release writes `deployment-terminal-uncertain.json` and returns an
+error with `Released` false, even when restart completion evidence is available.
+Failures stop local ownership maintenance, preserve the remote lock state and
+all journals, and do not authorize a retry.
+
+SDK tests cover successful release, corrupt recovered DR bytes, changed resume
+journals, and uncertain release responses. These fixtures do not establish
+native-host or live-cloud acceptance. Credential issuance, the public
+VM-operation CLI, and live acceptance remain unfinished.

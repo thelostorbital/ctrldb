@@ -16,9 +16,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 )
 
-func engineStopJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenanceEngineStopIntentRecord) {
+func engineStopJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *os.Root, *os.Root, maintenanceEngineStopIntentRecord) {
 	t.Helper()
-	s, root, dir, _ := serviceStopJournalFixture(t)
+	s, root, dir, _ := serviceStopJournalFixture(t, action...)
 	writeServiceStopFixture(t, s, 0, 3)
 	_, _, last := writeServiceStopFixture(t, s, 1, 3)
 	layout, err := hostlayout.New("/opt/ctrldb-example", "/srv/example-data")

@@ -26,7 +26,7 @@ type maintenanceSSHPeer struct {
 	entered  chan struct{}
 }
 
-func maintenanceSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthorization, key ed25519.PrivateKey, fault string) (net.Conn, Request, *maintenanceSSHPeer) {
+func maintenanceSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthorization, key ed25519.PrivateKey, fault string, resume ...bool) (net.Conn, Request, *maintenanceSSHPeer) {
 	t.Helper()
 	host, user := signer(t), signer(t)
 	config := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
@@ -76,7 +76,7 @@ func maintenanceSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthoriz
 				peer.requests.Add(1)
 				peer.command <- command.Command
 				_ = req.Reply(true, nil)
-				code := serveMaintenanceSSHFixture(ch, key, fault, peer)
+				code := serveMaintenanceSSHFixture(ch, key, fault, peer, len(resume) == 1 && resume[0])
 				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
 				_ = ch.Close()
 				return
@@ -101,7 +101,7 @@ func maintenanceSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthoriz
 	return conn, access, peer
 }
 
-func serveMaintenanceSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault string, peer *maintenanceSSHPeer) uint32 {
+func serveMaintenanceSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault string, peer *maintenanceSSHPeer, resume bool) uint32 {
 	signed, err := hostoperation.ReadMaintenanceMessage(ch, hostoperation.MaxMaintenanceEnvelopeBytes)
 	if err != nil {
 		return 1
@@ -116,7 +116,12 @@ func serveMaintenanceSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault st
 		return 1
 	}
 	challenge := hostoperation.MaintenanceChallenge{Schema: "HostMaintenanceChallengeV1", OperationID: review.OperationID, RequestSHA256: bootstrapDigest(envelope.Request), Nonce: strings.Repeat("a", 64), IssuedAt: time.Now().UTC(), ValidUntil: request.ValidUntil}
+	if resume {
+		challenge.Schema = "HostMaintenanceResumeChallengeV1"
+	}
 	switch fault {
+	case "challenge mode":
+		challenge.Schema = "HostMaintenanceChallengeV1"
 	case "challenge request":
 		challenge.RequestSHA256 = strings.Repeat("f", 64)
 	case "challenge nonce":
@@ -135,13 +140,18 @@ func serveMaintenanceSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault st
 	}
 	previous := bootstrapDigest(raw)
 	stage, sequence := 0, uint64(0)
+	probes := 0
 	for {
 		signed, err = hostoperation.ReadMaintenanceMessage(ch, hostoperation.MaxMaintenanceCommandBytes)
 		if err != nil {
 			return 1
 		}
-		command, digest, err := hostoperation.VerifyMaintenanceCommand(signed, key.Public().(ed25519.PublicKey), time.Now().UTC())
-		if err != nil || command.PreviousSHA256 != previous || command.Sequence != sequence+1 || !hostoperation.MaintenanceCommandAllowed(stage, command.Kind) {
+		verify, allowed := hostoperation.VerifyMaintenanceCommand, hostoperation.MaintenanceCommandAllowed
+		if resume {
+			verify, allowed = hostoperation.VerifyMaintenanceResumeCommand, hostoperation.MaintenanceResumeCommandAllowed
+		}
+		command, digest, err := verify(signed, key.Public().(ed25519.PublicKey), time.Now().UTC())
+		if err != nil || command.PreviousSHA256 != previous || command.Sequence != sequence+1 || !allowed(stage, command.Kind) {
 			return 1
 		}
 		peer.calls.Add(1)
@@ -176,7 +186,27 @@ func serveMaintenanceSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault st
 			Kind string `json:"kind"`
 		}{command.Kind})
 		result := hostoperation.MaintenanceCommandResult{Schema: "HostMaintenanceCommandResultV1", OperationID: command.OperationID, RequestSHA256: requestSHA, ChallengeNonce: command.ChallengeNonce, Sequence: command.Sequence, CommandSHA256: digest, Kind: command.Kind, Receipt: receipt, CompletedAt: time.Now().UTC()}
+		pending := false
+		if resume {
+			result.Schema = "HostMaintenanceResumeCommandResultV1"
+			if command.Kind == "resume-recovered-health" {
+				probes++
+				pending = probes == 1 || fault == "always pending"
+				result.Receipt = []byte(`{"pending":false,"health":{}}`)
+				if pending {
+					result.Receipt = []byte(`{"pending":true,"health":null}`)
+				}
+				if fault == "pending with health" {
+					result.Receipt = []byte(`{"pending":true,"health":{}}`)
+				}
+				if fault == "ready without health" {
+					result.Receipt = []byte(`{"pending":false,"health":null}`)
+				}
+			}
+		}
 		switch fault {
+		case "result mode":
+			result.Schema = "HostMaintenanceCommandResultV1"
 		case "result request":
 			result.RequestSHA256 = strings.Repeat("f", 64)
 		case "result command":
@@ -204,7 +234,7 @@ func serveMaintenanceSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault st
 			return 1
 		}
 		previous, sequence = bootstrapDigest(raw), command.Sequence
-		if command.Kind != "refresh" {
+		if command.Kind != "refresh" && !pending {
 			stage++
 		}
 	}
@@ -216,7 +246,11 @@ func signMaintenanceTransportCommand(t *testing.T, key ed25519.PrivateKey, comma
 	if err != nil {
 		t.Fatal(err)
 	}
-	signed, err := json.Marshal(hostoperation.MaintenanceCommandEnvelope{Schema: "HostMaintenanceCommandEnvelopeV1", Command: raw, Signature: ed25519.Sign(key, hostoperation.MaintenanceCommandSigningBytes(raw))})
+	schema, signing := "HostMaintenanceCommandEnvelopeV1", hostoperation.MaintenanceCommandSigningBytes
+	if command.Schema == "HostMaintenanceResumeCommandV1" {
+		schema, signing = "HostMaintenanceResumeCommandEnvelopeV1", hostoperation.MaintenanceResumeCommandSigningBytes
+	}
+	signed, err := json.Marshal(hostoperation.MaintenanceCommandEnvelope{Schema: schema, Command: raw, Signature: ed25519.Sign(key, signing(raw))})
 	if err != nil {
 		t.Fatal(err)
 	}

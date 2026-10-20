@@ -49,6 +49,7 @@ func currentMaintenanceRouteFrom(t *testing.T, r *diskGrowthRecovery, snapshot g
 	oplog := snapshot.Objects[1]
 	oplog.Name = snapshot.Prefix + m.Replsets[0].OplogName + "/one.s2"
 	oplog.Size = "100"
+	oplog.CRC32C = pitrTestCRC(bytes.Repeat([]byte("x"), 100))
 	snapshot.Objects = append(snapshot.Objects, oplog)
 	slices.SortFunc(snapshot.Objects, func(a, b RestoreObject) int { return strings.Compare(a.Name, b.Name) })
 	if _, err := parseGrowthStorage(growthSourceJSON(t, snapshot), snapshot.growthStorageTarget, now); err != nil {

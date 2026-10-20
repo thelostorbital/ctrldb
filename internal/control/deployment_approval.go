@@ -26,6 +26,7 @@ type DeploymentApproval struct {
 	restore         *provision.RestoreReview
 	growth          *provision.DiskGrowthReview
 	maintenance     *provision.VMMaintenanceReview
+	inspection      *provision.HostInspectionReview
 }
 type deploymentApprovalRecord struct {
 	Schema             string                    `json:"schema"`
@@ -185,6 +186,16 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&r) != nil {
 		return fail()
+	}
+	if r.WorkflowID == domain.HostInspectionWorkflowID {
+		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
+			return fail()
+		}
+		expected, err := PrepareHostInspectionApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
+		if err != nil || !bytes.Equal(expected.document, raw) {
+			return fail()
+		}
+		return expected, nil
 	}
 	if r.WorkflowID == domain.VMMaintenanceWorkflowID {
 		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {

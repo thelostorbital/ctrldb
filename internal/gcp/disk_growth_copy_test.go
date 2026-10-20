@@ -60,8 +60,8 @@ func growthRecoveryCopies(t *testing.T, s *diskGrowthSource, a control.Deploymen
 	chunk := prefix + "pbmPitr/" + replica + "/" + start.Format("20060102") + "/" + start.Format("20060102150405") + "-0." + start.Add(2*time.Minute).Format("20060102150405") + "-0.oplog.s2"
 	listing := growthRestoreCopyListing{"RestoreCopyListingV1", []RestoreObject{
 		{Bucket: review.Source.Bucket, Name: review.Backup.MetadataObject, Size: object.Size, CRC32C: object.CRC32C, Generation: review.Backup.MetadataGeneration, TimeCreated: review.Backup.MetadataCreated},
-		{Bucket: review.Source.Bucket, Name: prefix + review.Backup.Name + "/" + replica + "/metadata.json", Size: "400", CRC32C: "AAAAAA==", Generation: "457", TimeCreated: review.Backup.MetadataCreated.Add(-time.Second)},
-		{Bucket: review.Source.Bucket, Name: chunk, Size: "500", CRC32C: "AAAAAA==", Generation: "458", TimeCreated: review.Backup.MetadataCreated},
+		{Bucket: review.Source.Bucket, Name: prefix + review.Backup.Name + "/" + replica + "/metadata.json", Size: "400", CRC32C: pitrTestCRC(bytes.Repeat([]byte("x"), 400)), Generation: "457", TimeCreated: review.Backup.MetadataCreated.Add(-time.Second)},
+		{Bucket: review.Source.Bucket, Name: chunk, Size: "500", CRC32C: pitrTestCRC(bytes.Repeat([]byte("x"), 500)), Generation: "458", TimeCreated: review.Backup.MetadataCreated},
 	}, int64(len(metadata)) + 900}
 	verified := growthRestoreCopyVerified{Schema: "RestoreCopyVerifiedV1"}
 	opPrefix := "deployment-operation-" + review.OperationID

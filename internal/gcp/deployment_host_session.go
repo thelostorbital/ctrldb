@@ -157,7 +157,6 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 	}
 	key := e.controllerKey()
 	progress, err = control.RunDeploymentHostSession(sessionCtx, control.DeploymentHostSessionOptions{Owner: p.owner.binding, RunnerInput: e.runner, ControllerKey: key, Directory: directory, Gate: s, Clock: c.clock, Stream: stream, PITR: verifier})
-	clear(key)
 	cancel()
 	<-collected
 	outcomeErr := a.journal.write("outcome", struct {

@@ -13,9 +13,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
-func routeBytesJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenanceRouteBytesRecord) {
+func routeBytesJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *os.Root, *os.Root, maintenanceRouteBytesRecord) {
 	t.Helper()
-	s, root, dir, pitr := bytesJournalFixture(t)
+	s, root, dir, pitr := bytesJournalFixture(t, action...)
 	file, err := s.writeMaintenanceStageFile(maintenanceBytesName, pitr)
 	if err != nil {
 		t.Fatal(err)

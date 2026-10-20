@@ -4,10 +4,13 @@ package gcp
 
 import (
 	"context"
+	"crypto"
+	"crypto/rand"
 	"errors"
 	"fmt"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
@@ -27,6 +30,10 @@ type DeploymentApplyOptions struct {
 	Archive    []byte
 	Key        []byte
 	Runtime    hosttransport.RuntimePayload
+	// The caller must retain ControllerKey for later maintenance. The pin
+	// identifies the explicitly selected raw Ed25519 public key.
+	ControllerKey       crypto.Signer
+	ControllerKeySHA256 string
 	// Progress receives the name of each stage before it starts. It is
 	// operator output only and never influences control flow.
 	Progress func(stage string)
@@ -55,6 +62,14 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 	// A long operation reuses recent identity checks (owner decision 2026-10-12).
 	c.reuseIdentities()
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || o.Runtime == nil || len(o.Executable) == 0 || len(o.Archive) == 0 || len(o.Key) == 0 || o.Version == "" {
+		return result, errDeploymentApply
+	}
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return result, errDeploymentApply
+	}
+	proof := append([]byte("CtrlDBControllerEnrollmentV1\x00"+o.Approval.Scope().EnvelopeSHA256+"\x00"), nonce[:]...)
+	if _, err := controllerkey.Sign(o.ControllerKey, o.ControllerKeySHA256, proof); err != nil || ctx.Err() != nil {
 		return result, errDeploymentApply
 	}
 	progress := func(stage string) {
@@ -100,7 +115,9 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 		{"credential escrow", r.createEscrow},
 		{"protected backup storage", r.createBackupStorage},
 		{"host metric grant", r.createHostMetrics},
-		{"controller enrollment", r.enrollHost},
+		{"controller enrollment", func(ctx context.Context) ([]byte, error) {
+			return r.enrollHost(ctx, o.ControllerKey, o.ControllerKeySHA256)
+		}},
 	}
 	for _, stage := range stages {
 		progress(stage.name)

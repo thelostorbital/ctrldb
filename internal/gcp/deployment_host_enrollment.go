@@ -5,7 +5,7 @@ package gcp
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -15,6 +15,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
@@ -42,7 +43,7 @@ type deploymentHostEnrollment struct {
 	metrics         control.DeploymentHostMetricsEvidence
 	metricsJSON     []byte
 	expires         time.Time
-	controllerKey   func() ed25519.PrivateKey
+	controllerKey   func() crypto.Signer
 	public          []byte
 	runner, payload []byte
 	request         hosttransport.EnrollmentRequest
@@ -70,11 +71,15 @@ func (s *deploymentHostEnrollment) priorUnchanged() bool {
 	return v != nil && v.priorUnchanged() && v.access.journal != nil && v.access.journal.unchanged() && len(s.volume) != 0 && bytes.Equal(v.access.journal.records["verified"].data, s.volume)
 }
 
-// enrollHost binds one new controller key to the original installed host and
+// enrollHost binds the explicitly selected controller key to the original installed host and
 // verified volume. No saved receipt can reconstruct this in-memory authority.
 // Enrollment alone does not authorize database initialization.
-func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context) (response []byte, err error) {
+func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context, key crypto.Signer, expectedPin string) (response []byte, err error) {
 	if r == nil || r.provider == nil || ctx == nil || ctx.Err() != nil {
+		return nil, errDeploymentHostEnrollment
+	}
+	public, keyErr := controllerkey.PublicKey(key)
+	if keyErr != nil || backupHash(public) != expectedPin {
 		return nil, errDeploymentHostEnrollment
 	}
 	p := r.provider
@@ -121,12 +126,8 @@ func (r *approvedDeploymentPrerequisites) enrollHost(ctx context.Context) (respo
 	nonce[6], nonce[8] = (nonce[6]&15)|64, (nonce[8]&63)|128
 	a.requestID = fmt.Sprintf("%x-%x-%x-%x-%x", nonce[:4], nonce[4:6], nonce[6:8], nonce[8:10], nonce[10:])
 	a.pin = p.hostInstaller.pin
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, err
-	}
 	s.public = bytes.Clone(public)
-	s.controllerKey = func() ed25519.PrivateKey { return bytes.Clone(private) }
+	s.controllerKey = func() crypto.Signer { return key }
 	owner, workErr := control.DuringDeploymentHostInstallation(ctx, p.owner.binding, approval, r.HostReadBinding, a.deadline, s.enroll)
 	response, _ = json.Marshal(s.outcome)
 	if workErr != nil {

@@ -84,8 +84,12 @@ type maintenancePauseAuthority struct {
 }
 
 func (a *maintenancePauseAuthority) BeforePBMPITRMaintenance(ctx context.Context, intent hostmongo.PBMPITRMaintenanceIntent) error {
+	if a == nil {
+		return ErrMaintenanceRequest
+	}
 	s := a.session
-	if s == nil || a.intent != nil || intent.Previous != a.previous || intent.Enabled || s.revalidate(ctx) != nil || s.database.recheck(ctx) != nil {
+	if s == nil || a.intent != nil || !sameFreshMaintenanceConfiguration(a.previous, intent.Previous, time.Now().UTC()) ||
+		intent.Enabled || s.revalidate(ctx) != nil || s.database.recheck(ctx) != nil {
 		return ErrMaintenanceRequest
 	}
 	s.mu.Lock()
@@ -107,6 +111,20 @@ func (a *maintenancePauseAuthority) BeforePBMPITRMaintenance(ctx context.Context
 	copy := intent
 	a.intent = &copy
 	return nil
+}
+
+// The conditional maintenance writer independently rereads the configuration.
+// Its observation time/cluster clock can advance, while every configuration
+// field (including epoch, document bytes and enabled state) must stay identical.
+func sameFreshMaintenanceConfiguration(previous, current hostmongo.PBMPITRMaintenanceState, now time.Time) bool {
+	old, next := previous.Storage, current.Storage
+	if previous.Enabled != current.Enabled || !databaseHealthFresh(old.ObservedAt, now) ||
+		!databaseHealthFresh(next.ObservedAt, now) || next.ObservedAt.Before(old.ObservedAt) ||
+		!timestampAtLeast(next.ClusterTime, old.ClusterTime) {
+		return false
+	}
+	next.ClusterTime, next.ObservedAt = old.ClusterTime, old.ObservedAt
+	return next == old
 }
 
 func (a *maintenancePauseAuthority) RevalidatePBMPITRMaintenance(ctx context.Context, intent hostmongo.PBMPITRMaintenanceIntent) error {
@@ -166,7 +184,7 @@ func (s *maintenanceSession) writeMaintenanceStageFile(name string, value any) (
 	if err != nil {
 		return nil, ErrMaintenanceRequest
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	if writeStageRecord(dir, name, value) != nil {
 		return nil, ErrMaintenanceRequest
 	}

@@ -109,7 +109,7 @@ func verifyConnectedEscrow(t *testing.T, result *approvedDeploymentPrerequisites
 		if _, err := result.createEscrow(context.Background()); err == nil {
 			t.Fatal("escrow retried after uncertainty")
 		}
-		if _, err := result.enrollHost(context.Background()); err == nil {
+		if _, err := enrollFixtureHost(t, result); err == nil {
 			t.Fatal("enrollment admitted without verified escrow")
 		}
 		return false

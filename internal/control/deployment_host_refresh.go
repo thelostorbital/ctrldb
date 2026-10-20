@@ -49,7 +49,10 @@ func (a *deploymentHostAdmission) IssueOwnership(ctx context.Context, claim, ori
 	if err != nil || len(document) > 4096 || !now.Before(until) {
 		return nil, nil, a.fail()
 	}
-	signature := a.sign(document)
+	signature, err := a.signCurrent(ctx, document, evidence, authorizedUntil)
+	if err != nil {
+		return nil, nil, err
+	}
 	if ctx.Err() != nil || !evidence.FreshAt(a.clock().UTC()) || !a.clock().UTC().Before(until) || !a.clock().UTC().Before(a.until) {
 		return nil, nil, a.fail()
 	}

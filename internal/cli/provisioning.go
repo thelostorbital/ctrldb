@@ -19,6 +19,20 @@ type ProvisioningObserver interface {
 }
 
 func (run *invocation) provisioning(args []string) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "vm-inspection-review":
+			return run.provisioningVMInspectionReview(args[1:])
+		case "vm-inspection-approve":
+			return run.provisioningVMApprove(args[1:], true)
+		case "vm-review-prepare":
+			return run.provisioningVMReviewPrepare(args[1:])
+		case "vm-restart":
+			return run.provisioningVMRestart(args[1:])
+		case "vm-approve":
+			return run.provisioningVMApprove(args[1:], false)
+		}
+	}
 	if len(args) > 0 && args[0] == "grow-review" {
 		return run.provisioningGrowthReview(args[1:])
 	}
@@ -71,7 +85,7 @@ func (run *invocation) provisioning(args []string) int {
 		return run.showProvisioning(args[1:])
 	}
 	if len(args) == 0 || (args[0] != "preflight" && args[0] != "inventory" && args[0] != "plan") {
-		run.errorf("usage: ctrldb provision <preflight|inventory|plan|show|approve|cost|apply|verify|teardown-review|teardown|restore-review|restore|grow-review|grow-approve|grow-execute|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
+		run.errorf("usage: ctrldb provision <preflight|inventory|plan|show|approve|cost|apply|verify|teardown-review|teardown|restore-review|restore|grow-review|grow-approve|grow-execute|vm-inspection-review|vm-inspection-approve|vm-review-prepare|vm-approve|vm-restart|check-network|check-disks|escrow-readers|escrow-audit|notification-channels>; run ctrldb help for flags")
 		return ExitUsage
 	}
 	set := newFlagSet("provision "+args[0], run.stderr)

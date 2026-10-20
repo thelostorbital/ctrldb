@@ -19,19 +19,22 @@ import (
 // maintenance stream before its concrete host method can run. The controller
 // must separately retain approval, continuous ownership and provider custody.
 type maintenanceProtocol struct {
-	mu        sync.Mutex
-	root      *os.Root
-	key       ed25519.PublicKey
-	keyInfo   os.FileInfo
-	pin       string
-	request   ParsedMaintenanceRequest
-	challenge MaintenanceChallenge
-	previous  string
-	sequence  uint64
-	stage     int
-	failed    bool
-	session   *maintenanceSession
-	execute   func(context.Context, MaintenanceCommand) (any, error)
+	mu            sync.Mutex
+	root          *os.Root
+	key           ed25519.PublicKey
+	keyInfo       os.FileInfo
+	pin           string
+	request       ParsedMaintenanceRequest
+	challenge     MaintenanceChallenge
+	previous      string
+	sequence      uint64
+	stage         int
+	failed        bool
+	session       *maintenanceSession
+	resumeMode    bool
+	resumeSession *maintenanceResumeSession
+	resumeProbes  int
+	execute       func(context.Context, MaintenanceCommand) (any, error)
 }
 
 func newMaintenanceProtocol(root *os.Root, releaseKey []byte, version, pin string, signed []byte, now time.Time) (*maintenanceProtocol, error) {
@@ -90,7 +93,11 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 	if ctx == nil || ctx.Err() != nil || p.failed || p.execute == nil || !p.request.fresh(now) || !p.keyUnchanged() {
 		return fail()
 	}
-	command, digest, err := VerifyMaintenanceCommand(raw, p.key, now)
+	verify := VerifyMaintenanceCommand
+	if p.resumeMode {
+		verify = VerifyMaintenanceResumeCommand
+	}
+	command, digest, err := verify(raw, p.key, now)
 	if err != nil || command.OperationID != p.request.review.OperationID || command.RequestSHA256 != p.request.SHA256() ||
 		command.ChallengeNonce != p.challenge.Nonce || command.Sequence != p.sequence+1 || command.PreviousSHA256 != p.previous ||
 		command.IssuedAt.Before(p.challenge.IssuedAt) || command.ValidUntil.After(p.request.request.ValidUntil) || !p.accepts(command.Kind) {
@@ -116,24 +123,40 @@ func (p *maintenanceProtocol) dispatch(ctx context.Context, raw []byte) (Mainten
 		}
 		p.request = next
 	}
+	pending := false
+	if p.resumeMode && command.Kind == "resume-recovered-health" {
+		probe, ok := receipt.(maintenanceResumeHealthProbe)
+		if !ok || probe.Pending != (probe.Health == nil) || p.resumeProbes >= 64 {
+			return fail()
+		}
+		p.resumeProbes++
+		pending = probe.Pending
+	}
 	document, err := json.Marshal(receipt)
 	if err != nil || len(document) == 0 || len(document) > 16384 {
 		return fail()
 	}
 	result := MaintenanceCommandResult{"HostMaintenanceCommandResultV1", command.OperationID, p.request.SHA256(), p.challenge.Nonce,
 		command.Sequence, digest, command.Kind, document, completed}
+	if p.resumeMode {
+		result.Schema = "HostMaintenanceResumeCommandResultV1"
+	}
 	resultRaw, err := json.Marshal(result)
 	if err != nil {
 		return fail()
 	}
 	p.previous, p.sequence = maintenanceDigest(resultRaw), command.Sequence
-	if command.Kind != "refresh" {
+	if command.Kind != "refresh" && !pending {
 		p.stage++
 	}
 	return result, nil
 }
 
 func (p *maintenanceProtocol) accepts(kind string) bool {
+	if p.resumeMode {
+		return MaintenanceResumeCommandAllowed(p.stage, kind) &&
+			(kind != "resume-recovered-health" || p.resumeProbes < 64)
+	}
 	return MaintenanceCommandAllowed(p.stage, kind)
 }
 
@@ -150,6 +173,10 @@ func MaintenanceCommandAllowed(stage int, kind string) bool {
 // Caller holds p.mu. Closing capabilities never clears the durable fence.
 func (p *maintenanceProtocol) loseAuthority() {
 	p.failed = true
+	if p.resumeSession != nil {
+		p.resumeSession.close()
+		p.resumeSession = nil
+	}
 	if p.session != nil {
 		p.session.mu.Lock()
 		p.session.failed = true
@@ -227,22 +254,14 @@ func (p *maintenanceProtocol) executeHost(ctx context.Context, releaseKey []byte
 	case "stop-engine":
 		return s.stopEngine(ctx)
 	case "finish":
-		if s.revalidate(ctx) != nil {
-			return nil, ErrMaintenanceRequest
-		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !s.engineStopAttempted || s.engineStopFiles[1][2] == nil || s.checkJournal() != nil {
-			return nil, ErrMaintenanceRequest
-		}
-		var completed maintenanceEngineStopOutcomeRecord
-		if !decodeAutomationRecord(s.engineStopFiles[1][2].data, &completed) || completed.Receipt.Result != "done" || !completed.Receipt.StoppedVerified {
+		seal, err := s.finishStoppedMaintenance(ctx)
+		if err != nil {
 			return nil, ErrMaintenanceRequest
 		}
 		return struct {
 			Schema        string `json:"schema"`
 			JournalSHA256 string `json:"journalSHA256"`
-		}{"HostMaintenanceSessionFinishedV1", maintenanceDigest(s.engineStopFiles[1][2].data)}, nil
+		}{"HostMaintenanceSessionFinishedV1", seal}, nil
 	default:
 		return nil, ErrMaintenanceRequest
 	}

@@ -76,6 +76,7 @@ func (s *maintenanceControllerSession) begin(until time.Time) error {
 			!receipt.Matches(request, authorization, started, result.CompletedAt) || !receipt.Matches(request, authorization, started, s.clock().UTC()) {
 			return errVMMaintenanceSession
 		}
+		s.fenceAcknowledged = true
 		return nil
 	})
 	return err
@@ -98,7 +99,7 @@ func (s *maintenanceControllerSession) refresh(signed []byte, until time.Time) e
 	previous, started := s.request, s.last
 	var envelope hostoperation.MaintenanceEnvelope
 	if !canonicalGrowthRecord(signed, &envelope) || envelope.Schema != "HostVMMaintenanceEnvelopeV1" ||
-		len(envelope.Signature) != ed25519.SignatureSize || !ed25519.Verify(s.key.Public().(ed25519.PublicKey), hostoperation.MaintenanceSigningBytes(envelope.Request), envelope.Signature) {
+		len(envelope.Signature) != ed25519.SignatureSize || !ed25519.Verify(s.public, hostoperation.MaintenanceSigningBytes(envelope.Request), envelope.Signature) {
 		s.failed = true
 		s.mu.Unlock()
 		return s.refuseReceiptCommand()

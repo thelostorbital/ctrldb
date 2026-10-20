@@ -13,9 +13,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 )
 
-func drainJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenanceDrainRecord) {
+func drainJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *os.Root, *os.Root, maintenanceDrainRecord) {
 	t.Helper()
-	s, root, dir, intent, outcome := pauseJournalFixture(t)
+	s, root, dir, intent, outcome := pauseJournalFixture(t, action...)
 	first, err := s.writeMaintenanceStageFile(maintenancePauseIntentName, intent)
 	if err != nil {
 		t.Fatal(err)

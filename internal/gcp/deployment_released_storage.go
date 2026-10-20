@@ -24,15 +24,17 @@ var errReleasedDeploymentStorage = errors.New("released deployment storage unava
 // creation record and recorded release in the same state directory, and
 // every lock write freshly observes the bucket, guard and permissions.
 type releasedDeploymentStorage struct {
-	mu       sync.Mutex
-	read     *ReadClient
-	approval control.DeploymentApproval
-	apply    control.DeploymentApproval
-	original controlBucketSubmission
-	guard    deploymentDeletionGuardRequest
-	journal  *deploymentWriteJournalFiles
-	last     time.Time
-	failed   bool
+	mu                   sync.Mutex
+	read                 *ReadClient
+	approval             control.DeploymentApproval
+	apply                control.DeploymentApproval
+	original             controlBucketSubmission
+	guard                deploymentDeletionGuardRequest
+	journal              *deploymentWriteJournalFiles
+	last                 time.Time
+	failed               bool
+	restartCompletion    *originalVMRestartCompletion
+	inspectionCompletion *hostInspectionPreparationCompletion
 }
 
 // releasedBinding is what a later operation's review states about the
@@ -44,7 +46,9 @@ type releasedBinding struct {
 }
 
 // releasedOperationBinding admits only the reviewed post-release workflows:
-// disposable teardown, isolated restore rehearsal and data-disk growth.
+// disposable teardown, isolated restore rehearsal, data-disk growth and
+// original-VM maintenance and explicitly approved host inspection. This binding only reopens original storage custody;
+// each workflow still requires its own effect-boundary admission.
 func releasedOperationBinding(a control.DeploymentApproval) (releasedBinding, error) {
 	if teardown, err := a.ReviewedTeardown(); err == nil {
 		return releasedBinding{teardown.ApplyOperationID, teardown.ApplyApprovalSHA256, teardown.ProjectNumber, teardown.ApplyPlan, teardown.ApplyApprovedAt}, nil
@@ -54,6 +58,12 @@ func releasedOperationBinding(a control.DeploymentApproval) (releasedBinding, er
 	}
 	if growth, err := a.ReviewedDiskGrowth(); err == nil {
 		return releasedBinding{growth.ApplyOperationID, growth.ApplyApprovalSHA256, growth.ProjectNumber, growth.ApplyPlan, growth.ApplyApprovedAt}, nil
+	}
+	if maintenance, err := a.ReviewedVMMaintenance(); err == nil {
+		return releasedBinding{maintenance.ApplyOperationID, maintenance.ApplyApprovalSHA256, maintenance.ProjectNumber, maintenance.ApplyPlan, maintenance.ApplyApprovedAt}, nil
+	}
+	if inspection, err := a.ReviewedHostInspection(); err == nil {
+		return releasedBinding{inspection.ApplyOperationID, inspection.ApplyApprovalSHA256, inspection.ProjectNumber, inspection.ApplyPlan, inspection.ApplyApprovedAt}, nil
 	}
 	return releasedBinding{}, errReleasedDeploymentStorage
 }
@@ -147,6 +157,8 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 		return fail()
 	}
 	until := a.ValidUntil()
+	maintenanceRelease := false
+	inspectionRelease := false
 	stage := "lease-acquisition"
 	if owned != nil {
 		parsed, err := control.ParseLockRecordV2(owned.Bytes)
@@ -161,12 +173,42 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 		stage = "lease-maintenance"
 		if next != nil && next.State == control.LockStateReleased {
 			stage = "lease-release"
+			if _, err := a.ReviewedHostInspection(); err == nil {
+				inspectionRelease = true
+				if _, err := s.inspectionCompletion.result(at); err != nil {
+					return fail()
+				}
+				until = maintenanceEarliestDeadline(at, until, s.inspectionCompletion.until)
+				if until.IsZero() {
+					return fail()
+				}
+			}
+			if _, err := a.ReviewedVMMaintenance(); err == nil {
+				maintenanceRelease = true
+				if _, err := s.restartCompletion.result(at); err != nil {
+					return fail()
+				}
+				until = maintenanceEarliestDeadline(at, until, s.restartCompletion.until, s.restartCompletion.healthAt.Add(30*time.Second))
+				if until.IsZero() {
+					return fail()
+				}
+			}
 		}
 	}
 	access, err := s.read.observeDeploymentControlAccessWithGuard(ctx, a, s.original.original, &s.guard)
 	finished := s.read.clock().UTC()
 	if err != nil || ctx.Err() != nil || finished.Before(at) || !finished.Before(until) || !a.ValidAt(finished) || !s.journal.unchanged() || access.projectNumber != s.original.projectNumber || !access.guardedFor(a, s.original.original, s.guard, finished) {
 		return fail()
+	}
+	if inspectionRelease {
+		if _, err := s.inspectionCompletion.result(finished); err != nil {
+			return fail()
+		}
+	}
+	if maintenanceRelease {
+		if _, err := s.restartCompletion.result(finished); err != nil {
+			return fail()
+		}
 	}
 	if access.validUntil.Before(until) {
 		until = access.validUntil

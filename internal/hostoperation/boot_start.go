@@ -51,6 +51,7 @@ type bootStartup struct {
 	loads         []hostsystemd.LoadReceipt
 	completed     []hostsystemd.StartReceipt
 	queued        *hostsystemd.StartReceipt
+	resume        *maintenanceResumeSession
 }
 
 // check is called before every manager effect. Local descriptors and the
@@ -63,7 +64,17 @@ func (a *bootStartup) check(ctx context.Context) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	fail := func() error { a.failed = true; return errBootAuthorization }
-	if a.failed || a.journal == nil || a.native == nil || ctx == nil || ctx.Err() != nil || a.gate.check(ctx) != nil || !noMaintenanceFence(a.root) || revalidateBootEnrollment(a.root, a.enrollment) != nil || a.activation.revalidate(a.root) != nil || a.journal.revalidate() != nil {
+	if a.resume != nil {
+		s := a.resume
+		if a.failed || ctx == nil || ctx.Err() != nil || a.journal == nil ||
+			a.journal.resume != s || s.bootJournal != a.journal || a.native != s.native ||
+			a.root != s.root || a.gate != s.gate || a.files.SHA256() != s.expected.engine.SHA256() ||
+			!a.journal.effectFence(ctx) || a.journal.revalidate() != nil {
+			return fail()
+		}
+		return nil
+	}
+	if a.failed || a.journal == nil || a.native == nil || ctx == nil || ctx.Err() != nil || a.gate.check(ctx) != nil || !noMaintenanceFence(a.root, a.journal.authorizationSHA) || revalidateBootEnrollment(a.root, a.enrollment) != nil || a.activation.revalidate(a.root) != nil || a.journal.revalidate() != nil {
 		return fail()
 	}
 	if a.native == nil || a.native.configuration.revalidate(ctx) != nil || a.native.runtime.Revalidate(ctx) != nil || a.native.volume.Revalidate(ctx) != nil {
@@ -170,12 +181,9 @@ func StartEnrolledBoot(ctx context.Context, root *os.Root, releaseKey []byte, ve
 	if err != nil {
 		return fail()
 	}
-	defer gate.close()
-	if !noMaintenanceFence(root) {
-		return fail()
-	}
+	defer func() { _ = gate.close() }()
 	proof, enrollment, activation, err := loadActivatedBoot(root, pin, time.Now().UTC())
-	if err != nil || root.Name() != proof.grant.Configuration.StackDirectory {
+	if err != nil || root.Name() != proof.grant.Configuration.StackDirectory || !noMaintenanceFence(root, proof.SHA256()) {
 		return fail()
 	}
 	native, err := proof.retainHost(ctx, root, releaseKey, version)
@@ -196,7 +204,7 @@ func StartEnrolledBoot(ctx context.Context, root *os.Root, releaseKey []byte, ve
 	defer metadata.CloseIdleConnections()
 	defer api.CloseIdleConnections()
 	cloud, err := observeAutomationLock(ctx, c.Control, c.Resources, metadata, api)
-	if err != nil || revalidateBootEnrollment(root, enrollment) != nil || activation.revalidate(root) != nil || !noMaintenanceFence(root) || gate.check(ctx) != nil || native.revalidate(ctx) != nil {
+	if err != nil || revalidateBootEnrollment(root, enrollment) != nil || activation.revalidate(root) != nil || !noMaintenanceFence(root, proof.SHA256()) || gate.check(ctx) != nil || native.revalidate(ctx) != nil {
 		return fail()
 	}
 	bootID, err := currentBootID()

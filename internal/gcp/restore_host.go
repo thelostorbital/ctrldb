@@ -5,6 +5,7 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -362,7 +363,7 @@ func (e *restoreHostEnvironment) restoreEnrollHost(ctx context.Context, installe
 		return nil, err
 	}
 	s.public = bytes.Clone(public)
-	s.controllerKey = func() ed25519.PrivateKey { return bytes.Clone(private) }
+	s.controllerKey = func() crypto.Signer { return private }
 	owner, err := control.DuringRestoreHostStage(ctx, e.binding, e.approval, a.deadline, s.enroll)
 	if err != nil || s.outcome.Receipt == nil || s.verification.Schema != "HostEnrollmentVerificationV1" || !s.prior() {
 		s.controllerKey = nil

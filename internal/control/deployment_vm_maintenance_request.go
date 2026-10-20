@@ -3,15 +3,13 @@
 package control
 
 import (
-	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto"
 	"encoding/json"
 	"strconv"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/hostlock"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
@@ -71,30 +69,60 @@ func (b *DeploymentOwnership) VMMaintenanceHostRequest(ctx context.Context, a De
 
 // SignedVMMaintenanceHostRequest uses the original enrolled controller key to
 // authenticate a fresh owner observation. The expected pin comes from the
-// original enrollment, independently of the private key supplied here. A
+// original enrollment, independently of the signer supplied here. A
 // signed envelope still requires live host-side owner and resource checks.
-func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context, a DeploymentApproval, key ed25519.PrivateKey, expectedPin string) ([]byte, error) {
+func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context, a DeploymentApproval, key crypto.Signer, expectedPin string) ([]byte, error) {
 	fail := func() ([]byte, error) {
 		return nil, invalidBootstrapRecord("VM maintenance signing requires original controller enrollment")
 	}
-	if len(key) != ed25519.PrivateKeySize || !bytes.Equal(key, ed25519.NewKeyFromSeed(key.Seed())) {
+	if b == nil || b.clock == nil || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
-	public := key.Public().(ed25519.PublicKey)
-	sum := sha256.Sum256(public)
-	if hex.EncodeToString(sum[:]) != expectedPin {
+	pin, err := controllerkey.Pin(key)
+	if err != nil || pin != expectedPin {
 		return fail()
 	}
 	request, err := b.VMMaintenanceHostRequest(ctx, a)
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}
+	started := b.clock().UTC()
+	signature, err := controllerkey.Sign(key, expectedPin, hostoperation.MaintenanceSigningBytes(request))
+	if err != nil || ctx.Err() != nil {
+		return fail()
+	}
 	envelope := hostoperation.MaintenanceEnvelope{
 		Schema: "HostVMMaintenanceEnvelopeV1", Request: request,
-		Signature: ed25519.Sign(key, hostoperation.MaintenanceSigningBytes(request)),
+		Signature: signature,
 	}
 	raw, err := json.Marshal(envelope)
-	if err != nil || ctx.Err() != nil {
+	now := b.clock().UTC()
+	if err != nil || ctx.Err() != nil || now.Before(started) || !a.ValidAt(now) {
+		return fail()
+	}
+	if _, err := hostoperation.ParseMaintenanceRequest(request, now); err != nil {
+		return fail()
+	}
+	// Agent-backed signing may block. It cannot outlive the request, the
+	// continuous ownership window, or the actor maintaining that ownership.
+	b.mu.Lock()
+	matched := !b.lost && b.scope == a.Scope() && b.window.Load().freshAt(now) && b.manager != nil && b.manager.done != nil
+	if matched {
+		select {
+		case <-b.manager.done:
+			matched = false
+		default:
+		}
+	}
+	b.mu.Unlock()
+	if !matched {
+		return fail()
+	}
+	finished := b.clock().UTC()
+	if ctx.Err() != nil || finished.Before(now) || !a.ValidAt(finished) || !b.window.Load().freshAt(finished) {
+		return fail()
+	}
+	if _, err := hostoperation.ParseMaintenanceRequest(request, finished); err != nil {
 		return fail()
 	}
 	return raw, nil
@@ -105,7 +133,7 @@ func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context
 // a caller-supplied host exchange. The callback must independently inspect the
 // original VM, host and recovery resources; this wrapper never authorizes a
 // maintenance effect by itself.
-func DuringSignedVMMaintenanceHostStage(ctx context.Context, owner *DeploymentOwnership, approval DeploymentApproval, key ed25519.PrivateKey, expectedPin string, until time.Time, exchange func(context.Context, []byte) error) (OwnershipEvidence, error) {
+func DuringSignedVMMaintenanceHostStage(ctx context.Context, owner *DeploymentOwnership, approval DeploymentApproval, key crypto.Signer, expectedPin string, until time.Time, exchange func(context.Context, []byte) error) (OwnershipEvidence, error) {
 	if exchange == nil {
 		return OwnershipEvidence{}, invalidBootstrapRecord("VM maintenance host exchange unavailable")
 	}

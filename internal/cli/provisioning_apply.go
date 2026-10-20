@@ -4,8 +4,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -15,9 +18,11 @@ import (
 	"strings"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/gcp"
 	"github.com/thelostorbital/ctrldb/internal/hostruntime"
 	"github.com/thelostorbital/ctrldb/internal/provision"
+	"golang.org/x/crypto/ssh"
 )
 
 // liveApply is stamped only into builds whose live cloud mutation was
@@ -26,7 +31,7 @@ var liveApply string
 
 // applyFlagNames are consumed here; every other flag is the exact
 // `provision cost` input set that produced the approved forecast.
-var applyFlagNames = map[string]bool{"state-dir": true, "host-runtime": true, "confirm-operation": true, "host-bootstrap": true, "host-bootstrap-sha256": true, "host-release": true, "host-release-key": true, "host-release-key-sha256": true}
+var applyFlagNames = map[string]bool{"controller-public-key": true, "controller-agent-socket": true, "state-dir": true, "host-runtime": true, "confirm-operation": true, "host-bootstrap": true, "host-bootstrap-sha256": true, "host-release": true, "host-release-key": true, "host-release-key-sha256": true}
 
 var workstationFile = regexp.MustCompile(`^ws-[0-9a-f]{32}$`)
 
@@ -73,10 +78,12 @@ func (run *invocation) provisioningApply(args []string) int {
 	stateDir := set.String("state-dir", "", "absolute private directory for this operation's durable records")
 	runtimeDir := set.String("host-runtime", "", "reviewed local host runtime tree matching the compiled catalog")
 	confirm := set.String("confirm-operation", "", "operation ID from the approval, typed to confirm creation")
+	controllerPublic := set.String("controller-public-key", "", "Ed25519 public-key file selecting the retained enrollment signing key")
+	controllerSocket := set.String("controller-agent-socket", "", "absolute Unix socket of the SSH agent holding the selected key")
 	var executorFlags hostExecutorFlags
 	executorFlags.register(set)
-	if err := set.Parse(applyArgs); err != nil || set.NArg() != 0 || *stateDir == "" || *runtimeDir == "" || *confirm == "" || executorFlags.bootstrap == "" {
-		run.errorf("apply requires --state-dir, --host-runtime, --confirm-operation, the five host release flags and the approved cost inputs including --approval")
+	if err := set.Parse(applyArgs); err != nil || set.NArg() != 0 || *stateDir == "" || *runtimeDir == "" || *confirm == "" || executorFlags.bootstrap == "" || *controllerPublic == "" || *controllerSocket == "" {
+		run.errorf("apply requires --state-dir, --host-runtime, --confirm-operation, --controller-public-key, --controller-agent-socket, the five host release flags and the approved cost inputs including --approval")
 		return ExitUsage
 	}
 	hasApproval := false
@@ -94,6 +101,17 @@ func (run *invocation) provisioningApply(args []string) int {
 			return ExitApprovalRequired
 		}
 		ctx := run.environment.Context
+		controllerPin, err := readControllerPublicPin(*controllerPublic)
+		if err != nil {
+			run.errorf("controller public key rejected: %v", err)
+			return ExitPreconditionFailed
+		}
+		controllerSigner, err := controllerkey.OpenAgent(ctx, *controllerSocket, controllerPin)
+		if err != nil {
+			run.errorf("selected controller signing key is unavailable in the supplied agent")
+			return ExitPreconditionFailed
+		}
+		defer func() { _ = controllerSigner.Close() }()
 		directory, err := control.NewStateDirectory(*stateDir)
 		if err != nil {
 			run.errorf("state directory rejected: %v", err)
@@ -122,7 +140,7 @@ func (run *invocation) provisioningApply(args []string) int {
 		run.outputf("Applying operation %s to project %s; every stage revalidates approval, ownership, permissions and cost.", scope.OperationID, scope.Project)
 		result, err := client.ApplyApprovedDeployment(ctx, gcp.DeploymentApplyOptions{
 			Approval: approval, Cost: components, Seconds: seconds, Directory: directory, Holder: holder, Version: Version,
-			Executable: executable, Archive: archive, Key: key, Runtime: payload,
+			Executable: executable, Archive: archive, Key: key, Runtime: payload, ControllerKey: controllerSigner, ControllerKeySHA256: controllerPin,
 			Progress: func(stage string) { run.outputf("stage: %s", stage) },
 		})
 		for _, stage := range result.Completed {
@@ -204,4 +222,33 @@ func readWorkstationID(path string) (string, error) {
 		return "", errors.New("workstation identity file rejected")
 	}
 	return value, nil
+}
+
+// Only public material is read. Pin the raw Ed25519 public key, matching the
+// enrolled host protocol rather than the OpenSSH wire-format fingerprint.
+func readControllerPublicPin(path string) (string, error) {
+	fail := errors.New("expected one Ed25519 public-key line")
+	raw, err := readHostExecutorFile(path, 4096)
+	if err != nil {
+		return "", fail
+	}
+	raw = bytes.TrimSpace(raw)
+	fields := bytes.Fields(raw)
+	if len(fields) < 2 || string(fields[0]) != "ssh-ed25519" || bytes.ContainsAny(raw, "\r\n") {
+		return "", fail
+	}
+	key, _, options, rest, err := ssh.ParseAuthorizedKey(raw)
+	if err != nil || len(options) != 0 || len(bytes.TrimSpace(rest)) != 0 {
+		return "", fail
+	}
+	cryptoKey, ok := key.(ssh.CryptoPublicKey)
+	if !ok {
+		return "", fail
+	}
+	public, ok := cryptoKey.CryptoPublicKey().(ed25519.PublicKey)
+	if !ok || len(public) != ed25519.PublicKeySize {
+		return "", fail
+	}
+	digest := sha256.Sum256(public)
+	return hex.EncodeToString(digest[:]), nil
 }

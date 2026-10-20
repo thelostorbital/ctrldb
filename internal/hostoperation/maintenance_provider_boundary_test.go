@@ -13,9 +13,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
-func providerBoundaryJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenanceProviderBoundaryRecord) {
+func providerBoundaryJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *os.Root, *os.Root, maintenanceProviderBoundaryRecord) {
 	t.Helper()
-	s, root, dir, route := routeBytesJournalFixture(t)
+	s, root, dir, route := routeBytesJournalFixture(t, action...)
 	file, err := s.writeMaintenanceStageFile(maintenanceRouteBytesName, route)
 	if err != nil {
 		t.Fatal(err)

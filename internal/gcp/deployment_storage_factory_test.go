@@ -29,6 +29,12 @@ type storageFactorySDKState struct {
 	GrowthIAM                      map[string]json.RawMessage
 	GrowthCredential               *growthCredentialSDKFixture
 	GrowthResize                   *growthResizeSDKFixture
+	MaintenancePower               *maintenancePowerSDKFixture
+	MaintenanceDirectory           string
+	MaintenanceCredentials         bool
+	MaintenanceCertificateKeys     []string
+	InspectionDirectory            string
+	MaintenanceTampered            bool
 	Installation                   *deploymentHostFixture
 	RealClock                      bool
 	HostReadRole, HostReadPolicy   map[string]any
@@ -119,8 +125,20 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			exit(93)
 		}
 	}
+	if state.Fault == "maintenance-credential-tamper" && !state.MaintenanceTampered {
+		state.MaintenanceTampered = tamperMaintenanceCredentialJournal(t, state.MaintenanceDirectory)
+		if state.MaintenanceTampered {
+			persist()
+		}
+	}
+	if state.Fault == "maintenance-release-tamper" && !state.MaintenanceTampered {
+		state.MaintenanceTampered = tamperCompletedMaintenanceJournal(t, state.MaintenanceDirectory)
+		if state.MaintenanceTampered {
+			persist()
+		}
+	}
 	switch args[3] {
-	case sdkRetentionStorageProgram, sdkGrowthStorageProgram, sdkRestoreStorageProgram:
+	case sdkRetentionStorageProgram, sdkGrowthStorageProgram, sdkRestoreStorageProgram, sdkTeardownReadProgram:
 		if args[3] == sdkRestoreStorageProgram {
 			var target restoreStorageTarget
 			if json.Unmarshal(payload, &target) != nil || target.Kind != "object" {
@@ -189,6 +207,14 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		}
 		output = state.PricingPages[request.Service]
 
+	case instancePowerIDProgram:
+		output = maintenancePowerSDKReply(t, &state, payload)
+		persist()
+		if state.Fault == "maintenance-power-uncertain" {
+			encoded, _ := json.Marshal(output)
+			_, _ = os.Stdout.Write(encoded)
+			exit(23)
+		}
 	case diskResizeProgram:
 		output = growthControllerResizeReply(t, &state, payload)
 		persist()
@@ -196,13 +222,15 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			exit(23)
 		}
 	case osloginCertificateProgram:
-		if state.GrowthCredential != nil {
+		if state.MaintenanceCredentials {
+			output = maintenanceCertificateSDKReply(t, &state, payload)
+		} else if state.GrowthCredential != nil {
 			output = growthControllerCertificateReply(t, &state, payload)
 		} else {
 			output = hostInstallCertificateReply(t, &state, payload)
 		}
 		persist()
-		if state.Fault == "network-instance-access-install-certificate-uncertain" || state.Fault == "growth-certificate-uncertain" || (state.Fault == "network-instance-access-install-readback-certificate-uncertain" && slices.Contains(state.Events, "host-readback-certificate")) {
+		if (state.Fault == "maintenance-recovery-certificate-uncertain" && slices.Contains(state.Events, "maintenance-recovery-certificate")) || state.Fault == "network-instance-access-install-certificate-uncertain" || state.Fault == "growth-certificate-uncertain" || (state.Fault == "network-instance-access-install-readback-certificate-uncertain" && slices.Contains(state.Events, "host-readback-certificate")) {
 			encoded, _ := json.Marshal(output)
 			_, _ = os.Stdout.Write(encoded)
 			exit(23)
@@ -367,7 +395,13 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if err != nil {
 				exit(95)
 			}
-			if record.State == control.LockStateReleased && state.GrowthResize != nil && previous != 0 {
+			if record.State == control.LockStateReleased && state.InspectionDirectory != "" && previous != 0 {
+				inspectionControllerReleaseCheck(t, &state, request, record)
+				event = "inspection-release"
+			} else if record.State == control.LockStateReleased && state.MaintenanceDirectory != "" && previous != 0 {
+				maintenanceControllerReleaseCheck(t, &state, request, record)
+				event = "maintenance-release"
+			} else if record.State == control.LockStateReleased && state.GrowthResize != nil && previous != 0 {
 				growthControllerReleaseCheck(t, &state, request, record)
 				event = "growth-release"
 			} else if record.State == control.LockStateReleased && state.Completion != nil && previous != 0 {
@@ -406,7 +440,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		output = metadata
 		pinned := objectURL(request.Bucket, request.Object) + "#" + generation
 		scriptResponse(t, state.SDK, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(request.Content), 0)
-		if isPolicy && state.Fault == "policy-uncertain" {
+		if (isPolicy && state.Fault == "policy-uncertain") || (event == "maintenance-release" && state.Fault == "maintenance-release-uncertain") || (event == "inspection-release" && state.Fault == "inspection-release-uncertain") {
 			raw, _ := json.Marshal(metadata)
 			_, _ = os.Stdout.Write(raw)
 			exit(23)
@@ -566,7 +600,8 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 				if artifacts == nil {
 					t.Fatal("public apply requires host artifacts")
 				}
-				apply(t, deploymentApplySDKFixture{Client: c, Plan: p, State: state, Path: path, Options: DeploymentApplyOptions{Approval: a, Cost: parts, Seconds: 2592000, Directory: directory, Holder: holder, Version: "0.1.1", Executable: artifacts.Executable, Archive: artifacts.Archive, Key: artifacts.Key, Runtime: runtimeFixturePayload{}}})
+				signer, signerPin := enrollmentSignerFixture(t)
+				apply(t, deploymentApplySDKFixture{Client: c, Plan: p, State: state, Path: path, Options: DeploymentApplyOptions{Approval: a, Cost: parts, Seconds: 2592000, Directory: directory, Holder: holder, Version: "0.1.1", Executable: artifacts.Executable, Archive: artifacts.Archive, Key: artifacts.Key, Runtime: runtimeFixturePayload{}, ControllerKey: signer, ControllerKeySHA256: signerPin}})
 				return
 			}
 			// Delay the execution boundary, not the unrelated plan fixture builders.

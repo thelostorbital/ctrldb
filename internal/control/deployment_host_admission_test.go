@@ -5,6 +5,7 @@ package control
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +50,7 @@ func (g *hostAdmissionGate) RevalidateHostAdmission(_ context.Context, p []byte,
 	}
 	return e.ObservedAt().Add(time.Minute), nil
 }
-func deploymentAdmissionFixture(t *testing.T) (*deploymentHostAdmission, []byte, ed25519.PrivateKey, *hostAdmissionGate, *coordinatorClock) {
+func deploymentAdmissionFixture(t *testing.T, factories ...func(ed25519.PrivateKey) crypto.Signer) (*deploymentHostAdmission, []byte, ed25519.PrivateKey, *hostAdmissionGate, *coordinatorClock) {
 	t.Helper()
 	o, _, clock := deploymentOptions(t)
 	manager, err := acquireDeploymentOwnership(o)
@@ -111,7 +113,11 @@ func deploymentAdmissionFixture(t *testing.T) (*deploymentHostAdmission, []byte,
 		t.Fatalf("runner fixture invalid: %v", err)
 	}
 	gate := &hostAdmissionGate{}
-	authority, err := newDeploymentHostAdmission(owner, raw, key, fixtureStateDirectory(t), gate, clock.Now)
+	var signer crypto.Signer = &hostAdmissionSigner{public: public, sign: func(message []byte) ([]byte, error) { return ed25519.Sign(key, message), nil }}
+	if len(factories) == 1 {
+		signer = factories[0](key)
+	}
+	authority, err := newDeploymentHostAdmission(owner, raw, signer, fixtureStateDirectory(t), gate, clock.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +233,81 @@ func TestDeploymentHostAdmissionRefusesBeforeDispatchAndNeverRetries(t *testing.
 			calls := gate.calls
 			if a.BeforeDispatch(context.Background(), p, document, signature) == nil || gate.calls != calls {
 				t.Fatal("failed admission retried")
+			}
+		})
+	}
+}
+
+// The provisioning authority receives no private-key bytes from this signer.
+type hostAdmissionSigner struct {
+	public ed25519.PublicKey
+	sign   func([]byte) ([]byte, error)
+}
+
+func (s *hostAdmissionSigner) Public() crypto.PublicKey {
+	return append(ed25519.PublicKey(nil), s.public...)
+}
+func (s *hostAdmissionSigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
+	if opts == nil || opts.HashFunc() != crypto.Hash(0) {
+		return nil, errors.New("unexpected signing mode")
+	}
+	return s.sign(message)
+}
+
+func TestHostAdmissionExternalSignerCannotOutliveAuthority(t *testing.T) {
+	for _, fault := range []string{"none", "signing error", "wrong signature", "expired", "rollback", "canceled", "owner lost", "owner stopped"} {
+		t.Run(fault, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var a *deploymentHostAdmission
+			var clock *coordinatorClock
+			calls := 0
+			factory := func(key ed25519.PrivateKey) crypto.Signer {
+				return &hostAdmissionSigner{public: key.Public().(ed25519.PublicKey), sign: func(message []byte) ([]byte, error) {
+					calls++
+					switch fault {
+					case "signing error":
+						return nil, errors.New("private backend diagnostic")
+					case "wrong signature":
+						return make([]byte, ed25519.SignatureSize), nil
+					case "expired":
+						clock.Advance(time.Minute)
+					case "rollback":
+						clock.Advance(-time.Minute)
+					case "canceled":
+						cancel()
+					case "owner lost":
+						a.owner.mu.Lock()
+						a.owner.lost = true
+						a.owner.mu.Unlock()
+					case "owner stopped":
+						if err := a.owner.manager.Stop(context.Background()); err != nil {
+							return nil, err
+						}
+					}
+					return ed25519.Sign(key, message), nil
+				}}
+			}
+			var prepared []byte
+			a, prepared, _, _, clock = deploymentAdmissionFixture(t, factory)
+			document, signature, err := a.IssueAdmission(ctx, prepared)
+			if calls != 1 {
+				t.Fatalf("sign calls=%d", calls)
+			}
+			if fault == "none" {
+				if err != nil || len(signature) != ed25519.SignatureSize {
+					t.Fatal("external signer refused", err)
+				}
+				if err := a.BeforeDispatch(ctx, prepared, document, signature); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || document != nil || signature != nil || !a.lost || a.dispatched || len(a.records) != 0 || strings.Contains(err.Error(), "private backend") {
+				t.Fatal("failed signing retained admission authority or leaked details")
+			}
+			if _, _, err := a.IssueAdmission(ctx, prepared); err == nil || calls != 1 {
+				t.Fatal("failed signer retried")
 			}
 		})
 	}

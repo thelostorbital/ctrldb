@@ -73,7 +73,7 @@ func (a *deploymentHostAdmission) IssueActivation(ctx context.Context, ready hos
 		return nil, nil, a.fail()
 	}
 	sum := sha256.Sum256(completion.data)
-	evidence, _, err := a.observe(ctx, a.prepared)
+	evidence, authorizedUntil, err := a.observe(ctx, a.prepared)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,7 +82,10 @@ func (a *deploymentHostAdmission) IssueActivation(ctx context.Context, ready hos
 		return nil, nil, a.fail()
 	}
 	document = bytes.Clone(document)
-	signature := a.sign(document)
+	signature, err := a.signCurrent(ctx, document, evidence, authorizedUntil)
+	if err != nil {
+		return nil, nil, err
+	}
 	grant, err := hostoperation.VerifyBootAuthorization(a.public, document, signature, a.clock().UTC())
 	if err != nil || !grant.InstallableAt(a.clock().UTC()) {
 		return nil, nil, a.fail()

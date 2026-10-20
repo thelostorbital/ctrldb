@@ -35,10 +35,13 @@ type maintenanceSessionFixture struct {
 	clock    func() time.Time
 }
 
-func newMaintenanceSessionFixture(t *testing.T) maintenanceSessionFixture {
+func newMaintenanceSessionFixture(t *testing.T, action ...string) maintenanceSessionFixture {
 	t.Helper()
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
 	b, review, _, key := originalMaintenanceFixtureWithKey(t)
+	if len(action) == 1 {
+		review.Action = action[0]
+	}
 	clock := func() time.Time { return time.Now().UTC() }
 	raw := growthSourceJSON(t, review)
 	h, err := readOriginalVMMaintenanceHistory(b.source.directory, raw, clock())
@@ -116,7 +119,7 @@ func (f maintenanceSessionFixture) reads(connect func(context.Context) (net.Conn
 }
 
 // This is a wire/journal fixture, not native maintenance or provider evidence.
-func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault string, received *atomic.Int32) net.Conn {
+func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault string, received *atomic.Int32, resume ...bool) net.Conn {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -169,7 +172,12 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 		defer func() { _ = channel.Close() }()
 		exec, ok := <-reqs
 		var cmd struct{ Command string }
-		if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &cmd) != nil || !strings.Contains(cmd.Command, " && /usr/bin/sudo -n -- ") || !strings.Contains(cmd.Command, " run-maintenance-session --stack ") {
+		commandName := "run-maintenance-session"
+		isResume := len(resume) == 1 && resume[0]
+		if isResume {
+			commandName = "run-maintenance-resume-session"
+		}
+		if !ok || exec.Type != "exec" || ssh.Unmarshal(exec.Payload, &cmd) != nil || !strings.Contains(cmd.Command, " && /usr/bin/sudo -n -- ") || !strings.Contains(cmd.Command, " "+commandName+" --stack ") {
 			done <- errors.New("wrong fixed session command")
 			return
 		}
@@ -182,6 +190,9 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 			return
 		}
 		challenge := hostoperation.MaintenanceChallenge{Schema: "HostMaintenanceChallengeV1", OperationID: f.h.review.OperationID, RequestSHA256: backupHash(envelope.Request), Nonce: strings.Repeat("9", 64), IssuedAt: f.clock(), ValidUntil: request.ValidUntil}
+		if isResume {
+			challenge.Schema = "HostMaintenanceResumeChallengeV1"
+		}
 		challengeRaw, _ := json.Marshal(challenge)
 		if err := hostoperation.WriteMaintenanceMessage(channel, challengeRaw, 4096); err != nil {
 			done <- err
@@ -298,7 +309,7 @@ func maintenanceSessionSSH(t *testing.T, f maintenanceSessionFixture, fault stri
 func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.T) {
 	base := newMaintenanceSessionFixture(t)
 	_ = base.manager.Stop(context.Background())
-	for index, fault := range []string{"none", "refresh", "wrong begin binding", "wrong pause binding", "wrong drain binding", "wrong bridge binding", "nil validator", "stage skip", "reject receipt", "lost reply", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled", "changed history"} {
+	for index, fault := range []string{"none", "signing error", "wrong signature", "expired during signing", "refresh", "wrong begin binding", "wrong pause binding", "wrong drain binding", "wrong bridge binding", "nil validator", "stage skip", "reject receipt", "lost reply", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled", "changed history"} {
 		t.Run(fault, func(t *testing.T) {
 			f := base.forOperation(t, fmt.Sprintf("op-%016x", index+100))
 			var received atomic.Int32
@@ -457,7 +468,20 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 				}
 				return nil
 			}
-			result, err := duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, f.key, f.access, f.clock, reads, work)
+			signer := maintenanceOpaqueSigner{public: f.key.Public().(ed25519.PublicKey), sign: func(message []byte) ([]byte, error) {
+				if leaked != nil {
+					switch fault {
+					case "signing error":
+						return nil, errors.New("private signing backend details")
+					case "wrong signature":
+						return make([]byte, ed25519.SignatureSize), nil
+					case "expired during signing":
+						leaked.until = f.clock().Add(-time.Second)
+					}
+				}
+				return ed25519.Sign(f.key, message), nil
+			}}
+			result, err := duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, signer, f.access, f.clock, reads, work)
 			if fault == "none" || fault == "refresh" {
 				expected := int32(10)
 				if fault == "refresh" {
@@ -480,7 +504,7 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 				t.Fatal("failed session accepted")
 			}
 			switch fault {
-			case "nil validator", "stage skip", "changed history", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled":
+			case "signing error", "wrong signature", "expired during signing", "nil validator", "stage skip", "changed history", "changed journal", "extra journal", "expired admission", "callback without finish", "owner stopped", "caller canceled":
 				if received.Load() != 0 {
 					t.Fatal("command after refusal")
 				}

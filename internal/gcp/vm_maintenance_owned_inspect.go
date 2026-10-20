@@ -3,16 +3,15 @@
 package gcp
 
 import (
-	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/controllerkey"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
@@ -20,9 +19,11 @@ import (
 var errVMMaintenanceOwnedInspection = errors.New("approved original maintenance owner/host inspection incomplete; preserve records")
 
 type OriginalVMMaintenanceOwnedInspectionOptions struct {
-	Admission     OriginalVMMaintenanceAdmissionOptions
-	Owner         *control.DeploymentOwnership
-	ControllerKey ed25519.PrivateKey
+	Admission OriginalVMMaintenanceAdmissionOptions
+	Owner     *control.DeploymentOwnership
+	// ControllerKey must match the original enrollment. Only its public key
+	// and signing operation are required; private bytes are not exported.
+	ControllerKey crypto.Signer
 }
 
 // InspectOwnedOriginalVMMaintenanceHost is read-only. It repeats pricing,
@@ -55,20 +56,17 @@ type maintenanceOwnedReads struct {
 	host      func(context.Context, ed25519.PublicKey, []byte) (hosttransport.MaintenanceAdmissionInspection, error)
 }
 
-func observeOwnedOriginalVMMaintenanceHost(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, controllerKey ed25519.PrivateKey, access hosttransport.Request, clock func() time.Time, reads maintenanceOwnedReads) ([]byte, error) {
+func observeOwnedOriginalVMMaintenanceHost(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, key crypto.Signer, access hosttransport.Request, clock func() time.Time, reads maintenanceOwnedReads) ([]byte, error) {
 	fail := func() ([]byte, error) { return nil, errVMMaintenanceOwnedInspection }
-	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || owner == nil || reads.admission == nil || reads.host == nil || len(controllerKey) != ed25519.PrivateKeySize || !bytes.Equal(controllerKey, ed25519.NewKeyFromSeed(controllerKey.Seed())) {
+	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || owner == nil || reads.admission == nil || reads.host == nil {
 		return fail()
 	}
 	started := clock().UTC()
 	if !h.current(started) || !originalMaintenanceHostAccessMatches(h.basis, access, started) || !approval.ValidAt(started) {
 		return fail()
 	}
-	key := ed25519.PrivateKey(bytes.Clone(controllerKey))
-	defer clear(key)
-	public := key.Public().(ed25519.PublicKey)
-	sum := sha256.Sum256(public)
-	if hex.EncodeToString(sum[:]) != h.basis.boot.grant.SessionKeySHA256() {
+	public, err := controllerkey.PublicKey(key)
+	if err != nil || backupHash(public) != h.basis.boot.grant.SessionKeySHA256() {
 		return fail()
 	}
 	until := started.Add(5 * time.Minute)

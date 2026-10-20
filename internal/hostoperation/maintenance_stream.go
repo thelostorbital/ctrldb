@@ -57,6 +57,17 @@ func WriteMaintenanceMessage(output io.Writer, raw []byte, maximum int) error {
 // A successful return acknowledges this host sequence only, never VM operation
 // completion or permission to release the cloud owner or maintenance fence.
 func ServeEnrolledMaintenance(parent context.Context, root *os.Root, releaseKey []byte, version, pin string, conn net.Conn) error {
+	return serveEnrolledMaintenance(parent, root, releaseKey, version, pin, conn, false)
+}
+
+// ServeEnrolledMaintenanceResume drives a distinct signed post-restart stream.
+// Admission alone has no effects; resume-begin must retain new-boot native
+// authority and verify the original stop seal before creating recovery intent.
+func ServeEnrolledMaintenanceResume(parent context.Context, root *os.Root, releaseKey []byte, version, pin string, conn net.Conn) error {
+	return serveEnrolledMaintenance(parent, root, releaseKey, version, pin, conn, true)
+}
+
+func serveEnrolledMaintenance(parent context.Context, root *os.Root, releaseKey []byte, version, pin string, conn net.Conn, resume bool) error {
 	if conn == nil {
 		return ErrMaintenanceRequest
 	}
@@ -75,7 +86,11 @@ func ServeEnrolledMaintenance(parent context.Context, root *os.Root, releaseKey 
 	if err != nil || ctx.Err() != nil {
 		return ErrMaintenanceRequest
 	}
-	protocol, err := newMaintenanceProtocol(root, releaseKey, version, pin, signed, time.Now().UTC())
+	create := newMaintenanceProtocol
+	if resume {
+		create = newMaintenanceResumeProtocol
+	}
+	protocol, err := create(root, releaseKey, version, pin, signed, time.Now().UTC())
 	if err != nil {
 		return ErrMaintenanceRequest
 	}
@@ -136,7 +151,7 @@ func serveMaintenanceProtocol(parent context.Context, conn net.Conn, p *maintena
 			return ErrMaintenanceRequest
 		}
 		if result.Kind == "finish" {
-			// The signed command binds the final engine-stop result digest.
+			// The signed command binds the preceding terminal result digest.
 			// There is deliberately no trailing response to lose on close.
 			return nil
 		}

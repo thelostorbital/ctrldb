@@ -78,7 +78,10 @@ func (a *deploymentHostAdmission) IssueProtection(ctx context.Context, kind stri
 		return nil, nil, a.fail()
 	}
 	document = bytes.Clone(document)
-	signature := a.sign(document)
+	signature, err := a.signCurrent(ctx, document, evidence, authorizedUntil)
+	if err != nil {
+		return nil, nil, err
+	}
 	until, err := a.validateProtection(kind, document, signature, a.clock().UTC())
 	if err != nil || until.After(authorizedUntil) || ctx.Err() != nil || !a.protectionAvailable(kind) {
 		return nil, nil, a.fail()

@@ -4,16 +4,124 @@ package control
 
 import (
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
+
+type maintenanceRequestSigner struct {
+	public ed25519.PublicKey
+	sign   func([]byte) ([]byte, error)
+}
+
+func (s *maintenanceRequestSigner) Public() crypto.PublicKey {
+	return append(ed25519.PublicKey(nil), s.public...)
+}
+
+func (s *maintenanceRequestSigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
+	if opts == nil || opts.HashFunc() != crypto.Hash(0) {
+		return nil, errors.New("unexpected signing mode")
+	}
+	return s.sign(message)
+}
+
+func TestMaintenanceExternalSignerCannotOutliveOwnershipOrRequest(t *testing.T) {
+	for _, fault := range []string{"none", "request expired", "approval expired", "lost", "stopped", "canceled", "clock rollback", "wrong key", "wrong pin", "signing error"} {
+		t.Run(fault, func(t *testing.T) {
+			a, review := vmMaintenanceApprovalFixture(t)
+			clock := &coordinatorClock{now: review.CreatedAt.Add(time.Second)}
+			store, err := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(clock.Now), review.Environment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := fixtureHolderV2()
+			holder.Account = review.Account
+			ticker := &controllableTicker{ticks: make(chan time.Time), stopped: make(chan struct{})}
+			manager, err := acquireApprovedDeploymentOwnership(DeploymentAcquisitionOptions{
+				Context: context.Background(), Approval: a, Holder: holder, Directory: fixtureStateDirectory(t),
+				Store: store, Revalidator: &deploymentAdmissionProbe{clock: clock}, CLIVersion: "v0.0.0-test",
+			}, clock.Now, ticker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stopDeploymentManager(t, manager)
+			owner, err := bindDeploymentOwnership(context.Background(), manager, a.Scope(), clock.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			public, key, _ := ed25519.GenerateKey(rand.Reader)
+			_, other, _ := ed25519.GenerateKey(rand.Reader)
+			digest := sha256.Sum256(public)
+			pin := hex.EncodeToString(digest[:])
+			if fault == "wrong pin" {
+				pin = strings.Repeat("0", 64)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			signCalls, hostCalls := 0, 0
+			signer := &maintenanceRequestSigner{public: public, sign: func(message []byte) ([]byte, error) {
+				signCalls++
+				switch fault {
+				case "request expired":
+					clock.Advance(hostoperation.MaintenanceRequestLifetime)
+				case "approval expired":
+					clock.Advance(30 * time.Minute)
+				case "lost":
+					owner.mu.Lock()
+					owner.lost = true
+					owner.mu.Unlock()
+				case "stopped":
+					if err := manager.Stop(context.Background()); err != nil {
+						return nil, err
+					}
+				case "canceled":
+					cancel()
+				case "clock rollback":
+					clock.Advance(-time.Minute)
+				case "wrong key":
+					return ed25519.Sign(other, message), nil
+				case "signing error":
+					return nil, errors.New("private signer detail")
+				}
+				return ed25519.Sign(key, message), nil
+			}}
+			evidence, err := DuringSignedVMMaintenanceHostStage(ctx, owner, a, signer, pin, clock.Now().Add(time.Minute), func(_ context.Context, raw []byte) error {
+				hostCalls++
+				var envelope hostoperation.MaintenanceEnvelope
+				if json.Unmarshal(raw, &envelope) != nil || !ed25519.Verify(public, hostoperation.MaintenanceSigningBytes(envelope.Request), envelope.Signature) {
+					return errors.New("external signer did not authenticate the exact request")
+				}
+				return nil
+			})
+			if fault == "none" {
+				if err != nil || signCalls != 1 || hostCalls != 1 || !evidence.FreshAt(clock.Now()) {
+					t.Fatal("valid external signing failed", err, signCalls, hostCalls)
+				}
+				return
+			}
+			wantSigns := 1
+			if fault == "wrong pin" {
+				wantSigns = 0
+			}
+			if err == nil || signCalls != wantSigns || hostCalls != 0 {
+				t.Fatal("invalid signing reached host exchange or retried", err, signCalls, hostCalls)
+			}
+			if strings.Contains(err.Error(), "private signer detail") {
+				t.Fatal("signer diagnostic escaped into control error")
+			}
+		})
+	}
+}
 
 func TestVMMaintenanceHostRequestUsesLiveApprovedOwner(t *testing.T) {
 	for _, fault := range []string{"none", "nil owner", "canceled", "expired", "lost", "stopped", "foreign approval"} {

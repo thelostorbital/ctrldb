@@ -194,7 +194,7 @@ func verifyConnectedBackupStorage(t *testing.T, result *approvedDeploymentPrereq
 		if _, err := result.createBackupStorage(context.Background()); err == nil {
 			t.Fatal("backup storage retried after uncertainty")
 		}
-		if _, err := result.enrollHost(context.Background()); err == nil {
+		if _, err := enrollFixtureHost(t, result); err == nil {
 			t.Fatal("enrollment admitted without verified backup storage")
 		}
 		return false

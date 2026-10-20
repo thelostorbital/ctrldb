@@ -34,12 +34,25 @@ type maintenanceTransportState struct {
 	stage            int
 	last             time.Time
 	failed, finished bool
+	resume           bool
+	probes           int
 }
 
 // OpenMaintenance owns conn even on refusal. It dispatches only the fixed
 // signed agent stream behind the original-VM control-read permission check.
 // Receiving its challenge does not create a maintenance fence or host effect.
 func OpenMaintenance(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte) (*MaintenanceSession, error) {
+	return openMaintenance(parent, conn, access, grant, public, signed, false)
+}
+
+// OpenMaintenanceResume opens only the fixed post-restart agent stream.
+// The original enrollment, VM identity and restart review remain mandatory;
+// this transport grants no native recovery or cloud mutation authority.
+func OpenMaintenanceResume(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte) (*MaintenanceSession, error) {
+	return openMaintenance(parent, conn, access, grant, public, signed, true)
+}
+
+func openMaintenance(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, public ed25519.PublicKey, signed []byte, resume bool) (*MaintenanceSession, error) {
 	if conn == nil {
 		return nil, errMaintenanceAdmission
 	}
@@ -54,7 +67,7 @@ func OpenMaintenance(parent context.Context, conn net.Conn, access Request, gran
 		return nil, errMaintenanceAdmission
 	}
 	binding, err := bindMaintenanceRequest(access, grant, public, signed, started, 30*time.Minute)
-	if err != nil || !binding.review.PITREnabled {
+	if err != nil || !binding.review.PITREnabled || (resume && binding.review.Action != "restart") {
 		return nil, errMaintenanceAdmission
 	}
 	until := binding.access.ExpiresAt
@@ -62,14 +75,18 @@ func OpenMaintenance(parent context.Context, conn net.Conn, access Request, gran
 		until = binding.review.ValidUntil
 	}
 	ctx, cancel := context.WithDeadline(parent, until)
-	state := &maintenanceTransportState{ctx: ctx, cancel: cancel, grant: grant, binding: binding, last: started}
+	state := &maintenanceTransportState{ctx: ctx, cancel: cancel, grant: grant, binding: binding, last: started, resume: resume}
 	result := &MaintenanceSession{state}
 	defer func() {
 		if !good {
 			_ = result.Close()
 		}
 	}()
-	command := "/usr/bin/sudo -n -- " + binding.access.Stack + "/.release-" + binding.access.ReleaseSHA256 + "/ctrldb-agent run-maintenance-session --stack " + binding.access.Stack + " --session-key-sha256 " + binding.access.SessionKeySHA256
+	agentCommand, challengeSchema := "run-maintenance-session", "HostMaintenanceChallengeV1"
+	if resume {
+		agentCommand, challengeSchema = "run-maintenance-resume-session", "HostMaintenanceResumeChallengeV1"
+	}
+	command := "/usr/bin/sudo -n -- " + binding.access.Stack + "/.release-" + binding.access.ReleaseSHA256 + "/ctrldb-agent " + agentCommand + " --stack " + binding.access.Stack + " --session-key-sha256 " + binding.access.SessionKeySHA256
 	admissionCtx, stopAdmission := context.WithDeadline(ctx, binding.request.ValidUntil)
 	defer stopAdmission()
 	// Cancel the whole session if admission stalls; a later handshake cannot
@@ -87,7 +104,7 @@ func OpenMaintenance(parent context.Context, conn net.Conn, access Request, gran
 	raw, err := hostoperation.ReadMaintenanceMessage(wire, 4096)
 	now := time.Now().UTC()
 	var challenge hostoperation.MaintenanceChallenge
-	if err != nil || !decodeMaintenanceTransport(raw, &challenge) || challenge.Schema != "HostMaintenanceChallengeV1" || challenge.OperationID != binding.review.OperationID || challenge.RequestSHA256 != binding.parsed.SHA256() || !digestPattern.MatchString(challenge.Nonce) || challenge.Nonce == string(bytes.Repeat([]byte("0"), 64)) || challenge.IssuedAt.Location() != time.UTC || challenge.IssuedAt.Before(started) || challenge.IssuedAt.After(now) || challenge.ValidUntil != binding.request.ValidUntil || admissionCtx.Err() != nil || !now.Before(binding.request.ValidUntil) || now.Before(started) {
+	if err != nil || !decodeMaintenanceTransport(raw, &challenge) || challenge.Schema != challengeSchema || challenge.OperationID != binding.review.OperationID || challenge.RequestSHA256 != binding.parsed.SHA256() || !digestPattern.MatchString(challenge.Nonce) || challenge.Nonce == string(bytes.Repeat([]byte("0"), 64)) || challenge.IssuedAt.Location() != time.UTC || challenge.IssuedAt.Before(started) || challenge.IssuedAt.After(now) || challenge.ValidUntil != binding.request.ValidUntil || admissionCtx.Err() != nil || !now.Before(binding.request.ValidUntil) || now.Before(started) {
 		return nil, errMaintenanceAdmission
 	}
 	state.challenge, state.previous, state.last = challenge, bootstrapDigest(raw), now
@@ -115,6 +132,14 @@ func (s *maintenanceTransportState) connected() bool {
 	default:
 		return true
 	}
+}
+
+func (s *maintenanceTransportState) allows(kind string) bool {
+	if s.resume {
+		return hostoperation.MaintenanceResumeCommandAllowed(s.stage, kind) &&
+			(kind != "resume-recovered-health" || s.probes < 64)
+	}
+	return hostoperation.MaintenanceCommandAllowed(s.stage, kind)
 }
 
 // Challenge returns the original authenticated challenge for the caller's
@@ -162,10 +187,14 @@ func (s *MaintenanceSession) DraftCommand(kind string, payload []byte, until tim
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := time.Now().UTC()
-	if !st.connected() || !st.fresh(now) || !hostoperation.MaintenanceCommandAllowed(st.stage, kind) || until.Location() != time.UTC || !now.Before(until) || until.After(st.binding.request.ValidUntil) || until.After(st.binding.access.ExpiresAt) || len(payload) > hostoperation.MaxMaintenanceEnvelopeBytes {
+	if !st.connected() || !st.fresh(now) || !st.allows(kind) || until.Location() != time.UTC || !now.Before(until) || until.After(st.binding.request.ValidUntil) || until.After(st.binding.access.ExpiresAt) || len(payload) > hostoperation.MaxMaintenanceEnvelopeBytes {
 		return hostoperation.MaintenanceCommand{}, st.refuse()
 	}
-	return hostoperation.MaintenanceCommand{Schema: "HostMaintenanceCommandV1", OperationID: st.binding.review.OperationID, RequestSHA256: st.binding.parsed.SHA256(), ChallengeNonce: st.challenge.Nonce, Sequence: st.sequence + 1, PreviousSHA256: st.previous, Kind: kind, Payload: bytes.Clone(payload), IssuedAt: now, ValidUntil: until}, nil
+	schema := "HostMaintenanceCommandV1"
+	if st.resume {
+		schema = "HostMaintenanceResumeCommandV1"
+	}
+	return hostoperation.MaintenanceCommand{Schema: schema, OperationID: st.binding.review.OperationID, RequestSHA256: st.binding.parsed.SHA256(), ChallengeNonce: st.challenge.Nonce, Sequence: st.sequence + 1, PreviousSHA256: st.previous, Kind: kind, Payload: bytes.Clone(payload), IssuedAt: now, ValidUntil: until}, nil
 }
 
 // Exchange checks the signed command and response envelope. validate must
@@ -200,8 +229,12 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 		return fail()
 	}
 	signed = bytes.Clone(signed)
-	command, digest, err := hostoperation.VerifyMaintenanceCommand(signed, st.binding.public, now)
-	if err != nil || command.OperationID != st.binding.review.OperationID || command.RequestSHA256 != st.binding.parsed.SHA256() || command.ChallengeNonce != st.challenge.Nonce || command.PreviousSHA256 != st.previous || command.Sequence != st.sequence+1 || command.IssuedAt.Before(st.challenge.IssuedAt) || command.ValidUntil.After(st.binding.request.ValidUntil) || command.ValidUntil.After(st.binding.access.ExpiresAt) || !hostoperation.MaintenanceCommandAllowed(st.stage, command.Kind) || (command.Kind == "finish") != finish {
+	verify, resultSchema := hostoperation.VerifyMaintenanceCommand, "HostMaintenanceCommandResultV1"
+	if st.resume {
+		verify, resultSchema = hostoperation.VerifyMaintenanceResumeCommand, "HostMaintenanceResumeCommandResultV1"
+	}
+	command, digest, err := verify(signed, st.binding.public, now)
+	if err != nil || command.OperationID != st.binding.review.OperationID || command.RequestSHA256 != st.binding.parsed.SHA256() || command.ChallengeNonce != st.challenge.Nonce || command.PreviousSHA256 != st.previous || command.Sequence != st.sequence+1 || command.IssuedAt.Before(st.challenge.IssuedAt) || command.ValidUntil.After(st.binding.request.ValidUntil) || command.ValidUntil.After(st.binding.access.ExpiresAt) || !st.allows(command.Kind) || (command.Kind == "finish") != finish {
 		return fail()
 	}
 	var next maintenanceRequestBinding
@@ -240,8 +273,21 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 	if command.Kind == "refresh" {
 		expectedRequest = next.parsed.SHA256()
 	}
-	if err != nil || !decodeMaintenanceTransport(raw, &result) || result.Schema != "HostMaintenanceCommandResultV1" || result.OperationID != command.OperationID || result.RequestSHA256 != expectedRequest || result.ChallengeNonce != st.challenge.Nonce || result.Sequence != command.Sequence || result.CommandSHA256 != digest || result.Kind != command.Kind || len(result.Receipt) == 0 || len(result.Receipt) > 16384 || !json.Valid(result.Receipt) || result.CompletedAt.Location() != time.UTC || result.CompletedAt.Before(command.IssuedAt) || result.CompletedAt.After(completed) || !result.CompletedAt.Before(command.ValidUntil) || ctx.Err() != nil || !st.connected() || !st.fresh(completed) {
+	if err != nil || !decodeMaintenanceTransport(raw, &result) || result.Schema != resultSchema || result.OperationID != command.OperationID || result.RequestSHA256 != expectedRequest || result.ChallengeNonce != st.challenge.Nonce || result.Sequence != command.Sequence || result.CommandSHA256 != digest || result.Kind != command.Kind || len(result.Receipt) == 0 || len(result.Receipt) > 16384 || !json.Valid(result.Receipt) || result.CompletedAt.Location() != time.UTC || result.CompletedAt.Before(command.IssuedAt) || result.CompletedAt.After(completed) || !result.CompletedAt.Before(command.ValidUntil) || ctx.Err() != nil || !st.connected() || !st.fresh(completed) {
 		return fail()
+	}
+	pending := false
+	if st.resume && command.Kind == "resume-recovered-health" {
+		var probe struct {
+			Pending bool            `json:"pending"`
+			Health  json.RawMessage `json:"health"`
+		}
+		if !decodeMaintenanceTransport(result.Receipt, &probe) ||
+			(probe.Pending && !bytes.Equal(probe.Health, []byte("null"))) ||
+			(!probe.Pending && (len(probe.Health) == 0 || probe.Health[0] != '{')) {
+			return fail()
+		}
+		pending = probe.Pending
 	}
 	detached := result
 	detached.Receipt = bytes.Clone(result.Receipt)
@@ -255,8 +301,11 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 		next.signed = nil
 		st.binding = next
 		st.expiry = time.AfterFunc(time.Until(next.request.ValidUntil), st.cancel)
-	} else {
+	} else if !pending {
 		st.stage++
+	}
+	if st.resume && command.Kind == "resume-recovered-health" {
+		st.probes++
 	}
 	st.previous, st.sequence = bootstrapDigest(raw), command.Sequence
 	return result, nil

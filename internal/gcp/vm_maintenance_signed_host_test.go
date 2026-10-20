@@ -5,9 +5,11 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -312,7 +314,8 @@ func TestOwnedOriginalMaintenanceInspectionKeepsOneOwnerThroughProviderAndHost(t
 		t.Fatal("invalid controller key reached provider")
 	}
 	signedConn = maintenanceSignedSSH(t, host, h, nil, "")
-	receipt, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, controllerKey, access, clock, reads)
+	opaque := maintenanceOpaqueSigner{public: controllerKey.Public().(ed25519.PublicKey), sign: func(message []byte) ([]byte, error) { return ed25519.Sign(controllerKey, message), nil }}
+	receipt, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, opaque, access, clock, reads)
 	if err != nil || admissionCalls != 1 || hostCalls != 1 {
 		t.Fatal("owner did not span provider and host", err, admissionCalls, hostCalls)
 	}
@@ -333,4 +336,20 @@ func TestOwnedOriginalMaintenanceInspectionKeepsOneOwnerThroughProviderAndHost(t
 	if raw, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, controllerKey, access, clock, reads); err == nil || raw != nil || hostCalls != priorHostCalls {
 		t.Fatal("expired provider admission reached host")
 	}
+}
+
+// This test signer exposes only a public key and a signing operation.
+type maintenanceOpaqueSigner struct {
+	public ed25519.PublicKey
+	sign   func([]byte) ([]byte, error)
+}
+
+func (s maintenanceOpaqueSigner) Public() crypto.PublicKey {
+	return append(ed25519.PublicKey(nil), s.public...)
+}
+func (s maintenanceOpaqueSigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
+	if opts.HashFunc() != crypto.Hash(0) {
+		return nil, errors.New("unexpected signing options")
+	}
+	return s.sign(message)
 }

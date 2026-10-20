@@ -140,7 +140,51 @@ func TestProviderTraceAppendsAcrossInvocationsAndRefusesUnsafeFiles(t *testing.T
 	if EnableProviderTrace(shared) == nil {
 		t.Fatal("non-private trace accepted")
 	}
+	missing := filepath.Join(dir, "missing.jsonl")
+	dangling := filepath.Join(dir, "dangling.jsonl")
+	if err := os.Symlink(missing, dangling); err != nil {
+		t.Fatal(err)
+	}
+	if EnableProviderTrace(dangling) == nil {
+		t.Fatal("dangling trace link accepted")
+	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Fatal("trace creation followed dangling link", err)
+	}
+	if EnableProviderTrace(dir) == nil {
+		t.Fatal("directory accepted as trace")
+	}
 	if EnableProviderTrace(path) != nil {
 		t.Fatal("trace not re-enabled for cleanup")
+	}
+}
+
+func TestProviderTraceRejectsDescriptorOrPathSubstitution(t *testing.T) {
+	dir := t.TempDir()
+	paths := []string{filepath.Join(dir, "original"), filepath.Join(dir, "replacement")}
+	var info []os.FileInfo
+	for _, path := range paths {
+		if err := os.WriteFile(path, []byte("unchanged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		value, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info = append(info, value)
+	}
+	if !providerTraceFileMatches(nil, info[0], info[0]) || !providerTraceFileMatches(info[0], info[0], info[0]) {
+		t.Fatal("same private file refused")
+	}
+	for _, observed := range [][3]os.FileInfo{
+		{info[0], info[1], info[1]},
+		{info[0], info[0], info[1]},
+		{nil, info[0], info[1]},
+		{info[0], nil, info[0]},
+		{info[0], info[0], nil},
+	} {
+		if providerTraceFileMatches(observed[0], observed[1], observed[2]) {
+			t.Fatal("changed trace identity accepted")
+		}
 	}
 }

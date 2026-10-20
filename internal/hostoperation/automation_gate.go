@@ -92,7 +92,7 @@ type automationDispatchGuard struct {
 }
 
 func beginAutomationDispatch(ctx context.Context, d *enrolledDatabase) (*automationDispatchGuard, error) {
-	if d == nil || d.recheck(ctx) != nil || currentBootAuthorized(d.root, d.activation, d.proof) != nil || !noMaintenanceFence(d.root) {
+	if d == nil || d.recheck(ctx) != nil || currentBootAuthorized(d.root, d.activation, d.proof) != nil || !noMaintenanceFence(d.root, d.proof.SHA256()) {
 		return nil, hostlock.ErrUnavailable
 	}
 	gate, err := acquireAutomationGate(ctx)
@@ -104,7 +104,7 @@ func beginAutomationDispatch(ctx context.Context, d *enrolledDatabase) (*automat
 	defer api.CloseIdleConnections()
 	c := d.proof.Configuration()
 	guard, err := bindAutomationDispatch(ctx, gate, c.Control, c.Resources, metadata, api)
-	if err != nil || d.recheck(ctx) != nil || currentBootAuthorized(d.root, d.activation, d.proof) != nil || !noMaintenanceFence(d.root) {
+	if err != nil || d.recheck(ctx) != nil || currentBootAuthorized(d.root, d.activation, d.proof) != nil || !noMaintenanceFence(d.root, d.proof.SHA256()) {
 		_ = gate.close()
 		return nil, hostlock.ErrUnavailable
 	}
@@ -137,7 +137,7 @@ func (g *automationDispatchGuard) check(ctx context.Context) error {
 	if g == nil || g.gate.check(ctx) != nil || !g.observation.fresh(g.target, time.Now().UTC()) {
 		return hostlock.ErrUnavailable
 	}
-	if g.database != nil && (g.database.recheck(ctx) != nil || currentBootAuthorized(g.database.root, g.database.activation, g.database.proof) != nil || !noMaintenanceFence(g.database.root)) {
+	if g.database != nil && (g.database.recheck(ctx) != nil || currentBootAuthorized(g.database.root, g.database.activation, g.database.proof) != nil || !noMaintenanceFence(g.database.root, g.database.proof.SHA256())) {
 		return hostlock.ErrUnavailable
 	}
 	return nil
@@ -188,7 +188,7 @@ func writeEnrolledCanary(ctx context.Context, d *enrolledDatabase) (receipt host
 			receipt, err = hostmongo.CanaryReceipt{}, hostlock.ErrUnavailable
 		}
 	}()
-	if d.recheck(ctx) != nil || !noMaintenanceFence(d.root) || guard.check(ctx) != nil {
+	if d.recheck(ctx) != nil || !noMaintenanceFence(d.root, d.proof.SHA256()) || guard.check(ctx) != nil {
 		return receipt, hostlock.ErrUnavailable
 	}
 	return hostmongo.WriteCanary(ctx, d.id, d.ca, d.password, time.Now().UTC().Truncate(time.Second))

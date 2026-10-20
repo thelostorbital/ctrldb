@@ -14,9 +14,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 )
 
-func bridgeJournalFixture(t *testing.T) (*maintenanceSession, *os.Root, *os.Root, maintenanceBridgeRecord) {
+func bridgeJournalFixture(t *testing.T, action ...string) (*maintenanceSession, *os.Root, *os.Root, maintenanceBridgeRecord) {
 	t.Helper()
-	s, root, dir, drain := drainJournalFixture(t)
+	s, root, dir, drain := drainJournalFixture(t, action...)
 	stamp := uint32(drain.RecordedAt.Unix())
 	drain.Completed.FirstWrite = hostmongo.Timestamp{Seconds: stamp - 5}
 	drain.Completed.LastWrite = hostmongo.Timestamp{Seconds: stamp - 4}

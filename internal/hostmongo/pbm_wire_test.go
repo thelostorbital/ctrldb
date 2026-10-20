@@ -227,6 +227,11 @@ func (f *pbmWireFixture) serve(conn net.Conn) {
 		}
 		if f.commandReply != nil {
 			if custom, handled := f.commandReply(command); handled {
+				// A handled nil reply simulates a server-side effect followed
+				// by transport loss before acknowledgement.
+				if custom == nil {
+					return
+				}
 				response = custom
 			}
 		}

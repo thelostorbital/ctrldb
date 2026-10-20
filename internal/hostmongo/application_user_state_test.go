@@ -6,6 +6,7 @@ package hostmongo
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -216,5 +217,63 @@ func TestApplicationUserCreationRequiresOwnedReadback(t *testing.T) {
 				t.Fatal("unexpected effects or retry", reads.Load(), writes.Load())
 			}
 		})
+	}
+}
+
+func TestApplicationUserStateHashIgnoresSetAndFieldOrder(t *testing.T) {
+	expected := ApplicationUser{Name: "example-a", Role: "readWrite", Databases: []string{"example_app", "example_jobs"}, OperationID: "op-example"}
+	original := userStateFixture(expected, false)
+	var reverse func(any) any
+	reverse = func(value any) any {
+		switch current := value.(type) {
+		case bson.D:
+			cloned := append(bson.D(nil), current...)
+			for index := range cloned {
+				cloned[index].Value = reverse(cloned[index].Value)
+			}
+			slices.Reverse(cloned)
+			return cloned
+		case bson.A:
+			cloned := append(bson.A{}, current...)
+			for index := range cloned {
+				cloned[index] = reverse(cloned[index])
+			}
+			slices.Reverse(cloned)
+			return cloned
+		default:
+			return value
+		}
+	}
+	raw, err := bson.Marshal(userStateReply(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := parseApplicationUserState(raw, expected, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := reverse(original).(bson.D)
+	raw, err = bson.Marshal(userStateReply(reordered))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := parseApplicationUserState(raw, expected, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.DocumentSHA256 != second.DocumentSHA256 || !sameApplicationUserState(first, second) {
+		t.Fatal("equivalent state changed digest")
+	}
+	reordered = replaceUserField(reordered, "userId", bson.Binary{Subtype: 4, Data: []byte{2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}})
+	raw, err = bson.Marshal(userStateReply(reordered))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := parseApplicationUserState(raw, expected, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.DocumentSHA256 == changed.DocumentSHA256 {
+		t.Fatal("identity change retained digest")
 	}
 }

@@ -4,6 +4,7 @@
 package hostmongo
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -155,7 +156,11 @@ func parseApplicationUserState(raw bson.Raw, expected ApplicationUser, now time.
 		}
 		result.State = "active"
 	}
-	sum := sha256.Sum256(user)
+	canonical, err := canonicalApplicationUserDocument(user)
+	if err != nil {
+		return fail()
+	}
+	sum := sha256.Sum256(canonical)
 	result.UserID, result.DocumentSHA256 = hex.EncodeToString(uuid), hex.EncodeToString(sum[:])
 	return result, nil
 }
@@ -230,4 +235,63 @@ func applicationPrivilegesMatch(privileges []bson.RawValue, expected Application
 		}
 	}
 	return true
+}
+
+// Every array in this validated, closed user response is a set (roles,
+// privileges, actions, mechanisms, or empty restrictions). Canonicalize both
+// document keys and set members before comparing/hashing. Do not reuse this
+// normalization for responses containing ordered arrays.
+func canonicalApplicationUserDocument(raw bson.Raw) ([]byte, error) {
+	var value bson.D
+	if bson.Unmarshal(raw, &value) != nil {
+		return nil, errApplicationAccess
+	}
+	canonical, err := canonicalApplicationUserValue(value)
+	if err != nil {
+		return nil, errApplicationAccess
+	}
+	encoded, err := bson.Marshal(canonical)
+	if err != nil {
+		return nil, errApplicationAccess
+	}
+	return encoded, nil
+}
+func canonicalApplicationUserValue(value any) (any, error) {
+	switch current := value.(type) {
+	case bson.D:
+		for index := range current {
+			normalized, err := canonicalApplicationUserValue(current[index].Value)
+			if err != nil {
+				return nil, err
+			}
+			current[index].Value = normalized
+		}
+		slices.SortFunc(current, func(left, right bson.E) int { return bytes.Compare([]byte(left.Key), []byte(right.Key)) })
+		return current, nil
+	case bson.A:
+		type member struct {
+			value   any
+			encoded []byte
+		}
+		members := make([]member, 0, len(current))
+		for _, entry := range current {
+			normalized, err := canonicalApplicationUserValue(entry)
+			if err != nil {
+				return nil, err
+			}
+			encoded, err := bson.Marshal(bson.D{{Key: "value", Value: normalized}})
+			if err != nil {
+				return nil, errApplicationAccess
+			}
+			members = append(members, member{normalized, encoded})
+		}
+		slices.SortFunc(members, func(left, right member) int { return bytes.Compare(left.encoded, right.encoded) })
+		result := make(bson.A, len(members))
+		for index, entry := range members {
+			result[index] = entry.value
+		}
+		return result, nil
+	default:
+		return value, nil
+	}
 }

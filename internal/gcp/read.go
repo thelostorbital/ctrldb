@@ -399,6 +399,11 @@ type commandContext struct{ account, project, projectNumber, region, zone string
 
 func globalArguments(ctx commandContext, group ...string) []string {
 	args := append([]string(nil), group...)
+	// IAM v2 can charge the shared gcloud credential project even with
+	// --project set. Match the embedded SDK's explicit quota project.
+	if len(group) >= 2 && group[0] == "iam" && group[1] == "policies" {
+		args = append(args, "--billing-project="+ctx.project)
+	}
 	return append(args, "--account="+ctx.account, "--project="+ctx.project, "--quiet", "--verbosity=error")
 }
 

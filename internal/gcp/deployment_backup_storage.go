@@ -352,22 +352,9 @@ func (p *approvedPrivateNetwork) prepareBackupTarget(ctx context.Context, common
 		if _, err := c.observeBackupTags(ctx, common, request); err != nil {
 			return err
 		}
-		raw, err := c.run(ctx, "backup deny policy absence", globalArguments(common, "iam", "policies", "list", "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+s.number, "--kind=denypolicies", "--format=json(name)"))
-		var rows []struct {
-			Name string `json:"name"`
-		}
-		// A project without deny policies lists as exactly "null" (the
-		// provider omits the empty field); any other non-array is refused.
-		if err != nil {
+		raw, err := c.run(ctx, "backup deny policy absence", globalArguments(common, "iam", "policies", "list", "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+s.number, "--kind=denypolicies", "--format=json"))
+		if err != nil || backupDenyPolicyAbsent(raw, s.number, body.PolicyID) != nil {
 			return errDeploymentBackupStorage
-		}
-		if string(bytes.TrimSpace(raw)) != "null" && (decodeNetworkProviderJSON(raw, &rows) != nil || rows == nil) {
-			return errDeploymentBackupStorage
-		}
-		for _, row := range rows {
-			if strings.HasSuffix(row.Name, "/"+body.PolicyID) {
-				return errDeploymentBackupStorage
-			}
 		}
 		target.PolicyID, target.Parent, target.Body = body.PolicyID, "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F"+s.number+"/denypolicies", policy.JSON()
 	default:
@@ -640,4 +627,63 @@ func (p *approvedPrivateNetwork) verifyBackupTarget(ctx context.Context, common 
 		return json.Marshal(observation)
 	}
 	return nil, errDeploymentBackupStorage
+}
+
+// IAM ListPolicies returns an envelope, not an array. Projecting top-level
+// "name" produces null even when policies exist. Keep the pagination marker:
+// a partial inventory cannot prove absence.
+func backupDenyPolicyAbsent(raw []byte, projectNumber, policyID string) error {
+	var envelope map[string]json.RawMessage
+	if decodeProviderJSON(raw, &envelope, false) != nil || envelope == nil {
+		return errDeploymentBackupStorage
+	}
+	for key, value := range envelope {
+		switch key {
+		case "policies":
+		case "nextPageToken":
+			var token string
+			if decodeProviderJSON(value, &token, false) != nil || token != "" {
+				return errDeploymentBackupStorage
+			}
+		default:
+			return errDeploymentBackupStorage
+		}
+	}
+	if envelope["policies"] == nil {
+		return nil // The API omits the collection when it is empty.
+	}
+	var rows []map[string]json.RawMessage
+	if decodeProviderJSON(envelope["policies"], &rows, false) != nil || rows == nil {
+		return errDeploymentBackupStorage
+	}
+	prefix := "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F" + projectNumber + "/denypolicies/"
+	seen := make(map[string]bool)
+	for _, row := range rows {
+		var name string
+		if decodeProviderJSON(row["name"], &name, false) != nil {
+			return errDeploymentBackupStorage
+		}
+		for key, value := range row {
+			switch key {
+			case "name", "uid", "kind", "displayName", "createTime", "updateTime", "deleteTime", "etag", "managingAuthority":
+				var text string
+				if decodeProviderJSON(value, &text, false) != nil || (key == "kind" && text != "DenyPolicy") {
+					return errDeploymentBackupStorage
+				}
+			case "annotations":
+				var annotations map[string]string
+				if decodeProviderJSON(value, &annotations, false) != nil || annotations == nil {
+					return errDeploymentBackupStorage
+				}
+			default:
+				return errDeploymentBackupStorage
+			}
+		}
+		id := strings.TrimPrefix(name, prefix)
+		if !strings.HasPrefix(name, prefix) || !backupPolicyID.MatchString(id) || seen[name] || id == policyID {
+			return errDeploymentBackupStorage
+		}
+		seen[name] = true
+	}
+	return nil
 }

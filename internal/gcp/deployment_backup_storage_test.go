@@ -126,7 +126,7 @@ func backupStorageSDKReply(t *testing.T, state *storageFactorySDKState, program 
 				listed = append(listed, map[string]string{"name": "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/" + id})
 			}
 		}
-		raw, _ = json.Marshal(listed)
+		raw, _ = json.Marshal(map[string]any{"policies": listed})
 		scriptResponse(t, state.SDK, "iam_policies_list", string(raw), 0)
 		output = map[string]any{"name": "operations/deny-1", "done": false}
 	}
@@ -149,8 +149,12 @@ func verifyConnectedBackupStorage(t *testing.T, result *approvedDeploymentPrereq
 	for _, group := range []string{"keys", "values"} {
 		scriptProjected(t, sdk, "resource-manager_tags_"+group+"_list", backupTagListFormat, "[]")
 	}
-	// A project without deny policies lists as "null", as the live provider returns it.
-	scriptResponse(t, sdk, "iam_policies_list", "null", 0)
+	// The provider omits the policies collection for an empty inventory.
+	scriptResponse(t, sdk, "iam_policies_list", "{}", 0)
+	existing := state.Fault == "network-instance-access-install-volume-backup-existing"
+	if existing {
+		scriptResponse(t, sdk, "iam_policies_list", `{"policies":[{"name":"policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/ctrldb-staging-backup-home","kind":"DenyPolicy","uid":"preexisting-uid"}]}`, 0)
+	}
 	plan := result.provider.plan
 	requests, err := plan.BackupStorageRequests(time.Now().UTC())
 	if err != nil {
@@ -186,6 +190,21 @@ func verifyConnectedBackupStorage(t *testing.T, result *approvedDeploymentPrereq
 		if slices.Contains(provision.BackupStorageKinds, event) {
 			events = append(events, event)
 		}
+	}
+	commands, commandErr := os.ReadFile(filepath.Join(sdk, "commands.log"))
+	if commandErr != nil {
+		t.Fatal(commandErr)
+	}
+	for _, line := range strings.Split(string(commands), "\n") {
+		if strings.Contains(line, "iam policies list ") && (!strings.Contains(line, "--format=json ") || !strings.Contains(line, "--billing-project=example-project")) {
+			t.Fatal("deny absence lost full envelope or target quota project", line)
+		}
+	}
+	if existing {
+		if err == nil || !slices.Equal(events, provision.BackupStorageKinds[:9]) || len(result.BackupStorage.JSON()) != 0 || !result.provider.failed || state.Backup["backup-deny"] != nil {
+			t.Fatal("existing policy did not stop before deny dispatch", err, events)
+		}
+		return false
 	}
 	if uncertain {
 		if err == nil || !slices.Equal(events, provision.BackupStorageKinds[:10]) || len(result.BackupStorage.JSON()) != 0 || !result.provider.failed {
@@ -302,4 +321,60 @@ func TestBackupStorageProbesAreAdmissibleTargets(t *testing.T) {
 			t.Fatal("unsafe tag probe admitted", name)
 		}
 	}
+}
+
+func TestBackupDenyPolicyAbsentRequiresCompleteEnvelope(t *testing.T) {
+	name := "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/"
+	for _, tc := range []struct {
+		name, raw string
+		ok        bool
+	}{
+		{"omitted empty", `{}`, true},
+		{"empty", `{"policies":[]}`, true},
+		{"other policy", `{"policies":[{"name":"` + name + `other-guard"}]}`, true},
+		{"metadata", `{"policies":[{"name":"` + name + `other-guard","uid":"fictional-uid","kind":"DenyPolicy","displayName":"guard","annotations":{"purpose":"example"},"createTime":"2026-01-01T00:00:00Z","updateTime":"2026-01-01T00:00:00Z"}]}`, true},
+		{"unknown metadata", `{"policies":[{"name":"` + name + `other-guard","unexpected":true}]}`, false},
+		{"wrong kind", `{"policies":[{"name":"` + name + `other-guard","kind":"Unknown"}]}`, false},
+		{"existing target", `{"policies":[{"name":"` + name + `wanted-policy"}]}`, false},
+		{"old projection", `null`, false},
+		{"bare array", `[]`, false},
+		{"null collection", `{"policies":null}`, false},
+		{"partial inventory", `{"policies":[],"nextPageToken":"next"}`, false},
+		{"null pagination", `{"nextPageToken":null}`, false},
+		{"empty pagination", `{"policies":[],"nextPageToken":""}`, true},
+		{"case alias", `{"Policies":[]}`, false},
+		{"duplicate key", `{"policies":[],"policies":[]}`, false},
+		{"unknown key", `{"items":[]}`, false},
+		{"trailing data", `{} {}`, false},
+		{"missing name", `{"policies":[{}]}`, false},
+		{"wrong name case", `{"policies":[{"Name":"` + name + `other-guard"}]}`, false},
+		{"null name", `{"policies":[{"name":null}]}`, false},
+		{"wrong parent", `{"policies":[{"name":"policies/cloudresourcemanager.googleapis.com%2Fprojects%2F987654321/denypolicies/other-guard"}]}`, false},
+		{"invalid id", `{"policies":[{"name":"` + name + `bad/id"}]}`, false},
+		{"duplicate policy", `{"policies":[{"name":"` + name + `other-guard"},{"name":"` + name + `other-guard"}]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := backupDenyPolicyAbsent([]byte(tc.raw), "123456789", "wanted-policy"); (err == nil) != tc.ok {
+				t.Fatalf("absence accepted=%v, want %v", err == nil, tc.ok)
+			}
+		})
+	}
+}
+
+func TestIAMPolicyCommandsPinTargetQuotaProject(t *testing.T) {
+	common := commandContext{account: "operator@example.invalid", project: "example-project"}
+	for _, verb := range []string{"get", "list"} {
+		args := globalArguments(common, "iam", "policies", verb, "--kind=denypolicies")
+		if !slices.Contains(args, "--billing-project=example-project") || !slices.Contains(args, "--project=example-project") || !slices.Contains(args, "--account=operator@example.invalid") {
+			t.Fatal("IAM policy request did not pin resource, quota and identity", args)
+		}
+	}
+	if slices.Contains(globalArguments(common, "compute", "instances", "list"), "--billing-project=example-project") {
+		t.Fatal("IAM-specific quota selection changed unrelated requests")
+	}
+}
+
+func TestApprovedBackupStorageRejectsExistingDenyBeforeDispatch(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-backup-existing"})
 }

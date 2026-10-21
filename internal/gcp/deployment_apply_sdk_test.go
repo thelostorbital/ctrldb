@@ -112,7 +112,7 @@ func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer d
 			for _, group := range []string{"keys", "values"} {
 				scriptProjected(t, state.SDK, "resource-manager_tags_"+group+"_list", backupTagListFormat, "[]")
 			}
-			scriptResponse(t, state.SDK, "iam_policies_list", "[]", 0)
+			scriptResponse(t, state.SDK, "iam_policies_list", "{}", 0)
 			requests, err := f.Plan.BackupStorageRequests(time.Now().UTC())
 			if err != nil {
 				t.Fatal(err)

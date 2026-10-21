@@ -222,3 +222,19 @@ That receipt binds one object's bytes to the supplied window observation. It
 does not authenticate the host report, verify all chunks, decompress or restore
 the data, or authorize rotation. Connecting it to authenticated retained host
 custody and the remaining rotation prerequisites is still required.
+
+`ObserveOriginalApplicationSecretAccess` now derives the enabled-version pins
+from the checked original apply history and evaluates effective permissions for
+the configured host writer and the selected profile's application readers.
+The host must be able to add versions but lack allow grants for reading existing
+payloads or modifying/deleting the secret or its enabled versions. The profile's
+readers must be able to read those exact versions and lack the write/lifecycle
+grants. Unknown IAM decisions refuse the observation.
+
+Two complete permission evaluations run between fresh secret metadata, direct
+policy, writer-role and version-inventory reads. Changed state, expired evidence
+or replaced local history fails the result; later reads do not renew its expiry.
+This checks the named principals only. It does not exclude all other principals,
+verify service-account incarnations, exercise live token access, or grant
+rotation authority. The retained host exchange and durable rotation lifecycle
+still need to consume the authenticated evidence.

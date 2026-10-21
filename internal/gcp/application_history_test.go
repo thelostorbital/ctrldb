@@ -268,82 +268,112 @@ func TestApplicationHistoryConnectsOriginalVersionToFreshMetadata(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "nil", "unknown-profile", "changed-before", "changed-during", "later-version"} {
-		t.Run(fault, func(t *testing.T) {
-			defer func() {
-				for name, raw := range original.source.files {
-					if os.WriteFile(filepath.Join(dir.Path(), name), raw, 0600) != nil {
-						t.Fatal("restore")
+	for _, access := range []bool{false, true} {
+		for _, fault := range []string{"none", "nil", "unknown-profile", "changed-before", "changed-during", "later-version"} {
+			t.Run(fmt.Sprintf("access=%t/%s", access, fault), func(t *testing.T) {
+				defer func() {
+					for name, raw := range original.source.files {
+						if os.WriteFile(filepath.Join(dir.Path(), name), raw, 0600) != nil {
+							t.Fatal("restore")
+						}
+					}
+				}()
+				h, err := ReadApplicationHistory(dir, op, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d, err := host.RenderProvisionedAccess(h.configuration)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p := d.Profiles()[0]
+				profile := p.Name
+				identity := h.secrets[p.Secret]
+				version := h.receipt.Profiles[0].Secret
+				client, sdk := testReadClient(t, "valid", 30*time.Second)
+				client.clock = func() time.Time { return now }
+				if os.Mkdir(filepath.Join(sdk, "responses"), 0700) != nil {
+					t.Fatal("responses")
+				}
+				meta := escrowSinkFixture(identity)
+				meta["labels"].(map[string]string)["purpose"] = "application"
+				policy := escrowPolicyFixture(IAMCustomRoleName(d.Project(), d.RoleID()), d.Writer())
+				policy["bindings"] = append(policy["bindings"].([]any), map[string]any{"role": "roles/secretmanager.secretAccessor", "members": p.Readers})
+				row := escrowVersionListFixture(t, EscrowVersionClaim{identity.Key, version.Version, version.SHA256})[1]
+				row["createTime"] = version.AddedAt
+				if fault == "later-version" {
+					row["name"] = strings.TrimSuffix(version.Version, "1") + "2"
+				}
+				id := strings.Split(p.Secret, "/")[3]
+				scriptResponse(t, sdk, "secrets_describe_"+id, string(escrowTestJSON(t, meta)), 0)
+				scriptResponse(t, sdk, "secrets_get-iam-policy_"+id, string(escrowTestJSON(t, policy)), 0)
+				scriptResponse(t, sdk, "secrets_versions_list_"+id, string(escrowTestJSON(t, []any{row})), 0)
+				scriptResponse(t, sdk, "secrets_versions_describe_latest", string(escrowTestJSON(t, row)), 0)
+				scriptResponse(t, sdk, "iam_roles_describe_"+d.RoleID(), string(escrowTestJSON(t, escrowRoleFixture(t))), 0)
+				if access {
+					request, err := h.originalApplicationSecretRequest(profile)
+					if err != nil {
+						t.Fatal(err)
+					}
+					probes, err := applicationSecretAccessProbes(request, "123456789", now)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var responses []backupAccessSDKFixture
+					common := commandContext{account: h.source.inputs.Account, project: d.Project(), projectNumber: "123456789"}
+					for _, probe := range probes {
+						response := backupAccessWire("CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED")
+						if probe.Expectation == backupAccessGranted {
+							response = backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED")
+						}
+						responses = append(responses, backupAccessSDKRow(t, common, probe.Probe, response))
+					}
+					installBackupAccessSDK(t, client, sdk, responses)
+				}
+				mutate := func() {
+					if os.WriteFile(filepath.Join(dir.Path(), "host-admission-"+op+".protection.access.verified.json"), []byte(`{}`), 0600) != nil {
+						t.Fatal("change")
 					}
 				}
-			}()
-			h, err := ReadApplicationHistory(dir, op, now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			d, err := host.RenderProvisionedAccess(h.configuration)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := d.Profiles()[0]
-			profile := p.Name
-			identity := h.secrets[p.Secret]
-			version := h.receipt.Profiles[0].Secret
-			client, sdk := testReadClient(t, "valid", 30*time.Second)
-			client.clock = func() time.Time { return now }
-			if os.Mkdir(filepath.Join(sdk, "responses"), 0700) != nil {
-				t.Fatal("responses")
-			}
-			meta := escrowSinkFixture(identity)
-			meta["labels"].(map[string]string)["purpose"] = "application"
-			policy := escrowPolicyFixture(IAMCustomRoleName(d.Project(), d.RoleID()), d.Writer())
-			policy["bindings"] = append(policy["bindings"].([]any), map[string]any{"role": "roles/secretmanager.secretAccessor", "members": p.Readers})
-			row := escrowVersionListFixture(t, EscrowVersionClaim{identity.Key, version.Version, version.SHA256})[1]
-			row["createTime"] = version.AddedAt
-			if fault == "later-version" {
-				row["name"] = strings.TrimSuffix(version.Version, "1") + "2"
-			}
-			id := strings.Split(p.Secret, "/")[3]
-			scriptResponse(t, sdk, "secrets_describe_"+id, string(escrowTestJSON(t, meta)), 0)
-			scriptResponse(t, sdk, "secrets_get-iam-policy_"+id, string(escrowTestJSON(t, policy)), 0)
-			scriptResponse(t, sdk, "secrets_versions_list_"+id, string(escrowTestJSON(t, []any{row})), 0)
-			scriptResponse(t, sdk, "secrets_versions_describe_latest", string(escrowTestJSON(t, row)), 0)
-			scriptResponse(t, sdk, "iam_roles_describe_"+d.RoleID(), string(escrowTestJSON(t, escrowRoleFixture(t))), 0)
-			mutate := func() {
-				if os.WriteFile(filepath.Join(dir.Path(), "host-admission-"+op+".protection.access.verified.json"), []byte(`{}`), 0600) != nil {
-					t.Fatal("change")
-				}
-			}
-			switch fault {
-			case "nil":
-				h = nil
-			case "unknown-profile":
-				profile = "unknown"
-			case "changed-before":
-				mutate()
-			case "changed-during":
-				calls := 0
-				client.clock = func() time.Time {
-					calls++
-					if calls == 5 {
-						mutate()
+				switch fault {
+				case "nil":
+					h = nil
+				case "unknown-profile":
+					profile = "unknown"
+				case "changed-before":
+					mutate()
+				case "changed-during":
+					calls := 0
+					client.clock = func() time.Time {
+						calls++
+						if calls == 5 {
+							mutate()
+						}
+						return now
 					}
-					return now
 				}
-			}
-			got, err := client.ObserveOriginalApplicationSecretState(context.Background(), h, profile)
-			if fault == "none" {
-				if err != nil || !got.FreshAt(now) {
-					t.Fatal("valid observation", err)
+				var got interface {
+					FreshAt(time.Time) bool
+					SHA256() string
 				}
-			} else if err == nil || got.SHA256() != "" {
-				t.Fatal("unsafe observation", fault)
-			}
-			if fault == "nil" || fault == "unknown-profile" || fault == "changed-before" {
-				if _, err := os.Stat(filepath.Join(sdk, "commands.log")); !os.IsNotExist(err) {
-					t.Fatal("invalid history reached provider")
+				if access {
+					got, err = client.ObserveOriginalApplicationSecretAccess(context.Background(), h, profile)
+				} else {
+					got, err = client.ObserveOriginalApplicationSecretState(context.Background(), h, profile)
 				}
-			}
-		})
+				if fault == "none" {
+					if err != nil || !got.FreshAt(now) {
+						t.Fatal("valid observation", err)
+					}
+				} else if err == nil || got.SHA256() != "" {
+					t.Fatal("unsafe observation", fault)
+				}
+				if fault == "nil" || fault == "unknown-profile" || fault == "changed-before" {
+					if _, err := os.Stat(filepath.Join(sdk, "commands.log")); !os.IsNotExist(err) {
+						t.Fatal("invalid history reached provider")
+					}
+				}
+			})
+		}
 	}
 }

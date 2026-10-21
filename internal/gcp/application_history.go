@@ -201,8 +201,35 @@ func readOriginalAccessReceipt(s *diskGrowthSource, public []byte, desired host.
 // claim. After a rotation it deliberately fails: later versions require their
 // own authenticated rotation history. It never infers custody from live data.
 func (c *ReadClient) ObserveOriginalApplicationSecretState(ctx context.Context, h *ApplicationHistory, profile string) (ApplicationSecretStateObservation, error) {
-	fail := func() (ApplicationSecretStateObservation, error) {
+	request, err := h.originalApplicationSecretRequest(profile)
+	if err != nil {
 		return ApplicationSecretStateObservation{}, errApplicationHistory
+	}
+	observed, err := c.ObserveApplicationSecretState(ctx, h.source.inputs.Account, request)
+	if err != nil || !h.source.unchanged() {
+		return ApplicationSecretStateObservation{}, errApplicationHistory
+	}
+	return observed, nil
+}
+
+// ObserveOriginalApplicationSecretAccess derives enabled-version pins from the
+// checked apply receipt and rechecks local custody after all provider reads.
+// Later rotations need their own authenticated history, never live inference.
+func (c *ReadClient) ObserveOriginalApplicationSecretAccess(ctx context.Context, h *ApplicationHistory, profile string) (ApplicationSecretAccessObservation, error) {
+	request, err := h.originalApplicationSecretRequest(profile)
+	if err != nil {
+		return ApplicationSecretAccessObservation{}, errApplicationHistory
+	}
+	observed, err := c.ObserveApplicationSecretAccess(ctx, h.source.inputs.Account, request)
+	if err != nil || !h.source.unchanged() {
+		return ApplicationSecretAccessObservation{}, errApplicationHistory
+	}
+	return observed, nil
+}
+
+func (h *ApplicationHistory) originalApplicationSecretRequest(profile string) (ApplicationSecretStateRequest, error) {
+	fail := func() (ApplicationSecretStateRequest, error) {
+		return ApplicationSecretStateRequest{}, errApplicationHistory
 	}
 	if h == nil || h.source == nil || !h.source.unchanged() || backupHash(h.data) != h.digest {
 		return fail()
@@ -216,12 +243,7 @@ func (c *ReadClient) ObserveOriginalApplicationSecretState(ctx context.Context, 
 			continue
 		}
 		v := h.receipt.Profiles[i].Secret
-		request := ApplicationSecretStateRequest{Configuration: h.configuration, Profile: profile, Original: h.secrets[p.Secret], EnabledVersions: []EscrowVersionClaim{{Key: "access-" + profile, Version: v.Version, HostReportedSHA256: v.SHA256}}, LatestVersion: v.Version}
-		observed, err := c.ObserveApplicationSecretState(ctx, h.source.inputs.Account, request)
-		if err != nil || !h.source.unchanged() {
-			return fail()
-		}
-		return observed, nil
+		return ApplicationSecretStateRequest{Configuration: h.configuration, Profile: profile, Original: h.secrets[p.Secret], EnabledVersions: []EscrowVersionClaim{{Key: "access-" + profile, Version: v.Version, HostReportedSHA256: v.SHA256}}, LatestVersion: v.Version}, nil
 	}
 	return fail()
 }

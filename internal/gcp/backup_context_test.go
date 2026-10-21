@@ -49,11 +49,12 @@ func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []back
 		seen[string(raw)] = true
 		script += "'" + string(raw) + "') printf '%s' '" + row.Response + "';;\n"
 	}
-	if len(rows) > 0 && len(rows) <= 16 {
-		batch := sdkIAMContextBatchTarget{Account: rows[0].Target.Account, Project: rows[0].Target.Project, ProjectNumber: rows[0].Target.ProjectNumber}
+	for offset := 0; offset < len(rows); offset += 16 {
+		part := rows[offset:min(offset+16, len(rows))]
+		batch := sdkIAMContextBatchTarget{Account: part[0].Target.Account, Project: part[0].Target.Project, ProjectNumber: part[0].Target.ProjectNumber}
 		var responses []string
 		same := true
-		for _, row := range rows {
+		for _, row := range part {
 			same = same && row.Target.Account == batch.Account && row.Target.Project == batch.Project && row.Target.ProjectNumber == batch.ProjectNumber
 			batch.Probes = append(batch.Probes, row.Target.Probe)
 			responses = append(responses, row.Response)

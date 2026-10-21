@@ -148,3 +148,22 @@ IAM, effective access, payload contents or publication authority. Those remain
 separate controller gates. `latest` means the most recently created version,
 not the newest enabled version, as specified by the
 [Secret Manager API](https://docs.cloud.google.com/secret-manager/docs/reference/rpc/google.cloud.secretmanager.v1).
+
+The controller can now derive the original secret/version pins through
+`ReadApplicationHistory`: it checks the completed apply and its session digest,
+original VM/disks, enrollment and signed activation, signed access permit,
+successful access receipt and secret creation journals. The access receipt must
+match both the completed session and the protection result, including the
+original UUID pair, private address and activation CA digest. This relies on
+custody of the local state directory: the permit signature authenticates its
+authorization, while receipt UUIDs and provider acknowledgements rely on the
+completed journal and local custody. Fresh host inspection must independently
+match those originals.
+
+`ObserveOriginalApplicationSecretState` uses that checked history and checks
+its files again after the fresh metadata reads. A missing or changed journal,
+unknown profile, or enabled/latest version different from the original receipt
+fails the observation. Later rotations require their own authenticated history;
+they cannot be inferred from the current secret inventory. This connects
+original provisioning custody to metadata inspection, while fresh host and
+protection checks, effective IAM and mutation authority remain required.

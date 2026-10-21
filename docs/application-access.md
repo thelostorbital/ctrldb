@@ -133,3 +133,18 @@ This protocol is not a public rotation command: native host custody, fresh
 protection, current secret metadata, administrative exclusion and durable intent
 are still required before any password change. Publication, consumer handover
 and retirement remain separate required stages.
+
+The controller's read-only application-secret observer checks the pinned
+original secret identity, exact direct readers and add-only writer role, every
+version's metadata, and the explicit `latest` metadata. It forces fresh reads
+through both passes and refuses drift, unexpected enabled versions or a latest
+version outside the pinned receipts. One enabled version is normal; two are
+accepted only when both are explicitly supplied for a handover. No credential
+payload is read.
+
+A stable state digest can bind a fresh observation to the rotation review; this
+does not authenticate the supplied creation/version receipts or prove inherited
+IAM, effective access, payload contents or publication authority. Those remain
+separate controller gates. `latest` means the most recently created version,
+not the newest enabled version, as specified by the
+[Secret Manager API](https://docs.cloud.google.com/secret-manager/docs/reference/rpc/google.cloud.secretmanager.v1).

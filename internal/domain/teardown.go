@@ -25,8 +25,12 @@ const VMMaintenanceWorkflowID = "WF-VM-MAINTENANCE-01"
 // issuance and read-only inspection of an existing deployment.
 const HostInspectionWorkflowID = "WF-HOST-INSPECTION-01"
 
+// ApplicationRotationWorkflowID identifies separately approved alternating
+// application credentials under the same exclusive deployment lock.
+const ApplicationRotationWorkflowID = "WF-MDB-07"
+
 // DeploymentWorkflowID reports whether id names an operation that may hold a
 // deployment environment lock. The set is closed; unknown ids fail closed.
 func DeploymentWorkflowID(id string) bool {
-	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID || id == DiskGrowthWorkflowID || id == VMMaintenanceWorkflowID || id == HostInspectionWorkflowID
+	return id == ProvisioningWorkflowID || id == TeardownWorkflowID || id == RestoreWorkflowID || id == DiskGrowthWorkflowID || id == VMMaintenanceWorkflowID || id == HostInspectionWorkflowID || id == ApplicationRotationWorkflowID
 }

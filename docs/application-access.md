@@ -115,3 +115,21 @@ connection results, source-file replacement or stale evidence fails the whole
 inspection. Both users being active is reported as observed; it does not prove
 that consumers have switched. This report neither authorizes rotation nor
 substitutes for fresh protection, ownership, approval and handover checks.
+
+## Rotation request binding
+
+The internal application-rotation request format binds one profile, its active
+and standby slots, the original successful access receipt, enrolled host and
+reviewed user observations to a separate approval and exclusive deployment-lock
+acquisition. Requests expire within two minutes and cannot extend the reviewed
+30-minute window. The original enrolled controller signs a domain-separated
+envelope; a key supplied by the request is never accepted.
+
+The read-only admission check verifies original activation, both original user
+UUIDs, the declared secret target and the current provider lock lineage. Changed
+source files, ownership or unbound reviewed user evidence fail closed. A standby
+with reported connections is refused.
+This protocol is not a public rotation command: native host custody, fresh
+protection, current secret metadata, administrative exclusion and durable intent
+are still required before any password change. Publication, consumer handover
+and retirement remain separate required stages.

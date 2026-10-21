@@ -241,8 +241,9 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		return BackupAccessObservation{}, err
 	}
 	type row struct {
-		Probe    backupAccessProbe
-		Decision backupAccessDecision
+		Probe        backupAccessProbe
+		Decision     backupAccessDecision
+		TagBoundDeny *backupTagBoundDeny `json:",omitempty"`
 	}
 	rows := make([]row, 0, len(probes))
 	common := commandContext{account: account, project: r.Home.Configuration.Project(), projectNumber: r.Home.ProjectNumber}
@@ -251,11 +252,25 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		return BackupAccessObservation{}, err
 	}
 	for _, probe := range probes {
-		decision, err := access.readDecision(ctx, probe)
+		var decision backupAccessDecision
+		var proof *backupTagBoundDeny
+		if probe.Expectation == backupAccessDenied {
+			request, original := r.Home, configuration.Home.Deny
+			if probe.Probe.StepID == BackupDR {
+				request, original = r.DR, configuration.DR.Deny
+			}
+			var bound backupTagBoundDeny
+			decision, bound, err = access.readBackupTagBoundDeny(ctx, probe, request, original)
+			if err == nil {
+				proof = &bound
+			}
+		} else {
+			decision, err = access.readDecision(ctx, probe)
+		}
 		if err != nil {
 			return BackupAccessObservation{}, err
 		}
-		rows = append(rows, row{probe, decision})
+		rows = append(rows, row{Probe: probe, Decision: decision, TagBoundDeny: proof})
 	}
 	after, err := client.ObserveBackupConfiguration(ctx, account, r)
 	if err != nil {

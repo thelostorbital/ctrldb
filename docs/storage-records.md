@@ -304,8 +304,14 @@ propagation, effective denial for every principal, protection of policy
 administration, original creation custody, or permission to mutate a bucket.
 The combined guarded control-access reader adds explicit deletion-denial
 checks for the current actor on the exact project and control bucket, together
-with the required lock-object permissions. Original guard and bucket reads
-bracket that permission matrix. Each identity snapshot reads the exact guard
+with the required lock-object permissions. Lock-object deletion uses a direct
+Storage `objects.testIamPermissions` GET for the authenticated caller and exact
+lock name. Its positive response is recorded separately in
+`DeploymentControlAccessV2`; an absent permission or failed read stops admission.
+This permission preflight does not authorize deletion or replace Storage's
+enforcement on subsequent conditional writes. The remaining IAM checks retain
+complete provider decisions. Original guard and bucket reads bracket both the
+permission matrix and the direct Storage check. Each identity snapshot reads the exact guard
 in the same authenticated SDK process; identity results are never reused across
 the two sides. This reduces process overhead without extending deadlines.
 Missing allow grants, unknown decisions, drift,

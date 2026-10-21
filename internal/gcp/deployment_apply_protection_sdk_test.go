@@ -312,6 +312,10 @@ func seedApplyBackupAccess(t *testing.T, state *storageFactorySDKState, cfg conf
 			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 		}
 		state.GrowthIAM[backupHash(raw)] = json.RawMessage(iamContextFixture(t, target, overall, allow, deny, "PAB_ACCESS_STATE_ALLOWED"))
+		if probe.Expectation == backupAccessDenied {
+			unresolved := iamContextFixture(t, target, "UNKNOWN_INFO", allow, "DENY_ACCESS_STATE_UNKNOWN_INFO", "PAB_ACCESS_STATE_ALLOWED")
+			seedBackupDenySDKRow(t, state, r, target, unresolved)
+		}
 	}
 	scriptResponse(t, state.SDK, "iam_service-accounts_keys_list", "[]", 0)
 }

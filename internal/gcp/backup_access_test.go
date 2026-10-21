@@ -53,7 +53,7 @@ func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
 }
 
 func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
-	for _, fault := range []string{"none", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
+	for _, fault := range []string{"none", "unknown tag evaluation", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
 		t.Run(fault, func(t *testing.T) {
 			client, sdk := testReadClient(t, "valid", 5*time.Second)
 			client.evidenceTTL = 5 * time.Minute
@@ -92,6 +92,9 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 						wire = backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED")
 					}
 				}
+				if fault == "unknown tag evaluation" && probe.Expectation == backupAccessDenied {
+					wire = backupAccessWire("UNKNOWN_INFO", "GRANTED", "UNKNOWN_INFO")
+				}
 				row := backupAccessSDKRow(t, common, probe.Probe, wire)
 				switch fault {
 				case "unknown boundary":
@@ -106,7 +109,8 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 					t.Fatal("object context lost")
 				}
 			}
-			installBackupAccessSDK(t, client, sdk, responses)
+			python := installBackupAccessSDK(t, client, sdk, responses)
+			installBackupDenyAccessSDK(t, python, r, responses)
 			var bindings []string
 			for i := 0; i < 4; i++ {
 				for _, request := range []BackupDenyRequest{r.Home, r.DR} {
@@ -124,13 +128,35 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			}
 			scriptResponseSequence(t, sdk, "resource-manager_tags_bindings_list", bindings...)
 			got, err := client.ObserveBackupAccess(context.Background(), "operator@example.invalid", r)
-			if (err == nil) != (fault == "none") {
+			if (err == nil) != (fault == "none" || fault == "unknown tag evaluation") {
 				t.Fatal("connected enforcement mismatch", fault, err)
 			}
-			if fault != "none" && (len(got.JSON()) != 0 || got.SHA256() != "") {
+			if fault != "none" && fault != "unknown tag evaluation" && (len(got.JSON()) != 0 || got.SHA256() != "") {
 				t.Fatal("partial enforcement evidence exposed")
 			}
-			if fault == "none" {
+			if fault == "none" || fault == "unknown tag evaluation" {
+				var evidence struct {
+					Rows []struct {
+						Probe        backupAccessProbe
+						Decision     backupAccessDecision
+						TagBoundDeny *backupTagBoundDeny
+					}
+				}
+				if json.Unmarshal(got.JSON(), &evidence) != nil || len(evidence.Rows) != len(probes) {
+					t.Fatal("matrix proof shape")
+				}
+				for _, row := range evidence.Rows {
+					if row.Probe.Expectation == backupAccessDenied {
+						if row.TagBoundDeny == nil || !row.TagBoundDeny.ConditionValue || row.TagBoundDeny.Policy.Tags.SHA256 == "" {
+							t.Fatal("positive deny proof missing")
+						}
+						if fault == "unknown tag evaluation" && row.Decision.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" {
+							t.Fatal("provider unknown was relabeled")
+						}
+					} else if row.TagBoundDeny != nil {
+						t.Fatal("tag proof became a grant")
+					}
+				}
 				if !got.MatchesConfiguration(r, "operator@example.invalid", now) || got.ObservedAt() != now || got.ValidUntil() != now.Add(client.evidenceTTL) {
 					t.Fatal("access evidence lost original request or validity window")
 				}
@@ -155,7 +181,7 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			}
 			// 56 IAM-context probes plus the identity snapshots of the two
 			// configuration reads, answered by this fixture's interpreter.
-			if fault == "none" && (strings.Count(text, "sdk-context") != 58 || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
+			if (fault == "none" || fault == "unknown tag evaluation") && (strings.Count(text, "sdk-context") != 58 || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
 				t.Fatal("incomplete matrix", strings.Count(text, "sdk-context"), strings.Contains(text, "policy-intelligence troubleshoot-policy"), got.SHA256() != backupHash(got.JSON()))
 			}
 		})

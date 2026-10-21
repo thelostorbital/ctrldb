@@ -76,6 +76,10 @@ func growthControllerProtectionSDK(t *testing.T, f growthReviewFixtureInputs, pa
 			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 		}
 		state.GrowthIAM[backupHash(growthSourceJSON(t, target))] = json.RawMessage(iamContextFixture(t, target, overall, allow, deny, "PAB_ACCESS_STATE_ALLOWED"))
+		if probe.Expectation == backupAccessDenied {
+			unresolved := iamContextFixture(t, target, "UNKNOWN_INFO", allow, "DENY_ACCESS_STATE_UNKNOWN_INFO", "PAB_ACCESS_STATE_ALLOWED")
+			seedBackupDenySDKRow(t, &state, r, target, unresolved)
+		}
 	}
 	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
 		t.Fatal(err)

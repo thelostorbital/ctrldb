@@ -47,12 +47,21 @@ mutate resources or extend the reviewed approval.
 
 ## Backup and escrow policy checks
 
-Backup storage and escrow access checks also require complete allow, deny and
-principal access boundary decisions for each exact principal and resource.
-An unknown component stops the check. An explicit IAM deny is required where
-backup protection depends on a deny rule; a missing allow or a boundary
-restriction does not substitute for that protection. Escrow exclusion checks
-separately require that the writer has no allow grant for the excluded action.
+Backup storage and escrow access checks require evidence for each exact
+principal and resource. Escrow, writer grants and missing-allow checks require
+complete provider allow, deny and principal access boundary decisions; an
+unknown component stops those checks. Escrow exclusion checks separately require
+that the writer has no allow grant for the excluded action.
+
+Explicit backup denials use a separate proof of the exact recorded deny policy,
+the provider's positive principal and permission matches without exceptions,
+and the current regional protection-tag binding. Only the rendered
+`resource.matchTagId` condition is supported. This completes the tag condition
+when Policy Troubleshooter cannot fetch regional tags; the original provider
+result remains recorded. Missing, changed or contradictory evidence fails.
+Allow and boundary decisions must still be known, and no missing allow or
+boundary restriction substitutes for explicit denial. See
+[backup protection evidence](backup-protection-evidence.md).
 
 Bucket policies are evaluated with exact object condition context where needed.
 Secret policies retain exact numeric secret-version context and the verified

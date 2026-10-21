@@ -313,6 +313,16 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			overall, allow = "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED"
 		}
 		output = json.RawMessage(iamContextFixture(t, request, overall, allow, "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED"))
+	case sdkBackupDenyAccessProgram:
+		var request sdkBackupDenyAccessTarget
+		if json.Unmarshal(payload, &request) != nil || !request.valid() {
+			exit(94)
+		}
+		response, ok := state.GrowthIAM[backupHash(payload)]
+		if !ok {
+			exit(94)
+		}
+		output = response
 	case sdkControlDeletePermissionProgram:
 		var request sdkControlDeletePermissionTarget
 		if json.Unmarshal(payload, &request) != nil || !request.valid() || !state.Created[request.Bucket] {

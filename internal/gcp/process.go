@@ -963,6 +963,26 @@ func (boundary *processBoundary) runSDKIAMContextBatch(ctx context.Context, requ
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+// runSDKBackupDenyAccess executes the fixed read-only, exact-policy deny explanation program.
+func (boundary *processBoundary) runSDKBackupDenyAccess(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkBackupDenyAccessTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil || len(data) > 128<<10 {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	if request.StdoutLimitBytes > 128<<10 {
+		request.StdoutLimitBytes = 128 << 10
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkBackupDenyAccessProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 // runSDKControlDeletePermission executes the fixed read-only Storage lock permission program.
 func (boundary *processBoundary) runSDKControlDeletePermission(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkControlDeletePermissionTarget) (runner.Result, error) {
 	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {

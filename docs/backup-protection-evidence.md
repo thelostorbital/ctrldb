@@ -10,7 +10,7 @@ permission matrix between matching configuration reads. It then checks the
 original host service account and disk attachments. The combined result binds
 the complete host request, manifest and PBM storage configuration. Its validity
 ends at the earliest source expiry or the original outer request deadline.
-A changed scope, failed read, unknown permission decision, cancellation, clock
+A changed scope, failed read, unresolved permission evidence, cancellation, clock
 regression or expired evidence returns no usable protection observation.
 
 ## Deny policies
@@ -24,6 +24,24 @@ Overwriting an existing object requires `storage.objects.delete`. No
 workstation or control identity is excepted (D-095, D-118). The permission
 matrix requires exactly that writer to be granted object deletion on its own
 bucket, and every other identity, including the other writer, to be denied.
+
+For explicit backup denials, the observer requires the exact recorded policy
+in the provider's explanation, including its UID, etag and rendered rules.
+The provider must positively match the principal and permission and exclude
+both principal and permission exceptions. The observer evaluates only that
+rendered rule's `resource.matchTagId` condition against the freshly observed
+regional tag binding. The complete configuration must still match after the
+matrix. A replaced policy, missing tag, unsupported condition, unknown membership,
+matching exception or contradictory condition result stops the proof.
+
+This separate tag-bound deny proof handles Policy Troubleshooter's documented
+limitation fetching tags for regional resources. It preserves any unknown
+provider result in the evidence; it does not relabel that result as a provider
+denial. Allow and principal access boundary decisions must remain known.
+Writer grants and missing-allow checks still require complete provider decisions.
+An absent allow grant or boundary restriction never establishes explicit denial.
+See [Troubleshooter's tag limitation](https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access)
+and [IAM deny-rule evaluation](https://docs.cloud.google.com/iam/docs/deny-overview).
 
 The older observation adapters for a Cloud Scheduler-triggered transfer job,
 run role and delegation policy remain read-only. Apply does not create that

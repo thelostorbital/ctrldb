@@ -18,7 +18,7 @@ import (
 )
 
 func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
-	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "stale"} {
+	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "stale", "bytes window", "bytes window foreign", "bytes window budget", "bytes window corrupt", "bytes window short", "bytes window oversized", "bytes window replaced", "bytes window stale", "bytes window expired", "bytes window rollback", "bytes window long"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = time.Minute
@@ -49,6 +49,11 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			completed := hostmongo.BackupSnapshot{ConfigurationSHA256: desired.SHA256(), LastWrite: anchor, ObservedAt: now.Add(-time.Second)}
 			bridge := hostmongo.PITRBridge{Backup: completed, Found: true, MetadataID: strings.Repeat("1", 24), MetadataSHA256: strings.Repeat("a", 64), Start: anchor, End: hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}, Size: 128, ObservedAt: now}
 			bridge.Backup.ObservedAt = now
+			if strings.HasPrefix(fault, "bytes window") {
+				// The selected tail must be later than the first post-base bridge.
+				anchor.Seconds += 5
+				bridge.Start = anchor
+			}
 			start := time.Unix(int64(anchor.Seconds), 0).UTC()
 			bridge.File = fmt.Sprintf("pbmPitr/%s/%s/%s-1.%s-1.oplog.s2", m.Spec.MongoDB.ReplicaSet, start.Format("20060102"), start.Format("20060102150405"), now.Format("20060102150405"))
 			name := m.Spec.PBM.Prefix + "/" + bridge.File
@@ -80,7 +85,7 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			}
 			key := "storage_objects_describe_gs:__" + strings.ReplaceAll(bucket.Identity.Name+"/"+name, "/", "_")
 			third := second
-			if fault == "bytes replaced" || fault == "bytes adapter long replaced" {
+			if fault == "bytes replaced" || fault == "bytes adapter long replaced" || fault == "bytes window replaced" {
 				object["generation"] = "1234567890123457"
 				third = string(backupBucketJSON(t, object))
 			}
@@ -102,16 +107,23 @@ func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
 			var got BackupPITRObjectObservation
 			if strings.HasPrefix(fault, "bytes ") {
 				payload := strings.Repeat("x", 128)
-				if fault == "bytes corrupt" {
+				if fault == "bytes corrupt" || fault == "bytes window corrupt" {
 					payload = strings.Repeat("y", 128)
 				}
-				if fault == "bytes short" {
+				if fault == "bytes short" || fault == "bytes window short" {
 					payload = payload[:127]
+				}
+				if fault == "bytes window oversized" {
+					payload += "x"
 				}
 				scriptResponse(t, sdk, "storage_cat_gs:__"+strings.ReplaceAll(bucket.Identity.Name+"/"+name, "/", "_")+"#1234567890123456", payload, 0)
 				cap := int64(128)
-				if fault == "bytes budget" || fault == "bytes adapter budget" {
+				if fault == "bytes budget" || fault == "bytes adapter budget" || fault == "bytes window budget" {
 					cap = 127
+				}
+				if strings.HasPrefix(fault, "bytes window") {
+					testPITRWindowEndVerification(t, c, sdk, r, bucket, completed, bridge, m.Spec.MongoDB.ReplicaSet, name, cap, fault, now)
+					return
 				}
 				if strings.HasPrefix(fault, "bytes adapter") {
 					window := hostmongo.PITRWindow{Backup: completed, ReplicaSet: m.Spec.MongoDB.ReplicaSet, Chunks: 1, Bytes: bridge.Size, End: bridge.End, IndexSHA256: strings.Repeat("b", 64), ClusterTime: bridge.End, ObservedAt: now}

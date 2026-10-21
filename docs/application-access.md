@@ -209,3 +209,16 @@ The result names the exact bridge for independent object-byte verification.
 Its expiry preserves the earliest sample's age. These are native metadata
 observations, not proof of stored bytes or a restore, and they do not replace
 the enabled-secret-version snapshot, effective access checks or mutation intent.
+
+The same bracketed native index observation now retains the exact chunk that
+reaches the current window end, including its metadata identity and digest.
+This can differ from the first post-backup bridge. The controller can stream
+that selected object's pinned generation under an explicit byte cap and check
+its size, CRC32C and SHA256, with fresh bucket/object metadata checks before and
+after the download. Replacement, corruption, expiry and clock rollback refuse
+the receipt. Downloads do not persist payloads to disk.
+
+That receipt binds one object's bytes to the supplied window observation. It
+does not authenticate the host report, verify all chunks, decompress or restore
+the data, or authorize rotation. Connecting it to authenticated retained host
+custody and the remaining rotation prerequisites is still required.

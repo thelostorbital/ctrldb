@@ -110,6 +110,35 @@ func (c *ReadClient) observeBackupPITRObject(ctx context.Context, account string
 	if len(name) > 1024 || !storageObjectNamePattern.MatchString(bridge.File) {
 		return fail()
 	}
+	result, e := c.observeBackupPITRSelectedObject(ctx, account, r, bucket, name, bridge.Size, bindingAt)
+	if e != nil {
+		return fail()
+	}
+	data, e := json.Marshal(bridge)
+	if e != nil {
+		return fail()
+	}
+	result.BridgeSHA256 = backupHash(data)
+	return result, nil
+}
+
+// The caller binds the exact finalized chunk to authenticated host metadata.
+// This shared reader performs only current account/bucket/object checks; it
+// neither infers the selected chunk nor renews its original binding window.
+func (c *ReadClient) observeBackupPITRSelectedObject(ctx context.Context, account string, r BackupDenyRequest, bucket control.BucketDescriptor, name string, size int64, bindingAt time.Time) (BackupPITRObjectObservation, error) {
+	fail := func() (BackupPITRObjectObservation, error) { return BackupPITRObjectObservation{}, errBackupDeny }
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(account) || r.Class != BackupHome || size <= 0 || len(name) > 1024 || !validBackupObjectCharacters(name) {
+		return fail()
+	}
+	target, e := backupTarget(r)
+	if e != nil || bucket.Identity.Name != target.bucket {
+		return fail()
+	}
+	started := c.clock().UTC()
+	until := bindingAt.Add(c.evidenceTTL)
+	if bindingAt.IsZero() || bindingAt.Location() != time.UTC || started.Before(bindingAt) || !started.Before(until) {
+		return fail()
+	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
 	previous := started
@@ -142,7 +171,7 @@ func (c *ReadClient) observeBackupPITRObject(ctx context.Context, account string
 		if e != nil || !fresh() {
 			return fail()
 		}
-		got, e := parseBackupPITRObject(raw, bucket, name, bridge.Size, previous)
+		got, e := parseBackupPITRObject(raw, bucket, name, size, previous)
 		if e != nil || i > 0 && got != result {
 			return fail()
 		}
@@ -156,12 +185,7 @@ func (c *ReadClient) observeBackupPITRObject(ctx context.Context, account string
 	if e != nil || final != common || !fresh() {
 		return fail()
 	}
-	data, e := json.Marshal(bridge)
-	if e != nil {
-		return fail()
-	}
 	result.ObservedAt = started
-	result.BridgeSHA256 = backupHash(data)
 	result.BucketSettingsSHA256 = before.SettingsSHA256
 	return result, nil
 }

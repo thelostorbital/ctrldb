@@ -91,16 +91,16 @@ func (r *applicationRecoveryFixture) Agent(context.Context) (hostmongo.Snapshot,
 	}
 	return s, nil
 }
-func (r *applicationRecoveryFixture) Window(_ context.Context, b hostmongo.BackupIdentity) (hostmongo.PITRWindow, error) {
+func (r *applicationRecoveryFixture) WindowEnd(_ context.Context, b hostmongo.BackupIdentity) (hostmongo.PITRWindowEnd, error) {
 	r.calls = append(r.calls, "window")
 	if b.Name != r.input.Completed.Name || b.OperationID != r.input.Completed.OperationID {
-		return hostmongo.PITRWindow{}, errors.New("foreign backup")
+		return hostmongo.PITRWindowEnd{}, errors.New("foreign backup")
 	}
 	w := r.input.Window
 	w.ObservedAt = time.Now().UTC()
 	w.Backup.ObservedAt = w.ObservedAt
 	if r.fault == "window-error" {
-		return hostmongo.PITRWindow{}, errors.New("private error")
+		return hostmongo.PITRWindowEnd{}, errors.New("private error")
 	}
 	if r.fault == "foreign-backup" {
 		w.Backup.MetadataSHA256 = strings.Repeat("0", 64)
@@ -118,7 +118,12 @@ func (r *applicationRecoveryFixture) Window(_ context.Context, b hostmongo.Backu
 	if r.fault == "cancel-window" {
 		r.cancel()
 	}
-	return w, nil
+	start, end := w.End, w.End
+	start.Seconds--
+	first, last := time.Unix(int64(start.Seconds), 0).UTC(), time.Unix(int64(end.Seconds), 0).UTC()
+	file := fmt.Sprintf("pbmPitr/%s/%s/%s-%d.%s-%d.oplog.s2", w.ReplicaSet, first.Format("20060102"), first.Format("20060102150405"), start.Increment, last.Format("20060102150405"), end.Increment)
+	chunk := hostmongo.PITRWindowChunk{MetadataID: strings.Repeat("7", 24), MetadataSHA256: strings.Repeat("8", 64), File: file, Start: start, End: end, Size: 5}
+	return hostmongo.PITRWindowEnd{Window: w, Chunk: chunk}, nil
 }
 func (r *applicationRecoveryFixture) Bridge(_ context.Context, b hostmongo.BackupIdentity) (hostmongo.PITRBridge, error) {
 	r.calls = append(r.calls, "bridge")

@@ -100,7 +100,12 @@ func observePBMPITRWindow(ctx context.Context, id Identity, desired host.PBMStor
 }
 
 func observePBMPITRWindowFrom(ctx context.Context, id Identity, node string, desired host.PBMStorageConfiguration, backup BackupIdentity, command func(context.Context, bson.D) (bson.Raw, error)) (PITRWindow, error) {
-	fail := func() (PITRWindow, error) { return PITRWindow{}, errBackupObservation }
+	result, err := observePBMPITRWindowEndFrom(ctx, id, node, desired, backup, command)
+	return result.Window, err
+}
+
+func observePBMPITRWindowEndFrom(ctx context.Context, id Identity, node string, desired host.PBMStorageConfiguration, backup BackupIdentity, command func(context.Context, bson.D) (bson.Raw, error)) (PITRWindowEnd, error) {
+	fail := func() (PITRWindowEnd, error) { return PITRWindowEnd{}, errBackupObservation }
 	if command == nil {
 		return fail()
 	}
@@ -150,9 +155,9 @@ func observePBMPITRWindowFrom(ctx context.Context, id Identity, node string, des
 	if comparison != first {
 		return fail()
 	}
-	a, err := parsePITRWindow(rows[0], id, last, upper, clock)
-	b, other := parsePITRWindow(rows[1], id, last, upper, clock)
-	if err != nil || other != nil || a != b || a.Chunks != before {
+	a, err := parsePITRWindowEnd(rows[0], id, last, upper, clock)
+	b, other := parsePITRWindowEnd(rows[1], id, last, upper, clock)
+	if err != nil || other != nil || a != b || a.Window.Chunks != before {
 		return fail()
 	}
 	return b, nil
@@ -198,7 +203,12 @@ func pitrWindowFilter(id Identity, anchor, upper Timestamp) bson.D {
 	return bson.D{{Key: "rs", Value: id.ReplicaSet}, {Key: "end_ts", Value: bson.D{{Key: "$gt", Value: bson.Timestamp{T: anchor.Seconds, I: anchor.Increment}}}}, {Key: "start_ts", Value: bson.D{{Key: "$lte", Value: bson.Timestamp{T: upper.Seconds, I: upper.Increment}}}}}
 }
 func parsePITRWindow(raw bson.Raw, id Identity, backup BackupSnapshot, upper, clock Timestamp) (PITRWindow, error) {
-	fail := func() (PITRWindow, error) { return PITRWindow{}, errBackupObservation }
+	result, err := parsePITRWindowEnd(raw, id, backup, upper, clock)
+	return result.Window, err
+}
+
+func parsePITRWindowEnd(raw bson.Raw, id Identity, backup BackupSnapshot, upper, clock Timestamp) (PITRWindowEnd, error) {
+	fail := func() (PITRWindowEnd, error) { return PITRWindowEnd{}, errBackupObservation }
 	if !id.valid() || backup.LastWrite.Seconds == 0 || upper.Seconds == 0 || upper.after(clock) || backup.LastWrite.after(upper) || backup.ObservedAt.IsZero() || len(raw) > 8<<20 {
 		return fail()
 	}
@@ -223,6 +233,7 @@ func parsePITRWindow(raw bson.Raw, id Identity, backup BackupSnapshot, upper, cl
 		return fail()
 	}
 	out := PITRWindow{Backup: backup, ReplicaSet: id.ReplicaSet, End: backup.LastWrite, ClusterTime: clock, ObservedAt: backup.ObservedAt}
+	var tail PITRWindowChunk
 	digest := sha256.New()
 	ids, files := map[string]bool{}, map[string]bool{}
 	var previous Timestamp
@@ -255,11 +266,15 @@ func parsePITRWindow(raw bson.Raw, id Identity, backup BackupSnapshot, upper, cl
 			return fail()
 		}
 		digest.Write(data)
+		if tail.End.Seconds == 0 || end.after(tail.End) {
+			sum := sha256.Sum256(data)
+			tail = PITRWindowChunk{oid.Hex(), hex.EncodeToString(sum[:]), name, start, end, size}
+		}
 		out.Chunks++
 		out.Bytes += size
 	}
 	out.IndexSHA256 = hex.EncodeToString(digest.Sum(nil))
-	return out, nil
+	return PITRWindowEnd{out, tail}, nil
 }
 
 // MatchesBackup checks report shape and its original completed-backup binding.

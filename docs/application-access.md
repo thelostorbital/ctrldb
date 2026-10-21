@@ -196,3 +196,16 @@ This session grants no database mutation capability and writes no journal.
 Fresh recovery evidence, effective IAM and secret metadata, administrative
 exclusion, durable mutation intent and the remaining rotation lifecycle still
 have to be connected before a password-changing command can use it.
+
+The retained session's `ObserveRecovery` now reads the latest completed
+scheduled backup from its owned automation history, requiring every scheduled
+attempt to be resolved. It brackets fresh primary/PBM health and the contiguous
+PITR index/bridge with unchanged PBM configuration, local history and current
+host/cloud custody. Missing chunks, configuration drift or PITR lag beyond the
+configured slice span plus five minutes refuse the session. No PITR worker is
+paused and no backup is dispatched by this check.
+
+The result names the exact bridge for independent object-byte verification.
+Its expiry preserves the earliest sample's age. These are native metadata
+observations, not proof of stored bytes or a restore, and they do not replace
+the enabled-secret-version snapshot, effective access checks or mutation intent.

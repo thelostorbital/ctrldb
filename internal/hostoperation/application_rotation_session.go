@@ -29,6 +29,7 @@ type ApplicationRotationCustody struct {
 	enrollment     map[string]enrollmentFileRecord
 	activation     activationHistory
 	history        applicationAccessHistory
+	recovery       *ApplicationRotationRecoveryObservation
 	metadata, api  *http.Client
 	failed, closed bool
 }

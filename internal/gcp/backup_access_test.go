@@ -53,7 +53,7 @@ func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
 }
 
 func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
-	for _, fault := range []string{"none", "unknown tag evaluation", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
+	for _, fault := range []string{"none", "unknown tag evaluation", "unknown allow membership", "unknown grant membership", "unknown no-grant membership", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
 		t.Run(fault, func(t *testing.T) {
 			client, sdk := testReadClient(t, "valid", 5*time.Second)
 			client.evidenceTTL = 5 * time.Minute
@@ -95,6 +95,11 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 				if fault == "unknown tag evaluation" && probe.Expectation == backupAccessDenied {
 					wire = backupAccessWire("UNKNOWN_INFO", "GRANTED", "UNKNOWN_INFO")
 				}
+				if (fault == "unknown allow membership" && probe.Expectation == backupAccessDenied) ||
+					(fault == "unknown grant membership" && probe.Expectation == backupAccessGranted) ||
+					(fault == "unknown no-grant membership" && probe.Expectation == backupAccessNoGrant) {
+					wire = backupAccessWire("UNKNOWN_INFO", "UNKNOWN_INFO", "UNKNOWN_INFO")
+				}
 				row := backupAccessSDKRow(t, common, probe.Probe, wire)
 				switch fault {
 				case "unknown boundary":
@@ -128,13 +133,13 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			}
 			scriptResponseSequence(t, sdk, "resource-manager_tags_bindings_list", bindings...)
 			got, err := client.ObserveBackupAccess(context.Background(), "operator@example.invalid", r)
-			if (err == nil) != (fault == "none" || fault == "unknown tag evaluation") {
+			if (err == nil) != (fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership") {
 				t.Fatal("connected enforcement mismatch", fault, err)
 			}
-			if fault != "none" && fault != "unknown tag evaluation" && (len(got.JSON()) != 0 || got.SHA256() != "") {
+			if fault != "none" && fault != "unknown tag evaluation" && fault != "unknown allow membership" && (len(got.JSON()) != 0 || got.SHA256() != "") {
 				t.Fatal("partial enforcement evidence exposed")
 			}
-			if fault == "none" || fault == "unknown tag evaluation" {
+			if fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership" {
 				var evidence struct {
 					Rows []struct {
 						Probe        backupAccessProbe
@@ -149,6 +154,9 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 					if row.Probe.Expectation == backupAccessDenied {
 						if row.TagBoundDeny == nil || !row.TagBoundDeny.ConditionValue || row.TagBoundDeny.Policy.Tags.SHA256 == "" {
 							t.Fatal("positive deny proof missing")
+						}
+						if fault == "unknown allow membership" && (row.Decision.Allow != "ALLOW_ACCESS_STATE_UNKNOWN_INFO" || row.Decision.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" || row.Decision.Overall != "UNKNOWN_INFO") {
+							t.Fatal("unresolved provider states were relabeled")
 						}
 						if fault == "unknown tag evaluation" && row.Decision.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" {
 							t.Fatal("provider unknown was relabeled")
@@ -181,7 +189,7 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			}
 			// 56 IAM-context probes plus the identity snapshots of the two
 			// configuration reads, answered by this fixture's interpreter.
-			if (fault == "none" || fault == "unknown tag evaluation") && (strings.Count(text, "sdk-context") != 58 || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
+			if (fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership") && (strings.Count(text, "sdk-context") != 58 || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
 				t.Fatal("incomplete matrix", strings.Count(text, "sdk-context"), strings.Contains(text, "policy-intelligence troubleshoot-policy"), got.SHA256() != backupHash(got.JSON()))
 			}
 		})

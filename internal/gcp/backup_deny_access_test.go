@@ -60,7 +60,7 @@ func backupDenyProofFixture(t *testing.T) (sdkBackupDenyAccessTarget, BackupDeny
 	}
 	target.PolicyName = policy.Name()
 	now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
-	evaluation := iamContextFixture(t, target.sdkIAMContextTarget, "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_UNKNOWN_INFO", "PAB_ACCESS_STATE_ALLOWED")
+	evaluation := iamContextFixture(t, target.sdkIAMContextTarget, "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_UNKNOWN_INFO", "DENY_ACCESS_STATE_UNKNOWN_INFO", "PAB_ACCESS_STATE_ALLOWED")
 	raw := backupDenyAccessFixture(t, target, r, "original-policy", evaluation)
 	var w backupDenyAccessWire
 	if json.Unmarshal([]byte(raw), &w) != nil {
@@ -77,7 +77,7 @@ func backupDenyProofFixture(t *testing.T) (sdkBackupDenyAccessTarget, BackupDeny
 func TestBackupTagBoundDenyRequiresCompletePositiveProof(t *testing.T) {
 	target, r, original, raw, now := backupDenyProofFixture(t)
 	d, p, err := parseBackupTagBoundDeny([]byte(raw), target, r, original, now)
-	if err != nil || d.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" || !p.ConditionValue || p.Policy != original || p.Source != "recorded-policy-and-regional-tag-v1" {
+	if err != nil || d.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" || d.Allow != "ALLOW_ACCESS_STATE_UNKNOWN_INFO" || !p.ConditionValue || p.Policy != original || p.Source != "recorded-policy-and-regional-tag-v1" {
 		t.Fatal("missing independently bound proof", err)
 	}
 	// The generic matrix still refuses this unknown result, even though the
@@ -85,7 +85,7 @@ func TestBackupTagBoundDenyRequiresCompletePositiveProof(t *testing.T) {
 	if backupAccessMatches(d.Evaluation.Decision, backupAccessDenied) {
 		t.Fatal("generic unknown accepted")
 	}
-	for _, fault := range []string{"missing policy", "replacement", "etag", "policy body", "resource", "wrong tuple", "allow unknown", "boundary unknown", "provider allows", "rule allows", "permission unknown", "principal unknown", "exception matches", "condition false", "condition unknown errors", "condition extent", "condition state false", "condition state errors", "different condition", "wrong index", "null index", "missing index", "case alias", "extra field", "duplicate", "trailing", "tag missing", "tag wrong", "tag location", "tag binding", "time regression", "writer exception"} {
+	for _, fault := range []string{"missing policy", "replacement", "etag", "policy body", "resource", "wrong tuple", "allow invalid", "boundary unknown", "provider allows", "rule allows", "permission unknown", "principal unknown", "exception matches", "condition false", "condition unknown errors", "condition extent", "condition state false", "condition state errors", "different condition", "wrong index", "null index", "missing index", "case alias", "extra field", "duplicate", "trailing", "tag missing", "tag wrong", "tag location", "tag binding", "time regression", "writer exception"} {
 		t.Run(fault, func(t *testing.T) {
 			var w map[string]any
 			if json.Unmarshal([]byte(raw), &w) != nil {
@@ -111,8 +111,8 @@ func TestBackupTagBoundDenyRequiresCompletePositiveProof(t *testing.T) {
 				w["resource"] = "//cloudresourcemanager.googleapis.com/projects/987654321"
 			case "wrong tuple":
 				decision["accessTuple"].(map[string]any)["principal"] = "foreign@example.invalid"
-			case "allow unknown":
-				decision["allow"] = "ALLOW_ACCESS_STATE_UNKNOWN_INFO"
+			case "allow invalid":
+				decision["allow"] = "ALLOW_ACCESS_STATE_UNRECOGNIZED"
 			case "boundary unknown":
 				decision["boundary"] = "PAB_ACCESS_STATE_UNKNOWN_INFO"
 			case "provider allows":

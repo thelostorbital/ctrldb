@@ -112,7 +112,11 @@ func parseBackupTagBoundDeny(raw []byte, target sdkBackupDenyAccessTarget, r Bac
 		return fail()
 	}
 	d := evaluation.Decision
-	if (d.Allow != "ALLOW_ACCESS_STATE_GRANTED" && d.Allow != "ALLOW_ACCESS_STATE_NOT_GRANTED") || (d.Boundary != "PAB_ACCESS_STATE_ALLOWED" && d.Boundary != "PAB_ACCESS_STATE_NOT_ALLOWED" && d.Boundary != "PAB_ACCESS_STATE_NOT_ENFORCED") || !backupDenyPositiveOrUnresolved(d.Deny) || !backupDenyPositiveOrUnresolved(w.PolicyDeny) || !backupDenyPositiveOrUnresolved(w.Rule.Deny) {
+	// An applicable deny rule overrides every allow policy. Unknown group
+	// membership in an allow binding cannot cancel this independently proved
+	// denial. parseIAMContextWire still validates all enum values and the full
+	// tuple; retain the unresolved allow state rather than relabeling it.
+	if (d.Boundary != "PAB_ACCESS_STATE_ALLOWED" && d.Boundary != "PAB_ACCESS_STATE_NOT_ALLOWED" && d.Boundary != "PAB_ACCESS_STATE_NOT_ENFORCED") || !backupDenyPositiveOrUnresolved(d.Deny) || !backupDenyPositiveOrUnresolved(w.PolicyDeny) || !backupDenyPositiveOrUnresolved(w.Rule.Deny) {
 		return fail()
 	}
 	policy, err := RenderBackupDenyPolicy(r)

@@ -59,8 +59,10 @@ and the current regional protection-tag binding. Only the rendered
 `resource.matchTagId` condition is supported. This completes the tag condition
 when Policy Troubleshooter cannot fetch regional tags; the original provider
 result remains recorded. Missing, changed or contradictory evidence fails.
-Allow and boundary decisions must still be known, and no missing allow or
-boundary restriction substitutes for explicit denial. See
+An unresolved allow-policy decision cannot cancel an independently proved deny
+rule; it remains unresolved in the recorded evidence. Boundary decisions must
+still be known, and no missing allow or boundary restriction substitutes for
+explicit denial. See
 [backup protection evidence](backup-protection-evidence.md).
 
 Bucket policies are evaluated with exact object condition context where needed.

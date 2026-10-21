@@ -31,13 +31,16 @@ The provider must positively match the principal and permission and exclude
 both principal and permission exceptions. The observer evaluates only that
 rendered rule's `resource.matchTagId` condition against the freshly observed
 regional tag binding. The complete configuration must still match after the
-matrix. A replaced policy, missing tag, unsupported condition, unknown membership,
-matching exception or contradictory condition result stops the proof.
+matrix. A replaced policy, missing tag, unsupported condition, unknown deny-rule
+membership, matching exception or contradictory condition result stops the proof.
 
 This separate tag-bound deny proof handles Policy Troubleshooter's documented
 limitation fetching tags for regional resources. It preserves any unknown
 provider result in the evidence; it does not relabel that result as a provider
-denial. Allow and principal access boundary decisions must remain known.
+denial. An unresolved allow-policy membership or condition cannot cancel this
+independently proved deny rule: IAM deny rules override allow grants. The raw
+allow decision remains unchanged in the evidence. Principal access boundary
+decisions must remain known.
 Writer grants and missing-allow checks still require complete provider decisions.
 An absent allow grant or boundary restriction never establishes explicit denial.
 See [Troubleshooter's tag limitation](https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access)

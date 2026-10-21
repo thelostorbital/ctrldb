@@ -5,6 +5,7 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -142,7 +143,7 @@ func TestDeploymentControlBucketRejectsUnsafeProfile(t *testing.T) {
 }
 
 func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
-	for _, fault := range []string{"none", "denied overwrite", "unknown boundary", "missing boundary", "wrong object", "replacement after IAM", "metadata drift", "identity drift", "provider failure", "expired", "expires during IAM", "clock regression", "canceled", "missing approval", "wrong original"} {
+	for _, fault := range []string{"none", "denied create", "denied delete", "unknown boundary", "missing boundary", "wrong object", "replacement after IAM", "metadata drift", "identity drift", "provider failure", "expired", "expires during IAM", "clock regression", "canceled", "missing approval", "wrong original"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, a, original, w := deploymentControlAccessFixture(t)
 			c.evidenceTTL = 30 * time.Second
@@ -152,7 +153,7 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 			}
 			common := commandContext{account: a.Scope().Account, project: a.Scope().Project, projectNumber: "123456789"}
 			lock, _ := control.LockObjectName(a.Scope().Environment)
-			if len(probes) != 4 {
+			if len(probes) != 3 {
 				t.Fatal("permission set")
 			}
 			var rows []backupAccessSDKFixture
@@ -162,9 +163,9 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 				}
 				target := sdkIAMContextTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber, Probe: probe.Probe}
 				response := iamContextFixture(t, target, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
-				if i == 3 {
+				if i == 2 {
 					switch fault {
-					case "denied overwrite":
+					case "denied create":
 						response = iamContextFixture(t, target, "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
 					case "unknown boundary":
 						response = iamContextFixture(t, target, "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_UNKNOWN_INFO")
@@ -176,7 +177,17 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 				}
 				rows = append(rows, backupAccessSDKFixture{target, response})
 			}
-			installBackupAccessSDK(t, c, sdk, rows)
+			python := installBackupAccessSDK(t, c, sdk, rows)
+			if fault == "denied delete" {
+				data, err := os.ReadFile(python)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data = []byte(strings.Replace(string(data), `["storage.objects.delete"]`, `[]`, 1))
+				if err := os.WriteFile(python, data, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			key := "storage_buckets_describe_gs:__" + original.Identity.Name
 			raw := string(backupBucketJSON(t, w))
 			scriptResponse(t, sdk, key, raw, 0)
@@ -226,6 +237,19 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 				if got.freshFor(a, other, fixedClock()) || got.freshFor(a, original, got.validUntil) || got.freshFor(a, original, fixedClock().Add(-time.Second)) || got.freshFor(control.DeploymentApproval{}, original, fixedClock()) {
 					t.Fatal("scope escaped")
 				}
+				var evidence struct {
+					Schema               string
+					LockDeletePermission controlDeletePermission
+					Rows                 []struct{ Probe IAMProbe }
+				}
+				if json.Unmarshal(got.JSON(), &evidence) != nil || evidence.Schema != "DeploymentControlAccessV2" || evidence.LockDeletePermission.Target.Environment != a.Scope().Environment || evidence.LockDeletePermission.Target.Bucket != original.Identity.Name || len(evidence.LockDeletePermission.Response.Permissions) != 1 || evidence.LockDeletePermission.Response.Permissions[0] != "storage.objects.delete" {
+					t.Fatal("direct permission evidence lost")
+				}
+				for _, row := range evidence.Rows {
+					if row.Probe.Permission == "storage.objects.delete" {
+						t.Fatal("Storage evidence mislabeled as Troubleshooter")
+					}
+				}
 				saved := string(got.JSON())
 				got.JSON()[0] = '!'
 				if string(got.JSON()) != saved {
@@ -240,8 +264,8 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 			calls := commandLog(t, sdk)[count:]
 			if fault == "none" {
 				joined := strings.Join(calls, "\n")
-				if strings.Count(joined, "info --format=") > 1 || strings.Count(joined, "sdk-context") != 3 || strings.Count(joined, "projects describe ") != 2 {
-					t.Fatal("expected at most one runtime discovery, two identity snapshots and one IAM matrix", strings.Count(joined, "sdk-context"), strings.Count(joined, "projects describe "), calls)
+				if strings.Count(joined, "info --format=") > 1 || strings.Count(joined, "sdk-context") != 4 || strings.Count(joined, "projects describe ") != 2 {
+					t.Fatal("expected at most one runtime discovery, two identity snapshots, one IAM matrix and one direct Storage permission read", strings.Count(joined, "sdk-context"), strings.Count(joined, "projects describe "), calls)
 				}
 			}
 			if (fault == "expired" || fault == "canceled" || fault == "missing approval" || fault == "wrong original") && len(calls) != 0 {

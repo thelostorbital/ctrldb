@@ -963,6 +963,26 @@ func (boundary *processBoundary) runSDKIAMContextBatch(ctx context.Context, requ
 	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
 }
 
+// runSDKControlDeletePermission executes the fixed read-only Storage lock permission program.
+func (boundary *processBoundary) runSDKControlDeletePermission(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkControlDeletePermissionTarget) (runner.Result, error) {
+	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	environment, err := runner.EnvironmentStrings(request)
+	if err != nil || request.Executable != boundary.configuredExecutable || !equalStrings(environment, boundary.environment) {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	data, err := json.Marshal(target)
+	if err != nil || len(data) > 4096 {
+		return runner.Result{}, &processFailure{kind: processFailureInvalid}
+	}
+	if request.StdoutLimitBytes > 4096 {
+		request.StdoutLimitBytes = 4096
+	}
+	request.Arguments = []string{"-I", "-S", "-c", sdkControlDeletePermissionProgram, runtime.root, string(data)}
+	return runPinnedProcess(ctx, request, runtime.python, boundary.environment)
+}
+
 // runSDKReplicationIAM executes only the closed read-only replication permission program.
 func (boundary *processBoundary) runSDKReplicationIAM(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkReplicationIAMTarget) (runner.Result, error) {
 	if ctx == nil || runner.ValidateRequest(request) != nil || !runtime.matches(boundary) || !target.valid() {

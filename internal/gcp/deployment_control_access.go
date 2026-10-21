@@ -80,9 +80,10 @@ func deploymentControlTarget(a control.DeploymentApproval, original control.Buck
 	}
 	add("storage.buckets.get", bucket, "Bucket")
 	// Replacing a generation requires create AND delete; checking create alone
-	// cannot prove that heartbeats will work. No object deletion is performed.
+	// cannot prove that heartbeats will work. Deletion is separately checked by
+	// Storage on the exact lock object; no object deletion is performed.
 	// https://docs.cloud.google.com/storage/docs/json_api/v1/objects/insert
-	for _, permission := range []string{"storage.objects.get", "storage.objects.create", "storage.objects.delete"} {
+	for _, permission := range []string{"storage.objects.get", "storage.objects.create"} {
 		add(permission, bucket+"/objects/"+name.String(), "Object")
 	}
 	return profile, probes, nil
@@ -277,6 +278,10 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 	for n, probe := range probes {
 		rows = append(rows, row{probe.Probe, decisions[n]})
 	}
+	deletePermission, err := access.readControlDeletePermission(ctx, sdkControlDeletePermissionTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber, Bucket: profile.Name, Environment: a.Scope().Environment})
+	if err != nil || !fresh() {
+		return fail()
+	}
 	after, err := readBucket()
 	if err != nil || before != after {
 		return fail()
@@ -292,8 +297,9 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 		ProjectNumber, BucketSettingsSHA256 string
 		ObservedAt, ValidUntil              time.Time
 		Rows                                []row
+		LockDeletePermission                controlDeletePermission
 		Guard                               json.RawMessage `json:"Guard,omitempty"`
-	}{"DeploymentControlAccessV1", a.Scope(), original, common.projectNumber, before, started, until, rows, guardPolicy})
+	}{"DeploymentControlAccessV2", a.Scope(), original, common.projectNumber, before, started, until, rows, deletePermission, guardPolicy})
 	if err != nil || !fresh() {
 		return fail()
 	}

@@ -66,6 +66,21 @@ func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []back
 			script += "'" + string(raw) + "') printf '%s' '[" + strings.Join(responses, ",") + "]';;\n"
 		}
 	}
+	if len(rows) >= 2 && rows[0].Target.Probe.StepID == "deployment-ownership" {
+		first := rows[0].Target
+		bucket := strings.TrimPrefix(first.Probe.FullResourceName, "//storage.googleapis.com/projects/_/buckets/")
+		objectPrefix := "projects/_/buckets/" + bucket + "/objects/locks/"
+		object := rows[1].Target.Probe.ResourceName
+		if !strings.HasPrefix(object, objectPrefix) || !strings.HasSuffix(object, ".json") {
+			t.Fatal("control delete fixture target")
+		}
+		target := sdkControlDeletePermissionTarget{Account: first.Account, Project: first.Project, ProjectNumber: first.ProjectNumber, Bucket: bucket, Environment: strings.TrimSuffix(strings.TrimPrefix(object, objectPrefix), ".json")}
+		if !target.valid() {
+			t.Fatal("control delete fixture identity")
+		}
+		raw, _ := json.Marshal(target)
+		script += "'" + string(raw) + "') printf '%s' '" + controlDeletePermissionFixture(t, target) + "';;\n"
+	}
 	if len(rows) > 0 {
 		script = strings.Replace(script, "#!/bin/sh\n", "#!/bin/sh\n"+sdkIdentityFixtureMarker+"\n", 1)
 		first := rows[0].Target

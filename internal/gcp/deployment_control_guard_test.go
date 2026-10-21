@@ -22,19 +22,19 @@ func TestGuardedControlAccessBindsGuardAndExplicitDeletionDenial(t *testing.T) {
 			}
 			probes = append(probes, deploymentControlDeletionProbes(guard, original)...)
 			var rows []backupAccessSDKFixture
-			for i, p := range probes {
+			for _, p := range probes {
 				target := sdkIAMContextTarget{Account: a.Scope().Account, Project: a.Scope().Project, ProjectNumber: guard.ProjectNumber, Probe: p.Probe}
 				response := iamContextFixture(t, target, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
-				if i >= 4 {
+				if p.Expectation == backupAccessDenied {
 					response = iamContextFixture(t, target, "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_DENIED", "PAB_ACCESS_STATE_ALLOWED")
 				}
-				if fault == "project deletion allowed" && i == 4 {
+				if fault == "project deletion allowed" && p.Probe.Permission == "resourcemanager.projects.delete" {
 					response = iamContextFixture(t, target, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
 				}
-				if fault == "bucket missing allow only" && i == 5 {
+				if fault == "bucket missing allow only" && p.Probe.Permission == "storage.buckets.delete" {
 					response = iamContextFixture(t, target, "CANNOT_ACCESS", "ALLOW_ACCESS_STATE_NOT_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
 				}
-				if fault == "unknown denial" && i == 5 {
+				if fault == "unknown denial" && p.Probe.Permission == "storage.buckets.delete" {
 					response = iamContextFixture(t, target, "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_UNKNOWN_INFO", "PAB_ACCESS_STATE_ALLOWED")
 				}
 				rows = append(rows, backupAccessSDKFixture{target, response})
@@ -77,8 +77,8 @@ func TestGuardedControlAccessBindsGuardAndExplicitDeletionDenial(t *testing.T) {
 					t.Fatal("different guard admitted")
 				}
 				calls := strings.Join(commandLog(t, sdk)[before:], "\n")
-				if strings.Count(calls, "iam policies get ") != 2 || strings.Count(calls, "sdk-context") != 3 {
-					t.Fatal("expected two guard reads, two identity snapshots and one permission matrix", calls)
+				if strings.Count(calls, "iam policies get ") != 2 || strings.Count(calls, "sdk-context") != 4 {
+					t.Fatal("expected two guard reads, two identity snapshots, one permission matrix and one direct Storage check", calls)
 				}
 			} else if len(got.JSON()) != 0 || got.guardSHA256 != "" {
 				t.Fatal("partial protection evidence escaped")

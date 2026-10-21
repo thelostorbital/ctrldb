@@ -181,3 +181,18 @@ or SSH access. Unknown/duplicate response fields, partial results, failed SSH
 exit, stale samples and replaced history are refused. This remains an inspection
 path; obtaining access, approving rotation and establishing fresh mutation
 protection are separate requirements.
+
+The internal `RetainEnrolledApplicationRotation` session verifies the signed
+request before retaining the original runtime and mounted-volume handles and
+the shared host automation gate. Revalidation brackets fresh cloud ownership
+with the original enrollment, activation, current boot and access-receipt
+checks. A new signed request may extend an unexpired session only for the same
+review, approval and acquisition; a changed generation without a legitimate
+renewal, observation rollback, expired proof, cancellation or lost local custody
+permanently refuses that handle. Closing releases the local handles and gate,
+not the controller's cloud lock.
+
+This session grants no database mutation capability and writes no journal.
+Fresh recovery evidence, effective IAM and secret metadata, administrative
+exclusion, durable mutation intent and the remaining rotation lifecycle still
+have to be connected before a password-changing command can use it.

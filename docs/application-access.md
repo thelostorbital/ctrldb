@@ -271,3 +271,18 @@ The controller SSH client and evidence issuer still need to connect this stream
 to original-history and provider checks. No password or secret mutation is
 available through this protocol, and successful Linux native admission has not
 yet been live verified.
+
+The controller's `hosttransport.OpenApplicationRotation` now connects to that
+fixed agent command through the pinned SSH transport and original-VM permission
+check. Before dispatch it checks the original boot grant, release, control
+identity, complete user receipts, selected profile and idle standby against the
+signed review. Caller-owned receipt and key buffers are copied before I/O.
+
+Every command and response must match the current request, host nonce, sequence
+and prior response digest. Callers must independently validate each returned
+receipt; transport authentication alone grants no provider or recovery authority.
+Renewal retains the same approval/acquisition and requires fresh recovery before
+evidence submission. Cancellation, refusal or expiry closes all copies of the
+session; it never retries or reconnects. Signed finish requires EOF and a
+successful SSH exit. The GCP original-history/provider wrapper, evidence issuer
+and mutation lifecycle remain to be connected and live verified.

@@ -21,6 +21,12 @@ import (
 
 func applicationTransportFixture(t *testing.T) (*hostoperation.SignedBootAuthorization, host.AccessConfiguration, hostoperation.AccessReceipt) {
 	t.Helper()
+	grant, desired, receipt, _ := applicationTransportKeyFixture(t)
+	return grant, desired, receipt
+}
+
+func applicationTransportKeyFixture(t *testing.T) (*hostoperation.SignedBootAuthorization, host.AccessConfiguration, hostoperation.AccessReceipt, ed25519.PrivateKey) {
+	t.Helper()
 	grant, _, key := quiescenceGrantFixture(t)
 	raw, err := os.ReadFile("../config/testdata/manifest-v1alpha1.yaml")
 	if err != nil {
@@ -56,6 +62,7 @@ func applicationTransportFixture(t *testing.T) (*hostoperation.SignedBootAuthori
 	}
 	c := grant.Configuration()
 	c.ManifestSHA256 = cfg.Revision()
+	c.Control.Environment = cfg.Environment()
 	at := time.Now().UTC().Add(-time.Hour)
 	boot := hostoperation.BootAuthorization{Schema: "HostBootAuthorizationV1", OperationID: "op-0123456789abcdef", ClaimSHA256: strings.Repeat("d", 64), Configuration: c, ProtectionSHA256: strings.Repeat("e", 64), CompletionSHA256: strings.Repeat("f", 64), IssuedAt: at, InstallBefore: at.Add(30 * time.Second)}
 	raw, _ = json.Marshal(boot)
@@ -72,7 +79,7 @@ func applicationTransportFixture(t *testing.T) (*hostoperation.SignedBootAuthori
 		b.State = "authorizationLocked"
 		receipt.Profiles = append(receipt.Profiles, hostoperation.AccessProfileReceipt{Profile: p.Name, User: p.User, Created: true, Identity: a, Standby: b})
 	}
-	return grant, desired, receipt
+	return grant, desired, receipt, key
 }
 func applicationTransportReport(grant *hostoperation.SignedBootAuthorization, d host.AccessConfiguration, r hostoperation.AccessReceipt) hostoperation.ApplicationUsersObservation {
 	now := time.Now().UTC()

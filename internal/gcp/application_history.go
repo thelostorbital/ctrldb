@@ -26,6 +26,7 @@ var errApplicationHistory = errors.New("original application access history unav
 // completed journal and its digests rely on local custody.
 type ApplicationHistory struct {
 	source        *diskGrowthSource
+	grant         *hostoperation.SignedBootAuthorization
 	configuration config.ProvisioningConfiguration
 	receipt       hostoperation.AccessReceipt
 	secrets       map[string]EscrowSinkIdentity
@@ -134,7 +135,7 @@ func ReadApplicationHistory(directory control.StateDirectory, operation string, 
 	if err != nil {
 		return fail()
 	}
-	return &ApplicationHistory{s, cfg, receipt, secrets, data, backupHash(data)}, nil
+	return &ApplicationHistory{s, boot.grant, cfg, receipt, secrets, data, backupHash(data)}, nil
 }
 
 func readOriginalAccessReceipt(s *diskGrowthSource, public []byte, desired host.AccessConfiguration, enrolled, expires time.Time, boot hostoperation.BootAuthorization) (hostoperation.AccessReceipt, error) {

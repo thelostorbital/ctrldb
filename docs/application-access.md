@@ -167,3 +167,17 @@ fails the observation. Later rotations require their own authenticated history;
 they cannot be inferred from the current secret inventory. This connects
 original provisioning custody to metadata inspection, while fresh host and
 protection checks, effective IAM and mutation authority remain required.
+
+The controller's `ObserveOriginalApplicationUsers` path now runs that installed
+inspection over pinned IAP/SSH using already approved, journaled access. Fresh
+project identity, OS Login profile and the original numeric VM's host key are
+checked before dispatch; project identity and local custody are checked again
+afterward. The fixed command receives no stdin or credential payload.
+
+The complete response must match the original receipt, enrollment-bound boot
+configuration, both UUIDs per profile, ownership and connection-sample ordering.
+The result expires no later than its host report, login profile, host-key proof
+or SSH access. Unknown/duplicate response fields, partial results, failed SSH
+exit, stale samples and replaced history are refused. This remains an inspection
+path; obtaining access, approving rotation and establishing fresh mutation
+protection are separate requirements.

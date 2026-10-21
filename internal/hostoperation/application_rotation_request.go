@@ -146,36 +146,22 @@ func (r ParsedApplicationRotationRequest) matchesHistory(proof *SignedBootAuthor
 	v := r.request.Review
 	o := v.Observation
 	c := proof.Configuration()
-	if v.ApplyOperationID != proof.grant.OperationID || v.Environment != c.Control.Environment || v.EnrollmentSHA256 != maintenanceDigest(enrollment["controller-enrollment.result.json"].data) || o.AuthorizationSHA256 != proof.SHA256() || o.Resources != c.Resources || o.ConfigurationSHA256 != h.desired.SHA256() || o.OriginalReceiptSHA256 != h.digest || len(o.Pairs) != len(h.receipt.Profiles) {
+	if v.ApplyOperationID != proof.grant.OperationID || v.Environment != c.Control.Environment || v.EnrollmentSHA256 != maintenanceDigest(enrollment["controller-enrollment.result.json"].data) || o.OriginalReceiptSHA256 != h.digest || !o.MatchesOriginal(proof, h.desired, h.receipt, v.CreatedAt.Add(-time.Minute), v.CreatedAt) {
 		return false
 	}
-	profiles := h.desired.Profiles()
-	if len(profiles) != len(o.Pairs) {
-		return false
-	}
-	for index, p := range profiles {
-		pair, original := o.Pairs[index], h.receipt.Profiles[index]
-		if pair.Profile != p.Name || pair.OriginalA != original.Identity || pair.OriginalB != original.Standby {
+	for index, p := range h.desired.Profiles() {
+		if p.Name != v.Profile {
+			continue
+		}
+		if v.Secret != p.Secret {
 			return false
 		}
-		standby := p
-		standby.User = p.StandbyUser
-		if !applicationObservedPair(pair.A, pair.A, original.Identity, p, o.ObservedAt) || !applicationObservedPair(pair.B, pair.B, original.Standby, standby, o.ObservedAt) {
-			return false
+		pair := o.Pairs[index]
+		idle := pair.ConnectionsB
+		if v.StandbyUser == p.User {
+			idle = pair.ConnectionsA
 		}
-		if p.Name == v.Profile {
-			if v.Secret != p.Secret {
-				return false
-			}
-			idle := pair.ConnectionsB
-			if v.StandbyUser == p.User {
-				idle = pair.ConnectionsA
-			}
-			if idle.Active != 0 || idle.Idle != 0 {
-				return false
-			}
-		}
-		if !rotationConnectionReview(pair.ConnectionsA, pair.A.User, hostmongo.Identity{ReplicaSet: c.ReplicaSet, MemberDNS: c.MemberDNS}, pair.A.ObservedAt, o.ObservedAt) || !rotationConnectionReview(pair.ConnectionsB, pair.B.User, hostmongo.Identity{ReplicaSet: c.ReplicaSet, MemberDNS: c.MemberDNS}, pair.B.ObservedAt, o.ObservedAt) {
+		if idle.Active != 0 || idle.Idle != 0 {
 			return false
 		}
 	}

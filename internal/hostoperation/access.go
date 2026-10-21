@@ -84,6 +84,7 @@ type AccessProfileReceipt struct {
 	User     string                           `json:"user"`
 	Secret   EscrowVersionWrite               `json:"secret"`
 	Created  bool                             `json:"created"`
+	Standby  hostmongo.ApplicationUserState   `json:"standby"`
 	Identity hostmongo.ApplicationUserState   `json:"identity"`
 	Proof    hostmongo.ApplicationAccessProof `json:"proof"`
 }
@@ -167,7 +168,8 @@ func (a *accessAuthority) write(ctx context.Context, client *http.Client, key, p
 // GrantAccess runs once, after escrow: it publishes the CA certificate, then
 // for each profile writes the URI secret version before creating the user, so
 // a created credential always has a recoverable record, and proves the
-// credential through the private TLS endpoint. Nothing is retried.
+// credential through the private TLS endpoint. It then creates the explicitly
+// named standby without roles or a published credential. Nothing is retried.
 func (s *InitializedHost) GrantAccess(ctx context.Context, desired host.AccessConfiguration, permit *SignedAccessProtection) (AccessReceipt, error) {
 	if s == nil || ctx == nil || ctx.Err() != nil {
 		return AccessReceipt{}, errAccess
@@ -186,7 +188,7 @@ func (s *InitializedHost) GrantAccess(ctx context.Context, desired host.AccessCo
 		return AccessReceipt{}, errAccess
 	}
 	s.accessAttempted = true
-	receipt := AccessReceipt{Schema: "HostAccessWriteV2", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: time.Now().UTC(), Profiles: []AccessProfileReceipt{}}
+	receipt := AccessReceipt{Schema: "HostAccessWriteV3", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: time.Now().UTC(), Profiles: []AccessProfileReceipt{}}
 	if a.record(ctx, "host.access.protection.json", json.RawMessage(permit.evidence)) != nil || a.record(ctx, "host.access.intent.json", receipt) != nil {
 		return receipt, errAccess
 	}
@@ -264,6 +266,25 @@ func (a *accessAuthority) grantProfile(ctx context.Context, client *http.Client,
 	result.Created = true
 	result.Proof, err = hostmongo.ProveApplicationAccess(ctx, id, ca, a.state.privateIP.String(), user, password)
 	if recordErr := a.recordAcknowledgement("host.access.user-"+p.Name+".result.json", result); recordErr != nil || err != nil {
+		return result, errAccess
+	}
+	standbyPassword, err := host.NewDatabasePassword()
+	if err != nil {
+		return result, errAccess
+	}
+	standby := user
+	standby.Name = p.StandbyUser
+	secretBytes := standbyPassword.CopyBytes()
+	credentialSHA := sha256.Sum256(secretBytes)
+	clear(secretBytes)
+	intent := struct {
+		Schema, User, State, CredentialSHA256 string
+	}{"HostAccessStandbyIntentV1", standby.Name, "authorizationLocked", hex.EncodeToString(credentialSHA[:])}
+	if a.record(ctx, "host.access.standby-"+p.Name+".intent.json", intent) != nil || a.check(ctx) != nil {
+		return result, errAccess
+	}
+	result.Standby, err = hostmongo.CreateApplicationStandbyUser(ctx, id, ca, root, standby, standbyPassword)
+	if recordErr := a.recordAcknowledgement("host.access.standby-"+p.Name+".result.json", result.Standby); recordErr != nil || err != nil || a.check(ctx) != nil {
 		return result, errAccess
 	}
 	return result, nil

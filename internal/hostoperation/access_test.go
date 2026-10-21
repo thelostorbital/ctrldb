@@ -64,6 +64,12 @@ func TestAccessReceiptRequiresEveryProfileProved(t *testing.T) {
 		t.Fatal("empty report handling")
 	}
 	cases := map[string]func(*AccessReceipt) bool{
+		"missing standby":              func(r *AccessReceipt) bool { r.Profiles[0].Standby = hostmongo.ApplicationUserState{}; return true },
+		"standby active":               func(r *AccessReceipt) bool { r.Profiles[0].Standby.State = "active"; return true },
+		"standby replaced":             func(r *AccessReceipt) bool { r.Profiles[0].Standby.UserID = r.Profiles[0].Identity.UserID; return true },
+		"standby foreign owner":        func(r *AccessReceipt) bool { r.Profiles[0].Standby.OperationID = "op-ffffffffffffffff"; return true },
+		"standby wrong slot":           func(r *AccessReceipt) bool { r.Profiles[0].Standby.User = r.Profiles[0].User; return true },
+		"standby before proof":         func(r *AccessReceipt) bool { r.Profiles[0].Standby.ObservedAt = now.Add(-time.Second); return true },
 		"legacy receipt":               func(r *AccessReceipt) bool { r.Schema = "HostAccessWriteV1"; return true },
 		"missing identity":             func(r *AccessReceipt) bool { r.Profiles[0].Identity = hostmongo.ApplicationUserState{}; return true },
 		"foreign owner":                func(r *AccessReceipt) bool { r.Profiles[0].Identity.OperationID = "op-ffffffffffffffff"; return true },
@@ -123,11 +129,19 @@ func TestAccessReceiptRequiresEveryProfileProved(t *testing.T) {
 	if signed.ValidateAccessReceipt(failedRaw, desired, claim.record.Request.OperationID, false, now) != nil {
 		t.Fatal("acknowledged identity lost on later workflow failure")
 	}
+	standbyFailure := testAccessReceipt(permit, desired, claim.record.Request.OperationID, now)
+	standbyFailure.Complete = false
+	standbyFailure.Profiles[len(standbyFailure.Profiles)-1].Standby = hostmongo.ApplicationUserState{}
+	standbyRaw, _ := json.Marshal(standbyFailure)
+	if signed.ValidateAccessReceipt(standbyRaw, desired, claim.record.Request.OperationID, false, now) != nil {
+		t.Fatal("standby failure discarded original active identity")
+	}
 	// A failed report may stop after the secret write and before proof, but
 	// it must still be structurally exact.
 	partial := testAccessReceipt(permit, desired, claim.record.Request.OperationID, now)
 	partial.Complete = false
 	partial.Profiles[len(partial.Profiles)-1].Created = false
+	partial.Profiles[len(partial.Profiles)-1].Standby = hostmongo.ApplicationUserState{}
 	partial.Profiles[len(partial.Profiles)-1].Identity = hostmongo.ApplicationUserState{}
 	partial.Profiles[len(partial.Profiles)-1].Proof = hostmongo.ApplicationAccessProof{}
 	raw, _ = json.Marshal(partial)

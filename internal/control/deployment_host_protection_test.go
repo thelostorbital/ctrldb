@@ -155,7 +155,7 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 			parts := strings.Split(parent, "/")
 			return hostoperation.EscrowVersionWrite{Key: key, Version: "projects/" + p.ProjectNumber + "/secrets/" + parts[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`}
 		}
-		r := hostoperation.AccessReceipt{Schema: "HostAccessWriteV2", ClaimSHA256: a.claim, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: p.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []hostoperation.AccessProfileReceipt{}, Complete: success}
+		r := hostoperation.AccessReceipt{Schema: "HostAccessWriteV3", ClaimSHA256: a.claim, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: p.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []hostoperation.AccessProfileReceipt{}, Complete: success}
 		request, requestErr := a.protectionRequest()
 		if requestErr != nil {
 			t.Fatal(requestErr)
@@ -168,7 +168,14 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 			} else {
 				proof = hostmongo.ApplicationAccessProof{}
 			}
-			r.Profiles = append(r.Profiles, hostoperation.AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: success, Identity: identity, Proof: proof})
+			standby := hostmongo.ApplicationUserState{}
+			if success {
+				standby = identity
+				standby.User = profile.StandbyUser
+				standby.UserID = fmt.Sprintf("%032x", i+100)
+				standby.State = "authorizationLocked"
+			}
+			r.Profiles = append(r.Profiles, hostoperation.AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: success, Identity: identity, Standby: standby, Proof: proof})
 		}
 		receipt = r
 	}

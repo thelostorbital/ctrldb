@@ -10,6 +10,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -81,7 +82,21 @@ func connect(ctx context.Context, opts *options.ClientOptions) (*mongo.Client, f
 // loopback endpoint with majority write concern. An existing user of the
 // same name is never modified or adopted. The verified original UUID and
 // authorization observation are returned for durable provisioning custody.
-func CreateApplicationUser(ctx context.Context, id Identity, ca []byte, rootPassword host.Secret, user ApplicationUser, password host.Secret) (result ApplicationUserState, err error) {
+func CreateApplicationUser(ctx context.Context, id Identity, ca []byte, rootPassword host.Secret, user ApplicationUser, password host.Secret) (ApplicationUserState, error) {
+	return createApplicationUserOnHost(ctx, id, ca, rootPassword, user, password, false)
+}
+
+// CreateApplicationStandbyUser creates only an absent b slot with no roles.
+// Its credential must remain undistributed. Authorization locking does not
+// claim authentication revocation; rotation must replace this password.
+func CreateApplicationStandbyUser(ctx context.Context, id Identity, ca []byte, rootPassword host.Secret, user ApplicationUser, password host.Secret) (ApplicationUserState, error) {
+	if !strings.HasSuffix(user.Name, "-b") {
+		return ApplicationUserState{}, errApplicationAccess
+	}
+	return createApplicationUserOnHost(ctx, id, ca, rootPassword, user, password, true)
+}
+
+func createApplicationUserOnHost(ctx context.Context, id Identity, ca []byte, rootPassword host.Secret, user ApplicationUser, password host.Secret, locked bool) (result ApplicationUserState, err error) {
 	if ctx == nil || ctx.Err() != nil || !user.valid() {
 		return ApplicationUserState{}, errApplicationAccess
 	}
@@ -105,10 +120,10 @@ func CreateApplicationUser(ctx context.Context, id Identity, ca []byte, rootPass
 			result, err = ApplicationUserState{}, errApplicationAccess
 		}
 	}()
-	return createApplicationUser(ctx, client.Database("admin"), user, password)
+	return createApplicationUser(ctx, client.Database("admin"), user, password, locked)
 }
 
-func createApplicationUser(ctx context.Context, admin *mongo.Database, user ApplicationUser, password host.Secret) (ApplicationUserState, error) {
+func createApplicationUser(ctx context.Context, admin *mongo.Database, user ApplicationUser, password host.Secret, locked bool) (ApplicationUserState, error) {
 	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !user.valid() {
 		return ApplicationUserState{}, errApplicationAccess
 	}
@@ -125,8 +140,13 @@ func createApplicationUser(ctx context.Context, admin *mongo.Database, user Appl
 	databases := slices.Clone(user.Databases)
 	slices.Sort(databases)
 	for _, database := range databases {
+		if locked {
+			continue
+		}
 		roles = append(roles, bson.D{{Key: "role", Value: user.Role}, {Key: "db", Value: database}})
 	}
+	// MongoDB permits an empty roles array for an authorization-locked user.
+	// https://www.mongodb.com/docs/v8.0/reference/command/createuser/
 	command := bson.D{{Key: "createUser", Value: user.Name}, {Key: "pwd", Value: string(value)},
 		{Key: "mechanisms", Value: bson.A{"SCRAM-SHA-256"}}, {Key: "roles", Value: roles},
 		{Key: "customData", Value: bson.D{{Key: "ctrldbOperation", Value: user.OperationID}}},
@@ -140,7 +160,11 @@ func createApplicationUser(ctx context.Context, admin *mongo.Database, user Appl
 		return ApplicationUserState{}, errApplicationAccess
 	}
 	after, err := observeApplicationUser(ctx, admin, user)
-	if err != nil || after.State != "active" {
+	wantState := "active"
+	if locked {
+		wantState = "authorizationLocked"
+	}
+	if err != nil || after.State != wantState {
 		return ApplicationUserState{}, errApplicationAccess
 	}
 	return after, nil

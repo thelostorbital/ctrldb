@@ -28,12 +28,13 @@ var (
 // SCRAM user, the secret that alone holds its connection URI, and the exact
 // service accounts allowed to read that secret. It never contains a password.
 type AccessProfile struct {
-	Name      string   `json:"name"`
-	User      string   `json:"user"`
-	Role      string   `json:"role"`
-	Databases []string `json:"databases"`
-	Secret    string   `json:"secret"`
-	Readers   []string `json:"readers"`
+	Name        string   `json:"name"`
+	User        string   `json:"user"`
+	StandbyUser string   `json:"standbyUser"`
+	Role        string   `json:"role"`
+	Databases   []string `json:"databases"`
+	Secret      string   `json:"secret"`
+	Readers     []string `json:"readers"`
 }
 
 type accessWire struct {
@@ -88,8 +89,8 @@ func (c AccessConfiguration) Profiles() []AccessProfile {
 	return out
 }
 
-// RenderProvisionedAccess maps each declared vpc-app profile to one user and
-// one URI secret. Profiles must name same-project service accounts, scoped
+// RenderProvisionedAccess maps each declared vpc-app profile to an active
+// user, an authorization-locked standby, and one URI secret. Profiles must name same-project service accounts, scoped
 // non-system databases and read or readWrite only; anything else is refused
 // rather than narrowed. Secrets reuse the escrow residency and writer role,
 // which grants only secretmanager.versions.add.
@@ -124,7 +125,7 @@ func RenderProvisionedAccess(c config.ProvisioningConfiguration) (AccessConfigur
 	}
 	suffix := "@" + c.Project() + ".iam.gserviceaccount.com"
 	prefix := "projects/" + c.Project() + "/secrets/ctrldb-" + c.Environment() + "-"
-	wire := accessWire{Schema: "HostAccessConfigurationV1", ManifestSHA256: c.Revision(), Project: c.Project(), WriterServiceAccount: c.HostServiceAccount(), RoleID: escrow.RoleID(), ReplicationRegions: escrow.ReplicationRegions(),
+	wire := accessWire{Schema: "HostAccessConfigurationV2", ManifestSHA256: c.Revision(), Project: c.Project(), WriterServiceAccount: c.HostServiceAccount(), RoleID: escrow.RoleID(), ReplicationRegions: escrow.ReplicationRegions(),
 		Labels: map[string]string{"managed-by": "ctrldb", "environment": c.Environment(), "purpose": "application"}, ReplicaSet: manifest.Spec.MongoDB.ReplicaSet, CASecret: prefix + "mongodb-ca", CAReaders: []string{}}
 	names := map[string]bool{}
 	for _, p := range manifest.Spec.Access.Profiles {
@@ -155,7 +156,7 @@ func RenderProvisionedAccess(c config.ProvisioningConfiguration) (AccessConfigur
 			}
 		}
 		sort.Strings(readers)
-		wire.Profiles = append(wire.Profiles, AccessProfile{Name: p.Name, User: p.Name + "-a", Role: p.Role, Databases: databases, Secret: prefix + "app-" + p.Name, Readers: readers})
+		wire.Profiles = append(wire.Profiles, AccessProfile{Name: p.Name, User: p.Name + "-a", StandbyUser: p.Name + "-b", Role: p.Role, Databases: databases, Secret: prefix + "app-" + p.Name, Readers: readers})
 	}
 	sort.Slice(wire.Profiles, func(i, j int) bool { return wire.Profiles[i].Name < wire.Profiles[j].Name })
 	sort.Strings(wire.CAReaders)

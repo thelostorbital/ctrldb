@@ -366,11 +366,11 @@ func testApplyProtectionReceipt(frame hostoperation.ControllerFrame, input hosto
 		version := func(parent, key string) hostoperation.EscrowVersionWrite {
 			return hostoperation.EscrowVersionWrite{Key: key, Version: "projects/" + permit.ProjectNumber + "/secrets/" + strings.Split(parent, "/")[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`}
 		}
-		receipt := hostoperation.AccessReceipt{Schema: "HostAccessWriteV2", ClaimSHA256: permit.ClaimSHA256, ConfigurationSHA256: permit.ConfigurationSHA256, ProtectionSHA256: permit.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []hostoperation.AccessProfileReceipt{}, Complete: true}
+		receipt := hostoperation.AccessReceipt{Schema: "HostAccessWriteV3", ClaimSHA256: permit.ClaimSHA256, ConfigurationSHA256: permit.ConfigurationSHA256, ProtectionSHA256: permit.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []hostoperation.AccessProfileReceipt{}, Complete: true}
 		receipt.CA.SHA256 = request.CASHA256
 		for i, profile := range desired.Profiles() {
 			proof := hostmongo.ApplicationAccessProof{User: profile.User, Address: input.Configuration().PrivateAddress(), Database: profile.Databases[0], Authenticated: true, WriteReadVerified: profile.Role == "readWrite", WrongPasswordRefused: true, AdminReadRefused: true, ObservedAt: now}
-			receipt.Profiles = append(receipt.Profiles, hostoperation.AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: true, Identity: hostmongo.ApplicationUserState{User: profile.User, AuthDB: "admin", UserID: fmt.Sprintf("%032x", i+1), OperationID: request.OperationID, State: "active", DocumentSHA256: strings.Repeat("b", 64), ObservedAt: now}, Proof: proof})
+			receipt.Profiles = append(receipt.Profiles, hostoperation.AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: true, Identity: hostmongo.ApplicationUserState{User: profile.User, AuthDB: "admin", UserID: fmt.Sprintf("%032x", i+1), OperationID: request.OperationID, State: "active", DocumentSHA256: strings.Repeat("b", 64), ObservedAt: now}, Standby: hostmongo.ApplicationUserState{User: profile.StandbyUser, AuthDB: "admin", UserID: fmt.Sprintf("%032x", i+100), OperationID: request.OperationID, State: "authorizationLocked", DocumentSHA256: strings.Repeat("c", 64), ObservedAt: now}, Proof: proof})
 		}
 		if publishAccess == nil {
 			return nil, errors.New("access version provider missing")

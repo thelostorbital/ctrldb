@@ -50,7 +50,7 @@ func (v *SignedAccessProtection) ValidateAccessReceipt(raw []byte, desired host.
 	}
 	p := v.permit
 	profiles := desired.Profiles()
-	if desired.ManifestRevision() != p.ManifestSHA256 || desired.SHA256() != p.ConfigurationSHA256 || r.Schema != "HostAccessWriteV2" || r.ClaimSHA256 != p.ClaimSHA256 || r.ConfigurationSHA256 != p.ConfigurationSHA256 || r.ProtectionSHA256 != p.ProtectionSHA256 || r.Complete != succeeded || !reportTime(r.StartedAt, p.ObservedAt, p.ValidUntil, now) || r.Profiles == nil || len(r.Profiles) > len(profiles) || (succeeded && len(r.Profiles) != len(profiles)) {
+	if desired.ManifestRevision() != p.ManifestSHA256 || desired.SHA256() != p.ConfigurationSHA256 || r.Schema != "HostAccessWriteV3" || r.ClaimSHA256 != p.ClaimSHA256 || r.ConfigurationSHA256 != p.ConfigurationSHA256 || r.ProtectionSHA256 != p.ProtectionSHA256 || r.Complete != succeeded || !reportTime(r.StartedAt, p.ObservedAt, p.ValidUntil, now) || r.Profiles == nil || len(r.Profiles) > len(profiles) || (succeeded && len(r.Profiles) != len(profiles)) {
 		return errAccess
 	}
 	if r.CA.Version == "" {
@@ -67,7 +67,7 @@ func (v *SignedAccessProtection) ValidateAccessReceipt(raw []byte, desired host.
 	for i, got := range r.Profiles {
 		want := profiles[i]
 		last := i == len(r.Profiles)-1
-		if got.Profile != want.Name || got.User != want.User || (!got.Created && (got.Identity != (hostmongo.ApplicationUserState{}) || got.Proof != (hostmongo.ApplicationAccessProof{}))) {
+		if got.Profile != want.Name || got.User != want.User || (!got.Created && (got.Identity != (hostmongo.ApplicationUserState{}) || got.Proof != (hostmongo.ApplicationAccessProof{}) || got.Standby != (hostmongo.ApplicationUserState{}))) {
 			return errAccess
 		}
 		if got.Secret.Version == "" {
@@ -82,7 +82,7 @@ func (v *SignedAccessProtection) ValidateAccessReceipt(raw []byte, desired host.
 		}
 		previous = got.Secret.AddedAt
 		if got.Created {
-			if !validAccessIdentity(got.Identity, want, operationID, previous, p.ValidUntil, now) || identities[got.Identity.UserID] {
+			if !validAccessIdentity(got.Identity, want, operationID, "active", previous, p.ValidUntil, now) || identities[got.Identity.UserID] {
 				return errAccess
 			}
 			identities[got.Identity.UserID] = true
@@ -92,7 +92,17 @@ func (v *SignedAccessProtection) ValidateAccessReceipt(raw []byte, desired host.
 		if proved {
 			previous = got.Proof.ObservedAt
 		}
-		if (succeeded || !last) && !proved {
+		standbyPresent := got.Standby != (hostmongo.ApplicationUserState{})
+		if standbyPresent {
+			standby := want
+			standby.User = want.StandbyUser
+			if !proved || !validAccessIdentity(got.Standby, standby, operationID, "authorizationLocked", previous, p.ValidUntil, now) || identities[got.Standby.UserID] {
+				return errAccess
+			}
+			identities[got.Standby.UserID] = true
+			previous = got.Standby.ObservedAt
+		}
+		if (succeeded || !last) && (!proved || !standbyPresent) {
 			return errAccess
 		}
 	}
@@ -109,7 +119,7 @@ func validAccessProof(got AccessProfileReceipt, want host.AccessProfile, after, 
 // The claim's operation is supplied by the authenticated controller context,
 // never inferred from the receipt. This identity becomes the original user
 // reference for later maintenance; names alone cannot establish continuity.
-func validAccessIdentity(state hostmongo.ApplicationUserState, want host.AccessProfile, operationID string, after, until, now time.Time) bool {
+func validAccessIdentity(state hostmongo.ApplicationUserState, want host.AccessProfile, operationID, stateName string, after, until, now time.Time) bool {
 	id, err := hex.DecodeString(state.UserID)
-	return err == nil && len(id) == 16 && state.UserID != strings.Repeat("0", 32) && hex.EncodeToString(id) == state.UserID && state.User == want.User && state.AuthDB == "admin" && state.OperationID == operationID && state.State == "active" && hashPattern.MatchString(state.DocumentSHA256) && reportTime(state.ObservedAt, after, until, now)
+	return err == nil && len(id) == 16 && state.UserID != strings.Repeat("0", 32) && hex.EncodeToString(id) == state.UserID && state.User == want.User && state.AuthDB == "admin" && state.OperationID == operationID && state.State == stateName && hashPattern.MatchString(state.DocumentSHA256) && reportTime(state.ObservedAt, after, until, now)
 }

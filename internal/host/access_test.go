@@ -30,7 +30,7 @@ func TestAccessRendersScopedUsersAndSecretReaders(t *testing.T) {
 		t.Fatal("incomplete access review", string(got.JSON()))
 	}
 	p := profiles[0]
-	if p.User != p.Name+"-a" || p.Role != "readWrite" || len(p.Readers) != 1 || !strings.HasPrefix(p.Readers[0], "serviceAccount:") || !strings.HasSuffix(p.Secret, "-app-"+p.Name) {
+	if p.User != p.Name+"-a" || p.StandbyUser != p.Name+"-b" || p.Role != "readWrite" || len(p.Readers) != 1 || !strings.HasPrefix(p.Readers[0], "serviceAccount:") || !strings.HasSuffix(p.Secret, "-app-"+p.Name) {
 		t.Fatal("profile not scoped", p)
 	}
 	if strings.Join(got.CAReaders(), ",") != strings.Join(p.Readers, ",") {

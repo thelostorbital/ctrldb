@@ -27,10 +27,10 @@ func testAccessReceipt(p AccessProtectionPermit, desired host.AccessConfiguratio
 		parts := strings.Split(parent, "/")
 		return EscrowVersionWrite{Key: key, Version: "projects/" + p.ProjectNumber + "/secrets/" + parts[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`}
 	}
-	r := AccessReceipt{Schema: "HostAccessWriteV2", ClaimSHA256: p.ClaimSHA256, ConfigurationSHA256: p.ConfigurationSHA256, ProtectionSHA256: p.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []AccessProfileReceipt{}, Complete: true}
+	r := AccessReceipt{Schema: "HostAccessWriteV3", ClaimSHA256: p.ClaimSHA256, ConfigurationSHA256: p.ConfigurationSHA256, ProtectionSHA256: p.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []AccessProfileReceipt{}, Complete: true}
 	for i, profile := range desired.Profiles() {
 		proof := hostmongo.ApplicationAccessProof{User: profile.User, Address: "10.20.0.2", Database: profile.Databases[0], Authenticated: true, WriteReadVerified: profile.Role == "readWrite", WrongPasswordRefused: true, AdminReadRefused: true, ObservedAt: now}
-		r.Profiles = append(r.Profiles, AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: true, Identity: hostmongo.ApplicationUserState{User: profile.User, AuthDB: "admin", UserID: fmt.Sprintf("%032x", i+1), OperationID: operationID, State: "active", DocumentSHA256: strings.Repeat("b", 64), ObservedAt: now}, Proof: proof})
+		r.Profiles = append(r.Profiles, AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: true, Identity: hostmongo.ApplicationUserState{User: profile.User, AuthDB: "admin", UserID: fmt.Sprintf("%032x", i+1), OperationID: operationID, State: "active", DocumentSHA256: strings.Repeat("b", 64), ObservedAt: now}, Standby: hostmongo.ApplicationUserState{User: profile.StandbyUser, AuthDB: "admin", UserID: fmt.Sprintf("%032x", i+100), OperationID: operationID, State: "authorizationLocked", DocumentSHA256: strings.Repeat("c", 64), ObservedAt: now}, Proof: proof})
 	}
 	return r
 }

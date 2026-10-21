@@ -242,6 +242,12 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			if fault == "access-missing-identity" {
 				access.Profiles[0].Identity = hostmongo.ApplicationUserState{}
 			}
+			if fault == "access-missing-standby" {
+				access.Profiles[0].Standby = hostmongo.ApplicationUserState{}
+			}
+			if fault == "access-active-standby" {
+				access.Profiles[0].Standby.State = "active"
+			}
 			receipt, _ := json.Marshal(access)
 			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "access", receipt, true, false}) != nil {
 				return
@@ -403,7 +409,7 @@ func protectionInputFixture(t *testing.T) (ValidatedRunnerInput, RunnerInput, ed
 
 func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 	input, runner, public, key := protectionInputFixture(t)
-	for _, fault := range []string{"valid", "access-foreign-owner", "access-missing-identity", "pending-escrow", "observations", "activation", "activation-failed", "activation-unbooted", "activation-before-pitr", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
+	for _, fault := range []string{"valid", "access-foreign-owner", "access-missing-identity", "access-missing-standby", "access-active-standby", "pending-escrow", "observations", "activation", "activation-failed", "activation-unbooted", "activation-before-pitr", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
 			commands := make(chan string, len(protectionKinds)+4)

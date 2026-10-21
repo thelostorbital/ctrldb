@@ -118,7 +118,13 @@ func TestApplicationUserStateRejectsOwnershipAndPrivilegeDrift(t *testing.T) {
 }
 
 func TestApplicationUserCreationRequiresOwnedReadback(t *testing.T) {
-	for _, scenario := range []string{"success", "existing", "foreign-owner", "read-refused", "create-refused", "write-concern", "missing-after", "wrong-owner-after", "locked-after", "duplicate-databases"} {
+	testApplicationUserCreation(t, false)
+}
+func TestApplicationStandbyCreationRequiresLockedReadback(t *testing.T) {
+	testApplicationUserCreation(t, true)
+}
+func testApplicationUserCreation(t *testing.T, locked bool) {
+	for _, scenario := range []string{"success", "existing", "foreign-owner", "read-refused", "create-refused", "write-concern", "missing-after", "wrong-owner-after", "locked-after", "duplicate-databases", "cancel-before", "lost-ack"} {
 		t.Run(scenario, func(t *testing.T) {
 			now := time.Now().UTC()
 			ca, err := host.NewAuthority(now, 24*time.Hour)
@@ -134,6 +140,9 @@ func TestApplicationUserCreationRequiresOwnedReadback(t *testing.T) {
 				t.Fatal(err)
 			}
 			expected := ApplicationUser{Name: "example-a", Role: "readWrite", Databases: []string{"example_app"}, OperationID: "op-example"}
+			if locked {
+				expected.Name = "example-b"
+			}
 			var reads, writes atomic.Int32
 			failure := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 13}, {Key: "errmsg", Value: "private fixture details"}}
 			fixture := &pbmWireFixture{commandReply: func(command bson.Raw) (bson.D, bool) {
@@ -156,11 +165,26 @@ func TestApplicationUserCreationRequiresOwnedReadback(t *testing.T) {
 					if scenario == "foreign-owner" || scenario == "wrong-owner-after" {
 						owned.OperationID = "op-other"
 					}
-					return userStateReply(userStateFixture(owned, scenario == "locked-after")), true
+					return userStateReply(userStateFixture(owned, locked != (scenario == "locked-after"))), true
 				case "createUser":
 					writes.Add(1)
 					if !textIs(command.Lookup("createUser"), expected.Name) || !textIs(command.Lookup("$db"), "admin") || !textIs(command.Lookup("writeConcern", "w"), "majority") {
 						t.Error("wrong creation scope or acknowledgement")
+					}
+					if locked && !emptyApplicationArray(command.Lookup("roles")) {
+						t.Error("standby received roles")
+					}
+					if !locked {
+						roles, _ := command.Lookup("roles").Array().Values()
+						if !applicationRolesMatch(roles, expected) {
+							t.Error("active roles changed")
+						}
+					}
+					if !textIs(command.Lookup("customData", "ctrldbOperation"), expected.OperationID) {
+						t.Error("missing original owner")
+					}
+					if scenario == "lost-ack" {
+						return nil, true
 					}
 					if scenario == "create-refused" {
 						return failure, true
@@ -195,7 +219,10 @@ func TestApplicationUserCreationRequiresOwnedReadback(t *testing.T) {
 			if scenario == "duplicate-databases" {
 				input.Databases = []string{"example_app", "example_app"}
 			}
-			got, err := createApplicationUser(ctx, client.Database("admin"), input, password)
+			if scenario == "cancel-before" {
+				cancel()
+			}
+			got, err := createApplicationUser(ctx, client.Database("admin"), input, password, locked)
 			if scenario == "success" {
 				if err != nil {
 					t.Fatal(err)
@@ -204,7 +231,7 @@ func TestApplicationUserCreationRequiresOwnedReadback(t *testing.T) {
 				t.Fatal("unsafe creation accepted", err)
 			}
 			if scenario == "success" {
-				raw, _ := bson.Marshal(userStateReply(userStateFixture(expected, false)))
+				raw, _ := bson.Marshal(userStateReply(userStateFixture(expected, locked)))
 				want, parseErr := parseApplicationUserState(raw, expected, got.ObservedAt)
 				if parseErr != nil || got != want || got.ObservedAt.Before(now) {
 					t.Fatal("original user custody not returned")
@@ -215,9 +242,9 @@ func TestApplicationUserCreationRequiresOwnedReadback(t *testing.T) {
 			switch scenario {
 			case "existing", "foreign-owner", "read-refused":
 				wantWrites, wantReads = 0, 1
-			case "duplicate-databases":
+			case "duplicate-databases", "cancel-before":
 				wantWrites, wantReads = 0, 0
-			case "create-refused", "write-concern":
+			case "create-refused", "write-concern", "lost-ack":
 				wantReads = 1
 			}
 			if writes.Load() != wantWrites || reads.Load() != wantReads {

@@ -54,6 +54,11 @@ func TestAgentHealthInspectionUsesSameTrustAndInputBoundary(t *testing.T) {
 		{"inspect-health", "--stack", "/tmp/ctrldb"},
 		{"inspect-health", "--stack", "/opt/ctrldb", "--session-key-sha256", "bad"},
 		{"inspect-health", "--uri", "mongodb://untrusted.invalid"},
+		{"inspect-application-users", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64), "--access-receipt-sha256", strings.Repeat("b", 64)},
+		{"inspect-application-users", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64)},
+		{"inspect-application-users", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64), "--access-receipt-sha256", "invalid"},
+		{"inspect-application-users", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64), "--access-receipt-sha256", strings.Repeat("b", 64), "--uri", "mongodb://untrusted.invalid"},
+		{"inspect-health", "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64), "--access-receipt-sha256", strings.Repeat("b", 64)},
 	} {
 		var out, diagnostics bytes.Buffer
 		if run(context.Background(), args, nil, &out, &diagnostics) == 0 || out.Len() != 0 || diagnostics.Len() == 0 {

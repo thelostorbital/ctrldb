@@ -99,3 +99,19 @@ current provisioning validator. Use matching controller and host artifacts.
 The standby is `authorizationLocked`: it has no granted roles. This does not
 claim that its password cannot authenticate. Rotation must replace that
 undistributed password and verify the new credential before publishing it.
+
+## Inspecting original users
+
+The installed agent's read-only `inspect-application-users` command requires
+`--stack`, the independently pinned `--session-key-sha256`, and
+`--access-receipt-sha256` from the controller's original successful access
+receipt. It checks the signed historical permit, original enrollment and live
+host resources, then reads each user's UUID, ownership, authorization and
+active/idle connection counts. The original files and live host are checked
+again before a bounded `HostApplicationUsersV1` report is returned.
+
+A missing or replaced user, changed roles outside the declared scope, partial
+connection results, source-file replacement or stale evidence fails the whole
+inspection. Both users being active is reported as observed; it does not prove
+that consumers have switched. This report neither authorizes rotation nor
+substitutes for fresh protection, ownership, approval and handover checks.

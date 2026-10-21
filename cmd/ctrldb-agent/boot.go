@@ -48,12 +48,22 @@ func inspectInstalled(ctx context.Context, args []string, output, diagnostics io
 	flags.SetOutput(io.Discard)
 	stack := flags.String("stack", "", "installed stack directory")
 	pin := flags.String("session-key-sha256", "", "independently enrolled public key digest")
+	var accessReceipt *string
+	if mode == "application-users" {
+		accessReceipt = flags.String("access-receipt-sha256", "", "original receipt digest pinned by controller history")
+	}
 	if flags.Parse(args) != nil || flags.NArg() != 0 || filepath.Dir(*stack) != "/opt" || filepath.Clean(*stack) != *stack || !hostlayout.ValidStackName(filepath.Base(*stack)) {
 		return fail("invalid boot inspection arguments")
 	}
 	digest, err := hex.DecodeString(*pin)
 	if err != nil || len(digest) != 32 || hex.EncodeToString(digest) != *pin {
 		return fail("invalid session key pin")
+	}
+	if accessReceipt != nil {
+		digest, err := hex.DecodeString(*accessReceipt)
+		if err != nil || len(digest) != 32 || hex.EncodeToString(digest) != *accessReceipt {
+			return fail("invalid original access receipt digest")
+		}
 	}
 	releaseKey, err := base64.StdEncoding.Strict().DecodeString(releaseKeyBase64)
 	if err != nil || len(releaseKey) == 0 || releaseVersion == "" {
@@ -74,6 +84,16 @@ func inspectInstalled(ctx context.Context, args []string, output, diagnostics io
 	opened, err := root.Stat(".")
 	if err != nil || !os.SameFile(before, opened) {
 		return fail("installed stack identity changed")
+	}
+	if mode == "application-users" {
+		observation, err := hostoperation.InspectEnrolledApplicationUsers(ctx, root, releaseKey, releaseVersion, *pin, *accessReceipt)
+		if err != nil {
+			return fail("application user identity or connection evidence unavailable")
+		}
+		if json.NewEncoder(output).Encode(observation) != nil {
+			return fail("application user inspection output failed")
+		}
+		return 0
 	}
 	if mode == "boot-start" {
 		result, err := hostoperation.StartEnrolledBoot(ctx, root, releaseKey, releaseVersion, *pin)

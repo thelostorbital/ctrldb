@@ -96,7 +96,9 @@ func (s *maintenanceSession) recordRefresh(next ParsedMaintenanceRequest, now ti
 	if err != nil {
 		return ErrMaintenanceRequest
 	}
-	defer dir.Close()
+	// writeStageRecord owns record durability; closing this directory handle
+	// does not publish or commit additional bytes.
+	defer func() { _ = dir.Close() }()
 	name := maintenanceRefreshName(len(s.refreshFiles) + 1)
 	if writeStageRecord(dir, name, record) != nil {
 		return ErrMaintenanceRequest

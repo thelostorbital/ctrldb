@@ -148,11 +148,12 @@ func TestDiskGrowthOriginalBackupTags(t *testing.T) {
 				if json.Unmarshal(originals[prefix+".result.json"], &result) != nil {
 					t.Fatal("fixture")
 				}
-				if fault == "failed operation" {
+				switch fault {
+				case "failed operation":
 					result.Response = []byte(`{"done":true,"error":{"code":7}}`)
-				} else if fault == "duplicate operation" {
+				case "duplicate operation":
 					result.Response = []byte(`{"done":true,"error":{"code":7},"error":null}`)
-				} else {
+				case "custody":
 					result.TransportSucceeded = false
 				}
 				growthSourceWrite(t, dir, prefix+".result.json", result)

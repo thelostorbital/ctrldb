@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"math"
 	"time"
@@ -147,41 +146,4 @@ func priceDiskGrowthServices(source *diskGrowthSource, u growthServiceUsage, cat
 		return fail()
 	}
 	return v, nil
-}
-func (c *ReadClient) readDiskGrowthServiceCost(ctx context.Context, source *diskGrowthSource, u growthServiceUsage, month time.Time) (diskGrowthServiceCost, error) {
-	fail := func() (diskGrowthServiceCost, error) {
-		return diskGrowthServiceCost{}, catalogReadError(ReadFailureInvalid)
-	}
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
-		return fail()
-	}
-	started := c.clock().UTC()
-	basis, err := growthServiceInputs(source, u, month, started)
-	if err != nil {
-		return fail()
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.pricingLifetime())
-	defer cancel()
-	var requests []PricingCatalogRequest
-	for _, service := range []string{pricing.LoggingCatalogService, pricing.SecretManagerCatalogService, pricing.MonitoringCatalogService} {
-		requests = append(requests, PricingCatalogRequest{Account: source.inputs.Account, Project: source.inputs.Project, Region: basis.region, Service: service})
-	}
-	observed, err := c.observePricingCatalogs(ctx, requests)
-	if err != nil {
-		return fail()
-	}
-	catalogs := map[string]PricingCatalog{}
-	for _, r := range requests {
-		catalogs[r.Service] = observed[r]
-	}
-	now := c.clock().UTC()
-	if ctx.Err() != nil || now.Before(started) {
-		return fail()
-	}
-	result, err := priceDiskGrowthServices(source, u, catalogs, month, now)
-	finished := c.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(result.validUntil) || !source.unchanged() {
-		return fail()
-	}
-	return result, nil
 }

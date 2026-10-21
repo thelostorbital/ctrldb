@@ -60,7 +60,7 @@ func TestControlReadBindsCommandToExactTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer session.Close()
+	defer func() { _ = session.Close() }()
 	var command string
 	select {
 	case command = <-commands:

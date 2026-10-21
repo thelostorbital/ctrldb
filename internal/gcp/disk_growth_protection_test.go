@@ -163,11 +163,12 @@ func TestDiskGrowthOriginalBackupConfiguration(t *testing.T) {
 				if json.Unmarshal(intent.Preparation, &p) != nil {
 					t.Fatal("fixture")
 				}
-				if fault == "target body" {
+				switch fault {
+				case "target body":
 					p.Target.Body = json.RawMessage(`{}`)
-				} else if fault == "target parent" {
+				case "target parent":
 					p.Target.Parent = "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F999/denypolicies"
-				} else {
+				case "expired preparation":
 					p.ValidUntil = proof.ObservedAt
 				}
 				intent.Preparation = growthSourceJSON(t, p)

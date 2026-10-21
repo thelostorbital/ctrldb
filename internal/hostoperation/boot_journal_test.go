@@ -96,13 +96,14 @@ func bootUnitPath(unit string) string {
 	var out strings.Builder
 	out.WriteString("/org/freedesktop/systemd1/unit/")
 	for _, r := range []byte(unit) {
-		if r == '-' {
+		switch r {
+		case '-':
 			out.WriteString("_2d")
-		} else if r == '.' {
+		case '.':
 			out.WriteString("_2e")
-		} else if r == '_' {
+		case '_':
 			out.WriteString("_5f")
-		} else {
+		default:
 			out.WriteByte(r)
 		}
 	}
@@ -161,7 +162,7 @@ func TestCurrentBootRequiresCompletedStartupAfterActivationBoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer gate.close()
+	defer func() { _ = gate.close() }()
 	journal, err := newBootJournal(context.Background(), gate, root, nextBootID, authorization, files)
 	if err != nil {
 		t.Fatal(err)
@@ -341,7 +342,7 @@ func TestBootJournalRefusesFenceAndMissingGateWithoutCreatingAttempt(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer gate.close()
+			defer func() { _ = gate.close() }()
 			ctx := context.Background()
 			switch fault {
 			case "gate":

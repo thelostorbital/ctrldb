@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"math"
 	"time"
@@ -124,33 +123,4 @@ func priceDiskGrowthStorage(source *diskGrowthSource, usage map[string]pricing.R
 		return fail()
 	}
 	return v, nil
-}
-func (c *ReadClient) readDiskGrowthStorageCost(ctx context.Context, source *diskGrowthSource, usage map[string]pricing.RegionalStandardStorageUsage, month time.Time) (diskGrowthStorageCost, error) {
-	fail := func() (diskGrowthStorageCost, error) {
-		return diskGrowthStorageCost{}, catalogReadError(ReadFailureInvalid)
-	}
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
-		return fail()
-	}
-	started := c.clock().UTC()
-	basis, err := growthStorageInputs(source, usage, month, started)
-	if err != nil {
-		return fail()
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.pricingLifetime())
-	defer cancel()
-	catalogs, err := c.observePricingCatalogs(ctx, basis.requests)
-	if err != nil {
-		return fail()
-	}
-	now := c.clock().UTC()
-	if ctx.Err() != nil || now.Before(started) {
-		return fail()
-	}
-	result, err := priceDiskGrowthStorage(source, usage, catalogs, month, now)
-	finished := c.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(result.validUntil) || !source.unchanged() {
-		return fail()
-	}
-	return result, nil
 }

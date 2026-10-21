@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"math"
 	"time"
@@ -84,29 +83,4 @@ func priceDiskGrowthInfrastructure(source *diskGrowthSource, shape diskGrowthPri
 		return fail()
 	}
 	return result, nil
-}
-
-func (c *ReadClient) readDiskGrowthInfrastructureCost(ctx context.Context, source *diskGrowthSource, currentGiB, newGiB int64, month time.Time) (diskGrowthInfrastructureCost, error) {
-	fail := func() (diskGrowthInfrastructureCost, error) {
-		return diskGrowthInfrastructureCost{}, catalogReadError(ReadFailureInvalid)
-	}
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || source == nil {
-		return fail()
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
-	defer cancel()
-	shape, err := c.readDiskGrowthPricingShape(ctx, source)
-	if err != nil {
-		return fail()
-	}
-	catalog, err := c.ObservePricingCatalog(ctx, PricingCatalogRequest{Account: source.inputs.Account, Project: source.inputs.Project, Region: source.inputs.Region, Service: pricing.ComputeCatalogService})
-	if err != nil || ctx.Err() != nil {
-		return fail()
-	}
-	cost, err := priceDiskGrowthInfrastructure(source, shape, catalog, currentGiB, newGiB, month, c.clock().UTC())
-	now := c.clock().UTC()
-	if err != nil || ctx.Err() != nil || now.Before(cost.observedAt) || !now.Before(cost.validUntil) || !source.unchanged() {
-		return fail()
-	}
-	return cost, nil
 }

@@ -25,7 +25,7 @@ func (b *diskGrowthBasis) matchesApproval(a control.DeploymentApproval, now time
 	s := b.source
 	p, err := s.plan.Review(approvedAt(s.approval))
 	return err == nil && r.Account == s.inputs.Account && r.Project == s.inputs.Project && r.ProjectNumber == s.number && r.Environment == p.Environment &&
-		r.ApplyOperationID == s.approval.Scope().OperationID && r.ApplyApprovalSHA256 == s.approval.Scope().EnvelopeSHA256 && r.ApplyApprovedAt == approvedAt(s.approval) && bytes.Equal(r.ApplyPlan, s.plan.JSON()) &&
+		r.ApplyOperationID == s.approval.Scope().OperationID && r.ApplyApprovalSHA256 == s.approval.Scope().EnvelopeSHA256 && r.ApplyApprovedAt.Equal(approvedAt(s.approval)) && bytes.Equal(r.ApplyPlan, s.plan.JSON()) &&
 		r.Zone == s.host.Zone && r.Instance == provision.DiskGrowthIdentity(s.host.Instance) && r.BootDisk == provision.DiskGrowthIdentity(s.host.Boot.ComputeIdentity) && r.DataDisk == provision.DiskGrowthIdentity(s.host.Data.ComputeIdentity) &&
 		r.BootSizeGiB == s.boot.SizeGiB && r.BootType == s.boot.Type && r.DataType == s.data.Type && r.OldSizeGiB == s.data.SizeGiB && r.PreviousGrowthOperationID == "" && r.PreviousGrowthSHA256 == "" &&
 		r.DeviceName == s.volume.DeviceName && r.Stack == s.volume.Stack && r.MountPoint == s.volume.MountPoint && r.FilesystemUUID == s.volume.FilesystemUUID && r.OriginalVolumeSHA256 == s.volumeHash &&

@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"math"
 	"time"
@@ -162,33 +161,4 @@ func priceDiskGrowthNetwork(source *diskGrowthSource, u growthNetworkUsage, cata
 		return fail()
 	}
 	return v, nil
-}
-func (c *ReadClient) readDiskGrowthNetworkCost(ctx context.Context, source *diskGrowthSource, u growthNetworkUsage, month time.Time) (diskGrowthNetworkCost, error) {
-	fail := func() (diskGrowthNetworkCost, error) {
-		return diskGrowthNetworkCost{}, catalogReadError(ReadFailureInvalid)
-	}
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
-		return fail()
-	}
-	started := c.clock().UTC()
-	basis, err := growthNetworkInputs(source, u, month, started)
-	if err != nil {
-		return fail()
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.pricingLifetime())
-	defer cancel()
-	catalogs, err := c.observePricingCatalogs(ctx, basis.requests)
-	if err != nil {
-		return fail()
-	}
-	now := c.clock().UTC()
-	if ctx.Err() != nil || now.Before(started) {
-		return fail()
-	}
-	result, err := priceDiskGrowthNetwork(source, u, catalogs, month, now)
-	finished := c.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(result.validUntil) || !source.unchanged() {
-		return fail()
-	}
-	return result, nil
 }

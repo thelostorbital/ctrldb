@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"time"
 )
@@ -44,6 +45,14 @@ type AdmissionExchangeOutcome struct {
 // it open for immediate continuous ownership refreshes; caller owns its lifetime.
 // This method does not open SSH, start a runner, issue authority or complete work.
 func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream io.ReadWriteCloser, key []byte, authority AdmissionExchangeAuthority) (out AdmissionExchangeOutcome, err error) {
+	// Only these fixed local stage names reach diagnostics. Never include the
+	// peer frame or an authority/transport error, which may contain credentials.
+	stage := "validate-input"
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w (admission stage: %s)", errControllerChannel, stage)
+		}
+	}()
 	good := false
 	if stream == nil {
 		return out, errControllerChannel
@@ -65,38 +74,47 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 	defer timeout()
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()
+	stage = "read-prepared"
 	frame, err := readControllerFrame(stream)
 	if err != nil || frame.Kind != "prepared" || len(frame.Signature) != 0 || ctx.Err() != nil {
 		return out, errControllerChannel
 	}
+	stage = "verify-prepared"
 	prepared, err := v.VerifyPreparedInitialization(frame.Document, time.Now().UTC())
 	if err != nil {
 		return out, errControllerChannel
 	}
+	stage = "issue-admission"
 	document, signature, err := authority.IssueAdmission(ctx, bytes.Clone(frame.Document))
 	if err != nil {
 		return out, errControllerChannel
 	}
+	stage = "verify-admission"
 	document, signature = bytes.Clone(document), bytes.Clone(signature)
 	admission, err := VerifyAdmission(key, document, signature, time.Now().UTC())
 	if err != nil || !admission.matches(prepared.Request, time.Now().UTC()) || ctx.Err() != nil {
 		return out, errControllerChannel
 	}
+	stage = "record-dispatch"
 	if authority.BeforeDispatch(ctx, bytes.Clone(frame.Document), bytes.Clone(document), bytes.Clone(signature)) != nil {
 		return out, errControllerChannel
 	}
+	stage = "revalidate-dispatch"
 	if !admission.matches(prepared.Request, time.Now().UTC()) || ctx.Err() != nil {
 		return out, errControllerChannel
 	}
 	// A partial write is ambiguous. Record that fact before the first byte.
+	stage = "write-admission"
 	out.DispatchAttempted = true
 	if writeSignedControllerFrame(stream, "admission", document, signature) != nil {
 		return out, errControllerChannel
 	}
+	stage = "read-claim"
 	response, err := readControllerFrame(stream)
 	if err != nil || response.Kind != "claimed" || len(response.Signature) != 0 {
 		return out, errControllerChannel
 	}
+	stage = "verify-claim"
 	var acknowledgement ControllerClaimAcknowledgement
 	if json.Unmarshal(response.Document, &acknowledgement) != nil {
 		return out, errControllerChannel
@@ -106,11 +124,13 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 		return out, errControllerChannel
 	}
 	out.Acknowledgement = &acknowledgement
+	stage = "record-claim"
 	if authority.RecordClaim(ctx, acknowledgement) != nil || ctx.Err() != nil || !admission.matches(prepared.Request, time.Now().UTC()) {
 		return out, errControllerChannel
 	}
 	// Detach only the handshake timeout; authenticated transport's parent context
 	// must remain active and the caller must promptly provide ownership refreshes.
+	stage = "retain-stream"
 	if !stop() || ctx.Err() != nil {
 		return out, errControllerChannel
 	}

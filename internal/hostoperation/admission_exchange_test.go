@@ -27,7 +27,7 @@ type exchangeAuthority struct {
 func (a *exchangeAuthority) IssueAdmission(_ context.Context, prepared []byte) ([]byte, []byte, error) {
 	a.issue++
 	if a.fault == "denied" {
-		return nil, nil, errors.New("denied")
+		return nil, nil, errors.New("private-provider-error-must-not-escape")
 	}
 	var p PreparedPublicInitialization
 	if json.Unmarshal(prepared, &p) != nil {
@@ -151,6 +151,21 @@ func TestAdmissionExchangeBindsPreparedRequestAndPreservesAmbiguity(t *testing.T
 			out, err := input.ExchangeAdmission(ctx, controller, trusted, authority)
 			if (err == nil) != (fault == "valid") {
 				t.Fatal("unexpected exchange result", err)
+			}
+			stages := map[string]string{
+				"wrong-key": "validate-input", "canceled": "validate-input",
+				"wrong-prepared": "verify-prepared", "signed-prepared": "read-prepared",
+				"partial-prepared": "read-prepared", "denied": "issue-admission",
+				"wrong-admission": "verify-admission", "bad-signature": "verify-admission",
+				"intent-failed": "record-dispatch", "cancel-intent": "revalidate-dispatch",
+				"lost-claim": "read-claim", "wrong-claim": "verify-claim",
+				"duplicate-claim": "verify-claim", "result-failed": "record-claim",
+			}
+			if fault != "valid" {
+				want := errControllerChannel.Error() + " (admission stage: " + stages[fault] + ")"
+				if !errors.Is(err, errControllerChannel) || err.Error() != want {
+					t.Fatalf("failure must expose only its fixed stage: %v", err)
+				}
 			}
 			if (out.continuity != nil) != (fault == "valid") {
 				t.Fatal("continuity handle issued without successful admission")

@@ -1089,7 +1089,7 @@ ctrldb provision vm-review-prepare \
   --output "$VM_REVIEW"
 ```
 
-The workload is explicit `VMMaintenanceWorkloadInputV1` JSON for the original
+The workload is explicit `OriginalVMMaintenanceWorkloadInputV1` JSON for the original
 apply and billing month. Preparation requires a verified recovery rehearsal,
 current running and retained-cost forecasts, and fresh provider and authenticated
 host observations. It records the actual review durably before verified lock

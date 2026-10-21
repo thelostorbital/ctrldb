@@ -220,7 +220,7 @@ func (run *invocation) provisioningVMReviewPrepare(args []string) int {
 	recovery := set.String("recovery-operation", "", "verified restore rehearsal operation")
 	operation := set.String("operation", "", "new VM maintenance operation ID")
 	action := set.String("action", "", "proposed stop or restart action")
-	workload := set.String("workload", "", "absolute VMMaintenanceWorkloadInputV1 path")
+	workload := set.String("workload", "", "absolute OriginalVMMaintenanceWorkloadInputV1 path")
 	account := set.String("account", "", "explicit approved account")
 	project := set.String("project", "", "explicit approved project")
 	executable := set.String("gcloud", "", "absolute reviewed gcloud executable")

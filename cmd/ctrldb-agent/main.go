@@ -62,6 +62,9 @@ func run(parent context.Context, args []string, input io.ReadCloser, output, dia
 	if len(args) > 0 && args[0] == "run-session" {
 		return runSession(parent, args[1:], input, output, diagnostics)
 	}
+	if len(args) > 0 && args[0] == "run-application-rotation-session" {
+		return runApplicationRotationSession(parent, args[1:], input, output, diagnostics)
+	}
 	if len(args) > 0 && args[0] == "run-maintenance-session" {
 		return runMaintenanceSession(parent, args[1:], input, output, diagnostics)
 	}

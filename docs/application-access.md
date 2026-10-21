@@ -254,3 +254,20 @@ closure or refusal also invalidate prior evidence. Acceptance retains only
 read evidence and writes no journal or database state. Controller issuance and
 transport, independent principal/administrative exclusion, durable mutation
 intent and the rotation lifecycle remain required before changing a password.
+
+The agent's `run-application-rotation-session` entry point now serves a bounded,
+read-only signed stream. A random host challenge, monotonically increasing
+sequence and preceding-result digest bind each command to this connection and
+current request. Only the original enrolled controller key can sign `begin`,
+`revalidate`, `recovery`, `refresh`, `controller-evidence` and `finish`. Unknown
+commands, replay, pipelining, changed enrollment, expiry and disconnect terminate
+the session and release its native custody. Command deadlines bound individual
+reads while the stream context retains custody across commands.
+
+A refresh requires the same unexpired approval and acquisition and clears prior
+recovery/evidence. Evidence submission requires a new recovery observation after
+refresh. Signed finish closes custody; it does not report a completed rotation.
+The controller SSH client and evidence issuer still need to connect this stream
+to original-history and provider checks. No password or secret mutation is
+available through this protocol, and successful Linux native admission has not
+yet been live verified.

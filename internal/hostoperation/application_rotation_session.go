@@ -43,7 +43,13 @@ type ApplicationRotationCustody struct {
 // database or provider mutation and writes no journal. The root must remain open
 // until Close; the caller's context bounds the entire retained session.
 func RetainEnrolledApplicationRotation(ctx context.Context, root *os.Root, releaseKey []byte, version, pin string, envelope []byte) (*ApplicationRotationCustody, error) {
-	if ctx == nil || ctx.Err() != nil || root == nil {
+	return retainEnrolledApplicationRotation(ctx, ctx, root, releaseKey, version, pin, envelope)
+}
+
+// Admission has its own command deadline; parent retains the session across
+// later commands. A canceled admission still cancels every in-flight read.
+func retainEnrolledApplicationRotation(ctx, parent context.Context, root *os.Root, releaseKey []byte, version, pin string, envelope []byte) (*ApplicationRotationCustody, error) {
+	if ctx == nil || ctx.Err() != nil || parent == nil || parent.Err() != nil || root == nil {
 		return nil, ErrApplicationRotationRequest
 	}
 	request, err := VerifyApplicationRotationEnvelope(root, pin, envelope, time.Now().UTC())
@@ -54,7 +60,7 @@ func RetainEnrolledApplicationRotation(ctx context.Context, root *os.Root, relea
 	if err != nil {
 		return nil, ErrApplicationRotationRequest
 	}
-	sessionCtx, cancel := context.WithCancel(ctx)
+	sessionCtx, cancel := context.WithCancel(parent)
 	s := &ApplicationRotationCustody{ctx: sessionCtx, cancel: cancel, root: root, pin: pin, request: request, gate: gate, metadata: metadataClient(), api: escrowAPIClient()}
 	good := false
 	defer func() {
@@ -62,7 +68,9 @@ func RetainEnrolledApplicationRotation(ctx context.Context, root *os.Root, relea
 			_ = s.Close()
 		}
 	}()
-	bounded, stop := context.WithDeadline(sessionCtx, request.request.ValidUntil)
+	bounded, stop := context.WithDeadline(ctx, request.request.ValidUntil)
+	stopSession := context.AfterFunc(sessionCtx, stop)
+	defer stopSession()
 	defer stop()
 	owner, err := observeEnrolledApplicationRotation(bounded, root, request, pin, s.metadata, s.api)
 	if err != nil {

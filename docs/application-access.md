@@ -238,3 +238,19 @@ This checks the named principals only. It does not exclude all other principals,
 verify service-account incarnations, exercise live token access, or grant
 rotation authority. The retained host exchange and durable rotation lifecycle
 still need to consume the authenticated evidence.
+
+The retained host session can now accept a separately signed controller
+attestation through `AcceptControllerEvidence`. The enrolled controller key and
+a distinct signature domain bind it to the exact current request and retained
+recovery report. The host checks the PITR receipt's configured bucket and full
+object path, the original enabled secret-version receipt, the reviewed secret
+state digest and every expiry bound. Secret observations must belong to the
+current signed request and may overlap the native recovery reads. Byte
+verification must follow the exact retained recovery challenge; acceptance
+does not extend its lifetime.
+
+Request renewal clears the old challenge and attestation. New recovery reads,
+closure or refusal also invalidate prior evidence. Acceptance retains only
+read evidence and writes no journal or database state. Controller issuance and
+transport, independent principal/administrative exclusion, durable mutation
+intent and the rotation lifecycle remain required before changing a password.

@@ -36,7 +36,7 @@ func (s *ApplicationRotationCustody) Refresh(ctx context.Context, envelope []byt
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fail := func() error { s.failed = true; return ErrApplicationRotationRequest }
+	fail := func() error { s.failed = true; s.clearRecoveryEvidence(); return ErrApplicationRotationRequest }
 	if s.checkLocal(ctx) != nil {
 		return fail()
 	}
@@ -45,5 +45,6 @@ func (s *ApplicationRotationCustody) Refresh(ctx context.Context, envelope []byt
 		return fail()
 	}
 	s.request = next
+	s.clearRecoveryEvidence()
 	return nil
 }

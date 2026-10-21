@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/host"
 )
 
 // ApplicationRotationCustody retains the original native host and the shared
@@ -17,21 +19,23 @@ import (
 // Callers must Close even after cancellation or refusal. A failed handle can
 // never be revived, reconstructed from a report, or transferred to a new owner.
 type ApplicationRotationCustody struct {
-	mu             sync.Mutex
-	ctx            context.Context
-	cancel         context.CancelFunc
-	root           *os.Root
-	pin            string
-	request        ParsedApplicationRotationRequest
-	owner          maintenanceLockObservation
-	gate           *automationGate
-	native         *bootHostCustody
-	enrollment     map[string]enrollmentFileRecord
-	activation     activationHistory
-	history        applicationAccessHistory
-	recovery       *ApplicationRotationRecoveryObservation
-	metadata, api  *http.Client
-	failed, closed bool
+	mu              sync.Mutex
+	ctx             context.Context
+	cancel          context.CancelFunc
+	root            *os.Root
+	pin             string
+	request         ParsedApplicationRotationRequest
+	owner           maintenanceLockObservation
+	gate            *automationGate
+	native          *bootHostCustody
+	enrollment      map[string]enrollmentFileRecord
+	activation      activationHistory
+	history         applicationAccessHistory
+	recovery        *ApplicationRotationRecoveryObservation
+	recoveryStorage host.PBMStorageConfiguration
+	evidence        *applicationRotationEvidence
+	metadata, api   *http.Client
+	failed, closed  bool
 }
 
 // RetainEnrolledApplicationRotation verifies an envelope against the original
@@ -93,6 +97,7 @@ func (s *ApplicationRotationCustody) Revalidate(ctx context.Context) error {
 	defer s.mu.Unlock()
 	if err := s.revalidate(ctx, s.request); err != nil {
 		s.failed = true
+		s.clearRecoveryEvidence()
 		return ErrApplicationRotationRequest
 	}
 	return nil
@@ -135,6 +140,13 @@ func rotationOwnerContinues(previous, next maintenanceLockObservation, request P
 		next.held.Continues(previous.held, now) && (next.held.SHA256() == previous.held.SHA256()) == (next.generation == previous.generation)
 }
 
+// Caller holds mu; renewal, closure and refusal invalidate every prior challenge.
+func (s *ApplicationRotationCustody) clearRecoveryEvidence() {
+	s.recovery = nil
+	s.recoveryStorage = host.PBMStorageConfiguration{}
+	s.evidence = nil
+}
+
 // Close cancels in-flight reads before waiting for them, then releases only the
 // local capabilities. It does not release the controller's cloud ownership.
 func (s *ApplicationRotationCustody) Close() error {
@@ -150,6 +162,7 @@ func (s *ApplicationRotationCustody) Close() error {
 		return nil
 	}
 	s.closed, s.failed = true, true
+	s.clearRecoveryEvidence()
 	s.native.close()
 	var err error
 	if s.gate != nil {

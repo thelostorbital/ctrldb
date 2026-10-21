@@ -87,6 +87,7 @@ func (s *ApplicationRotationCustody) ObserveRecovery(ctx context.Context) (Appli
 	defer s.mu.Unlock()
 	fail := func() (ApplicationRotationRecoveryObservation, error) {
 		s.failed = true
+		s.clearRecoveryEvidence()
 		return ApplicationRotationRecoveryObservation{}, ErrApplicationRotationRequest
 	}
 	if s.revalidate(ctx, s.request) != nil {
@@ -145,6 +146,8 @@ func (s *ApplicationRotationCustody) ObserveRecovery(ctx context.Context) (Appli
 	// All fields are values: returning a report does not expose a mutable alias
 	// to the observation retained for subsequent authenticated byte evidence.
 	s.recovery = &result
+	s.recoveryStorage = d.desired
+	s.evidence = nil
 	return result, nil
 }
 

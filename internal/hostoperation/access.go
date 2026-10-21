@@ -80,11 +80,12 @@ func (v *SignedAccessProtection) matches(c *Claim, desired host.AccessConfigurat
 // connection proof. Digests cover 256-bit random credentials and reveal
 // nothing usable; no password or URI is ever recorded.
 type AccessProfileReceipt struct {
-	Profile string                           `json:"profile"`
-	User    string                           `json:"user"`
-	Secret  EscrowVersionWrite               `json:"secret"`
-	Created bool                             `json:"created"`
-	Proof   hostmongo.ApplicationAccessProof `json:"proof"`
+	Profile  string                           `json:"profile"`
+	User     string                           `json:"user"`
+	Secret   EscrowVersionWrite               `json:"secret"`
+	Created  bool                             `json:"created"`
+	Identity hostmongo.ApplicationUserState   `json:"identity"`
+	Proof    hostmongo.ApplicationAccessProof `json:"proof"`
 }
 
 type AccessReceipt struct {
@@ -185,7 +186,7 @@ func (s *InitializedHost) GrantAccess(ctx context.Context, desired host.AccessCo
 		return AccessReceipt{}, errAccess
 	}
 	s.accessAttempted = true
-	receipt := AccessReceipt{Schema: "HostAccessWriteV1", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: time.Now().UTC(), Profiles: []AccessProfileReceipt{}}
+	receipt := AccessReceipt{Schema: "HostAccessWriteV2", ClaimSHA256: s.claim.Digest(), ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: permit.permit.ProtectionSHA256, StartedAt: time.Now().UTC(), Profiles: []AccessProfileReceipt{}}
 	if a.record(ctx, "host.access.protection.json", json.RawMessage(permit.evidence)) != nil || a.record(ctx, "host.access.intent.json", receipt) != nil {
 		return receipt, errAccess
 	}
@@ -256,7 +257,8 @@ func (a *accessAuthority) grantProfile(ctx context.Context, client *http.Client,
 	}{"HostAccessUserIntentV1", p.User, p.Role, p.Databases}) != nil {
 		return result, errAccess
 	}
-	if hostmongo.CreateApplicationUser(ctx, id, ca, root, user, password) != nil {
+	result.Identity, err = hostmongo.CreateApplicationUser(ctx, id, ca, root, user, password)
+	if err != nil {
 		return result, errAccess
 	}
 	result.Created = true

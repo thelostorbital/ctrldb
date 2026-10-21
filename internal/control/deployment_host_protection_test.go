@@ -155,10 +155,20 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 			parts := strings.Split(parent, "/")
 			return hostoperation.EscrowVersionWrite{Key: key, Version: "projects/" + p.ProjectNumber + "/secrets/" + parts[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`}
 		}
-		r := hostoperation.AccessReceipt{Schema: "HostAccessWriteV1", ClaimSHA256: a.claim, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: p.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []hostoperation.AccessProfileReceipt{}, Complete: success}
-		for _, profile := range desired.Profiles() {
+		r := hostoperation.AccessReceipt{Schema: "HostAccessWriteV2", ClaimSHA256: a.claim, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: p.ProtectionSHA256, StartedAt: now, CA: version(desired.CASecret(), "ca"), Profiles: []hostoperation.AccessProfileReceipt{}, Complete: success}
+		request, requestErr := a.protectionRequest()
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		for i, profile := range desired.Profiles() {
 			proof := hostmongo.ApplicationAccessProof{User: profile.User, Address: "10.20.0.2", Database: profile.Databases[0], Authenticated: success, WriteReadVerified: success && profile.Role == "readWrite", WrongPasswordRefused: success, AdminReadRefused: success, ObservedAt: now}
-			r.Profiles = append(r.Profiles, hostoperation.AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: success, Proof: proof})
+			identity := hostmongo.ApplicationUserState{}
+			if success {
+				identity = hostmongo.ApplicationUserState{User: profile.User, AuthDB: "admin", UserID: fmt.Sprintf("%032x", i+1), OperationID: request.OperationID, State: "active", DocumentSHA256: strings.Repeat("b", 64), ObservedAt: now}
+			} else {
+				proof = hostmongo.ApplicationAccessProof{}
+			}
+			r.Profiles = append(r.Profiles, hostoperation.AccessProfileReceipt{Profile: profile.Name, User: profile.User, Secret: version(profile.Secret, "app-"+profile.Name), Created: success, Identity: identity, Proof: proof})
 		}
 		receipt = r
 	}

@@ -268,7 +268,8 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		}
 		verified, err := hostoperation.VerifyAccessPermit(a.public, p.document, p.signature, permit.ObservedAt)
 		desired, configErr := host.RenderProvisionedAccess(a.input.Configuration())
-		if err != nil || configErr != nil || verified.ValidateAccessReceipt(result.Receipt, desired, result.Succeeded, now) != nil {
+		request, requestErr := a.protectionRequest()
+		if err != nil || configErr != nil || requestErr != nil || verified.ValidateAccessReceipt(result.Receipt, desired, request.OperationID, result.Succeeded, now) != nil {
 			return a.fail()
 		}
 	case "backup":

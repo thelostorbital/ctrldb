@@ -79,46 +79,47 @@ func connect(ctx context.Context, opts *options.ClientOptions) (*mongo.Client, f
 
 // CreateApplicationUser creates one absent user as rootAdmin over the
 // loopback endpoint with majority write concern. An existing user of the
-// same name is never modified or adopted.
-func CreateApplicationUser(ctx context.Context, id Identity, ca []byte, rootPassword host.Secret, user ApplicationUser, password host.Secret) (err error) {
+// same name is never modified or adopted. The verified original UUID and
+// authorization observation are returned for durable provisioning custody.
+func CreateApplicationUser(ctx context.Context, id Identity, ca []byte, rootPassword host.Secret, user ApplicationUser, password host.Secret) (result ApplicationUserState, err error) {
 	if ctx == nil || ctx.Err() != nil || !user.valid() {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
 	opts, err := credentialOptions(id, ca, "rootAdmin", rootPassword, loopbackAddress, "ctrldb-access", time.Now().UTC())
 	if err != nil {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
 	value := password.CopyBytes()
 	defer clear(value)
 	if len(value) != 43 {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	client, closeClient, err := connect(ctx, opts)
 	if err != nil {
-		return err
+		return ApplicationUserState{}, err
 	}
 	defer func() {
 		if closeClient() != nil {
-			err = errApplicationAccess
+			result, err = ApplicationUserState{}, errApplicationAccess
 		}
 	}()
 	return createApplicationUser(ctx, client.Database("admin"), user, password)
 }
 
-func createApplicationUser(ctx context.Context, admin *mongo.Database, user ApplicationUser, password host.Secret) error {
+func createApplicationUser(ctx context.Context, admin *mongo.Database, user ApplicationUser, password host.Secret) (ApplicationUserState, error) {
 	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !user.valid() {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
 	value := password.CopyBytes()
 	defer clear(value)
 	if _, err := host.DatabasePasswordFromBytes(value); err != nil {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
 	before, err := observeApplicationUser(ctx, admin, user)
 	if err != nil || before.State != "absent" {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
 	roles := bson.A{}
 	databases := slices.Clone(user.Databases)
@@ -132,17 +133,17 @@ func createApplicationUser(ctx context.Context, admin *mongo.Database, user Appl
 		{Key: "writeConcern", Value: writeconcern.Majority()}}
 	raw, err := pbmCommand(ctx, admin, command)
 	if err != nil || ctx.Err() != nil {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
 	fields, err := document(raw, "ok $clusterTime operationTime")
 	if err != nil || !number(fields["ok"], 1) {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
 	after, err := observeApplicationUser(ctx, admin, user)
 	if err != nil || after.State != "active" {
-		return errApplicationAccess
+		return ApplicationUserState{}, errApplicationAccess
 	}
-	return nil
+	return after, nil
 }
 
 // ProveApplicationAccess connects as the new user to the member's private

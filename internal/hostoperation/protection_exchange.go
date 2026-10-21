@@ -237,7 +237,7 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 			}
 		case "access":
 			desired, err := host.RenderProvisionedAccess(c.input.configuration)
-			if err != nil || c.protectionAccess.ValidateAccessReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
+			if err != nil || c.protectionAccess.ValidateAccessReceipt(p.Receipt, desired, c.admission.Request.OperationID, p.Succeeded, now) != nil {
 				return errControllerChannel
 			}
 		case "backup":

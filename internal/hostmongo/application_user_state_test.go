@@ -195,13 +195,20 @@ func TestApplicationUserCreationRequiresOwnedReadback(t *testing.T) {
 			if scenario == "duplicate-databases" {
 				input.Databases = []string{"example_app", "example_app"}
 			}
-			err = createApplicationUser(ctx, client.Database("admin"), input, password)
+			got, err := createApplicationUser(ctx, client.Database("admin"), input, password)
 			if scenario == "success" {
 				if err != nil {
 					t.Fatal(err)
 				}
-			} else if !errors.Is(err, errApplicationAccess) {
+			} else if !errors.Is(err, errApplicationAccess) || got != (ApplicationUserState{}) {
 				t.Fatal("unsafe creation accepted", err)
+			}
+			if scenario == "success" {
+				raw, _ := bson.Marshal(userStateReply(userStateFixture(expected, false)))
+				want, parseErr := parseApplicationUserState(raw, expected, got.ObservedAt)
+				if parseErr != nil || got != want || got.ObservedAt.Before(now) {
+					t.Fatal("original user custody not returned")
+				}
 			}
 			wantWrites := int32(1)
 			wantReads := int32(2)

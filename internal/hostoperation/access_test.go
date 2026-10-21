@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 )
 
 func accessPermitFixture(t *testing.T) (*Claim, host.AccessConfiguration, *SignedAccessProtection, AccessProtectionPermit, time.Time) {
@@ -52,21 +53,34 @@ func TestAccessPermitBindsOriginalKeyClaimAndConfiguration(t *testing.T) {
 }
 
 func TestAccessReceiptRequiresEveryProfileProved(t *testing.T) {
-	_, desired, signed, permit, now := accessPermitFixture(t)
-	good := testAccessReceipt(permit, desired, now)
+	claim, desired, signed, permit, now := accessPermitFixture(t)
+	good := testAccessReceipt(permit, desired, claim.record.Request.OperationID, now)
 	raw, _ := json.Marshal(good)
-	if err := signed.ValidateAccessReceipt(raw, desired, true, now); err != nil {
+	if err := signed.ValidateAccessReceipt(raw, desired, claim.record.Request.OperationID, true, now); err != nil {
 		t.Fatal("complete receipt refused", err)
 	}
 	empty, _ := json.Marshal(AccessReceipt{})
-	if signed.ValidateAccessReceipt(empty, desired, false, now) != nil || signed.ValidateAccessReceipt(empty, desired, true, now) == nil {
+	if signed.ValidateAccessReceipt(empty, desired, claim.record.Request.OperationID, false, now) != nil || signed.ValidateAccessReceipt(empty, desired, claim.record.Request.OperationID, true, now) == nil {
 		t.Fatal("empty report handling")
 	}
 	cases := map[string]func(*AccessReceipt) bool{
-		"wrong password accepted": func(r *AccessReceipt) bool { r.Profiles[0].Proof.WrongPasswordRefused = false; return true },
-		"admin readable":          func(r *AccessReceipt) bool { r.Profiles[0].Proof.AdminReadRefused = false; return true },
-		"public address":          func(r *AccessReceipt) bool { r.Profiles[0].Proof.Address = "34.1.2.3"; return true },
-		"not written":             func(r *AccessReceipt) bool { r.Profiles[0].Proof.WriteReadVerified = false; return true },
+		"legacy receipt":               func(r *AccessReceipt) bool { r.Schema = "HostAccessWriteV1"; return true },
+		"missing identity":             func(r *AccessReceipt) bool { r.Profiles[0].Identity = hostmongo.ApplicationUserState{}; return true },
+		"foreign owner":                func(r *AccessReceipt) bool { r.Profiles[0].Identity.OperationID = "op-ffffffffffffffff"; return true },
+		"foreign user":                 func(r *AccessReceipt) bool { r.Profiles[0].Identity.User = "foreign-a"; return true },
+		"foreign auth database":        func(r *AccessReceipt) bool { r.Profiles[0].Identity.AuthDB = "other"; return true },
+		"locked user":                  func(r *AccessReceipt) bool { r.Profiles[0].Identity.State = "authorizationLocked"; return true },
+		"zero uuid":                    func(r *AccessReceipt) bool { r.Profiles[0].Identity.UserID = strings.Repeat("0", 32); return true },
+		"malformed uuid":               func(r *AccessReceipt) bool { r.Profiles[0].Identity.UserID = "1234"; return true },
+		"noncanonical uuid":            func(r *AccessReceipt) bool { r.Profiles[0].Identity.UserID = strings.Repeat("AB", 16); return true },
+		"missing authorization digest": func(r *AccessReceipt) bool { r.Profiles[0].Identity.DocumentSHA256 = ""; return true },
+		"old observation":              func(r *AccessReceipt) bool { r.Profiles[0].Identity.ObservedAt = now.Add(-time.Second); return true },
+		"future observation":           func(r *AccessReceipt) bool { r.Profiles[0].Identity.ObservedAt = now.Add(time.Second); return true },
+		"identity after proof":         func(r *AccessReceipt) bool { r.Profiles[0].Proof.ObservedAt = now.Add(-time.Nanosecond); return true },
+		"wrong password accepted":      func(r *AccessReceipt) bool { r.Profiles[0].Proof.WrongPasswordRefused = false; return true },
+		"admin readable":               func(r *AccessReceipt) bool { r.Profiles[0].Proof.AdminReadRefused = false; return true },
+		"public address":               func(r *AccessReceipt) bool { r.Profiles[0].Proof.Address = "34.1.2.3"; return true },
+		"not written":                  func(r *AccessReceipt) bool { r.Profiles[0].Proof.WriteReadVerified = false; return true },
 		"foreign secret": func(r *AccessReceipt) bool {
 			r.Profiles[0].Secret.Version = "projects/" + permit.ProjectNumber + "/secrets/other/versions/1"
 			return true
@@ -80,20 +94,44 @@ func TestAccessReceiptRequiresEveryProfileProved(t *testing.T) {
 		},
 	}
 	for name, edit := range cases {
-		r := testAccessReceipt(permit, desired, now)
+		r := testAccessReceipt(permit, desired, claim.record.Request.OperationID, now)
 		edit(&r)
 		raw, _ := json.Marshal(r)
-		if signed.ValidateAccessReceipt(raw, desired, true, now) == nil {
+		if signed.ValidateAccessReceipt(raw, desired, claim.record.Request.OperationID, true, now) == nil {
 			t.Fatal("unproved access accepted", name)
 		}
 	}
+	validRaw, _ := json.Marshal(good)
+	for _, bad := range []string{
+		strings.Replace(string(validRaw), `"identity":{`, `"Identity":{`, 1),
+		strings.Replace(string(validRaw), `"identity":{`, `"identity":{"user":"foreign-a",`, 1),
+		strings.Replace(string(validRaw), `"identity":{`, `"identity":{"password":"forbidden",`, 1),
+	} {
+		if signed.ValidateAccessReceipt([]byte(bad), desired, claim.record.Request.OperationID, true, now) == nil {
+			t.Fatal("ambiguous identity encoding accepted")
+		}
+	}
+	for _, operation := range []string{"", "op-invalid", "op-ffffffffffffffff"} {
+		raw, _ := json.Marshal(good)
+		if signed.ValidateAccessReceipt(raw, desired, operation, true, now) == nil {
+			t.Fatal("unbound operation accepted")
+		}
+	}
+	failed := good
+	failed.Complete = false
+	failedRaw, _ := json.Marshal(failed)
+	if signed.ValidateAccessReceipt(failedRaw, desired, claim.record.Request.OperationID, false, now) != nil {
+		t.Fatal("acknowledged identity lost on later workflow failure")
+	}
 	// A failed report may stop after the secret write and before proof, but
 	// it must still be structurally exact.
-	partial := testAccessReceipt(permit, desired, now)
+	partial := testAccessReceipt(permit, desired, claim.record.Request.OperationID, now)
 	partial.Complete = false
 	partial.Profiles[len(partial.Profiles)-1].Created = false
+	partial.Profiles[len(partial.Profiles)-1].Identity = hostmongo.ApplicationUserState{}
+	partial.Profiles[len(partial.Profiles)-1].Proof = hostmongo.ApplicationAccessProof{}
 	raw, _ = json.Marshal(partial)
-	if signed.ValidateAccessReceipt(raw, desired, false, now) != nil {
+	if signed.ValidateAccessReceipt(raw, desired, claim.record.Request.OperationID, false, now) != nil {
 		t.Fatal("exact partial failure report refused")
 	}
 }

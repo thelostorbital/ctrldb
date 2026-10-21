@@ -78,3 +78,12 @@ certificate covers the private IP. Never use `tlsAllowInvalidCertificates` or
 - Revocation and later profile changes. These need a post-activation operation.
 - An end-to-end connection from a real application VM, which is part of
   disposable live acceptance.
+
+Provisioning records each created user's MongoDB UUID, ownership operation,
+canonical authorization digest and observation time in `HostAccessWriteV2`.
+The controller checks these against the original provisioning operation and
+permit window before accepting the private access proof. Failed creation
+returns no identity evidence. These records supply the original user reference
+needed by later rotation; they do not implement credential rotation. Older
+`HostAccessWriteV1` receipts lack that reference and are not accepted by the
+current provisioning validator. Use matching controller and host artifacts.

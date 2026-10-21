@@ -235,7 +235,14 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			if err != nil {
 				return
 			}
-			receipt, _ := json.Marshal(testAccessReceipt(permit, desired, time.Now().UTC()))
+			access := testAccessReceipt(permit, desired, c.admission.Request.OperationID, time.Now().UTC())
+			if fault == "access-foreign-owner" {
+				access.Profiles[0].Identity.OperationID = "op-ffffffffffffffff"
+			}
+			if fault == "access-missing-identity" {
+				access.Profiles[0].Identity = hostmongo.ApplicationUserState{}
+			}
+			receipt, _ := json.Marshal(access)
 			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "access", receipt, true, false}) != nil {
 				return
 			}
@@ -396,7 +403,7 @@ func protectionInputFixture(t *testing.T) (ValidatedRunnerInput, RunnerInput, ed
 
 func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 	input, runner, public, key := protectionInputFixture(t)
-	for _, fault := range []string{"valid", "pending-escrow", "observations", "activation", "activation-failed", "activation-unbooted", "activation-before-pitr", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
+	for _, fault := range []string{"valid", "access-foreign-owner", "access-missing-identity", "pending-escrow", "observations", "activation", "activation-failed", "activation-unbooted", "activation-before-pitr", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
 			commands := make(chan string, len(protectionKinds)+4)
@@ -444,6 +451,10 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				// and completion is observed on a third, which proves continuity.
 				if !slices.Equal(sent, []string{"escrow", "storage", "access", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 4 {
 					t.Fatalf("missing sequential dispatch or continued ownership: %v %v %d %d", sent, a.results, a.recorded, c.protectionCompleted)
+				}
+			} else if strings.HasPrefix(fault, "access-") {
+				if !slices.Equal(sent, []string{"escrow", "storage", "access"}) || c.protectionCompleted != 2 || !slices.Equal(a.results, []string{"escrow", "storage"}) {
+					t.Fatal("invalid application identity advanced or reached persistence", sent, c.protectionCompleted, a.results)
 				}
 			} else if strings.HasPrefix(fault, "backup-") {
 				expected := []string{"escrow", "storage", "access", "backup"}

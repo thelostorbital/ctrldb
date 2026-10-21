@@ -286,3 +286,14 @@ evidence submission. Cancellation, refusal or expiry closes all copies of the
 session; it never retries or reconnects. Signed finish requires EOF and a
 successful SSH exit. The GCP original-history/provider wrapper, evidence issuer
 and mutation lifecycle remain to be connected and live verified.
+
+`ReadClient.OpenOriginalApplicationRotation` now opens the retained exchange
+only after checking the original completed apply/enrollment hashes and account,
+fresh project identity, OS Login username, and the original numeric VM's pinned
+host key. It preserves the earliest provider/access expiry for the whole session.
+Each command is bracketed by fresh project identity and unchanged local history;
+receipt validation and the final provider read remain inside the signed command's
+deadline. Changed history, rollback, cancellation or expiry closes every copy.
+Request renewal cannot extend the original provider bounds. No credential or
+grant is issued by this wrapper. Provider evidence issuance, administrative
+exclusion, durable mutation authority and live rotation remain incomplete.

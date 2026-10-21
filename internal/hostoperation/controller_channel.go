@@ -64,7 +64,7 @@ func (p *PreparedInitialization) OpenControllerChannel(parent context.Context, c
 	if channel.send("prepared", PreparedPublicInitialization{"HostPreparedInitializationV1", request, ca}) != nil {
 		return nil, errControllerChannel
 	}
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(admissionHandshakeTimeout)
 	if request.ExpiresAt.Before(deadline) {
 		deadline = request.ExpiresAt
 	}

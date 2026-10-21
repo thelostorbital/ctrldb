@@ -9,6 +9,17 @@ Installation requires an approved original VM, a pinned host key, scoped
 credentials, and continuous environment ownership. Artifact verification alone
 does not authorize installation or enable CLI apply.
 
+## Admission setup deadline
+
+After enrollment, both peers allow at most two minutes for the initial admission
+handshake, bounded by the original request expiry and parent cancellation.
+This permits serialized provider ownership renewal and exact readback to finish.
+The waiting period grants no host authority: approval, continuous ownership,
+provider evidence and the signed admission must still be current at dispatch and
+native claim acquisition. Expired evidence is rejected even if setup time remains.
+After admission, signed ownership expiry controls the stream; the setup window
+does not extend an existing claim or permit initialization without admission.
+
 ## Existing stack refusal
 
 After verifying the archive and request, the installer refuses any existing

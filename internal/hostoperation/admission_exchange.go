@@ -15,6 +15,12 @@ import (
 	"time"
 )
 
+// Admission requires serialized provider ownership renewal/readback, which can
+// exceed 30 seconds. This bounds transport setup only: request/approval expiry,
+// continuous ownership and signed evidence freshness remain independent gates.
+// Both peers must allow the same setup window before a native claim exists.
+const admissionHandshakeTimeout = 2 * time.Minute
+
 // AdmissionExchangeAuthority is supplied by the production controller. Issuing
 // requires current approval, credentials, permissions and continuous ownership.
 // BeforeDispatch must durably record the exact bytes and revalidate that same
@@ -70,7 +76,7 @@ func (v ValidatedRunnerInput) ExchangeAdmission(parent context.Context, stream i
 	key = bytes.Clone(key)
 	ctx, cancel := context.WithDeadline(parent, v.input.Request.ExpiresAt)
 	defer cancel()
-	ctx, timeout := context.WithTimeout(ctx, 30*time.Second)
+	ctx, timeout := context.WithTimeout(ctx, admissionHandshakeTimeout)
 	defer timeout()
 	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
 	defer stop()

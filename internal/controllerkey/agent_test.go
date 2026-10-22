@@ -105,6 +105,30 @@ func TestAgentCustodySurvivesSeparateClientSessions(t *testing.T) {
 	}
 }
 
+func TestAgentSignsAfterIdleBeyondCallDeadline(t *testing.T) {
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	keyring := agent.NewKeyring()
+	if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
+		t.Fatal(err)
+	}
+	pin, _ := Pin(key)
+	signer, err := OpenAgent(context.Background(), serveTestAgent(t, keyring), pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = signer.Close() }()
+	for range 2 {
+		// Provisioning and later protection checks can leave the signer idle
+		// beyond an individual agent call's timeout.
+		time.Sleep(agentCallTimeout + 100*time.Millisecond)
+		message := []byte("local idle-signing regression challenge")
+		sig, err := Sign(signer, pin, message)
+		if err != nil || !ed25519.Verify(key.Public().(ed25519.PublicKey), message, sig) {
+			t.Fatal("idle time consumed the agent connection", err)
+		}
+	}
+}
+
 type hostileAgent struct {
 	agent.Agent
 	calls   atomic.Int32

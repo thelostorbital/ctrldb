@@ -60,7 +60,11 @@ func OpenAgent(ctx context.Context, socket, expectedPin string) (*AgentSigner, e
 	if s.deadline() != nil {
 		return fail()
 	}
-	signers, err := agent.NewClient(conn).Signers()
+	// AgentSigner serializes calls and owns connection cancellation. Expose
+	// only Read/Write so the agent client uses synchronous responses rather
+	// than an idle background reader that consumes a completed call's deadline.
+	// Each subsequent call still sets its own bounded transport deadline.
+	signers, err := agent.NewClient(struct{ io.ReadWriter }{conn}).Signers()
 	if err != nil {
 		return fail()
 	}

@@ -382,16 +382,17 @@ func (e *restoreHostEnvironment) restoreEnrollHost(ctx context.Context, installe
 // the enrolled request and issues the copied-storage, base-restore and
 // point-in-time permits from fresh observations of the target.
 type restoreHostSession struct {
-	mu       sync.Mutex
-	env      *restoreHostEnvironment
-	access   *deploymentHostInstaller
-	runner   []byte
-	request  *hostoperation.Request
-	issued   map[string][]byte
-	verified map[string][]byte
-	base     *hostoperation.RestoreRehearsalReceipt
-	until    time.Time
-	failed   bool
+	mu          sync.Mutex
+	env         *restoreHostEnvironment
+	access      *deploymentHostInstaller
+	runner      []byte
+	request     *hostoperation.Request
+	preparation *hostoperation.PreparedInitializationReview
+	issued      map[string][]byte
+	verified    map[string][]byte
+	base        *hostoperation.RestoreRehearsalReceipt
+	until       time.Time
+	failed      bool
 }
 
 func (s *restoreHostSession) current(evidence control.OwnershipEvidence) (time.Time, bool) {
@@ -415,7 +416,14 @@ func (s *restoreHostSession) RevalidateHostAdmission(ctx context.Context, prepar
 	if err != nil || !input.RestoreRehearsal() {
 		return time.Time{}, errRestoreHost
 	}
-	public, err := input.VerifyPreparedInitialization(prepared, now)
+	if s.preparation == nil {
+		review, err := input.ReviewPreparedInitialization(prepared, now)
+		if err != nil {
+			return time.Time{}, errRestoreHost
+		}
+		s.preparation = &review
+	}
+	public, err := s.preparation.Revalidate(input, prepared, now)
 	if err != nil || (s.request != nil && !sameHostRequest(*s.request, public.Request)) {
 		return time.Time{}, errRestoreHost
 	}

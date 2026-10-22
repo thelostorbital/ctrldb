@@ -35,6 +35,7 @@ type deploymentHostSession struct {
 	failed      bool
 	until       time.Time
 	request     *hostoperation.Request
+	preparation *hostoperation.PreparedInitializationReview
 	escrow      *EscrowReadinessObservation
 	escrowWrite *escrowWriteCheck
 	storage     *PBMProtectionObservation
@@ -489,7 +490,15 @@ func (s *deploymentHostSession) RevalidateHostAdmission(ctx context.Context, pre
 	if err != nil {
 		return time.Time{}, errDeploymentHostSession
 	}
-	public, err := input.VerifyPreparedInitialization(prepared, s.access.p.owner.store.read.clock().UTC())
+	now := s.access.p.owner.store.read.clock().UTC()
+	if s.preparation == nil {
+		review, err := input.ReviewPreparedInitialization(prepared, now)
+		if err != nil {
+			return time.Time{}, errDeploymentHostSession
+		}
+		s.preparation = &review
+	}
+	public, err := s.preparation.Revalidate(input, prepared, now)
 	if err != nil || (s.request != nil && !sameHostRequest(*s.request, public.Request)) {
 		return time.Time{}, errDeploymentHostSession
 	}

@@ -168,3 +168,95 @@ func TestPreparedCARequiresCurrentSupportedSelfSignedRoot(t *testing.T) {
 		})
 	}
 }
+
+// An unchanged preparation remains usable within its enrolled session after
+// the five-minute initial freshness window, but cannot seed a new review.
+func TestPreparedReviewContinuationKeepsInitialFreshness(t *testing.T) {
+	_, raw, _, _, _ := enrollmentFixture(t)
+	var enrollment SessionEnrollmentInput
+	if json.Unmarshal(raw, &enrollment) != nil {
+		t.Fatal("fixture")
+	}
+	var wire RunnerInput
+	if json.Unmarshal(enrollment.RunnerInput, &wire) != nil {
+		t.Fatal("runner fixture")
+	}
+	now := time.Now().UTC()
+	wire.Request.ExpiresAt = now.Add(30 * time.Minute).Truncate(time.Second)
+	runner, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := ParseRunnerInput(runner, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := input.Prepare(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Close()
+	request, _ := prepared.Request()
+	ca, _ := prepared.CertificatePEM()
+	document, err := json.Marshal(PreparedPublicInitialization{"HostPreparedInitializationV1", request, ca})
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := input.ReviewPreparedInitialization(document, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(6 * time.Minute)
+	if _, err := input.ReviewPreparedInitialization(document, later); err == nil {
+		t.Fatal("stale preparation seeded new review")
+	}
+	current, err := ParseRunnerInput(runner, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"valid", "zero review", "changed document", "changed input", "zero input", "expired", "clock rollback", "non-UTC", "zero time"} {
+		t.Run(fault, func(t *testing.T) {
+			candidate, enrolled, data, at := review, current, bytes.Clone(document), later
+			switch fault {
+			case "zero review":
+				candidate = PreparedInitializationReview{}
+			case "changed document":
+				data[len(data)-2] ^= 1
+			case "changed input":
+				enrolled.data = append(bytes.Clone(enrolled.data), ' ')
+			case "zero input":
+				enrolled = ValidatedRunnerInput{}
+			case "expired":
+				at = request.ExpiresAt
+			case "clock rollback":
+				at = now.Add(-time.Nanosecond)
+			case "non-UTC":
+				at = later.In(time.FixedZone("other", 0))
+			case "zero time":
+				at = time.Time{}
+			}
+			result, err := candidate.Revalidate(enrolled, data, at)
+			if fault != "valid" {
+				if err == nil || result.Schema != "" {
+					t.Fatal("invalid continuation accepted")
+				}
+				return
+			}
+			if err != nil || !bytes.Equal(result.CertificatePEM, ca) {
+				t.Fatal("valid original continuation refused", err)
+			}
+			result.CertificatePEM[0] = '!'
+			result.Request.Scripts[0] = "changed"
+			again, err := candidate.Revalidate(enrolled, data, at)
+			if err != nil || !bytes.Equal(again.CertificatePEM, ca) || again.Request.Scripts[0] == "changed" {
+				t.Fatal("returned review aliases retained evidence")
+			}
+		})
+	}
+	original := bytes.Clone(document)
+	document[0] = '!'
+	input.data[0] = '!'
+	if _, err := review.Revalidate(current, original, later); err != nil {
+		t.Fatal("review aliases caller input", err)
+	}
+}

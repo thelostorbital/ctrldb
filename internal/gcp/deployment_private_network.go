@@ -288,29 +288,43 @@ func (p *approvedPrivateNetwork) PrepareSubnet(ctx context.Context, scope contro
 	if r.ResourceID == "restore-subnet" {
 		// Refresh the original primary child, never discover or adopt one by
 		// name. Its original route and complete profile must be unchanged.
+		p.stage = "restore subnet primary readback"
 		fresh, refreshErr := read.observeSubmittedSubnet(ctx, p.primary.submission, p.primaryBaseline)
-		if refreshErr != nil || fresh.route != p.primary.proof.route || !bytes.Equal(fresh.subnet, p.primary.proof.subnet) || !bytes.Equal(fresh.operation, p.primary.proof.operation) || !bytes.Equal(fresh.parent, p.primary.proof.parent) {
+		if refreshErr != nil {
+			return nil, time.Time{}, errSubnetInsert
+		}
+		p.stage = "restore subnet primary identity comparison"
+		if fresh.route != p.primary.proof.route || !bytes.Equal(fresh.subnet, p.primary.proof.subnet) || !bytes.Equal(fresh.operation, p.primary.proof.operation) || !bytes.Equal(fresh.parent, p.primary.proof.parent) {
 			return nil, time.Time{}, errSubnetInsert
 		}
 		p.primary.proof = fresh
 		p.children = []subnetParentAttachment{p.primary}
+		p.stage = "restore subnet planned preparation"
 		p.subnetTarget, p.subnet, err = read.observePlannedSubnetPreparation(ctx, p.plan, r.ResourceID, p.parent, p.children, id, until)
 		if err == nil {
+			p.stage = "restore subnet primary operation decoding"
 			var operation subnetSubmissionWire
 			if json.Unmarshal(fresh.operation, &operation) != nil {
 				return nil, time.Time{}, errSubnetInsert
 			}
+			p.stage = "restore subnet primary route comparison"
 			route, routeErr := parseSubnetRouteDelta(p.subnet.baseline.routes, p.primaryBaseline.routes, p.primary.submission.target, p.primary.submission.dispatchedAt, operation.EndTime)
 			if routeErr != nil || route != fresh.route {
 				return nil, time.Time{}, errSubnetInsert
 			}
 		}
 	} else {
+		p.stage = "primary subnet planned preparation"
 		p.subnetTarget, p.subnet, err = read.observeDeploymentSubnetPreparation(ctx, p.plan, scope, parent, id, until)
 	}
-	if err != nil || p.subnet.baseline.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
+	if err != nil {
 		return nil, time.Time{}, errSubnetInsert
 	}
+	p.stage = "subnet preparation project identity"
+	if p.subnet.baseline.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
+		return nil, time.Time{}, errSubnetInsert
+	}
+	p.stage = "subnet preparation receipt encoding"
 	p.subnetReceipt, err = encodeSubnetPreparationReceipt(p.plan, r.ResourceID, p.subnetTarget, p.parent, p.children, p.subnet, read.clock().UTC())
 	if err != nil {
 		return nil, time.Time{}, err

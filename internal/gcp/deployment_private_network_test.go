@@ -180,6 +180,14 @@ func verifyPrivateNetworkFactory(t *testing.T, owner *approvedDeploymentOwnershi
 		}
 		t.Fatal("private network result", err, "events", state.Events, "last commands", calls)
 	}
+	for rejected, stage := range map[string]string{
+		"network-subnet-denied":  "primary subnet planned preparation",
+		"network-restore-denied": "restore subnet planned preparation",
+	} {
+		if fault == rejected && (err == nil || !strings.Contains(err.Error(), stage)) {
+			t.Fatal("missing fixed preparation failure stage", fault, err)
+		}
+	}
 	networks, subnets := 1, 0
 	if fault == "network-denied" {
 		networks = 0

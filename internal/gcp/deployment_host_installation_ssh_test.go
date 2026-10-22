@@ -153,6 +153,9 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	}
 	defer func() { _ = listener.Close() }()
 	server := &ssh.ServerConfig{PublicKeyCallback: func(metadata ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		if state.Fault == "network-instance-access-install-ssh-rejected" {
+			return nil, errors.New("sensitive fixture provider rejection")
+		}
 		cert, ok := key.(*ssh.Certificate)
 		if !ok || metadata.User() != "operator_example_invalid" || !bytes.Equal(cert.SignatureKey.Marshal(), ca.PublicKey().Marshal()) {
 			return nil, errors.New("fixture rejected login")
@@ -184,6 +187,24 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 	}()
 	raw, installErr := result.installHost(context.Background(), f.Executable, f.Archive, f.Key)
 	_ = listener.Close()
+	if state.Fault == "network-instance-access-install-ssh-rejected" {
+		if installErr == nil || len(result.HostInstallation) != 0 {
+			t.Fatal("rejected SSH claimed installation")
+		}
+		installer := result.provider.hostInstaller
+		var failure hosttransport.SessionFailureEvidence
+		data := installer.journal.records["transport-failure"].data
+		if json.Unmarshal(data, &failure) != nil || failure.Stage != "ssh-handshake" || failure.TimedOut || failure.Canceled || bytes.Contains(data, []byte("sensitive")) {
+			t.Fatal("safe setup diagnostic not preserved", failure)
+		}
+		if !installer.outcome.DispatchAttempted || installer.outcome.Receipt != nil || len(installer.journal.records["verified"].data) != 0 {
+			t.Fatal("rejected setup produced completion evidence")
+		}
+		if _, again := result.installHost(context.Background(), f.Executable, f.Archive, f.Key); again == nil {
+			t.Fatal("failed installer replay admitted")
+		}
+		return
+	}
 	if state.Fault == "network-instance-access-install-certificate-uncertain" {
 		if installErr == nil || len(result.HostInstallation) != 0 {
 			t.Fatal("uncertain certificate claimed installation")

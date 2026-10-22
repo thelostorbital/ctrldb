@@ -96,8 +96,8 @@ func openCommand(parent context.Context, conn net.Conn, r Request, command strin
 	if r.ExpiresAt.Before(deadline) {
 		deadline = r.ExpiresAt
 	}
-	if conn.SetDeadline(deadline) != nil {
-		return nil, errSession
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, setupFailure(ctx, "setup-deadline", err)
 	}
 	// Negotiate the pinned key type instead of another key offered by the VM.
 	algorithms := []string{pinnedKey.Type()}
@@ -112,24 +112,30 @@ func openCommand(parent context.Context, conn net.Conn, r Request, command strin
 	}}
 	wire, channels, requests, err := ssh.NewClientConn(conn, "ctrldb-iap-host", cfg)
 	if err != nil {
-		return nil, errSession
+		return nil, setupFailure(ctx, "ssh-handshake", err)
 	}
 	client := ssh.NewClient(wire, channels, requests)
 	remote, err := client.NewSession()
 	if err != nil {
-		return nil, errSession
+		return nil, setupFailure(ctx, "ssh-channel", err)
 	}
 	input, err := remote.StdinPipe()
 	if err != nil {
-		return nil, errSession
+		return nil, setupFailure(ctx, "stdin-pipe", err)
 	}
 	output, err := remote.StdoutPipe()
 	if err != nil {
-		return nil, errSession
+		return nil, setupFailure(ctx, "stdout-pipe", err)
 	}
 	remote.Stderr = &limitedDiagnostics{cancel: cancel}
-	if remote.Start(command) != nil || ctx.Err() != nil || conn.SetDeadline(time.Time{}) != nil {
-		return nil, errSession
+	if err := remote.Start(command); err != nil {
+		return nil, setupFailure(ctx, "remote-start", err)
+	}
+	if ctx.Err() != nil {
+		return nil, setupFailure(ctx, "setup-context", ctx.Err())
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return nil, setupFailure(ctx, "clear-deadline", err)
 	}
 	session := &Session{input: input, output: output, conn: conn, cancel: cancel, done: make(chan struct{})}
 	go func() {

@@ -157,7 +157,7 @@ func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, ex
 	outcome.DispatchAttempted = true
 	session, err := openCommand(ctx, conn, r.SSH, command)
 	if err != nil {
-		return outcome, errBootstrap
+		return outcome, errors.Join(errBootstrap, err)
 	}
 	defer func() { _ = session.Close() }()
 	sent := make(chan error, 1)

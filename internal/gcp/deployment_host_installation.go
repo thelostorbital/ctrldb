@@ -124,7 +124,7 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 		return errDeploymentHostInstallation
 	}
 	s.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-install-" + s.env.stageOperation().OperationID, records: map[string]deploymentLockJournalFile{}}
-	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
+	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "transport-failure", "readback-sign-intent", "readback-sign-result", "readback", "verified"} {
 		if _, err := os.Lstat(s.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return errDeploymentHostInstallation
 		}
@@ -151,6 +151,11 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	s.outcome, err = hosttransport.InstallBootstrap(ctx, stream, s.request, executable, archive, key, s)
 	if writeErr := s.journal.write("outcome", s.outcome); writeErr != nil {
 		return writeErr
+	}
+	if failure := hosttransport.SessionFailure(err); failure != nil {
+		if writeErr := s.journal.write("transport-failure", failure); writeErr != nil {
+			return writeErr
+		}
 	}
 	if err != nil || s.outcome.Receipt == nil {
 		return errDeploymentHostInstallation

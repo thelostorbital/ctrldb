@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json, sys
+stage = "setup"
 try:
     root, text = sys.argv[1:]
     sys.path[:0] = [root + "/lib/third_party", root + "/lib"]
@@ -32,6 +33,7 @@ try:
         # The caller derives and validates the exact policy and condition tuple.
         # Never substitute a parent, retry a failed lookup, or enable an API.
         probe = target["probe"]
+        stage = "request"
         response = client.iam.Troubleshoot(
             m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
                 accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(
@@ -42,6 +44,7 @@ try:
                         resource=m.GoogleCloudPolicytroubleshooterIamV3betaConditionContextResource(
                             name=probe["resourceName"],
                             service=probe["resourceService"], type=probe["resourceType"])))))
+        stage = "response"
         from apitools.base.py import encoding
         raw = json.loads(encoding.MessageToJson(response))
         # Retain the authoritative tuple and all four decisions. Do not emit
@@ -57,6 +60,15 @@ try:
             "boundary": raw["pabPolicyExplanation"]["principalAccessBoundaryAccessState"],
         }}))
 
-except Exception:
+except Exception as error:
+    # Never log exception messages, response bodies, tuples or credentials.
+    status = getattr(error, "status_code", None)
+    if type(status) is not int or not 100 <= status <= 599:
+        status = None
+    category = "http" if status is not None else (
+        "missing-field" if stage == "response" and isinstance(error, KeyError)
+        else "invalid-response" if stage == "response" else "unavailable")
     sys.stderr.write("SDK contextual IAM read failed; no complete evidence available\n")
+    sys.stderr.write(json.dumps({"stage": stage, "category": category,
+                                 "httpStatus": status}, sort_keys=True) + "\n")
     sys.exit(1)

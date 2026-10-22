@@ -52,6 +52,13 @@ class BatchSDKTest(unittest.TestCase):
                 self.assertNotIn("SYNTHETIC_SECRET", stdout.getvalue() + stderr.getvalue())
                 self.assertEqual(len(http.calls), 3 if fault == "none" else 0 if fault in ("empty", "oversize") else 2)
                 if fault != "none":
+                    diagnostic = json.loads(stderr.getvalue().splitlines()[-1])
+                    expected = ({"stage": "request", "category": "http", "httpStatus": 403}
+                                if fault == "second failure" else
+                                {"stage": "response", "category": "missing-field", "httpStatus": None}
+                                if fault == "second missing boundary" else
+                                {"stage": "setup", "category": "unavailable", "httpStatus": None})
+                    self.assertEqual(diagnostic, expected)
                     self.assertEqual(stdout.getvalue(), "")
                     continue
                 rows = json.loads(stdout.getvalue())

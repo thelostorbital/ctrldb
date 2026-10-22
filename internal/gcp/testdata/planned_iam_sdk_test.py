@@ -68,6 +68,13 @@ class PlannedIAMSDKTest(unittest.TestCase):
         self.assertEqual(len(http.calls), 1)
         self.assertNotIn("SYNTHETIC_SECRET", stdout.getvalue() + stderr.getvalue())
         if status != 200 or omit_pab:
+            if name == "iam_context.py":
+                diagnostic = json.loads(stderr.getvalue().splitlines()[-1])
+                self.assertEqual(diagnostic, {
+                    "stage": "response" if omit_pab else "request",
+                    "category": "missing-field" if omit_pab else "http",
+                    "httpStatus": None if omit_pab else status,
+                })
             self.assertEqual(stdout.getvalue(), "")
             return http.calls[0], None
         self.assertEqual(stderr.getvalue(), "")

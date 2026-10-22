@@ -101,11 +101,13 @@ type pbmServiceAuthority struct {
 	started                                                             *hostdocker.ServiceStartReceipt
 	running                                                             *hostdocker.ServiceRunningReceipt
 	heartbeatAttempted                                                  bool
+	heartbeatReportAttempted                                            bool
 	backupAttempted                                                     bool
 	backupEvidence                                                      jobEvidence
 	storageAttempted                                                    bool
 	storageProtection, storageAdmission, storageIntent, storageEvidence jobEvidence
 	heartbeatIntent, heartbeatEvidence                                  jobEvidence
+	heartbeatReportIntent, heartbeatReportEvidence                      jobEvidence
 }
 
 // The owner holds job.mu through admission and the synchronous gateway call.
@@ -259,7 +261,7 @@ func (a *pbmServiceAuthority) verifyRecordsLocked() error {
 			return errEngineInstall
 		}
 	}
-	for _, e := range []jobEvidence{a.heartbeatIntent, a.heartbeatEvidence, a.storageProtection, a.storageAdmission, a.storageIntent, a.storageEvidence} {
+	for _, e := range []jobEvidence{a.heartbeatIntent, a.heartbeatEvidence, a.heartbeatReportIntent, a.heartbeatReportEvidence, a.storageProtection, a.storageAdmission, a.storageIntent, a.storageEvidence} {
 		if len(e.data) > 0 && verifyEngineRecord(c.root, e.name, e.data, e.identity) != nil {
 			return errEngineInstall
 		}

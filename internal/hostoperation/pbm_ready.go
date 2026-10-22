@@ -4,9 +4,11 @@
 package hostoperation
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -28,16 +30,38 @@ type PBMHeartbeatReceipt struct {
 // service restart on failure. Only an empty registry or unchanged heartbeat
 // permits another bounded read; malformed state, drift or lost authority stop.
 func (s *StartedPBM) VerifyHeartbeat(ctx context.Context) (PBMHeartbeatReceipt, error) {
-	if s == nil || ctx == nil || s.inputs == nil || s.inputs.inputs == nil || s.authority == nil || s.authority.job == nil || s.authority.running == nil {
+	return s.verifyHeartbeat(ctx, nil)
+}
+
+// reportHeartbeat takes fresh observations after initialization revalidation.
+// Its separate single-use journal preserves the original readiness evidence.
+func (s *StartedPBM) reportHeartbeat(ctx context.Context, original PBMHeartbeatReceipt) (PBMHeartbeatReceipt, error) {
+	return s.verifyHeartbeat(ctx, &original)
+}
+
+func (s *StartedPBM) verifyHeartbeat(ctx context.Context, original *PBMHeartbeatReceipt) (PBMHeartbeatReceipt, error) {
+	if s == nil || ctx == nil || s.inputs == nil || s.inputs.inputs == nil || s.inputs.inputs.claim == nil || s.authority == nil || s.authority.job == nil || s.authority.running == nil {
 		return PBMHeartbeatReceipt{}, errEngineInstall
 	}
 	a := s.authority
 	a.job.mu.Lock()
 	defer a.job.mu.Unlock()
-	if a.heartbeatAttempted || s.Revalidate(ctx) != nil {
+	attempted := &a.heartbeatAttempted
+	intentEvidence, resultEvidence := &a.heartbeatIntent, &a.heartbeatEvidence
+	prefix := "pbm.heartbeat"
+	if original != nil {
+		attempted = &a.heartbeatReportAttempted
+		intentEvidence, resultEvidence = &a.heartbeatReportIntent, &a.heartbeatReportEvidence
+		prefix += ".report"
+		encoded, err := json.Marshal(original)
+		if err != nil || !bytes.Equal(encoded, a.heartbeatEvidence.data) || original.Schema != "HostPBMHeartbeatV1" || original.ClaimSHA256 != s.inputs.inputs.claim.Digest() || original.ContainerID != a.running.Creation.ContainerID {
+			return PBMHeartbeatReceipt{}, errEngineInstall
+		}
+	}
+	if *attempted || s.Revalidate(ctx) != nil {
 		return PBMHeartbeatReceipt{}, errEngineInstall
 	}
-	a.heartbeatAttempted = true
+	*attempted = true
 	c := s.inputs.inputs.claim
 	ctx, cancel := context.WithDeadline(ctx, c.record.Request.ExpiresAt)
 	defer cancel()
@@ -51,7 +75,7 @@ func (s *StartedPBM) VerifyHeartbeat(ctx context.Context) (PBMHeartbeatReceipt, 
 	}{"HostPBMHeartbeatIntentV1", c.Digest(), a.running.Creation.ContainerID}
 	err := c.check(ctx, time.Now().UTC())
 	if err == nil {
-		a.heartbeatIntent, err = pbmWrite(c, "pbm.heartbeat.intent.json", intent)
+		*intentEvidence, err = pbmWrite(c, prefix+".intent.json", intent)
 	}
 	c.mu.Unlock()
 	if err != nil {
@@ -76,6 +100,9 @@ func (s *StartedPBM) VerifyHeartbeat(ctx context.Context) (PBMHeartbeatReceipt, 
 		if s.Revalidate(ctx) != nil {
 			return hostmongo.Snapshot{}, errEngineInstall
 		}
+		if original != nil && (readErr != nil || !heartbeatContinues(*original, got)) {
+			return hostmongo.Snapshot{}, errEngineInstall
+		}
 		return got, readErr
 	}
 	first, second, err := advancingHeartbeat(ctx, observe, a.running.ProviderStartedAt, heartbeatWait)
@@ -88,7 +115,7 @@ func (s *StartedPBM) VerifyHeartbeat(ctx context.Context) (PBMHeartbeatReceipt, 
 		return PBMHeartbeatReceipt{}, errEngineInstall
 	}
 	result := PBMHeartbeatReceipt{"HostPBMHeartbeatV1", c.Digest(), a.running.Creation.ContainerID, first, second, time.Now().UTC()}
-	a.heartbeatEvidence, err = pbmWrite(c, "pbm.heartbeat.result.json", result)
+	*resultEvidence, err = pbmWrite(c, prefix+".result.json", result)
 	if err != nil {
 		return PBMHeartbeatReceipt{}, errEngineInstall
 	}
@@ -135,4 +162,15 @@ func heartbeatWait(ctx context.Context) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// A fresh report must retain the registry observed during initialization. The
+// surrounding native checks bind the original process; elapsed time alone does
+// not authorize accepting a replacement registry or regressed database clock.
+func heartbeatContinues(original PBMHeartbeatReceipt, first hostmongo.Snapshot) bool {
+	previous := original.Second
+	after := func(a, b hostmongo.Timestamp) bool {
+		return a.Seconds > b.Seconds || a.Seconds == b.Seconds && a.Increment > b.Increment
+	}
+	return !original.VerifiedAt.IsZero() && first.ObservedAt.After(original.VerifiedAt) && first.RegistryID == previous.RegistryID && first.ReplicaSet == previous.ReplicaSet && first.Node == previous.Node && first.PBMVersion == previous.PBMVersion && first.MongoVersion == previous.MongoVersion && !after(previous.Heartbeat, first.Heartbeat) && !after(previous.ClusterTime, first.ClusterTime)
 }

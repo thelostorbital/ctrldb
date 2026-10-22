@@ -267,9 +267,9 @@ func (c *Claim) admitInitialization(ctx context.Context, input InitializationInp
 	return nil
 }
 
-// HeartbeatReceipt returns the original initialization observations only after
-// checking the retained original process and claim. It does not take a new
-// heartbeat sample or certify storage protection. Receipt fields are scalars.
+// HeartbeatReceipt records a fresh, single-use pair for the controller after
+// checking the retained original process, claim and recovery material. The
+// initialization pair remains immutable; neither pair certifies storage protection.
 func (s *InitializedHost) HeartbeatReceipt(ctx context.Context) (PBMHeartbeatReceipt, error) {
 	if s == nil || ctx == nil || ctx.Err() != nil {
 		return PBMHeartbeatReceipt{}, errInitialization
@@ -279,7 +279,7 @@ func (s *InitializedHost) HeartbeatReceipt(ctx context.Context) (PBMHeartbeatRec
 	if s.closed || s.pbm == nil || s.claim == nil || s.heartbeat.ClaimSHA256 != s.claim.Digest() || s.pbm.Revalidate(ctx) != nil || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
 		return PBMHeartbeatReceipt{}, errInitialization
 	}
-	return s.heartbeat, nil
+	return s.pbm.reportHeartbeat(ctx, s.heartbeat)
 }
 
 func (s *InitializedHost) ConfigureStorage(ctx context.Context, desired host.PBMStorageConfiguration, permit *SignedPBMStorageProtection) (PBMStorageReceipt, error) {

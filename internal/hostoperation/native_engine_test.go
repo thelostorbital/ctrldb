@@ -144,9 +144,17 @@ func TestNativeClaimedEnginePreparation(t *testing.T) {
 	if _, err := initialized.pbm.VerifyHeartbeat(ctx); err == nil {
 		t.Fatal("native PBM heartbeat attempt replayed")
 	}
+	originalHeartbeat := initialized.heartbeat
+	originalEvidence := bytes.Clone(initialized.pbm.authority.heartbeatEvidence.data)
 	heartbeat, err := initialized.HeartbeatReceipt(ctx)
 	if err != nil {
 		t.Fatal("coordinator heartbeat receipt unavailable", err)
+	}
+	if initialized.heartbeat != originalHeartbeat || !bytes.Equal(originalEvidence, initialized.pbm.authority.heartbeatEvidence.data) || !heartbeatContinues(originalHeartbeat, heartbeat.First) || len(initialized.pbm.authority.heartbeatReportEvidence.data) == 0 {
+		t.Fatal("report lost original evidence or failed to record fresh observations")
+	}
+	if _, err := initialized.HeartbeatReceipt(ctx); err == nil {
+		t.Fatal("heartbeat report replayed")
 	}
 	if heartbeat.First.StorageHealthy || heartbeat.Second.StorageHealthy {
 		t.Fatal("native unconfigured backup storage unexpectedly healthy")

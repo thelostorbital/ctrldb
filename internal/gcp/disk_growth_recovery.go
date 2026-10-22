@@ -122,7 +122,7 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 		Session  control.RestoreHostSessionResult
 		Verified map[string][]byte
 	}
-	if !records.read("restore-host-session-"+operation+".outcome.json", &session) || session.Schema != "RestoreHostSessionOutcomeV1" || !session.Session.AdmissionDispatched || !session.Session.ClaimRecorded || !session.Session.Initialized || session.Session.Completed != len(hostoperation.RestoreKinds()) || !sameGrowthRecord(session.Session.Restores, c.Result.Restores) || len(session.Verified) != 3 {
+	if !records.read("restore-host-session-"+operation+".outcome.json", &session) || session.Schema != "RestoreHostSessionOutcomeV1" || session.Session.AdmissionFailure != "" || !session.Session.AdmissionDispatched || !session.Session.ClaimRecorded || !session.Session.Initialized || session.Session.Completed != len(hostoperation.RestoreKinds()) || !sameGrowthRecord(session.Session.Restores, c.Result.Restores) || len(session.Verified) != 3 {
 		return fail()
 	}
 	stage = "enrolled restore target"

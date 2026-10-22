@@ -53,17 +53,19 @@ type deploymentHostAdmission struct {
 	issued, dispatched, recorded, lost bool
 	records                            map[string]deploymentAdmissionFile
 	initialized, protectionReady       bool
-	container                          string
-	replicaSet                         string
-	protection                         *deploymentHostProtection
-	protectionCompleted                int
-	storageReceipt                     hostoperation.PBMStorageReceipt
-	backupReceipt                      hostmongo.BackupDispatchReceipt
-	restoreBase                        *hostoperation.RestoreRehearsalReceipt
-	restoreReceipts                    []hostoperation.RestoreRehearsalReceipt
-	backupState                        hostoperation.BackupObservationState
-	backupBytesRecorded                bool
-	activation                         deploymentHostActivation
+	// Fixed local label only; never retain provider errors or peer data here.
+	admissionFailure    string
+	container           string
+	replicaSet          string
+	protection          *deploymentHostProtection
+	protectionCompleted int
+	storageReceipt      hostoperation.PBMStorageReceipt
+	backupReceipt       hostmongo.BackupDispatchReceipt
+	restoreBase         *hostoperation.RestoreRehearsalReceipt
+	restoreReceipts     []hostoperation.RestoreRehearsalReceipt
+	backupState         hostoperation.BackupObservationState
+	backupBytesRecorded bool
+	activation          deploymentHostActivation
 }
 
 func newDeploymentHostAdmission(owner *DeploymentOwnership, raw []byte, key crypto.Signer, directory StateDirectory, gate deploymentHostRevalidator, clock func() time.Time) (*deploymentHostAdmission, error) {
@@ -161,33 +163,58 @@ func (a *deploymentHostAdmission) checkRecords() error {
 	return nil
 }
 func (a *deploymentHostAdmission) observe(ctx context.Context, prepared []byte) (OwnershipEvidence, time.Time, error) {
+	evidence, until, _, err := a.observeAdmission(ctx, prepared)
+	return evidence, until, err
+}
+
+func (a *deploymentHostAdmission) observeAdmission(ctx context.Context, prepared []byte) (OwnershipEvidence, time.Time, string, error) {
 	if ctx == nil || ctx.Err() != nil || a.lost || a.checkRecords() != nil {
-		return OwnershipEvidence{}, time.Time{}, a.fail()
+		return OwnershipEvidence{}, time.Time{}, "observation-state", a.fail()
 	}
 	evidence, err := a.owner.Observe(ctx)
 	if err != nil {
-		return OwnershipEvidence{}, time.Time{}, a.fail()
+		return OwnershipEvidence{}, time.Time{}, "ownership-observation", a.fail()
 	}
 	until, err := a.gate.RevalidateHostAdmission(ctx, bytes.Clone(prepared), evidence)
 	now := a.clock().UTC()
-	if err != nil || until.IsZero() || !now.Before(until) || ctx.Err() != nil || !evidence.FreshAt(now) || a.checkRecords() != nil {
-		return OwnershipEvidence{}, time.Time{}, a.fail()
+	if err != nil {
+		return OwnershipEvidence{}, time.Time{}, "provider-revalidation", a.fail()
 	}
-	return evidence, until, nil
+	if until.IsZero() || !now.Before(until) {
+		return OwnershipEvidence{}, time.Time{}, "provider-expiry", a.fail()
+	}
+	if ctx.Err() != nil {
+		return OwnershipEvidence{}, time.Time{}, "observation-canceled", a.fail()
+	}
+	if !evidence.FreshAt(now) {
+		return OwnershipEvidence{}, time.Time{}, "ownership-expiry", a.fail()
+	}
+	if a.checkRecords() != nil {
+		return OwnershipEvidence{}, time.Time{}, "record-integrity", a.fail()
+	}
+	return evidence, until, "", nil
 }
-func (a *deploymentHostAdmission) IssueAdmission(ctx context.Context, prepared []byte) ([]byte, []byte, error) {
+func (a *deploymentHostAdmission) IssueAdmission(ctx context.Context, prepared []byte) (document, signature []byte, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	stage := "issuer-state"
+	defer func() {
+		if err != nil && a.admissionFailure == "" {
+			a.admissionFailure = stage
+		}
+	}()
 	if a.lost || a.issued || len(prepared) == 0 || len(prepared) > 16<<10 {
 		return nil, nil, a.fail()
 	}
 	prepared = bytes.Clone(prepared)
+	stage = "prepared-input"
 	p, err := a.input.VerifyPreparedInitialization(prepared, a.clock().UTC())
 	if err != nil {
 		return nil, nil, a.fail()
 	}
-	evidence, authorizedUntil, err := a.observe(ctx, prepared)
+	evidence, authorizedUntil, reason, err := a.observeAdmission(ctx, prepared)
 	if err != nil {
+		stage = reason
 		return nil, nil, err
 	}
 	until := evidence.ValidUntil()
@@ -198,14 +225,17 @@ func (a *deploymentHostAdmission) IssueAdmission(ctx context.Context, prepared [
 		until = p.Request.ExpiresAt
 	}
 	admission := hostoperation.InitializationAdmission{Schema: "HostInitializationAdmissionV1", Request: p.Request, OwnershipSHA256: evidence.SHA256(), ObservedAt: evidence.ObservedAt(), ValidUntil: until}
-	document, err := json.Marshal(admission)
+	stage = "admission-document"
+	document, err = json.Marshal(admission)
 	if err != nil {
 		return nil, nil, a.fail()
 	}
-	signature, err := a.signCurrent(ctx, document, evidence, until)
+	stage = "current-signature"
+	signature, err = a.signCurrent(ctx, document, evidence, until)
 	if err != nil {
 		return nil, nil, err
 	}
+	stage = "signed-admission"
 	if _, err := hostoperation.VerifyAdmission(a.public, document, signature, a.clock().UTC()); err != nil || ctx.Err() != nil {
 		return nil, nil, a.fail()
 	}

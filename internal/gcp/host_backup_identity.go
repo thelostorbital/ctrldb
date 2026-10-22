@@ -68,7 +68,7 @@ func (c *ReadClient) ObserveHostBackupIdentity(ctx context.Context, target HostD
 		return HostBackupIdentity{}, errBackupDeny
 	}
 	until := started.Add(c.evidenceTTL)
-	if cap := started.Add(time.Minute); cap.Before(until) {
+	if cap := started.Add(hostBindingMaxLifetime); cap.Before(until) {
 		until = cap
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))

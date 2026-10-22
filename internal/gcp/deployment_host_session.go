@@ -203,11 +203,14 @@ func (s *deploymentHostSession) refresh(ctx context.Context) error {
 func (s *deploymentHostSession) collect(ctx context.Context) {
 	clock := s.access.p.owner.store.read.clock
 	margin := s.access.p.owner.store.read.evidenceTTL / 2
+	// Protection includes host bindings capped below the general evidence TTL.
+	// A margin based on that larger TTL can exceed their entire lifetime.
+	protectionMargin := min(s.access.p.owner.store.read.evidenceTTL, hostBindingMaxLifetime) / 2
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		until, request, failed := s.until, s.request, s.failed
 		needEscrow := request != nil && s.escrow == nil && len(s.verified["escrow"]) == 0
-		escrowStale := s.escrow != nil && len(s.verified["escrow"]) == 0 && !clock().UTC().Before(s.escrow.ValidUntil().Add(-margin))
+		escrowStale := s.escrow != nil && len(s.verified["escrow"]) == 0 && !clock().UTC().Before(s.escrow.ValidUntil().Add(-protectionMargin))
 		s.mu.Unlock()
 		if failed {
 			return
@@ -225,7 +228,7 @@ func (s *deploymentHostSession) collect(ctx context.Context) {
 		if needEscrowReadback {
 			escrowReceipt = bytes.Clone(s.verified["escrow"])
 		}
-		needStorage := request != nil && escrowDone && s.escrowWrite != nil && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-margin)))
+		needStorage := request != nil && escrowDone && s.escrowWrite != nil && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-protectionMargin)))
 		accessDone := len(s.verified["access"]) != 0
 		needGrant := request != nil && storageDone && !accessDone && len(s.issued["access"]) == 0
 		needReadback := request != nil && accessDone && s.readback == nil
@@ -532,7 +535,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 	case "escrow":
 		p := s.access.p
 		now := p.owner.store.read.clock().UTC()
-		if s.escrow == nil || !s.escrow.MatchesHostRequest(s.access.inputs.Account, request, p.escrow.desired, now) || !now.Before(s.escrow.ValidUntil().Add(-p.owner.store.read.evidenceTTL/4)) {
+		if s.escrow == nil || !s.escrow.MatchesHostRequest(s.access.inputs.Account, request, p.escrow.desired, now) || !now.Before(s.escrow.ValidUntil().Add(-min(p.owner.store.read.evidenceTTL, hostBindingMaxLifetime)/4)) {
 			return nil, hostoperation.ErrProtectionPending
 		}
 		valid := s.escrow.ValidUntil()
@@ -577,7 +580,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		}
 		storage := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
 		if kind == "storage" {
-			if s.escrowWrite == nil || s.storage == nil || !s.storage.MatchesHostRequest(s.access.inputs.Account, request, desired, now) || !now.Before(s.storage.ValidUntil().Add(-p.owner.store.read.evidenceTTL/4)) {
+			if s.escrowWrite == nil || s.storage == nil || !s.storage.MatchesHostRequest(s.access.inputs.Account, request, desired, now) || !now.Before(s.storage.ValidUntil().Add(-min(p.owner.store.read.evidenceTTL, hostBindingMaxLifetime)/4)) {
 				return nil, hostoperation.ErrProtectionPending
 			}
 			valid := s.storage.ValidUntil()

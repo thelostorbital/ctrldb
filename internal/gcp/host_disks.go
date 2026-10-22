@@ -48,6 +48,10 @@ func (b HostDiskBinding) ValidUntil() time.Time  { return b.validUntil }
 
 var hostDiskZonePattern = regexp.MustCompile(`^[a-z]+(?:-[a-z0-9]+)+[0-9]-[a-z]$`)
 
+// Host identity and attachment observations have a shorter lifetime than
+// general provider evidence. Protection scheduling must use this same cap.
+const hostBindingMaxLifetime = time.Minute
+
 func validHostDiskTarget(t HostDiskTarget, now time.Time) bool {
 	if !accountPattern.MatchString(t.Account) || !iamProjectIDPattern.MatchString(t.Project) || !hostDiskZonePattern.MatchString(t.Zone) || now.IsZero() {
 		return false
@@ -80,7 +84,7 @@ func (c *ReadClient) observeHostDisks(ctx context.Context, target HostDiskTarget
 		return fail(ReadFailureInvalid)
 	}
 	until := started.Add(c.evidenceTTL)
-	if short := started.Add(time.Minute); short.Before(until) {
+	if short := started.Add(hostBindingMaxLifetime); short.Before(until) {
 		until = short
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))

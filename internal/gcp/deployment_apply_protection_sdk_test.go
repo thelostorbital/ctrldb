@@ -30,6 +30,8 @@ func TestApplyApprovedDeploymentEscrowDisconnectThroughSDK(t *testing.T) {
 		traceProviderProcesses(t, path)
 	}
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
+		// Exercise the CLI lifetime against the one-minute host evidence cap.
+		f.Client.evidenceTTL = 5 * time.Minute
 		result, reached, err := runPublicApplyHostFixture(t, f, serveEscrowProtectedHostSession, func() { seedApplyEscrowReadiness(t, f) })
 		verifyPublicApplyStopped(t, f, result, reached, err, control.DeploymentHostSessionProgress{AdmissionDispatched: true, ClaimRecorded: true, Initialized: true, ProtectionReady: true, ProtectionCompleted: 1})
 	})
@@ -41,6 +43,7 @@ func TestApplyApprovedDeploymentProtectionDisconnectThroughSDK(t *testing.T) {
 		traceProviderProcesses(t, path)
 	}
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
+		f.Client.evidenceTTL = 5 * time.Minute
 		peer := func(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput) error {
 			return serveProtectedHostSession(conn, server, enrollment, 4, func(receipt hostoperation.AccessReceipt) error {
 				return publishApplyAccessVersions(f.State.SDK, receipt)

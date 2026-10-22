@@ -6,12 +6,60 @@ package hostoperation
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
 )
+
+func TestInitializedHostOwnsConnectionContextUntilClose(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	claim := &Claim{}
+	claim.record.Request.ExpiresAt = time.Now().Add(time.Minute)
+	ctx, state := newInitializedHost(parent, claim, netip.MustParseAddr("192.0.2.10"))
+	if ctx.Err() != nil || state.claim != claim {
+		t.Fatal("returned host lost its original connection lifetime or claim")
+	}
+	if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(claim.record.Request.ExpiresAt) {
+		t.Fatal("connection lifetime escaped the original claim deadline")
+	}
+	state.Close()
+	if ctx.Err() != context.Canceled || parent.Err() != nil {
+		t.Fatal("closing the host must cancel its connection, not its parent")
+	}
+	state.Close()
+}
+
+func TestInitializedHostConnectionContextRetainsParentAndDeadlineFences(t *testing.T) {
+	for _, cause := range []string{"parent canceled", "claim expired", "parent expired"} {
+		t.Run(cause, func(t *testing.T) {
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			claim := &Claim{}
+			claim.record.Request.ExpiresAt = time.Now().Add(time.Minute)
+			if cause == "claim expired" {
+				claim.record.Request.ExpiresAt = time.Now().Add(-time.Second)
+			}
+			if cause == "parent expired" {
+				var stop context.CancelFunc
+				parent, stop = context.WithDeadline(parent, time.Now().Add(-time.Second))
+				defer stop()
+			}
+			ctx, state := newInitializedHost(parent, claim, netip.Addr{})
+			defer state.Close()
+			if cause == "parent canceled" {
+				cancel()
+			}
+			if ctx.Err() == nil {
+				t.Fatal("retained connection outlived its authority")
+			}
+		})
+	}
+}
 
 func TestInitializationRefusesMissingOrUnverifiedNativeClaimWithoutWrites(t *testing.T) {
 	for _, kind := range []string{"nil", "empty", "non-native", "consumed", "canceled", "nil context"} {

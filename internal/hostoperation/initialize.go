@@ -67,17 +67,15 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 	if c == nil || ctx == nil || ctx.Err() != nil {
 		return nil, errInitialization
 	}
-	ctx, cancel := context.WithDeadline(ctx, c.record.Request.ExpiresAt)
-	defer cancel()
-	if err := c.admitInitialization(ctx, input); err != nil {
-		return nil, err
-	}
-	state := &InitializedHost{claim: c, privateIP: input.PrivateIP}
+	ctx, state := newInitializedHost(ctx, c, input.PrivateIP)
 	defer func() {
 		if returnErr != nil {
 			state.Close()
 		}
 	}()
+	if err := c.admitInitialization(ctx, input); err != nil {
+		return nil, err
+	}
 	layout, err := hostlayout.New(input.Engine.StackDirectory(), input.Engine.DataMount())
 	if err != nil {
 		return nil, errInitialization
@@ -206,6 +204,14 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 		return nil, errInitialization
 	}
 	return state, nil
+}
+
+// The systemd connection retains this context. Successful initialization hands
+// its lifetime to the returned host so protection can revalidate that original
+// connection. Parent cancellation and the original claim deadline still apply.
+func newInitializedHost(parent context.Context, claim *Claim, privateIP netip.Addr) (context.Context, *InitializedHost) {
+	ctx, cancel := context.WithDeadline(parent, claim.record.Request.ExpiresAt)
+	return ctx, &InitializedHost{claim: claim, privateIP: privateIP, closeHandles: []func(){cancel}}
 }
 
 func (c *Claim) admitInitialization(ctx context.Context, input InitializationInputs) error {

@@ -58,7 +58,14 @@ func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind stri
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(hostoperation.EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: claim, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: strings.Repeat("e", 64), ProjectNumber: "123456789", ObservedAt: now, ValidUntil: until})
+		base := hostoperation.EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: claim, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: strings.Repeat("e", 64), ProjectNumber: "123456789", ObservedAt: now, ValidUntil: until}
+		step := hostoperation.EscrowStepProtectionPermit{Schema: "HostEscrowStepProtectionV1", Protection: base, Step: g.a.escrowChain.NextStep(), PreviousReceiptSHA256: g.a.escrowChain.PreviousReceiptSHA256()}
+		for _, secret := range desired.Secrets() {
+			if secret.Key == step.Step {
+				step.Parent = secret.Name
+			}
+		}
+		return json.Marshal(step)
 	}
 	if kind == "access" {
 		desired, err := host.RenderProvisionedAccess(g.a.input.Configuration())
@@ -114,8 +121,9 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 	t.Helper()
 	now := a.clock().UTC()
 	var receipt any
-	if kind == "escrow" {
-		var p hostoperation.EscrowProtectionPermit
+	switch kind {
+	case "escrow":
+		var p hostoperation.EscrowStepProtectionPermit
 		if json.Unmarshal(a.protection.document, &p) != nil {
 			t.Fatal("permit")
 		}
@@ -123,16 +131,17 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := hostoperation.EscrowWriteReceipt{Schema: "HostEscrowWriteV1", ClaimSHA256: a.claim, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: p.ProtectionSHA256, StartedAt: now, Versions: []hostoperation.EscrowVersionWrite{}, Complete: success}
-		for _, target := range desired.Secrets() {
-			parts := strings.Split(target.Name, "/")
-			r.Versions = append(r.Versions, hostoperation.EscrowVersionWrite{Key: target.Key, Version: "projects/" + p.ProjectNumber + "/secrets/" + parts[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`})
-			if !success {
-				break
-			}
+		sum := sha256.Sum256(a.protection.document)
+		r := hostoperation.EscrowStepReceipt{Schema: "HostEscrowStepWriteV1", ClaimSHA256: a.claim, ConfigurationSHA256: desired.SHA256(), Step: p.Step, PermitSHA256: hex.EncodeToString(sum[:]), PreviousReceiptSHA256: p.PreviousReceiptSHA256, StartedAt: now, Complete: success}
+		if success {
+			r.CompletedAt = now
+		}
+		if p.Step != "seal" {
+			parts := strings.Split(p.Parent, "/")
+			r.Version = &hostoperation.EscrowVersionWrite{Key: p.Step, Version: "projects/" + p.Protection.ProjectNumber + "/secrets/" + parts[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`}
 		}
 		receipt = r
-	} else if kind == "storage" {
+	case "storage":
 		var p hostoperation.PBMStorageProtectionPermit
 		if json.Unmarshal(a.protection.document, &p) != nil {
 			t.Fatal("permit")
@@ -201,7 +210,7 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 }
 func TestDeploymentProtectionRecordsBothStagesWithoutRelease(t *testing.T) {
 	a, g := protectionAdmissionFixture(t)
-	for _, kind := range []string{"escrow", "storage"} {
+	for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage"} {
 		document, signature, err := a.IssueProtection(context.Background(), kind)
 		if err != nil {
 			t.Fatal(err)
@@ -213,7 +222,7 @@ func TestDeploymentProtectionRecordsBothStagesWithoutRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if a.protectionCompleted != 2 || g.issued != 2 || g.revalidated != 2 || g.verified != 2 || len(a.records) != 10 || a.lost {
+	if a.protectionCompleted != 2 || g.issued != 6 || g.revalidated != 6 || g.verified != 6 || len(a.records) != 22 || a.lost {
 		t.Fatal("missing ordered durable protection stages")
 	}
 	if _, _, err := a.IssueProtection(context.Background(), "storage"); err == nil {
@@ -309,7 +318,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 				}
 				return
 			}
-			for _, kind := range []string{"escrow", "storage", "access"} {
+			for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access"} {
 				d, s, err := a.IssueProtection(context.Background(), kind)
 				if err != nil || a.BeforeProtection(context.Background(), kind, d, s) != nil || a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)) != nil {
 					t.Fatal("prerequisite failed", err)
@@ -318,7 +327,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 			g.fault = fault
 			d, s, err := a.IssueProtection(context.Background(), "backup")
 			if fault == "foreign-storage" {
-				if err == nil || len(a.records) != 13 {
+				if err == nil || len(a.records) != 25 {
 					t.Fatal("foreign storage issued")
 				}
 				return
@@ -328,10 +337,10 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 			}
 			err = a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, "backup", fault != "partial"))
 			if fault == "success" {
-				if err != nil || a.protectionCompleted != 4 || len(a.records) != 16 || a.lost {
+				if err != nil || a.protectionCompleted != 4 || len(a.records) != 28 || a.lost {
 					t.Fatal("backup stage failed", err)
 				}
-			} else if err == nil || a.protectionCompleted != 3 || len(a.records) != 15 || !a.lost {
+			} else if err == nil || a.protectionCompleted != 3 || len(a.records) != 27 || !a.lost {
 				t.Fatal("uncertainty not preserved")
 			}
 			before := g.issued
@@ -346,7 +355,7 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign", "window foreign", "window regressed", "byte valid", "byte wrong-input", "byte wrong-bucket", "byte expired", "byte canceled", "byte tampered-record", "byte duplicate", "byte owner-lost", "byte activation", "byte activation-unrecorded", "byte activation-foreign", "byte activation-failed", "byte activation-unbooted"} {
 		t.Run(fault, func(t *testing.T) {
 			a, _ := protectionAdmissionFixture(t)
-			for _, kind := range []string{"escrow", "storage", "access", "backup"} {
+			for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup"} {
 				d, s, err := a.IssueProtection(context.Background(), kind)
 				if err != nil || a.BeforeProtection(context.Background(), kind, d, s) != nil || a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)) != nil {
 					t.Fatal("prerequisite", err)
@@ -366,22 +375,22 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			frame := milestoneFrame(t, "backup-observation", report)
 			err := a.ObserveHostFrame(context.Background(), frame)
 			if fault == "foreign" {
-				if err == nil || len(a.records) != 16 || !a.lost {
+				if err == nil || len(a.records) != 28 || !a.lost {
 					t.Fatal("foreign observation persisted")
 				}
 				return
 			}
 			if fault == "failed" {
-				if err == nil || len(a.records) != 17 || !a.backupState.Failed() || !a.lost {
+				if err == nil || len(a.records) != 29 || !a.backupState.Failed() || !a.lost {
 					t.Fatal("failure evidence lost")
 				}
 				return
 			}
-			if err != nil || len(a.records) != 17 || a.lost || a.backupState.Complete() {
+			if err != nil || len(a.records) != 29 || a.lost || a.backupState.Complete() {
 				t.Fatal("progress incorrectly completes", err)
 			}
 			if fault == "duplicate" {
-				if a.ObserveHostFrame(context.Background(), frame) == nil || len(a.records) != 17 {
+				if a.ObserveHostFrame(context.Background(), frame) == nil || len(a.records) != 29 {
 					t.Fatal("duplicate persisted")
 				}
 				return
@@ -389,7 +398,7 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			now = now.Add(time.Second)
 			completion := hostmongo.BackupSnapshot{MetadataID: p.MetadataID, Name: r.Intent.Backup.Name, OperationID: r.Intent.Backup.OperationID, MetadataSHA256: strings.Repeat("b", 64), ConfigurationSHA256: r.Intent.ConfigurationSHA256, FirstWrite: hostmongo.Timestamp{Seconds: uint32(r.Intent.Timestamp), Increment: 1}, LastWrite: p.Heartbeat, Size: 1024, StartedAt: time.Unix(r.Intent.Timestamp, 0).UTC(), CompletedAt: now.Truncate(time.Second), ObservedAt: now}
 			report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 2, Completion: &completion}
-			if err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)); err != nil || len(a.records) != 18 || !a.backupState.Complete() || a.lost {
+			if err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)); err != nil || len(a.records) != 30 || !a.backupState.Complete() || a.lost {
 				t.Fatal("completion metadata not persisted", err)
 			}
 			for i, found := range []bool{false, true} {
@@ -412,12 +421,12 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 				report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: uint64(3 + i), PITR: &bridge}
 				err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report))
 				if fault == "bridge foreign" && found {
-					if err == nil || len(a.records) != 19 || !a.lost || a.backupState.BridgeObserved() {
+					if err == nil || len(a.records) != 31 || !a.lost || a.backupState.BridgeObserved() {
 						t.Fatal("foreign bridge persisted")
 					}
 					return
 				}
-				if err != nil || len(a.records) != 19+i || a.backupState.BridgeObserved() != found {
+				if err != nil || len(a.records) != 31+i || a.backupState.BridgeObserved() != found {
 					t.Fatal("bridge persistence", err)
 				}
 			}
@@ -433,12 +442,12 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 5, Window: &window}
 			err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report))
 			if fault == "window foreign" || fault == "window regressed" {
-				if err == nil || len(a.records) != 20 || !a.lost || a.backupState.WindowObserved() {
+				if err == nil || len(a.records) != 32 || !a.lost || a.backupState.WindowObserved() {
 					t.Fatal("invalid window persisted")
 				}
 				return
 			}
-			if err != nil || len(a.records) != 21 || !a.backupState.WindowObserved() || a.lost {
+			if err != nil || len(a.records) != 33 || !a.backupState.WindowObserved() || a.lost {
 				t.Fatal("window not persisted", err)
 			}
 			if !a.owner.last.FreshAt(now) {
@@ -488,19 +497,19 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 				if (err == nil) != success {
 					t.Fatal("byte persistence decision", err)
 				}
-				count := 21
+				count := 33
 				if success {
-					count = 22
+					count = 34
 				}
 				if len(a.records) != count || a.backupBytesRecorded != success {
 					t.Fatal("missing receipt or invalid evidence persisted")
 				}
-				if fault == "byte duplicate" && (a.RecordPITRBytes(ctx, in, proof) == nil || len(a.records) != 22) {
+				if fault == "byte duplicate" && (a.RecordPITRBytes(ctx, in, proof) == nil || len(a.records) != 34) {
 					t.Fatal("duplicate receipt accepted")
 				}
 				return
 			}
-			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 21 {
+			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 33 {
 				t.Fatal("window replay persisted")
 			}
 		})

@@ -38,14 +38,15 @@ func failedProtectionFixture(t *testing.T) (*controllerContinuity, *failureRepor
 		t.Fatal(err)
 	}
 	p := EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: c.claim, ManifestSHA256: runner.Request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ProtectionSHA256: strings.Repeat("c", 64), ProjectNumber: "12345", ObservedAt: now.Add(-time.Second), ValidUntil: now.Add(time.Minute)}
-	raw, _ := json.Marshal(p)
-	c.protectionEscrow, err = VerifyEscrowPermit(public, raw, ed25519.Sign(key, raw), now)
+	step := EscrowStepProtectionPermit{Schema: "HostEscrowStepProtectionV1", Protection: p, Step: "root", Parent: desired.Secrets()[0].Name}
+	raw, _ := json.Marshal(step)
+	c.protectionEscrow, err = VerifyEscrowStepPermit(public, raw, ed25519.Sign(key, raw), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt := testEscrowReceipt(p, desired, now)
+	receipt := testEscrowStepReceipt(step, desired, raw, now)
 	receipt.Complete = false
-	receipt.Versions = receipt.Versions[:1]
+	receipt.CompletedAt = time.Time{}
 	body, _ := json.Marshal(receipt)
 	document, _ := json.Marshal(protectionResultEvent{"HostControllerProtectionResultV1", "escrow", body, false, false})
 	a := &protectionExchangeAuthority{ownershipExchangeAuthority: &ownershipExchangeAuthority{key: key, cancel: func() {}}, continuity: c}
@@ -58,8 +59,8 @@ func TestCanceledProtectionFailurePreservesOnlyValidatedEvidence(t *testing.T) {
 			c, a, frame := failedProtectionFixture(t)
 			server, client := net.Pipe()
 			c.stream = client
-			defer server.Close()
-			defer client.Close()
+			defer func() { _ = server.Close() }()
+			defer func() { _ = client.Close() }()
 			switch fault {
 			case "signed":
 				frame.Signature = []byte("unexpected")
@@ -97,7 +98,7 @@ func TestProtectionFailureImmediatelyBeforeDisconnectIsPreserved(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			defer server.Close()
+			defer func() { _ = server.Close() }()
 			if _, err := readControllerFrame(server); err != nil {
 				return
 			}

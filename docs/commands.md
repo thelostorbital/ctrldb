@@ -464,14 +464,22 @@ verification validates any returned audit-log configuration separately from
 the bindings, etag and version compared with policy readback. The write mask
 changes only those three fields; it does not change audit-log configuration.
 
-After the host reports its four recovery-escrow writes, apply independently
-reads their complete version metadata. Each reported version must still
-be enabled, have the expected replication regions and payload-checksum marker,
-and match the host's provider creation time and etag. Missing, changed or
-ambiguous metadata blocks the PBM configuration step and activation. The
-controller records this readback locally and refuses later ownership checks if
-that record changes. It does not download secret values; their SHA-256 hashes
-remain host-reported claims, not independent proof of recoverability.
+The escrow phase uses separate signed permits for the root password, PBM
+password, replica-set keyfile and CA key, followed by a verification-only seal.
+Each permit binds the same host claim and configuration, its exact destination,
+and the preceding successful receipt. Apply independently reads back each
+reported version before collecting fresh readiness evidence and issuing the
+next permit. A new permit cannot retry a consumed write or resume a lost claim.
+The escrow phase counts as complete only after the seal succeeds.
+
+Before PBM configuration, apply reads all four version histories again. Each
+reported version must still be enabled, have the expected replication regions
+and payload-checksum marker, and match the host's provider creation time and
+etag. Missing, changed or ambiguous metadata blocks advancement. The controller
+retains the individual permits, receipts and readbacks in distinct local records
+and refuses later ownership checks if a retained readback changes. These reads
+do not download secret values; their SHA-256 hashes remain host-reported claims,
+not independent proof of recoverability.
 
 The lock has a five-minute lease. CtrlDB renews it every 30 seconds, or sooner
 when a stage needs fresh ownership. Each renewal writes the record under a

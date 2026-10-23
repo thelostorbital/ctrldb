@@ -3,13 +3,16 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,7 +53,7 @@ func TestEscrowWriteReadbackBindsEveryHostReportedVersion(t *testing.T) {
 			case "duplicate provider":
 				metadata[1] = metadata[0]
 			}
-			if escrowWriteMetadataMatches(receipt, metadata) != (fault == "valid") {
+			if escrowClaimsMetadataMatches(receipt.Versions, metadata) != (fault == "valid") {
 				t.Fatal("host receipt metadata binding", fault)
 			}
 		})
@@ -59,7 +62,7 @@ func TestEscrowWriteReadbackBindsEveryHostReportedVersion(t *testing.T) {
 
 func TestEscrowWriteReadbackRequiresOriginalSession(t *testing.T) {
 	for _, session := range []*deploymentHostSession{nil, {}, {access: &deploymentHostInstaller{}}} {
-		if _, err := session.observeEscrowWrite(context.Background(), []byte(`{}`)); err == nil {
+		if _, err := session.observeEscrowProgress(context.Background()); err == nil {
 			t.Fatal("unbound readback")
 		}
 	}
@@ -98,80 +101,123 @@ func TestApplyApprovedDeploymentEscrowReadbackRefusalThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
 		peer := func(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput) error {
-			return serveProtectedHostSession(conn, server, enrollment, 1, nil, func(desired host.EscrowConfiguration, receipt hostoperation.EscrowWriteReceipt) error {
-				return publishApplyEscrowVersions(f.State.SDK, desired, receipt, "disabled")
+			// Let the controller observe the disabled version and retry the
+			// read once, then disconnect. No later host step may be issued.
+			done := make(chan struct{})
+			defer close(done)
+			watchStarted := false
+			var readbackRefused atomic.Bool
+			watch := func() {
+				ticker := time.NewTicker(100 * time.Millisecond)
+				defer ticker.Stop()
+				deadline := time.NewTimer(time.Minute)
+				defer deadline.Stop()
+				for {
+					select {
+					case <-done:
+						return
+					case <-deadline.C:
+						_ = conn.Close()
+						return
+					case <-ticker.C:
+						log, _ := os.ReadFile(filepath.Join(f.State.SDK, "commands.log"))
+						if strings.Count(string(log), "--format="+escrowVersionsProjection) >= 2 {
+							readbackRefused.Store(true)
+							_ = conn.Close()
+							return
+						}
+					}
+				}
+			}
+			err := serveProtectedHostSession(conn, server, enrollment, 1, nil, func(desired host.EscrowConfiguration, receipt hostoperation.EscrowWriteReceipt) error {
+				if err := publishApplyEscrowVersions(f.State.SDK, desired, receipt, "disabled"); err != nil {
+					return err
+				}
+				if !watchStarted {
+					watchStarted = true
+					go watch()
+				}
+				return nil
 			})
+			if readbackRefused.Load() && (errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed)) {
+				return nil
+			}
+			return err
 		}
 		result, reached, err := runPublicApplyHostFixture(t, f, peer, func() { seedApplyEscrowReadiness(t, f) })
-		verifyPublicApplyStopped(t, f, result, reached, err, control.DeploymentHostSessionProgress{AdmissionDispatched: true, ClaimRecorded: true, Initialized: true, ProtectionReady: true, ProtectionCompleted: 1})
+		verifyPublicApplyStopped(t, f, result, reached, err, control.DeploymentHostSessionProgress{AdmissionDispatched: true, ClaimRecorded: true, Initialized: true, ProtectionReady: true, ProtectionCompleted: 0})
 		operation := f.Options.Approval.Scope().OperationID
-		path := filepath.Join(f.Options.Directory.Path(), "host-admission-"+operation+".protection.storage.intent.json")
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("disabled escrow version admitted storage", err)
+		for _, blocked := range []string{"escrow.pbm", "escrow.keyfile", "escrow.cakey", "escrow.seal", "storage"} {
+			path := filepath.Join(f.Options.Directory.Path(), "host-admission-"+operation+".protection."+blocked+".intent.json")
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("disabled escrow version admitted a later command", blocked, err)
+			}
 		}
 		journal := &deploymentWriteJournalFiles{directory: f.Options.Directory, prefix: "deployment-host-session-" + operation}
 		if _, err := os.Stat(journal.path("escrow-versions")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("disabled version recorded verified", err)
 		}
 		commands, err := os.ReadFile(filepath.Join(f.State.SDK, "commands.log"))
-		if err != nil || !strings.Contains(string(commands), "--format="+escrowVersionsProjection) {
+		if err != nil || strings.Count(string(commands), "--format="+escrowVersionsProjection) < 2 {
 			t.Fatal("independent escrow metadata read missing", err)
 		}
 	})
 }
 
 func TestEscrowWriteReadbackRequiresUnchangedDurableRecord(t *testing.T) {
-	for _, fault := range []string{"valid", "unrecorded", "changed", "replaced", "digest"} {
-		t.Run(fault, func(t *testing.T) {
-			path, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(path, 0700); err != nil {
-				t.Fatal(err)
-			}
-			directory, err := control.NewStateDirectory(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			info, err := os.Lstat(directory.Path())
-			if err != nil {
-				t.Fatal(err)
-			}
-			journal := &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-session-example", records: map[string]deploymentLockJournalFile{}}
-			raw := []byte(`{"schema":"DeploymentHostEscrowReadbackV1"}`)
-			observation := escrowWriteCheck{data: raw, digest: backupHash(raw)}
-			if fault == "unrecorded" {
-				if observation.retain(journal) || observation.valid() {
-					t.Fatal("unrecorded readback trusted")
-				}
-				return
-			}
-			if journal.write("escrow-versions", json.RawMessage(raw)) != nil || !observation.retain(journal) {
-				t.Fatal("durable readback")
-			}
-			path = journal.path("escrow-versions")
-			switch fault {
-			case "changed":
-				changed := append([]byte(nil), raw...)
-				changed[len(changed)-3] ^= 1
-				if err := os.WriteFile(path, changed, 0600); err != nil {
+	for _, journalKey := range []string{"escrow-step-root", "escrow-step-pbm", "escrow-versions"} {
+		for _, fault := range []string{"valid", "unrecorded", "changed", "replaced", "digest"} {
+			t.Run(journalKey+"/"+fault, func(t *testing.T) {
+				path, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
 					t.Fatal(err)
 				}
-			case "replaced":
-				if err := os.Rename(path, path+".original"); err != nil {
+				if err := os.Chmod(path, 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(path, raw, 0600); err != nil {
+				directory, err := control.NewStateDirectory(path)
+				if err != nil {
 					t.Fatal(err)
 				}
-			case "digest":
-				observation.digest = strings.Repeat("b", 64)
-			}
-			if observation.valid() != (fault == "valid") {
-				t.Fatal("readback record tamper", fault)
-			}
-		})
+				info, err := os.Lstat(directory.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				journal := &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-session-example", records: map[string]deploymentLockJournalFile{}}
+				raw := []byte(`{"schema":"DeploymentHostEscrowReadbackV1"}`)
+				observation := escrowWriteCheck{data: raw, digest: backupHash(raw)}
+				if fault == "unrecorded" {
+					if observation.retainKey(journal, journalKey) || observation.valid() {
+						t.Fatal("unrecorded readback trusted")
+					}
+					return
+				}
+				if journal.write(journalKey, json.RawMessage(raw)) != nil || !observation.retainKey(journal, journalKey) {
+					t.Fatal("durable readback")
+				}
+				path = journal.path(journalKey)
+				switch fault {
+				case "changed":
+					changed := append([]byte(nil), raw...)
+					changed[len(changed)-3] ^= 1
+					if err := os.WriteFile(path, changed, 0600); err != nil {
+						t.Fatal(err)
+					}
+				case "replaced":
+					if err := os.Rename(path, path+".original"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, raw, 0600); err != nil {
+						t.Fatal(err)
+					}
+				case "digest":
+					observation.digest = strings.Repeat("b", 64)
+				}
+				if observation.valid() != (fault == "valid") {
+					t.Fatal("readback record tamper", fault)
+				}
+			})
+		}
 	}
 }
 
@@ -179,26 +225,81 @@ func verifyApplyEscrowReadback(t *testing.T, f deploymentApplySDKFixture) {
 	t.Helper()
 	journal := &deploymentWriteJournalFiles{directory: f.Options.Directory, prefix: "deployment-host-session-" + f.Options.Approval.Scope().OperationID}
 	raw, err := os.ReadFile(journal.path("escrow-versions"))
+	var wrapper struct {
+		Schema      string
+		Sequence    json.RawMessage
+		Observation json.RawMessage
+	}
+	var sequence struct {
+		Schema string
+		Steps  []struct{ Permit, Receipt, Readback json.RawMessage }
+	}
 	var record struct {
 		Schema, ReceiptSHA256 string
 		Parents               []json.RawMessage
 		Versions              json.RawMessage
 	}
-	if err != nil || json.Unmarshal(raw, &record) != nil || record.Schema != "DeploymentHostEscrowReadbackV1" || len(record.Parents) != 4 {
+	if err != nil || json.Unmarshal(raw, &wrapper) != nil || wrapper.Schema != "DeploymentHostEscrowSequenceReadbackV1" || json.Unmarshal(wrapper.Sequence, &sequence) != nil || sequence.Schema != "DeploymentHostEscrowSequenceV1" || len(sequence.Steps) != 5 || json.Unmarshal(wrapper.Observation, &record) != nil || record.Schema != "DeploymentHostEscrowReadbackV1" || len(record.Parents) != 4 || record.ReceiptSHA256 != backupHash(wrapper.Sequence) {
 		t.Fatal("escrow metadata record", err)
 	}
 	raw, err = os.ReadFile(journal.path("outcome"))
 	var outcome struct{ Verified map[string][]byte }
-	var receipt hostoperation.EscrowWriteReceipt
-	if err != nil || json.Unmarshal(raw, &outcome) != nil || record.ReceiptSHA256 != backupHash(outcome.Verified["escrow"]) || json.Unmarshal(outcome.Verified["escrow"], &receipt) != nil {
-		t.Fatal("escrow metadata receipt binding", err)
+	if err != nil || json.Unmarshal(raw, &outcome) != nil {
+		t.Fatal("escrow outcome", err)
+	}
+	var claims []hostoperation.EscrowVersionWrite
+	previous := ""
+	for i, step := range hostoperation.EscrowSteps() {
+		entry := sequence.Steps[i]
+		var receipt hostoperation.EscrowStepReceipt
+		if !bytes.Equal(entry.Receipt, outcome.Verified["escrow."+step]) || json.Unmarshal(entry.Receipt, &receipt) != nil || receipt.PreviousReceiptSHA256 != previous || receipt.PermitSHA256 != backupHash(entry.Permit) || receipt.Step != step || !receipt.Complete {
+			t.Fatal("escrow sequence binding", step)
+		}
+		previous = backupHash(entry.Receipt)
+		if i < 4 {
+			retained, err := os.ReadFile(journal.path("escrow-step-" + step))
+			if err != nil || !bytes.Equal(retained, entry.Readback) || receipt.Version == nil {
+				t.Fatal("escrow step readback", step, err)
+			}
+			claims = append(claims, *receipt.Version)
+		} else if receipt.Version != nil {
+			t.Fatal("seal wrote a version")
+		}
 	}
 	var metadata struct {
 		Schema                                 string
 		Versions                               []escrowVersionMetadata
 		HostValuesVerified, ProtectionVerified bool
 	}
-	if json.Unmarshal(record.Versions, &metadata) != nil || metadata.Schema != "EscrowVersionMetadataV1" || metadata.HostValuesVerified || metadata.ProtectionVerified || !escrowWriteMetadataMatches(receipt, metadata.Versions) {
+	if json.Unmarshal(record.Versions, &metadata) != nil || metadata.Schema != "EscrowVersionMetadataV1" || metadata.HostValuesVerified || metadata.ProtectionVerified || len(claims) != 4 || !escrowClaimsMetadataMatches(claims, metadata.Versions) {
 		t.Fatal("escrow metadata overstated or mismatched")
+	}
+}
+
+func TestEscrowReadbackSeparatesStepAndCompleteMetadata(t *testing.T) {
+	for _, count := range []int{0, 1, 2, 4, 5} {
+		for _, schema := range []string{"EscrowStepVersionMetadataV1", "EscrowVersionMetadataV1", "unknown"} {
+			raw, err := json.Marshal(struct {
+				Schema   string                  `json:"schema"`
+				Versions []escrowVersionMetadata `json:"versions"`
+			}{schema, make([]escrowVersionMetadata, count)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			observation := EscrowVersionObservation{data: raw, digest: backupHash(raw)}
+			_, err = escrowReadbackVersions(observation, true)
+			if (err == nil) != (count == 1 && schema == "EscrowStepVersionMetadataV1") {
+				t.Fatal("partial readback accepted wrong shape", schema, count)
+			}
+			if count == 1 {
+				if _, err := escrowReadbackVersions(observation, false); err == nil {
+					t.Fatal("partial metadata became complete escrow")
+				}
+			}
+			observation.digest = strings.Repeat("a", 64)
+			if _, err := escrowReadbackVersions(observation, true); err == nil {
+				t.Fatal("tampered step metadata")
+			}
+		}
 	}
 }

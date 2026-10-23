@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
@@ -17,12 +18,14 @@ type escrowWriteCheck struct {
 	data    []byte
 	digest  string
 	journal *deploymentWriteJournalFiles
+	key     string
 }
 
-func (s *deploymentHostSession) observeEscrowWrite(ctx context.Context, receiptRaw []byte) (escrowWriteCheck, error) {
+// observeEscrowClaims observes metadata only. The caller supplies claims from
+// authenticated host results; this cannot establish credential recoverability.
+func (s *deploymentHostSession) observeEscrowClaims(ctx context.Context, configuration string, firstStarted time.Time, claims []hostoperation.EscrowVersionWrite, evidence []byte, single bool) (escrowWriteCheck, error) {
 	fail := func() (escrowWriteCheck, error) { return escrowWriteCheck{}, errDeploymentHostSession }
-	var receipt hostoperation.EscrowWriteReceipt
-	if ctx == nil || ctx.Err() != nil || s == nil || s.access == nil || s.access.p == nil || json.Unmarshal(receiptRaw, &receipt) != nil || !receipt.Complete || receipt.ControllerVerified || len(receipt.Versions) != 4 {
+	if ctx == nil || ctx.Err() != nil || s == nil || s.access == nil || s.access.p == nil {
 		return fail()
 	}
 	p := s.access.p
@@ -38,11 +41,11 @@ func (s *deploymentHostSession) observeEscrowWrite(ctx context.Context, receiptR
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
 	started := c.clock().UTC()
-	if receipt.Schema != "HostEscrowWriteV1" || receipt.ConfigurationSHA256 != p.escrow.desired.SHA256() || receipt.StartedAt.IsZero() || receipt.StartedAt.After(started) {
+	if configuration != p.escrow.desired.SHA256() || firstStarted.IsZero() || firstStarted.After(started) {
 		return fail()
 	}
-	request := EscrowVersionRequest{Configuration: p.escrow.configuration, StartedAt: receipt.StartedAt}
-	for _, version := range receipt.Versions {
+	request := EscrowVersionRequest{Configuration: p.escrow.configuration, StartedAt: firstStarted}
+	for _, version := range claims {
 		request.Versions = append(request.Versions, EscrowVersionClaim{Key: version.Key, Version: version.Version, HostReportedSHA256: version.SHA256})
 	}
 	common := commandContext{account: s.access.inputs.Account, project: s.access.inputs.Project, projectNumber: p.owner.storage.gate.guard.ProjectNumber}
@@ -77,12 +80,16 @@ func (s *deploymentHostSession) observeEscrowWrite(ctx context.Context, receiptR
 	if err != nil {
 		return fail()
 	}
-	observation, err := c.ObserveEscrowVersions(ctx, common.account, request)
+	observe := c.ObserveEscrowVersions
+	if single {
+		observe = c.ObserveEscrowStepVersion
+	}
+	observation, err := observe(ctx, common.account, request)
 	if err != nil {
 		return fail()
 	}
-	versions, err := escrowObservedVersions(observation)
-	if err != nil || !escrowWriteMetadataMatches(receipt, versions) {
+	versions, err := escrowReadbackVersions(observation, single)
+	if err != nil || !escrowClaimsMetadataMatches(claims, versions) {
 		return fail()
 	}
 	ended := c.clock().UTC()
@@ -92,19 +99,19 @@ func (s *deploymentHostSession) observeEscrowWrite(ctx context.Context, receiptR
 	data, err := json.Marshal(struct {
 		Schema, ReceiptSHA256 string
 		Parents, Versions     json.RawMessage
-	}{"DeploymentHostEscrowReadbackV1", backupHash(receiptRaw), parents, observation.JSON()})
+	}{"DeploymentHostEscrowReadbackV1", backupHash(evidence), parents, observation.JSON()})
 	if err != nil {
 		return fail()
 	}
 	return escrowWriteCheck{data: data, digest: backupHash(data)}, nil
 }
 
-func escrowWriteMetadataMatches(receipt hostoperation.EscrowWriteReceipt, metadata []escrowVersionMetadata) bool {
-	if len(receipt.Versions) != 4 || len(metadata) != 4 {
+func escrowClaimsMetadataMatches(claims []hostoperation.EscrowVersionWrite, metadata []escrowVersionMetadata) bool {
+	if len(claims) == 0 || len(claims) != len(metadata) {
 		return false
 	}
-	expected := make(map[string]hostoperation.EscrowVersionWrite, 4)
-	for _, version := range receipt.Versions {
+	expected := make(map[string]hostoperation.EscrowVersionWrite, len(claims))
+	for _, version := range claims {
 		if _, duplicate := expected[version.Key]; duplicate {
 			return false
 		}
@@ -122,18 +129,141 @@ func escrowWriteMetadataMatches(receipt hostoperation.EscrowWriteReceipt, metada
 
 // Retain a separate immutable journal view: collection may append unrelated
 // session records while inline ownership checks verify this record locally.
-func (o *escrowWriteCheck) retain(j *deploymentWriteJournalFiles) bool {
+func (o *escrowWriteCheck) retainKey(j *deploymentWriteJournalFiles, key string) bool {
 	if o == nil || j == nil {
 		return false
 	}
-	record, ok := j.records["escrow-versions"]
+	record, ok := j.records[key]
 	if !ok {
 		return false
 	}
-	o.journal = &deploymentWriteJournalFiles{directory: j.directory, directoryInfo: j.directoryInfo, prefix: j.prefix, records: map[string]deploymentLockJournalFile{"escrow-versions": record}}
+	o.key = key
+	o.journal = &deploymentWriteJournalFiles{directory: j.directory, directoryInfo: j.directoryInfo, prefix: j.prefix, records: map[string]deploymentLockJournalFile{key: record}}
 	return o.valid()
 }
 
 func (o *escrowWriteCheck) valid() bool {
-	return o != nil && o.journal != nil && o.digest != "" && backupHash(o.data) == o.digest && bytes.Equal(o.journal.records["escrow-versions"].data, o.data) && o.journal.unchanged()
+	return o != nil && o.journal != nil && o.key != "" && o.digest != "" && backupHash(o.data) == o.digest && bytes.Equal(o.journal.records[o.key].data, o.data) && o.journal.unchanged()
+}
+
+// protectionKey keeps consumed permits and authenticated receipts distinct.
+// Caller holds s.mu; only successful durable readback advances escrowStep.
+func (s *deploymentHostSession) protectionKey(kind string) string {
+	if kind != "escrow" {
+		return kind
+	}
+	steps := hostoperation.EscrowSteps()
+	if s.escrowStep < 0 || s.escrowStep >= len(steps) {
+		return "escrow.complete"
+	}
+	return "escrow." + steps[s.escrowStep]
+}
+
+// observeEscrowProgress retains the original permits, receipts, and prior
+// readbacks. A final aggregate uses the first write's start time, never the
+// later seal's authority window, to check all four provider version identities.
+func (s *deploymentHostSession) observeEscrowProgress(ctx context.Context) (escrowWriteCheck, error) {
+	fail := func() (escrowWriteCheck, error) { return escrowWriteCheck{}, errDeploymentHostSession }
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return fail()
+	}
+	type entry struct {
+		Permit   json.RawMessage
+		Receipt  json.RawMessage
+		Readback json.RawMessage
+	}
+	s.mu.Lock()
+	index := s.escrowStep
+	if index < 0 || index >= len(hostoperation.EscrowSteps()) || len(s.escrowChecks) != index {
+		s.mu.Unlock()
+		return fail()
+	}
+	entries := make([]entry, index+1)
+	for i := range entries {
+		key := "escrow." + hostoperation.EscrowSteps()[i]
+		entries[i] = entry{Permit: bytes.Clone(s.issued[key]), Receipt: bytes.Clone(s.verified[key])}
+		if i < index {
+			if !s.escrowChecks[i].valid() {
+				s.mu.Unlock()
+				return fail()
+			}
+			entries[i].Readback = bytes.Clone(s.escrowChecks[i].data)
+		}
+	}
+	s.mu.Unlock()
+	var claims []hostoperation.EscrowVersionWrite
+	var firstStarted, previousCompleted time.Time
+	var configuration, claim, previous string
+	for i, e := range entries {
+		var p hostoperation.EscrowStepProtectionPermit
+		var r hostoperation.EscrowStepReceipt
+		if json.Unmarshal(e.Permit, &p) != nil || json.Unmarshal(e.Receipt, &r) != nil {
+			return fail()
+		}
+		canonical, err := json.Marshal(r)
+		if err != nil || !bytes.Equal(canonical, e.Receipt) || r.Schema != "HostEscrowStepWriteV1" || !r.Complete || p.Schema != "HostEscrowStepProtectionV1" || p.Step != hostoperation.EscrowSteps()[i] || r.Step != p.Step || r.PreviousReceiptSHA256 != previous || p.PreviousReceiptSHA256 != previous || r.PermitSHA256 != backupHash(e.Permit) || r.ClaimSHA256 != p.Protection.ClaimSHA256 || r.ConfigurationSHA256 != p.Protection.ConfigurationSHA256 || r.StartedAt.IsZero() || r.StartedAt.Before(p.Protection.ObservedAt) || r.CompletedAt.Before(r.StartedAt) || !r.CompletedAt.Before(p.Protection.ValidUntil) || p.Protection.ObservedAt.Before(previousCompleted) {
+			return fail()
+		}
+		if i == 0 {
+			firstStarted, configuration, claim = r.StartedAt, r.ConfigurationSHA256, r.ClaimSHA256
+		}
+		if r.ConfigurationSHA256 != configuration || r.ClaimSHA256 != claim {
+			return fail()
+		}
+		if i < 4 {
+			if r.Version == nil || r.Version.Key != p.Step {
+				return fail()
+			}
+			claims = append(claims, *r.Version)
+		} else if r.Version != nil {
+			return fail()
+		}
+		previous, previousCompleted = backupHash(e.Receipt), r.CompletedAt
+	}
+	evidence, err := json.Marshal(struct {
+		Schema string
+		Steps  []entry
+	}{"DeploymentHostEscrowSequenceV1", entries})
+	if err != nil {
+		return fail()
+	}
+	single := index < 4
+	if single {
+		claims = claims[len(claims)-1:]
+		var r hostoperation.EscrowStepReceipt
+		if json.Unmarshal(entries[index].Receipt, &r) != nil {
+			return fail()
+		}
+		firstStarted = r.StartedAt
+	}
+	check, err := s.observeEscrowClaims(ctx, configuration, firstStarted, claims, evidence, single)
+	if err != nil {
+		return fail()
+	}
+	// Keep the evidence itself, not only a hash of an otherwise unavailable
+	// sequence, in the immutable readback record.
+	data, err := json.Marshal(struct {
+		Schema                string
+		Sequence, Observation json.RawMessage
+	}{"DeploymentHostEscrowSequenceReadbackV1", evidence, check.data})
+	if err != nil {
+		return fail()
+	}
+	return escrowWriteCheck{data: data, digest: backupHash(data)}, nil
+}
+
+// Keep the complete-access observer strict: partial metadata is accepted only
+// by the individual-step readback path with its distinct schema.
+func escrowReadbackVersions(observation EscrowVersionObservation, single bool) ([]escrowVersionMetadata, error) {
+	if !single {
+		return escrowObservedVersions(observation)
+	}
+	var wire struct {
+		Schema   string                  `json:"schema"`
+		Versions []escrowVersionMetadata `json:"versions"`
+	}
+	if len(observation.data) == 0 || backupHash(observation.data) != observation.digest || json.Unmarshal(observation.data, &wire) != nil || wire.Schema != "EscrowStepVersionMetadataV1" || len(wire.Versions) != 1 {
+		return nil, errEscrowVersions
+	}
+	return wire.Versions, nil
 }

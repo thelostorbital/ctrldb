@@ -25,7 +25,11 @@ IAM or audit settings, or read and upload secret values.
 This evidence does not authorize a host escrow command. The controller must
 also verify explicit exposure approval, effective write permissions, the original
 host claim and continuous environment ownership before issuing its short-lived
-signed permit. Provider reads are independent observations, not an atomic fence.
+signed permit. The deployment controller gathers fresh readiness for each of
+four credential writes and the final verification-only seal. Before issuing a
+later permit, it must durably record and independently read back the preceding
+step. Renewal never authorizes retry of a consumed step. Provider reads are
+independent observations, not an atomic fence.
 
 Audit configuration does not prove log delivery or retention. Secret-version
 metadata does not prove recoverable payload contents. Live write, denial,

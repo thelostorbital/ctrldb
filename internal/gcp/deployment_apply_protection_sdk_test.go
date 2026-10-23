@@ -33,7 +33,7 @@ func TestApplyApprovedDeploymentEscrowDisconnectThroughSDK(t *testing.T) {
 		// Exercise the CLI lifetime against the one-minute host evidence cap.
 		f.Client.evidenceTTL = 5 * time.Minute
 		result, reached, err := runPublicApplyHostFixture(t, f, serveEscrowProtectedHostSession, func() { seedApplyEscrowReadiness(t, f) })
-		verifyPublicApplyStopped(t, f, result, reached, err, control.DeploymentHostSessionProgress{AdmissionDispatched: true, ClaimRecorded: true, Initialized: true, ProtectionReady: true, ProtectionCompleted: 1})
+		verifyPublicApplyStopped(t, f, result, reached, err, control.DeploymentHostSessionProgress{AdmissionDispatched: true, ClaimRecorded: true, Initialized: true, ProtectionReady: true, ProtectionCompleted: 0})
 	})
 }
 
@@ -165,6 +165,7 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 	public := ed25519.PublicKey(enrollment.PublicKey)
 	return servePreparedHostSession(conn, server, enrollment.RunnerInput, public, func(channel io.ReadWriter, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, claim string) error {
 		sequence, completed := uint64(0), 0
+		var escrowChain hostoperation.EscrowStepChain
 		for {
 			frame, err := readTestControllerFrame(channel)
 			if err != nil {
@@ -204,12 +205,12 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 				if completed != 0 {
 					return errors.New("repeated escrow command")
 				}
-				verified, err := hostoperation.VerifyEscrowPermit(public, frame.Document, frame.Signature, time.Now().UTC())
+				verified, err := hostoperation.VerifyEscrowStepPermit(public, frame.Document, frame.Signature, time.Now().UTC())
 				if err != nil {
 					return err
 				}
-				var permit hostoperation.EscrowProtectionPermit
-				if json.Unmarshal(frame.Document, &permit) != nil || permit.ClaimSHA256 != claim {
+				var permit hostoperation.EscrowStepProtectionPermit
+				if json.Unmarshal(frame.Document, &permit) != nil || permit.Protection.ClaimSHA256 != claim {
 					return errors.New("escrow claim")
 				}
 				desired, err := host.RenderProvisionedEscrow(input.Configuration())
@@ -217,17 +218,27 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 					return err
 				}
 				now := time.Now().UTC()
-				receipt := hostoperation.EscrowWriteReceipt{Schema: "HostEscrowWriteV1", ClaimSHA256: claim, ConfigurationSHA256: permit.ConfigurationSHA256, ProtectionSHA256: permit.ProtectionSHA256, StartedAt: now, Versions: []hostoperation.EscrowVersionWrite{}, Complete: true}
-				for _, secret := range desired.Secrets() {
-					parts := strings.Split(secret.Name, "/")
-					receipt.Versions = append(receipt.Versions, hostoperation.EscrowVersionWrite{Key: secret.Key, Version: "projects/" + permit.ProjectNumber + "/secrets/" + parts[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`})
+				receipt := hostoperation.EscrowStepReceipt{Schema: "HostEscrowStepWriteV1", ClaimSHA256: claim, ConfigurationSHA256: permit.Protection.ConfigurationSHA256, Step: permit.Step, PermitSHA256: backupHash(frame.Document), PreviousReceiptSHA256: permit.PreviousReceiptSHA256, StartedAt: now, CompletedAt: now, Complete: true}
+				publication := hostoperation.EscrowWriteReceipt{Versions: []hostoperation.EscrowVersionWrite{}}
+				if permit.Step != "seal" {
+					for _, secret := range desired.Secrets() {
+						if secret.Key != permit.Step {
+							continue
+						}
+						parts := strings.Split(secret.Name, "/")
+						version := hostoperation.EscrowVersionWrite{Key: secret.Key, Version: "projects/" + permit.Protection.ProjectNumber + "/secrets/" + parts[3] + "/versions/1", SHA256: strings.Repeat("a", 64), AddedAt: now, Etag: `"etag"`}
+						receipt.Version = &version
+						publication.Versions = append(publication.Versions, version)
+					}
 				}
 				receiptRaw, _ := json.Marshal(receipt)
-				if err := verified.ValidateEscrowReceipt(receiptRaw, desired, true, time.Now().UTC()); err != nil {
+				nextChain, err := escrowChain.AcceptReceipt(verified, receiptRaw, desired, claim, request.ExpiresAt, time.Now().UTC())
+				if err != nil {
 					return err
 				}
-				if len(publishers) == 1 {
-					if err := publishers[0](desired, receipt); err != nil {
+				escrowChain = nextChain
+				if len(publishers) == 1 && receipt.Version != nil {
+					if err := publishers[0](desired, publication); err != nil {
 						return err
 					}
 				}
@@ -241,7 +252,12 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 				if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "protection-result", Document: result}); err != nil {
 					return err
 				}
-				completed++
+				if len(publishers) == 0 {
+					return nil
+				}
+				if escrowChain.Complete() {
+					completed++
+				}
 			case "storage", "access", "backup":
 				if completed >= len(hostoperation.ProtectionKinds()) || frame.Kind != hostoperation.ProtectionKinds()[completed] {
 					return errors.New("protection ordering")

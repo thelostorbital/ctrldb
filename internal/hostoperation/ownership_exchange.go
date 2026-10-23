@@ -47,7 +47,8 @@ type controllerContinuity struct {
 	container           string
 	protectionReady     bool
 	protectionPending   string
-	protectionEscrow    *SignedEscrowProtection
+	protectionEscrow    *SignedEscrowStepProtection
+	escrowChain         EscrowStepChain
 	protectionStorage   *SignedPBMStorageProtection
 	protectionBackup    *SignedPBMBackupProtection
 	storageReceipt      PBMStorageReceipt

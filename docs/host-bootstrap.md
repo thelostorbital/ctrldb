@@ -259,7 +259,19 @@ even after cancellation; a replaced claim refuses that write.
 
 The command channel orders escrow, storage, application access (see
 [application access](application-access.md)), then one backup dispatch while
-ownership refreshes continue. Both controller layers bind the backup permit to
+ownership refreshes continue. Escrow contains five ordered commands: `root`,
+`pbm`, `keyfile`, `cakey`, then `seal`. Each `HostEscrowStepProtectionV1` permit
+binds fresh authority to the same claim and configuration and the preceding
+`HostEscrowStepWriteV1` receipt; the four write permits also name one exact
+secret parent. Each write can add at most one version. The seal checks the
+original native host state without uploading a value. A failed or uncertain
+step stops the sequence permanently; a later permit cannot restart it.
+
+The controller records each successful step separately and requires provider
+metadata readback before authorizing the next. Partial step receipts cannot
+stand in for complete escrow, and storage remains blocked until all four
+versions have been read back again after the seal. These metadata checks do not
+prove credential recoverability. Both controller layers bind the backup permit to
 the exact previously verified storage receipt. Report validation reconstructs
 the original fixed command bytes and retains valid partial failures without
 retry or ownership release. A dispatch result never certifies backup completion.

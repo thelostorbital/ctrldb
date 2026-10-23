@@ -144,11 +144,11 @@ func dispatchProtection(c *ControllerChannel, state *InitializedHost, key []byte
 	}
 	switch frame.Kind {
 	case "escrow":
-		permit, err := VerifyEscrowPermit(key, frame.Document, frame.Signature, time.Now().UTC())
+		permit, err := VerifyEscrowStepPermit(key, frame.Document, frame.Signature, time.Now().UTC())
 		if err != nil {
 			return nil, err
 		}
-		return state.Escrow(c.ctx, escrow, permit)
+		return state.EscrowStep(c.ctx, escrow, permit)
 	case "storage":
 		permit, err := VerifyPBMStoragePermit(key, frame.Document, frame.Signature, time.Now().UTC())
 		if err != nil {

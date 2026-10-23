@@ -227,11 +227,21 @@ func verifyPublicApplyStopped(t *testing.T, f deploymentApplySDKFixture, result 
 		Progress control.DeploymentHostSessionProgress
 		Verified map[string][]byte
 	}
-	if err != nil || json.Unmarshal(outcomeRaw, &outcome) != nil || outcome.Schema != "DeploymentHostSessionOutcomeV1" || outcome.Progress != progress || len(outcome.Verified) != progress.ProtectionCompleted {
+	if err != nil || json.Unmarshal(outcomeRaw, &outcome) != nil || outcome.Schema != "DeploymentHostSessionOutcomeV1" || outcome.Progress != progress {
 		t.Fatal("disconnect outcome lost partial progress", err, outcome.Progress)
 	}
+	escrowCount := 0
+	for _, step := range hostoperation.EscrowSteps() {
+		if len(outcome.Verified["escrow."+step]) == 0 {
+			break
+		}
+		escrowCount++
+	}
+	if progress.ProtectionCompleted > 0 && escrowCount != 5 || progress.ProtectionCompleted == 0 && escrowCount == 5 || len(outcome.Verified) != escrowCount+max(0, progress.ProtectionCompleted-1) {
+		t.Fatal("disconnect outcome lost escrow step progress", outcome.Progress, escrowCount)
+	}
 	for _, kind := range hostoperation.ProtectionKinds()[:progress.ProtectionCompleted] {
-		if len(outcome.Verified[kind]) == 0 {
+		if kind != "escrow" && len(outcome.Verified[kind]) == 0 {
 			t.Fatal("verified protection receipt missing", kind)
 		}
 	}

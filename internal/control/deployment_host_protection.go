@@ -116,18 +116,12 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 		}
 		return p.ValidUntil, nil
 	case "escrow":
-		if _, err := hostoperation.VerifyEscrowPermit(a.public, document, signature, now); err != nil {
+		verified, err := hostoperation.VerifyEscrowStepPermit(a.public, document, signature, now)
+		desired, configErr := host.RenderProvisionedEscrow(a.input.Configuration())
+		if err != nil || configErr != nil || a.protectionCompleted != 0 || a.escrowChain.ValidateNextPermit(verified, desired, a.claim, a.expires, now) != nil {
 			return fail()
 		}
-		var p hostoperation.EscrowProtectionPermit
-		if json.Unmarshal(document, &p) != nil {
-			return fail()
-		}
-		desired, err := host.RenderProvisionedEscrow(a.input.Configuration())
-		if err != nil || p.ClaimSHA256 != a.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(a.expires) {
-			return fail()
-		}
-		return p.ValidUntil, nil
+		return verified.Permit().Protection.ValidUntil, nil
 	case "storage":
 		if _, err := hostoperation.VerifyPBMStoragePermit(a.public, document, signature, now); err != nil {
 			return fail()
@@ -201,7 +195,7 @@ func (a *deploymentHostAdmission) BeforeProtection(ctx context.Context, kind str
 		IssuedOwnership, DispatchOwnership json.RawMessage
 		Document, Signature                []byte
 	}{"DeploymentHostProtectionIntentV1", kind, p.evidence.JSON(), evidence.JSON(), p.document, p.signature}
-	if a.write("protection."+kind+".intent", record) != nil || ctx.Err() != nil || !a.protectionAvailable(kind) || !a.clock().UTC().Before(p.until) {
+	if a.write("protection."+p.recordKey()+".intent", record) != nil || ctx.Err() != nil || !a.protectionAvailable(kind) || !a.clock().UTC().Before(p.until) {
 		return a.fail()
 	}
 	return nil
@@ -242,13 +236,16 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 			return a.fail()
 		}
 	case "escrow":
-		var permit hostoperation.EscrowProtectionPermit
+		var permit hostoperation.EscrowStepProtectionPermit
 		if json.Unmarshal(p.document, &permit) != nil {
 			return a.fail()
 		}
-		verified, err := hostoperation.VerifyEscrowPermit(a.public, p.document, p.signature, permit.ObservedAt)
+		verified, err := hostoperation.VerifyEscrowStepPermit(a.public, p.document, p.signature, permit.Protection.ObservedAt)
 		desired, configErr := host.RenderProvisionedEscrow(a.input.Configuration())
-		if err != nil || configErr != nil || verified.ValidateEscrowReceipt(result.Receipt, desired, result.Succeeded, now) != nil {
+		if err != nil || configErr != nil || a.protectionCompleted != 0 || a.escrowChain.ValidateNextPermit(verified, desired, a.claim, a.expires, permit.Protection.ObservedAt) != nil {
+			return a.fail()
+		}
+		if _, err := verified.ValidateReceipt(result.Receipt, desired, result.Succeeded, now); err != nil {
 			return a.fail()
 		}
 	case "storage":
@@ -287,7 +284,7 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	}
 	// Preserve valid partial evidence before revalidation; failure is terminal
 	// for this local handle, even when the host reports successful execution.
-	if a.write("protection."+p.kind+".result", struct {
+	if a.write("protection."+p.recordKey()+".result", struct {
 		Schema string
 		Frame  hostoperation.ControllerFrame
 	}{"DeploymentHostProtectionResultV1", frame}) != nil {
@@ -307,7 +304,7 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	if !a.clock().UTC().Before(authorizedUntil) || gate.VerifyHostProtectionResult(ctx, p.kind, request, evidence, bytes.Clone(p.document), bytes.Clone(result.Receipt)) != nil || ctx.Err() != nil || !a.milestoneCurrent() || !evidence.FreshAt(a.clock().UTC()) || !a.clock().UTC().Before(authorizedUntil) {
 		return a.fail()
 	}
-	if a.write("protection."+p.kind+".verified", struct {
+	if a.write("protection."+p.recordKey()+".verified", struct {
 		Schema    string
 		Ownership json.RawMessage
 	}{"DeploymentHostProtectionVerifiedV1", evidence.JSON()}) != nil || ctx.Err() != nil || !a.milestoneCurrent() || !a.clock().UTC().Before(authorizedUntil) {
@@ -329,7 +326,40 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		}
 		a.restoreReceipts = append(a.restoreReceipts, r)
 	}
-	a.protectionCompleted++
+	if p.kind == "escrow" {
+		var permit hostoperation.EscrowStepProtectionPermit
+		if json.Unmarshal(p.document, &permit) != nil {
+			return a.fail()
+		}
+		verified, err := hostoperation.VerifyEscrowStepPermit(a.public, p.document, p.signature, permit.Protection.ObservedAt)
+		desired, configErr := host.RenderProvisionedEscrow(a.input.Configuration())
+		if err != nil || configErr != nil {
+			return a.fail()
+		}
+		next, err := a.escrowChain.AcceptReceipt(verified, result.Receipt, desired, a.claim, a.expires, a.clock().UTC())
+		if err != nil {
+			return a.fail()
+		}
+		a.escrowChain = next
+		if next.Complete() {
+			a.protectionCompleted++
+		}
+	} else {
+		a.protectionCompleted++
+	}
 	a.protection = nil
 	return nil
+}
+
+// recordKey is derived only from a previously validated signed permit. Unknown
+// values cannot be admitted by validateProtection and never reach journal I/O.
+func (p *deploymentHostProtection) recordKey() string {
+	if p.kind != "escrow" {
+		return p.kind
+	}
+	var permit hostoperation.EscrowStepProtectionPermit
+	if json.Unmarshal(p.document, &permit) != nil {
+		return "invalid"
+	}
+	return "escrow." + permit.Step
 }

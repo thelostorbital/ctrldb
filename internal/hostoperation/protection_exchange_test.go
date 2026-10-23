@@ -42,7 +42,7 @@ func (a *protectionExchangeAuthority) RecordOwnership(_ context.Context, _ Contr
 		}
 	case strings.HasPrefix(a.fault, "activation"):
 		// The exchange itself ends on the activation result.
-	case len(a.results) == 4 && (a.fault != "observations" || a.observations == 7):
+	case len(a.results) == 8 && (a.fault != "observations" || a.observations == 7):
 		a.cancel()
 	}
 	return nil
@@ -90,7 +90,14 @@ func (a *protectionExchangeAuthority) IssueProtection(ctx context.Context, kind 
 		if a.fault == "wrong-config" {
 			configHash = strings.Repeat("0", 64)
 		}
-		permit = EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: c.claim, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: configHash, ProtectionSHA256: strings.Repeat("c", 64), ProjectNumber: "12345", ObservedAt: now, ValidUntil: until}
+		base := EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: c.claim, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: configHash, ProtectionSHA256: strings.Repeat("c", 64), ProjectNumber: "12345", ObservedAt: now, ValidUntil: until}
+		step := EscrowStepProtectionPermit{Schema: "HostEscrowStepProtectionV1", Protection: base, Step: c.escrowChain.NextStep(), PreviousReceiptSHA256: c.escrowChain.PreviousReceiptSHA256()}
+		for _, secret := range desired.Secrets() {
+			if secret.Key == step.Step {
+				step.Parent = secret.Name
+			}
+		}
+		permit = step
 	} else {
 		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
 		if err != nil {
@@ -197,7 +204,7 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			}
 		case "escrow":
 			commands <- frame.Kind
-			var permit EscrowProtectionPermit
+			var permit EscrowStepProtectionPermit
 			if json.Unmarshal(frame.Document, &permit) != nil {
 				return
 			}
@@ -205,13 +212,13 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			if err != nil {
 				return
 			}
-			receipt := testEscrowReceipt(permit, desired, time.Now().UTC())
+			receipt := testEscrowStepReceipt(permit, desired, frame.Document, time.Now().UTC())
 			if fault == "foreign-receipt" {
 				receipt.ClaimSHA256 = strings.Repeat("0", 64)
 			}
 			if fault == "failed-result" {
 				receipt.Complete = false
-				receipt.Versions = receipt.Versions[:1]
+				receipt.CompletedAt = time.Time{}
 			}
 			escrowReceipt, _ = json.Marshal(receipt)
 			pending = true
@@ -412,7 +419,7 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 	for _, fault := range []string{"valid", "access-foreign-owner", "access-missing-identity", "access-missing-standby", "access-active-standby", "pending-escrow", "observations", "activation", "activation-failed", "activation-unbooted", "activation-before-pitr", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
-			commands := make(chan string, len(protectionKinds)+4)
+			commands := make(chan string, len(protectionKinds)+8)
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			request := runner.Request
@@ -439,9 +446,9 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				t.Fatal("pending evidence was not retried on later refreshes", a.issuedKinds, a.recorded)
 			}
 			if strings.HasPrefix(fault, "activation") {
-				want := []string{"escrow", "storage", "access", "backup", "activate"}
+				want := []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup", "activate"}
 				if fault == "activation-before-pitr" {
-					want = want[:4]
+					want = want[:8]
 				}
 				if !slices.Equal(sent, want) || c.protectionCompleted != 4 || (fault == "activation") != c.activated {
 					t.Fatal("activation dispatch", sent, c.activated, c.protectionCompleted)
@@ -455,24 +462,24 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				// Later commands also dispatch on result frames, so refreshes do not
 				// scale with kinds: escrow's deferred receipt needs a second refresh
 				// and completion is observed on a third, which proves continuity.
-				if !slices.Equal(sent, []string{"escrow", "storage", "access", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 4 {
+				if !slices.Equal(sent, []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 4 {
 					t.Fatalf("missing sequential dispatch or continued ownership: %v %v %d %d", sent, a.results, a.recorded, c.protectionCompleted)
 				}
 			} else if strings.HasPrefix(fault, "access-") {
-				if !slices.Equal(sent, []string{"escrow", "storage", "access"}) || c.protectionCompleted != 2 || !slices.Equal(a.results, []string{"escrow", "storage"}) {
+				if !slices.Equal(sent, []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access"}) || c.protectionCompleted != 2 || !slices.Equal(a.results, []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage"}) {
 					t.Fatal("invalid application identity advanced or reached persistence", sent, c.protectionCompleted, a.results)
 				}
 			} else if strings.HasPrefix(fault, "backup-") {
-				expected := []string{"escrow", "storage", "access", "backup"}
+				expected := []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup"}
 				if fault == "backup-storage" {
-					expected = expected[:3]
+					expected = expected[:7]
 				}
 				if !slices.Equal(sent, expected) || c.protectionCompleted != 3 {
 					t.Fatal("backup failure dispatched or advanced", sent, c.protectionCompleted)
 				}
-				resultCount := 3
+				resultCount := 7
 				if fault == "backup-partial" {
-					resultCount = 4
+					resultCount = 8
 				}
 				if len(a.results) != resultCount {
 					t.Fatal("partial evidence lost or corrupt receipt persisted", a.results)
@@ -503,4 +510,19 @@ func TestProtectionResultRejectsUnknownPendingKind(t *testing.T) {
 	if c.reviewProtectionEvent(ControllerFrame{Kind: "protection-result", Document: raw}) != errControllerChannel {
 		t.Fatal("unknown command result accepted")
 	}
+}
+
+func testEscrowStepReceipt(p EscrowStepProtectionPermit, desired host.EscrowConfiguration, document []byte, now time.Time) EscrowStepReceipt {
+	sum := sha256.Sum256(document)
+	r := EscrowStepReceipt{Schema: "HostEscrowStepWriteV1", ClaimSHA256: p.Protection.ClaimSHA256, ConfigurationSHA256: p.Protection.ConfigurationSHA256, Step: p.Step, PermitSHA256: hex.EncodeToString(sum[:]), PreviousReceiptSHA256: p.PreviousReceiptSHA256, StartedAt: p.Protection.ObservedAt, CompletedAt: now, Complete: true}
+	if p.Step != "seal" {
+		all := testEscrowReceipt(p.Protection, desired, now)
+		for _, version := range all.Versions {
+			if version.Key == p.Step {
+				v := version
+				r.Version = &v
+			}
+		}
+	}
+	return r
 }

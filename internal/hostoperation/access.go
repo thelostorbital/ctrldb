@@ -176,7 +176,7 @@ func (s *InitializedHost) GrantAccess(ctx context.Context, desired host.AccessCo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.accessAttempted || !s.escrowAttempted || s.claim == nil || !s.claim.nativeKernelChecked || s.recovery == nil || s.pbm == nil || permit == nil || !s.privateIP.Is4() || !s.privateIP.IsPrivate() {
+	if s.closed || s.accessAttempted || !s.escrowComplete || s.claim == nil || !s.claim.nativeKernelChecked || s.recovery == nil || s.pbm == nil || permit == nil || !s.privateIP.Is4() || !s.privateIP.IsPrivate() {
 		return AccessReceipt{}, errAccess
 	}
 	ctx, cancel := context.WithDeadline(ctx, permit.permit.ValidUntil)

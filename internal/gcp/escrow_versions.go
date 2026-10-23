@@ -65,6 +65,17 @@ func (o EscrowVersionObservation) FreshAt(now time.Time) bool {
 // rejects the entire observation; it cannot authorize retry
 // of an uncertain addVersion. No access, add, disable or destroy call is exposed.
 func (client *ReadClient) ObserveEscrowVersions(ctx context.Context, account string, request EscrowVersionRequest) (EscrowVersionObservation, error) {
+	return client.observeEscrowVersions(ctx, account, request, false)
+}
+
+// ObserveEscrowStepVersion reads one exact authenticated step's version. Its
+// distinct schema and single entry cannot satisfy the four-version readback
+// required for complete escrow. It never reads payloads or retries a write.
+func (client *ReadClient) ObserveEscrowStepVersion(ctx context.Context, account string, request EscrowVersionRequest) (EscrowVersionObservation, error) {
+	return client.observeEscrowVersions(ctx, account, request, true)
+}
+
+func (client *ReadClient) observeEscrowVersions(ctx context.Context, account string, request EscrowVersionRequest, singleStep bool) (EscrowVersionObservation, error) {
 	if client == nil || client.boundary == nil || client.clock == nil || client.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(account) {
 		return EscrowVersionObservation{}, errEscrowVersions
 	}
@@ -73,7 +84,11 @@ func (client *ReadClient) ObserveEscrowVersions(ctx context.Context, account str
 		return EscrowVersionObservation{}, errEscrowVersions
 	}
 	desired, err := host.RenderProvisionedEscrow(request.Configuration)
-	if err != nil || len(request.Versions) != 4 {
+	count, schema := 4, "EscrowVersionMetadataV1"
+	if singleStep {
+		count, schema = 1, "EscrowStepVersionMetadataV1"
+	}
+	if err != nil || len(request.Versions) != count {
 		return EscrowVersionObservation{}, errEscrowVersions
 	}
 	claims := make(map[string]EscrowVersionClaim, 4)
@@ -83,11 +98,19 @@ func (client *ReadClient) ObserveEscrowVersions(ctx context.Context, account str
 		}
 		claims[claim.Key] = claim
 	}
+	targets := make([]host.EscrowSecret, 0, count)
 	for _, target := range desired.Secrets() {
 		claim, ok := claims[target.Key]
+		if !ok && singleStep {
+			continue
+		}
 		if !ok || !escrowVersionCandidate(claim.Version, target.Name) {
 			return EscrowVersionObservation{}, errEscrowVersions
 		}
+		targets = append(targets, target)
+	}
+	if len(targets) != count {
+		return EscrowVersionObservation{}, errEscrowVersions
 	}
 	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
 	defer cancel()
@@ -95,9 +118,9 @@ func (client *ReadClient) ObserveEscrowVersions(ctx context.Context, account str
 	if err != nil {
 		return EscrowVersionObservation{}, err
 	}
-	metadata := make([]escrowVersionMetadata, 4)
+	metadata := make([]escrowVersionMetadata, count)
 	for round := 0; round < 2; round++ {
-		for i, target := range desired.Secrets() {
+		for i, target := range targets {
 			claim := claims[target.Key]
 			if _, _, ok := escrowVersionIdentity(claim.Version, target.Name, common.projectNumber); !ok {
 				return EscrowVersionObservation{}, errEscrowVersions
@@ -129,7 +152,7 @@ func (client *ReadClient) ObserveEscrowVersions(ctx context.Context, account str
 		Versions            []escrowVersionMetadata `json:"versions"`
 		HostValuesVerified  bool                    `json:"hostValuesVerified"`
 		ProtectionVerified  bool                    `json:"protectionVerified"`
-	}{"EscrowVersionMetadataV1", account, common.project, desired.SHA256(), request.StartedAt.UTC(), started, started.Add(client.evidenceTTL), metadata, false, false}
+	}{schema, account, common.project, desired.SHA256(), request.StartedAt.UTC(), started, started.Add(client.evidenceTTL), metadata, false, false}
 	data, err := json.Marshal(wire)
 	if err != nil {
 		return EscrowVersionObservation{}, errEscrowVersions

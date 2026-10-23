@@ -31,23 +31,25 @@ type deploymentHostSession struct {
 	enrollment *deploymentHostEnrollment
 	enrolled   []byte
 
-	mu          sync.Mutex
-	journalMu   sync.Mutex
-	failed      bool
-	until       time.Time
-	request     *hostoperation.Request
-	preparation *hostoperation.PreparedInitializationReview
-	escrow      *EscrowReadinessObservation
-	escrowWrite *escrowWriteCheck
-	storage     *PBMProtectionObservation
-	custody     *backupCustodyCheck
-	granted     *accessCustodyCheck
-	readback    *accessCustodyCheck
-	receipt     *hostoperation.PBMStorageReceipt
-	budget      string
-	issued      map[string][]byte
-	verified    map[string][]byte
-	wake        chan struct{}
+	mu           sync.Mutex
+	journalMu    sync.Mutex
+	failed       bool
+	until        time.Time
+	request      *hostoperation.Request
+	preparation  *hostoperation.PreparedInitializationReview
+	escrow       *EscrowReadinessObservation
+	escrowWrite  *escrowWriteCheck
+	escrowStep   int
+	escrowChecks []escrowWriteCheck
+	storage      *PBMProtectionObservation
+	custody      *backupCustodyCheck
+	granted      *accessCustodyCheck
+	readback     *accessCustodyCheck
+	receipt      *hostoperation.PBMStorageReceipt
+	budget       string
+	issued       map[string][]byte
+	verified     map[string][]byte
+	wake         chan struct{}
 }
 
 func (s *deploymentHostSession) priorUnchanged() bool {
@@ -260,19 +262,16 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		request, failed := s.request, s.failed
-		needEscrow := request != nil && s.escrow == nil && len(s.verified["escrow"]) == 0
-		escrowStale := s.escrow != nil && len(s.verified["escrow"]) == 0 && !clock().UTC().Before(s.escrow.ValidUntil().Add(-protectionMargin))
+		escrowKey := s.protectionKey("escrow")
+		needEscrow := request != nil && s.escrow == nil && s.escrowStep < len(hostoperation.EscrowSteps()) && len(s.issued[escrowKey]) == 0
+		escrowStale := s.escrow != nil && s.escrowStep < len(hostoperation.EscrowSteps()) && len(s.issued[escrowKey]) == 0 && !clock().UTC().Before(s.escrow.ValidUntil().Add(-protectionMargin))
 		s.mu.Unlock()
 		if failed {
 			return
 		}
 		s.mu.Lock()
-		escrowDone, storageDone := len(s.verified["escrow"]) != 0, len(s.verified["storage"]) != 0
-		needEscrowReadback := request != nil && escrowDone && s.escrowWrite == nil
-		var escrowReceipt []byte
-		if needEscrowReadback {
-			escrowReceipt = bytes.Clone(s.verified["escrow"])
-		}
+		escrowDone, storageDone := s.escrowStep == len(hostoperation.EscrowSteps()), len(s.verified["storage"]) != 0
+		needEscrowReadback := request != nil && !escrowDone && len(s.verified[escrowKey]) != 0
 		needStorage := request != nil && escrowDone && s.escrowWrite != nil && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-protectionMargin)))
 		accessDone := len(s.verified["access"]) != 0
 		needGrant := request != nil && storageDone && !accessDone && len(s.issued["access"]) == 0
@@ -287,15 +286,19 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 		}
 		s.mu.Unlock()
 		if needEscrowReadback {
-			observation, err := s.observeEscrowWrite(ctx, escrowReceipt)
+			observation, err := s.observeEscrowProgress(ctx)
 			if err != nil {
 				// Re-read only: an uncertain host write is never repeated.
 				s.pause(ctx, 15*time.Second)
 				continue
 			}
 			s.journalMu.Lock()
-			journalErr := s.access.journal.write("escrow-versions", json.RawMessage(observation.data))
-			retained := journalErr == nil && observation.retain(s.access.journal)
+			journalKey := "escrow-step-" + hostoperation.EscrowSteps()[s.escrowStep]
+			if s.escrowStep == 4 {
+				journalKey = "escrow-versions"
+			}
+			journalErr := s.access.journal.write(journalKey, json.RawMessage(observation.data))
+			retained := journalErr == nil && observation.retainKey(s.access.journal, journalKey)
 			s.journalMu.Unlock()
 			if !retained {
 				s.mu.Lock()
@@ -304,7 +307,13 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 				return
 			}
 			s.mu.Lock()
-			s.escrowWrite = &observation
+			s.escrowChecks = append(s.escrowChecks, observation)
+			s.escrowStep++
+			if s.escrowStep == len(hostoperation.EscrowSteps()) {
+				s.escrowWrite = &observation
+			} else {
+				s.escrow = nil
+			}
 			s.mu.Unlock()
 			continue
 		}
@@ -356,12 +365,14 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 		if needEscrow || escrowStale {
 			observation, err := s.observeEscrow(ctx, *request)
 			s.mu.Lock()
-			if err != nil {
-				// Refuse issuance until a later complete observation; an expired
-				// observation is never reused.
-				s.escrow = nil
-			} else {
-				s.escrow = &observation
+			// Issuance can race a refresh. Preserve the source observation of
+			// an already issued permit until that step has been read back.
+			if s.protectionKey("escrow") == escrowKey && len(s.issued[escrowKey]) == 0 {
+				if err != nil {
+					s.escrow = nil
+				} else {
+					s.escrow = &observation
+				}
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -523,6 +534,11 @@ func (s *deploymentHostSession) current(evidence control.OwnershipEvidence) (tim
 	if approval := p.owner.storage.gate.approval.ValidUntil(); approval.Before(until) {
 		until = approval
 	}
+	for i := range s.escrowChecks {
+		if !s.escrowChecks[i].valid() {
+			return until, false
+		}
+	}
 	if s.escrowWrite != nil && !s.escrowWrite.valid() {
 		return until, false
 	}
@@ -576,12 +592,22 @@ func sameHostRequest(a, b hostoperation.Request) bool {
 func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind string, request hostoperation.Request, claim, container string, evidence control.OwnershipEvidence) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	key := s.protectionKey(kind)
 	until, ok := s.current(evidence)
-	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[kind]) != 0 {
+	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) {
+		return nil, errDeploymentHostSession
+	}
+	if len(s.issued[key]) != 0 {
+		if kind == "escrow" && len(s.verified[key]) != 0 {
+			return nil, hostoperation.ErrProtectionPending
+		}
 		return nil, errDeploymentHostSession
 	}
 	switch kind {
 	case "escrow":
+		if s.escrowStep >= len(hostoperation.EscrowSteps()) {
+			return nil, errDeploymentHostSession
+		}
 		p := s.access.p
 		now := p.owner.store.read.clock().UTC()
 		if s.escrow == nil || !s.escrow.MatchesHostRequest(s.access.inputs.Account, request, p.escrow.desired, now) || !now.Before(s.escrow.ValidUntil().Add(-min(p.owner.store.read.evidenceTTL, hostBindingMaxLifetime)/4)) {
@@ -593,11 +619,24 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 				valid = limit
 			}
 		}
-		document, err := json.Marshal(hostoperation.EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: claim, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: p.escrow.desired.SHA256(), ProtectionSHA256: s.escrow.SHA256(), ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, ObservedAt: s.escrow.ObservedAt(), ValidUntil: valid})
+		protection := hostoperation.EscrowProtectionPermit{Schema: "HostEscrowProtectionV1", ClaimSHA256: claim, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: p.escrow.desired.SHA256(), ProtectionSHA256: s.escrow.SHA256(), ProjectNumber: p.owner.storage.gate.guard.ProjectNumber, ObservedAt: s.escrow.ObservedAt(), ValidUntil: valid}
+		permit := hostoperation.EscrowStepProtectionPermit{Schema: "HostEscrowStepProtectionV1", Protection: protection, Step: hostoperation.EscrowSteps()[s.escrowStep]}
+		if s.escrowStep < 4 {
+			permit.Parent = p.escrow.desired.Secrets()[s.escrowStep].Name
+		}
+		if s.escrowStep > 0 {
+			prior := s.verified["escrow."+hostoperation.EscrowSteps()[s.escrowStep-1]]
+			var receipt hostoperation.EscrowStepReceipt
+			if json.Unmarshal(prior, &receipt) != nil || protection.ObservedAt.Before(receipt.CompletedAt) {
+				return nil, errDeploymentHostSession
+			}
+			permit.PreviousReceiptSHA256 = backupHash(prior)
+		}
+		document, err := json.Marshal(permit)
 		if err != nil {
 			return nil, errDeploymentHostSession
 		}
-		s.issued[kind] = document
+		s.issued[key] = document
 		return bytes.Clone(document), nil
 	case "access":
 		p := s.access.p
@@ -618,7 +657,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		if err != nil {
 			return nil, errDeploymentHostSession
 		}
-		s.issued[kind] = document
+		s.issued[key] = document
 		return bytes.Clone(document), nil
 	case "storage", "backup":
 		p := s.access.p
@@ -642,7 +681,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 			if err != nil {
 				return nil, errDeploymentHostSession
 			}
-			s.issued[kind] = document
+			s.issued[key] = document
 			return bytes.Clone(document), nil
 		}
 		if s.receipt == nil || s.storage == nil || s.budget == "" {
@@ -663,7 +702,7 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 		if err != nil {
 			return nil, errDeploymentHostSession
 		}
-		s.issued[kind] = document
+		s.issued[key] = document
 		return bytes.Clone(document), nil
 	}
 	return nil, errDeploymentHostSession
@@ -672,9 +711,10 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 func (s *deploymentHostSession) RevalidateHostProtection(ctx context.Context, kind string, request hostoperation.Request, evidence control.OwnershipEvidence, document []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	key := s.protectionKey(kind)
 	_, ok := s.current(evidence)
 	now := s.access.p.owner.store.read.clock().UTC()
-	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[kind]) == 0 || !bytes.Equal(document, s.issued[kind]) {
+	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[key]) == 0 || !bytes.Equal(document, s.issued[key]) {
 		return errDeploymentHostSession
 	}
 	if kind == "escrow" && (s.escrow == nil || !s.escrow.MatchesHostRequest(s.access.inputs.Account, request, s.access.p.escrow.desired, now)) {
@@ -708,7 +748,8 @@ func hostPBMStorage(p *approvedPrivateNetwork) (host.PBMStorageConfiguration, er
 func (s *deploymentHostSession) VerifyHostProtectionResult(ctx context.Context, kind string, request hostoperation.Request, evidence control.OwnershipEvidence, document, result []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || len(s.issued[kind]) == 0 || !bytes.Equal(document, s.issued[kind]) || len(result) == 0 || len(s.verified[kind]) != 0 {
+	key := s.protectionKey(kind)
+	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || len(s.issued[key]) == 0 || !bytes.Equal(document, s.issued[key]) || len(result) == 0 || len(s.verified[key]) != 0 {
 		return errDeploymentHostSession
 	}
 	if kind == "storage" {
@@ -724,7 +765,7 @@ func (s *deploymentHostSession) VerifyHostProtectionResult(ctx context.Context, 
 			return errDeploymentHostSession
 		}
 	}
-	s.verified[kind] = bytes.Clone(result)
+	s.verified[key] = bytes.Clone(result)
 	select {
 	case s.wake <- struct{}{}:
 	default:

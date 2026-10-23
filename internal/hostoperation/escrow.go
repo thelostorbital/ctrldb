@@ -75,6 +75,7 @@ func (s *InitializedHost) Escrow(ctx context.Context, desired host.EscrowConfigu
 		receipt.Complete = false
 		return receipt, errEscrow
 	}
+	s.escrowComplete = true
 	return receipt, nil
 }
 

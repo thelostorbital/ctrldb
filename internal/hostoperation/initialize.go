@@ -40,6 +40,8 @@ type InitializedHost struct {
 	mu              sync.Mutex
 	closed          bool
 	escrowAttempted bool
+	escrowComplete  bool
+	escrowSteps     *escrowStepState
 	accessAttempted bool
 	// restoreBase is the verified base-restore record of a rehearsal target;
 	// a point-in-time restore is admitted only after it.
@@ -288,7 +290,7 @@ func (s *InitializedHost) ConfigureStorage(ctx context.Context, desired host.PBM
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.pbm == nil || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
+	if s.closed || s.pbm == nil || s.recovery == nil || (s.escrowSteps != nil && !s.escrowComplete) || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
 		return PBMStorageReceipt{}, errInitialization
 	}
 	return s.pbm.ConfigureStorage(ctx, desired, permit)

@@ -83,7 +83,7 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 	}
 	switch kind {
 	case "escrow":
-		c.protectionEscrow, err = VerifyEscrowPermit(c.key, document, signature, time.Now().UTC())
+		c.protectionEscrow, err = VerifyEscrowStepPermit(c.key, document, signature, time.Now().UTC())
 	case "storage":
 		c.protectionStorage, err = VerifyPBMStoragePermit(c.key, document, signature, time.Now().UTC())
 	case "access":
@@ -131,13 +131,12 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 			return errControllerChannel
 		}
 	case "escrow":
-		verified, err := VerifyEscrowPermit(c.key, document, signature, now)
+		verified, err := VerifyEscrowStepPermit(c.key, document, signature, now)
 		if err != nil {
 			return errControllerChannel
 		}
 		desired, err := host.RenderProvisionedEscrow(c.input.configuration)
-		p := verified.permit
-		if err != nil || p.ClaimSHA256 != c.claim || p.ManifestSHA256 != request.ManifestSHA256 || p.ConfigurationSHA256 != desired.SHA256() || p.ValidUntil.After(request.ExpiresAt) {
+		if err != nil || c.protectionCompleted != 0 || c.escrowChain.ValidateNextPermit(verified, desired, c.claim, request.ExpiresAt, now) != nil {
 			return errControllerChannel
 		}
 	case "storage":
@@ -227,7 +226,10 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 		switch p.Kind {
 		case "escrow":
 			desired, err := host.RenderProvisionedEscrow(c.input.configuration)
-			if err != nil || c.protectionEscrow.ValidateEscrowReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
+			if err != nil {
+				return errControllerChannel
+			}
+			if _, err := c.protectionEscrow.ValidateReceipt(p.Receipt, desired, p.Succeeded, now); err != nil {
 				return errControllerChannel
 			}
 		case "storage":
@@ -286,6 +288,22 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 		var p protectionResultEvent
 		if json.Unmarshal(frame.Document, &p) != nil || !p.Succeeded {
 			return errControllerChannel
+		}
+		if p.Kind == "escrow" {
+			desired, err := host.RenderProvisionedEscrow(c.input.configuration)
+			if err != nil || c.protectionPending != "escrow" || c.protectionCompleted != 0 {
+				return errControllerChannel
+			}
+			next, err := c.escrowChain.AcceptReceipt(c.protectionEscrow, p.Receipt, desired, c.claim, c.admission.Request.ExpiresAt, time.Now().UTC())
+			if err != nil {
+				return errControllerChannel
+			}
+			c.escrowChain = next
+			c.protectionEscrow, c.protectionPending = nil, ""
+			if next.Complete() {
+				c.protectionCompleted++
+			}
+			return nil
 		}
 		if p.Kind == "storage" && json.Unmarshal(p.Receipt, &c.storageReceipt) != nil {
 			return errControllerChannel

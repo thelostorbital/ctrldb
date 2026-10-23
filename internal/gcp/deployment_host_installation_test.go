@@ -194,3 +194,8 @@ func TestApprovedHostInstallerRecordsSafeSSHFailureThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-ssh-rejected"})
 }
+
+func TestApprovedHostInstallerRecordsSafeReadbackFailureThroughSDK(t *testing.T) {
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
+	runApprovedStorageFactory(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-readback-invalid"})
+}

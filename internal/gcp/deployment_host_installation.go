@@ -177,7 +177,8 @@ func (s *deploymentHostInstaller) install(ctx context.Context, executable, archi
 	if writeErr := s.journal.write("readback", struct {
 		Verification hosttransport.BootstrapVerification
 		Succeeded    bool
-	}{s.verification, err == nil}); writeErr != nil {
+		Failure      *hosttransport.SessionFailureEvidence `json:",omitempty"`
+	}{s.verification, err == nil, hosttransport.SessionFailure(err)}); writeErr != nil {
 		return writeErr
 	}
 	if err != nil {

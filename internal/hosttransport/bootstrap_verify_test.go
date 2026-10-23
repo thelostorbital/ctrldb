@@ -4,6 +4,8 @@ package hosttransport
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +42,18 @@ func TestBootstrapVerificationUsesPinnedReadOnlyCommand(t *testing.T) {
 				if err == nil || got != (BootstrapVerification{}) {
 					t.Fatal("uncertain verification returned evidence", err)
 				}
+				failure := SessionFailure(err)
+				want := map[string]string{
+					"wrong-hash": "verification-evidence", "wrong-count": "verification-evidence", "duplicate": "verification-evidence",
+					"overflow": "verification-output-limit", "failed-exit": "verification-exit", "wrong-host": "ssh-handshake",
+					"bad-receipt": "verification-request", "bad-key": "verification-request", "bad-stack": "verification-access", "canceled": "verification-request",
+				}[mode]
+				if !errors.Is(err, errBootstrap) || failure == nil || (want != "" && failure.Stage != want) {
+					t.Fatal("missing safe verification diagnostic", failure, err)
+				}
+				if mode == "stall" && !failure.TimedOut || mode == "canceled" && !failure.Canceled {
+					t.Fatal("lost cancellation classification", failure)
+				}
 				if mode == "bad-receipt" || mode == "bad-key" || mode == "bad-stack" || mode == "canceled" || mode == "wrong-host" {
 					select {
 					case <-commands:
@@ -60,6 +74,29 @@ func TestBootstrapVerificationUsesPinnedReadOnlyCommand(t *testing.T) {
 				t.Fatal("verification command scope")
 			}
 		})
+	}
+}
+
+func TestBootstrapVerificationFailureDoesNotRetainRemoteOutput(t *testing.T) {
+	for _, exitCode := range []uint32{0, 1} {
+		digest := strings.Repeat("a", 64)
+		conn, r, _, _ := bootstrapSSH(t, digest, "verify-secret", func(string) ([]byte, uint32) {
+			return []byte("SYNTHETIC_REMOTE_SECRET"), exitCode
+		})
+		receipt := BootstrapReceipt{"BootstrapResultV1", "installed", r.OperationID, "ctrldb-test", digest, true, true, true, time.Now().UTC(), r.SSH.ExpiresAt}
+		got, err := VerifyBootstrapInstallation(context.Background(), conn, r, receipt, strings.Repeat("b", 64), strings.Repeat("c", 64), 3)
+		failure := SessionFailure(err)
+		want := "verification-json"
+		if exitCode != 0 {
+			want = "verification-exit"
+		}
+		if err == nil || got != (BootstrapVerification{}) || failure == nil || failure.Stage != want {
+			t.Fatal("invalid remote response accepted or misclassified", got, failure, err)
+		}
+		raw, marshalErr := json.Marshal(failure)
+		if marshalErr != nil || strings.Contains(string(raw)+err.Error(), "SYNTHETIC_REMOTE_SECRET") {
+			t.Fatal("remote output retained in failure")
+		}
 	}
 }
 

@@ -290,6 +290,43 @@ func verifySuccessfulHostInstaller(t *testing.T, result *approvedDeploymentPrere
 		}
 		return
 	}
+	if state.Fault == "network-instance-access-install-readback-invalid" {
+		if installErr == nil || len(result.HostInstallation) != 0 {
+			t.Fatal("invalid readback claimed installation")
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("readback fixture did not finish")
+		}
+		records := result.provider.hostInstaller.journal.records
+		var readback struct {
+			Succeeded bool
+			Failure   *hosttransport.SessionFailureEvidence
+		}
+		data := records["readback"].data
+		if json.Unmarshal(data, &readback) != nil || readback.Succeeded || readback.Failure == nil || readback.Failure.Stage != "verification-json" || bytes.Contains(data, []byte("SYNTHETIC_REMOTE_SECRET")) {
+			t.Fatal("safe readback diagnostic not preserved", readback)
+		}
+		if len(records["receipt"].data) == 0 || len(records["verified"].data) != 0 {
+			t.Fatal("failed readback lost receipt or claimed completion")
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := result.installHost(context.Background(), f.Executable, f.Archive, f.Key); err == nil {
+			t.Fatal("failed readback replayed installation")
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatal("retry changed provider state")
+		}
+		return
+	}
 	if installErr != nil {
 		var stages []string
 		installer := result.provider.hostInstaller
@@ -394,6 +431,9 @@ func serveHostInstallation(raw net.Conn, cfg *ssh.ServerConfig, f *deploymentHos
 		response = hosttransport.BootstrapVerification{Schema: "HostInstallationVerificationV1", ManifestSHA256: values[0], PublicKeySHA256: values[1], SignatureSHA256: values[2], ResultSHA256: values[3], Files: f.Review.Files, SnapshotSHA256: strings.Repeat("e", 64)}
 	}
 	encoded, _ := json.Marshal(response)
+	if pass == 1 && conn.Permissions.Extensions["fault"] == "network-instance-access-install-readback-invalid" {
+		encoded = []byte("SYNTHETIC_REMOTE_SECRET")
+	}
 	if _, err = channel.Write(append(encoded, '\n')); err != nil {
 		return err
 	}

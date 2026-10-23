@@ -61,6 +61,22 @@ func ApplicationRotationEvidenceSigningBytes(raw []byte) []byte {
 	return append([]byte(applicationRotationEvidenceDomain), raw...)
 }
 
+// MatchesOriginal checks draft consistency against independently authenticated
+// original access history. It does not authenticate the supplied recovery report
+// or provider reads, verify a signature, or replace retained host custody.
+func (v ApplicationRotationControllerEvidence) MatchesOriginal(request ParsedApplicationRotationRequest, recovery ApplicationRotationRecoveryObservation, storage host.PBMStorageConfiguration, access host.AccessConfiguration, receipt AccessReceipt, now time.Time) bool {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return false
+	}
+	original, err := json.Marshal(receipt)
+	if err != nil {
+		return false
+	}
+	history := applicationAccessHistory{desired: access, receipt: receipt, digest: maintenanceDigest(original)}
+	return (applicationRotationEvidence{v, maintenanceDigest(raw)}).matches(request, recovery, storage, history, now)
+}
+
 func verifyApplicationRotationEvidenceEnvelope(root *os.Root, pin string, raw []byte) (applicationRotationEvidence, error) {
 	fail := func() (applicationRotationEvidence, error) {
 		return applicationRotationEvidence{}, ErrApplicationRotationRequest

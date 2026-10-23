@@ -160,8 +160,48 @@ func TestProductionMetadataClientIgnoresAmbientProxy(t *testing.T) {
 	c := metadataClient()
 	defer c.CloseIdleConnections()
 	tr := c.Transport.(*http.Transport)
-	if tr.Proxy != nil || !tr.DisableCompression || !tr.DisableKeepAlives || tr.MaxResponseHeaderBytes != 8192 || c.Timeout != 3*time.Second || c.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+	if tr.Proxy != nil || !tr.DisableCompression || tr.DisableKeepAlives || tr.MaxIdleConns != 2 || tr.MaxIdleConnsPerHost != 2 || tr.IdleConnTimeout != 30*time.Second || tr.MaxResponseHeaderBytes != 8192 || c.Timeout != 3*time.Second || c.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
 		t.Fatal("metadata transport permits ambient routing or unbounded responses")
+	}
+}
+
+func TestMetadataConnectionReuseStillReadsFreshIdentityBeforeClaim(t *testing.T) {
+	root, request, key, now := fixture(t)
+	values := fixtureMetadataValues()
+	var calls, dials atomic.Int32
+	var changed atomic.Bool
+	client := wireMetadataClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Metadata-Flavor", "Google")
+		value := values[r.URL.Path]
+		if changed.Load() && r.URL.Path == "/computeMetadata/v1/instance/id" {
+			value = "1234567890123456790"
+		}
+		_, _ = io.WriteString(w, value)
+	})
+	transport := client.Transport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		dials.Add(1)
+		return dial(ctx, network, address)
+	}
+	for range 2 {
+		if err := verifyHostIdentity(context.Background(), client, request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 10 || dials.Load() != 1 {
+		t.Fatalf("wanted ten fresh reads on one connection, got %d reads and %d connections", calls.Load(), dials.Load())
+	}
+	changed.Store(true)
+	if claim, err := acquireOnHost(context.Background(), root, request, key, now, client); err == nil || claim != nil {
+		t.Fatal("reused connection concealed changed identity")
+	}
+	if calls.Load() != 14 || dials.Load() != 1 {
+		t.Fatal("drift was not checked over the original connection")
+	}
+	if _, err := root.Lstat(claimName); !os.IsNotExist(err) {
+		t.Fatal("changed identity created a claim")
 	}
 }
 func TestHostAcquireRefusesUnsupportedRuntime(t *testing.T) {

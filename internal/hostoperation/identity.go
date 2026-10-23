@@ -22,8 +22,11 @@ var errHostIdentity = errors.New("local GCE identity unavailable or differs from
 func metadataClient() *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
-			DialContext:       (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
-			DisableKeepAlives: true, DisableCompression: true,
+			DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
+			// Reuse the connection, never identity responses. Every validation
+			// still reads all metadata and applies the original request deadline.
+			MaxIdleConns: 2, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second,
+			DisableCompression:    true,
 			ResponseHeaderTimeout: 2 * time.Second, MaxResponseHeaderBytes: 8192,
 		},
 		Timeout:       3 * time.Second,

@@ -141,6 +141,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 	}()
 	previous, until := c.admission.ObservedAt, c.admission.ValidUntil
 	for sequence := uint64(1); sequence != 0; sequence++ {
+		refreshStarted := time.Now()
 		proof, err := c.refresh(ctx, authority, frames, sequence, previous, until)
 		if errors.Is(err, errRestoreComplete) {
 			return nil
@@ -148,17 +149,24 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 		if err != nil {
 			return errControllerOwnership
 		}
+		refreshDuration := time.Since(refreshStarted)
 		previous, until = proof.ObservedAt, proof.ValidUntil
 		if c.dispatchNextProtection(ctx, authority, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
 			return errControllerOwnership
 		}
 		work.start(ctx, c.backupState)
-		delay := time.Until(until) / 2
-		if delay > 10*time.Second {
-			delay = 10 * time.Second
-		}
-		if delay <= 0 {
+		remaining := time.Until(until)
+		if remaining <= 0 {
 			return errControllerOwnership
+		}
+		// Provider reads, signing and acknowledgement consume the signed window.
+		// Reserve twice the last exchange duration before sleeping; a shortened
+		// window may require immediate renewal. This is scheduling only: refresh
+		// remains bounded by the previous proof's unchanged expiry and performs
+		// every original authority check, even when that bound cannot be met.
+		delay := time.Duration(0)
+		if refreshDuration < remaining/2 {
+			delay = min(10*time.Second, remaining/2, remaining-2*refreshDuration)
 		}
 		timer := time.NewTimer(delay)
 		waiting := true

@@ -20,6 +20,12 @@ native claim acquisition. Expired evidence is rejected even if setup time remain
 After admission, signed ownership expiry controls the stream; the setup window
 does not extend an existing claim or permit initialization without admission.
 
+The controller schedules the next ownership renewal earlier when the previous
+exchange consumed much of the remaining signed window. Every renewal still
+requires fresh authority and must finish before the previous proof expires.
+If provider latency prevents that, the stream closes and the claim remains
+available for investigation; the controller does not resume the failed session.
+
 ## Existing stack refusal
 
 After verifying the archive and request, the installer refuses any existing
@@ -231,8 +237,9 @@ caller is canceled; an uncertain outcome stays uncertain.
 
 The provisioning controller supplies provider verification and installs the
 signed automation configuration during activation. It must prove current
-process custody, exclusive operation ownership, storage protection, deletion/overwrite denial,
-budget and absence of conflicting work. A test authority or saved configuration
+process custody, exclusive operation ownership, storage protection,
+deletion/overwrite denial, budget and absence of conflicting work.
+A test authority or saved configuration
 is insufficient. Dispatch acknowledgement is not agent execution, backup
 completion, cleanup safety or restoration proof. No live dispatch is claimed.
 

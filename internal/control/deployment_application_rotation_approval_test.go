@@ -159,9 +159,12 @@ func TestApplicationRotationPreparationApprovalBindsExactConsentAndDetachesRevie
 }
 
 func TestApplicationRotationPreparationStageRequiresLiveMatchingOwner(t *testing.T) {
-	for _, fault := range []string{"none", "foreign approval", "no owner", "canceled", "expired", "deadline", "lost", "stopped", "expires during work"} {
+	for _, fault := range []string{"none", "full lifecycle", "foreign approval", "no owner", "canceled", "expired", "deadline", "lost", "stopped", "expires during work"} {
 		t.Run(fault, func(t *testing.T) {
 			a, r := rotationPreparationApprovalFixture(t)
+			if fault == "full lifecycle" {
+				a, r = rotationLifecycleApprovalFixture(t)
+			}
 			clock := &coordinatorClock{now: r.CreatedAt.Add(time.Second)}
 			store, err := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(clock.Now), r.Environment)
 			if err != nil {
@@ -227,5 +230,215 @@ func TestApplicationRotationPreparationStageRequiresLiveMatchingOwner(t *testing
 				t.Fatal("unsafe work admitted", err, called)
 			}
 		})
+	}
+}
+
+func rotationLifecycleApprovalFixture(t *testing.T) (DeploymentApproval, hostoperation.ApplicationRotationReview) {
+	t.Helper()
+	_, r := rotationPreparationApprovalFixture(t)
+	r.Schema = "ApplicationRotationReviewV2"
+	r.ValidUntil = r.CreatedAt.Add(2 * time.Hour)
+	r.Lifecycle = &hostoperation.ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 1800, RetirementMode: "after-grace", GraceHours: 24, HealthTimeoutSeconds: 300, HealthChecks: []hostoperation.ApplicationRotationHealthCheck{{Name: "application", URL: "https://app.example.invalid/health", Expect: 200}}}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := hashJSON(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := PrepareApplicationRotationApproval(raw, r.OperationID, r.Account, digest, r.Environment, r.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, r
+}
+
+func TestApplicationRotationLifecycleConsentCannotWidenPreparation(t *testing.T) {
+	prep, _ := rotationPreparationApprovalFixture(t)
+	full, r := rotationLifecycleApprovalFixture(t)
+	if bytes.Contains(prep.PlanJSON(), []byte(`"lifecycle"`)) {
+		t.Fatal("V1 canonical bytes changed")
+	}
+	if _, err := prep.ReviewedApplicationRotation(); err == nil {
+		t.Fatal("preparation authorizes lifecycle")
+	}
+	if _, err := full.ReviewedApplicationRotationPreparation(); err == nil {
+		t.Fatal("full lifecycle passed preparation-only API")
+	}
+	if _, err := PrepareApplicationRotationApproval(prep.PlanJSON(), prep.record.OperationID, prep.record.Account, prep.record.PlanDocumentSHA256, prep.record.Environment, prep.record.ApprovedAt); err == nil {
+		t.Fatal("V1 widened to lifecycle")
+	}
+	if _, err := PrepareApplicationRotationPreparationApproval(full.PlanJSON(), r.OperationID, r.Account, full.record.PlanDocumentSHA256, r.Environment, r.CreatedAt); err == nil {
+		t.Fatal("V2 silently narrowed")
+	}
+	parsed, err := ParseDeploymentApproval(full.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached, err := parsed.ReviewedApplicationRotation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached.Lifecycle.HealthChecks[0].URL = "https://other.example.invalid/health"
+	detached.Lifecycle.GraceHours = 0
+	again, err := parsed.ReviewedApplicationRotation()
+	if err != nil || again.Lifecycle.HealthChecks[0].URL != r.Lifecycle.HealthChecks[0].URL || again.Lifecycle.GraceHours != 24 {
+		t.Fatal("review aliases consent", err)
+	}
+	for _, change := range []string{"policy", "steps", "schema", "lifetime"} {
+		record := full.record
+		switch change {
+		case "policy":
+			record.Plan = bytes.Replace(record.Plan, []byte(`"allowIdle":false`), []byte(`"allowIdle":true`), 1)
+		case "steps":
+			record.StepsSHA256 = prep.record.StepsSHA256
+		case "schema":
+			record.Plan = bytes.Replace(record.Plan, []byte("ApplicationRotationReviewV2"), []byte("ApplicationRotationReviewV1"), 1)
+		case "lifetime":
+			record.ValidUntil = record.ValidUntil.Add(time.Second)
+		}
+		raw, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseDeploymentApproval(raw); err == nil {
+			t.Fatal("changed lifecycle retained consent", change)
+		}
+	}
+
+}
+
+func TestApplicationRotationLifecyclePolicyRejectsIncompleteOrUnsupportedConsent(t *testing.T) {
+	full, original := rotationLifecycleApprovalFixture(t)
+	mutations := map[string]func(*hostoperation.ApplicationRotationReview){
+		"missing policy":      func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle = nil },
+		"policy on V1":        func(r *hostoperation.ApplicationRotationReview) { r.Schema = "ApplicationRotationReviewV1" },
+		"unknown schema":      func(r *hostoperation.ApplicationRotationReview) { r.Schema = "ApplicationRotationReviewV3" },
+		"restart command":     func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.RestartMode = "command" },
+		"restart endpoint":    func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.RestartMode = "orchestrator" },
+		"missing wait":        func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.WaitForRestartSeconds = 0 },
+		"short wait":          func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.WaitForRestartSeconds = 29 },
+		"long wait":           func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.WaitForRestartSeconds = 3601 },
+		"missing retirement":  func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.RetirementMode = "" },
+		"destroy":             func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.RetirementMode = "destroy" },
+		"missing grace":       func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.GraceHours = 0 },
+		"unsupported grace":   func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.GraceHours = 48 },
+		"lock now with grace": func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.RetirementMode = "lock-now" },
+		"missing health":      func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.HealthChecks = nil },
+		"duplicate health": func(r *hostoperation.ApplicationRotationReview) {
+			r.Lifecycle.HealthChecks = append(r.Lifecycle.HealthChecks, r.Lifecycle.HealthChecks[0])
+		},
+		"health no timeout":   func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.HealthTimeoutSeconds = 0 },
+		"health long timeout": func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.HealthTimeoutSeconds = 301 },
+		"health wrong status": func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.HealthChecks[0].Expect = 302 },
+		"health invalid name": func(r *hostoperation.ApplicationRotationReview) { r.Lifecycle.HealthChecks[0].Name = "bad name" },
+		"short lifetime":      func(r *hostoperation.ApplicationRotationReview) { r.ValidUntil = r.CreatedAt.Add(time.Hour) },
+		"long lifetime": func(r *hostoperation.ApplicationRotationReview) {
+			r.ValidUntil = r.CreatedAt.Add(4*time.Hour + time.Nanosecond)
+		},
+	}
+	for name, change := range mutations {
+		t.Run(name, func(t *testing.T) {
+			r, err := full.ReviewedApplicationRotation()
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(&r)
+			raw, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := hostoperation.ParseApplicationRotationReview(raw, original.CreatedAt); err == nil {
+				t.Fatal("invalid policy accepted")
+			}
+		})
+	}
+	for _, target := range []string{"http://app.example.invalid/health", "https://user:password@app.example.invalid/health", "https://app.example.invalid/health?token=secret", "https://app.example.invalid/health?", "https://app.example.invalid/health#fragment", "https://app.example.invalid/health#", "https://app.example.invalid/%68ealth", "https:///health", "https://app.example.invalid/health\\bad", "https://app.example.invalid/health bad"} {
+		r, err := full.ReviewedApplicationRotation()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Lifecycle.HealthChecks[0].URL = target
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hostoperation.ParseApplicationRotationReview(raw, r.CreatedAt); err == nil {
+			t.Fatal("unsafe health target accepted")
+		}
+	}
+	for _, raw := range [][]byte{
+		bytes.Replace(full.PlanJSON(), []byte(`"allowIdle":false,`), nil, 1),
+		bytes.Replace(full.PlanJSON(), []byte(`"allowIdle":false`), []byte(`"allowIdle":false,"allowIdle":true`), 1),
+		bytes.Replace(full.PlanJSON(), []byte(`"restartMode":"manual"`), []byte(`"restartMode":"manual","unknown":true`), 1),
+	} {
+		if _, err := hostoperation.ParseApplicationRotationReview(raw, original.CreatedAt); err == nil {
+			t.Fatal("noncanonical policy accepted")
+		}
+	}
+	// Immediate retirement and idle consumers each require changed reviewed bytes.
+	r, err := full.ReviewedApplicationRotation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Lifecycle.RetirementMode = "lock-now"
+	r.Lifecycle.GraceHours = 0
+	r.Lifecycle.AllowIdle = true
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := hashJSON(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareApplicationRotationApproval(raw, r.OperationID, r.Account, full.record.PlanDocumentSHA256, r.Environment, r.CreatedAt); err == nil {
+		t.Fatal("changed policy reused earlier review hash")
+	}
+	immediate, err := PrepareApplicationRotationApproval(raw, r.OperationID, r.Account, digest, r.Environment, r.CreatedAt)
+	if err != nil || immediate.record.ApprovalSHA256 == full.record.ApprovalSHA256 {
+		t.Fatal("explicit immediate/idle policy", err)
+	}
+}
+
+func TestApplicationRotationLifecyclePolicyTimeBoundaries(t *testing.T) {
+	full, original := rotationLifecycleApprovalFixture(t)
+	for _, wait := range []int{30, 3600} {
+		for _, health := range []int{1, 300} {
+			for _, maximum := range []bool{false, true} {
+				r, err := full.ReviewedApplicationRotation()
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.Lifecycle.WaitForRestartSeconds = wait
+				r.Lifecycle.HealthTimeoutSeconds = health
+				duration := time.Duration(2*wait+health)*time.Second + 7*time.Minute
+				if maximum {
+					duration = 4 * time.Hour
+				}
+				r.ValidUntil = r.CreatedAt.Add(duration)
+				raw, err := json.Marshal(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := hostoperation.ParseApplicationRotationReview(raw, original.CreatedAt); err != nil {
+					t.Fatal("valid time boundary", err)
+				}
+				if _, err := hostoperation.ParseApplicationRotationReview(raw, r.ValidUntil); err == nil {
+					t.Fatal("expired review accepted")
+				}
+				if !maximum {
+					r.ValidUntil = r.ValidUntil.Add(-time.Nanosecond)
+					raw, err = json.Marshal(r)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := hostoperation.ParseApplicationRotationReview(raw, original.CreatedAt); err == nil {
+						t.Fatal("insufficient time accepted")
+					}
+				}
+			}
+		}
 	}
 }

@@ -14,7 +14,7 @@ import (
 var rotationReviewAccount = regexp.MustCompile(`^[^[:space:]@]+@[^[:space:]@]+$`)
 var rotationReviewEnvironment = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// ParseApplicationRotationReview validates canonical preparatory review evidence
+// ParseApplicationRotationReview validates canonical rotation review evidence
 // before ownership acquisition. It grants no mutation authority and does not
 // authenticate the observation: admission must still bind original history and
 // independently refresh ownership, database, protection and secret state.
@@ -43,10 +43,14 @@ func ParseApplicationRotationReview(raw []byte, now time.Time) (ApplicationRotat
 			return fail()
 		}
 	}
-	if v.Schema != "ApplicationRotationReviewV1" || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.ApplyOperationID) || v.OperationID == v.ApplyOperationID || !v.Observation.Resources.valid() || v.Profile == "" || len(v.Profile) > 31 || (v.ActiveUser != v.Profile+"-a" && v.ActiveUser != v.Profile+"-b") || (v.StandbyUser != v.Profile+"-a" && v.StandbyUser != v.Profile+"-b") || v.ActiveUser == v.StandbyUser || v.Secret != "projects/"+v.Observation.Resources.Project+"/secrets/ctrldb-"+v.Environment+"-app-"+v.Profile {
+	if !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.ApplyOperationID) || v.OperationID == v.ApplyOperationID || !v.Observation.Resources.valid() || v.Profile == "" || len(v.Profile) > 31 || (v.ActiveUser != v.Profile+"-a" && v.ActiveUser != v.Profile+"-b") || (v.StandbyUser != v.Profile+"-a" && v.StandbyUser != v.Profile+"-b") || v.ActiveUser == v.StandbyUser || v.Secret != "projects/"+v.Observation.Resources.Project+"/secrets/ctrldb-"+v.Environment+"-app-"+v.Profile {
 		return fail()
 	}
-	if v.CreatedAt.IsZero() || v.CreatedAt.Location() != time.UTC || v.ValidUntil.Location() != time.UTC || !v.CreatedAt.Before(v.ValidUntil) || v.ValidUntil.After(v.CreatedAt.Add(30*time.Minute)) || now.Before(v.CreatedAt) || !now.Before(v.ValidUntil) {
+	lifetime, ok := rotationReviewLifetime(v)
+	if !ok {
+		return fail()
+	}
+	if v.CreatedAt.IsZero() || v.CreatedAt.Location() != time.UTC || v.ValidUntil.Location() != time.UTC || !v.CreatedAt.Before(v.ValidUntil) || v.ValidUntil.After(v.CreatedAt.Add(lifetime)) || now.Before(v.CreatedAt) || !now.Before(v.ValidUntil) {
 		return fail()
 	}
 	o := v.Observation

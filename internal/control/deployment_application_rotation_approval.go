@@ -19,18 +19,34 @@ import (
 // outside this contract. Approval does not authenticate historical observations
 // or establish live recovery, host exclusion or a durable mutation intent.
 func PrepareApplicationRotationPreparationApproval(review []byte, operation, account, approvedHash, environment string, at time.Time) (DeploymentApproval, error) {
+	return prepareApplicationRotationApproval(review, operation, account, approvedHash, environment, at, "ApplicationRotationReviewV1")
+}
+
+// PrepareApplicationRotationApproval binds the complete V2 lifecycle, including
+// publication, manual restart, connection convergence, retirement and recovery.
+// It does not supply native custody, execute work, or authorize a future reaper
+// without an independently verified, durable delegation.
+func PrepareApplicationRotationApproval(review []byte, operation, account, approvedHash, environment string, at time.Time) (DeploymentApproval, error) {
+	return prepareApplicationRotationApproval(review, operation, account, approvedHash, environment, at, "ApplicationRotationReviewV2")
+}
+
+func prepareApplicationRotationApproval(review []byte, operation, account, approvedHash, environment string, at time.Time, schema string) (DeploymentApproval, error) {
 	fail := func() (DeploymentApproval, error) {
-		return DeploymentApproval{}, invalidBootstrapRecord("application rotation preparation approval binding")
+		return DeploymentApproval{}, invalidBootstrapRecord("application rotation approval binding")
 	}
 	r, err := hostoperation.ParseApplicationRotationReview(review, at)
-	if err != nil {
+	if err != nil || r.Schema != schema {
 		return fail()
 	}
 	digest, err := hashJSON(json.RawMessage(review))
 	if err != nil || !validUTC(at) || operation != r.OperationID || !operationIDPattern.MatchString(operation) || !validPrincipal(account) || account != r.Account || approvedHash != digest || environment != r.Environment {
 		return fail()
 	}
-	stepsHash, err := hashJSON([]string{"verify-original-custody", "refresh-recovery-and-secret-state", "prepare-idle-application-slot", "verify-prepared-credential"})
+	steps := []string{"verify-original-custody", "refresh-recovery-and-secret-state", "prepare-idle-application-slot", "verify-prepared-credential"}
+	if schema == "ApplicationRotationReviewV2" {
+		steps = append(steps, "publish-prepared-secret-version", "confirm-manual-consumer-restart", "verify-two-connection-samples-30-seconds-apart", "retire-old-slot-with-reviewed-policy", "disable-old-secret-version-without-destroying", "verify-application-health-and-new-pitr", "record-active-slot-and-update-documentation", "preserve-live-state-derived-rollback")
+	}
+	stepsHash, err := hashJSON(steps)
 	if err != nil {
 		return fail()
 	}
@@ -49,10 +65,20 @@ func PrepareApplicationRotationPreparationApproval(review []byte, operation, acc
 // ReviewedApplicationRotationPreparation returns a detached, validated review.
 // No other deployment capability accepts this preparation approval.
 func (a DeploymentApproval) ReviewedApplicationRotationPreparation() (hostoperation.ApplicationRotationReview, error) {
+	return a.reviewedApplicationRotation("ApplicationRotationReviewV1")
+}
+
+// ReviewedApplicationRotation returns detached full-lifecycle consent. A V1
+// preparation approval is never sufficient for this accessor.
+func (a DeploymentApproval) ReviewedApplicationRotation() (hostoperation.ApplicationRotationReview, error) {
+	return a.reviewedApplicationRotation("ApplicationRotationReviewV2")
+}
+
+func (a DeploymentApproval) reviewedApplicationRotation(schema string) (hostoperation.ApplicationRotationReview, error) {
 	fail := func() (hostoperation.ApplicationRotationReview, error) {
-		return hostoperation.ApplicationRotationReview{}, invalidBootstrapRecord("reviewed application rotation preparation changed")
+		return hostoperation.ApplicationRotationReview{}, invalidBootstrapRecord("reviewed application rotation changed")
 	}
-	if a.record.WorkflowID != domain.ApplicationRotationWorkflowID || a.rotation == nil || !a.ValidAt(a.record.ApprovedAt) {
+	if a.record.WorkflowID != domain.ApplicationRotationWorkflowID || a.rotation == nil || a.rotation.Schema != schema || !a.ValidAt(a.record.ApprovedAt) {
 		return fail()
 	}
 	raw, err := json.Marshal(*a.rotation)

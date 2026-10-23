@@ -193,7 +193,11 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
 			return fail()
 		}
-		expected, err := PrepareApplicationRotationPreparationApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
+		review, err := hostoperation.ParseApplicationRotationReview(r.Plan, r.ApprovedAt)
+		if err != nil {
+			return fail()
+		}
+		expected, err := prepareApplicationRotationApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt, review.Schema)
 		if err != nil || !bytes.Equal(expected.document, raw) {
 			return fail()
 		}

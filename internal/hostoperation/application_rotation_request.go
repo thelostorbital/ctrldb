@@ -25,24 +25,26 @@ const ApplicationRotationRequestLifetime = 2 * time.Minute
 // ApplicationRotationReview identifies the original deployment and the one
 // profile to rotate. Observation is review evidence, not a live database read.
 // Protection and secret metadata must be independently refreshed by admission.
-// This preparatory protocol neither publishes a secret nor authorizes retirement.
+// V1 covers preparation only; V2 also binds an explicit lifecycle policy.
+// Neither review replaces live admission or grants mutation authority by itself.
 type ApplicationRotationReview struct {
-	Schema                string                      `json:"schema"`
-	Account               string                      `json:"account"`
-	Environment           string                      `json:"environment"`
-	OperationID           string                      `json:"operationId"`
-	ApplyOperationID      string                      `json:"applyOperationId"`
-	ApplyCompletionSHA256 string                      `json:"applyCompletionSHA256"`
-	EnrollmentSHA256      string                      `json:"enrollmentSHA256"`
-	Profile               string                      `json:"profile"`
-	ActiveUser            string                      `json:"activeUser"`
-	StandbyUser           string                      `json:"standbyUser"`
-	Secret                string                      `json:"secret"`
-	SecretMetadataSHA256  string                      `json:"secretMetadataSHA256"`
-	ProtectionSHA256      string                      `json:"protectionSHA256"`
-	Observation           ApplicationUsersObservation `json:"observation"`
-	CreatedAt             time.Time                   `json:"createdAt"`
-	ValidUntil            time.Time                   `json:"validUntil"`
+	Schema                string                        `json:"schema"`
+	Account               string                        `json:"account"`
+	Environment           string                        `json:"environment"`
+	OperationID           string                        `json:"operationId"`
+	ApplyOperationID      string                        `json:"applyOperationId"`
+	ApplyCompletionSHA256 string                        `json:"applyCompletionSHA256"`
+	EnrollmentSHA256      string                        `json:"enrollmentSHA256"`
+	Profile               string                        `json:"profile"`
+	ActiveUser            string                        `json:"activeUser"`
+	StandbyUser           string                        `json:"standbyUser"`
+	Secret                string                        `json:"secret"`
+	SecretMetadataSHA256  string                        `json:"secretMetadataSHA256"`
+	ProtectionSHA256      string                        `json:"protectionSHA256"`
+	Observation           ApplicationUsersObservation   `json:"observation"`
+	CreatedAt             time.Time                     `json:"createdAt"`
+	ValidUntil            time.Time                     `json:"validUntil"`
+	Lifecycle             *ApplicationRotationLifecycle `json:"lifecycle,omitempty"`
 }
 
 // ApplicationRotationRequest carries a fresh ownership snapshot authenticated

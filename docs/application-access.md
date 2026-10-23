@@ -350,6 +350,31 @@ fsynced and checked by content and inode; a partial record or a reopened session
 cannot authorize replay. The replacement password remains private in memory
 and is released on refusal or closure. No password is written to this journal.
 
+Full lifecycle consent has a separate `ApplicationRotationReviewV2` contract.
+It binds manual restart, an explicit idle-consumer choice, restart/convergence
+wait limits, retirement mode, and one to eight named HTTPS health checks expecting
+200. Supported retirement policies are the documented 24-hour grace or an
+explicit immediate lock. Other grace periods and automated hooks are not yet
+supported by this contract. Queries, fragments, user information and escaped
+health URLs are rejected; the execution layer must still verify destinations
+and TLS without forwarding credentials or following redirects.
+
+The V2 review permits waits from 30 seconds to one hour per phase, a health
+budget from one to 300 seconds, and an interactive approval lasting at most four
+hours. Its lifetime must cover both waits, health verification and the seven
+minutes budgeted for preparation, proof, publication and retirement. The
+24-hour grace does not extend this approval: delayed locking still needs a
+separate durable, narrowly scoped reaper delegation. The approved steps include
+two connection samples 30 seconds apart, disabling (never destroying) the old
+secret version, subsequent health/PITR verification, active-slot documentation
+and recovery derived from live state.
+
+V1 preparation reviews retain their existing canonical bytes and 30-minute
+maximum lifetime. Preparation and full-lifecycle approvals have distinct
+constructors and accessors; neither silently changes the other's scope.
+The existing preparation transport rejects V2 approvals. Connecting full
+lifecycle consent to execution and enforcing its policy remain unfinished.
+
 These paths have local tests, including authenticated SSH fixtures and
 cancellation/race checks. They do not constitute successful native Linux or
 live GCP rotation acceptance. The signed stream still exposes only read checks;

@@ -40,7 +40,7 @@ func rotationUserFixture(user ApplicationUser, locked bool, uuid byte) bson.D {
 func rotationPreparationFixture(t *testing.T) ApplicationRotationPreparation {
 	t.Helper()
 	active := ApplicationUser{Name: "example-a", Role: "readWrite", Databases: []string{"example_app"}, OperationID: "op-original"}
-	standby := ApplicationUser{Name: "example-b", Role: "readWrite", Databases: []string{"example_app"}, OperationID: "op-standby-create"}
+	standby := ApplicationUser{Name: "example-b", Role: "readWrite", Databases: []string{"example_app"}, OperationID: "op-original"}
 	read := func(user ApplicationUser, locked bool, uuid byte) ApplicationUserState {
 		raw, err := bson.Marshal(userStateReply(rotationUserFixture(user, locked, uuid)))
 		if err != nil {
@@ -52,7 +52,7 @@ func rotationPreparationFixture(t *testing.T) ApplicationRotationPreparation {
 		}
 		return state
 	}
-	return ApplicationRotationPreparation{"op-rotate", active, standby, read(active, false, 1), read(standby, true, 2)}
+	return ApplicationRotationPreparation{"op-rotate", []ApplicationUser{active, standby}, active, standby, read(active, false, 1), read(standby, true, 2)}
 }
 
 func TestRotationPreparationRejectsInvalidPair(t *testing.T) {
@@ -88,7 +88,7 @@ func TestRotationPreparationRejectsInvalidPair(t *testing.T) {
 }
 
 func TestRotationPreparationSingleGuardedMutation(t *testing.T) {
-	scenarios := []string{"success", "before-refused", "revalidation-refused", "authority-lost-after-update", "cancel-after-update", "ownership-drift", "uuid-drift", "standby-in-use", "standby-used-after-intent", "update-refused", "lost-ack", "write-concern", "after-locked", "after-replaced", "active-drift-after", "record-refused", "cancel-after-intent", "stale-plan", "nil-authority"}
+	scenarios := []string{"success", "before-refused", "revalidation-refused", "authority-lost-after-update", "cancel-after-update", "ownership-drift", "uuid-drift", "standby-in-use", "standby-used-after-intent", "update-refused", "lost-ack", "write-concern", "after-locked", "after-replaced", "active-drift-after", "record-refused", "cancel-after-intent", "stale-plan", "nil-authority", "root-session", "unexpected-user", "admin-drift-after-intent", "cancel-before-update"}
 	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
 			desired := rotationPreparationFixture(t)
@@ -113,13 +113,17 @@ func TestRotationPreparationSingleGuardedMutation(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var writes, queries, connectionQueries atomic.Int32
-			var updated atomic.Bool
+			var updated, intentRecorded atomic.Bool
 			beforeCount, validationCount, recordCount := 0, 0, 0
 			var recordedIntent ApplicationRotationPrepareIntent
 			authority := &prepareAuthorityFixture{
 				before: func(intent ApplicationRotationPrepareIntent) error {
 					beforeCount++
+					intentRecorded.Store(true)
 					recordedIntent = intent
+					if intent.AdministrativeBoundary.InventorySHA256 == "" || intent.AdministrativeBoundary.OperationID != desired.Active.OperationID || intent.AdministrativeBoundary.ObservedAt.After(intent.StartedAt) || !intent.StartedAt.Before(intent.AdministrativeBoundary.ValidUntil) {
+						t.Error("missing administrative boundary in durable intent")
+					}
 					if beforeCount != 1 || intent.OperationID != desired.OperationID || !sameApplicationUserState(intent.Active, desired.ActiveBefore) || !sameApplicationUserState(intent.Standby, desired.StandbyBefore) {
 						t.Error("wrong durable intent")
 					}
@@ -141,13 +145,16 @@ func TestRotationPreparationSingleGuardedMutation(t *testing.T) {
 				},
 				revalidate: func(intent ApplicationRotationPrepareIntent) error {
 					validationCount++
+					if scenario == "cancel-before-update" && validationCount == 2 {
+						cancel()
+					}
 					if intent != recordedIntent {
 						t.Error("intent changed")
 					}
-					if scenario == "cancel-after-update" && validationCount == 2 {
+					if scenario == "cancel-after-update" && validationCount == 3 {
 						cancel()
 					}
-					if scenario == "revalidation-refused" || scenario == "authority-lost-after-update" && validationCount == 2 {
+					if scenario == "revalidation-refused" || scenario == "authority-lost-after-update" && validationCount == 3 {
 						return errors.New("lost authority")
 					}
 					return nil
@@ -169,11 +176,29 @@ func TestRotationPreparationSingleGuardedMutation(t *testing.T) {
 				name := fields[0].Key()
 				switch name {
 				case "usersInfo":
-					count := queries.Add(1)
+					if boolean(command.Lookup("usersInfo", "forAllDBs"), true) {
+						rows := []bson.D{adminBoundaryUser("rootAdmin", 10), adminBoundaryUser("pbmUser", 11), rotationUserFixture(desired.Active, false, 1), rotationUserFixture(desired.Standby, !updated.Load(), 2)}
+						if scenario == "unexpected-user" {
+							rows = append(rows, adminBoundaryUser("foreign", 12))
+						}
+						return adminBoundaryInventory(rows...), true
+					}
 					user := command.Lookup("usersInfo", "user").StringValue()
+					if user == "rootAdmin" || user == "pbmUser" {
+						uuid := byte(10)
+						if user == "pbmUser" {
+							uuid = 11
+						}
+						row := adminBoundaryUser(user, uuid)
+						if scenario == "admin-drift-after-intent" && intentRecorded.Load() {
+							row = replaceUserField(row, "inheritedRoles", bson.A{})
+						}
+						return userStateReply(row), true
+					}
+					queries.Add(1)
 					if user == desired.Active.Name {
 						row := rotationUserFixture(desired.Active, false, 1)
-						if scenario == "ownership-drift" && count >= 3 || scenario == "active-drift-after" && updated.Load() {
+						if scenario == "ownership-drift" && intentRecorded.Load() || scenario == "active-drift-after" && updated.Load() {
 							row = replaceUserField(row, "customData", bson.D{{Key: "ctrldbOperation", Value: "op-other"}})
 						}
 						return userStateReply(row), true
@@ -187,13 +212,18 @@ func TestRotationPreparationSingleGuardedMutation(t *testing.T) {
 					if scenario == "after-locked" {
 						locked = true
 					}
-					if scenario == "uuid-drift" && count >= 3 || scenario == "after-replaced" && updated.Load() {
+					if scenario == "uuid-drift" && intentRecorded.Load() || scenario == "after-replaced" && updated.Load() {
 						uuid = 3
 					}
 					return userStateReply(rotationUserFixture(desired.Standby, locked, uuid)), true
+				case "rolesInfo":
+					return bson.D{{Key: "ok", Value: 1}, {Key: "roles", Value: bson.A{adminBoundaryRole()}}}, true
 				case "aggregate":
 					count := connectionQueries.Add(1)
 					rows := bson.A{}
+					if scenario == "root-session" {
+						rows = append(rows, connectionRow(12, false, effectiveUser("rootAdmin", "admin")))
+					}
 					if scenario == "standby-in-use" || scenario == "standby-used-after-intent" && count >= 2 {
 						rows = append(rows, connectionRow(11, false, effectiveUser(desired.Standby.Name, "admin")))
 					}

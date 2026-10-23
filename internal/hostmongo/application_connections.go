@@ -54,6 +54,15 @@ func observeApplicationConnections(ctx context.Context, admin *mongo.Database, i
 	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || !applicationUser.MatchString(user) {
 		return result, errApplicationAccess
 	}
+	return observeNamedUserConnections(ctx, admin, id, user)
+}
+
+// Internal callers may also inspect rootAdmin. The public application observer
+// continues to reject administrator names. This is a snapshot, not a lock.
+func observeNamedUserConnections(ctx context.Context, admin *mongo.Database, id Identity, user string) (result ApplicationConnections, err error) {
+	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || (!applicationUser.MatchString(user) && user != "rootAdmin") {
+		return result, errApplicationAccess
+	}
 	result = ApplicationConnections{ReplicaSet: id.ReplicaSet, Node: id.MemberDNS, User: user, AuthDB: "admin", StartedAt: time.Now().UTC()}
 	// MongoDB 8.0 documents effectiveUsers as {user, db} entries. Exclude
 	// separate idle-session/cursor records so they cannot inflate connections.

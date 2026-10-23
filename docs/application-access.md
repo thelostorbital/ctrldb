@@ -330,6 +330,17 @@ caller submits the envelope through the same session's signed
 `controller-evidence` command, which independently checks the host's retained
 recovery report. Signing does not transmit the command by itself.
 
+The guarded standby-password primitive now checks the complete user inventory
+before durable admission and again before its single update. It requires only
+the enrolled application pairs and the installed `rootAdmin`/`pbmUser`, scoped
+application privileges, SCRAM-SHA-256, the original administrator ownership,
+loopback-only administrator restrictions, the exact PBM custom role and no
+active or idle `rootAdmin` connection. Two passes must agree, and the inventory
+digest is part of the mutation intent. These are read snapshots, not an exclusive
+lock. The authority must still retain the operation/host gate and trusted runtime
+through the mutation. As accepted by the security model, a human with host root
+can bypass tool controls; this path cannot isolate itself from arbitrary root.
+
 These paths have local tests, including authenticated SSH fixtures and
 cancellation/race checks. They do not constitute successful native Linux or
 live GCP rotation acceptance. Administrative exclusion, durable mutation

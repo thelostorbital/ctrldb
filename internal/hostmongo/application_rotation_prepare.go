@@ -17,10 +17,12 @@ import (
 )
 
 // ApplicationRotationPreparation names the two previously observed, owned
-// slots. Missing standby users require a separate reviewed creation operation.
+// slots and the complete enrolled application-user inventory. Missing standby
+// users require a separate reviewed creation operation.
 // This input alone grants no authority and contains no password.
 type ApplicationRotationPreparation struct {
 	OperationID   string               `json:"operationId"`
+	Users         []ApplicationUser    `json:"users"`
 	Active        ApplicationUser      `json:"active"`
 	Standby       ApplicationUser      `json:"standby"`
 	ActiveBefore  ApplicationUserState `json:"activeBefore"`
@@ -28,14 +30,15 @@ type ApplicationRotationPreparation struct {
 }
 
 type ApplicationRotationPrepareIntent struct {
-	OperationID         string               `json:"operationId"`
-	ConfigurationSHA256 string               `json:"configurationSHA256"`
-	ReplicaSet          string               `json:"replicaSet"`
-	MemberDNS           string               `json:"memberDNS"`
-	Active              ApplicationUserState `json:"active"`
-	Standby             ApplicationUserState `json:"standby"`
-	CredentialSHA256    string               `json:"credentialSHA256"`
-	StartedAt           time.Time            `json:"startedAt"`
+	OperationID            string                            `json:"operationId"`
+	ConfigurationSHA256    string                            `json:"configurationSHA256"`
+	ReplicaSet             string                            `json:"replicaSet"`
+	MemberDNS              string                            `json:"memberDNS"`
+	Active                 ApplicationUserState              `json:"active"`
+	Standby                ApplicationUserState              `json:"standby"`
+	CredentialSHA256       string                            `json:"credentialSHA256"`
+	StartedAt              time.Time                         `json:"startedAt"`
+	AdministrativeBoundary ApplicationAdministrativeBoundary `json:"administrativeBoundary"`
 }
 
 // ApplicationRotationPrepared proves only the acknowledged user update and
@@ -51,8 +54,11 @@ type ApplicationRotationPrepared struct {
 // secret metadata, and continuous exclusive operation ownership. Before must
 // durably record and consume the exact intent before returning success. Losing
 // an acknowledgement never permits retry, compensation or takeover; the intent
-// remains unresolved. Implementations must also exclude concurrent admin writes:
-// MongoDB updateUser has no compare-and-swap predicate for userId.
+// remains unresolved. Implementations must also exclude concurrent supported admin writes:
+// MongoDB updateUser has no compare-and-swap predicate for userId. The retained
+// operation/host gate and pinned runtime provide that exclusion; inventory
+// snapshots do not. Trusted host root can bypass the gates (accepted T-32
+// residual), so this interface must not claim isolation from arbitrary root.
 type ApplicationRotationPrepareAuthority interface {
 	BeforeApplicationRotationPrepare(context.Context, ApplicationRotationPrepareIntent) error
 	RevalidateApplicationRotationPrepare(context.Context, ApplicationRotationPrepareIntent) error
@@ -85,8 +91,19 @@ func PrepareApplicationRotation(ctx context.Context, id Identity, ca []byte, pas
 }
 
 func (p ApplicationRotationPreparation) valid(now time.Time) bool {
-	if !validApplicationRotationOperation(p.OperationID) || !p.Active.valid() || !p.Standby.valid() || p.Active.Name == p.Standby.Name || p.Active.Role != p.Standby.Role || !slices.Equal(p.Active.Databases, p.Standby.Databases) || !slices.IsSorted(p.Active.Databases) {
+	if !validApplicationRotationOperation(p.OperationID) || !validAdministrativeUsers(p.Active.OperationID, p.Users) || !p.Active.valid() || !p.Standby.valid() || p.Active.Name == p.Standby.Name || p.Active.Role != p.Standby.Role || !slices.Equal(p.Active.Databases, p.Standby.Databases) || !slices.IsSorted(p.Active.Databases) {
 		return false
+	}
+	for _, target := range []ApplicationUser{p.Active, p.Standby} {
+		found := false
+		for _, u := range p.Users {
+			if u.Name == target.Name && u.Role == target.Role && u.OperationID == target.OperationID && slices.Equal(u.Databases, target.Databases) {
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
 	}
 	activeBase := p.Active.Name[:len(p.Active.Name)-2]
 	standbyBase := p.Standby.Name[:len(p.Standby.Name)-2]
@@ -120,6 +137,10 @@ func prepareApplicationRotation(ctx context.Context, admin *mongo.Database, id I
 	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || authority == nil || !desired.valid(time.Now().UTC()) {
 		return fail()
 	}
+	desired.Users = slices.Clone(desired.Users)
+	for i := range desired.Users {
+		desired.Users[i].Databases = slices.Clone(desired.Users[i].Databases)
+	}
 	desired.Active.Databases = slices.Clone(desired.Active.Databases)
 	desired.Standby.Databases = slices.Clone(desired.Standby.Databases)
 	value := replacement.CopyBytes()
@@ -137,7 +158,11 @@ func prepareApplicationRotation(ctx context.Context, admin *mongo.Database, id I
 	if err != nil {
 		return fail()
 	}
-	intent := ApplicationRotationPrepareIntent{desired.OperationID, hex.EncodeToString(configSHA[:]), id.ReplicaSet, id.MemberDNS, active, standby, hex.EncodeToString(credentialSHA[:]), time.Now().UTC()}
+	boundary, err := observeApplicationAdministrativeBoundary(ctx, admin, id, desired.Active.OperationID, desired.Users)
+	if err != nil {
+		return fail()
+	}
+	intent := ApplicationRotationPrepareIntent{desired.OperationID, hex.EncodeToString(configSHA[:]), id.ReplicaSet, id.MemberDNS, active, standby, hex.EncodeToString(credentialSHA[:]), time.Now().UTC(), boundary}
 	if authority.BeforeApplicationRotationPrepare(ctx, intent) != nil || ctx.Err() != nil {
 		return fail()
 	}
@@ -146,6 +171,12 @@ func prepareApplicationRotation(ctx context.Context, admin *mongo.Database, id I
 	// administrative writers through the subsequent non-conditional command.
 	active, standby, err = observeRotationPreparation(ctx, admin, id, desired)
 	if err != nil || !sameApplicationUserState(active, intent.Active) || !sameApplicationUserState(standby, intent.Standby) || authority.RevalidateApplicationRotationPrepare(ctx, intent) != nil || ctx.Err() != nil {
+		return fail()
+	}
+	// The inventory is refreshed after durable admission. It complements the
+	// retained administrative exclusion; it cannot lock out a trusted host root.
+	afterBoundary, err := observeApplicationAdministrativeBoundary(ctx, admin, id, desired.Active.OperationID, desired.Users)
+	if err != nil || afterBoundary.InventorySHA256 != boundary.InventorySHA256 || authority.RevalidateApplicationRotationPrepare(ctx, intent) != nil || ctx.Err() != nil || !time.Now().UTC().Before(boundary.ValidUntil) {
 		return fail()
 	}
 	roles := bson.A{}

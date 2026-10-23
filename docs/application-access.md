@@ -391,6 +391,18 @@ exchanges; a longer review alone does not make that workflow executable.
 These paths have local tests, including authenticated SSH fixtures and
 cancellation/race checks. They do not constitute successful native Linux or
 live GCP rotation acceptance. The signed stream still exposes only read checks;
-public mutation dispatch, publication, consumer handover, retirement and
+public mutation dispatch, consumer handover, retirement and
 interruption recovery remain unfinished. There is no supported public rotation
 command yet.
+
+An internal publication step now consumes only the retained, proven standby
+credential under full V2 lifecycle consent. It rechecks both user identities,
+records a create-only publication intent, and sends one Secret Manager version
+write without retries. A valid provider acknowledgement is recorded before
+checking whether authority to continue has expired. Publication clears the
+old one-version observation and the retained credential; subsequent stages need
+fresh two-version evidence. The step remains disconnected from public dispatch
+until durable handover and interruption recovery are implemented. Local tests
+cover refusal without native authority, profile binding, journal integrity and
+the HTTP primitive's no-retry and late-acknowledgement behavior; successful native
+publication remains unverified.

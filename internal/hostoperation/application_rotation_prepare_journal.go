@@ -19,6 +19,8 @@ var rotationPreparationNames = [...]string{
 	"application-rotation.prepare.result.json",
 	"application-rotation.credential.intent.json",
 	"application-rotation.credential.result.json",
+	"application-rotation.publish.intent.json",
+	"application-rotation.publish.result.json",
 }
 
 const rotationPreparationRecordLimit = 128 << 10
@@ -60,15 +62,16 @@ type rotationCredentialResultRecord struct {
 // it or supply authority after a crash. The credential stays in memory and is
 // released on refusal/closure; it is never part of a journal record.
 type rotationPreparationState struct {
-	started             time.Time
-	requestSHA256       string
-	desired             hostmongo.ApplicationRotationPreparation
-	configurationSHA256 string
-	credentialSHA256    string
-	credential          host.Secret
-	intent              *hostmongo.ApplicationRotationPrepareIntent
-	prepared            *hostmongo.ApplicationRotationPrepared
-	files               [4]*enrollmentFileRecord
+	started              time.Time
+	requestSHA256        string
+	desired              hostmongo.ApplicationRotationPreparation
+	configurationSHA256  string
+	credentialSHA256     string
+	credential           host.Secret
+	intent               *hostmongo.ApplicationRotationPrepareIntent
+	prepared             *hostmongo.ApplicationRotationPrepared
+	publicationAttempted bool
+	files                [len(rotationPreparationNames)]*enrollmentFileRecord
 }
 
 // check pins both content and inode for every acknowledged write. An absent,
@@ -86,7 +89,7 @@ func (p *rotationPreparationState) check(root *os.Root) error {
 	if readErr != nil && readErr != io.EOF || closeErr != nil || len(entries) > 2048 {
 		return ErrApplicationRotationRequest
 	}
-	seen := [4]bool{}
+	seen := [len(rotationPreparationNames)]bool{}
 	for _, entry := range entries {
 		if !strings.HasPrefix(entry.Name(), "application-rotation.") {
 			continue

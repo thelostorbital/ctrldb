@@ -168,7 +168,10 @@ func (s *ApplicationRotationCustody) AcceptControllerEvidence(ctx context.Contex
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fail := func() error { s.failed = true; s.clearRecoveryEvidence(); return ErrApplicationRotationRequest }
-	if s.recovery == nil || s.revalidate(ctx, s.request) != nil {
+	// A publication attempt consumes this one-version evidence phase, even if
+	// the provider acknowledgement was lost. Fresh history and two-version
+	// observation are required before a later session can continue.
+	if s.preparation != nil && s.preparation.publicationAttempted || s.recovery == nil || s.revalidate(ctx, s.request) != nil {
 		return fail()
 	}
 	evidence, err := verifyApplicationRotationEvidenceEnvelope(s.root, s.pin, raw)

@@ -121,7 +121,24 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 			}
 		}
 	}()
-	defer func() { cancel(); _ = c.stream.Close(); <-done }()
+	defer func() {
+		cancel()
+		_ = c.stream.Close()
+		<-done
+		// The reader queues a report before observing EOF. Preserve a valid
+		// failed-command receipt even when EOF wins the cancellation race.
+		// This path cannot accept success or dispatch another command.
+		for {
+			select {
+			case frame := <-frames:
+				if c.recordFailedProtection(ctx, authority, frame) {
+					return
+				}
+			default:
+				return
+			}
+		}
+	}()
 	previous, until := c.admission.ObservedAt, c.admission.ValidUntil
 	for sequence := uint64(1); sequence != 0; sequence++ {
 		proof, err := c.refresh(ctx, authority, frames, sequence, previous, until)
@@ -237,6 +254,9 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 			// unless the drained frames complete a restore rehearsal.
 			select {
 			case frame := <-frames:
+				if c.recordFailedProtection(ctx, a, frame) {
+					return fail()
+				}
 				if ack, ok := acknowledgement(frame); ok && frame.Kind == "ownership-recorded" {
 					record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 					_ = a.RecordOwnership(record, ack)
@@ -276,6 +296,9 @@ func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchan
 	if len(frame.Signature) != 0 {
 		return errControllerOwnership
 	}
+	if c.recordFailedProtection(parent, a, frame) {
+		return errControllerOwnership
+	}
 	activation := frame.Kind == "activation-ready" || frame.Kind == "activation-result"
 	switch frame.Kind {
 	case "initialized", "protection-ready", "protection-result", "backup-observation", "activation-ready", "activation-result":
@@ -305,6 +328,24 @@ func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchan
 		return errControllerOwnership
 	}
 	return nil
+}
+
+// A failed command is terminal regardless of whether its receipt can be saved.
+// Use only the existing authenticated frame and already verified command; never
+// accept arbitrary diagnostics, successful results, or a new authorization.
+func (c *controllerContinuity) recordFailedProtection(parent context.Context, a OwnershipExchangeAuthority, frame ControllerFrame) bool {
+	if parent == nil || a == nil || frame.Kind != "protection-result" || len(frame.Signature) != 0 || len(frame.Document) > 16<<10 {
+		return false
+	}
+	var report protectionResultEvent
+	if json.Unmarshal(frame.Document, &report) != nil || report.Succeeded || c.reviewProtectionEvent(frame) != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+	defer cancel()
+	frame.Document = bytes.Clone(frame.Document)
+	_ = a.ObserveHostFrame(ctx, frame)
+	return true
 }
 
 func (c *controllerContinuity) verifyProof(document, signature []byte, sequence uint64, previous, now time.Time) (ControllerOwnershipProof, error) {

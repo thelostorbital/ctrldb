@@ -17,9 +17,13 @@ import (
 )
 
 func TestApplicationRotationCollectUsesOnlyRetainedCurrentRecovery(t *testing.T) {
-	for _, fault := range []string{"none", "revalidate", "no-recovery", "malformed-recovery", "foreign-recovery", "early-recovery", "long-recovery", "refresh", "refresh-old-secret", "refresh-fresh-secret", "provider-bound", "project-before", "project-after", "reader-error", "foreign-bytes", "clock-backward", "expired-during-read", "history-drift", "cancel", "close", "byte-cap"} {
+	for _, fault := range []string{"none", "lifecycle", "revalidate", "no-recovery", "malformed-recovery", "foreign-recovery", "early-recovery", "long-recovery", "refresh", "refresh-old-secret", "refresh-fresh-secret", "provider-bound", "project-before", "project-after", "reader-error", "foreign-bytes", "clock-backward", "expired-during-read", "history-drift", "cancel", "close", "byte-cap"} {
 		t.Run(fault, func(t *testing.T) {
-			f := rotationDraftFixture(t)
+			f := rotationDraftFixture(t, func(r *hostoperation.ApplicationRotationReview) {
+				if fault == "lifecycle" {
+					rotationLifecycleReviewFixture(r)
+				}
+			})
 			h := f.history
 			conn, access, peer := rotationHostSSHFixture(t, h.grant, f.key, "", func(command hostoperation.ApplicationRotationCommand, request hostoperation.ApplicationRotationRequest) []byte {
 				r := f.recovery
@@ -204,7 +208,7 @@ func TestApplicationRotationCollectUsesOnlyRetainedCurrentRecovery(t *testing.T)
 					t.Fatal("cancellation blocked")
 				}
 			}
-			success := fault == "none" || fault == "revalidate" || fault == "provider-bound" || fault == "refresh-fresh-secret"
+			success := fault == "none" || fault == "lifecycle" || fault == "revalidate" || fault == "provider-bound" || fault == "refresh-fresh-secret"
 			if (err == nil) != success {
 				t.Fatal("collection decision", fault, err)
 			}

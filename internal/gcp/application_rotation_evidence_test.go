@@ -27,19 +27,19 @@ type applicationRotationDraftFixture struct {
 	now      time.Time
 }
 
-func rotationDraftFixture(t *testing.T) applicationRotationDraftFixture {
+func rotationDraftFixture(t *testing.T, changes ...func(*hostoperation.ApplicationRotationReview)) applicationRotationDraftFixture {
 	t.Helper()
 	dir, op, _, key := applicationHistoryFixture(t)
 	h, err := ReadApplicationHistory(dir, op, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rotationDraftForHistory(t, h, key)
+	return rotationDraftForHistory(t, h, key, changes...)
 }
 
-func rotationDraftForHistory(t *testing.T, h *ApplicationHistory, key ed25519.PrivateKey) applicationRotationDraftFixture {
+func rotationDraftForHistory(t *testing.T, h *ApplicationHistory, key ed25519.PrivateKey, changes ...func(*hostoperation.ApplicationRotationReview)) applicationRotationDraftFixture {
 	t.Helper()
-	signed := signedApplicationRotationHostFixture(t, h, key)
+	signed := signedApplicationRotationHostFixture(t, h, key, changes...)
 	public := key.Public().(ed25519.PublicKey)
 	now := time.Now().UTC()
 	request, err := applicationRotationHistoryRequest(h, public, signed, now)
@@ -98,8 +98,41 @@ func rotationDraftForHistory(t *testing.T, h *ApplicationHistory, key ed25519.Pr
 }
 
 func TestDraftOriginalApplicationRotationEvidence(t *testing.T) {
-	f := rotationDraftFixture(t)
+	for _, lifecycle := range []bool{false, true} {
+		name := "preparation"
+		if lifecycle {
+			name = "lifecycle"
+		}
+		t.Run(name, func(t *testing.T) { testDraftOriginalApplicationRotationEvidence(t, lifecycle) })
+	}
+}
+func testDraftOriginalApplicationRotationEvidence(t *testing.T, lifecycle bool) {
+	f := rotationDraftFixture(t, func(r *hostoperation.ApplicationRotationReview) {
+		if lifecycle {
+			rotationLifecycleReviewFixture(r)
+		}
+	})
 	h, signed, request, parsed, secret, recovery, proof, now := f.history, f.signed, f.request, f.parsed, f.secret, f.recovery, f.proof, f.now
+	if lifecycle {
+		for _, fault := range []string{"missing-policy", "invalid-policy", "unknown-schema", "policy-on-v1"} {
+			review := request.Review
+			switch fault {
+			case "missing-policy":
+				review.Lifecycle = nil
+			case "invalid-policy":
+				policy := *review.Lifecycle
+				policy.RestartMode = "command"
+				review.Lifecycle = &policy
+			case "unknown-schema":
+				review.Schema = "ApplicationRotationReviewV3"
+			case "policy-on-v1":
+				review.Schema = "ApplicationRotationReviewV1"
+			}
+			if secret.MatchesRotationReview(review, now) {
+				t.Fatal("invalid lifecycle matched secret evidence", fault)
+			}
+		}
+	}
 	public := f.key.Public().(ed25519.PublicKey)
 	file := recovery.WindowEnd.Chunk.File
 	for _, fault := range []string{"none", "request-signature", "recovery-request", "recovery-expired", "bytes-path", "bytes-expired", "secret-before-request", "secret-expired", "secret-digest", "metadata-digest", "foreign-version", "foreign-custody", "metadata-earliest", "secret-earliest", "bytes-earliest", "expired-request"} {
@@ -171,4 +204,10 @@ func TestDraftOriginalApplicationRotationEvidence(t *testing.T) {
 	if _, err := DraftOriginalApplicationRotationEvidence(nil, public, signed, recovery, secret, proof, now); err == nil {
 		t.Fatal("missing history")
 	}
+}
+
+func rotationLifecycleReviewFixture(r *hostoperation.ApplicationRotationReview) {
+	r.Schema = "ApplicationRotationReviewV2"
+	r.ValidUntil = r.CreatedAt.Add(2 * time.Hour)
+	r.Lifecycle = &hostoperation.ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 1800, RetirementMode: "after-grace", GraceHours: 24, HealthTimeoutSeconds: 300, HealthChecks: []hostoperation.ApplicationRotationHealthCheck{{Name: "application", URL: "https://app.example.invalid/health", Expect: 200}}}
 }

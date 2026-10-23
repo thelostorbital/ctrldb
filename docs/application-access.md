@@ -314,7 +314,9 @@ with fresh project-identity checks before and after. Additional backup records
 are checked through a detached history index and rechecked after the provider
 read; the shared application history is not changed.
 
-Secret access checks may precede recovery, but must belong to the current
+Secret access checks accept preparation and full-lifecycle reviews; V2 matching
+requires its complete validated lifecycle policy as well as the exact original
+secret bindings. Checks may precede recovery, but must belong to the current
 request. Byte verification must follow recovery. The unsigned result expires at
 the earliest request, recovery, secret, byte-proof or provider/access deadline.
 Refreshing the request discards prior recovery and collected evidence. A new

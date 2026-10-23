@@ -62,7 +62,26 @@ func (o ApplicationSecretStateObservation) FreshAt(now time.Time) bool {
 // MatchesRotationReview compares fresh metadata with the separately approved
 // review. It cannot authenticate that review or prove a version's payload/user.
 func (o ApplicationSecretStateObservation) MatchesRotationReview(review hostoperation.ApplicationRotationReview, now time.Time) bool {
-	if !o.FreshAt(now) || review.Schema != "ApplicationRotationReviewV1" || now.Before(review.CreatedAt) || !now.Before(review.ValidUntil) || review.SecretMetadataSHA256 != o.stateSHA {
+	if !o.FreshAt(now) || now.Before(review.CreatedAt) || !now.Before(review.ValidUntil) || review.SecretMetadataSHA256 != o.stateSHA {
+		return false
+	}
+	// Legacy V1 matching checks metadata bindings only. A lifecycle review
+	// must also carry its complete validated policy; neither path authenticates
+	// review provenance or grants a mutation capability.
+	switch review.Schema {
+	case "ApplicationRotationReviewV1":
+		if review.Lifecycle != nil {
+			return false
+		}
+	case "ApplicationRotationReviewV2":
+		raw, err := json.Marshal(review)
+		if err != nil {
+			return false
+		}
+		if _, err := hostoperation.ParseApplicationRotationReview(raw, now); err != nil {
+			return false
+		}
+	default:
 		return false
 	}
 	var wire struct {

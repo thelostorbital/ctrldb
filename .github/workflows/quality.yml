@@ -179,6 +179,7 @@ jobs:
             internal/gcp/testdata/control_bucket_insert_sdk_test.py \
             internal/gcp/testdata/deployment_lock_insert_sdk_test.py \
             internal/gcp/testdata/iam_context_batch_sdk_test.py \
+            internal/gcp/testdata/iam_quota_retry_sdk_test.py \
             internal/gcp/testdata/bucket_name_inventory_sdk_test.py \
             internal/gcp/testdata/network_delete_id_sdk_test.py \
             internal/gcp/testdata/subnet_insert_sdk_test.py \

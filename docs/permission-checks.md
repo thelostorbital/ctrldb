@@ -27,9 +27,9 @@ combined allow, deny and principal access boundary evaluation. The returned
 principal, permission, resource and condition context must match the requested
 tuple. Missing,
 inconsistent or unknown grants stop proof generation; failed queries never count
-as negative permission proof. Each permission subprocess has a 60-second limit;
+as negative permission proof. Each permission subprocess has a 120-second limit;
 the original five-minute evidence deadline still bounds the whole CLI check.
-There is no automatic retry. See the
+These bootstrap queries do not retry automatically. See the
 [Policy Troubleshooter v3beta response reference](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot).
 
 These commands do not enable APIs, grant permissions, create resources or acquire
@@ -70,6 +70,17 @@ Secret policies retain exact numeric secret-version context and the verified
 project-number mapping. Metadata checks before and after the permission matrix
 must agree, within the original evidence deadline. These checks do not read
 payloads, prove a backup is restorable, or authorize mutations.
+
+The contextual single-permission and matrix readers retry only an HTTP 429 quota
+rejection, using the identical read request. They share at most five retry waits
+per invocation (1, 2, 4, 8 and 16 seconds); a matrix does not reset this budget
+for each permission. A provider `Retry-After` may lengthen a wait only within
+the shared 31-second waiting budget; an unsupported value or a wait exceeding
+that budget stops the read. Other failures stop immediately. SDK automatic retries stay
+disabled. Cancellation, subprocess timeouts and the original evidence deadline
+still apply, and an incomplete matrix produces no successful evidence. These
+retries do not change project quotas or make insufficient quota capacity adequate
+for a time-bounded permission matrix.
 
 Replication control checks require the same complete decisions for transfer-job
 permissions and service-account delegation. They let the provider resolve

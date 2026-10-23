@@ -55,7 +55,7 @@ class PlannedIAMSDKTest(unittest.TestCase):
         with mock.patch.object(apis, "GetClientInstance", return_value=client) as get, mock.patch.object(
             creds_context_managers, "CredentialProvidersManager", return_value=contextlib.nullcontext()
         ), mock.patch.object(sys, "argv", [str(PROGRAMS / name), ROOT, json.dumps(target)]), \
-                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), mock.patch("time.sleep") as sleep:
             if status != 200 or omit_pab:
                 with self.assertRaises(SystemExit) as outcome:
                     runpy.run_path(str(PROGRAMS / name), run_name="__main__")
@@ -65,7 +65,9 @@ class PlannedIAMSDKTest(unittest.TestCase):
             get.assert_called_once_with("policytroubleshooter", "v3beta", http_timeout_sec=30,
                                         skip_activation_prompt=True)
         self.assertEqual(client.num_retries, 0)
-        self.assertEqual(len(http.calls), 1)
+        retries = name == "iam_context.py" and status == 429
+        self.assertEqual(len(http.calls), 6 if retries else 1)
+        self.assertEqual(sleep.call_args_list, [mock.call(n) for n in (1, 2, 4, 8, 16)] if retries else [])
         self.assertNotIn("SYNTHETIC_SECRET", stdout.getvalue() + stderr.getvalue())
         if status != 200 or omit_pab:
             if name == "iam_context.py":
@@ -144,7 +146,7 @@ class PlannedIAMSDKTest(unittest.TestCase):
                     self.assertEqual(output["accessTuple"], access)
                     self.assertEqual(output["boundary"], "PAB_ACCESS_STATE_NOT_ENFORCED")
 
-    def test_denied_and_transient_responses_never_retry_or_emit_success(self):
+    def test_denied_and_transient_responses_never_emit_success(self):
         for name in ("project_iam.py", "network_create_iam.py", "disk_label_iam.py",
                      "replication_iam.py", "iam_context.py"):
             for status in (403, 429, 500, 503):

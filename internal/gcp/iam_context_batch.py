@@ -1,7 +1,7 @@
 # Copyright 2026 CtrlBoard.dev
 # SPDX-License-Identifier: Apache-2.0
 
-import json, sys
+import json, sys, time
 stage = "setup"
 try:
     root, text = sys.argv[1:]
@@ -30,13 +30,40 @@ try:
     with CredentialProvidersManager():
         client = apis.GetClientInstance("policytroubleshooter", "v3beta", http_timeout_sec=30, skip_activation_prompt=True)
         client.num_retries = 0
+        # Only a definite quota rejection of this read may be retried. The
+        # shared budget bounds waits across the whole matrix; parent process
+        # cancellation and the original evidence deadline remain authoritative.
+        retry_delays = iter((1, 2, 4, 8, 16))
+        retry_wait_remaining = [31]
+        def troubleshoot(request):
+            while True:
+                try:
+                    return client.iam.Troubleshoot(request)
+                except Exception as error:
+                    status = getattr(error, "status_code", None)
+                    if type(status) is not int or status != 429:
+                        raise
+                    delay = next(retry_delays, None)
+                    if delay is None:
+                        raise
+                    # Never retry earlier than a provider Retry-After. Unknown
+                    # forms or a wait beyond our budget fail closed.
+                    retry_after = getattr(error, "response", {}).get("retry-after")
+                    if retry_after is not None:
+                        if not isinstance(retry_after, str) or not retry_after.isascii() or not retry_after.isdigit() or len(retry_after) > 2:
+                            raise
+                        delay = max(delay, int(retry_after))
+                    if delay > retry_wait_remaining[0]:
+                        raise
+                    retry_wait_remaining[0] -= delay
+                    time.sleep(delay)
         probes = target["probes"]
         if not isinstance(probes, list) or not 1 <= len(probes) <= 16:
             raise ValueError("invalid matrix")
         rows = []
         for probe in probes:
             stage = "request"
-            response = client.iam.Troubleshoot(
+            response = troubleshoot(
                 m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
                     accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(
                         principal=probe["principal"],

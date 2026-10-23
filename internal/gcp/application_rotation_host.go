@@ -24,6 +24,9 @@ type applicationRotationHostState struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	public      ed25519.PublicKey
+	signed      []byte
+	request     hostoperation.ApplicationRotationRequest
+	recovery    *hostoperation.ApplicationRotationRecoveryObservation
 	history     *ApplicationHistory
 	access      hosttransport.Request
 	pin         BootstrapHostKeyObservation
@@ -131,7 +134,7 @@ func openOriginalApplicationRotation(parent context.Context, h *ApplicationHisto
 	ctx, cancel := context.WithDeadline(parent, until)
 	stop := context.AfterFunc(admission, cancel)
 	defer stop()
-	state := &applicationRotationHostState{ctx: ctx, cancel: cancel, public: public, history: h, access: access, pin: pin, target: pinTarget, profile: profile, clock: clock, identity: read.identity, until: until, last: last}
+	state := &applicationRotationHostState{ctx: ctx, cancel: cancel, public: public, signed: signed, request: request, history: h, access: access, pin: pin, target: pinTarget, profile: profile, clock: clock, identity: read.identity, until: until, last: last}
 	result := &ApplicationRotationHost{state}
 	good := false
 	defer func() {
@@ -177,6 +180,7 @@ func (s *applicationRotationHostState) current() bool {
 }
 func (s *applicationRotationHostState) refuse() error {
 	s.closed = true
+	s.signed, s.recovery = nil, nil
 	s.cancel()
 	if s.wire != nil {
 		_ = s.wire.Close()
@@ -263,6 +267,13 @@ func (h *ApplicationRotationHost) exchange(parent context.Context, signed []byte
 	if err != nil || command.ValidUntil.After(s.until) {
 		return fail()
 	}
+	var next hostoperation.ApplicationRotationRequest
+	if command.Kind == "refresh" {
+		next, err = applicationRotationHistoryRequest(s.history, s.public, command.Payload, s.clock().UTC())
+		if err != nil {
+			return fail()
+		}
+	}
 	ctx, cancel := context.WithDeadline(s.ctx, command.ValidUntil)
 	defer cancel()
 	stop := context.AfterFunc(parent, cancel)
@@ -285,6 +296,7 @@ func (h *ApplicationRotationHost) exchange(parent context.Context, signed []byte
 		return fail()
 	}
 	var result hostoperation.ApplicationRotationCommandResult
+	var recovery hostoperation.ApplicationRotationRecoveryObservation
 	if finish {
 		err = s.wire.Finish(ctx, signed)
 	} else {
@@ -292,6 +304,12 @@ func (h *ApplicationRotationHost) exchange(parent context.Context, signed []byte
 			if !currentCommand() {
 				return errApplicationHistory
 			}
+			if command.Kind == "recovery" && (!canonicalGrowthRecord(r.Receipt, &recovery) || !s.recoveryMatches(recovery, command.IssuedAt, r.CompletedAt, s.clock().UTC())) {
+				return errApplicationHistory
+			}
+			// The external semantic validator receives its own bytes; mutating
+			// them cannot alter either retained recovery or the transport chain.
+			r.Receipt = bytes.Clone(r.Receipt)
 			if err := validate(ctx, r); err != nil {
 				return errApplicationHistory
 			}
@@ -310,7 +328,20 @@ func (h *ApplicationRotationHost) exchange(parent context.Context, signed []byte
 	}
 	if finish {
 		s.closed = true
+		s.signed, s.recovery = nil, nil
 		s.cancel()
+	} else {
+		switch command.Kind {
+		case "begin", "controller-evidence":
+			s.recovery = nil
+		case "refresh":
+			s.request, s.signed, s.recovery = next, bytes.Clone(command.Payload), nil
+		case "recovery":
+			if !s.recoveryMatches(recovery, command.IssuedAt, result.CompletedAt, s.clock().UTC()) {
+				return fail()
+			}
+			s.recovery = &recovery
+		}
 	}
 	return result, nil
 }
@@ -326,7 +357,19 @@ func (h *ApplicationRotationHost) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+	s.signed, s.recovery = nil, nil
 	return nil
+}
+
+// The report is accepted only from the current authenticated command exchange.
+// These checks bind its identity and age; the host's native recovery checks and
+// the caller's stage-specific validator remain required independently.
+func (s *applicationRotationHostState) recoveryMatches(r hostoperation.ApplicationRotationRecoveryObservation, started, completed, now time.Time) bool {
+	var envelope hostoperation.ApplicationRotationEnvelope
+	if !canonicalGrowthRecord(s.signed, &envelope) || r.Schema != "HostApplicationRotationRecoveryV1" || r.RequestSHA256 != backupHash(envelope.Request) || r.OperationID != s.request.Review.OperationID || r.AuthorizationSHA256 != s.history.grant.SHA256() {
+		return false
+	}
+	return iamValidUTC(r.ObservedAt) && iamValidUTC(r.ValidUntil) && !r.ObservedAt.Before(started) && !r.ObservedAt.After(completed) && !completed.After(now) && now.Before(r.ValidUntil) && !r.ValidUntil.After(s.request.ValidUntil) && !r.ValidUntil.After(r.ObservedAt.Add(30*time.Second))
 }
 
 // OpenOriginalApplicationRotation issues no grants or credentials. The caller

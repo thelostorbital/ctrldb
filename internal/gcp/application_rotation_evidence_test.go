@@ -15,7 +15,20 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
-func TestDraftOriginalApplicationRotationEvidence(t *testing.T) {
+type applicationRotationDraftFixture struct {
+	history  *ApplicationHistory
+	key      ed25519.PrivateKey
+	signed   []byte
+	request  hostoperation.ApplicationRotationRequest
+	parsed   hostoperation.ParsedApplicationRotationRequest
+	secret   ApplicationSecretAccessObservation
+	recovery hostoperation.ApplicationRotationRecoveryObservation
+	proof    hostoperation.PITRWindowEndByteVerification
+	now      time.Time
+}
+
+func rotationDraftFixture(t *testing.T) applicationRotationDraftFixture {
+	t.Helper()
 	dir, op, _, key := applicationHistoryFixture(t)
 	h, err := ReadApplicationHistory(dir, op, time.Now().UTC())
 	if err != nil {
@@ -76,6 +89,14 @@ func TestDraftOriginalApplicationRotationEvidence(t *testing.T) {
 	window := hostmongo.PITRWindowEnd{Window: hostmongo.PITRWindow{Backup: current, ReplicaSet: replica, Chunks: 3, Bytes: 20, End: end, IndexSHA256: strings.Repeat("d", 64), ClusterTime: hostmongo.Timestamp{Seconds: stamp}, ObservedAt: now}, Chunk: hostmongo.PITRWindowChunk{MetadataID: strings.Repeat("e", 24), MetadataSHA256: strings.Repeat("f", 64), File: file, Start: start, End: end, Size: 5}}
 	recovery := hostoperation.ApplicationRotationRecoveryObservation{Schema: "HostApplicationRotationRecoveryV1", OperationID: request.Review.OperationID, RequestSHA256: parsed.SHA256(), AuthorizationSHA256: h.grant.SHA256(), Storage: hostmongo.PBMStorageSnapshot{ConfigurationSHA256: storage.SHA256()}, RecoveryInput: hostoperation.PITRVerificationInput{Completed: backup}, WindowEnd: window, ObservedAt: now, ValidUntil: now.Add(20 * time.Second)}
 	proof := hostoperation.PITRWindowEndByteVerification{Schema: "PITRWindowEndByteVerificationV1", InputSHA256: window.SHA256(), Bucket: destination.Storage.GCS.Bucket, BucketDescriptorSHA256: strings.Repeat("1", 64), BucketSettingsSHA256: strings.Repeat("2", 64), Object: destination.Storage.GCS.Prefix + "/" + file, Generation: "123456", Metageneration: "1", Size: 5, CRC32C: "AAAAAA==", SHA256: strings.Repeat("3", 64), ObservedAt: now, VerifiedAt: now, ValidUntil: now.Add(time.Minute)}
+	return applicationRotationDraftFixture{h, key, signed, request, parsed, secret, recovery, proof, now}
+}
+
+func TestDraftOriginalApplicationRotationEvidence(t *testing.T) {
+	f := rotationDraftFixture(t)
+	h, signed, request, parsed, secret, recovery, proof, now := f.history, f.signed, f.request, f.parsed, f.secret, f.recovery, f.proof, f.now
+	public := f.key.Public().(ed25519.PublicKey)
+	file := recovery.WindowEnd.Chunk.File
 	for _, fault := range []string{"none", "request-signature", "recovery-request", "recovery-expired", "bytes-path", "bytes-expired", "secret-before-request", "secret-expired", "secret-digest", "metadata-digest", "foreign-version", "foreign-custody", "metadata-earliest", "secret-earliest", "bytes-earliest", "expired-request"} {
 		t.Run(fault, func(t *testing.T) {
 			s, r, p, at := secret, recovery, proof, now
@@ -103,8 +124,10 @@ func TestDraftOriginalApplicationRotationEvidence(t *testing.T) {
 				s.metadata.digest = strings.Repeat("0", 64)
 			case "foreign-version", "foreign-custody":
 				var wire map[string]any
-				_ = json.Unmarshal(data, &wire)
-				state := metadata["state"].(applicationSecretState)
+				_ = json.Unmarshal(secret.metadata.data, &wire)
+				var metadata struct{ State applicationSecretState }
+				_ = json.Unmarshal(secret.metadata.data, &metadata)
+				state := metadata.State
 				if fault == "foreign-version" {
 					state.LatestVersion += "1"
 				} else {

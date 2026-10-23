@@ -101,9 +101,10 @@ type rotationHostSSHPeer struct {
 	requests atomic.Int32
 	command  chan string
 	entered  chan struct{}
+	recovery func(hostoperation.ApplicationRotationCommand, hostoperation.ApplicationRotationRequest) []byte
 }
 
-func rotationHostSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthorization, key ed25519.PrivateKey, fault string) (net.Conn, hosttransport.Request, *rotationHostSSHPeer) {
+func rotationHostSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthorization, key ed25519.PrivateKey, fault string, recovery ...func(hostoperation.ApplicationRotationCommand, hostoperation.ApplicationRotationRequest) []byte) (net.Conn, hosttransport.Request, *rotationHostSSHPeer) {
 	t.Helper()
 	hostKey, user := rotationHostSigner(t), rotationHostSigner(t)
 	config := &ssh.ServerConfig{PublicKeyCallback: func(_ ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
@@ -118,6 +119,9 @@ func rotationHostSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthori
 		t.Fatal(err)
 	}
 	peer := &rotationHostSSHPeer{command: make(chan string, 1), entered: make(chan struct{})}
+	if len(recovery) == 1 {
+		peer.recovery = recovery[0]
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -230,6 +234,9 @@ func serveRotationHostSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault s
 		receipt, _ := json.Marshal(struct {
 			Kind string `json:"kind"`
 		}{command.Kind})
+		if command.Kind == "recovery" && peer.recovery != nil {
+			receipt = peer.recovery(command, request)
+		}
 		result := hostoperation.ApplicationRotationCommandResult{Schema: "HostApplicationRotationCommandResultV1", OperationID: command.OperationID, RequestSHA256: requestSHA, ChallengeNonce: command.ChallengeNonce, Sequence: command.Sequence, CommandSHA256: digest, Kind: command.Kind, Receipt: receipt, CompletedAt: time.Now().UTC()}
 		raw, _ = json.Marshal(result)
 		if hostoperation.WriteMaintenanceMessage(ch, raw, 32768) != nil {

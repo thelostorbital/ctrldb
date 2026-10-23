@@ -80,48 +80,23 @@ func ParseApplicationRotationRequest(raw []byte, now time.Time) (ParsedApplicati
 	if err != nil || !bytes.Equal(raw, canonical) || r.Schema != "HostApplicationRotationRequestV1" || !validBootNumber(r.LockGeneration) {
 		return fail()
 	}
-	v := r.Review
-	for _, hash := range []string{r.ApprovalSHA256, r.AcquisitionSHA256, v.ApplyCompletionSHA256, v.EnrollmentSHA256, v.SecretMetadataSHA256, v.ProtectionSHA256, v.Observation.AuthorizationSHA256, v.Observation.ConfigurationSHA256, v.Observation.OriginalReceiptSHA256} {
+	for _, hash := range []string{r.ApprovalSHA256, r.AcquisitionSHA256} {
 		if !hashPattern.MatchString(hash) || hash == strings.Repeat("0", 64) {
 			return fail()
 		}
 	}
-	if v.Schema != "ApplicationRotationReviewV1" || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.ApplyOperationID) || v.OperationID == v.ApplyOperationID || !v.Observation.Resources.valid() || v.Profile == "" || len(v.Profile) > 31 || (v.ActiveUser != v.Profile+"-a" && v.ActiveUser != v.Profile+"-b") || (v.StandbyUser != v.Profile+"-a" && v.StandbyUser != v.Profile+"-b") || v.ActiveUser == v.StandbyUser || v.Secret != "projects/"+v.Observation.Resources.Project+"/secrets/ctrldb-"+v.Environment+"-app-"+v.Profile {
-		return fail()
-	}
-	if v.CreatedAt.IsZero() || v.CreatedAt.Location() != time.UTC || v.ValidUntil.Location() != time.UTC || !v.CreatedAt.Before(v.ValidUntil) || v.ValidUntil.After(v.CreatedAt.Add(30*time.Minute)) || r.IssuedAt.Location() != time.UTC || r.IssuedAt.Before(v.CreatedAt) || now.Before(r.IssuedAt) || r.ValidUntil.Location() != time.UTC || !now.Before(r.ValidUntil) || r.ValidUntil.After(v.ValidUntil) || r.ValidUntil.After(r.IssuedAt.Add(ApplicationRotationRequestLifetime)) {
-		return fail()
-	}
-	o := v.Observation
-	if o.Schema != "HostApplicationUsersV1" || !reportTime(o.ObservedAt, v.CreatedAt.Add(-time.Minute), v.CreatedAt.Add(time.Nanosecond), v.CreatedAt) || o.ValidUntil.Location() != time.UTC || !v.CreatedAt.Before(o.ValidUntil) || o.ValidUntil.After(o.ObservedAt.Add(30*time.Second)) || len(o.Pairs) == 0 || len(o.Pairs) > 8 {
-		return fail()
-	}
-	selected := 0
-	names := map[string]bool{}
-	for _, pair := range o.Pairs {
-		if names[pair.Profile] {
-			return fail()
-		}
-		names[pair.Profile] = true
-		if pair.Profile != v.Profile {
-			continue
-		}
-		selected++
-		active, standby := pair.A, pair.B
-		if v.ActiveUser == pair.B.User {
-			active, standby = pair.B, pair.A
-		}
-		if active.User != v.ActiveUser || standby.User != v.StandbyUser || active.State != "active" || standby.State != "authorizationLocked" || active.UserID == standby.UserID {
-			return fail()
-		}
-	}
-	if selected != 1 {
-		return fail()
-	}
-	reviewRaw, err := json.Marshal(v)
+	reviewRaw, err := json.Marshal(r.Review)
 	if err != nil {
 		return fail()
 	}
+	v, err := ParseApplicationRotationReview(reviewRaw, now)
+	if err != nil {
+		return fail()
+	}
+	if r.IssuedAt.Location() != time.UTC || r.IssuedAt.Before(v.CreatedAt) || now.Before(r.IssuedAt) || r.ValidUntil.Location() != time.UTC || !now.Before(r.ValidUntil) || r.ValidUntil.After(v.ValidUntil) || r.ValidUntil.After(r.IssuedAt.Add(ApplicationRotationRequestLifetime)) {
+		return fail()
+	}
+	o := v.Observation
 	digest := maintenanceDigest(reviewRaw)
 	binding := hostlock.ReviewBinding{Account: v.Account, Project: o.Resources.Project, Environment: v.Environment, WorkflowID: domain.ApplicationRotationWorkflowID, OperationID: v.OperationID, PlanID: "plan-" + digest[:16], ReviewSHA256: digest, ApprovalSHA256: r.ApprovalSHA256, AcquisitionSHA256: r.AcquisitionSHA256, AuthorizationValidUntil: v.ValidUntil}
 	prior, err := hostlock.ParseHeld(r.Lock, o.Resources.Project, v.Environment, r.IssuedAt)

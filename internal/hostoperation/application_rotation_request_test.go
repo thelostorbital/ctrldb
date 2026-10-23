@@ -291,3 +291,90 @@ func TestApplicationRotationRequestReadsOriginalLockWithoutMutation(t *testing.T
 		})
 	}
 }
+
+func TestApplicationRotationReviewBeforeOwnership(t *testing.T) {
+	_, _, _, _, v := rotationReviewFixture(t)
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"none", "unknown", "duplicate", "trailing", "oversize", "account", "account-control", "account-unicode-space", "account-long", "environment", "future", "expired", "long", "zero-now", "local-now", "observation-expired", "both-active", "duplicate-profile", "same-slot", "zero-protection", "secret-scope"} {
+		t.Run(fault, func(t *testing.T) {
+			var review ApplicationRotationReview
+			if json.Unmarshal(raw, &review) != nil {
+				t.Fatal("fixture")
+			}
+			now := v.CreatedAt
+			switch fault {
+			case "account":
+				review.Account = "owner"
+			case "account-control":
+				review.Account = "owner\x00@example.invalid"
+			case "account-unicode-space":
+				review.Account = "owner\u2003@example.invalid"
+			case "account-long":
+				review.Account = strings.Repeat("a", 255) + "@example.invalid"
+			case "environment":
+				review.Environment = "foreign/path"
+			case "future":
+				now = v.CreatedAt.Add(-time.Nanosecond)
+			case "expired":
+				now = v.ValidUntil
+			case "long":
+				review.ValidUntil = v.CreatedAt.Add(30*time.Minute + time.Nanosecond)
+			case "zero-now":
+				now = time.Time{}
+			case "local-now":
+				now = v.CreatedAt.In(time.FixedZone("other", 3600))
+			case "observation-expired":
+				review.Observation.ValidUntil = v.CreatedAt
+			case "both-active":
+				review.Observation.Pairs[0].B.State = "active"
+			case "duplicate-profile":
+				review.Observation.Pairs = append(review.Observation.Pairs, review.Observation.Pairs[0])
+			case "same-slot":
+				review.StandbyUser = review.ActiveUser
+			case "zero-protection":
+				review.ProtectionSHA256 = strings.Repeat("0", 64)
+			case "secret-scope":
+				review.Secret += "-foreign"
+			}
+			candidate, err := json.Marshal(review)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch fault {
+			case "unknown":
+				candidate = append([]byte(`{"unknown":true,`), candidate[1:]...)
+			case "duplicate":
+				candidate = append([]byte(`{"schema":"ApplicationRotationReviewV1",`), candidate[1:]...)
+			case "trailing":
+				candidate = append(candidate, '\n')
+			case "oversize":
+				candidate = bytes.Repeat([]byte("x"), MaxApplicationRotationRequestBytes+1)
+			}
+			got, err := ParseApplicationRotationReview(candidate, now)
+			if fault == "none" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				encoded, err := json.Marshal(got)
+				if err != nil || !bytes.Equal(encoded, raw) {
+					t.Fatal("review changed")
+				}
+				candidate[0] = '!'
+				review.Observation.Pairs[0].Profile = "changed"
+				if got.Observation.Pairs[0].Profile != v.Profile {
+					t.Fatal("review aliases caller")
+				}
+			} else if err != ErrApplicationRotationRequest || got.Schema != "" {
+				t.Fatal("invalid review accepted", fault, err)
+			}
+		})
+	}
+	// A review remains usable after the observation expires: admission must
+	// independently refresh it. Its own authorization lifetime remains bounded.
+	if _, err := ParseApplicationRotationReview(raw, v.ValidUntil.Add(-time.Nanosecond)); err != nil {
+		t.Fatal(err)
+	}
+}

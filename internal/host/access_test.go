@@ -96,6 +96,65 @@ func TestApplicationURIIsPrivateTLSAndScoped(t *testing.T) {
 	}
 }
 
+func TestApplicationURIBindsBothSlotsAndRejectsUnscopedInputs(t *testing.T) {
+	password, err := NewDatabasePassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ab", "application", strings.Repeat("a", 31)} {
+		for _, slot := range []string{"-a", "-b"} {
+			p := AccessProfile{Name: name, User: name + slot, Databases: []string{"application"}}
+			uri, err := ApplicationURI(p, password, "10.20.0.2", "rs0")
+			if err != nil {
+				t.Fatal("valid slot refused", len(name), slot)
+			}
+			value := uri.CopyBytes()
+			valid := strings.HasPrefix(string(value), "mongodb://"+p.User+":") && strings.HasSuffix(string(value), "@10.20.0.2:27017/application?tls=true&authSource=admin&authMechanism=SCRAM-SHA-256&replicaSet=rs0")
+			clear(value)
+			if !valid {
+				t.Fatal("slot or TLS settings changed")
+			}
+		}
+	}
+	for _, fault := range []string{"missing-name", "long-name", "foreign-user", "unsuffixed", "unknown-slot", "empty-database", "database-query", "database-path", "database-fragment", "admin", "config", "local", "later-database", "replica-query"} {
+		t.Run(fault, func(t *testing.T) {
+			p := AccessProfile{Name: "application", User: "application-b", Databases: []string{"application"}}
+			replica := "rs0"
+			switch fault {
+			case "missing-name":
+				p.Name = ""
+			case "long-name":
+				p.Name = strings.Repeat("a", 32)
+				p.User = p.Name + "-b"
+			case "foreign-user":
+				p.User = "other-b"
+			case "unsuffixed":
+				p.User = p.Name
+			case "unknown-slot":
+				p.User = p.Name + "-c"
+			case "empty-database":
+				p.Databases = nil
+			case "database-query":
+				p.Databases[0] = "application?tls=false&unused="
+			case "database-path":
+				p.Databases[0] = "application/other"
+			case "database-fragment":
+				p.Databases[0] = "application#"
+			case "admin", "config", "local":
+				p.Databases[0] = fault
+			case "later-database":
+				p.Databases = append(p.Databases, "admin")
+			case "replica-query":
+				replica = "rs0&tls=false"
+			}
+			uri, err := ApplicationURI(p, password, "10.20.0.2", replica)
+			if err == nil || len(uri.CopyBytes()) != 0 {
+				t.Fatal("invalid profile returned a credential URI")
+			}
+		})
+	}
+}
+
 // tryStackConfiguration reports whether the manifest is accepted at all, so
 // refusal tests also cover inputs the schema already rejects.
 func tryStackConfiguration(wire map[string]any) (config.ProvisioningConfiguration, bool) {

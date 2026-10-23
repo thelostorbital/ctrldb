@@ -185,13 +185,19 @@ func DatabasePasswordFromBytes(raw []byte) (Secret, error) {
 
 // ApplicationURI renders the only accepted connection string for a profile:
 // TLS with hostname verification against the private address, SCRAM-SHA-256
-// against admin, the replica set name and the profile's first database.
+// against admin, the replica set name and the profile's first database. User
+// selects either of the profile's two slots; it cannot name another profile.
 func ApplicationURI(p AccessProfile, password Secret, address, replicaSet string) (Secret, error) {
 	value := password.CopyBytes()
 	defer clear(value)
 	ip, ipErr := netip.ParseAddr(address)
-	if ipErr != nil || !ip.Is4() || !ip.IsPrivate() || ip.String() != address || len(value) != 43 || !replicaName.MatchString(replicaSet) || !accessProfileName.MatchString(strings.TrimSuffix(p.User, "-a")) || len(p.Databases) == 0 {
+	if ipErr != nil || !ip.Is4() || !ip.IsPrivate() || ip.String() != address || len(value) != 43 || !replicaName.MatchString(replicaSet) || !accessProfileName.MatchString(p.Name) || (p.User != p.Name+"-a" && p.User != p.Name+"-b") || len(p.Databases) == 0 {
 		return Secret{}, errors.New("invalid application URI input")
+	}
+	for _, database := range p.Databases {
+		if !accessDatabase.MatchString(database) || database == "admin" || database == "config" || database == "local" {
+			return Secret{}, errors.New("invalid application URI input")
+		}
 	}
 	for _, b := range value {
 		if (b < 'a' || b > 'z') && (b < 'A' || b > 'Z') && (b < '0' || b > '9') && b != '_' && b != '-' {

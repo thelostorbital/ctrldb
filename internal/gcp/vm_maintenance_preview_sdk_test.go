@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -65,6 +66,11 @@ func serveMaintenancePreviewSDKHost(raw net.Conn, cfg *ssh.ServerConfig, b *disk
 		return errors.New("maintenance attached identity")
 	}
 	if err := request.Reply(true, nil); err != nil {
+		return err
+	}
+	// The client closes command input after the exec acknowledgement. Keep the
+	// peer alive until then, so fixture teardown cannot race command startup.
+	if _, err := io.Copy(io.Discard, ch); err != nil {
 		return err
 	}
 	at := time.Now().UTC()

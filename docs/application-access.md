@@ -125,6 +125,14 @@ acquisition. Requests expire within two minutes and cannot extend the reviewed
 30-minute window. The original enrolled controller signs a domain-separated
 envelope; a key supplied by the request is never accepted.
 
+The controller's preparation approval binds the exact canonical review, account,
+environment, operation and fixed preparation steps to that ownership acquisition.
+It does not authorize publication, consumer handover or retirement. Requests are
+issued only under the matching live owner; external signing is checked again
+for cancellation, clock rollback, approval expiry and owner loss before a signed
+request can reach the host exchange. The host must still authenticate original
+history and independently establish all mutation prerequisites.
+
 The read-only admission check verifies original activation, both original user
 UUIDs, the declared secret target and the current provider lock lineage. Changed
 source files, ownership or unbound reviewed user evidence fail closed. A standby

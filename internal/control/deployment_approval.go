@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -27,6 +28,7 @@ type DeploymentApproval struct {
 	growth          *provision.DiskGrowthReview
 	maintenance     *provision.VMMaintenanceReview
 	inspection      *provision.HostInspectionReview
+	rotation        *hostoperation.ApplicationRotationReview
 }
 type deploymentApprovalRecord struct {
 	Schema             string                    `json:"schema"`
@@ -186,6 +188,16 @@ func ParseDeploymentApproval(raw []byte) (DeploymentApproval, error) {
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&r) != nil {
 		return fail()
+	}
+	if r.WorkflowID == domain.ApplicationRotationWorkflowID {
+		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {
+			return fail()
+		}
+		expected, err := PrepareApplicationRotationPreparationApproval(r.Plan, r.OperationID, r.Account, r.PlanDocumentSHA256, r.Environment, r.ApprovedAt)
+		if err != nil || !bytes.Equal(expected.document, raw) {
+			return fail()
+		}
+		return expected, nil
 	}
 	if r.WorkflowID == domain.HostInspectionWorkflowID {
 		if len(r.CostReview) != 0 || r.CostReviewSHA256 != "" || r.StorageConsent != nil {

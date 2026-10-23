@@ -32,6 +32,7 @@ type deploymentHostSession struct {
 	enrolled   []byte
 
 	mu          sync.Mutex
+	journalMu   sync.Mutex
 	failed      bool
 	until       time.Time
 	request     *hostoperation.Request
@@ -185,10 +186,15 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 // refresh performs the full original-custody provider revalidation. It writes
 // the shared preparation-admission record and is the only source of expiry.
 func (s *deploymentHostSession) refresh(ctx context.Context) error {
+	// Admission and protection collection run independently, but both append
+	// to the session journal. Keep its in-memory records and custody checks
+	// serialized throughout revalidation.
+	s.journalMu.Lock()
+	defer s.journalMu.Unlock()
 	until, err := s.access.revalidateUntil(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err != nil || s.failed {
+	if err != nil || ctx.Err() != nil || s.failed || !s.access.p.owner.store.read.clock().UTC().Before(until) {
 		s.failed, s.until = true, time.Time{}
 		return errDeploymentHostSession
 	}
@@ -198,28 +204,67 @@ func (s *deploymentHostSession) refresh(ctx context.Context) error {
 	return nil
 }
 
-// collect keeps provider evidence fresh outside ownership windows. Any refresh
-// failure clears the snapshot, so the next inline call refuses the session.
+// collect keeps admission renewal independent of potentially slow protection
+// reads. Both workers are canceled and joined before the outcome is recorded.
 func (s *deploymentHostSession) collect(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	renewed := make(chan struct{})
+	go func() {
+		defer close(renewed)
+		defer cancel()
+		s.maintainAdmission(ctx)
+	}()
+	s.collectProtection(ctx)
+	cancel()
+	<-renewed
+}
+
+// maintainAdmission refreshes at half the evidence lifetime, even while a
+// protection read is pending. A failed refresh clears the snapshot; the prior
+// expiry remains authoritative throughout the read and bounds its execution.
+func (s *deploymentHostSession) maintainAdmission(ctx context.Context) {
 	clock := s.access.p.owner.store.read.clock
 	margin := s.access.p.owner.store.read.evidenceTTL / 2
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		until, failed := s.until, s.failed
+		s.mu.Unlock()
+		if failed {
+			return
+		}
+		wait := until.Add(-margin).Sub(clock().UTC())
+		if wait > 0 {
+			timer := time.NewTimer(min(wait, 10*time.Second))
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
+			continue
+		}
+		refreshCtx, cancel := context.WithDeadline(ctx, until)
+		err := s.refresh(refreshCtx)
+		cancel()
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (s *deploymentHostSession) collectProtection(ctx context.Context) {
+	clock := s.access.p.owner.store.read.clock
 	// Protection includes host bindings capped below the general evidence TTL.
 	// A margin based on that larger TTL can exceed their entire lifetime.
 	protectionMargin := min(s.access.p.owner.store.read.evidenceTTL, hostBindingMaxLifetime) / 2
 	for ctx.Err() == nil {
 		s.mu.Lock()
-		until, request, failed := s.until, s.request, s.failed
+		request, failed := s.request, s.failed
 		needEscrow := request != nil && s.escrow == nil && len(s.verified["escrow"]) == 0
 		escrowStale := s.escrow != nil && len(s.verified["escrow"]) == 0 && !clock().UTC().Before(s.escrow.ValidUntil().Add(-protectionMargin))
 		s.mu.Unlock()
 		if failed {
 			return
-		}
-		if !clock().UTC().Before(until.Add(-margin)) {
-			if s.refresh(ctx) != nil {
-				return
-			}
-			continue
 		}
 		s.mu.Lock()
 		escrowDone, storageDone := len(s.verified["escrow"]) != 0, len(s.verified["storage"]) != 0
@@ -248,7 +293,11 @@ func (s *deploymentHostSession) collect(ctx context.Context) {
 				s.pause(ctx, 15*time.Second)
 				continue
 			}
-			if s.access.journal.write("escrow-versions", json.RawMessage(observation.data)) != nil || !observation.retain(s.access.journal) {
+			s.journalMu.Lock()
+			journalErr := s.access.journal.write("escrow-versions", json.RawMessage(observation.data))
+			retained := journalErr == nil && observation.retain(s.access.journal)
+			s.journalMu.Unlock()
+			if !retained {
 				s.mu.Lock()
 				s.failed = true
 				s.mu.Unlock()

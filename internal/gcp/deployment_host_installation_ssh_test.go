@@ -431,7 +431,7 @@ func serveHostInstallation(raw net.Conn, cfg *ssh.ServerConfig, f *deploymentHos
 		response = hosttransport.BootstrapVerification{Schema: "HostInstallationVerificationV1", ManifestSHA256: values[0], PublicKeySHA256: values[1], SignatureSHA256: values[2], ResultSHA256: values[3], Files: f.Review.Files, SnapshotSHA256: strings.Repeat("e", 64)}
 	}
 	encoded, _ := json.Marshal(response)
-	if pass == 1 && conn.Permissions.Extensions["fault"] == "network-instance-access-install-readback-invalid" {
+	if pass == 1 && conn.Permissions != nil && conn.Permissions.Extensions["fault"] == "network-instance-access-install-readback-invalid" {
 		encoded = []byte("SYNTHETIC_REMOTE_SECRET")
 	}
 	if _, err = channel.Write(append(encoded, '\n')); err != nil {

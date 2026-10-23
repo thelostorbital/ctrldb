@@ -34,6 +34,7 @@ type ApplicationRotationCustody struct {
 	recovery        *ApplicationRotationRecoveryObservation
 	recoveryStorage host.PBMStorageConfiguration
 	evidence        *applicationRotationEvidence
+	preparation     *rotationPreparationState
 	metadata, api   *http.Client
 	failed, closed  bool
 }
@@ -136,7 +137,7 @@ func (s *ApplicationRotationCustody) revalidate(ctx context.Context, request Par
 func (s *ApplicationRotationCustody) checkLocal(ctx context.Context) error {
 	if s == nil || s.failed || s.closed || ctx == nil || ctx.Err() != nil || s.ctx == nil || s.ctx.Err() != nil || s.root == nil || s.native == nil || s.native.proof == nil || s.metadata == nil || s.api == nil ||
 		s.gate.check(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil ||
-		s.history.revalidate(s.root) != nil || !s.request.matchesHistory(s.native.proof, s.enrollment, s.history) || currentBootAuthorized(s.root, s.activation, s.native.proof) != nil || !noMaintenanceFence(s.root, s.native.proof.SHA256()) {
+		s.history.revalidate(s.root) != nil || !s.request.matchesHistory(s.native.proof, s.enrollment, s.history) || currentBootAuthorized(s.root, s.activation, s.native.proof) != nil || !noMaintenanceFence(s.root, s.native.proof.SHA256()) || s.preparation != nil && s.preparation.check(s.root) != nil {
 		return ErrApplicationRotationRequest
 	}
 	return nil
@@ -153,6 +154,9 @@ func (s *ApplicationRotationCustody) clearRecoveryEvidence() {
 	s.recovery = nil
 	s.recoveryStorage = host.PBMStorageConfiguration{}
 	s.evidence = nil
+	if s.preparation != nil && (s.failed || s.closed) {
+		s.preparation.credential = host.Secret{}
+	}
 }
 
 // Close cancels in-flight reads before waiting for them, then releases only the

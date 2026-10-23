@@ -341,8 +341,18 @@ lock. The authority must still retain the operation/host gate and trusted runtim
 through the mutation. As accepted by the security model, a human with host root
 can bypass tool controls; this path cannot isolate itself from arbitrary root.
 
+The private native preparation path now constructs its own authority from the
+retained host session, current recovery and authenticated controller evidence.
+It records the exact request, current owner, recovery, secret attestation,
+target users and credential digest before the single password update. A separate
+intent precedes the private TLS credential proof. Each record is create-only,
+fsynced and checked by content and inode; a partial record or a reopened session
+cannot authorize replay. The replacement password remains private in memory
+and is released on refusal or closure. No password is written to this journal.
+
 These paths have local tests, including authenticated SSH fixtures and
 cancellation/race checks. They do not constitute successful native Linux or
-live GCP rotation acceptance. Administrative exclusion, durable mutation
-authority, password replacement, publication, consumer handover and retirement
-remain unfinished; there is still no supported public rotation command.
+live GCP rotation acceptance. The signed stream still exposes only read checks;
+public mutation dispatch, publication, consumer handover, retirement and
+interruption recovery remain unfinished. There is no supported public rotation
+command yet.

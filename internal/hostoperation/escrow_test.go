@@ -11,6 +11,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -220,5 +222,121 @@ func TestEscrowAcknowledgementPersistsAfterAuthorizationExpiry(t *testing.T) {
 	}
 	if err := a.recordAcknowledgement("host.escrow.root.result.json", value); err == nil {
 		t.Fatal("acknowledgement record overwritten")
+	}
+}
+
+func TestEscrowIntentRequiresFreshPermitAndOriginalCustody(t *testing.T) {
+	for _, fault := range []string{"none", "expired", "expires during identity check", "missing permit", "wrong configuration", "canceled", "identity drift", "claim drift", "record drift", "replay"} {
+		t.Run(fault, func(t *testing.T) {
+			c, desired, pub, key, p, now := escrowPermitFixture(t)
+			raw, _ := json.Marshal(p)
+			permit, err := VerifyEscrowPermit(pub, raw, ed25519.Sign(key, raw), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// These local records do not claim runtime validation. In particular,
+			// an intent alone must not require or fabricate a native PBM handle.
+			a := &escrowAuthority{state: &InitializedHost{claim: c}, desired: desired, permit: permit}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			value := struct{ Schema string }{"SyntheticEscrowIntent"}
+			if err := a.recordIntent(ctx, "host.escrow.protection.json", value); err != nil {
+				t.Fatal(err)
+			}
+			name := "host.escrow.intent.json"
+			switch fault {
+			case "expired":
+				permit.permit.ValidUntil = time.Now().Add(-time.Second)
+			case "expires during identity check":
+				base := c.metadata.Transport
+				c.metadata = &http.Client{Transport: identityTransport(func(r *http.Request) (*http.Response, error) {
+					permit.permit.ValidUntil = time.Now().Add(-time.Second)
+					return base.RoundTrip(r)
+				})}
+			case "missing permit":
+				a.permit = nil
+			case "wrong configuration":
+				a.desired = host.EscrowConfiguration{}
+			case "canceled":
+				cancel()
+			case "identity drift":
+				c.metadata = &http.Client{Transport: identityTransport(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 403, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
+				})}
+			case "claim drift":
+				err = c.root.WriteFile(claimName, []byte("changed"), 0600)
+			case "record drift":
+				err = c.root.WriteFile("host.escrow.protection.json", []byte("changed"), 0600)
+			case "replay":
+				name = "host.escrow.protection.json"
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = a.recordIntent(ctx, name, value)
+			if fault == "none" {
+				if err != nil || len(a.records) != 2 {
+					t.Fatal("valid local intent refused")
+				}
+				if a.check(ctx) == nil {
+					t.Fatal("local intent substituted for full runtime validation")
+				}
+				return
+			}
+			if err == nil || len(a.records) != 1 {
+				t.Fatal("unsafe local intent accepted")
+			}
+			if _, err := c.root.Lstat("host.escrow.intent.json"); !os.IsNotExist(err) {
+				t.Fatal("rejected guard wrote another intent")
+			}
+		})
+	}
+}
+
+func TestEscrowLocalIntentCannotDispatchWithoutFullRuntimeValidation(t *testing.T) {
+	c, desired, pub, key, p, now := escrowPermitFixture(t)
+	p.ProjectNumber = fixtureMetadataValues()["/computeMetadata/v1/project/numeric-project-id"]
+	raw, _ := json.Marshal(p)
+	permit, err := VerifyEscrowPermit(pub, raw, ed25519.Sign(key, raw), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := &StagedInputs{claim: c, closed: new(bool)}
+	t.Cleanup(staged.Close)
+	if err := staged.directory("recovery", false); err != nil {
+		t.Fatal(err)
+	}
+	target := desired.Secrets()[0]
+	if err := staged.write(target.HostFile, []byte("synthetic recovery value"), os.Geteuid(), os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
+	values := fixtureMetadataValues()
+	prefix := "/computeMetadata/v1/instance/service-accounts/" + desired.WriterServiceAccount()
+	values[prefix+"/email"] = desired.WriterServiceAccount()
+	values[prefix+"/scopes"] = "https://www.googleapis.com/auth/cloud-platform"
+	values[prefix+"/token"] = `{"access_token":"synthetic-token-not-a-credential","expires_in":3600,"token_type":"Bearer"}`
+	c.metadata = &http.Client{Transport: identityTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Metadata-Flavor": {"Google"}}, Body: io.NopCloser(strings.NewReader(values[r.URL.Path]))}, nil
+	})}
+	// Actual recovery custody and token acquisition can succeed, but the PBM
+	// handle cannot validate a running native service. The production dispatch
+	// guard must refuse before the HTTP client receives any request.
+	a := &escrowAuthority{state: &InitializedHost{claim: c, recovery: staged, pbm: &StartedPBM{}}, desired: desired, permit: permit}
+	for _, name := range []string{"host.escrow.protection.json", "host.escrow.intent.json"} {
+		if err := a.recordIntent(context.Background(), name, struct{ Schema string }{"SyntheticEscrowIntent"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	client := &http.Client{Transport: identityTransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, errEscrow
+	})}
+	version, err := a.addOne(context.Background(), client, target)
+	if err == nil || version.Version != "" || calls != 0 {
+		t.Fatal("local custody bypassed full pre-dispatch validation")
+	}
+	if _, err := c.root.Lstat("host.escrow." + target.Key + ".intent.json"); err != nil {
+		t.Fatal("test did not reach the immediate pre-dispatch gate", err)
 	}
 }

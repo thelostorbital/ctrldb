@@ -86,16 +86,37 @@ type escrowAuthority struct {
 }
 
 func (a *escrowAuthority) check(ctx context.Context) error {
-	if a == nil || a.state == nil || a.state.claim == nil || ctx == nil || ctx.Err() != nil || !a.permit.matches(a.state.claim, a.desired, time.Now().UTC()) || a.state.pbm == nil || a.state.recovery == nil || a.state.pbm.Revalidate(ctx) != nil || a.state.recovery.Verify(ctx, time.Now().UTC()) != nil {
+	if !a.current(ctx) || a.state.pbm == nil || a.state.recovery == nil || a.state.pbm.Revalidate(ctx) != nil || a.state.recovery.Verify(ctx, time.Now().UTC()) != nil {
+		return errEscrow
+	}
+	return a.checkLocal(ctx)
+}
+
+func (a *escrowAuthority) current(ctx context.Context) bool {
+	return a != nil && a.state != nil && a.state.claim != nil && ctx != nil && ctx.Err() == nil && a.permit.matches(a.state.claim, a.desired, time.Now().UTC())
+}
+
+// Local custody permits intent recording, not cloud dispatch or a successful
+// escrow result. The full check remains mandatory immediately before every
+// secret write and before marking the complete operation successful.
+func (a *escrowAuthority) checkLocal(ctx context.Context) error {
+	if !a.current(ctx) {
 		return errEscrow
 	}
 	c := a.state.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil {
+	return a.checkLocalLocked(ctx)
+}
+
+func (a *escrowAuthority) checkLocalLocked(ctx context.Context) error {
+	if !a.current(ctx) || a.state.claim.check(ctx, time.Now().UTC()) != nil || !a.current(ctx) {
 		return errEscrow
 	}
-	return a.verifyRecordsLocked()
+	if a.verifyRecordsLocked() != nil || !a.current(ctx) {
+		return errEscrow
+	}
+	return nil
 }
 func (a *escrowAuthority) verifyRecordsLocked() error {
 	for _, record := range a.records {
@@ -106,13 +127,13 @@ func (a *escrowAuthority) verifyRecordsLocked() error {
 	return nil
 }
 func (a *escrowAuthority) recordIntent(ctx context.Context, name string, value any) error {
-	if a.check(ctx) != nil {
+	if !a.current(ctx) {
 		return errEscrow
 	}
 	c := a.state.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.check(ctx, time.Now().UTC()) != nil || a.verifyRecordsLocked() != nil {
+	if a.checkLocalLocked(ctx) != nil {
 		return errEscrow
 	}
 	return a.writeRecordLocked(name, value)
@@ -167,7 +188,7 @@ func (a *escrowAuthority) recoveryValue(ctx context.Context, name string) ([]byt
 }
 
 func (a *escrowAuthority) addOne(ctx context.Context, client *http.Client, target host.EscrowSecret) (EscrowVersionWrite, error) {
-	if a.check(ctx) != nil {
+	if a.checkLocal(ctx) != nil || a.state.recovery == nil {
 		return EscrowVersionWrite{}, errEscrow
 	}
 	value, err := a.recoveryValue(ctx, target.HostFile)
@@ -197,7 +218,7 @@ func (a *escrowAuthority) addOne(ctx context.Context, client *http.Client, targe
 		return EscrowVersionWrite{}, errEscrow
 	}
 	version.Key, version.SHA256 = target.Key, digest
-	if a.recordAcknowledgement("host.escrow."+target.Key+".result.json", version) != nil || a.check(ctx) != nil {
+	if a.recordAcknowledgement("host.escrow."+target.Key+".result.json", version) != nil || a.checkLocal(ctx) != nil {
 		return version, errEscrow
 	}
 	return version, nil

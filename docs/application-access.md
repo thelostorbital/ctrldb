@@ -220,8 +220,9 @@ the receipt. Downloads do not persist payloads to disk.
 
 That receipt binds one object's bytes to the supplied window observation. It
 does not authenticate the host report, verify all chunks, decompress or restore
-the data, or authorize rotation. Connecting it to authenticated retained host
-custody and the remaining rotation prerequisites is still required.
+the data, or authorize rotation. The retained controller collector described
+below connects it to authenticated host custody; mutation prerequisites remain
+separate.
 
 `ObserveOriginalApplicationSecretAccess` now derives the enabled-version pins
 from the checked original apply history and evaluates effective permissions for
@@ -236,8 +237,8 @@ policy, writer-role and version-inventory reads. Changed state, expired evidence
 or replaced local history fails the result; later reads do not renew its expiry.
 This checks the named principals only. It does not exclude all other principals,
 verify service-account incarnations, exercise live token access, or grant
-rotation authority. The retained host exchange and durable rotation lifecycle
-still need to consume the authenticated evidence.
+rotation authority. The retained controller collector consumes this evidence;
+the durable rotation lifecycle remains unfinished.
 
 The retained host session can now accept a separately signed controller
 attestation through `AcceptControllerEvidence`. The enrolled controller key and
@@ -251,9 +252,9 @@ does not extend its lifetime.
 
 Request renewal clears the old challenge and attestation. New recovery reads,
 closure or refusal also invalidate prior evidence. Acceptance retains only
-read evidence and writes no journal or database state. Controller issuance and
-transport, independent principal/administrative exclusion, durable mutation
-intent and the rotation lifecycle remain required before changing a password.
+read evidence and writes no journal or database state. Independent
+principal/administrative exclusion, durable mutation intent and the rotation
+lifecycle remain required before changing a password.
 
 The agent's `run-application-rotation-session` entry point now serves a bounded,
 read-only signed stream. A random host challenge, monotonically increasing
@@ -267,10 +268,10 @@ reads while the stream context retains custody across commands.
 A refresh requires the same unexpired approval and acquisition and clears prior
 recovery/evidence. Evidence submission requires a new recovery observation after
 refresh. Signed finish closes custody; it does not report a completed rotation.
-The controller SSH client and evidence issuer still need to connect this stream
-to original-history and provider checks. No password or secret mutation is
-available through this protocol, and successful Linux native admission has not
-yet been live verified.
+The controller SSH client and evidence issuer connect this stream to
+original-history and provider checks as described below. No password or secret
+mutation is available through this protocol, and successful Linux native
+admission has not yet been live verified.
 
 The controller's `hosttransport.OpenApplicationRotation` now connects to that
 fixed agent command through the pinned SSH transport and original-VM permission
@@ -284,8 +285,8 @@ receipt; transport authentication alone grants no provider or recovery authority
 Renewal retains the same approval/acquisition and requires fresh recovery before
 evidence submission. Cancellation, refusal or expiry closes all copies of the
 session; it never retries or reconnects. Signed finish requires EOF and a
-successful SSH exit. The GCP original-history/provider wrapper, evidence issuer
-and mutation lifecycle remain to be connected and live verified.
+successful SSH exit. These transport checks do not establish mutation authority
+or prove live rotation acceptance.
 
 `ReadClient.OpenOriginalApplicationRotation` now opens the retained exchange
 only after checking the original completed apply/enrollment hashes and account,
@@ -295,5 +296,34 @@ Each command is bracketed by fresh project identity and unchanged local history;
 receipt validation and the final provider read remain inside the signed command's
 deadline. Changed history, rollback, cancellation or expiry closes every copy.
 Request renewal cannot extend the original provider bounds. No credential or
-grant is issued by this wrapper. Provider evidence issuance, administrative
-exclusion, durable mutation authority and live rotation remain incomplete.
+grant is issued by this wrapper.
+
+`CollectOriginalApplicationRotationEvidence` uses the recovery report retained
+from that authenticated exchange, the current signed request, and a fresh
+original-secret access observation. It derives the original protected home
+bucket from the completed apply records and checks the selected chunk's bytes
+with fresh project-identity checks before and after. Additional backup records
+are checked through a detached history index and rechecked after the provider
+read; the shared application history is not changed.
+
+Secret access checks may precede recovery, but must belong to the current
+request. Byte verification must follow recovery. The unsigned result expires at
+the earliest request, recovery, secret, byte-proof or provider/access deadline.
+Refreshing the request discards prior recovery and collected evidence. A new
+recovery report replaces them; failure or closure invalidates the session.
+
+`SignCollectedControllerEvidence` accepts only the exact result retained by the
+collector and uses the original enrolled controller key. It verifies the
+signature returned by an external signer and rechecks session custody, history,
+time and cancellation after signing. A changed draft, missing collection,
+wrong key, expired evidence or lost session returns no attestation and closes
+the session. Successful signing consumes the collected signing input. The
+caller submits the envelope through the same session's signed
+`controller-evidence` command, which independently checks the host's retained
+recovery report. Signing does not transmit the command by itself.
+
+These paths have local tests, including authenticated SSH fixtures and
+cancellation/race checks. They do not constitute successful native Linux or
+live GCP rotation acceptance. Administrative exclusion, durable mutation
+authority, password replacement, publication, consumer handover and retirement
+remain unfinished; there is still no supported public rotation command.

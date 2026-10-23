@@ -118,5 +118,6 @@ func collectApplicationRotationEvidence(parent context.Context, session *Applica
 	if until.Before(value.ValidUntil) {
 		value.ValidUntil = until
 	}
+	s.collected = &value
 	return value, nil
 }

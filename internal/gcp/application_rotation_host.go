@@ -27,6 +27,7 @@ type applicationRotationHostState struct {
 	signed      []byte
 	request     hostoperation.ApplicationRotationRequest
 	recovery    *hostoperation.ApplicationRotationRecoveryObservation
+	collected   *hostoperation.ApplicationRotationControllerEvidence
 	history     *ApplicationHistory
 	access      hosttransport.Request
 	pin         BootstrapHostKeyObservation
@@ -181,6 +182,7 @@ func (s *applicationRotationHostState) current() bool {
 func (s *applicationRotationHostState) refuse() error {
 	s.closed = true
 	s.signed, s.recovery = nil, nil
+	s.collected = nil
 	s.cancel()
 	if s.wire != nil {
 		_ = s.wire.Close()
@@ -329,18 +331,22 @@ func (h *ApplicationRotationHost) exchange(parent context.Context, signed []byte
 	if finish {
 		s.closed = true
 		s.signed, s.recovery = nil, nil
+		s.collected = nil
 		s.cancel()
 	} else {
 		switch command.Kind {
 		case "begin", "controller-evidence":
 			s.recovery = nil
+			s.collected = nil
 		case "refresh":
 			s.request, s.signed, s.recovery = next, bytes.Clone(command.Payload), nil
+			s.collected = nil
 		case "recovery":
 			if !s.recoveryMatches(recovery, command.IssuedAt, result.CompletedAt, s.clock().UTC()) {
 				return fail()
 			}
 			s.recovery = &recovery
+			s.collected = nil
 		}
 	}
 	return result, nil
@@ -358,6 +364,7 @@ func (h *ApplicationRotationHost) Close() error {
 	defer s.mu.Unlock()
 	s.closed = true
 	s.signed, s.recovery = nil, nil
+	s.collected = nil
 	return nil
 }
 

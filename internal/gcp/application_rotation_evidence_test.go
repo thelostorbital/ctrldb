@@ -34,6 +34,11 @@ func rotationDraftFixture(t *testing.T) applicationRotationDraftFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return rotationDraftForHistory(t, h, key)
+}
+
+func rotationDraftForHistory(t *testing.T, h *ApplicationHistory, key ed25519.PrivateKey) applicationRotationDraftFixture {
+	t.Helper()
 	signed := signedApplicationRotationHostFixture(t, h, key)
 	public := key.Public().(ed25519.PublicKey)
 	now := time.Now().UTC()

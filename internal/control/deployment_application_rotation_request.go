@@ -18,15 +18,16 @@ import (
 // reviewed acquisition for fresh native host checks. It does not dispatch work,
 // authenticate a target, establish resource custody or acquire host exclusion.
 // The host independently verifies the original enrollment and lock. This
-// preparatory request authorizes no publication, handover or retirement.
+// request preserves either V1 preparation-only or V2 lifecycle consent; each
+// mutation must independently enforce the exact scope and lifecycle policy.
 func (b *DeploymentOwnership) ApplicationRotationHostRequest(ctx context.Context, a DeploymentApproval) ([]byte, error) {
 	fail := func() ([]byte, error) {
-		return nil, invalidBootstrapRecord("application rotation preparation host request requires current reviewed owner")
+		return nil, invalidBootstrapRecord("application rotation host request requires current reviewed owner")
 	}
 	if b == nil || b.clock == nil || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
-	review, err := a.ReviewedApplicationRotationPreparation()
+	review, err := a.reviewedApplicationRotationForHost()
 	if err != nil {
 		return fail()
 	}
@@ -74,7 +75,7 @@ func (b *DeploymentOwnership) ApplicationRotationHostRequest(ctx context.Context
 // signed envelope still requires live host-side owner and resource checks.
 func (b *DeploymentOwnership) SignedApplicationRotationHostRequest(ctx context.Context, a DeploymentApproval, key crypto.Signer, expectedPin string) ([]byte, error) {
 	fail := func() ([]byte, error) {
-		return nil, invalidBootstrapRecord("application rotation preparation signing requires original controller enrollment")
+		return nil, invalidBootstrapRecord("application rotation signing requires original controller enrollment")
 	}
 	if b == nil || b.clock == nil || ctx == nil || ctx.Err() != nil {
 		return fail()
@@ -136,13 +137,26 @@ func (b *DeploymentOwnership) SignedApplicationRotationHostRequest(ctx context.C
 // credential change by itself.
 func DuringSignedApplicationRotationHostStage(ctx context.Context, owner *DeploymentOwnership, approval DeploymentApproval, key crypto.Signer, expectedPin string, until time.Time, exchange func(context.Context, []byte) error) (OwnershipEvidence, error) {
 	if exchange == nil {
-		return OwnershipEvidence{}, invalidBootstrapRecord("application rotation preparation host exchange unavailable")
+		return OwnershipEvidence{}, invalidBootstrapRecord("application rotation host exchange unavailable")
 	}
-	return DuringApplicationRotationPreparationStage(ctx, owner, approval, until, func(callCtx context.Context) error {
+	review, err := approval.reviewedApplicationRotationForHost()
+	if err != nil {
+		return OwnershipEvidence{}, err
+	}
+	return duringApplicationRotationStage(ctx, owner, approval, until, review.Schema, func(callCtx context.Context) error {
 		signed, err := owner.SignedApplicationRotationHostRequest(callCtx, approval, key, expectedPin)
 		if err != nil {
 			return err
 		}
 		return exchange(callCtx, signed)
 	})
+}
+
+// The host exchange is shared, but the signed review retains its exact scope.
+// Never choose a broader schema or retry with another approval kind on failure.
+func (a DeploymentApproval) reviewedApplicationRotationForHost() (hostoperation.ApplicationRotationReview, error) {
+	if a.rotation == nil || (a.rotation.Schema != "ApplicationRotationReviewV1" && a.rotation.Schema != "ApplicationRotationReviewV2") {
+		return hostoperation.ApplicationRotationReview{}, invalidBootstrapRecord("application rotation host request requires reviewed consent")
+	}
+	return a.reviewedApplicationRotation(a.rotation.Schema)
 }

@@ -3,6 +3,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -18,9 +19,22 @@ import (
 )
 
 func TestApplicationRotationExternalSignerCannotOutliveOwnershipOrRequest(t *testing.T) {
+	for _, lifecycle := range []bool{false, true} {
+		name := "preparation"
+		if lifecycle {
+			name = "lifecycle"
+		}
+		t.Run(name, func(t *testing.T) { testApplicationRotationExternalSignerCannotOutliveOwnershipOrRequest(t, lifecycle) })
+	}
+}
+
+func testApplicationRotationExternalSignerCannotOutliveOwnershipOrRequest(t *testing.T, lifecycle bool) {
 	for _, fault := range []string{"none", "request expired", "approval expired", "lost", "stopped", "canceled", "clock rollback", "wrong key", "wrong pin", "wrong domain", "signer panic", "signing error"} {
 		t.Run(fault, func(t *testing.T) {
 			a, review := rotationPreparationApprovalFixture(t)
+			if lifecycle {
+				a, review = rotationLifecycleApprovalFixture(t)
+			}
 			clock := &coordinatorClock{now: review.CreatedAt.Add(time.Second)}
 			store, err := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(clock.Now), review.Environment)
 			if err != nil {
@@ -57,7 +71,7 @@ func TestApplicationRotationExternalSignerCannotOutliveOwnershipOrRequest(t *tes
 				case "request expired":
 					clock.Advance(hostoperation.ApplicationRotationRequestLifetime)
 				case "approval expired":
-					clock.Advance(30 * time.Minute)
+					clock.Advance(review.ValidUntil.Sub(clock.Now()))
 				case "lost":
 					owner.mu.Lock()
 					owner.lost = true
@@ -87,6 +101,14 @@ func TestApplicationRotationExternalSignerCannotOutliveOwnershipOrRequest(t *tes
 				if json.Unmarshal(raw, &envelope) != nil || !ed25519.Verify(public, hostoperation.ApplicationRotationSigningBytes(envelope.Request), envelope.Signature) {
 					return errors.New("external signer did not authenticate the exact request")
 				}
+				var request hostoperation.ApplicationRotationRequest
+				if json.Unmarshal(envelope.Request, &request) != nil {
+					return errors.New("request encoding")
+				}
+				reviewBytes, err := json.Marshal(request.Review)
+				if err != nil || !bytes.Equal(reviewBytes, a.PlanJSON()) {
+					return errors.New("signed request changed approved scope or policy")
+				}
 				return nil
 			})
 			if fault == "none" {
@@ -110,9 +132,22 @@ func TestApplicationRotationExternalSignerCannotOutliveOwnershipOrRequest(t *tes
 }
 
 func TestApplicationRotationHostRequestUsesLiveApprovedOwner(t *testing.T) {
+	for _, lifecycle := range []bool{false, true} {
+		name := "preparation"
+		if lifecycle {
+			name = "lifecycle"
+		}
+		t.Run(name, func(t *testing.T) { testApplicationRotationHostRequestUsesLiveApprovedOwner(t, lifecycle) })
+	}
+}
+
+func testApplicationRotationHostRequestUsesLiveApprovedOwner(t *testing.T, lifecycle bool) {
 	for _, fault := range []string{"none", "nil owner", "canceled", "expired", "lost", "stopped", "foreign approval"} {
 		t.Run(fault, func(t *testing.T) {
 			a, r := rotationPreparationApprovalFixture(t)
+			if lifecycle {
+				a, r = rotationLifecycleApprovalFixture(t)
+			}
 			clock := &coordinatorClock{now: r.CreatedAt.Add(time.Second)}
 			store, err := NewEnvironmentLockStore(NewMemoryControlStoreWithClock(clock.Now), r.Environment)
 			if err != nil {
@@ -138,7 +173,7 @@ func TestApplicationRotationHostRequestUsesLiveApprovedOwner(t *testing.T) {
 			case "canceled":
 				cancel()
 			case "expired":
-				clock.Advance(30 * time.Minute)
+				clock.Advance(r.ValidUntil.Sub(clock.Now()))
 			case "lost":
 				owner.mu.Lock()
 				owner.lost = true
@@ -149,7 +184,7 @@ func TestApplicationRotationHostRequestUsesLiveApprovedOwner(t *testing.T) {
 				r.OperationID = "op-ffffffffffffffff"
 				raw, _ := json.Marshal(r)
 				digest, _ := hashJSON(r)
-				a, err = PrepareApplicationRotationPreparationApproval(raw, r.OperationID, r.Account, digest, r.Environment, r.CreatedAt)
+				a, err = prepareApplicationRotationApproval(raw, r.OperationID, r.Account, digest, r.Environment, r.CreatedAt, r.Schema)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -168,6 +203,10 @@ func TestApplicationRotationHostRequestUsesLiveApprovedOwner(t *testing.T) {
 			var request hostoperation.ApplicationRotationRequest
 			if json.Unmarshal(raw, &request) != nil {
 				t.Fatal("request encoding")
+			}
+			reviewBytes, marshalErr := json.Marshal(request.Review)
+			if marshalErr != nil || !bytes.Equal(reviewBytes, a.PlanJSON()) {
+				t.Fatal("host request changed approved scope or policy")
 			}
 			if request.ValidUntil.After(owner.last.ValidUntil()) || request.ValidUntil.After(a.ValidUntil()) || request.ApprovalSHA256 != a.Scope().EnvelopeSHA256 || string(request.Lock) != string(owner.last.handle.Bytes) {
 				t.Fatal("request exceeds observed owner")

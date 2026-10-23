@@ -159,10 +159,24 @@ func TestApplicationRotationPreparationApprovalBindsExactConsentAndDetachesRevie
 }
 
 func TestApplicationRotationPreparationStageRequiresLiveMatchingOwner(t *testing.T) {
-	for _, fault := range []string{"none", "full lifecycle", "foreign approval", "no owner", "canceled", "expired", "deadline", "lost", "stopped", "expires during work"} {
+	for _, lifecycle := range []bool{false, true} {
+		name := "preparation"
+		if lifecycle {
+			name = "lifecycle"
+		}
+		t.Run(name, func(t *testing.T) { testApplicationRotationStageRequiresLiveMatchingOwner(t, lifecycle) })
+	}
+}
+
+func testApplicationRotationStageRequiresLiveMatchingOwner(t *testing.T, lifecycle bool) {
+	for _, fault := range []string{"none", "wrong scope", "foreign approval", "no owner", "canceled", "expired", "deadline", "lost", "stopped", "expires during work"} {
 		t.Run(fault, func(t *testing.T) {
 			a, r := rotationPreparationApprovalFixture(t)
-			if fault == "full lifecycle" {
+			stage := DuringApplicationRotationPreparationStage
+			if lifecycle {
+				stage = DuringApplicationRotationStage
+			}
+			if lifecycle != (fault == "wrong scope") {
 				a, r = rotationLifecycleApprovalFixture(t)
 			}
 			clock := &coordinatorClock{now: r.CreatedAt.Add(time.Second)}
@@ -193,7 +207,7 @@ func TestApplicationRotationPreparationStageRequiresLiveMatchingOwner(t *testing
 				if marshalErr != nil || hashErr != nil {
 					t.Fatal("foreign approval fixture")
 				}
-				a, err = PrepareApplicationRotationPreparationApproval(raw, r.OperationID, r.Account, digest, r.Environment, r.CreatedAt)
+				a, err = prepareApplicationRotationApproval(raw, r.OperationID, r.Account, digest, r.Environment, r.CreatedAt, r.Schema)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -202,7 +216,7 @@ func TestApplicationRotationPreparationStageRequiresLiveMatchingOwner(t *testing
 			case "canceled":
 				cancel()
 			case "expired":
-				clock.Advance(30 * time.Minute)
+				clock.Advance(r.ValidUntil.Sub(clock.Now()))
 			case "deadline":
 				until = a.ValidUntil().Add(time.Second)
 			case "lost":
@@ -213,10 +227,10 @@ func TestApplicationRotationPreparationStageRequiresLiveMatchingOwner(t *testing
 				stopDeploymentManager(t, manager)
 			}
 			called := false
-			evidence, err := DuringApplicationRotationPreparationStage(ctx, owner, a, until, func(context.Context) error {
+			evidence, err := stage(ctx, owner, a, until, func(context.Context) error {
 				called = true
 				if fault == "expires during work" {
-					clock.Advance(30 * time.Minute)
+					clock.Advance(r.ValidUntil.Sub(clock.Now()))
 				}
 				return nil
 			})

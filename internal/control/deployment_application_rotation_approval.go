@@ -94,13 +94,25 @@ func (a DeploymentApproval) reviewedApplicationRotation(schema string) (hostoper
 // credential change. This guard dispatches nothing and permits no publication,
 // consumer handover or retirement.
 func DuringApplicationRotationPreparationStage(ctx context.Context, owner *DeploymentOwnership, approval DeploymentApproval, until time.Time, work func(context.Context) error) (OwnershipEvidence, error) {
+	return duringApplicationRotationStage(ctx, owner, approval, until, "ApplicationRotationReviewV1", work)
+}
+
+// DuringApplicationRotationStage requires full lifecycle consent and continuously
+// observes its owner. Each mutation must independently enforce the approved
+// policy, fresh native/resource custody, recovery and durable intent. This
+// monitor does not execute a mutation or authorize work after approval expiry.
+func DuringApplicationRotationStage(ctx context.Context, owner *DeploymentOwnership, approval DeploymentApproval, until time.Time, work func(context.Context) error) (OwnershipEvidence, error) {
+	return duringApplicationRotationStage(ctx, owner, approval, until, "ApplicationRotationReviewV2", work)
+}
+
+func duringApplicationRotationStage(ctx context.Context, owner *DeploymentOwnership, approval DeploymentApproval, until time.Time, schema string, work func(context.Context) error) (OwnershipEvidence, error) {
 	fail := func() (OwnershipEvidence, error) {
-		return OwnershipEvidence{}, invalidBootstrapRecord("application rotation preparation requires its current approval and continuous owner")
+		return OwnershipEvidence{}, invalidBootstrapRecord("application rotation requires its current approval and continuous owner")
 	}
 	if ctx == nil || ctx.Err() != nil || owner == nil || owner.clock == nil || work == nil {
 		return fail()
 	}
-	if _, err := approval.ReviewedApplicationRotationPreparation(); err != nil {
+	if _, err := approval.reviewedApplicationRotation(schema); err != nil {
 		return fail()
 	}
 	owner.mu.Lock()
@@ -112,7 +124,7 @@ func DuringApplicationRotationPreparationStage(ctx context.Context, owner *Deplo
 	}
 	evidence, err := owner.duringWork(ctx, until, func(callCtx context.Context) error {
 		if !approval.ValidAt(owner.clock().UTC()) {
-			return invalidBootstrapRecord("application rotation preparation approval expired during stage")
+			return invalidBootstrapRecord("application rotation approval expired during stage")
 		}
 		return work(callCtx)
 	})

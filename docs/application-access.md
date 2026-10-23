@@ -372,8 +372,19 @@ and recovery derived from live state.
 V1 preparation reviews retain their existing canonical bytes and 30-minute
 maximum lifetime. Preparation and full-lifecycle approvals have distinct
 constructors and accessors; neither silently changes the other's scope.
-The existing preparation transport rejects V2 approvals. Connecting full
-lifecycle consent to execution and enforcing its policy remain unfinished.
+The signed host-request bridge preserves either review schema and its exact
+policy under continuous ownership. Preparation-only and full-lifecycle stage
+guards reject each other's approvals; neither widens the signed consent. Request
+expiry, owner loss, cancellation or a signer failure prevents host dispatch.
+The host independently binds the policy to the acquired plan digest and original
+deployment history. Connecting lifecycle mutations and enforcing this policy
+during execution remain unfinished.
+
+The retained GCP exchange is still bounded by its original OS Login and host-key
+observations (at most one minute), even when the review is valid for hours.
+Request renewal does not extend those observations. The documented manual
+restart wait therefore requires durable handover state and fresh authenticated
+exchanges; a longer review alone does not make that workflow executable.
 
 These paths have local tests, including authenticated SSH fixtures and
 cancellation/race checks. They do not constitute successful native Linux or

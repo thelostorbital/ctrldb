@@ -378,3 +378,32 @@ func TestApplicationRotationReviewBeforeOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestApplicationRotationRequestBindsLifecyclePolicyToOwnership(t *testing.T) {
+	_, proof, records, history, review := rotationReviewFixture(t)
+	review.Schema = "ApplicationRotationReviewV2"
+	review.ValidUntil = review.CreatedAt.Add(2 * time.Hour)
+	review.Lifecycle = &ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 1800, RetirementMode: "after-grace", GraceHours: 24, HealthTimeoutSeconds: 300, HealthChecks: []ApplicationRotationHealthCheck{{Name: "application", URL: "https://app.example.invalid/health", Expect: 200}}}
+	request := rotationRequestFixture(t, review)
+	raw := rotationRequestBytes(t, request)
+	parsed, err := ParseApplicationRotationRequest(raw, review.CreatedAt)
+	if err != nil || !parsed.matchesHistory(proof, records, history) {
+		t.Fatal("full review lost original binding", err)
+	}
+	request.Review.Lifecycle.AllowIdle = true
+	request.Review.Lifecycle.HealthChecks[0].URL = "https://changed.example.invalid/health"
+	if _, err := ParseApplicationRotationRequest(rotationRequestBytes(t, request), review.CreatedAt); err == nil {
+		t.Fatal("changed policy reused original ownership")
+	}
+	if parsed.request.Review.Lifecycle.AllowIdle || parsed.request.Review.Lifecycle.HealthChecks[0].URL != "https://app.example.invalid/health" {
+		t.Fatal("caller policy mutated parsed authority")
+	}
+	// Replacing the full review with preparation-only consent also changes the
+	// acquired plan digest, even with the same actor, operation and resources.
+	request.Review.Schema = "ApplicationRotationReviewV1"
+	request.Review.Lifecycle = nil
+	request.Review.ValidUntil = request.Review.CreatedAt.Add(20 * time.Minute)
+	if _, err := ParseApplicationRotationRequest(rotationRequestBytes(t, request), review.CreatedAt); err == nil {
+		t.Fatal("changed consent scope reused lifecycle ownership")
+	}
+}

@@ -172,6 +172,9 @@ func compile(r Request, scope []string) (Plan, error) {
 	if err := validateApplicationIdentities(c, v); err != nil {
 		return Plan{}, err
 	}
+	if err := validateBackupPolicyIdentities(c, v); err != nil {
+		return Plan{}, err
+	}
 	expires := v.ValidUntil().UTC()
 	if len(r.BootImage) > 0 {
 		request, err := BootImageRequest(c, r.Account)

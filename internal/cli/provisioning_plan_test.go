@@ -33,7 +33,7 @@ func planningCLIObserver(t *testing.T, collision bool) ProvisioningObserver {
 		for _, name := range observation.ProvisioningInventoryAPIs() {
 			seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
 		}
-		accounts, _ := provision.ApplicationServiceAccounts(c)
+		accounts, _ := provision.PrerequisiteServiceAccounts(c)
 		for i, account := range accounts {
 			seed.Resources = append(seed.Resources, observation.Resource{Kind: observation.ResourceServiceAccount, Name: account, Project: c.Project(), Location: "global", ProviderID: provider("serviceAccounts/" + account), ImmutableID: fmt.Sprintf("1%020d", i)})
 		}

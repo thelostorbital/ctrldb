@@ -52,7 +52,7 @@ func requestFixtureWith(t testing.TB, edit func(string) string) (Request, observ
 	for _, name := range observation.ProvisioningInventoryAPIs() {
 		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
 	}
-	seed.Resources = append(seed.Resources, applicationIdentityResources(target)...)
+	seed.Resources = append(seed.Resources, prerequisiteIdentityResources(target)...)
 	inventory, err := observation.NewProvisioningInventory(seed, target.Revision())
 	if err != nil {
 		t.Fatal(err)
@@ -60,10 +60,10 @@ func requestFixtureWith(t testing.TB, edit func(string) string) (Request, observ
 	return Request{Configuration: target, Inventory: inventory, Account: seed.Account, Now: now}, seed
 }
 
-// applicationIdentityResources are the existing application client service
+// prerequisiteIdentityResources are the existing manifest service
 // accounts a plan requires, as discovery reports them.
-func applicationIdentityResources(c config.ProvisioningConfiguration) []observation.Resource {
-	accounts, _ := ApplicationServiceAccounts(c)
+func prerequisiteIdentityResources(c config.ProvisioningConfiguration) []observation.Resource {
+	accounts, _ := PrerequisiteServiceAccounts(c)
 	var resources []observation.Resource
 	for i, account := range accounts {
 		resources = append(resources, observation.Resource{Kind: observation.ResourceServiceAccount, Name: account, Project: c.Project(), Location: "global",

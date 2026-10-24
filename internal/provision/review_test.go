@@ -206,6 +206,7 @@ func TestDeploymentReviewUsesCanonicalPolicySnapshot(t *testing.T) {
 			changed := request
 			changed.Configuration = configuration
 			currentSeed := seed
+			currentSeed.Resources = prerequisiteIdentityResources(configuration)
 			currentSeed.MachineTypes = append([]observation.MachineType(nil), seed.MachineTypes...)
 			if field == "machine" {
 				currentSeed.MachineTypes[0].Name = configuration.MachineType()

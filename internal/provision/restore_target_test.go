@@ -125,7 +125,7 @@ func TestRestoreTargetPlanRequiresOnlyItsOwnResourcesAbsent(t *testing.T) {
 	}
 	c := target.Configuration
 	provider := func(path string) string { return "projects/" + c.Project() + "/" + path }
-	shared := append(applicationIdentityResources(request.Configuration),
+	shared := append(prerequisiteIdentityResources(request.Configuration),
 		observation.Resource{Kind: observation.ResourceNetwork, Name: c.Network(), Project: c.Project(), Location: "global", ProviderID: provider("global/networks/" + c.Network())},
 		observation.Resource{Kind: observation.ResourceSubnetwork, Name: c.Subnet(), Project: c.Project(), Location: c.Region(), ProviderID: provider("regions/" + c.Region() + "/subnetworks/" + c.Subnet())},
 		observation.Resource{Kind: observation.ResourceSubnetwork, Name: request.Configuration.Subnet(), Project: c.Project(), Location: c.Region(), ProviderID: provider("regions/" + c.Region() + "/subnetworks/" + request.Configuration.Subnet())},

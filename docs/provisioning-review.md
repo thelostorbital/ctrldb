@@ -43,6 +43,14 @@ installation profile appear as explicit blockers. The output is created exclusiv
 with mode `0600`; an existing file is never overwritten. Ctrl-C cancels provider
 reads, and observed cancellation prevents saving a successful review.
 
+The application service accounts, `operatorServiceAccount`, and any service
+account selected as `destructiveIdentity` must already exist in the configured
+project inventory. Planning refuses missing identities before infrastructure is
+created. The operator identity is required even when mutations use the human
+account: backup protection checks evaluate its permissions too. CtrlDB does not
+create these prerequisite identities, and their existence does not prove access
+or replace the live backup permission checks.
+
 To include the signed host executor in the review, add all five flags to
 `provision plan`:
 

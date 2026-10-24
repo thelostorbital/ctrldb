@@ -45,7 +45,7 @@ func deploymentApprovalFixture(t testing.TB, withImage ...bool) (provision.Plan,
 	for _, name := range observation.ProvisioningInventoryAPIs() {
 		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
 	}
-	accounts, _ := provision.ApplicationServiceAccounts(cfg)
+	accounts, _ := provision.PrerequisiteServiceAccounts(cfg)
 	for i, account := range accounts {
 		seed.Resources = append(seed.Resources, observation.Resource{Kind: observation.ResourceServiceAccount, Name: account, Project: cfg.Project(), Location: "global", ProviderID: "projects/" + cfg.Project() + "/serviceAccounts/" + account, ImmutableID: fmt.Sprintf("1%020d", i)})
 	}

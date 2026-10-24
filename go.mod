@@ -1,6 +1,6 @@
 module github.com/thelostorbital/ctrldb
 
-go 1.27.2
+go 1.27.3
 
 require (
 	github.com/goccy/go-yaml v1.19.2

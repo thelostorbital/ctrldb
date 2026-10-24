@@ -311,9 +311,10 @@ lock name. Its positive response is recorded separately in
 This permission preflight does not authorize deletion or replace Storage's
 enforcement on subsequent conditional writes. The remaining IAM checks retain
 complete provider decisions. Original guard and bucket reads bracket both the
-permission matrix and the direct Storage check. Each identity snapshot reads the exact guard
-in the same authenticated SDK process; identity results are never reused across
-the two sides. This reduces process overhead without extending deadlines.
+permission matrix and the direct Storage check. Each identity snapshot reads the
+exact guard in the same authenticated SDK process; identity results are never
+reused across the two sides. This reduces process overhead without extending
+deadlines.
 Missing allow grants, unknown decisions, drift,
 expiry or missing original creation custody cannot satisfy guarded admission.
 Subsequent lock observations preserve that original guard binding and read it

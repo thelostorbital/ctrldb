@@ -195,7 +195,7 @@ func TestPreparedReviewContinuationKeepsInitialFreshness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer prepared.Close()
+	defer func() { _ = prepared.Close() }()
 	request, _ := prepared.Request()
 	ca, _ := prepared.CertificatePEM()
 	document, err := json.Marshal(PreparedPublicInitialization{"HostPreparedInitializationV1", request, ca})

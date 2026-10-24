@@ -115,5 +115,5 @@ at the earliest. The forecast does not price those charges, so installation
 refuses from that date.
 
 **Verification status:** unit, fixture, SDK-serialization and loopback tests
-cover these paths. Native Linux execution, repeated reboot behaviour and delivered alerts
-still need disposable live acceptance.
+cover these paths. Native Linux execution, repeated reboot behaviour and
+delivered alerts still need disposable live acceptance.

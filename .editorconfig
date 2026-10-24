@@ -22,5 +22,5 @@ indent_style = tab
 insert_final_newline = false
 
 # Approval fixtures must exactly match canonical JSON hash bytes.
-[internal/control/testdata/{restore-review,disk-growth-review}.json]
+[internal/control/testdata/{restore-review,disk-growth-review,vm-maintenance-review}.json]
 insert_final_newline = false

@@ -45,7 +45,7 @@ func TestAdmissionSetupWaitDoesNotExtendAuthority(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				// synctest starts in 2000; certificate policy requires 2020 or later.
-				time.Sleep(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Sub(time.Now()))
+				time.Sleep(time.Until(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
 				_, raw, _, _, _ := enrollmentFixture(t)
 				var outer SessionEnrollmentInput
 				var runner RunnerInput
@@ -71,13 +71,13 @@ func TestAdmissionSetupWaitDoesNotExtendAuthority(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer prepared.Close()
+				defer func() { _ = prepared.Close() }()
 				request, _ := prepared.Request()
 				ca, _ := prepared.CertificatePEM()
 				document, _ := json.Marshal(PreparedPublicInitialization{"HostPreparedInitializationV1", request, ca})
 				controller, host := net.Pipe()
-				defer controller.Close()
-				defer host.Close()
+				defer func() { _ = controller.Close() }()
+				defer func() { _ = host.Close() }()
 				received := make(chan bool, 1)
 				go func() {
 					if writeSignedControllerFrame(host, "prepared", document, nil) != nil {
@@ -131,15 +131,15 @@ func TestHostAdmissionWaitIsBoundedBeforeClaim(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				// synctest starts in 2000; certificate policy requires 2020 or later.
-				time.Sleep(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Sub(time.Now()))
+				time.Sleep(time.Until(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
 				prepared, _ := preparationFixture(t)
 				root, err := os.OpenRoot(t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer root.Close()
+				defer func() { _ = root.Close() }()
 				host, controller := net.Pipe()
-				defer controller.Close()
+				defer func() { _ = controller.Close() }()
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				done := make(chan error, 1)

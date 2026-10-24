@@ -26,10 +26,12 @@ PROBES = [dict(principal="operator@example.invalid", permission=permission,
 
 
 class HTTP:
-    def __init__(self, statuses, retry_after=None):
+    def __init__(self, statuses, retry_after=None, deny=False, fault=None):
         self.statuses = iter(statuses)
         self.retry_after = retry_after
         self.calls = []
+        self.deny = deny
+        self.fault = fault
 
     def request(self, uri, method="GET", body=None, headers=None, **kwargs):
         request = json.loads(body)
@@ -41,6 +43,28 @@ class HTTP:
                         "allowPolicyExplanation": {"allowAccessState": "ALLOW_ACCESS_STATE_GRANTED"},
                         "denyPolicyExplanation": {"denyAccessState": "DENY_ACCESS_STATE_NOT_DENIED"},
                         "pabPolicyExplanation": {"principalAccessBoundaryAccessState": "PAB_ACCESS_STATE_NOT_ENFORCED"}}
+        if status == 200 and self.deny:
+            policy = {"name": "policies/example-deny", "uid": "example-policy-uid", "etag": "example-etag",
+                      "rules": [{"denyRule": {"deniedPermissions": ["storage.googleapis.com/objects.delete"]}},
+                                {"denyRule": {"deniedPermissions": ["storage.googleapis.com/objects.get"]}}]}
+            rule = {"denyAccessState": "DENY_ACCESS_STATE_DENIED",
+                    "combinedDeniedPermission": {"permissionMatchingState": "PERMISSION_PATTERN_MATCHED"},
+                    "combinedDeniedPrincipal": {"membership": "MEMBERSHIP_MATCHED"},
+                    "combinedExceptionPermission": {"permissionMatchingState": "PERMISSION_PATTERN_NOT_MATCHED"},
+                    "combinedExceptionPrincipal": {"membership": "MEMBERSHIP_NOT_MATCHED"},
+                    "condition": {"expression": "true"}, "conditionExplanation": {"value": True}}
+            response["overallAccessState"] = "CANNOT_ACCESS"
+            response["denyPolicyExplanation"] = {
+                "denyAccessState": "DENY_ACCESS_STATE_DENIED", "permissionDeniable": True,
+                "explainedResources": [{"fullResourceName": "//cloudresourcemanager.googleapis.com/projects/123456789",
+                                        "explainedPolicies": [{"policy": policy, "ruleExplanations": [rule, rule],
+                                                               "denyAccessState": "DENY_ACCESS_STATE_DENIED"}]}]}
+            if self.fault == "missing policy":
+                policy["name"] = "policies/other"
+            elif self.fault == "ambiguous permission":
+                policy["rules"][0] = policy["rules"][1]
+            elif self.fault == "missing boundary":
+                del response["pabPolicyExplanation"]
         headers = {"status": str(status), "content-type": "application/json"}
         if status == 429 and self.retry_after is not None:
             headers["retry-after"] = self.retry_after
@@ -48,11 +72,15 @@ class HTTP:
 
 
 class QuotaRetrySDKTest(unittest.TestCase):
-    def run_case(self, batch, statuses, success, sleeps, permissions, interrupt=False, retry_after=None):
-        program = PROGRAMS / ("iam_context_batch.py" if batch else "iam_context.py")
+    def run_case(self, batch, statuses, success, sleeps, permissions, interrupt=False, retry_after=None, fault=None):
+        deny = batch == "deny"
+        batch = batch is True
+        program = PROGRAMS / ("backup_deny_access.py" if deny else "iam_context_batch.py" if batch else "iam_context.py")
         target = dict(account="operator@example.invalid", project="example-project")
         target.update({"probes": PROBES} if batch else {"probe": PROBES[0]})
-        http = HTTP(statuses, retry_after)
+        if deny:
+            target.update(projectNumber="123456789", policyName="policies/example-deny")
+        http = HTTP(statuses, retry_after, deny, fault)
         client = policytroubleshooter_v3beta_client.PolicytroubleshooterV3beta(get_credentials=False, http=http)
         stdout, stderr = io.StringIO(), io.StringIO()
         with mock.patch.object(apis, "GetClientInstance", return_value=client), \
@@ -80,7 +108,16 @@ class QuotaRetrySDKTest(unittest.TestCase):
         if success:
             result = json.loads(stdout.getvalue())
             self.assertEqual(stderr.getvalue(), "")
-            if batch:
+            if deny:
+                self.assertEqual(result["evaluation"]["decision"]["accessTuple"]["permission"], PROBES[0]["permission"])
+                self.assertEqual(result["resource"], "//cloudresourcemanager.googleapis.com/projects/123456789")
+                self.assertEqual(result["policy"]["uid"], "example-policy-uid")
+                self.assertEqual(result["policy"]["etag"], "example-etag")
+                self.assertEqual(len(result["policy"]["rules"]), 2)
+                self.assertEqual(result["ruleIndex"], 1)
+                self.assertEqual(result["rule"]["conditionExplanation"], {"value": True})
+                self.assertEqual(result["rule"]["deny"], "DENY_ACCESS_STATE_DENIED")
+            elif batch:
                 self.assertEqual([row["decision"]["accessTuple"]["permission"] for row in result],
                                  [probe["permission"] for probe in PROBES])
             else:
@@ -88,11 +125,25 @@ class QuotaRetrySDKTest(unittest.TestCase):
         else:
             self.assertEqual(stdout.getvalue(), "")
             diagnostic = json.loads(stderr.getvalue().splitlines()[-1])
-            self.assertEqual(diagnostic["stage"], "request")
-            self.assertEqual(diagnostic["httpStatus"], None if interrupt else statuses[-1])
+            self.assertEqual(diagnostic["stage"], "response" if fault else "request")
+            self.assertEqual(diagnostic["httpStatus"], None if interrupt or fault else statuses[-1])
 
     def test_single_recovers_without_changing_tuple(self):
         self.run_case(False, [429, 429, 200], True, [1, 2], [0, 0, 0])
+
+    def test_deny_recovers_without_changing_tuple_or_policy_projection(self):
+        self.run_case("deny", [429, 429, 200], True, [1, 2], [0, 0, 0])
+
+    def test_success_after_quota_still_requires_complete_exact_policy(self):
+        for fault in ("missing policy", "ambiguous permission", "missing boundary"):
+            with self.subTest(fault=fault):
+                self.run_case("deny", [429, 200], False, [1], [0, 0], fault=fault)
+
+    def test_invalid_retry_after_stops(self):
+        for batch in (False, True, "deny"):
+            for value in ("tomorrow", "-1", "1.5", "", " 7", "７"):
+                with self.subTest(batch=batch, value=value):
+                    self.run_case(batch, [429], False, [], [0], retry_after=value)
 
     def test_matrix_recovers_without_duplicate_or_partial_rows(self):
         self.run_case(True, [200, 429, 200, 429, 200], True, [1, 2], [0, 1, 1, 2, 2])
@@ -102,27 +153,27 @@ class QuotaRetrySDKTest(unittest.TestCase):
                       [1, 2, 4, 8, 16], [0, 0, 0, 1, 1, 1, 2, 2])
 
     def test_persistent_quota_rejection_stops(self):
-        for batch in (False, True):
+        for batch in (False, True, "deny"):
             with self.subTest(batch=batch):
                 self.run_case(batch, [429] * 6, False, [1, 2, 4, 8, 16], [0] * 6)
 
     def test_other_failure_after_quota_is_not_retried(self):
         for status in (400, 403, 404, 500, 503):
-            for batch in (False, True):
+            for batch in (False, True, "deny"):
                 with self.subTest(status=status, batch=batch):
                     self.run_case(batch, [429, status], False, [1], [0, 0])
 
     def test_provider_retry_after_is_honored_within_shared_wait_budget(self):
-        for batch in (False, True):
+        for batch in (False, True, "deny"):
             with self.subTest(batch=batch):
-                statuses = [429, 200, 200, 200] if batch else [429, 200]
-                permissions = [0, 0, 1, 2] if batch else [0, 0]
+                statuses = [429, 200, 200, 200] if batch is True else [429, 200]
+                permissions = [0, 0, 1, 2] if batch is True else [0, 0]
                 self.run_case(batch, statuses, True, [7], permissions, retry_after="7")
                 self.run_case(batch, [429, 429], False, [20], [0, 0], retry_after="20")
                 self.run_case(batch, [429], False, [], [0], retry_after="120")
 
     def test_interrupted_wait_stops_without_another_request(self):
-        for batch in (False, True):
+        for batch in (False, True, "deny"):
             with self.subTest(batch=batch):
                 self.run_case(batch, [429], False, [1], [0], interrupt=True)
 

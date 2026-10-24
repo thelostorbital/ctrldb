@@ -1,7 +1,8 @@
 # Copyright 2026 CtrlBoard.dev
 # SPDX-License-Identifier: Apache-2.0
 
-import json, sys
+import json, sys, time
+stage = "setup"
 try:
     root, text = sys.argv[1:]
     sys.path[:0] = [root + "/lib/third_party", root + "/lib"]
@@ -29,10 +30,38 @@ try:
     with CredentialProvidersManager():
         client = apis.GetClientInstance("policytroubleshooter", "v3beta", http_timeout_sec=30, skip_activation_prompt=True)
         client.num_retries = 0
+        # Only a definite quota rejection of this read may be retried. The
+        # budget bounds waits for this exact policy read; parent process
+        # cancellation and the original evidence deadline remain authoritative.
+        retry_delays = iter((1, 2, 4, 8, 16))
+        retry_wait_remaining = [31]
+        def troubleshoot(request):
+            while True:
+                try:
+                    return client.iam.Troubleshoot(request)
+                except Exception as error:
+                    status = getattr(error, "status_code", None)
+                    if type(status) is not int or status != 429:
+                        raise
+                    delay = next(retry_delays, None)
+                    if delay is None:
+                        raise
+                    # Never retry earlier than a provider Retry-After. Unknown
+                    # forms or a wait beyond our budget fail closed.
+                    retry_after = getattr(error, "response", {}).get("retry-after")
+                    if retry_after is not None:
+                        if not isinstance(retry_after, str) or not retry_after.isascii() or not retry_after.isdigit() or len(retry_after) > 2:
+                            raise
+                        delay = max(delay, int(retry_after))
+                    if delay > retry_wait_remaining[0]:
+                        raise
+                    retry_wait_remaining[0] -= delay
+                    time.sleep(delay)
         # The caller derives and validates the exact policy and condition tuple.
-        # Never substitute a parent, retry a failed lookup, or enable an API.
+        # Never substitute a parent or enable an API; only HTTP 429 is retried.
         probe = target["probe"]
-        response = client.iam.Troubleshoot(
+        stage = "request"
+        response = troubleshoot(
             m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
                 accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(
                     principal=probe["principal"],
@@ -42,6 +71,7 @@ try:
                         resource=m.GoogleCloudPolicytroubleshooterIamV3betaConditionContextResource(
                             name=probe["resourceName"],
                             service=probe["resourceService"], type=probe["resourceType"])))))
+        stage = "response"
         from apitools.base.py import encoding
         raw = json.loads(encoding.MessageToJson(response))
         # Retain the authoritative tuple and all four decisions. Do not emit
@@ -88,6 +118,15 @@ try:
                 "condition": rule["condition"]["expression"],
                 "conditionExplanation": rule["conditionExplanation"]}}))
 
-except Exception:
+except Exception as error:
+    # Never log exception messages, response bodies, tuples or credentials.
+    status = getattr(error, "status_code", None)
+    if type(status) is not int or not 100 <= status <= 599:
+        status = None
+    category = "http" if status is not None else (
+        "missing-field" if stage == "response" and isinstance(error, KeyError)
+        else "invalid-response" if stage == "response" else "unavailable")
     sys.stderr.write("SDK backup deny explanation read failed; no complete evidence available\n")
+    sys.stderr.write(json.dumps({"stage": stage, "category": category,
+                                 "httpStatus": status}, sort_keys=True) + "\n")
     sys.exit(1)

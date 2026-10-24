@@ -71,13 +71,14 @@ project-number mapping. Metadata checks before and after the permission matrix
 must agree, within the original evidence deadline. These checks do not read
 payloads, prove a backup is restorable, or authorize mutations.
 
-The contextual single-permission and matrix readers retry only an HTTP 429 quota
-rejection, using the identical read request. They share at most five retry waits
-per invocation (1, 2, 4, 8 and 16 seconds); a matrix does not reset this budget
-for each permission. A provider `Retry-After` may lengthen a wait only within
-the shared 31-second waiting budget; an unsupported value or a wait exceeding
-that budget stops the read. Other failures stop immediately. SDK automatic retries stay
-disabled. Cancellation, subprocess timeouts and the original evidence deadline
+The contextual single-permission, matrix and exact-policy backup deny readers
+retry only an HTTP 429 quota rejection, using the identical read request. They
+share at most five retry waits per invocation (1, 2, 4, 8 and 16 seconds); a
+matrix does not reset this budget for each permission. A provider `Retry-After`
+may lengthen a wait only within the shared 31-second waiting budget; an
+unsupported value or a wait exceeding that budget stops the read. Other failures
+stop immediately. SDK automatic retries stay disabled. Cancellation, subprocess
+timeouts and the original evidence deadline
 still apply, and an incomplete matrix produces no successful evidence. These
 retries do not change project quotas or make insufficient quota capacity adequate
 for a time-bounded permission matrix.

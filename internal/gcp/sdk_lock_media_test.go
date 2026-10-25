@@ -54,39 +54,39 @@ func fakeLockMediaSDK(t *testing.T, root string) {
 	t.Helper()
 	files := map[string]string{
 		"lib/googlecloudsdk/core/properties.py": `class Property:
-    def __getattr__(self, name): return self
-    def Set(self, value): pass
+	def __getattr__(self, name): return self
+	def Set(self, value): pass
 VALUES = Property()
 `,
 		"lib/googlecloudsdk/core/credentials/__init__.py": "",
 		"lib/googlecloudsdk/core/credentials/creds_context_managers.py": `class CredentialProvidersManager:
-    def __enter__(self): return self
-    def __exit__(self, *args): pass
+	def __enter__(self): return self
+	def __exit__(self, *args): pass
 `,
 		"lib/googlecloudsdk/api_lib/__init__.py":      "",
 		"lib/googlecloudsdk/api_lib/util/__init__.py": "",
 		"lib/googlecloudsdk/api_lib/util/apis.py": `class Objects:
-    def Get(self, request, download):
-        assert set(request) == {"bucket", "object", "generation"}
-        assert request["bucket"] == "example-control"
-        assert request["object"] == "locks/test-environment.json"
-        assert request["generation"] > 0
-        assert download.options == {"auto_transfer": False, "chunksize": 32768, "num_retries": 0}
-        generation = request["generation"]
-        if generation == 124: raise ValueError("synthetic-sensitive")
-        if generation == 125: download.stream.write(b"x" * 32769)
-        elif generation == 126: pass
-        elif generation == 127:
-            download.stream.write(b"x" * 32000)
-            download.stream.write(b"x" * 769)
-        elif generation == 128: download.stream.write(b"x" * 32768)
-        else: download.stream.write(b"{\"lock\":\"exact\"}\n\x00\xff")
+	def Get(self, request, download):
+		assert set(request) == {"bucket", "object", "generation"}
+		assert request["bucket"] == "example-control"
+		assert request["object"] == "locks/test-environment.json"
+		assert request["generation"] > 0
+		assert download.options == {"auto_transfer": False, "chunksize": 32768, "num_retries": 0}
+		generation = request["generation"]
+		if generation == 124: raise ValueError("synthetic-sensitive")
+		if generation == 125: download.stream.write(b"x" * 32769)
+		elif generation == 126: pass
+		elif generation == 127:
+			download.stream.write(b"x" * 32000)
+			download.stream.write(b"x" * 769)
+		elif generation == 128: download.stream.write(b"x" * 32768)
+		else: download.stream.write(b"{\"lock\":\"exact\"}\n\x00\xff")
 class Client:
-    objects = Objects()
+	objects = Objects()
 def GetClientInstance(api, version, **options):
-    assert api == "storage" and version == "v1"
-    assert options == {"http_timeout_sec": 30, "skip_activation_prompt": True}
-    return Client()
+	assert api == "storage" and version == "v1"
+	assert options == {"http_timeout_sec": 30, "skip_activation_prompt": True}
+	return Client()
 `,
 		"lib/googlecloudsdk/generated_clients/__init__.py":                            "",
 		"lib/googlecloudsdk/generated_clients/apis/__init__.py":                       "",
@@ -97,11 +97,11 @@ def GetClientInstance(api, version, **options):
 		"lib/third_party/apitools/base/__init__.py":                                   "",
 		"lib/third_party/apitools/base/py/__init__.py":                                "",
 		"lib/third_party/apitools/base/py/transfer.py": `class Download:
-    def StreamInChunks(self): pass
-    @classmethod
-    def FromStream(cls, stream, **options):
-        value = cls(); value.stream = stream; value.options = options
-        return value
+	def StreamInChunks(self): pass
+	@classmethod
+	def FromStream(cls, stream, **options):
+		value = cls(); value.stream = stream; value.options = options
+		return value
 `,
 	}
 	for name, content := range files {

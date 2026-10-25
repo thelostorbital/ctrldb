@@ -61,6 +61,43 @@ does not prove database health, backup health, or authority to release a
 production deployment lock. The generated private bootstrap runbook and
 inventory are historical snapshots, not a fresh provider read.
 
+## Operator sign-in expires during an operation
+
+A provider credential-refresh failure can stop an ownership read after resources
+have already been created. A generic ownership-binding error does not establish
+that the lock disappeared or that no mutation occurred. Confirm the original
+process's exit and preserve its records before investigating. If it is still
+running, continue observing that process; do not launch another apply.
+
+1. Check the retained provider failure without copying tokens or credential
+    material. If Google Cloud requires interactive reauthentication, the operator
+    must restore sign-in using the same gcloud installation and configuration
+    (including `CLOUDSDK_CONFIG`, if set) used by the interrupted command. For
+    Google user credentials, replace the fictional account below with the
+    original approved account:
+
+    ```sh
+    gcloud auth login operator@example.com --no-activate
+    ```
+
+    This obtains user credentials without changing the active account. Follow
+    [Google's login procedure](https://docs.cloud.google.com/sdk/gcloud/reference/auth/login).
+    Do not export access tokens or substitute another identity to bypass the
+    failure.
+2. Verify access with fresh, read-only observations using the original explicit
+    account and project, then reconcile the lock, original provider operations
+    and resource identities as described above. `gcloud auth list` lists stored
+    accounts; it does not replace those provider observations. Restored sign-in
+    does not restore a failed CtrlDB operation's ownership, approval or authority
+    to resume.
+3. Remove only the exact temporary grants covered by the reviewed cleanup plan,
+    after any cleanup that still requires them. Preserve protected recovery
+    assets and held lock/audit records. If authentication still prevents cleanup,
+    record each outstanding resource, grant condition and expiry, and any ongoing
+    cost. Grant expiry does not establish resource deletion or verified cleanup.
+    Reconcile fresh provider inventory after removal before planning a new
+    operation.
+
 ## Interrupted original VM restart
 
 A restart spans signed host preparation, provider stop/start, post-boot recovery,

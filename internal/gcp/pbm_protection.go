@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -133,6 +134,19 @@ func (c *ReadClient) ObservePBMProtection(ctx context.Context, account string, r
 	return observePBMProtection(ctx, c, c.clock, c.evidenceTTL, account, r, target, request)
 }
 
+// Only locally selected stage names may reach session diagnostics.
+type pbmObservationFailure struct{ stage string }
+
+func (e pbmObservationFailure) Error() string { return errBackupDeny.Error() }
+func (e pbmObservationFailure) Unwrap() error { return errBackupDeny }
+func pbmObservationFailureStage(err error) string {
+	var failure pbmObservationFailure
+	if errors.As(err, &failure) {
+		return failure.stage
+	}
+	return "observation"
+}
+
 type pbmProtectionReader interface {
 	ObserveBackupAccess(context.Context, string, BackupConfigurationRequest) (BackupAccessObservation, error)
 	ObserveHostBackupIdentity(context.Context, HostDiskTarget, IAMServiceAccountObservation) (HostBackupIdentity, error)
@@ -140,7 +154,10 @@ type pbmProtectionReader interface {
 }
 
 func observePBMProtection(ctx context.Context, reader pbmProtectionReader, clock func() time.Time, ttl time.Duration, account string, r BackupConfigurationRequest, target HostDiskTarget, request hostoperation.Request) (PBMProtectionObservation, error) {
-	fail := func() (PBMProtectionObservation, error) { return PBMProtectionObservation{}, errBackupDeny }
+	stage := "request"
+	fail := func() (PBMProtectionObservation, error) {
+		return PBMProtectionObservation{}, pbmObservationFailure{stage}
+	}
 	if ctx == nil || ctx.Err() != nil || reader == nil || clock == nil || ttl <= 0 {
 		return fail()
 	}
@@ -168,17 +185,25 @@ func observePBMProtection(ctx context.Context, reader pbmProtectionReader, clock
 		previous = now
 		return valid
 	}
+	stage = "access"
 	access, err := reader.ObserveBackupAccess(ctx, account, r)
 	if err != nil || !fresh() || !access.MatchesConfiguration(r, account, previous) {
 		return fail()
 	}
+	stage = "identity"
 	identity, err := reader.ObserveHostBackupIdentity(ctx, target, r.Home.Writer)
 	if err != nil || !fresh() || !identity.MatchesHost(request, r.Home.Writer, previous) {
 		return fail()
 	}
+	stage = "disks"
 	disks, err := reader.ObserveHostDisks(ctx, target)
 	if err != nil || !fresh() {
 		return fail()
 	}
-	return bindPBMProtectionUntil(r, access, disks, identity, request, previous, until)
+	observation, err := bindPBMProtectionUntil(r, access, disks, identity, request, previous, until)
+	if err != nil {
+		stage = "binding"
+		return fail()
+	}
+	return observation, nil
 }

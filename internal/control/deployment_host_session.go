@@ -40,13 +40,24 @@ type DeploymentHostSessionOptions struct {
 // of these values proves protected backups, quiescence or permission to
 // release the original environment lock.
 type DeploymentHostSessionProgress struct {
-	// AdmissionFailure is a fixed local diagnostic, never provider or peer text.
+	// Provider diagnostics are fixed stages; no provider response text is retained.
+	ProviderAdmissionFailure     string `json:",omitempty"`
+	ProtectionObservationFailure string `json:",omitempty"`
+	// These failure stages are fixed local diagnostics, never provider or peer text.
+	OwnershipFailure                   string `json:",omitempty"`
+	ObservationFailure                 string `json:",omitempty"`
 	AdmissionFailure                   string `json:",omitempty"`
 	AdmissionDispatched, ClaimRecorded bool
 	Initialized, ProtectionReady       bool
 	PITRBytesRecorded, Activated       bool
 	ProtectionCompleted                int
 	BackupObservations                 uint64
+}
+
+// HasFailureDiagnostic lets history readers reject a claimed successful outcome
+// that also records a failure. Absence of diagnostics is never proof of success.
+func (p DeploymentHostSessionProgress) HasFailureDiagnostic() bool {
+	return p.AdmissionFailure != "" || p.OwnershipFailure != "" || p.ObservationFailure != "" || p.ProviderAdmissionFailure != "" || p.ProtectionObservationFailure != ""
 }
 
 // RunDeploymentHostSession performs one admission exchange and maintains the
@@ -82,7 +93,7 @@ func RunDeploymentHostSession(ctx context.Context, o DeploymentHostSessionOption
 		}
 	}
 	a.mu.Lock()
-	progress = DeploymentHostSessionProgress{AdmissionFailure: a.admissionFailure, AdmissionDispatched: a.dispatched, ClaimRecorded: a.recorded, Initialized: a.initialized, ProtectionReady: a.protectionReady, ProtectionCompleted: a.protectionCompleted, BackupObservations: a.backupState.Sequence(), PITRBytesRecorded: a.backupBytesRecorded, Activated: a.activation.done}
+	progress = DeploymentHostSessionProgress{OwnershipFailure: hostoperation.OwnershipFailureStage(err), ObservationFailure: a.observationFailure, AdmissionFailure: a.admissionFailure, AdmissionDispatched: a.dispatched, ClaimRecorded: a.recorded, Initialized: a.initialized, ProtectionReady: a.protectionReady, ProtectionCompleted: a.protectionCompleted, BackupObservations: a.backupState.Sequence(), PITRBytesRecorded: a.backupBytesRecorded, Activated: a.activation.done}
 	a.mu.Unlock()
 	if err == nil && !progress.Activated {
 		err = invalidBootstrapRecord("host session ended without verified activation; preserve records and investigate")
@@ -112,11 +123,18 @@ type RestoreHostSessionOptions struct {
 // RestoreHostSessionResult reports the durably recorded restore milestones
 // and the verified receipts of the base and point-in-time restores.
 type RestoreHostSessionResult struct {
-	// AdmissionFailure is a fixed local diagnostic, never provider or peer text.
+	// These failure stages are fixed local diagnostics, never provider or peer text.
+	OwnershipFailure                                string `json:",omitempty"`
+	ObservationFailure                              string `json:",omitempty"`
 	AdmissionFailure                                string `json:",omitempty"`
 	AdmissionDispatched, ClaimRecorded, Initialized bool
 	Completed                                       int
 	Restores                                        []hostoperation.RestoreRehearsalReceipt
+}
+
+// HasFailureDiagnostic rejects contradictory successful restore history.
+func (r RestoreHostSessionResult) HasFailureDiagnostic() bool {
+	return r.AdmissionFailure != "" || r.OwnershipFailure != "" || r.ObservationFailure != ""
 }
 
 // RunRestoreHostSession performs the admission exchange of a restore target
@@ -146,7 +164,7 @@ func RunRestoreHostSession(ctx context.Context, o RestoreHostSessionOptions) (Re
 		err = out.MaintainOwnership(ctx, a)
 	}
 	a.mu.Lock()
-	result = RestoreHostSessionResult{AdmissionFailure: a.admissionFailure, AdmissionDispatched: a.dispatched, ClaimRecorded: a.recorded, Initialized: a.initialized, Completed: a.protectionCompleted, Restores: append([]hostoperation.RestoreRehearsalReceipt(nil), a.restoreReceipts...)}
+	result = RestoreHostSessionResult{OwnershipFailure: hostoperation.OwnershipFailureStage(err), ObservationFailure: a.observationFailure, AdmissionFailure: a.admissionFailure, AdmissionDispatched: a.dispatched, ClaimRecorded: a.recorded, Initialized: a.initialized, Completed: a.protectionCompleted, Restores: append([]hostoperation.RestoreRehearsalReceipt(nil), a.restoreReceipts...)}
 	a.mu.Unlock()
 	if err == nil && (result.Completed != len(hostoperation.RestoreKinds()) || len(result.Restores) != 2) {
 		err = invalidBootstrapRecord("restore session ended without both verified restores; preserve records and investigate")

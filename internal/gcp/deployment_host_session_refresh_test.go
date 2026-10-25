@@ -106,6 +106,42 @@ func TestHostSessionAdmissionRefreshFailureClearsSnapshot(t *testing.T) {
 			if !s.failed || !s.until.IsZero() || s.budget != "" || len(s.issued) != 0 {
 				t.Fatal("failed renewal retained admission or issued protection")
 			}
+			want := "renewal-canceled"
+			if fault == "read-failure" {
+				want = "renewal-revalidation"
+			}
+			if s.admissionFailure != want {
+				t.Fatalf("renewal diagnostic=%q want=%q", s.admissionFailure, want)
+			}
 		})
+	}
+}
+
+// Once a verified snapshot covers the fixed session deadline, another refresh
+// cannot extend its authority. It must not spin inside the renewal margin.
+func TestHostSessionFinalAdmissionDoesNotSpin(t *testing.T) {
+	until := time.Now().UTC().Add(150 * time.Millisecond)
+	called := make(chan struct{}, 1)
+	s := refreshSessionFixture(until, func(context.Context, *deploymentHostInstaller) (time.Time, error) {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		return time.Time{}, errors.New("unexpected refresh")
+	})
+	s.access.deadline = until
+	ctx, cancel := context.WithDeadline(context.Background(), until)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); s.maintainAdmission(ctx) }()
+	select {
+	case <-called:
+		t.Fatal("fully covered final session window triggered a redundant refresh")
+	case <-done:
+		if time.Now().Before(until) || !s.until.Equal(until) || s.failed || s.admissionFailure != "" {
+			t.Fatal("final snapshot was extended or invalidated before session expiry")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("final admission wait ignored session expiry")
 	}
 }

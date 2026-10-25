@@ -273,6 +273,9 @@ func TestObservePBMProtectionStopsAtEachFailedOrExpiredStage(t *testing.T) {
 				if err == nil || got.SHA256() != "" || reader.calls[len(reader.calls)-1] != stage {
 					t.Fatal("partial proof or subsequent read after failure")
 				}
+				if pbmObservationFailureStage(err) != stage || err.Error() != errBackupDeny.Error() {
+					t.Fatal("missing fixed observation stage or unsafe error text")
+				}
 			})
 		}
 	}

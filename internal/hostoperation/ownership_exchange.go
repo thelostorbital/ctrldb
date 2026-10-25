@@ -83,7 +83,13 @@ func (out AdmissionExchangeOutcome) MaintainOwnershipWithPITRBytes(parent contex
 	recorder, _ := authority.(PITRByteRecorder)
 	return out.maintainOwnership(parent, authority, &pitrVerificationWork{verifier: verifier, recorder: recorder})
 }
-func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, authority OwnershipExchangeAuthority, work *pitrVerificationWork) error {
+func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, authority OwnershipExchangeAuthority, work *pitrVerificationWork) (err error) {
+	stage := "continuity-state"
+	defer func() {
+		if err != nil && OwnershipFailureStage(err) == "" {
+			err = ownershipFailureDiagnostic{stage}
+		}
+	}()
 	c := out.continuity
 	if c == nil {
 		return errControllerOwnership
@@ -143,19 +149,22 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 	previous, until := c.admission.ObservedAt, c.admission.ValidUntil
 	for sequence := uint64(1); sequence != 0; sequence++ {
 		refreshStarted := time.Now()
+		stage = "ownership-refresh"
 		proof, err := c.refresh(ctx, authority, frames, sequence, previous, until)
 		if errors.Is(err, errRestoreComplete) {
 			return nil
 		}
 		if err != nil {
-			return errControllerOwnership
+			return err
 		}
 		refreshDuration := time.Since(refreshStarted)
 		previous, until = proof.ObservedAt, proof.ValidUntil
+		stage = "protection-or-activation-dispatch"
 		if c.dispatchNextProtection(ctx, authority, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
 			return errControllerOwnership
 		}
 		work.start(ctx, c.backupState)
+		stage = "ownership-expiry"
 		remaining := time.Until(until)
 		if remaining <= 0 {
 			return errControllerOwnership
@@ -174,12 +183,14 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 		for waiting {
 			select {
 			case <-ctx.Done():
+				stage = "session-canceled"
 				timer.Stop()
 				if c.drainTerminal(ctx, authority, frames) {
 					return nil
 				}
 				return errControllerOwnership
 			case result := <-work.results():
+				stage = "pitr-result-or-activation"
 				if c.recordPITRBytes(ctx, work, result, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
 					timer.Stop()
 					return errControllerOwnership
@@ -187,6 +198,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 			case <-timer.C:
 				waiting = false
 			case frame := <-frames:
+				stage = "host-frame"
 				if c.observe(ctx, authority, frame, until) != nil {
 					timer.Stop()
 					return errControllerOwnership
@@ -198,6 +210,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 					timer.Stop()
 					return nil
 				}
+				stage = "protection-or-activation-dispatch"
 				if c.dispatchNextProtection(ctx, authority, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
 					timer.Stop()
 					return errControllerOwnership
@@ -210,7 +223,10 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 }
 
 func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchangeAuthority, frames <-chan ControllerFrame, sequence uint64, previous, until time.Time) (ControllerOwnershipProof, error) {
-	fail := func() (ControllerOwnershipProof, error) { return ControllerOwnershipProof{}, errControllerOwnership }
+	stage := "refresh-state"
+	fail := func() (ControllerOwnershipProof, error) {
+		return ControllerOwnershipProof{}, ownershipFailureDiagnostic{stage}
+	}
 	ctx, cancel := context.WithDeadline(parent, until)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
@@ -218,11 +234,13 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 	if ctx.Err() != nil || time.Now().UTC().Before(previous) {
 		return fail()
 	}
+	stage = "refresh-issue"
 	document, signature, err := a.IssueOwnership(ctx, c.claim, c.admission.OwnershipSHA256, sequence)
 	if err != nil || len(document) > 4096 || len(signature) != ed25519.SignatureSize {
 		return fail()
 	}
 	document, signature = bytes.Clone(document), bytes.Clone(signature)
+	stage = "refresh-proof"
 	proof, err := c.verifyProof(document, signature, sequence, previous, time.Now().UTC())
 	if err != nil || ctx.Err() != nil {
 		return fail()
@@ -235,12 +253,15 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 		defer stopProof()
 		ctx = bounded
 	}
+	stage = "refresh-intent"
 	if a.BeforeOwnership(ctx, bytes.Clone(document), bytes.Clone(signature)) != nil || ctx.Err() != nil {
 		return fail()
 	}
+	stage = "refresh-dispatch-proof"
 	if _, err := c.verifyProof(document, signature, sequence, previous, time.Now().UTC()); err != nil {
 		return fail()
 	}
+	stage = "refresh-write"
 	if writeSignedControllerFrame(c.stream, "ownership", document, signature) != nil {
 		return fail()
 	}
@@ -257,6 +278,7 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 	for {
 		select {
 		case <-ctx.Done():
+			stage = "refresh-canceled"
 			// The reader enqueues every frame before it cancels on end of
 			// stream, so an acknowledgement sent just before a disconnect is
 			// already here. Preserve it as evidence; the refresh still fails
@@ -277,6 +299,7 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 			}
 			return fail()
 		case frame := <-frames:
+			stage = "refresh-host-frame"
 			if frame.Kind != "ownership-recorded" {
 				if c.observe(ctx, a, frame, until) != nil {
 					return fail()
@@ -286,13 +309,16 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 				}
 				continue
 			}
+			stage = "refresh-acknowledgement"
 			ack, ok := acknowledgement(frame)
 			if !ok {
 				return fail()
 			}
+			stage = "refresh-record"
 			if a.RecordOwnership(ctx, ack) != nil || ctx.Err() != nil || !time.Now().Before(proof.ValidUntil) {
 				return fail()
 			}
+			stage = "refresh-completion"
 			if !stopProof() || !stop() || ctx.Err() != nil {
 				return fail()
 			}

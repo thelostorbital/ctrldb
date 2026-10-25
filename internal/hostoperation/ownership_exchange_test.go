@@ -98,8 +98,20 @@ func TestOwnershipExchangeRefreshesNativeClaimAndNeverResumes(t *testing.T) {
 			continuity := &controllerContinuity{stream: client, key: key.Public().(ed25519.PublicKey), admission: admission, claim: claim.Digest()}
 			out := AdmissionExchangeOutcome{continuity: continuity}
 			started := time.Now()
-			if out.MaintainOwnership(ctx, a) == nil {
+			err := out.MaintainOwnership(ctx, a)
+			if err == nil {
 				t.Fatal("loop claimed terminal completion")
+			}
+			if !errors.Is(err, errControllerOwnership) || err.Error() != errControllerOwnership.Error() {
+				t.Fatalf("ownership error contract changed: %v", err)
+			}
+			want := map[string]string{
+				"denied": "refresh-issue", "stalled": "refresh-issue",
+				"wrong-origin": "refresh-proof", "wrong-sequence": "refresh-proof", "bad-signature": "refresh-proof",
+				"intent-failed": "refresh-intent", "result-failed": "refresh-record", "stalled-result": "refresh-record", "expired": "refresh-state",
+			}[fault]
+			if got := OwnershipFailureStage(err); got == "" || want != "" && got != want {
+				t.Fatalf("failure stage=%q want=%q", got, want)
 			}
 			channel.Close()
 			if fault == "stalled-result" && time.Since(started) > 4*time.Second {

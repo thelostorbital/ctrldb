@@ -55,6 +55,7 @@ type deploymentHostAdmission struct {
 	initialized, protectionReady       bool
 	// Fixed local label only; never retain provider errors or peer data here.
 	admissionFailure    string
+	observationFailure  string
 	container           string
 	replicaSet          string
 	protection          *deploymentHostProtection
@@ -164,7 +165,10 @@ func (a *deploymentHostAdmission) checkRecords() error {
 	return nil
 }
 func (a *deploymentHostAdmission) observe(ctx context.Context, prepared []byte) (OwnershipEvidence, time.Time, error) {
-	evidence, until, _, err := a.observeAdmission(ctx, prepared)
+	evidence, until, reason, err := a.observeAdmission(ctx, prepared)
+	if err != nil && a.observationFailure == "" {
+		a.observationFailure = reason
+	}
 	return evidence, until, err
 }
 

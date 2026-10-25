@@ -31,25 +31,27 @@ type deploymentHostSession struct {
 	enrollment *deploymentHostEnrollment
 	enrolled   []byte
 
-	mu           sync.Mutex
-	journalMu    sync.Mutex
-	failed       bool
-	until        time.Time
-	request      *hostoperation.Request
-	preparation  *hostoperation.PreparedInitializationReview
-	escrow       *EscrowReadinessObservation
-	escrowWrite  *escrowWriteCheck
-	escrowStep   int
-	escrowChecks []escrowWriteCheck
-	storage      *PBMProtectionObservation
-	custody      *backupCustodyCheck
-	granted      *accessCustodyCheck
-	readback     *accessCustodyCheck
-	receipt      *hostoperation.PBMStorageReceipt
-	budget       string
-	issued       map[string][]byte
-	verified     map[string][]byte
-	wake         chan struct{}
+	mu               sync.Mutex
+	journalMu        sync.Mutex
+	failed           bool
+	admissionFailure string
+	storageFailure   string
+	until            time.Time
+	request          *hostoperation.Request
+	preparation      *hostoperation.PreparedInitializationReview
+	escrow           *EscrowReadinessObservation
+	escrowWrite      *escrowWriteCheck
+	escrowStep       int
+	escrowChecks     []escrowWriteCheck
+	storage          *PBMProtectionObservation
+	custody          *backupCustodyCheck
+	granted          *accessCustodyCheck
+	readback         *accessCustodyCheck
+	receipt          *hostoperation.PBMStorageReceipt
+	budget           string
+	issued           map[string][]byte
+	verified         map[string][]byte
+	wake             chan struct{}
 }
 
 func (s *deploymentHostSession) priorUnchanged() bool {
@@ -163,6 +165,10 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 	progress, err = control.RunDeploymentHostSession(sessionCtx, control.DeploymentHostSessionOptions{Owner: p.owner.binding, RunnerInput: e.runner, ControllerKey: key, Directory: directory, Gate: s, Clock: c.clock, Stream: stream, PITR: verifier})
 	cancel()
 	<-collected
+	if err != nil {
+		progress.ProviderAdmissionFailure = s.admissionFailure
+		progress.ProtectionObservationFailure = s.storageFailure
+	}
 	outcomeErr := a.journal.write("outcome", struct {
 		Schema   string
 		Progress control.DeploymentHostSessionProgress
@@ -197,6 +203,18 @@ func (s *deploymentHostSession) refresh(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil || ctx.Err() != nil || s.failed || !s.access.p.owner.store.read.clock().UTC().Before(until) {
+		if s.admissionFailure == "" {
+			switch {
+			case ctx.Err() != nil:
+				s.admissionFailure = "renewal-canceled"
+			case err != nil:
+				s.admissionFailure = "renewal-revalidation"
+			case s.failed:
+				s.admissionFailure = "renewal-session-state"
+			default:
+				s.admissionFailure = "renewal-expiry"
+			}
+		}
 		s.failed, s.until = true, time.Time{}
 		return errDeploymentHostSession
 	}
@@ -233,6 +251,19 @@ func (s *deploymentHostSession) maintainAdmission(ctx context.Context) {
 		until, failed := s.until, s.failed
 		s.mu.Unlock()
 		if failed {
+			return
+		}
+		if !s.access.deadline.IsZero() && until.Equal(s.access.deadline) {
+			// The current verified evidence already covers the rest of this
+			// bounded session. Refreshing inside the margin cannot extend it
+			// and would spin until the revalidation limit is exhausted.
+			// Consumption still checks the unchanged expiry and fresh owner.
+			timer := time.NewTimer(max(0, until.Sub(clock().UTC())))
+			select {
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
 			return
 		}
 		wait := until.Add(-margin).Sub(clock().UTC())
@@ -342,6 +373,10 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 			s.storage = nil
 			if err == nil {
 				s.storage = &observation
+				s.storageFailure = ""
+			} else if ctx.Err() == nil {
+				// Final cancellation must not replace an earlier failed read.
+				s.storageFailure = "storage-" + pbmObservationFailureStage(err)
 			}
 			s.mu.Unlock()
 			if err != nil {

@@ -70,3 +70,18 @@ func TestSuccessfulAdmissionHasNoFailureDiagnostic(t *testing.T) {
 		t.Fatal("valid authority failed or acquired a failure diagnostic", err)
 	}
 }
+
+func TestOwnershipObservationFailurePreservesFirstReasonAndRejectsReissue(t *testing.T) {
+	a, _, _, _ := admittedDeployment(t)
+	a.gate = deniedDiagnosticGate{}
+	document, signature, err := a.IssueOwnership(context.Background(), a.claim, a.issuedEvidence.SHA256(), 1)
+	if err == nil || document != nil || signature != nil || !a.lost || a.refresh != nil || a.sequence != 0 {
+		t.Fatal("failed provider observation issued ownership")
+	}
+	if a.observationFailure != "provider-revalidation" || strings.Contains(err.Error(), "sensitive-") || a.admissionFailure != "" {
+		t.Fatal("unsafe or misattributed observation diagnostic")
+	}
+	if _, _, err := a.IssueOwnership(context.Background(), a.claim, a.issuedEvidence.SHA256(), 1); err == nil || a.observationFailure != "provider-revalidation" {
+		t.Fatal("failed ownership resumed or lost its first diagnostic")
+	}
+}

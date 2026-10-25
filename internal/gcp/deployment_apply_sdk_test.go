@@ -227,8 +227,17 @@ func verifyPublicApplyStopped(t *testing.T, f deploymentApplySDKFixture, result 
 		Progress control.DeploymentHostSessionProgress
 		Verified map[string][]byte
 	}
-	if err != nil || json.Unmarshal(outcomeRaw, &outcome) != nil || outcome.Schema != "DeploymentHostSessionOutcomeV1" || outcome.Progress != progress {
-		t.Fatal("disconnect outcome lost partial progress", err, outcome.Progress)
+	if err != nil || json.Unmarshal(outcomeRaw, &outcome) != nil || outcome.Schema != "DeploymentHostSessionOutcomeV1" {
+		t.Fatal("invalid disconnect outcome", err)
+	}
+	if !progress.Activated && outcome.Progress.OwnershipFailure == "" {
+		t.Fatal("ownership failure lost its local stage")
+	}
+	milestones := outcome.Progress
+	milestones.OwnershipFailure, milestones.ObservationFailure = "", ""
+	milestones.ProviderAdmissionFailure, milestones.ProtectionObservationFailure = "", ""
+	if milestones != progress {
+		t.Fatal("disconnect outcome lost partial progress", outcome.Progress)
 	}
 	escrowCount := 0
 	for _, step := range hostoperation.EscrowSteps() {

@@ -90,6 +90,9 @@ func TestInitializationRefusesMissingOrUnverifiedNativeClaimWithoutWrites(t *tes
 			if err == nil || got != nil {
 				t.Fatal("invalid initialization admitted")
 			}
+			if InitializationFailureStage(err) != "admission" {
+				t.Fatal("rejected initialization lost its bounded failure stage")
+			}
 			entries, err := os.ReadDir(root.Name())
 			if err != nil || len(entries) != 0 {
 				t.Fatal("rejected initialization wrote host state", err)

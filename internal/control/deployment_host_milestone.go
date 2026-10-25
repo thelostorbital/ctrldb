@@ -20,6 +20,21 @@ import (
 func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame hostoperation.ControllerFrame) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Failure evidence may arrive immediately before EOF revokes authority.
+	// Persist only its bound enum; never use it to advance a milestone.
+	if frame.Kind == "initialization-failed" {
+		if ctx == nil || ctx.Err() != nil || !a.recorded || a.initialized || a.protectionReady || a.checkRecords() != nil {
+			return a.fail()
+		}
+		report, err := hostoperation.ParseInitializationFailureReport(frame, a.claim)
+		if err != nil {
+			return a.fail()
+		}
+		if a.write("initialization-failed", report) != nil {
+			return a.fail()
+		}
+		return a.fail()
+	}
 	if a.lost || !a.recorded || a.claim == "" || ctx == nil || ctx.Err() != nil || len(frame.Signature) != 0 || len(frame.Document) == 0 || len(frame.Document) > 16<<10 || !a.milestoneCurrent() || a.checkRecords() != nil {
 		return a.fail()
 	}

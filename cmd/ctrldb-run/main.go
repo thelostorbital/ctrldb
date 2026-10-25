@@ -115,6 +115,7 @@ func run(ctx context.Context, args []string, diagnostics io.Writer) int {
 	defer channel.Close()
 	initialized, err := prepared.Initialize(channel.Context())
 	if err != nil {
+		_ = channel.ReportInitializationFailure(err)
 		return fail("initialization incomplete; preserve claim and investigate")
 	}
 	defer initialized.Close()

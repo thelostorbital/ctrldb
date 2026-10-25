@@ -66,6 +66,12 @@ type InitializedHost struct {
 // The caller must retain the original claim and an approved controller session.
 // All mutations still pass through the existing concrete claim-bound APIs.
 func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *InitializedHost, returnErr error) {
+	stage := "admission"
+	defer func() {
+		if returnErr != nil {
+			returnErr = initializationFailureDiagnostic{stage}
+		}
+	}()
 	if c == nil || ctx == nil || ctx.Err() != nil {
 		return nil, errInitialization
 	}
@@ -78,122 +84,149 @@ func (c *Claim) Initialize(ctx context.Context, input InitializationInputs) (_ *
 	if err := c.admitInitialization(ctx, input); err != nil {
 		return nil, err
 	}
+	stage = "layout"
 	layout, err := hostlayout.New(input.Engine.StackDirectory(), input.Engine.DataMount())
 	if err != nil {
 		return nil, errInitialization
 	}
+	stage = "volume"
 	volume, err := hostvolume.Inspect(ctx, layout, c.record.Request.DataDevice, c.record.Request.FilesystemUUID)
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, volume.Close)
+	stage = "recovery-material"
 	state.recovery, err = c.stageRecovery(ctx, input)
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, state.recovery.Close)
+	stage = "runtime-install"
 	binaries, err := c.InstallRuntime(ctx, input.RuntimeDirectory)
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, binaries.Close)
 	state.runtimeSHA256 = binaries.SHA256()
+	stage = "job-inputs"
 	state.inputs, err = c.StageInputs(ctx, input.Jobs, time.Now().UTC())
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, state.inputs.Close)
+	stage = "mongo-inputs"
 	mongoInputs, err := c.StageMongoInputs(ctx, input.Engine, input.PrivateIP, input.Mongo, time.Now().UTC())
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, mongoInputs.Close)
+	stage = "pbm-inputs"
 	state.pbmInputs, err = state.inputs.StagePBMInputs(ctx, mongoInputs, input.Jobs.PBMPassword, time.Now().UTC())
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, state.pbmInputs.Close)
+	stage = "data-directory"
 	data, err := mongoInputs.CreateDataDirectory(ctx, volume)
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, data.Close)
+	stage = "engine-stage"
 	staged, err := c.StageEngine(ctx, input.Engine, time.Now().UTC())
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, staged.Close)
+	stage = "systemd-open"
 	manager, err := hostsystemd.Open(ctx)
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, manager.Close)
+	stage = "engine-namespace"
 	namespace, err := manager.DiscoverEmptyNamespace(ctx, input.Engine)
 	if err != nil {
 		return nil, errInitialization
 	}
+	stage = "engine-install"
 	installed, err := staged.InstallFiles(ctx, namespace, time.Now().UTC())
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, installed.Close)
+	stage = "engine-load"
 	loaded, err := installed.LoadDefinitions(ctx, namespace)
 	if err != nil {
 		return nil, errInitialization
 	}
+	stage = "engine-start"
 	running, err := installed.StartServices(ctx, loaded)
 	if err != nil {
 		return nil, errInitialization
 	}
+	stage = "engine-observe"
 	state.engine, err = installed.ObserveEngine(ctx, running)
 	if err != nil {
 		return nil, errInitialization
 	}
 	state.closeHandles = append(state.closeHandles, state.engine.Close)
+	stage = "image-prepare"
 	if state.engine.PrepareImages(ctx) != nil {
 		return nil, errInitialization
 	}
+	stage = "mongo-start"
 	mongo, err := state.engine.StartMongo(ctx, data)
 	if err != nil {
 		return nil, errInitialization
 	}
+	stage = "mongo-ready"
 	state.ready, err = mongo.VerifyReady(ctx)
 	if err != nil || state.ready.Revalidate(ctx) != nil {
 		return nil, errInitialization
 	}
+	stage = "job-prepare"
 	state.job, err = state.engine.PrepareFirstJob(ctx, state.inputs)
 	if err != nil {
 		return nil, errInitialization
 	}
 	for index := range c.record.Request.Scripts {
+		stage = []string{"replica-set-job", "root-user-job", "pbm-user-job"}[index]
 		if _, err = state.job.Run(ctx, 5*time.Minute); err != nil {
 			return nil, errInitialization
 		}
+		stage = "mongo-revalidate"
 		if state.ready.Revalidate(ctx) != nil {
 			return nil, errInitialization
 		}
 		if index+1 < len(c.record.Request.Scripts) {
+			stage = "job-next"
 			state.job, err = state.job.Next(ctx)
 			if err != nil {
 				return nil, errInitialization
 			}
 		}
 	}
+	stage = "pbm-inputs-verify"
 	if state.pbmInputs.Verify(ctx, time.Now().UTC()) != nil {
 		return nil, errInitialization
 	}
+	stage = "pbm-start"
 	state.pbm, err = state.job.StartPBM(ctx, state.pbmInputs)
 	if err != nil {
 		return nil, errInitialization
 	}
+	stage = "pbm-heartbeat"
 	state.heartbeat, err = state.pbm.VerifyHeartbeat(ctx)
 	if err != nil || state.pbm.Revalidate(ctx) != nil {
 		return nil, errInitialization
 	}
+	stage = "recovery-verify"
 	if state.recovery.Verify(ctx, time.Now().UTC()) != nil {
 		return nil, errInitialization
 	}
 	// This is an initialization milestone, never a terminal operation success.
+	stage = "result-record"
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.check(ctx, time.Now().UTC()) != nil || writeStageRecord(c.root, "host.initialize.result.json", struct {

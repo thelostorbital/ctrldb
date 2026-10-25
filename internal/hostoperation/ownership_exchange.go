@@ -138,7 +138,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 		for {
 			select {
 			case frame := <-frames:
-				if c.recordFailedProtection(ctx, authority, frame) {
+				if c.recordFailedInitialization(ctx, authority, frame) || c.recordFailedProtection(ctx, authority, frame) {
 					return
 				}
 			default:
@@ -285,7 +285,7 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 			// unless the drained frames complete a restore rehearsal.
 			select {
 			case frame := <-frames:
-				if c.recordFailedProtection(ctx, a, frame) {
+				if c.recordFailedInitialization(ctx, a, frame) || c.recordFailedProtection(ctx, a, frame) {
 					return fail()
 				}
 				if ack, ok := acknowledgement(frame); ok && frame.Kind == "ownership-recorded" {
@@ -331,7 +331,7 @@ func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchan
 	if len(frame.Signature) != 0 {
 		return errControllerOwnership
 	}
-	if c.recordFailedProtection(parent, a, frame) {
+	if c.recordFailedInitialization(parent, a, frame) || c.recordFailedProtection(parent, a, frame) {
 		return errControllerOwnership
 	}
 	activation := frame.Kind == "activation-ready" || frame.Kind == "activation-result"

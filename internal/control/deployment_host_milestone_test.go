@@ -128,3 +128,37 @@ func TestDeploymentMilestonesRejectMisboundAndPrematureReports(t *testing.T) {
 		})
 	}
 }
+
+func TestInitializationFailureIsPersistedWithoutAdvancingMilestones(t *testing.T) {
+	for _, fault := range []string{"valid", "lost", "claim", "stage", "initialized", "canceled"} {
+		t.Run(fault, func(t *testing.T) {
+			a, _, _, _ := admittedDeployment(t)
+			report := hostoperation.InitializationFailureReport{Schema: "HostInitializationFailureV1", ClaimSHA256: a.claim, Stage: "image-prepare"}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			switch fault {
+			case "lost":
+				a.lost = true
+			case "claim":
+				report.ClaimSHA256 = strings.Repeat("0", 64)
+			case "stage":
+				report.Stage = "sensitive-raw-error"
+			case "initialized":
+				a.initialized = true
+			case "canceled":
+				cancel()
+			}
+			before := len(a.records)
+			if a.ObserveHostFrame(ctx, milestoneFrame(t, "initialization-failed", report)) == nil {
+				t.Fatal("failure advanced session")
+			}
+			want := before
+			if fault == "valid" || fault == "lost" {
+				want++
+			}
+			if len(a.records) != want || a.protectionReady || !a.lost {
+				t.Fatal("invalid failure persistence or authority", len(a.records), want)
+			}
+		})
+	}
+}

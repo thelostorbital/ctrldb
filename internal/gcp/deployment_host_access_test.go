@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+const hostRoleFailureDiagnostic = `{"category":"http","httpStatus":503,"outcome":"unknown","phase":"dispatch","schema":"HostAccessMutationFailureV1"}`
 
 func hostAccessSDKReply(t *testing.T, state *storageFactorySDKState, program string, payload []byte, persist func(), exit func(int)) (any, bool) {
 	t.Helper()
@@ -27,6 +30,12 @@ func hostAccessSDKReply(t *testing.T, state *storageFactorySDKState, program str
 		return hostMetricsSDKReply(t, state, target, persist), true
 	}
 	if target.Kind == "host-read-role" {
+		if state.Fault == "network-instance-access-role-failed" {
+			state.Events = append(state.Events, "host-read-role-failed")
+			persist()
+			_, _ = os.Stdout.Write([]byte(hostRoleFailureDiagnostic))
+			exit(1)
+		}
 		if state.HostReadRole != nil {
 			t.Fatal("role replay")
 		}
@@ -114,6 +123,41 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 	if readErr != nil || json.Unmarshal(raw, state) != nil {
 		t.Fatal("host access state")
 	}
+	if fault == "network-instance-access-role-failed" {
+		dispatches := 0
+		for _, event := range state.Events {
+			if event == "host-read-role-failed" {
+				dispatches++
+			}
+		}
+		if dispatches != 1 {
+			t.Fatal("role failure dispatched more than once", dispatches)
+		}
+		if err == nil || state.HostReadRole != nil || state.HostReadPolicy != nil || string(response) != hostRoleFailureDiagnostic {
+			t.Fatal("failed role diagnostic was lost or treated as success", err)
+		}
+		paths, e := filepath.Glob(filepath.Join(owner.storage.gate.journal.directory.Path(), "deployment-host-read-role-*.result.json"))
+		if e != nil || len(paths) != 1 {
+			t.Fatal("missing failed role result", e)
+		}
+		data, e := os.ReadFile(paths[0])
+		var record struct {
+			TransportSucceeded bool
+			Response           []byte
+		}
+		if e != nil || json.Unmarshal(data, &record) != nil || record.TransportSucceeded || string(record.Response) != hostRoleFailureDiagnostic {
+			t.Fatal("failed transport evidence was not preserved", e)
+		}
+		before := fmt.Sprint(state.Events)
+		if _, e = result.createHostAccess(context.Background()); e == nil {
+			t.Fatal("failed role replay admitted")
+		}
+		data, e = os.ReadFile(path)
+		if e != nil || json.Unmarshal(data, state) != nil || fmt.Sprint(state.Events) != before {
+			t.Fatal("failed role replay dispatched")
+		}
+		return
+	}
 	success := fault == "network-instance-access"
 	if (err == nil) != success || (len(result.HostReadBinding.JSON()) > 0) != success || state.HostReadRole == nil {
 		t.Fatal("host access outcome", err, state.Events)
@@ -144,6 +188,10 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 	if readErr != nil || json.Unmarshal(raw, state) != nil || before != fmt.Sprint(state.Events) {
 		t.Fatal("replay wrote")
 	}
+}
+
+func TestHostRoleFailureDiagnosticPreservedWithoutReplay(t *testing.T) {
+	runApprovedStorageFactory(t, nil, []string{"network-instance-access-role-failed"})
 }
 func TestHostReadPolicyMergePreservesUnrelatedGrants(t *testing.T) {
 	plan, _, _ := plannedCostFixture(t)

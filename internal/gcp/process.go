@@ -1529,8 +1529,17 @@ func routeSDKWorker(executable string, environment, arguments []string) (*sdkWor
 		return nil, nil, false
 	}
 	env := joinedEnvironment(environment)
+	if key, ok := r.gclouds[executable+"\x00"+env]; ok && r.pools[key] != nil {
+		if target, valid := parseSDKLockMediaTarget(arguments); valid {
+			data, err := json.Marshal(target)
+			if err == nil {
+				return r.pools[key], map[string]any{"program": sdkLockMediaProgram, "argv": []string{key.root, string(data)}}, true
+			}
+		}
+	}
 	// gcloud storage object data commands stream bytes and may start their
-	// own transfer processes; they always run as processes. Only the fixed
+	// own transfer processes; except for the bounded lock SDK read above,
+	// they always run as processes. Only the fixed
 	// metadata reads below, which return one bounded JSON document, may use a
 	// worker.
 	if key, ok := r.gclouds[executable+"\x00"+env]; ok && r.pools[key] != nil && (len(arguments) == 0 || arguments[0] != "storage" || storageMetadataRead(arguments)) {

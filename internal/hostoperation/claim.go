@@ -171,7 +171,7 @@ func acquireOnHostAdmitted(ctx context.Context, root *os.Root, request Request, 
 	}
 	claim := &Claim{root: root, file: file, info: identity, data: data, record: document, bundle: bundle, key: append([]byte(nil), trustedKey...), metadata: client}
 	if admission != nil {
-		claim.controller = &controllerOwnership{key: bytes.Clone(admission.key), origin: admission.admission.OwnershipSHA256, observedAt: admission.admission.ObservedAt, until: admission.admission.ValidUntil}
+		claim.controller = &controllerOwnership{key: bytes.Clone(admission.key), origin: admission.admission.OwnershipSHA256, continuousFrom: admission.admission.ObservedAt, observedAt: admission.admission.ObservedAt, until: admission.admission.ValidUntil}
 	}
 	if err := claim.check(ctx, now); err != nil {
 		return nil, err

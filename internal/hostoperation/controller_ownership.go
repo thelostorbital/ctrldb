@@ -41,6 +41,7 @@ type controllerOwnership struct {
 	key               []byte
 	origin            string
 	sequence          uint64
+	continuousFrom    time.Time
 	observedAt, until time.Time
 	recordName        string
 	record            []byte
@@ -60,7 +61,10 @@ func (c *Claim) controllerAllows(now time.Time) bool {
 		return false
 	}
 	current := time.Now().UTC()
-	if now.IsZero() || now.Before(s.observedAt) || !now.Before(s.until) || current.Before(s.observedAt) || !current.Before(s.until) {
+	// Callers may sample now before waiting for Claim.mu while a refresh
+	// advances observedAt. That timestamp must belong to the original continuous
+	// window; the actual clock must still satisfy the latest signed proof.
+	if now.IsZero() || s.continuousFrom.IsZero() || now.Before(s.continuousFrom) || !now.Before(s.until) || current.Before(s.observedAt) || !current.Before(s.until) {
 		s.lost = true
 		return false
 	}

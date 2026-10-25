@@ -148,3 +148,75 @@ func TestControllerOwnershipAmbiguousWriteFencesClaim(t *testing.T) {
 		t.Fatal("ambiguous write allowed dispatch")
 	}
 }
+
+func TestControllerOwnershipContinuousRefreshAcceptsWaitingCallerTimestamp(t *testing.T) {
+	c, key := controllerClaimFixture(t)
+	// A staging caller samples now before acquiring Claim.mu. Reproduce the
+	// ordering where the refresh goroutine acquires it first, without sleeps.
+	callerNow := time.Now().UTC()
+	if err := c.check(context.Background(), callerNow); err != nil {
+		t.Fatal(err)
+	}
+	refreshNow := time.Now().UTC()
+	if !refreshNow.After(callerNow) {
+		t.Fatal("test requires a later refresh observation")
+	}
+	data, signature := signedControllerProof(t, key, controllerProof(c, refreshNow))
+	if err := c.RefreshControllerOwnership(context.Background(), data, signature, refreshNow); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.check(context.Background(), callerNow); err != nil {
+		t.Fatal("continuous refresh fenced a caller waiting for the claim lock:", err)
+	}
+	if c.controller.lost {
+		t.Fatal("continuous ownership was marked lost")
+	}
+}
+
+func TestControllerOwnershipWaitingTimestampCannotBypassClockBoundaries(t *testing.T) {
+	for _, fault := range []string{"before-admission", "zero", "caller-expired", "current-expired", "current-before-proof"} {
+		t.Run(fault, func(t *testing.T) {
+			c, key := controllerClaimFixture(t)
+			callerNow := time.Now().UTC()
+			refreshNow := time.Now().UTC()
+			data, signature := signedControllerProof(t, key, controllerProof(c, refreshNow))
+			if err := c.RefreshControllerOwnership(context.Background(), data, signature, refreshNow); err != nil {
+				t.Fatal(err)
+			}
+			switch fault {
+			case "before-admission":
+				callerNow = c.controller.continuousFrom.Add(-time.Nanosecond)
+			case "zero":
+				callerNow = time.Time{}
+			case "caller-expired":
+				callerNow = c.controller.until
+			case "current-expired":
+				// The caller timestamp remains in bounds, but the actual clock
+				// is past the proof expiry when it acquires the lock.
+				c.controller.until = callerNow
+				callerNow = c.controller.continuousFrom
+			case "current-before-proof":
+				c.controller.observedAt = time.Now().UTC().Add(time.Minute)
+			}
+			c.mu.Lock()
+			allowed := c.controllerAllows(callerNow)
+			c.mu.Unlock()
+			if allowed || !c.controller.lost || c.check(context.Background(), time.Now().UTC()) == nil {
+				t.Fatal("invalid clock boundary did not fence the claim")
+			}
+			now := time.Now().UTC()
+			data, signature = signedControllerProof(t, key, controllerProof(c, now))
+			if c.RefreshControllerOwnership(context.Background(), data, signature, now) == nil || c.controller.sequence != 1 {
+				t.Fatal("later proof resumed lost ownership")
+			}
+			if _, err := c.root.Lstat("controller.ownership.00000000000000000002.json"); !os.IsNotExist(err) {
+				t.Fatal("rejected refresh wrote evidence")
+			}
+			if c.checkOwnership(context.Background()) != nil {
+				t.Fatal("clock failure erased claim custody")
+			}
+		})
+	}
+}

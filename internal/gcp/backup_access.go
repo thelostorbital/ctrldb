@@ -143,18 +143,27 @@ func (c *ReadClient) prepareBackupAccessReader(ctx context.Context, common comma
 	}
 	return backupAccessReader{c, common, runtime, request}, nil
 }
-func (r backupAccessReader) readDecision(ctx context.Context, probe backupAccessProbe) (backupAccessDecision, error) {
+func (r backupAccessReader) readDecisionWire(ctx context.Context, probe backupAccessProbe) (diskLabelIAMWire, error) {
 	if r.client == nil || ctx == nil || ctx.Err() != nil {
-		return backupAccessDecision{}, errBackupDeny
+		return diskLabelIAMWire{}, errBackupDeny
 	}
 	target := sdkIAMContextTarget{Account: r.common.account, Project: r.common.project, ProjectNumber: r.common.projectNumber, Probe: probe.Probe}
 	raw, err := r.client.reusedRead(ctx, "iam", target, nil, func() (runner.Result, error) {
 		return r.client.boundary.runSDKIAMContext(ctx, r.request, r.runtime, target)
 	})
 	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
+		return diskLabelIAMWire{}, errBackupDeny
+	}
+	return parseIAMContextWire(raw.Stdout, target)
+}
+
+func (r backupAccessReader) readDecision(ctx context.Context, probe backupAccessProbe) (backupAccessDecision, error) {
+	wire, err := r.readDecisionWire(ctx, probe)
+	if err != nil || !backupAccessMatches(wire.Decision, probe.Expectation) {
 		return backupAccessDecision{}, errBackupDeny
 	}
-	return parseBackupAccessDecision(raw.Stdout, target, probe.Expectation)
+	d := wire.Decision
+	return backupAccessDecision{d.Overall, d.Allow, d.Deny, d.Boundary, wire}, nil
 }
 
 // PAB restriction is not an IAM deny rule and cannot prove backup protection.
@@ -244,6 +253,7 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		Probe        backupAccessProbe
 		Decision     backupAccessDecision
 		TagBoundDeny *backupTagBoundDeny `json:",omitempty"`
+		WriterNoDeny *backupWriterNoDeny `json:",omitempty"`
 	}
 	rows := make([]row, 0, len(probes))
 	common := commandContext{account: account, project: r.Home.Configuration.Project(), projectNumber: r.Home.ProjectNumber}
@@ -254,6 +264,7 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 	for _, probe := range probes {
 		var decision backupAccessDecision
 		var proof *backupTagBoundDeny
+		var writerProof *backupWriterNoDeny
 		if probe.Expectation == backupAccessDenied {
 			request, original := r.Home, configuration.Home.Deny
 			if probe.Probe.StepID == BackupDR {
@@ -264,13 +275,15 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 			if err == nil {
 				proof = &bound
 			}
+		} else if probe.Expectation == backupAccessGranted && probe.Probe.Permission == "storage.objects.delete" {
+			decision, writerProof, err = access.readBackupWriterDecision(ctx, probe, r, configuration)
 		} else {
 			decision, err = access.readDecision(ctx, probe)
 		}
 		if err != nil {
 			return BackupAccessObservation{}, err
 		}
-		rows = append(rows, row{Probe: probe, Decision: decision, TagBoundDeny: proof})
+		rows = append(rows, row{Probe: probe, Decision: decision, TagBoundDeny: proof, WriterNoDeny: writerProof})
 	}
 	after, err := client.ObserveBackupConfiguration(ctx, account, r)
 	if err != nil {

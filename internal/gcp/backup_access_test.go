@@ -53,7 +53,7 @@ func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
 }
 
 func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
-	for _, fault := range []string{"none", "unknown tag evaluation", "unknown allow membership", "unknown grant membership", "unknown no-grant membership", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
+	for _, fault := range []string{"none", "unknown tag evaluation", "unknown allow membership", "unknown writer tag evaluation", "writer tag drift", "writer hidden deny", "writer SDK warning", "writer SDK unavailable", "unknown grant membership", "unknown no-grant membership", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
 		t.Run(fault, func(t *testing.T) {
 			client, sdk := testReadClient(t, "valid", 5*time.Second)
 			client.evidenceTTL = 5 * time.Minute
@@ -95,6 +95,9 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 				if fault == "unknown tag evaluation" && probe.Expectation == backupAccessDenied {
 					wire = backupAccessWire("UNKNOWN_INFO", "GRANTED", "UNKNOWN_INFO")
 				}
+				if (fault == "unknown writer tag evaluation" || fault == "writer tag drift" || fault == "writer hidden deny" || fault == "writer SDK warning" || fault == "writer SDK unavailable") && probe.Expectation == backupAccessGranted && probe.Probe.Permission == "storage.objects.delete" {
+					wire = backupAccessWire("UNKNOWN_INFO", "GRANTED", "UNKNOWN_INFO")
+				}
 				if (fault == "unknown allow membership" && probe.Expectation == backupAccessDenied) ||
 					(fault == "unknown grant membership" && probe.Expectation == backupAccessGranted) ||
 					(fault == "unknown no-grant membership" && probe.Expectation == backupAccessNoGrant) {
@@ -116,6 +119,7 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			}
 			python := installBackupAccessSDK(t, client, sdk, responses)
 			installBackupDenyAccessSDK(t, python, r, responses)
+			installBackupWriterAccessSDK(t, python, responses, fault)
 			var bindings []string
 			for i := 0; i < 4; i++ {
 				for _, request := range []BackupDenyRequest{r.Home, r.DR} {
@@ -131,26 +135,35 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 					bindings = append(bindings, string(data))
 				}
 			}
+			if fault == "writer tag drift" {
+				bindings[4] = strings.ReplaceAll(bindings[4], r.Home.TagValueID, r.DR.TagValueID)
+			}
 			scriptResponseSequence(t, sdk, "resource-manager_tags_bindings_list", bindings...)
 			got, err := client.ObserveBackupAccess(context.Background(), "operator@example.invalid", r)
-			if (err == nil) != (fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership") {
+			pass := fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership" || fault == "unknown writer tag evaluation"
+			if (err == nil) != pass {
 				t.Fatal("connected enforcement mismatch", fault, err)
 			}
-			if fault != "none" && fault != "unknown tag evaluation" && fault != "unknown allow membership" && (len(got.JSON()) != 0 || got.SHA256() != "") {
+			if !pass && (len(got.JSON()) != 0 || got.SHA256() != "") {
 				t.Fatal("partial enforcement evidence exposed")
 			}
-			if fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership" {
+			if pass {
 				var evidence struct {
 					Rows []struct {
 						Probe        backupAccessProbe
 						Decision     backupAccessDecision
 						TagBoundDeny *backupTagBoundDeny
+						WriterNoDeny *backupWriterNoDeny
 					}
 				}
 				if json.Unmarshal(got.JSON(), &evidence) != nil || len(evidence.Rows) != len(probes) {
 					t.Fatal("matrix proof shape")
 				}
 				for _, row := range evidence.Rows {
+					writerProof := fault == "unknown writer tag evaluation" && row.Probe.Expectation == backupAccessGranted && row.Probe.Probe.Permission == "storage.objects.delete"
+					if (row.WriterNoDeny != nil) != writerProof || writerProof && (row.WriterNoDeny.OtherConditionValue || row.Decision.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" || row.Decision.Allow != "ALLOW_ACCESS_STATE_GRANTED") {
+						t.Fatal("writer proof missing, misplaced or relabeled")
+					}
 					if row.Probe.Expectation == backupAccessDenied {
 						if row.TagBoundDeny == nil || !row.TagBoundDeny.ConditionValue || row.TagBoundDeny.Policy.Tags.SHA256 == "" {
 							t.Fatal("positive deny proof missing")
@@ -189,7 +202,11 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			}
 			// 56 IAM-context probes plus the identity snapshots of the two
 			// configuration reads, answered by this fixture's interpreter.
-			if (fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership") && (strings.Count(text, "sdk-context") != 58 || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
+			reads := 58
+			if fault == "unknown writer tag evaluation" {
+				reads += 2
+			}
+			if pass && (strings.Count(text, "sdk-context") != reads || strings.Contains(text, "policy-intelligence troubleshoot-policy") || got.SHA256() != backupHash(got.JSON())) {
 				t.Fatal("incomplete matrix", strings.Count(text, "sdk-context"), strings.Contains(text, "policy-intelligence troubleshoot-policy"), got.SHA256() != backupHash(got.JSON()))
 			}
 		})

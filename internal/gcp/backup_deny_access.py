@@ -87,6 +87,44 @@ try:
             "boundary": raw["pabPolicyExplanation"]["principalAccessBoundaryAccessState"],
         }}
 
+        if target.get("otherPolicyName"):
+            # Preserve every resource and policy decision. Selecting just the
+            # two known policies could hide another applicable deny. Full
+            # policy bodies are emitted only for the two original policies;
+            # missing names and unknown foreign decisions fail in Go.
+            selected = {target["policyName"], target["otherPolicyName"]}
+            def project_rule(rule):
+                return {
+                    "deny": rule["denyAccessState"],
+                    "permission": rule.get("combinedDeniedPermission", {}).get("permissionMatchingState", ""),
+                    "principal": rule.get("combinedDeniedPrincipal", {}).get("membership", ""),
+                    "exceptionPermission": rule.get("combinedExceptionPermission", {}).get("permissionMatchingState", ""),
+                    "exceptionPrincipal": rule.get("combinedExceptionPrincipal", {}).get("membership", ""),
+                    "condition": rule.get("condition", {}).get("expression", ""),
+                    "conditionExplanation": rule.get("conditionExplanation", {})}
+            explained_resources = raw["denyPolicyExplanation"]["explainedResources"]
+            if not isinstance(explained_resources, list) or not 1 <= len(explained_resources) <= 32:
+                raise ValueError("incomplete deny resources")
+            resources = []
+            for resource in explained_resources:
+                explained = resource.get("explainedPolicies", [])
+                if not isinstance(explained, list) or len(explained) > 500:
+                    raise ValueError("incomplete deny policies")
+                policies = []
+                for policy in explained:
+                    body = policy.get("policy", {})
+                    name = body.get("name", "")
+                    selected_policy = name in selected
+                    policies.append({"name": name, "deny": policy["denyAccessState"],
+                                     "policy": body if selected_policy else None,
+                                     "rules": [project_rule(rule) for rule in policy.get("ruleExplanations", [])] if selected_policy else []})
+                resources.append({"resource": resource.get("fullResourceName", ""),
+                                  "deny": resource["denyAccessState"], "policies": policies})
+            print(json.dumps({"evaluation": evaluation,
+                              "permissionDeniable": raw["denyPolicyExplanation"]["permissionDeniable"],
+                              "resources": resources}))
+            sys.exit(0)
+
         # Retain only the exact project policy selected by the Go caller. Rule
         # explanations are ordered like policy.rules in the provider contract.
         parent = "//cloudresourcemanager.googleapis.com/projects/" + target["projectNumber"]

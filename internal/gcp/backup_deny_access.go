@@ -18,11 +18,15 @@ var sdkBackupDenyAccessProgram string
 
 type sdkBackupDenyAccessTarget struct {
 	sdkIAMContextTarget
-	PolicyName string `json:"policyName"`
+	PolicyName      string `json:"policyName"`
+	OtherPolicyName string `json:"otherPolicyName,omitempty"`
 }
 
 func (t sdkBackupDenyAccessTarget) valid() bool {
 	prefix := "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F" + t.ProjectNumber + "/denypolicies/"
+	if t.OtherPolicyName != "" && (t.Probe.Permission != "storage.objects.delete" || t.Probe.ResourceType != "storage.googleapis.com/Object" || t.OtherPolicyName == t.PolicyName || !strings.HasPrefix(t.OtherPolicyName, prefix) || !backupPolicyID.MatchString(strings.TrimPrefix(t.OtherPolicyName, prefix))) {
+		return false
+	}
 	return t.sdkIAMContextTarget.valid() && iamUniqueIDPattern.MatchString(t.ProjectNumber) && (t.Probe.StepID == BackupHome || t.Probe.StepID == BackupDR) && t.Probe.ResourceService == "storage.googleapis.com" && slices.Contains([]string{"storage.objects.delete", "storage.buckets.delete", "storage.buckets.update", "storage.buckets.setIamPolicy", "storage.buckets.deleteTagBinding"}, t.Probe.Permission) && strings.HasPrefix(t.PolicyName, prefix) && backupPolicyID.MatchString(strings.TrimPrefix(t.PolicyName, prefix))
 }
 
@@ -87,7 +91,7 @@ func parseBackupTagBoundDeny(raw []byte, target sdkBackupDenyAccessTarget, r Bac
 		return backupAccessDecision{}, backupTagBoundDeny{}, errBackupDeny
 	}
 	var w backupDenyAccessWire
-	if !target.valid() || target.Project != r.Configuration.Project() || target.ProjectNumber != r.ProjectNumber || target.Probe.StepID != r.Class || len(raw) > 128<<10 || decodeProviderJSON(raw, &w, false) != nil {
+	if !target.valid() || target.OtherPolicyName != "" || target.Project != r.Configuration.Project() || target.ProjectNumber != r.ProjectNumber || target.Probe.StepID != r.Class || len(raw) > 128<<10 || decodeProviderJSON(raw, &w, false) != nil {
 		return fail()
 	}
 	// Validate projection keys separately; the complete policy and IAM tuple have

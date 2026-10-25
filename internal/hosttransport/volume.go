@@ -24,6 +24,16 @@ import (
 var volumeProgram []byte
 
 var errHostVolume = errors.New("host volume preparation refused or incomplete; preserve original intent and investigate; do not retry")
+
+// Preserve only local classifications, never the original SSH or remote error.
+func volumeFailure(ctx context.Context, stage string, cause error) error {
+	diagnostic := setupFailure(ctx, stage, cause)
+	if prior := SessionFailure(cause); prior != nil {
+		diagnostic = &sessionSetupFailure{*prior}
+	}
+	return errors.Join(errHostVolume, diagnostic)
+}
+
 var volumeDevice = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 var volumeKernelDevice = regexp.MustCompile(`^(?:0|[1-9][0-9]*):(?:0|[1-9][0-9]*)$`)
 
@@ -116,18 +126,21 @@ func PrepareVolume(ctx context.Context, conn net.Conn, access Request, request V
 // it cannot dispatch formatting or repair.
 func VerifyVolume(ctx context.Context, conn net.Conn, access Request, request VolumeRequest, receipt VolumeReceipt) (VolumeReceipt, error) {
 	if conn == nil {
-		return VolumeReceipt{}, errHostVolume
+		return VolumeReceipt{}, volumeFailure(ctx, "volume-verification-connection", nil)
 	}
 	defer func() { _ = conn.Close() }()
 	if !validVolumeReceipt(receipt, request, "HostVolumePreparedV1") {
-		return VolumeReceipt{}, errHostVolume
+		return VolumeReceipt{}, volumeFailure(ctx, "volume-verification-receipt", nil)
 	}
 	raw, _ := json.Marshal(receipt)
 	verified, err := runVolume(ctx, conn, access, request, "verify", bootstrapDigest(raw))
 	expected := receipt
 	expected.Schema = "HostVolumeVerifiedV1"
-	if err != nil || verified != expected {
-		return VolumeReceipt{}, errHostVolume
+	if err != nil {
+		return VolumeReceipt{}, err
+	}
+	if verified != expected {
+		return VolumeReceipt{}, volumeFailure(ctx, "volume-verification-evidence", nil)
 	}
 	return verified, nil
 }
@@ -150,10 +163,12 @@ func ValidHistoricalVolume(request VolumeRequest, prepared, verified VolumeRecei
 }
 
 func runVolume(ctx context.Context, conn net.Conn, access Request, request VolumeRequest, mode, expected string) (VolumeReceipt, error) {
-	fail := func() (VolumeReceipt, error) { return VolumeReceipt{}, errHostVolume }
+	fail := func(stage string, cause error) (VolumeReceipt, error) {
+		return VolumeReceipt{}, volumeFailure(ctx, stage, cause)
+	}
 	now := time.Now().UTC()
 	if ctx == nil || ctx.Err() != nil || !request.valid(now) || !validBootstrapSSH(access, now) || access.Stack != request.Stack || !access.ExpiresAt.Equal(request.ExpiresAt) || (mode != "prepare" && mode != "verify") || (mode == "prepare" && expected != "-") || (mode == "verify" && !digestPattern.MatchString(expected)) {
-		return fail()
+		return fail("volume-request", nil)
 	}
 	ctx, cancel := context.WithDeadline(ctx, request.ExpiresAt)
 	defer cancel()
@@ -161,12 +176,12 @@ func runVolume(ctx context.Context, conn net.Conn, access Request, request Volum
 	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(volumeProgram) + `"))' ` + mode + " " + expected
 	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
-		return fail()
+		return fail("volume-session", err)
 	}
 	defer func() { _ = session.Close() }()
 	raw, _ := json.Marshal(request)
 	if _, err := io.Copy(session, bytes.NewReader(append(raw, '\n'))); err != nil {
-		return fail()
+		return fail("volume-input", err)
 	}
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -189,13 +204,16 @@ func runVolume(ctx context.Context, conn net.Conn, access Request, request Volum
 	}()
 	defer func() { close(stop); _ = session.Close(); <-stopped }()
 	response, readErr := io.ReadAll(io.LimitReader(session, 8193))
-	if readErr != nil || len(response) > 8192 {
-		return fail()
+	if readErr != nil {
+		return fail("volume-read", readErr)
+	}
+	if len(response) > 8192 {
+		return fail("volume-output-limit", nil)
 	}
 	waitErr := session.Wait()
 	var receipt VolumeReceipt
 	if json.Unmarshal(response, &receipt) != nil {
-		return fail()
+		return fail("volume-json", nil)
 	}
 	canonical, err := json.Marshal(receipt)
 	schema := "HostVolumePreparedV1"
@@ -203,10 +221,10 @@ func runVolume(ctx context.Context, conn net.Conn, access Request, request Volum
 		schema = "HostVolumeVerifiedV1"
 	}
 	if err != nil || !bytes.Equal(response, append(canonical, '\n')) || !validVolumeReceipt(receipt, request, schema) {
-		return fail()
+		return fail("volume-evidence", nil)
 	}
 	if waitErr != nil || ctx.Err() != nil || !time.Now().Before(request.ExpiresAt) {
-		return receipt, errHostVolume
+		return receipt, volumeFailure(ctx, "volume-exit", waitErr)
 	}
 	return receipt, nil
 }

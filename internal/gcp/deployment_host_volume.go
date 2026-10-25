@@ -125,7 +125,7 @@ func (s *deploymentHostVolume) prepare(ctx context.Context) error {
 		return errDeploymentHostVolume
 	}
 	a.journal = &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-host-volume-" + s.request.OperationID, records: map[string]deploymentLockJournalFile{}}
-	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "readback", "verified"} {
+	for _, kind := range []string{"intent", "sign-intent", "sign-result", "dispatch", "receipt", "outcome", "transport-failure", "readback", "verified"} {
 		if _, err := os.Lstat(a.journal.path(kind)); !errors.Is(err, os.ErrNotExist) {
 			return errDeploymentHostVolume
 		}
@@ -152,6 +152,11 @@ func (s *deploymentHostVolume) prepare(ctx context.Context) error {
 	if writeErr := a.journal.write("outcome", s.outcome); writeErr != nil {
 		return writeErr
 	}
+	if failure := hosttransport.SessionFailure(err); failure != nil {
+		if writeErr := a.journal.write("transport-failure", failure); writeErr != nil {
+			return writeErr
+		}
+	}
 	if err != nil || s.outcome.Receipt == nil {
 		return errDeploymentHostVolume
 	}
@@ -163,7 +168,8 @@ func (s *deploymentHostVolume) prepare(ctx context.Context) error {
 	if writeErr := a.journal.write("readback", struct {
 		Verification hosttransport.VolumeReceipt
 		Succeeded    bool
-	}{s.verification, err == nil}); writeErr != nil {
+		Failure      *hosttransport.SessionFailureEvidence `json:",omitempty"`
+	}{s.verification, err == nil, hosttransport.SessionFailure(err)}); writeErr != nil {
 		return writeErr
 	}
 	if err != nil {

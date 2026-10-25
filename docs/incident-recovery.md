@@ -61,6 +61,21 @@ does not prove database health, backup health, or authority to release a
 production deployment lock. The generated private bootstrap runbook and
 inventory are historical snapshots, not a fresh provider read.
 
+## Data-volume preparation or readback fails
+
+Preserve the original volume intent, dispatch, receipt, outcome and readback
+records. A preparation receipt does not establish successful independent
+verification. If readback fails, the deployment remains incomplete even when
+formatting and mounting may already have occurred; do not repeat preparation.
+
+When available, the preparation's `transport-failure` record or readback's
+`Failure` field contains a local stage label and timeout/cancellation flags.
+These diagnostics retain no remote output or original error text. A stage such
+as `ssh-handshake` identifies where transport failed, not its underlying cause
+or the current disk state. Missing diagnostics in older records are not evidence
+of success. Follow the original-resource and ownership reconciliation above
+before any recovery decision.
+
 ## Operator sign-in expires during an operation
 
 A provider credential-refresh failure can stop an ownership read after resources

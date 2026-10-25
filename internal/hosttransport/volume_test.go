@@ -45,17 +45,18 @@ func volumeRequest(r BootstrapRequest) VolumeRequest {
 }
 
 func volumeSSHReply(channel ssh.Channel, conn *ssh.ServerConn, mode string) []byte {
+	fault := strings.TrimPrefix(strings.TrimPrefix(mode, "volume-"), "verify-")
 	reader := bufio.NewReader(io.LimitReader(channel, 8193))
 	data, err := reader.ReadBytes('\n')
 	var request VolumeRequest
 	if err != nil || json.Unmarshal(data, &request) != nil {
 		return data
 	}
-	if mode == "volume-stall" {
+	if fault == "stall" {
 		_ = conn.Wait()
 		return data
 	}
-	if mode == "volume-heartbeat" {
+	if fault == "heartbeat" {
 		if next, err := reader.ReadByte(); err != nil || next != '.' {
 			return data
 		}
@@ -65,28 +66,30 @@ func volumeSSHReply(channel ssh.Channel, conn *ssh.ServerConn, mode string) []by
 	if strings.HasPrefix(mode, "volume-verify") {
 		receipt.Schema = "HostVolumeVerifiedV1"
 	}
-	switch mode {
-	case "volume-wrong-uuid":
+	switch fault {
+	case "wrong-uuid":
 		receipt.FilesystemUUID = "12345678-1234-4567-89ab-123456789abd"
-	case "volume-wrong-request":
+	case "wrong-request":
 		receipt.RequestSHA256 = strings.Repeat("f", 64)
-	case "volume-wrong-unit":
+	case "wrong-unit":
 		receipt.UnitSHA256 = strings.Repeat("e", 64)
-	case "volume-verify-mount":
+	case "mount":
 		receipt.MountID = "124"
 	}
 	response, _ := json.Marshal(receipt)
-	switch mode {
-	case "volume-duplicate":
-		response = append([]byte(`{"schema":"HostVolumePreparedV1",`), response[1:]...)
-	case "volume-overflow":
+	switch fault {
+	case "duplicate":
+		response = append([]byte(`{"schema":"`+receipt.Schema+`",`), response[1:]...)
+	case "overflow":
 		response = bytes.Repeat([]byte("x"), 9000)
-	case "volume-trailing":
+	case "trailing":
 		response = append(response, []byte("{}")...)
+	case "secret":
+		response = []byte("SYNTHETIC_REMOTE_SECRET")
 	}
 	_, _ = channel.Write(append(response, '\n'))
 	code := uint32(0)
-	if mode == "volume-failed-exit" {
+	if fault == "failed-exit" {
 		code = 1
 	}
 	_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))

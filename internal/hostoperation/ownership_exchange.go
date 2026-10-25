@@ -105,7 +105,10 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 	if parent == nil || parent.Err() != nil || authority == nil || work != nil && (work.verifier == nil || work.recorder == nil) {
 		return errControllerOwnership
 	}
-	ctx, cancel := context.WithDeadline(parent, c.admission.Request.ExpiresAt)
+	ctx, deadlineCancel := context.WithDeadline(parent, c.admission.Request.ExpiresAt)
+	defer deadlineCancel()
+	ctx, cancelCause := context.WithCancelCause(ctx)
+	cancel := func() { cancelCause(context.Canceled) }
 	defer func() { cancel(); work.join() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
 	defer stop()
@@ -117,6 +120,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 		for {
 			frame, err := readControllerFrame(c.stream)
 			if err != nil {
+				cancelCause(errOwnershipStreamRead)
 				return
 			}
 			select {
@@ -124,6 +128,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 			case <-ctx.Done():
 				return
 			default:
+				cancelCause(errOwnershipFrameOverflow)
 				return
 			}
 		}
@@ -183,7 +188,7 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 		for waiting {
 			select {
 			case <-ctx.Done():
-				stage = "session-canceled"
+				stage = ownershipCancellationStage(ctx, "session")
 				timer.Stop()
 				if c.drainTerminal(ctx, authority, frames) {
 					return nil
@@ -278,7 +283,7 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 	for {
 		select {
 		case <-ctx.Done():
-			stage = "refresh-canceled"
+			stage = ownershipCancellationStage(ctx, "refresh")
 			// The reader enqueues every frame before it cancels on end of
 			// stream, so an acknowledgement sent just before a disconnect is
 			// already here. Preserve it as evidence; the refresh still fails

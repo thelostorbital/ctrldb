@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/runner"
@@ -255,13 +256,15 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		TagBoundDeny *backupTagBoundDeny `json:",omitempty"`
 		WriterNoDeny *backupWriterNoDeny `json:",omitempty"`
 	}
-	rows := make([]row, 0, len(probes))
+	rows := make([]row, len(probes))
 	common := commandContext{account: account, project: r.Home.Configuration.Project(), projectNumber: r.Home.ProjectNumber}
 	access, err := client.prepareBackupAccessReader(ctx, common)
 	if err != nil {
 		return BackupAccessObservation{}, err
 	}
-	for _, probe := range probes {
+	err = runBackupAccessProbes(ctx, len(probes), func(ctx context.Context, index int) error {
+		probe := probes[index]
+		var err error
 		var decision backupAccessDecision
 		var proof *backupTagBoundDeny
 		var writerProof *backupWriterNoDeny
@@ -281,9 +284,13 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 			decision, err = access.readDecision(ctx, probe)
 		}
 		if err != nil {
-			return BackupAccessObservation{}, err
+			return err
 		}
-		rows = append(rows, row{Probe: probe, Decision: decision, TagBoundDeny: proof, WriterNoDeny: writerProof})
+		rows[index] = row{Probe: probe, Decision: decision, TagBoundDeny: proof, WriterNoDeny: writerProof}
+		return nil
+	})
+	if err != nil {
+		return BackupAccessObservation{}, err
 	}
 	after, err := client.ObserveBackupConfiguration(ctx, account, r)
 	if err != nil {
@@ -306,4 +313,40 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		return BackupAccessObservation{}, errBackupDeny
 	}
 	return BackupAccessObservation{data: data, hash: backupHash(data), requestSHA256: binding, account: account, observedAt: started, validUntil: started.Add(client.evidenceTTL)}, nil
+}
+
+// Independent permission reads share the original deadline and fixed SDK
+// runtime. Bound process concurrency and join every worker before exposing any
+// result or starting the final configuration read. Two reads leave capacity
+// in the three-worker SDK pool for ownership renewal. Each index has one writer,
+// preserving the canonical matrix order regardless of completion order.
+func runBackupAccessProbes(ctx context.Context, count int, read func(context.Context, int) error) error {
+	if ctx == nil || ctx.Err() != nil || count <= 0 || read == nil {
+		return errBackupDeny
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var workers sync.WaitGroup
+	var failed sync.Once
+	var firstErr error
+	for worker := 0; worker < min(2, count); worker++ {
+		workers.Add(1)
+		go func(offset int) {
+			defer workers.Done()
+			for index := offset; index < count; index += 2 {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := read(ctx, index); err != nil {
+					failed.Do(func() { firstErr = err; cancel() })
+					return
+				}
+			}
+		}(worker)
+	}
+	workers.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	return ctx.Err()
 }

@@ -159,7 +159,10 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 				if json.Unmarshal(got.JSON(), &evidence) != nil || len(evidence.Rows) != len(probes) {
 					t.Fatal("matrix proof shape")
 				}
-				for _, row := range evidence.Rows {
+				for i, row := range evidence.Rows {
+					if row.Probe != probes[i] {
+						t.Fatal("concurrent reads changed canonical matrix order", i)
+					}
 					writerProof := fault == "unknown writer tag evaluation" && row.Probe.Expectation == backupAccessGranted && row.Probe.Probe.Permission == "storage.objects.delete"
 					if (row.WriterNoDeny != nil) != writerProof || writerProof && (row.WriterNoDeny.OtherConditionValue || row.Decision.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" || row.Decision.Allow != "ALLOW_ACCESS_STATE_GRANTED") {
 						t.Fatal("writer proof missing, misplaced or relabeled")

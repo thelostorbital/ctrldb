@@ -58,10 +58,10 @@ class PlannedIAMSDKTest(unittest.TestCase):
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), mock.patch("time.sleep") as sleep:
             if status != 200 or omit_pab:
                 with self.assertRaises(SystemExit) as outcome:
-                    runpy.run_path(str(PROGRAMS / name), run_name="__main__")
+                    runpy.run_path(str(PROGRAMS / name), run_name="__main__", init_globals={"_ctrldb_quota": lambda project: None})
                 self.assertEqual(outcome.exception.code, 1)
             else:
-                runpy.run_path(str(PROGRAMS / name), run_name="__main__")
+                runpy.run_path(str(PROGRAMS / name), run_name="__main__", init_globals={"_ctrldb_quota": lambda project: None})
             get.assert_called_once_with("policytroubleshooter", "v3beta", http_timeout_sec=30,
                                         skip_activation_prompt=True)
         self.assertEqual(client.num_retries, 0)

@@ -38,6 +38,7 @@ try:
         def troubleshoot(request):
             while True:
                 try:
+                    _ctrldb_quota(target["project"])
                     return client.iam.Troubleshoot(request)
                 except Exception as error:
                     status = getattr(error, "status_code", None)

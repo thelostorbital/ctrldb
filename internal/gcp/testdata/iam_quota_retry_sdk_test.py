@@ -72,7 +72,7 @@ class HTTP:
 
 
 class QuotaRetrySDKTest(unittest.TestCase):
-    def run_case(self, batch, statuses, success, sleeps, permissions, interrupt=False, retry_after=None, fault=None):
+    def run_case(self, batch, statuses, success, sleeps, permissions, interrupt=False, retry_after=None, fault=None, permit_failure=False):
         deny = batch == "deny"
         batch = batch is True
         program = PROGRAMS / ("backup_deny_access.py" if deny else "iam_context_batch.py" if batch else "iam_context.py")
@@ -83,20 +83,22 @@ class QuotaRetrySDKTest(unittest.TestCase):
         http = HTTP(statuses, retry_after, deny, fault)
         client = policytroubleshooter_v3beta_client.PolicytroubleshooterV3beta(get_credentials=False, http=http)
         stdout, stderr = io.StringIO(), io.StringIO()
+        permits = mock.Mock(side_effect=RuntimeError("SYNTHETIC_SECRET") if permit_failure else None)
         with mock.patch.object(apis, "GetClientInstance", return_value=client), \
                 mock.patch.object(creds_context_managers, "CredentialProvidersManager", return_value=contextlib.nullcontext()), \
                 mock.patch.object(sys, "argv", [str(program), ROOT, json.dumps(target)]), \
                 mock.patch("time.sleep", side_effect=InterruptedError if interrupt else None) as sleep, \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             if success:
-                runpy.run_path(str(program), run_name="__main__")
+                runpy.run_path(str(program), run_name="__main__", init_globals={"_ctrldb_quota": permits})
             else:
                 with self.assertRaises(SystemExit) as outcome:
-                    runpy.run_path(str(program), run_name="__main__")
+                    runpy.run_path(str(program), run_name="__main__", init_globals={"_ctrldb_quota": permits})
                 self.assertEqual(outcome.exception.code, 1)
         self.assertEqual(client.num_retries, 0)
         self.assertEqual(sleep.call_args_list, [mock.call(n) for n in sleeps])
         self.assertEqual(len(http.calls), len(statuses))
+        self.assertEqual(permits.call_args_list, [mock.call("example-project")] * (len(http.calls) + int(permit_failure)))
         self.assertNotIn("SYNTHETIC_SECRET", stdout.getvalue() + stderr.getvalue())
         for (uri, method, request), index in zip(http.calls, permissions, strict=True):
             self.assertEqual(uri.split("?")[0], "https://policytroubleshooter.googleapis.com/v3beta/iam:troubleshoot")
@@ -126,7 +128,12 @@ class QuotaRetrySDKTest(unittest.TestCase):
             self.assertEqual(stdout.getvalue(), "")
             diagnostic = json.loads(stderr.getvalue().splitlines()[-1])
             self.assertEqual(diagnostic["stage"], "response" if fault else "request")
-            self.assertEqual(diagnostic["httpStatus"], None if interrupt or fault else statuses[-1])
+            self.assertEqual(diagnostic["httpStatus"], None if interrupt or fault or permit_failure else statuses[-1])
+
+    def test_missing_permit_stops_before_any_http_request(self):
+        for batch in (False, True, "deny"):
+            with self.subTest(batch=batch):
+                self.run_case(batch, [], False, [], [], permit_failure=True)
 
     def test_single_recovers_without_changing_tuple(self):
         self.run_case(False, [429, 429, 200], True, [1, 2], [0, 0, 0])

@@ -42,10 +42,10 @@ class BatchSDKTest(unittest.TestCase):
                 stdout, stderr = io.StringIO(), io.StringIO()
                 with mock.patch.object(apis, "GetClientInstance", return_value=client) as get, mock.patch.object(creds_context_managers, "CredentialProvidersManager", return_value=contextlib.nullcontext()), mock.patch.object(sys, "argv", [str(PROGRAM), ROOT, json.dumps(target)]), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                     if fault == "none":
-                        runpy.run_path(str(PROGRAM), run_name="__main__")
+                        runpy.run_path(str(PROGRAM), run_name="__main__", init_globals={"_ctrldb_quota": lambda project: None})
                     else:
                         with self.assertRaises(SystemExit) as outcome:
-                            runpy.run_path(str(PROGRAM), run_name="__main__")
+                            runpy.run_path(str(PROGRAM), run_name="__main__", init_globals={"_ctrldb_quota": lambda project: None})
                         self.assertEqual(outcome.exception.code, 1)
                     get.assert_called_once_with("policytroubleshooter", "v3beta", http_timeout_sec=30, skip_activation_prompt=True)
                 self.assertEqual(client.num_retries, 0)

@@ -32,6 +32,7 @@ try:
         # Closed future-disk label context only. The caller must separately prove
         # absence and the no-child-policy/no-direct-tags insertion profile.
         # No fallback from a failed child request, retries, or API enablement.
+        _ctrldb_quota(target["project"])
         response = client.iam.Troubleshoot(
             m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
                 accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(

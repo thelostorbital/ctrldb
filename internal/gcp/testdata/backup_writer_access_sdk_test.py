@@ -76,7 +76,7 @@ def execute(target, response):
     stdout, stderr = io.StringIO(), io.StringIO()
     status = 0
     with patch.dict(sys.modules, modules), patch.object(sys, "argv", ["sdk", "/synthetic-sdk", json.dumps(target)]), patch.object(sys, "path", list(sys.path)), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-        try: exec(compile(SOURCE, "backup_deny_access.py", "exec"), {})
+        try: exec(compile(SOURCE, "backup_deny_access.py", "exec"), {"_ctrldb_quota": lambda project: None})
         except SystemExit as error: status = error.code
     return status, stdout.getvalue(), stderr.getvalue(), calls, settings
 

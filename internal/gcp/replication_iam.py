@@ -32,6 +32,7 @@ try:
         # Closed replication-control tuple only. The provider resolves condition
         # attributes; no fabricated context, parent substitution, token minting,
         # component installation, API enablement, or retry.
+        _ctrldb_quota(target["project"])
         response = client.iam.Troubleshoot(
             m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
                 accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(

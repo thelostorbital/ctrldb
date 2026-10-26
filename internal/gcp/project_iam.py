@@ -32,6 +32,7 @@ try:
         # No user-supplied condition attributes, hidden unknown resolution,
         # component installation, API enablement, or retry. The parent project
         # decision must not be substituted for a child-resource permission.
+        _ctrldb_quota(target["project"])
         response = client.iam.Troubleshoot(
             m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
                 accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(

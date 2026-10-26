@@ -71,6 +71,15 @@ project-number mapping. Metadata checks before and after the permission matrix
 must agree, within the original evidence deadline. These checks do not read
 payloads, prove a backup is restorable, or authorize mutations.
 
+All fixed SDK Troubleshooter readers in one controller share a quota limiter
+keyed by the requested project. It permits at most 15 HTTP attempts in a rolling
+61-second window, including each matrix member and every retry. Persistent
+workers and fallback processes use the same limiter. Waiting is cancellable
+and counts against the existing command timeout and evidence deadline; it does
+not omit checks or extend their validity. Other controller processes and external
+applications can still consume the project's quota, so provider rejection remains
+possible. A missing permit channel stops the read before the HTTP request.
+
 The contextual single-permission, matrix and exact-policy backup deny readers
 retry only an HTTP 429 quota rejection, using the identical read request. They
 share at most five retry waits per invocation (1, 2, 4, 8 and 16 seconds); a

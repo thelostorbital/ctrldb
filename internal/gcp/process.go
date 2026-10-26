@@ -186,6 +186,14 @@ func runPinnedProcessTraced(ctx context.Context, request runner.Request, executa
 	runContext, cancel := context.WithTimeout(ctx, request.Timeout)
 	defer cancel()
 
+	// Supply pacing only to the fixed Troubleshooter bridges. Their original
+	// source remains the dispatch identity; the prefix is controller-owned.
+	paced := len(request.Arguments) >= 5 && request.Arguments[0] == "-I" && request.Arguments[1] == "-S" && request.Arguments[2] == "-c" && troubleshooterProgram(request.Arguments[3])
+	if paced {
+		request.Arguments = slices.Clone(request.Arguments)
+		request.Arguments[3] = troubleshooterQuotaPrelude + request.Arguments[3]
+	}
+
 	// Reads of an enabled pinned SDK run in a persistent worker; it falls back
 	// to this process path whenever the worker cannot serve the request.
 	if !retainInsertionOutput {
@@ -203,6 +211,14 @@ func runPinnedProcessTraced(ctx context.Context, request runner.Request, executa
 
 	command := exec.CommandContext(runContext, executable, request.Arguments...)
 	command.Env = append([]string(nil), environment...)
+	if paced {
+		pipes, pipeErr := newTroubleshooterPipes(runContext, sharedTroubleshooterPacer)
+		if pipeErr != nil {
+			return runner.Result{}, &processFailure{kind: processFailureStart}
+		}
+		defer pipes.close()
+		command.ExtraFiles = pipes.childFiles()
+	}
 	command.Stdin = nil
 	command.Stdout = stdout
 	command.Stderr = stderr
@@ -1486,6 +1502,7 @@ type sdkWorker struct {
 	next   uint64
 	served bool
 	dead   bool
+	quota  *troubleshooterPipes
 }
 
 var sdkWorkerRegistry struct {
@@ -1635,6 +1652,17 @@ func startSDKWorker(key sdkWorkerKey, environment []string) (*sdkWorker, error) 
 	command.Env = slices.Clone(environment)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	command.Stderr = nil
+	pipes, err := newTroubleshooterPipes(context.Background(), sharedTroubleshooterPacer)
+	if err != nil {
+		return nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			pipes.close()
+		}
+	}()
+	command.ExtraFiles = pipes.childFiles()
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -1646,12 +1674,17 @@ func startSDKWorker(key sdkWorkerKey, environment []string) (*sdkWorker, error) 
 	if err := command.Start(); err != nil {
 		return nil, err
 	}
-	return &sdkWorker{cmd: command, stdin: stdin, stdout: bufio.NewReaderSize(stdout, 1<<20)}, nil
+	started = true
+	pipes.closeChildFiles()
+	return &sdkWorker{cmd: command, stdin: stdin, stdout: bufio.NewReaderSize(stdout, 1<<20), quota: pipes}, nil
 }
 
 // kill ends the worker's process group; the caller holds w.mu.
 func (w *sdkWorker) kill() {
 	w.dead = true
+	if w.quota != nil {
+		w.quota.close()
+	}
 	if w.cmd.Process != nil {
 		_ = syscall.Kill(-w.cmd.Process.Pid, syscall.SIGKILL)
 	}
@@ -1795,4 +1828,68 @@ func closeSDKWorkers() {
 			w.mu.Unlock()
 		}
 	}
+}
+
+// troubleshooterPipes is a private request/permit channel shared with a child.
+// Pipe setup stays in the sealed process boundary; no filesystem paths or
+// listening sockets are introduced. close cancels queued permits and joins
+// the service goroutine, including when the child never finishes a line.
+type troubleshooterPipes struct {
+	requests, requestWriter, grants, grantReader *os.File
+	cancel                                       context.CancelFunc
+	done                                         chan struct{}
+}
+
+func newTroubleshooterPipes(parent context.Context, pacer *troubleshooterPacer) (*troubleshooterPipes, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	g, gr, err := os.Pipe()
+	if err != nil {
+		_ = r.Close()
+		_ = w.Close()
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	p := &troubleshooterPipes{requests: r, requestWriter: w, grants: gr, grantReader: g, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(p.done)
+		defer func() { _ = p.grants.Close() }()
+		reader := bufio.NewReaderSize(p.requests, 256)
+		for {
+			line, err := reader.ReadSlice('\n')
+			if err != nil || len(line) > 256 {
+				return
+			}
+			var project string
+			if json.Unmarshal(line, &project) != nil || project == "" || len(project) > 128 {
+				return
+			}
+			if pacer.wait(ctx, project) != nil {
+				return
+			}
+			if _, err := p.grants.Write([]byte{'G'}); err != nil {
+				return
+			}
+		}
+	}()
+	return p, nil
+}
+
+func (p *troubleshooterPipes) childFiles() []*os.File {
+	return []*os.File{p.requestWriter, p.grantReader}
+}
+
+func (p *troubleshooterPipes) closeChildFiles() {
+	_ = p.requestWriter.Close()
+	_ = p.grantReader.Close()
+}
+
+func (p *troubleshooterPipes) close() {
+	p.cancel()
+	_ = p.requests.Close()
+	_ = p.grants.Close()
+	p.closeChildFiles()
+	<-p.done
 }

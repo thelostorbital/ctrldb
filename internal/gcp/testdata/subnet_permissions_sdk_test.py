@@ -47,10 +47,10 @@ class SubnetPermissionsSDKTest(unittest.TestCase):
         ), mock.patch.object(sys, "argv", [str(PROGRAM), ROOT, json.dumps(TARGET)]), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             if fail_at:
                 with self.assertRaises(SystemExit) as outcome:
-                    runpy.run_path(str(PROGRAM), run_name="__main__")
+                    runpy.run_path(str(PROGRAM), run_name="__main__", init_globals={"_ctrldb_quota": lambda project: None})
                 self.assertEqual(outcome.exception.code, 1)
             else:
-                runpy.run_path(str(PROGRAM), run_name="__main__")
+                runpy.run_path(str(PROGRAM), run_name="__main__", init_globals={"_ctrldb_quota": lambda project: None})
             get.assert_called_once_with("policytroubleshooter", "v3beta", http_timeout_sec=20, skip_activation_prompt=True)
         self.assertEqual(client.num_retries, 0)
         self.assertEqual(len(http.calls), fail_at if fail_at else 2)

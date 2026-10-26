@@ -34,6 +34,7 @@ try:
         # Preserve the attribute spellings returned by Compute insertion audit
         # authorizationInfo; do not invent a canonical Network resource type.
         # No fallback from a failed child request, retries, or API enablement.
+        _ctrldb_quota(target["project"])
         response = client.iam.Troubleshoot(
             m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
                 accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(

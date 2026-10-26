@@ -31,6 +31,7 @@ try:
     parent = project + "/regions/" + target["region"] + "/subnetworks/" + target["subnetId"]
     address = project + "/regions/" + target["region"] + "/addresses/" + target["name"]
     def decision(client, full, permission, name, resource_type):
+        _ctrldb_quota(target["project"])
         response = client.iam.Troubleshoot(
             m.GoogleCloudPolicytroubleshooterIamV3betaTroubleshootIamPolicyRequest(
                 accessTuple=m.GoogleCloudPolicytroubleshooterIamV3betaAccessTuple(

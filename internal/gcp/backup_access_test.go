@@ -140,7 +140,7 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			}
 			scriptResponseSequence(t, sdk, "resource-manager_tags_bindings_list", bindings...)
 			got, err := client.ObserveBackupAccess(context.Background(), "operator@example.invalid", r)
-			pass := fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership" || fault == "unknown writer tag evaluation"
+			pass := fault == "none" || fault == "unknown tag evaluation" || fault == "unknown allow membership" || fault == "unknown writer tag evaluation" || fault == "only missing allow" || fault == "other writer deletion granted"
 			if (err == nil) != pass {
 				t.Fatal("connected enforcement mismatch", fault, err)
 			}
@@ -150,10 +150,10 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			if pass {
 				var evidence struct {
 					Rows []struct {
-						Probe        backupAccessProbe
-						Decision     backupAccessDecision
-						TagBoundDeny *backupTagBoundDeny
-						WriterNoDeny *backupWriterNoDeny
+						Probe           backupAccessProbe
+						Decision        backupAccessDecision
+						PolicyBoundDeny *backupPolicyBoundDeny
+						WriterNoDeny    *backupWriterNoDeny
 					}
 				}
 				if json.Unmarshal(got.JSON(), &evidence) != nil || len(evidence.Rows) != len(probes) {
@@ -168,17 +168,14 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 						t.Fatal("writer proof missing, misplaced or relabeled")
 					}
 					if row.Probe.Expectation == backupAccessDenied {
-						if row.TagBoundDeny == nil || !row.TagBoundDeny.ConditionValue || row.TagBoundDeny.Policy.Tags.SHA256 == "" {
-							t.Fatal("positive deny proof missing")
+						if row.PolicyBoundDeny == nil || row.PolicyBoundDeny.Source != "original-policy-and-regional-tag-v1" || !row.PolicyBoundDeny.ConditionValue || row.PolicyBoundDeny.Policy.Tags.SHA256 == "" {
+							t.Fatal("original policy denial proof missing")
 						}
-						if fault == "unknown allow membership" && (row.Decision.Allow != "ALLOW_ACCESS_STATE_UNKNOWN_INFO" || row.Decision.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" || row.Decision.Overall != "UNKNOWN_INFO") {
-							t.Fatal("unresolved provider states were relabeled")
+						if row.Decision != (backupAccessDecision{}) {
+							t.Fatal("policy proof fabricated a simulator decision")
 						}
-						if fault == "unknown tag evaluation" && row.Decision.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" {
-							t.Fatal("provider unknown was relabeled")
-						}
-					} else if row.TagBoundDeny != nil {
-						t.Fatal("tag proof became a grant")
+					} else if row.PolicyBoundDeny != nil {
+						t.Fatal("policy proof became a grant")
 					}
 				}
 				if !got.MatchesConfiguration(r, "operator@example.invalid", now) || got.ObservedAt() != now || got.ValidUntil() != now.Add(client.evidenceTTL) {
@@ -203,9 +200,10 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 					t.Fatal("permission evaluation mutated cloud")
 				}
 			}
-			// 56 IAM-context probes plus the identity snapshots of the two
-			// configuration reads, answered by this fixture's interpreter.
-			reads := 58
+			// All 56 tuples remain represented, but the 38 positive universal
+			// denials use original policy/tag evidence. Only 18 IAM probes plus
+			// the two configuration identity snapshots reach the interpreter.
+			reads := 20
 			if fault == "unknown writer tag evaluation" {
 				reads += 2
 			}

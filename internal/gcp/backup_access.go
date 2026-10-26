@@ -251,10 +251,10 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		return BackupAccessObservation{}, err
 	}
 	type row struct {
-		Probe        backupAccessProbe
-		Decision     backupAccessDecision
-		TagBoundDeny *backupTagBoundDeny `json:",omitempty"`
-		WriterNoDeny *backupWriterNoDeny `json:",omitempty"`
+		Probe           backupAccessProbe
+		Decision        *backupAccessDecision  `json:",omitempty"`
+		PolicyBoundDeny *backupPolicyBoundDeny `json:",omitempty"`
+		WriterNoDeny    *backupWriterNoDeny    `json:",omitempty"`
 	}
 	rows := make([]row, len(probes))
 	common := commandContext{account: account, project: r.Home.Configuration.Project(), projectNumber: r.Home.ProjectNumber}
@@ -266,15 +266,11 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		probe := probes[index]
 		var err error
 		var decision backupAccessDecision
-		var proof *backupTagBoundDeny
+		var proof *backupPolicyBoundDeny
 		var writerProof *backupWriterNoDeny
 		if probe.Expectation == backupAccessDenied {
-			request, original := r.Home, configuration.Home.Deny
-			if probe.Probe.StepID == BackupDR {
-				request, original = r.DR, configuration.DR.Deny
-			}
-			var bound backupTagBoundDeny
-			decision, bound, err = access.readBackupTagBoundDeny(ctx, probe, request, original)
+			var bound backupPolicyBoundDeny
+			bound, err = proveBackupPolicyDeny(account, probe, r, configuration, client.clock().UTC(), started.Add(client.evidenceTTL))
 			if err == nil {
 				proof = &bound
 			}
@@ -286,7 +282,10 @@ func (client *ReadClient) ObserveBackupAccess(ctx context.Context, account strin
 		if err != nil {
 			return err
 		}
-		rows[index] = row{Probe: probe, Decision: decision, TagBoundDeny: proof, WriterNoDeny: writerProof}
+		rows[index] = row{Probe: probe, PolicyBoundDeny: proof, WriterNoDeny: writerProof}
+		if proof == nil {
+			rows[index].Decision = &decision
+		}
 		return nil
 	})
 	if err != nil {

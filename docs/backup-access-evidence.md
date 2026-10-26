@@ -6,7 +6,14 @@ matching observations of the original buckets, IAM policies, deny policies,
 writer identities and regional tag bindings. All reads share the original
 evidence deadline.
 
-Generic unknown IAM decisions remain insufficient. Policy Troubleshooter
+Positive universal denials are proved directly from the original UID-bound
+provider policy and matching regional tag evidence. Their rows record
+`PolicyBoundDeny` with source `original-policy-and-regional-tag-v1`, without a
+simulated `Decision`. This avoids a redundant simulator call for every denied
+tuple while preserving the complete matrix and both configuration checks.
+
+Generic unknown IAM decisions for grants and missing-allow checks remain
+insufficient. Policy Troubleshooter
 [does not fetch regional resource tags](https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access),
 so a backup-specific explanation can resolve only these exact cases:
 
@@ -33,8 +40,9 @@ unknown deny decisions, unknown allow or boundary states, changed identities or
 tags, explicit denial and contradictory responses stop the check. This is not
 a general condition evaluator and does not assume that other policies are absent.
 
-Evidence retains the provider's original unknown states alongside the separate
-policy/tag explanation. It does not change IAM, broaden writer exceptions,
+Writer explanation evidence retains the provider's original unknown states
+alongside the separate policy/tag explanation. Direct universal-denial proofs
+do not invent provider states. It does not change IAM, broaden writer exceptions,
 extend approval or evidence expiry, or authorize an operation by itself.
 Actual storage probes, scheduled backups, DR copying and successful restores
 remain separate required checks.

@@ -25,26 +25,28 @@ workstation or control identity is excepted (D-095, D-118). The permission
 matrix requires exactly that writer to be granted object deletion on its own
 bucket, and every other identity, including the other writer, to be denied.
 
-For explicit backup denials, the observer requires the exact recorded policy
-in the provider's explanation, including its UID, etag and rendered rules.
-The provider must positively match the principal and permission and exclude
-both principal and permission exceptions. The observer evaluates only that
-rendered rule's `resource.matchTagId` condition against the freshly observed
-regional tag binding. The complete configuration must still match after the
-matrix. A replaced policy, missing tag, unsupported condition, unknown deny-rule
-membership, matching exception or contradictory condition result stops the proof.
+For explicit backup denials, the observer checks the original policy UID,
+etag and complete rendered rules in fresh provider reads. It evaluates only
+those fixed rules: the principal set must be universal, the exact permission
+must be denied, no permission exception may exist, and the principal must not
+match the sole writer exception. The literal `resource.matchTagId` condition
+must match the original bucket's directly bound regional tag. The complete
+configuration must still match after the matrix. A replaced policy or bucket,
+missing tag, changed rule, unsupported condition or matching exception stops
+the proof.
 
-This separate tag-bound deny proof handles Policy Troubleshooter's documented
-limitation fetching tags for regional resources. It preserves any unknown
-provider result in the evidence; it does not relabel that result as a provider
-denial. An unresolved allow-policy membership or condition cannot cancel this
-independently proved deny rule: IAM deny rules override allow grants. The raw
-allow decision remains unchanged in the evidence. Principal access boundary
-decisions must remain known.
-Writer grants and missing-allow checks still require complete provider decisions.
-An absent allow grant or boundary restriction never establishes explicit denial.
-See [Troubleshooter's tag limitation](https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access)
-and [IAM deny-rule evaluation](https://docs.cloud.google.com/iam/docs/deny-overview).
+These rows record `PolicyBoundDeny` evidence with source
+`original-policy-and-regional-tag-v1`; they have no simulated `Decision` field.
+The observer does not spend a separate Policy Troubleshooter request on each
+principal/permission pair already covered by this positive universal deny.
+IAM deny rules override allow grants, and another policy cannot cancel a matching
+deny. This is a proof of the recorded policy, not propagation or a live access
+probe. Writer grants and missing-allow checks still require complete provider
+decisions, including known principal access boundary states. Unknown decisions
+on those paths remain insufficient; an absent allow grant or boundary restriction
+never establishes explicit denial. Writer-specific tag explanations preserve
+the simulator's original states. See [IAM deny-rule evaluation](https://docs.cloud.google.com/iam/docs/deny-overview)
+and [backup access evidence](backup-access-evidence.md).
 
 The older observation adapters for a Cloud Scheduler-triggered transfer job,
 run role and delegation policy remain read-only. Apply does not create that

@@ -53,16 +53,16 @@ complete provider allow, deny and principal access boundary decisions; an
 unknown component stops those checks. Escrow exclusion checks separately require
 that the writer has no allow grant for the excluded action.
 
-Explicit backup denials use a separate proof of the exact recorded deny policy,
-the provider's positive principal and permission matches without exceptions,
-and the current regional protection-tag binding. Only the rendered
-`resource.matchTagId` condition is supported. This completes the tag condition
-when Policy Troubleshooter cannot fetch regional tags; the original provider
-result remains recorded. Missing, changed or contradictory evidence fails.
-An unresolved allow-policy decision cannot cancel an independently proved deny
-rule; it remains unresolved in the recorded evidence. Boundary decisions must
-still be known, and no missing allow or boundary restriction substitutes for
-explicit denial. See
+Explicit backup denials use the original UID-bound provider policy and the
+current regional protection-tag binding. Only the exact rendered universal
+principal rules, literal permissions and `resource.matchTagId` condition are
+supported, with the original writer exception excluded where applicable.
+These positive proofs have a distinct `PolicyBoundDeny` source and no simulated
+IAM decision. Every tuple remains in the matrix, but these rows do not make
+redundant Troubleshooter calls. Matching configuration reads still bracket the
+matrix. Missing or changed evidence fails. Grants and missing-allow checks keep
+their full provider decisions and reject unknown states; no missing allow or
+boundary restriction substitutes for explicit denial. See
 [backup protection evidence](backup-protection-evidence.md).
 
 Bucket policies are evaluated with exact object condition context where needed.

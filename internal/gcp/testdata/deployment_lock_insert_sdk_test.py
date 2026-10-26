@@ -68,8 +68,13 @@ class DeploymentLockInsertSDKTest(unittest.TestCase):
                 self.assertEqual(json.loads(bridge.insert(ROOT, target)),
                                  dict(response, timeCreated="2026-09-01T00:00:00+00:00"))
             else:
-                with self.assertRaises(Exception):
+                with self.assertRaises(Exception) as failure:
                     bridge.insert(ROOT, target)
+                self.assertEqual(bridge.failure_diagnostic(failure.exception), {
+                    "schema": "DeploymentObjectWriteFailureV1",
+                    "category": "os" if status == "transport" else "http",
+                    "httpStatus": 0 if status == "transport" else status,
+                    "outcome": "unknown"})
             get.assert_called_once_with("storage", "v1", http_timeout_sec=20, skip_activation_prompt=True)
         self.assertEqual(client.num_retries, 0)
         self.assertEqual(len(http.calls), 1, "mutation retried")

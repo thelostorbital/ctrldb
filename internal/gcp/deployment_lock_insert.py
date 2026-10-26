@@ -4,7 +4,49 @@
 import base64
 import io
 import json
+import socket
+import ssl
 import sys
+
+
+def failure_diagnostic(error):
+    """Closed diagnostic vocabulary; never stringify provider exceptions."""
+    category, status = "unknown", 0
+    # SDK imports can themselves fail. Only inspect classes already loaded by
+    # this invocation; diagnostics must not perform authentication or I/O.
+    def matches(module, name):
+        cls = getattr(sys.modules.get(module), name, None)
+        return isinstance(cls, type) and isinstance(error, cls)
+
+    if matches("apitools.base.py.exceptions", "HttpError"):
+        category = "http"
+        try:
+            value = error.status_code
+            if type(value) is int and 100 <= value <= 599:
+                status = value
+        except Exception:
+            pass
+    elif isinstance(error, TimeoutError):
+        category = "timeout"
+    elif isinstance(error, ssl.SSLError):
+        category = "tls"
+    elif isinstance(error, socket.gaierror):
+        category = "dns"
+    elif isinstance(error, ConnectionError):
+        category = "connection"
+    elif matches("google.auth.exceptions", "GoogleAuthError") or matches(
+            "oauth2client.client", "Error"):
+        category = "credentials"
+    elif matches("apitools.base.py.exceptions", "CommunicationError"):
+        category = "sdk-communication"
+    elif isinstance(error, ImportError):
+        category = "sdk-import"
+    elif isinstance(error, OSError):
+        category = "os"
+    elif isinstance(error, (ValueError, TypeError, KeyError)):
+        category = "invalid-data"
+    return {"schema": "DeploymentObjectWriteFailureV1", "category": category,
+            "httpStatus": status, "outcome": "unknown"}
 
 
 def insert(root, target):
@@ -53,7 +95,10 @@ def main():
     try:
         root, text = sys.argv[1:]
         print(insert(root, json.loads(text)))
-    except Exception:
+    except Exception as error:
+        # The caller journals stdout before testing transport success. This is
+        # diagnostic evidence only: exit remains nonzero, with no write retry.
+        print(json.dumps(failure_diagnostic(error), sort_keys=True))
         sys.stderr.write("object write outcome unknown; investigate before retrying\n")
         sys.exit(1)
 

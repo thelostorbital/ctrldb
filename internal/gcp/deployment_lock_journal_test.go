@@ -59,6 +59,9 @@ func newLockJournalFixture(t *testing.T, mode string) lockJournalFixture {
 	if mode == "partial" {
 		raw = []byte(`{"generation":`)
 	}
+	if mode == "diagnostic" || mode == "diagnostic-zero-exit" {
+		raw = []byte(`{"schema":"DeploymentObjectWriteFailureV1","category":"http","httpStatus":503,"outcome":"unknown"}`)
+	}
 	boundary := mustProcessBoundary(t, helperExecutable(t))
 	dir := t.TempDir()
 	python := filepath.Join(dir, "python")
@@ -66,7 +69,7 @@ func newLockJournalFixture(t *testing.T, mode string) lockJournalFixture {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	script := "#!/bin/sh\nprintf '%s' " + quote(string(raw)) + "\nprintf x >> " + quote(marker) + "\n"
 	switch mode {
-	case "partial":
+	case "partial", "diagnostic":
 		script += "exit 23\n"
 	case "stderr":
 		script += "printf SYNTHETIC_SECRET >&2\n"
@@ -180,7 +183,7 @@ func TestDeploymentLockJournalRejectsChangedIntentBeforeDispatch(t *testing.T) {
 }
 
 func TestDeploymentLockJournalPreservesAmbiguityBeforeInterpretation(t *testing.T) {
-	for _, mode := range []string{"partial", "stderr", "persistence", "expired", "rollback", "cancel"} {
+	for _, mode := range []string{"partial", "diagnostic", "diagnostic-zero-exit", "stderr", "persistence", "expired", "rollback", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newLockJournalFixture(t, mode)
 			ctx, cancel := context.WithCancel(context.Background())

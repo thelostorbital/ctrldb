@@ -122,7 +122,7 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 		Session  control.RestoreHostSessionResult
 		Verified map[string][]byte
 	}
-	if !records.read("restore-host-session-"+operation+".outcome.json", &session) || session.Schema != "RestoreHostSessionOutcomeV1" || session.Session.HasFailureDiagnostic() || !session.Session.AdmissionDispatched || !session.Session.ClaimRecorded || !session.Session.Initialized || session.Session.Completed != len(hostoperation.RestoreKinds()) || !sameGrowthRecord(session.Session.Restores, c.Result.Restores) || len(session.Verified) != 3 {
+	if !records.read("restore-host-session-"+operation+".outcome.json", &session) || session.Schema != "RestoreHostSessionOutcomeV1" || session.Session.HasFailureDiagnostic() || !session.Session.AdmissionDispatched || !session.Session.ClaimRecorded || !session.Session.Initialized || session.Session.Completed != len(hostoperation.RestoreKinds()) || !sameGrowthRecord(session.Session.Restores, c.Result.Restores) || len(session.Verified) != 3+len(hostoperation.PBMStorageSteps()) {
 		return fail()
 	}
 	stage = "enrolled restore target"
@@ -172,7 +172,7 @@ func readDiskGrowthRecovery(source *diskGrowthSource, operation string, now time
 				return fail()
 			}
 		}
-		if i == 0 && !readGrowthRestoreStorage(records, public, storage, p, session.Verified["storage"]) {
+		if i == 0 && !readGrowthRestoreStorage(records, public, storage, p, session.Verified) {
 			return fail()
 		}
 		prior = p
@@ -431,37 +431,52 @@ func validGrowthRestoreCleanup(review provision.RestoreReview, outcomes []Teardo
 	return true
 }
 
-func readGrowthRestoreStorage(s *diskGrowthSource, public []byte, desired host.PBMStorageConfiguration, base hostoperation.RestoreRehearsalPermit, raw []byte) bool {
-	prefix := "host-admission-" + s.approval.Scope().OperationID + ".protection.storage"
-	var intent growthRestoreIntent
-	var result struct {
-		Schema string
-		Frame  hostoperation.ControllerFrame
+func readGrowthRestoreStorage(s *diskGrowthSource, public []byte, desired host.PBMStorageConfiguration, base hostoperation.RestoreRehearsalPermit, receipts map[string][]byte) bool {
+	var chain hostoperation.PBMStorageStepChain
+	var originalProtection restoreCopyProtection
+	for _, step := range hostoperation.PBMStorageSteps() {
+		prefix := "host-admission-" + s.approval.Scope().OperationID + ".protection.storage." + step
+		var intent growthRestoreIntent
+		var result struct {
+			Schema string
+			Frame  hostoperation.ControllerFrame
+		}
+		var verified struct {
+			Schema    string
+			Ownership json.RawMessage
+		}
+		var frame struct {
+			Schema    string          `json:"schema"`
+			Kind      string          `json:"kind"`
+			Receipt   json.RawMessage `json:"receipt"`
+			Succeeded bool            `json:"succeeded"`
+			Terminal  bool            `json:"terminal"`
+		}
+		var permit hostoperation.PBMStorageStepProtectionPermit
+		var receipt hostoperation.PBMStorageStepReceipt
+		var protection restoreCopyProtection
+		if !s.read(prefix+".intent.json", &intent) || !s.read(prefix+".result.json", &result) || !s.read(prefix+".verified.json", &verified) || intent.Schema != "DeploymentHostProtectionIntentV1" || intent.Kind != "storage" || result.Schema != "DeploymentHostProtectionResultV1" || result.Frame.Kind != "protection-result" || len(result.Frame.Signature) != 0 || !canonicalGrowthRecord(result.Frame.Document, &frame) || frame.Schema != "HostControllerProtectionResultV1" || frame.Kind != "storage" || !frame.Succeeded || frame.Terminal || !bytes.Equal(frame.Receipt, receipts["storage."+step]) || verified.Schema != "DeploymentHostProtectionVerifiedV1" || !canonicalGrowthRecord(intent.Document, &permit) || !canonicalGrowthRecord(frame.Receipt, &receipt) {
+			return false
+		}
+		protectionName := "restore-host-session-" + s.approval.Scope().OperationID + ".storage-" + step + "-protection.json"
+		if !s.read(protectionName, &protection) || protection.Schema != "RestoreCopyProtectionV1" || len(protection.Bucket) == 0 || bytes.Equal(protection.Bucket, []byte("null")) || len(protection.Copied) == 0 || len(protection.Copied) > restoreMaxCopyObjects || backupHash(s.files[protectionName]) != permit.Protection.ProtectionSHA256 {
+			return false
+		}
+		if step == "admit" {
+			originalProtection = protection
+		} else if !sameGrowthRecord(originalProtection, protection) {
+			return false
+		}
+		p := permit.Protection
+		signed, err := hostoperation.VerifyPBMStorageStepPermit(public, intent.Document, intent.Signature, p.ObservedAt)
+		if err != nil || p.Request != base.Request || p.ObservedAt.After(base.ObservedAt) || !s.historicalOwner(intent.IssuedOwnership, p.ObservedAt) || !s.historicalVerificationOwner(intent.DispatchOwnership, receipt.StartedAt) || !s.historicalVerificationOwner(verified.Ownership, receipt.CompletedAt) {
+			return false
+		}
+		chain, err = chain.AcceptReceipt(signed, frame.Receipt, desired, base.Request, backupHash(public), base.ObservedAt)
+		if err != nil {
+			return false
+		}
 	}
-	var verified struct {
-		Schema    string
-		Ownership json.RawMessage
-	}
-	var frame struct {
-		Schema    string          `json:"schema"`
-		Kind      string          `json:"kind"`
-		Receipt   json.RawMessage `json:"receipt"`
-		Succeeded bool            `json:"succeeded"`
-		Terminal  bool            `json:"terminal"`
-	}
-	var permit hostoperation.PBMStorageProtectionPermit
-	var receipt hostoperation.PBMStorageReceipt
-	var protection restoreCopyProtection
-	if !s.read(prefix+".intent.json", &intent) || !s.read(prefix+".result.json", &result) || !s.read(prefix+".verified.json", &verified) || intent.Schema != "DeploymentHostProtectionIntentV1" || intent.Kind != "storage" || result.Schema != "DeploymentHostProtectionResultV1" || result.Frame.Kind != "protection-result" || len(result.Frame.Signature) != 0 || !canonicalGrowthRecord(result.Frame.Document, &frame) || frame.Schema != "HostControllerProtectionResultV1" || frame.Kind != "storage" || !frame.Succeeded || frame.Terminal || !bytes.Equal(frame.Receipt, raw) || verified.Schema != "DeploymentHostProtectionVerifiedV1" || !canonicalGrowthRecord(intent.Document, &permit) || !canonicalGrowthRecord(raw, &receipt) {
-		return false
-	}
-	protectionName := "restore-host-session-" + s.approval.Scope().OperationID + ".storage-protection.json"
-	if !s.read(protectionName, &protection) || protection.Schema != "RestoreCopyProtectionV1" || len(protection.Bucket) == 0 || bytes.Equal(protection.Bucket, []byte("null")) || len(protection.Copied) == 0 || len(protection.Copied) > restoreMaxCopyObjects || backupHash(s.files[protectionName]) != permit.ProtectionSHA256 {
-		return false
-	}
-	signed, err := hostoperation.VerifyPBMStoragePermit(public, intent.Document, intent.Signature, permit.ObservedAt)
-	if err != nil || permit.Request != base.Request || permit.ObservedAt.After(base.ObservedAt) || receipt.Observed.ObservedAt.After(base.ObservedAt) || signed.ValidateStorageReceipt(raw, desired, true, base.ObservedAt) != nil || !s.historicalOwner(intent.IssuedOwnership, permit.ObservedAt) || !s.historicalVerificationOwner(intent.DispatchOwnership, receipt.Observed.ObservedAt) || !s.historicalVerificationOwner(verified.Ownership, receipt.Observed.ObservedAt) {
-		return false
-	}
-	return true
+	normalized, err := json.Marshal(chain.FinalStorageReceipt())
+	return err == nil && chain.Complete() && bytes.Equal(normalized, receipts["storage"])
 }

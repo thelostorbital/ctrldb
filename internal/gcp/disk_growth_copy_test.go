@@ -84,7 +84,7 @@ func growthRecoveryCopies(t *testing.T, s *diskGrowthSource, a control.Deploymen
 	}
 	growthSourceWrite(t, s.directory, opPrefix+".restore-copy-verified.json", verified)
 	bucket := growthSourceJSON(t, map[string]any{"id": target.Bucket, "name": target.Bucket, "projectNumber": review.ProjectNumber, "generation": "789", "metageneration": "2", "timeCreated": at.Add(-2 * time.Second), "location": "US-CENTRAL1", "softDeletePolicy": map[string]any{"retentionDurationSeconds": "0"}, "versioning": map[string]any{"enabled": false}})
-	return growthSourceWrite(t, s.directory, "restore-host-session-"+review.OperationID+".storage-protection.json", restoreCopyProtection{"RestoreCopyProtectionV1", json.RawMessage(bucket), verified.Copied})
+	return growthSourceJSON(t, restoreCopyProtection{"RestoreCopyProtectionV1", json.RawMessage(bucket), verified.Copied})
 }
 
 func TestDiskGrowthRecoveryRejectsBrokenCopyLineage(t *testing.T) {

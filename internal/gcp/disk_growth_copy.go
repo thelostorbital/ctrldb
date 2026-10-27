@@ -49,11 +49,12 @@ func readGrowthRestoreCopies(s *diskGrowthSource, review provision.RestoreReview
 	var verified growthRestoreCopyVerified
 	var protection restoreCopyProtection
 	var storage growthRestoreIntent
-	var permit hostoperation.PBMStorageProtectionPermit
+	var stepPermit hostoperation.PBMStorageStepProtectionPermit
 	target, _, err := review.Target()
-	if err != nil || !s.read(prefix+".restore-copy-listing.json", &listing) || !s.read(prefix+".restore-copy-verified.json", &verified) || !s.read("restore-host-session-"+op+".storage-protection.json", &protection) || !s.read("host-admission-"+op+".protection.storage.intent.json", &storage) || !canonicalGrowthRecord(storage.Document, &permit) {
+	if err != nil || !s.read(prefix+".restore-copy-listing.json", &listing) || !s.read(prefix+".restore-copy-verified.json", &verified) || !s.read("restore-host-session-"+op+".storage-record-protection.json", &protection) || !s.read("host-admission-"+op+".protection.storage.record.intent.json", &storage) || !canonicalGrowthRecord(storage.Document, &stepPermit) {
 		return fail()
 	}
+	permit := stepPermit.Protection
 	if listing.Schema != "RestoreCopyListingV1" || verified.Schema != "RestoreCopyVerifiedV1" || len(listing.Objects) == 0 || len(listing.Objects) > restoreMaxCopyObjects || len(listing.Objects) != len(verified.Copied) || !sameGrowthRecord(verified.Copied, protection.Copied) || listing.Bytes < 0 || listing.Bytes > review.MaxCopyBytes {
 		return fail()
 	}

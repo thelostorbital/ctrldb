@@ -382,6 +382,7 @@ func (e *restoreHostEnvironment) restoreEnrollHost(ctx context.Context, installe
 // the enrolled request and issues the copied-storage, base-restore and
 // point-in-time permits from fresh observations of the target.
 type restoreHostSession struct {
+	storageStep int
 	mu          sync.Mutex
 	env         *restoreHostEnvironment
 	access      *deploymentHostInstaller
@@ -438,6 +439,7 @@ func (s *restoreHostSession) RevalidateHostAdmission(ctx context.Context, prepar
 // digest binds what the host's PBM configuration will read.
 func (s *restoreHostSession) storageProtection(ctx context.Context) (string, time.Time, error) {
 	e := s.env
+	observed := e.read.clock().UTC()
 	ops := e.reader(ctx)
 	var bucket provision.TeardownResource
 	for _, r := range e.target.Inventory {
@@ -453,7 +455,7 @@ func (s *restoreHostSession) storageProtection(ctx context.Context) (string, tim
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	return digest, e.read.clock().UTC(), nil
+	return digest, observed, nil
 }
 
 type restoreCopyProtection struct {
@@ -466,21 +468,34 @@ type restoreCopyProtection struct {
 // temporary bucket is deleted after rehearsal; its observation cannot be
 // reconstructed later from the permit's digest alone.
 func (s *restoreHostSession) recordCopyProtection(bucket json.RawMessage) (string, error) {
-	if s.access == nil || s.access.journal == nil {
+	if s.access == nil || s.access.journal == nil || s.storageStep < 0 || s.storageStep >= len(hostoperation.PBMStorageSteps()) {
 		return "", errRestoreHost
 	}
 	raw, err := json.Marshal(restoreCopyProtection{"RestoreCopyProtectionV1", bucket, s.env.target.Copied})
-	if err != nil || s.access.journal.write("storage-protection", json.RawMessage(raw)) != nil {
+	if err != nil || s.access.journal.write("storage-"+hostoperation.PBMStorageSteps()[s.storageStep]+"-protection", json.RawMessage(raw)) != nil {
 		return "", errRestoreHost
 	}
 	return backupHash(raw), nil
 }
 
+// Each restore storage step owns a distinct observation and permit record.
+func (s *restoreHostSession) protectionKey(kind string) string {
+	if kind != "storage" {
+		return kind
+	}
+	steps := hostoperation.PBMStorageSteps()
+	if s.storageStep < 0 || s.storageStep >= len(steps) {
+		return "storage.complete"
+	}
+	return "storage." + steps[s.storageStep]
+}
+
 func (s *restoreHostSession) IssueHostProtection(ctx context.Context, kind string, request hostoperation.Request, claim, container string, evidence control.OwnershipEvidence) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	key := s.protectionKey(kind)
 	until, ok := s.current(evidence)
-	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[kind]) != 0 {
+	if ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[key]) != 0 {
 		return nil, errRestoreHost
 	}
 	desired, err := host.RenderProvisionedPBMStorage(s.env.configuration)
@@ -500,11 +515,25 @@ func (s *restoreHostSession) IssueHostProtection(ctx context.Context, kind strin
 	var document []byte
 	switch kind {
 	case "storage":
+		steps := hostoperation.PBMStorageSteps()
+		if s.storageStep < 0 || s.storageStep >= len(steps) {
+			return nil, errRestoreHost
+		}
 		protection, observed, err := s.storageProtection(ctx)
 		if err != nil {
 			return nil, err
 		}
-		document, err = json.Marshal(hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: storage, ProtectionSHA256: protection, ObservedAt: observed, ValidUntil: bound(observed, 5*time.Minute)})
+		permit := hostoperation.PBMStorageStepProtectionPermit{Schema: "HostPBMStorageStepProtectionV1", Step: steps[s.storageStep], Protection: hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: storage, ProtectionSHA256: protection, ObservedAt: observed, ValidUntil: bound(observed, 5*time.Minute)}}
+		if s.storageStep > 0 {
+			priorKey := "storage." + steps[s.storageStep-1]
+			var previousPermit hostoperation.PBMStorageStepProtectionPermit
+			var previousReceipt hostoperation.PBMStorageStepReceipt
+			if json.Unmarshal(s.issued[priorKey], &previousPermit) != nil || previousPermit.Protection.Request != storage || json.Unmarshal(s.verified[priorKey], &previousReceipt) != nil || observed.Before(previousReceipt.CompletedAt) {
+				return nil, errRestoreHost
+			}
+			permit.PreviousReceiptSHA256 = backupHash(s.verified[priorKey])
+		}
+		document, err = json.Marshal(permit)
 		if err != nil {
 			return nil, errRestoreHost
 		}
@@ -528,7 +557,7 @@ func (s *restoreHostSession) IssueHostProtection(ctx context.Context, kind strin
 	default:
 		return nil, errRestoreHost
 	}
-	s.issued[kind] = document
+	s.issued[key] = document
 	return bytes.Clone(document), nil
 }
 
@@ -552,7 +581,8 @@ func restorePITRTarget(base hostoperation.RestoreRehearsalReceipt) (uint32, erro
 func (s *restoreHostSession) RevalidateHostProtection(ctx context.Context, kind string, request hostoperation.Request, evidence control.OwnershipEvidence, document []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[kind]) == 0 || !bytes.Equal(document, s.issued[kind]) {
+	key := s.protectionKey(kind)
+	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[key]) == 0 || !bytes.Equal(document, s.issued[key]) {
 		return errRestoreHost
 	}
 	return nil
@@ -561,8 +591,23 @@ func (s *restoreHostSession) RevalidateHostProtection(ctx context.Context, kind 
 func (s *restoreHostSession) VerifyHostProtectionResult(ctx context.Context, kind string, request hostoperation.Request, evidence control.OwnershipEvidence, document, result []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || len(s.issued[kind]) == 0 || !bytes.Equal(document, s.issued[kind]) || len(result) == 0 || len(s.verified[kind]) != 0 {
+	key := s.protectionKey(kind)
+	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[key]) == 0 || !bytes.Equal(document, s.issued[key]) || len(result) == 0 || len(s.verified[key]) != 0 {
 		return errRestoreHost
+	}
+	if kind == "storage" {
+		receipt, err := validateProviderStorageStep(s.storageStep, s.verified, document, result, s.env.read.clock().UTC())
+		if err != nil {
+			return errRestoreHost
+		}
+		if receipt.Step == "seal" {
+			normalized, err := json.Marshal(receipt.Storage)
+			if err != nil {
+				return errRestoreHost
+			}
+			s.verified["storage"] = normalized
+		}
+		s.storageStep++
 	}
 	if kind == "restore-base" {
 		var receipt hostoperation.RestoreRehearsalReceipt
@@ -571,7 +616,7 @@ func (s *restoreHostSession) VerifyHostProtectionResult(ctx context.Context, kin
 		}
 		s.base = &receipt
 	}
-	s.verified[kind] = bytes.Clone(result)
+	s.verified[key] = bytes.Clone(result)
 	return nil
 }
 

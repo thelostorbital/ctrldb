@@ -85,7 +85,7 @@ func TestDiskGrowthAvailabilityReadsRehearsedGenerationsAndRejectsDrift(t *testi
 					case "storage error":
 						return growthStorageSnapshot{}, errors.New("unavailable")
 					case "rehearsal custody":
-						corrupt(r.records.directory.Path(), "restore-host-session-"+r.review.OperationID+".storage-protection.json")
+						corrupt(r.records.directory.Path(), "restore-host-session-"+r.review.OperationID+".storage-record-protection.json")
 					}
 					if storageCalls == 2 {
 						switch fault {

@@ -62,7 +62,7 @@ func TestRestoreCopyProtectionDurableDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(j.path("storage-protection"))
+	raw, err := os.ReadFile(j.path("storage-admit-protection"))
 	if err != nil || backupHash(raw) != digest || !j.unchanged() {
 		t.Fatal("digest preimage not durably retained", err)
 	}
@@ -73,11 +73,23 @@ func TestRestoreCopyProtectionDurableDigest(t *testing.T) {
 	if next, err := s.recordCopyProtection(json.RawMessage(`{"name":"different"}`)); err == nil || next != "" {
 		t.Fatal("existing protection record was reusable")
 	}
-	after, err := os.ReadFile(j.path("storage-protection"))
+	after, err := os.ReadFile(j.path("storage-admit-protection"))
 	if err != nil || !bytes.Equal(raw, after) {
 		t.Fatal("original evidence changed", err)
 	}
-	if err := os.WriteFile(j.path("storage-protection"), []byte(`{}`), 0600); err != nil {
+	for i, step := range hostoperation.PBMStorageSteps()[1:] {
+		s.storageStep = i + 1
+		next, err := s.recordCopyProtection(bucket)
+		stepRaw, readErr := os.ReadFile(j.path("storage-" + step + "-protection"))
+		if err != nil || readErr != nil || next != digest || !bytes.Equal(stepRaw, raw) || !j.unchanged() {
+			t.Fatal("step did not retain independent protection", step, err, readErr)
+		}
+	}
+	s.storageStep = len(hostoperation.PBMStorageSteps())
+	if next, err := s.recordCopyProtection(bucket); err == nil || next != "" {
+		t.Fatal("completed storage admitted another observation")
+	}
+	if err := os.WriteFile(j.path("storage-admit-protection"), []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if j.unchanged() {

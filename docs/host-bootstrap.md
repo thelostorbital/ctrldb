@@ -204,12 +204,25 @@ This diagnostic requires the installed activation records described above.
 It is not a scheduled publisher or evidence of alert delivery, and its composed
 live host path remains unverified.
 
-Failed PBM storage setup reports may include an optional `failureStage` in the
-`HostPBMStorageV1` receipt. It identifies a fixed host or database check; it never
-contains provider error text or credentials. Unknown stages and stages attached
-to successful reports are rejected. A failed report can be preserved even before
-an insert receipt exists, but does not prove that no mutation occurred and never
-authorizes a retry or advances provisioning. Successful receipt bytes are unchanged.
+PBM storage setup uses seven ordered commands: `admit`, `intent`, `insert`,
+`readback`, `verify`, `record`, and `seal`. Each `HostPBMStorageStepProtectionV1`
+permit binds fresh provider evidence to the original request, controller key,
+expected step, and exact preceding receipt. Only `insert` can attempt creation,
+once. Each step retains its own observation-based expiry; later authority cannot
+renew an earlier step or retry an uncertain write. The controller journals and
+verifies each `HostPBMStorageStepV1` result before advancing. Access, backup and
+restore remain blocked until the full chain is sealed. The final normalized
+`HostPBMStorageV1` receipt retains the `record` step's protection digest and
+actual database observation, even when sealing happens later. Restore history
+verification requires all seven signed steps and their retained copy-bucket
+observations.
+
+Failed step reports may include an optional `failureStage`. It identifies a fixed
+host or database check; it never contains provider error text or credentials.
+Unknown stages and stages attached to successful reports are rejected. A failed
+report can be preserved before an insert receipt exists, including a late insert
+acknowledgement, but does not prove that no mutation occurred and never authorizes
+a retry or advances provisioning.
 
 ### Backup completion observations
 
@@ -283,7 +296,7 @@ the exact previously verified storage receipt. Report validation reconstructs
 the original fixed command bytes and retains valid partial failures without
 retry or ownership release. A dispatch result never certifies backup completion.
 
-The concrete provider-verification issuer remains required before CLI use.
+The provider issuer must establish the protections bound into each permit.
 Signing arbitrary hashes does not establish provider protection or budget authority.
 This native composition has not yet been verified on GCP, and does not establish
 backup completion, scheduler durability, restore success or safe lock release.

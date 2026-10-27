@@ -237,7 +237,7 @@ func growthRecoveryFixture(t *testing.T) (*diskGrowthSource, string, time.Time) 
 		request := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: strings.Repeat("d", 64), Project: review.Project, Zone: runner.Request.Zone, InstanceID: runner.Request.InstanceID, ManifestSHA256: runner.Request.ManifestSHA256, ConfigurationSHA256: storage.SHA256(), ExpiresAt: runner.Request.ExpiresAt}
 		permit := hostoperation.RestoreRehearsalPermit{Schema: "HostRestoreRehearsalPermitV1", Kind: kind, Request: request, BackupName: review.Backup.Name, SourceMember: review.Source.Member, OplogSeconds: point, ObservedAt: at, ValidUntil: at.Add(25 * time.Second)}
 		if i == 0 {
-			verified["storage"] = growthRecoveryStorage(t, source, a, private, request, at.Add(-time.Second))
+			verified["storage"] = growthRecoveryStorage(t, source, a, private, request, at.Add(-time.Second), verified)
 		}
 		document := growthSourceJSON(t, permit)
 		signature := ed25519.Sign(private, document)
@@ -382,35 +382,58 @@ func growthRecoveryAdmission(t *testing.T, s *diskGrowthSource, a control.Deploy
 	growthSourceWrite(t, s.directory, prefix+".protection-ready.json", growthRestoreMilestone{"DeploymentHostMilestoneV1", hostoperation.ControllerFrame{Kind: "protection-ready", Document: ready}})
 }
 
-func growthRecoveryStorage(t *testing.T, s *diskGrowthSource, a control.DeploymentApproval, key ed25519.PrivateKey, request hostoperation.PBMStorageProtectionRequest, at time.Time) []byte {
+func growthRecoveryStorage(t *testing.T, s *diskGrowthSource, a control.DeploymentApproval, key ed25519.PrivateKey, request hostoperation.PBMStorageProtectionRequest, at time.Time, verified map[string][]byte) []byte {
 	t.Helper()
 	protection := growthRecoveryCopies(t, s, a, at)
-	p := hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: request, ProtectionSHA256: backupHash(protection), ObservedAt: at, ValidUntil: at.Add(25 * time.Second)}
-	doc := growthSourceJSON(t, p)
 	epoch := hostmongo.Timestamp{Seconds: uint32(at.Unix()), Increment: 1}
 	intent := hostmongo.PBMStorageWriteIntent{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("b", 64), ConfigurationSHA256: request.ConfigurationSHA256, ManifestSHA256: request.ManifestSHA256, Epoch: epoch}
-	observed := hostmongo.PBMStorageSnapshot{ConfigID: intent.ConfigID, DocumentSHA256: intent.DocumentSHA256, ConfigurationSHA256: intent.ConfigurationSHA256, ManifestSHA256: intent.ManifestSHA256, Epoch: epoch, ClusterTime: epoch, ObservedAt: at}
-	receipt := hostoperation.PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: request.ClaimSHA256, ContainerID: request.ContainerID, ProtectionSHA256: p.ProtectionSHA256, Intent: intent, Observed: observed}
-	raw := growthSourceJSON(t, receipt)
-	prefix := "host-admission-" + a.Scope().OperationID + ".protection.storage"
-	owner := growthSourceOwner(t, a, at.Add(-time.Millisecond))
-	growthSourceWrite(t, s.directory, prefix+".intent.json", growthRestoreIntent{"DeploymentHostProtectionIntentV1", "storage", owner, owner, doc, ed25519.Sign(key, doc)})
-	frame := growthSourceJSON(t, struct {
-		Schema    string          `json:"schema"`
-		Kind      string          `json:"kind"`
-		Receipt   json.RawMessage `json:"receipt"`
-		Succeeded bool            `json:"succeeded"`
-		Terminal  bool            `json:"terminal"`
-	}{"HostControllerProtectionResultV1", "storage", raw, true, false})
-	growthSourceWrite(t, s.directory, prefix+".result.json", struct {
-		Schema string
-		Frame  hostoperation.ControllerFrame
-	}{"DeploymentHostProtectionResultV1", hostoperation.ControllerFrame{Kind: "protection-result", Document: frame}})
-	growthSourceWrite(t, s.directory, prefix+".verified.json", struct {
-		Schema    string
-		Ownership json.RawMessage
-	}{"DeploymentHostProtectionVerifiedV1", owner})
-	return raw
+	var prior hostoperation.PBMStorageStepReceipt
+	previous := ""
+	for i, step := range hostoperation.PBMStorageSteps() {
+		now := at.Add(time.Duration(i) * 10 * time.Millisecond)
+		p := hostoperation.PBMStorageStepProtectionPermit{Schema: "HostPBMStorageStepProtectionV1", Step: step, PreviousReceiptSHA256: previous, Protection: hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: request, ProtectionSHA256: backupHash(protection), ObservedAt: now, ValidUntil: now.Add(25 * time.Second)}}
+		doc := growthSourceJSON(t, p)
+		r := hostoperation.PBMStorageStepReceipt{Schema: "HostPBMStorageStepV1", Step: step, ClaimSHA256: request.ClaimSHA256, ContainerID: request.ContainerID, ConfigurationSHA256: request.ConfigurationSHA256, PermitSHA256: backupHash(doc), PreviousReceiptSHA256: previous, StartedAt: now, CompletedAt: now, Complete: true, Progress: prior.Progress, Storage: prior.Storage}
+		switch step {
+		case "intent":
+			r.Progress.CompletedStep, r.Progress.Intent = "prepare", intent
+		case "insert":
+			r.Progress.CompletedStep = "insert"
+			r.Progress.InsertDispatched, r.Progress.InsertAcknowledged = true, true
+			r.Progress.InsertDispatchedAt, r.Progress.InsertAcknowledgedAt = now, now
+		case "readback", "record":
+			r.Progress.CompletedStep = step
+			r.Progress.Observed = hostmongo.PBMStorageSnapshot{ConfigID: intent.ConfigID, DocumentSHA256: intent.DocumentSHA256, ConfigurationSHA256: intent.ConfigurationSHA256, ManifestSHA256: intent.ManifestSHA256, Epoch: epoch, ClusterTime: epoch, ObservedAt: now}
+			if step == "record" {
+				r.Storage = hostoperation.PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: request.ClaimSHA256, ContainerID: request.ContainerID, ProtectionSHA256: p.Protection.ProtectionSHA256, Intent: intent, Observed: r.Progress.Observed}
+			}
+		case "verify":
+			r.Progress.CompletedStep = "verify"
+		}
+		raw := growthSourceJSON(t, r)
+		verified["storage."+step] = raw
+		prefix := "host-admission-" + a.Scope().OperationID + ".protection.storage." + step
+		owner := growthSourceOwner(t, a, now.Add(-time.Millisecond))
+		growthSourceWrite(t, s.directory, "restore-host-session-"+a.Scope().OperationID+".storage-"+step+"-protection.json", json.RawMessage(protection))
+		growthSourceWrite(t, s.directory, prefix+".intent.json", growthRestoreIntent{"DeploymentHostProtectionIntentV1", "storage", owner, owner, doc, ed25519.Sign(key, doc)})
+		frame := growthSourceJSON(t, struct {
+			Schema    string          `json:"schema"`
+			Kind      string          `json:"kind"`
+			Receipt   json.RawMessage `json:"receipt"`
+			Succeeded bool            `json:"succeeded"`
+			Terminal  bool            `json:"terminal"`
+		}{"HostControllerProtectionResultV1", "storage", raw, true, false})
+		growthSourceWrite(t, s.directory, prefix+".result.json", struct {
+			Schema string
+			Frame  hostoperation.ControllerFrame
+		}{"DeploymentHostProtectionResultV1", hostoperation.ControllerFrame{Kind: "protection-result", Document: frame}})
+		growthSourceWrite(t, s.directory, prefix+".verified.json", struct {
+			Schema    string
+			Ownership json.RawMessage
+		}{"DeploymentHostProtectionVerifiedV1", owner})
+		previous, prior = backupHash(raw), r
+	}
+	return growthSourceJSON(t, prior.Storage)
 }
 
 func TestDiskGrowthRecoveryRejectsContradictoryOriginalRecords(t *testing.T) {
@@ -426,10 +449,10 @@ func TestDiskGrowthRecoveryRejectsContradictoryOriginalRecords(t *testing.T) {
 		{"deployment-operation-" + op + ".deployment-terminal-result.json", "Outcome", "failed-cleaned"},
 		{"deployment-operation-" + op + ".deployment-terminal-intent.json", "OutcomesSHA256", strings.Repeat("0", 64)},
 		{"restore-host-session-" + op + ".intent.json", "EnrollmentSHA256", strings.Repeat("0", 64)},
-		{"restore-host-session-" + op + ".storage-protection.json", "Schema", "RestoreCopyProtectionV2"},
-		{"restore-host-session-" + op + ".storage-protection.json", "Bucket", nil},
-		{"restore-host-session-" + op + ".storage-protection.json", "Bucket", json.RawMessage(`{"name":"replacement","generation":"789"}`)},
-		{"restore-host-session-" + op + ".storage-protection.json", "Copied", []RestoreObject{}},
+		{"restore-host-session-" + op + ".storage-record-protection.json", "Schema", "RestoreCopyProtectionV2"},
+		{"restore-host-session-" + op + ".storage-record-protection.json", "Bucket", nil},
+		{"restore-host-session-" + op + ".storage-record-protection.json", "Bucket", json.RawMessage(`{"name":"replacement","generation":"789"}`)},
+		{"restore-host-session-" + op + ".storage-record-protection.json", "Copied", []RestoreObject{}},
 		{"deployment-host-enrollment-" + op + ".outcome.json", "DispatchAttempted", false},
 		{"deployment-host-enrollment-" + op + ".readback.json", "Succeeded", false},
 		{"deployment-host-enrollment-" + op + ".intent.json", "ControllerKeySHA256", strings.Repeat("0", 64)},
@@ -465,7 +488,7 @@ func TestDiskGrowthRecoveryRejectsContradictoryOriginalRecords(t *testing.T) {
 	}
 	for _, fault := range []string{"missing", "duplicate", "unknown", "alias", "trailing", "symlink"} {
 		t.Run(fault, func(t *testing.T) {
-			path := filepath.Join(source.directory.Path(), "host-admission-"+op+".protection.storage.verified.json")
+			path := filepath.Join(source.directory.Path(), "host-admission-"+op+".protection.storage.record.verified.json")
 			original, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -608,7 +631,7 @@ func TestDiskGrowthRecoveryRequiresCopyProtectionCustody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := "restore-host-session-" + op + ".storage-protection.json"
+	name := "restore-host-session-" + op + ".storage-record-protection.json"
 	path := filepath.Join(source.directory.Path(), name)
 	original, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(evidence.records.files[name], original) {
@@ -648,5 +671,38 @@ func TestDiskGrowthRecoveryRequiresCopyProtectionCustody(t *testing.T) {
 				t.Fatal("missing or changed protection accepted")
 			}
 		})
+	}
+}
+
+func TestDiskGrowthRecoveryRequiresEveryStorageStep(t *testing.T) {
+	source, op, now := growthRecoveryFixture(t)
+	if _, err := readDiskGrowthRecovery(source, op, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range hostoperation.PBMStorageSteps() {
+		prefix := "host-admission-" + op + ".protection.storage." + step
+		for _, name := range []string{prefix + ".intent.json", prefix + ".result.json", prefix + ".verified.json", "restore-host-session-" + op + ".storage-" + step + "-protection.json"} {
+			t.Run(step+"/"+name, func(t *testing.T) {
+				path := filepath.Join(source.directory.Path(), name)
+				raw, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := os.WriteFile(path, raw, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}()
+				if _, err := readDiskGrowthRecovery(source, op, now); err == nil {
+					t.Fatal("incomplete storage chain accepted")
+				}
+			})
+		}
+	}
+	if _, err := readDiskGrowthRecovery(source, op, now); err != nil {
+		t.Fatal("original chain was not preserved", err)
 	}
 }

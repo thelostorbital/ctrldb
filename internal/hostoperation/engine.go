@@ -140,8 +140,7 @@ func (s *StagedEngine) verifyLocked(ctx context.Context, now time.Time) error {
 	if s.files.SHA256() != c.record.Request.EngineSHA256 {
 		return errors.New("engine approval changed")
 	}
-	bundle, err := hostinstall.Inspect(ctx, c.root, c.key)
-	if err != nil || bundle.Digest() != c.bundle.Digest() {
+	if c.bundle.RevalidateInstalled(ctx, c.root, c.key) != nil {
 		return errors.New("host release changed after engine staging")
 	}
 	return nil

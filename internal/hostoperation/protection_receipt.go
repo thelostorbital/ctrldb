@@ -74,8 +74,12 @@ func (v *SignedPBMStorageProtection) ValidateStorageReceipt(raw []byte, desired 
 	if err != nil || !bytes.Equal(canonical, raw) {
 		return errStoragePermit
 	}
-	empty, _ := json.Marshal(PBMStorageReceipt{})
-	if !succeeded && bytes.Equal(raw, empty) {
+	if r.FailureStage != "" && (succeeded || !validStorageFailureStage(r.FailureStage)) {
+		return errStoragePermit
+	}
+	// A stage does not turn an empty or partial failure report into success.
+	r.FailureStage = ""
+	if !succeeded && r == (PBMStorageReceipt{}) {
 		return nil
 	}
 	p := v.permit

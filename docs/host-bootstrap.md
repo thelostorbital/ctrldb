@@ -204,6 +204,13 @@ This diagnostic requires the installed activation records described above.
 It is not a scheduled publisher or evidence of alert delivery, and its composed
 live host path remains unverified.
 
+Failed PBM storage setup reports may include an optional `failureStage` in the
+`HostPBMStorageV1` receipt. It identifies a fixed host or database check; it never
+contains provider error text or credentials. Unknown stages and stages attached
+to successful reports are rejected. A failed report can be preserved even before
+an insert receipt exists, but does not prove that no mutation occurred and never
+authorizes a retry or advances provisioning. Successful receipt bytes are unchanged.
+
 ### Backup completion observations
 
 The host can read the exact PBM backup name and operation ID through its fixed

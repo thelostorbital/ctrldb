@@ -26,7 +26,7 @@ func TestStorageCreationRefusesMissingOriginalAuthority(t *testing.T) {
 	}
 	for _, service := range []*StartedPBM{nil, {}, {inputs: &StagedPBMInputs{}}} {
 		got, err := service.ConfigureStorage(context.Background(), host.PBMStorageConfiguration{}, v)
-		if err == nil || got != (PBMStorageReceipt{}) {
+		if err == nil || got != (PBMStorageReceipt{FailureStage: "storage-input"}) {
 			t.Fatal("missing original authority admitted")
 		}
 	}
@@ -124,6 +124,10 @@ func TestStorageCompletionPreservesRecordedEvidenceOnFailure(t *testing.T) {
 			if err == nil {
 				t.Fatal("failed completion reported success")
 			}
+			if !validStorageFailureStage(got.FailureStage) {
+				t.Fatal("missing bounded failure stage")
+			}
+			got.FailureStage = ""
 			if got != j.receipt {
 				t.Fatal("original receipt discarded or replaced with drifted readback")
 			}

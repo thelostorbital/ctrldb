@@ -319,12 +319,12 @@ func (s *InitializedHost) HeartbeatReceipt(ctx context.Context) (PBMHeartbeatRec
 
 func (s *InitializedHost) ConfigureStorage(ctx context.Context, desired host.PBMStorageConfiguration, permit *SignedPBMStorageProtection) (PBMStorageReceipt, error) {
 	if s == nil || ctx == nil || ctx.Err() != nil {
-		return PBMStorageReceipt{}, errInitialization
+		return PBMStorageReceipt{FailureStage: "host-input"}, errInitialization
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.pbm == nil || s.recovery == nil || (s.escrowSteps != nil && !s.escrowComplete) || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
-		return PBMStorageReceipt{}, errInitialization
+		return PBMStorageReceipt{FailureStage: "host-recovery"}, errInitialization
 	}
 	return s.pbm.ConfigureStorage(ctx, desired, permit)
 }

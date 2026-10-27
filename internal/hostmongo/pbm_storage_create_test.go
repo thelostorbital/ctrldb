@@ -116,6 +116,15 @@ func TestPBMStorageCreateSingleAttemptAndEvidence(t *testing.T) {
 			if inserts > 1 {
 				t.Fatal("mutation retried")
 			}
+			if fault != "" {
+				if !errors.Is(err, errStorageObservation) || err.Error() != errStorageObservation.Error() {
+					t.Fatal("failure changed public error or exposed provider output")
+				}
+				expected := map[string]string{"before": "database-admission", "revalidate": "database-revalidate-before", "indexes": "database-indexes-before", "existing": "database-empty", "lost_reply": "database-insert", "write_concern": "database-insert", "write_error": "database-insert", "count": "database-insert", "after": "database-revalidate-after", "readback": "database-verify", "record": "database-record"}
+				if stage := PBMStorageFailureStage(err); stage != expected[fault] {
+					t.Fatalf("failure stage %q, want %q", stage, expected[fault])
+				}
+			}
 			if fault == "" {
 				if err != nil || inserts != 1 || journal.records != 1 || got.DocumentSHA256 != journal.intent.DocumentSHA256 {
 					t.Fatal("original insert not verified", err)

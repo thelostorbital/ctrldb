@@ -115,11 +115,27 @@ func TestStorageReceiptBindsInsertAndReadback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"valid", "partial", "empty-failure", "empty-success", "claim", "container", "protection", "config-id", "document", "configuration", "epoch", "clock", "future", "before-permit", "private-field"} {
+	for _, fault := range []string{"valid", "partial", "empty-failure", "empty-success", "claim", "container", "protection", "config-id", "document", "configuration", "epoch", "clock", "future", "before-permit", "private-field", "stage-empty", "stage-partial", "stage-success", "stage-unknown", "stage-forged-claim"} {
 		t.Run(fault, func(t *testing.T) {
 			r := testStorageReceipt(p, now.Add(time.Second))
 			success := true
 			switch fault {
+			case "stage-empty":
+				success = false
+				r = PBMStorageReceipt{FailureStage: "database-insert"}
+			case "stage-partial":
+				success = false
+				r.FailureStage = "storage-completion"
+			case "stage-success":
+				r.FailureStage = "database-insert"
+			case "stage-unknown":
+				success = false
+				r = PBMStorageReceipt{FailureStage: "raw error with credentials"}
+			case "stage-forged-claim":
+				success = false
+				r.FailureStage = "database-insert"
+				r.ClaimSHA256 = strings.Repeat("d", 64)
+
 			case "partial":
 				success = false
 			case "empty-failure":
@@ -154,7 +170,7 @@ func TestStorageReceiptBindsInsertAndReadback(t *testing.T) {
 				raw = append(raw[:len(raw)-1], []byte(`,"password":"forbidden"}`)...)
 			}
 			err := v.ValidateStorageReceipt(raw, desired, success, now.Add(2*time.Second))
-			want := fault == "valid" || fault == "partial" || fault == "empty-failure"
+			want := fault == "valid" || fault == "partial" || fault == "empty-failure" || fault == "stage-empty" || fault == "stage-partial"
 			if (err == nil) != want {
 				t.Fatal("unexpected receipt acceptance", err)
 			}

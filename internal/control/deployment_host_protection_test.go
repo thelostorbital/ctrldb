@@ -651,3 +651,50 @@ func automationFixture(c hostoperation.BootConfiguration, pin string, at time.Ti
 	units, _ := hostsystemd.RenderAutomation(c.StackDirectory, c.DataMount, c.BundleSHA256, pin, c.BackupSchedule)
 	return hostsystemd.AutomationReceipt{Schema: "HostAutomationUnitsV1", UnitsSHA256: units.SHA256(), Manager: ":1.7", Written: units.Names(), Changes: []hostsystemd.UnitFileChange{}, ReplyAccepted: true, Started: units.Timers(), Verified: true, ObservedAt: at}
 }
+
+// A diagnostic survives the real controller persistence boundary but grants no
+// success, retry, provider verification, or next-stage authority.
+func TestDeploymentStorageFailureStageIsPreservedWithoutAdvance(t *testing.T) {
+	for _, stage := range []string{"database-insert", "storage-permit", "untrusted provider text"} {
+		t.Run(stage, func(t *testing.T) {
+			a, g := protectionAdmissionFixture(t)
+			ctx := context.Background()
+			for i := 0; i < 5; i++ {
+				d, s, err := a.IssueProtection(ctx, "escrow")
+				if err != nil || a.BeforeProtection(ctx, "escrow", d, s) != nil || a.ObserveHostFrame(ctx, protectionResultFixture(t, a, "escrow", true)) != nil {
+					t.Fatal("escrow prerequisite", err)
+				}
+			}
+			d, s, err := a.IssueProtection(ctx, "storage")
+			if err != nil || a.BeforeProtection(ctx, "storage", d, s) != nil {
+				t.Fatal("storage admission", err)
+			}
+			verified := g.verified
+			frame := milestoneFrame(t, "protection-result", struct {
+				Schema    string                          `json:"schema"`
+				Kind      string                          `json:"kind"`
+				Receipt   hostoperation.PBMStorageReceipt `json:"receipt"`
+				Succeeded bool                            `json:"succeeded"`
+				Terminal  bool                            `json:"terminal"`
+			}{"HostControllerProtectionResultV1", "storage", hostoperation.PBMStorageReceipt{FailureStage: stage}, false, false})
+			if a.ObserveHostFrame(ctx, frame) == nil || !a.lost || a.protectionCompleted != 1 || g.verified != verified {
+				t.Fatal("failed storage advanced")
+			}
+			record, found := a.records["host-admission-"+a.operation+".protection.storage.result.json"]
+			if stage == "untrusted provider text" {
+				if found {
+					t.Fatal("unbounded diagnostic persisted")
+				}
+			} else {
+				var persisted struct{ Frame hostoperation.ControllerFrame }
+				if !found || json.Unmarshal(record.data, &persisted) != nil || string(persisted.Frame.Document) != string(frame.Document) {
+					t.Fatal("diagnostic not preserved")
+				}
+			}
+			issued := g.issued
+			if _, _, err := a.IssueProtection(ctx, "storage"); err == nil || g.issued != issued {
+				t.Fatal("failure authorized retry")
+			}
+		})
+	}
+}

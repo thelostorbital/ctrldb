@@ -159,6 +159,9 @@ func TestNativeClaimedEnginePreparation(t *testing.T) {
 	if heartbeat.First.StorageHealthy || heartbeat.Second.StorageHealthy {
 		t.Fatal("native unconfigured backup storage unexpectedly healthy")
 	}
+	if os.Getenv("CTRLDB_NATIVE_PBM_INSPECTION_TIMING") == "1" {
+		nativePBMInspectionTiming(t, ctx, initialized.pbm)
+	}
 	// All initialization scripts and their original job cleanup must succeed.
 	// Backup protection and controller integration remain separate.
 	result := struct {
@@ -179,6 +182,54 @@ func TestNativeClaimedEnginePreparation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("native Mongo initialization, job cleanup, original PBM process and advancing heartbeat verified; backup protection and CLI integration incomplete; claim retained")
+}
+
+// Diagnostic only: exercise the production revalidation first, with the same
+// job lock and deadline as storage admission. Subsequent component timings may
+// benefit from warm caches and must not be presented as admission evidence.
+// No storage permit is issued and no backup configuration is written.
+func nativePBMInspectionTiming(t *testing.T, parent context.Context, pbm *StartedPBM) {
+	t.Helper()
+	pbm.authority.job.mu.Lock()
+	defer pbm.authority.job.mu.Unlock()
+	measure := func(name string, limit time.Duration, check func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(parent, limit)
+		defer cancel()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		started := time.Now()
+		err := check(ctx)
+		elapsed := time.Since(started)
+		runtime.ReadMemStats(&after)
+		t.Logf("native PBM timing: phase=%s elapsed=%s success=%t context=%v allocatedBytes=%d collections=%d", name, elapsed, err == nil, ctx.Err(), after.TotalAlloc-before.TotalAlloc, after.NumGC-before.NumGC)
+		return err
+	}
+	if err := measure("full-revalidation", 40*time.Second, pbm.Revalidate); err != nil {
+		t.Error("native PBM revalidation failed within storage admission deadline")
+	}
+	for _, phase := range []struct {
+		name  string
+		check func(context.Context) error
+	}{
+		{"inputs", func(ctx context.Context) error { return pbm.inputs.Verify(ctx, time.Now().UTC()) }},
+		{"inspection", func(ctx context.Context) error {
+			_, err := pbm.started.InspectRunning(ctx)
+			return err
+		}},
+		{"records", func(ctx context.Context) error {
+			c := pbm.inputs.inputs.claim
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return pbm.authority.verifyRecordsLocked()
+		}},
+	} {
+		if err := measure(phase.name, 2*time.Minute, phase.check); err != nil {
+			t.Errorf("native PBM diagnostic phase %s failed", phase.name)
+		}
+	}
 }
 
 func nativeHash(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }

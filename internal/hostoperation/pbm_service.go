@@ -21,17 +21,45 @@ type StartedPBM struct {
 }
 
 func (s *StartedPBM) Revalidate(ctx context.Context) error {
+	_, err := s.revalidateWithStage(ctx)
+	return err
+}
+
+// The phase is a fixed diagnostic, never authority or provider error text.
+// Every Revalidate caller retains the same checks and errors.
+// A suffix reports context state at refusal, not proof of the failure cause.
+func (s *StartedPBM) revalidateWithStage(ctx context.Context) (stage string, err error) {
+	stage = "inputs"
+	defer func() {
+		if err != nil && ctx != nil {
+			switch ctx.Err() {
+			case context.DeadlineExceeded:
+				stage += "-deadline"
+			case context.Canceled:
+				stage += "-cancelled"
+			}
+		}
+	}()
 	if s == nil || ctx == nil || s.inputs == nil || s.authority == nil || s.inputs.Verify(ctx, time.Now().UTC()) != nil {
-		return errPBMInputs
+		return stage, errPBMInputs
 	}
+	stage = "inspection"
 	r, err := s.started.InspectRunning(ctx)
-	if err != nil || s.authority.running == nil || r.Creation != s.authority.running.Creation || r.PID != s.authority.running.PID || !r.ProviderStartedAt.Equal(s.authority.running.ProviderStartedAt) {
-		return errEngineInstall
+	if err != nil {
+		return stage, errEngineInstall
 	}
+	stage = "process"
+	if s.authority.running == nil || r.Creation != s.authority.running.Creation || r.PID != s.authority.running.PID || !r.ProviderStartedAt.Equal(s.authority.running.ProviderStartedAt) {
+		return stage, errEngineInstall
+	}
+	stage = "records"
 	c := s.inputs.inputs.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return s.authority.verifyRecordsLocked()
+	if err := s.authority.verifyRecordsLocked(); err != nil {
+		return stage, err
+	}
+	return "", nil
 }
 
 // StartPBM consumes a distinct, durable admission after the final successful

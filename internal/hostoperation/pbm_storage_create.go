@@ -146,7 +146,15 @@ type pbmStorageAuthority struct {
 func (j *pbmStorageAuthority) check(ctx context.Context) error {
 	j.failureStage = "storage-runtime"
 	s := j.service
-	if ctx.Err() != nil || s.Revalidate(ctx) != nil {
+	if ctx.Err() != nil {
+		j.failureStage = "storage-runtime-cancelled"
+		if ctx.Err() == context.DeadlineExceeded {
+			j.failureStage = "storage-runtime-deadline"
+		}
+		return errEngineInstall
+	}
+	if stage, err := s.revalidateWithStage(ctx); err != nil {
+		j.failureStage = "storage-runtime-" + stage
 		return errEngineInstall
 	}
 	a := s.authority
@@ -166,7 +174,8 @@ func (j *pbmStorageAuthority) check(ctx context.Context) error {
 		return errEngineInstall
 	}
 	j.failureStage = "storage-runtime-after-permit"
-	if s.Revalidate(ctx) != nil {
+	if stage, err := s.revalidateWithStage(ctx); err != nil {
+		j.failureStage = "storage-runtime-after-permit-" + stage
 		return errEngineInstall
 	}
 	j.failureStage = ""
@@ -229,7 +238,18 @@ func validStorageIntent(intent hostmongo.PBMStorageWriteIntent, desired host.PBM
 }
 
 func validStorageFailureStage(stage string) bool {
+	for _, prefix := range []string{"storage-runtime-", "storage-runtime-after-permit-"} {
+		for _, phase := range []string{"inputs", "inspection", "process", "records"} {
+			for _, ending := range []string{"", "-deadline", "-cancelled"} {
+				if stage == prefix+phase+ending {
+					return true
+				}
+			}
+		}
+	}
 	switch stage {
+	case "storage-runtime-deadline", "storage-runtime-cancelled":
+		return true
 	case "host-input", "host-recovery", "storage-input", "storage-controller-key", "storage-admission", "storage-journal", "storage-ca", "storage-completion", "storage-runtime", "storage-records", "storage-permit", "storage-runtime-after-permit":
 		return true
 	}

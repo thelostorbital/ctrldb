@@ -57,7 +57,7 @@ func (c *ControllerChannel) ServeRestoreRehearsal(state *InitializedHost, config
 	}{"HostControllerProtectionReadyV1", c.claim.Digest()}) != nil {
 		return errControllerChannel
 	}
-	for completed := 0; completed < len(restoreKinds); completed++ {
+	for completed := 0; completed < len(restoreKinds); {
 		var frame ControllerFrame
 		select {
 		case <-c.ctx.Done():
@@ -69,11 +69,11 @@ func (c *ControllerChannel) ServeRestoreRehearsal(state *InitializedHost, config
 		}
 		var receipt any
 		if frame.Kind == "storage" {
-			permit, verr := VerifyPBMStoragePermit(key, frame.Document, frame.Signature, time.Now().UTC())
+			permit, verr := VerifyPBMStorageStepPermit(key, frame.Document, frame.Signature, time.Now().UTC())
 			if verr != nil {
 				err = verr
 			} else {
-				receipt, err = state.ConfigureStorage(c.ctx, storage, permit)
+				receipt, err = state.StorageStep(c.ctx, storage, permit)
 			}
 		} else {
 			permit, verr := VerifyRestoreRehearsalPermit(key, frame.Document, frame.Signature, time.Now().UTC())
@@ -92,6 +92,13 @@ func (c *ControllerChannel) ServeRestoreRehearsal(state *InitializedHost, config
 		}{"HostControllerProtectionResultV1", frame.Kind, receipt, err == nil, false}
 		if c.send("protection-result", report) != nil || err != nil {
 			return errControllerChannel
+		}
+		if frame.Kind != "storage" {
+			completed++
+		} else if step, ok := receipt.(PBMStorageStepReceipt); !ok || !step.Complete {
+			return errControllerChannel
+		} else if step.Step == "seal" {
+			completed++
 		}
 	}
 	// Keep the stream until the controller has processed the final result and

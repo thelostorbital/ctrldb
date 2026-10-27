@@ -85,7 +85,7 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 	case "escrow":
 		c.protectionEscrow, err = VerifyEscrowStepPermit(c.key, document, signature, time.Now().UTC())
 	case "storage":
-		c.protectionStorage, err = VerifyPBMStoragePermit(c.key, document, signature, time.Now().UTC())
+		c.protectionStorage, err = VerifyPBMStorageStepPermit(c.key, document, signature, time.Now().UTC())
 	case "access":
 		c.protectionAccess, err = VerifyAccessPermit(c.key, document, signature, time.Now().UTC())
 	case "backup":
@@ -140,13 +140,13 @@ func (c *controllerContinuity) verifyProtectionCommand(kind string, document, si
 			return errControllerChannel
 		}
 	case "storage":
-		verified, err := VerifyPBMStoragePermit(c.key, document, signature, now)
+		verified, err := VerifyPBMStorageStepPermit(c.key, document, signature, now)
 		if err != nil {
 			return errControllerChannel
 		}
 		desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
 		expected := PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ExpiresAt: request.ExpiresAt}
-		if err != nil || verified.permit.Request != expected {
+		if err != nil || c.storageChain.ValidateNextPermit(verified, desired, expected, request.PBMControllerKeySHA256, now) != nil {
 			return errControllerChannel
 		}
 	case "access":
@@ -234,7 +234,16 @@ func (c *controllerContinuity) reviewProtectionEvent(frame ControllerFrame) erro
 			}
 		case "storage":
 			desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
-			if err != nil || c.protectionStorage.ValidateStorageReceipt(p.Receipt, desired, p.Succeeded, now) != nil {
+			if err != nil {
+				return errControllerChannel
+			}
+			request := c.storageRequest(desired)
+			if p.Succeeded {
+				_, err = c.storageChain.AcceptReceipt(c.protectionStorage, p.Receipt, desired, request, c.admission.Request.PBMControllerKeySHA256, now)
+			} else {
+				err = c.storageChain.ValidateFailure(c.protectionStorage, p.Receipt, desired, request, c.admission.Request.PBMControllerKeySHA256, now)
+			}
+			if err != nil {
 				return errControllerChannel
 			}
 		case "access":
@@ -305,8 +314,22 @@ func (c *controllerContinuity) acceptProtectionEvent(frame ControllerFrame) erro
 			}
 			return nil
 		}
-		if p.Kind == "storage" && json.Unmarshal(p.Receipt, &c.storageReceipt) != nil {
-			return errControllerChannel
+		if p.Kind == "storage" {
+			desired, err := host.RenderProvisionedPBMStorage(c.input.configuration)
+			if err != nil || c.protectionPending != "storage" {
+				return errControllerChannel
+			}
+			next, err := c.storageChain.AcceptReceipt(c.protectionStorage, p.Receipt, desired, c.storageRequest(desired), c.admission.Request.PBMControllerKeySHA256, time.Now().UTC())
+			if err != nil {
+				return errControllerChannel
+			}
+			c.storageChain = next
+			c.protectionStorage, c.protectionPending = nil, ""
+			if next.Complete() {
+				c.storageReceipt = next.FinalStorageReceipt()
+				c.protectionCompleted++
+			}
+			return nil
 		}
 		if p.Kind == "backup" && json.Unmarshal(p.Receipt, &c.backupReceipt) != nil {
 			return errControllerChannel
@@ -337,4 +360,9 @@ func (c *controllerContinuity) kinds() []string {
 		return restoreKinds
 	}
 	return protectionKinds
+}
+
+func (c *controllerContinuity) storageRequest(desired host.PBMStorageConfiguration) PBMStorageProtectionRequest {
+	r := c.admission.Request
+	return PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ExpiresAt: r.ExpiresAt}
 }

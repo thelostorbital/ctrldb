@@ -58,6 +58,9 @@ func (a *restoreExchangeAuthority) IssueProtection(_ context.Context, kind strin
 	}
 	request := PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ExpiresAt: r.ExpiresAt}
 	var permit any = PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: request, ProtectionSHA256: strings.Repeat("c", 64), ObservedAt: now, ValidUntil: now.Add(20 * time.Second)}
+	if kind == "storage" {
+		permit = PBMStorageStepProtectionPermit{Schema: "HostPBMStorageStepProtectionV1", Protection: permit.(PBMStorageProtectionPermit), Step: c.storageChain.NextStep(), PreviousReceiptSHA256: c.storageChain.PreviousReceiptSHA256()}
+	}
 	if kind != "storage" {
 		p := RestoreRehearsalPermit{Schema: "HostRestoreRehearsalPermitV1", Kind: kind, Request: request, BackupName: a.backup, SourceMember: "source.example.internal:27017", ObservedAt: now, ValidUntil: now.Add(20 * time.Second)}
 		if kind == "restore-pitr" {
@@ -102,6 +105,7 @@ func restorePeer(server net.Conn, c *controllerContinuity, fault string, lastWri
 	defer func() { _ = server.Close() }()
 	_ = server.SetDeadline(time.Now().Add(8 * time.Second))
 	initialized := false
+	var storageReceipt PBMStorageStepReceipt
 	for {
 		frame, err := readControllerFrame(server)
 		if err != nil {
@@ -138,11 +142,12 @@ func restorePeer(server net.Conn, c *controllerContinuity, fault string, lastWri
 			}
 		case "storage":
 			commands <- frame.Kind
-			var permit PBMStorageProtectionPermit
+			var permit PBMStorageStepProtectionPermit
 			if json.Unmarshal(frame.Document, &permit) != nil {
 				return
 			}
-			receipt, _ := json.Marshal(testStorageReceipt(permit, time.Now().UTC()))
+			storageReceipt = testStorageStepReceipt(permit, frame.Document, storageReceipt, time.Now().UTC())
+			receipt, _ := json.Marshal(storageReceipt)
 			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "storage", receipt, true, false}) != nil {
 				return
 			}
@@ -222,7 +227,7 @@ func TestRestoreRehearsalExchangeCompletesOnlyOnVerifiedFinalRestore(t *testing.
 	for _, fault := range []string{"valid", "pitr other backup", "base canary after point"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
-			commands := make(chan string, 8)
+			commands := make(chan string, 16)
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			request := runner.Request
@@ -241,15 +246,15 @@ func TestRestoreRehearsalExchangeCompletesOnlyOnVerifiedFinalRestore(t *testing.
 			}
 			switch fault {
 			case "valid":
-				if err != nil || !c.restoreComplete || !slices.Equal(sent, RestoreKinds()) || !slices.Equal(a.results, RestoreKinds()) || len(c.restoreReceipts) != 2 || c.activated {
+				if err != nil || !c.restoreComplete || !slices.Equal(sent, expandedStorageCommands(RestoreKinds())) || !slices.Equal(a.results, expandedStorageCommands(RestoreKinds())) || len(c.restoreReceipts) != 2 || c.activated {
 					t.Fatal("verified rehearsal not completed", err, sent, a.results)
 				}
 			case "pitr other backup":
-				if err == nil || c.restoreComplete || !slices.Equal(sent, RestoreKinds()[:2]) {
+				if err == nil || c.restoreComplete || !slices.Equal(sent, expandedStorageCommands(RestoreKinds()[:2])) {
 					t.Fatal("PITR permit for another backup dispatched", err, sent)
 				}
 			case "base canary after point":
-				if err == nil || c.restoreComplete || len(c.restoreReceipts) != 0 || !slices.Equal(sent, RestoreKinds()[:2]) {
+				if err == nil || c.restoreComplete || len(c.restoreReceipts) != 0 || !slices.Equal(sent, expandedStorageCommands(RestoreKinds()[:2])) {
 					t.Fatal("unverified base restore accepted", err, sent)
 				}
 			}

@@ -49,7 +49,8 @@ type controllerContinuity struct {
 	protectionPending   string
 	protectionEscrow    *SignedEscrowStepProtection
 	escrowChain         EscrowStepChain
-	protectionStorage   *SignedPBMStorageProtection
+	protectionStorage   *SignedPBMStorageStepProtection
+	storageChain        PBMStorageStepChain
 	protectionBackup    *SignedPBMBackupProtection
 	storageReceipt      PBMStorageReceipt
 	backupReceipt       hostmongo.BackupDispatchReceipt

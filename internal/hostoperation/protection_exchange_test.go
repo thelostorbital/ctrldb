@@ -42,7 +42,7 @@ func (a *protectionExchangeAuthority) RecordOwnership(_ context.Context, _ Contr
 		}
 	case strings.HasPrefix(a.fault, "activation"):
 		// The exchange itself ends on the activation result.
-	case len(a.results) == 8 && (a.fault != "observations" || a.observations == 7):
+	case len(a.results) == 14 && (a.fault != "observations" || a.observations == 7):
 		a.cancel()
 	}
 	return nil
@@ -105,6 +105,14 @@ func (a *protectionExchangeAuthority) IssueProtection(ctx context.Context, kind 
 		}
 		permit = PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: PBMStorageProtectionRequest{ClaimSHA256: c.claim, ContainerID: c.container, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ExpiresAt: r.ExpiresAt}, ProtectionSHA256: strings.Repeat("c", 64), ObservedAt: now, ValidUntil: until}
 	}
+	if kind == "storage" && a.fault != "storage-legacy" {
+		permit = PBMStorageStepProtectionPermit{Schema: "HostPBMStorageStepProtectionV1", Protection: permit.(PBMStorageProtectionPermit), Step: c.storageChain.NextStep(), PreviousReceiptSHA256: c.storageChain.PreviousReceiptSHA256()}
+	}
+	if kind == "storage" && a.fault == "storage-out-of-order" {
+		p := permit.(PBMStorageStepProtectionPermit)
+		p.Step, p.PreviousReceiptSHA256 = "seal", strings.Repeat("0", 64)
+		permit = p
+	}
 	if kind == "access" {
 		desired, err := host.RenderProvisionedAccess(c.input.configuration)
 		if err != nil {
@@ -149,6 +157,7 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 	_ = server.SetDeadline(time.Now().Add(timeout))
 	initialized, pending, readyPending := false, false, false
 	var escrowReceipt json.RawMessage
+	var storageReceipt PBMStorageStepReceipt
 	for {
 		frame, err := readControllerFrame(server)
 		if err != nil {
@@ -224,12 +233,21 @@ func protectionPeer(server net.Conn, c *controllerContinuity, fault string, comm
 			pending = true
 		case "storage":
 			commands <- frame.Kind
-			var permit PBMStorageProtectionPermit
+			var permit PBMStorageStepProtectionPermit
 			if json.Unmarshal(frame.Document, &permit) != nil {
 				return
 			}
-			receipt, _ := json.Marshal(testStorageReceipt(permit, time.Now().UTC()))
-			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "storage", receipt, true, false}) != nil {
+			storageReceipt = testStorageStepReceipt(permit, frame.Document, storageReceipt, time.Now().UTC())
+			succeeded := true
+			if fault == "storage-foreign-receipt" {
+				storageReceipt.ClaimSHA256 = strings.Repeat("0", 64)
+			}
+			if fault == "storage-failed-insert" && permit.Step == "insert" {
+				succeeded = false
+				storageReceipt.Complete, storageReceipt.CompletedAt, storageReceipt.FailureStage = false, time.Time{}, "database-insert"
+			}
+			receipt, _ := json.Marshal(storageReceipt)
+			if writeControllerFrame(server, "protection-result", protectionResultEvent{"HostControllerProtectionResultV1", "storage", receipt, succeeded, false}) != nil {
 				return
 			}
 		case "access":
@@ -416,10 +434,10 @@ func protectionInputFixture(t *testing.T) (ValidatedRunnerInput, RunnerInput, ed
 
 func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 	input, runner, public, key := protectionInputFixture(t)
-	for _, fault := range []string{"valid", "access-foreign-owner", "access-missing-identity", "access-missing-standby", "access-active-standby", "pending-escrow", "observations", "activation", "activation-failed", "activation-unbooted", "activation-before-pitr", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
+	for _, fault := range []string{"storage-legacy", "storage-out-of-order", "storage-foreign-receipt", "storage-failed-insert", "valid", "access-foreign-owner", "access-missing-identity", "access-missing-standby", "access-active-standby", "pending-escrow", "observations", "activation", "activation-failed", "activation-unbooted", "activation-before-pitr", "wrong-config", "signature", "expired", "intent-denied", "stalled-issuer", "wrong-result", "failed-result", "foreign-receipt", "backup-storage", "backup-partial", "backup-corrupt"} {
 		t.Run(fault, func(t *testing.T) {
 			server, client := net.Pipe()
-			commands := make(chan string, len(protectionKinds)+8)
+			commands := make(chan string, len(protectionKinds)+16)
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			request := runner.Request
@@ -446,9 +464,9 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				t.Fatal("pending evidence was not retried on later refreshes", a.issuedKinds, a.recorded)
 			}
 			if strings.HasPrefix(fault, "activation") {
-				want := []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup", "activate"}
+				want := expandedStorageCommands([]string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup", "activate"})
 				if fault == "activation-before-pitr" {
-					want = want[:8]
+					want = want[:14]
 				}
 				if !slices.Equal(sent, want) || c.protectionCompleted != 4 || (fault == "activation") != c.activated {
 					t.Fatal("activation dispatch", sent, c.activated, c.protectionCompleted)
@@ -462,24 +480,37 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 				// Later commands also dispatch on result frames, so refreshes do not
 				// scale with kinds: escrow's deferred receipt needs a second refresh
 				// and completion is observed on a third, which proves continuity.
-				if !slices.Equal(sent, []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup"}) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 4 {
+				if !slices.Equal(sent, expandedStorageCommands([]string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup"})) || !slices.Equal(a.results, sent) || a.recorded < 3 || c.protectionCompleted != 4 {
 					t.Fatalf("missing sequential dispatch or continued ownership: %v %v %d %d", sent, a.results, a.recorded, c.protectionCompleted)
 				}
+			} else if strings.HasPrefix(fault, "storage-") {
+				want := []string{"escrow", "escrow", "escrow", "escrow", "escrow"}
+				results := 5
+				if fault == "storage-foreign-receipt" {
+					want = append(want, "storage")
+				}
+				if fault == "storage-failed-insert" {
+					want = append(want, "storage", "storage", "storage")
+					results = 8
+				}
+				if !slices.Equal(sent, want) || len(a.results) != results || c.protectionCompleted != 1 || c.storageChain.Complete() || c.storageReceipt != (PBMStorageReceipt{}) {
+					t.Fatal("storage failure advanced, retried or lost diagnostic evidence", sent, a.results, c.protectionCompleted)
+				}
 			} else if strings.HasPrefix(fault, "access-") {
-				if !slices.Equal(sent, []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access"}) || c.protectionCompleted != 2 || !slices.Equal(a.results, []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage"}) {
+				if !slices.Equal(sent, expandedStorageCommands([]string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access"})) || c.protectionCompleted != 2 || !slices.Equal(a.results, expandedStorageCommands([]string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage"})) {
 					t.Fatal("invalid application identity advanced or reached persistence", sent, c.protectionCompleted, a.results)
 				}
 			} else if strings.HasPrefix(fault, "backup-") {
-				expected := []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup"}
+				expected := expandedStorageCommands([]string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup"})
 				if fault == "backup-storage" {
-					expected = expected[:7]
+					expected = expected[:13]
 				}
 				if !slices.Equal(sent, expected) || c.protectionCompleted != 3 {
 					t.Fatal("backup failure dispatched or advanced", sent, c.protectionCompleted)
 				}
-				resultCount := 7
+				resultCount := 13
 				if fault == "backup-partial" {
-					resultCount = 8
+					resultCount = 14
 				}
 				if len(a.results) != resultCount {
 					t.Fatal("partial evidence lost or corrupt receipt persisted", a.results)
@@ -523,6 +554,46 @@ func testEscrowStepReceipt(p EscrowStepProtectionPermit, desired host.EscrowConf
 				r.Version = &v
 			}
 		}
+	}
+	return r
+}
+
+func expandedStorageCommands(kinds []string) []string {
+	var result []string
+	for _, kind := range kinds {
+		if kind == "storage" {
+			for range PBMStorageSteps() {
+				result = append(result, kind)
+			}
+		} else {
+			result = append(result, kind)
+		}
+	}
+	return result
+}
+
+func testStorageStepReceipt(p PBMStorageStepProtectionPermit, document []byte, prior PBMStorageStepReceipt, now time.Time) PBMStorageStepReceipt {
+	sum := sha256.Sum256(document)
+	request := p.Protection.Request
+	r := PBMStorageStepReceipt{Schema: "HostPBMStorageStepV1", Step: p.Step, ClaimSHA256: request.ClaimSHA256, ContainerID: request.ContainerID, ConfigurationSHA256: request.ConfigurationSHA256, PermitSHA256: hex.EncodeToString(sum[:]), PreviousReceiptSHA256: p.PreviousReceiptSHA256, StartedAt: now, CompletedAt: now, Complete: true, Progress: prior.Progress, Storage: prior.Storage}
+	switch p.Step {
+	case "intent":
+		r.Progress.CompletedStep = "prepare"
+		r.Progress.Intent = testStorageReceipt(p.Protection, now).Intent
+	case "insert":
+		r.Progress.CompletedStep = "insert"
+		r.Progress.InsertDispatched, r.Progress.InsertAcknowledged = true, true
+		r.Progress.InsertDispatchedAt, r.Progress.InsertAcknowledgedAt = now, now
+	case "readback", "record":
+		r.Progress.CompletedStep = p.Step
+		o := testStorageReceipt(p.Protection, now).Observed
+		o.Epoch = r.Progress.Intent.Epoch
+		r.Progress.Observed = o
+		if p.Step == "record" {
+			r.Storage = PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: r.ClaimSHA256, ContainerID: r.ContainerID, ProtectionSHA256: p.Protection.ProtectionSHA256, Intent: r.Progress.Intent, Observed: o}
+		}
+	case "verify":
+		r.Progress.CompletedStep = "verify"
 	}
 	return r
 }

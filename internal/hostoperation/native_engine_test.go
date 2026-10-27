@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -68,6 +69,18 @@ func TestNativeClaimedEnginePreparation(t *testing.T) {
 		ManifestSHA256: os.Getenv("CTRLDB_NATIVE_MANIFEST_SHA256"), PlanSHA256: os.Getenv("CTRLDB_NATIVE_PLAN_SHA256"),
 		BundleSHA256: bundle.Digest(), EngineSHA256: files.SHA256(),
 		ReplicaSet: "nativeProof", MemberDNS: os.Getenv("CTRLDB_NATIVE_MEMBER_DNS"), Scripts: []string{"mdb-rs-init", "mdb-root-init", "mdb-pbm-init"}, ExpiresAt: now.Add(25 * time.Minute),
+	}
+	var storageDesired host.PBMStorageConfiguration
+	var storagePublic ed25519.PublicKey
+	var storageSigner ed25519.PrivateKey
+	if os.Getenv("CTRLDB_NATIVE_PBM_STORAGE_STEPS") == "1" {
+		storageDesired = nativeStorageConfiguration(t, request)
+		storagePublic, storageSigner, err = ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal("native storage fixture signer", err)
+		}
+		defer clear(storageSigner)
+		request.PBMControllerKeySHA256 = nativeHash(storagePublic)
 	}
 	address, err := netip.ParseAddr(os.Getenv("CTRLDB_NATIVE_PRIVATE_IP"))
 	if err != nil || !address.Is4() || !address.IsPrivate() {
@@ -162,22 +175,28 @@ func TestNativeClaimedEnginePreparation(t *testing.T) {
 	if os.Getenv("CTRLDB_NATIVE_PBM_INSPECTION_TIMING") == "1" {
 		nativePBMInspectionTiming(t, ctx, initialized.pbm)
 	}
+	storageComplete := false
+	if storageSigner != nil {
+		nativeStorageSteps(t, ctx, initialized, storageDesired, storagePublic, storageSigner)
+		storageComplete = true
+	}
 	// All initialization scripts and their original job cleanup must succeed.
 	// Backup protection and controller integration remain separate.
 	result := struct {
-		Schema               string `json:"schema"`
-		EngineSHA256         string `json:"engineSHA256"`
-		RuntimeSHA256        string `json:"runtimeSHA256"`
-		ClaimSHA256          string `json:"claimSHA256"`
-		FirstJobAdmitted     bool   `json:"firstJobAdmitted"`
-		MongoReady           bool   `json:"mongoReady"`
-		JobExecuted          bool   `json:"jobExecuted"`
-		JobContainerRemoved  bool   `json:"jobContainerRemoved"`
-		InitializationJobs   int    `json:"initializationJobs"`
-		PBMProcessRunning    bool   `json:"pbmProcessRunning"`
-		PBMHeartbeatVerified bool   `json:"pbmHeartbeatVerified"`
-		CLIAcceptance        bool   `json:"cliAcceptance"`
-	}{"NativeClaimedEnginePreparationV1", files.SHA256(), initialized.runtimeSHA256, claim.Digest(), true, true, true, true, len(request.Scripts), true, true, false}
+		Schema                  string `json:"schema"`
+		EngineSHA256            string `json:"engineSHA256"`
+		RuntimeSHA256           string `json:"runtimeSHA256"`
+		ClaimSHA256             string `json:"claimSHA256"`
+		FirstJobAdmitted        bool   `json:"firstJobAdmitted"`
+		MongoReady              bool   `json:"mongoReady"`
+		JobExecuted             bool   `json:"jobExecuted"`
+		JobContainerRemoved     bool   `json:"jobContainerRemoved"`
+		InitializationJobs      int    `json:"initializationJobs"`
+		PBMProcessRunning       bool   `json:"pbmProcessRunning"`
+		PBMHeartbeatVerified    bool   `json:"pbmHeartbeatVerified"`
+		PBMStorageStepsVerified bool   `json:"pbmStorageStepsVerified"`
+		CLIAcceptance           bool   `json:"cliAcceptance"`
+	}{"NativeClaimedEnginePreparationV1", files.SHA256(), initialized.runtimeSHA256, claim.Digest(), true, true, true, true, len(request.Scripts), true, true, storageComplete, false}
 	if err := writeStageRecord(root, "native.engine.result.json", result); err != nil {
 		t.Fatal(err)
 	}

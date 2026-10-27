@@ -97,11 +97,14 @@ func readRegular(root *os.Root, name string, limit int, mode os.FileMode) ([]byt
 	if err != nil || !os.SameFile(before, after) || !hostfs.OwnedByCurrentUser(file) {
 		return nil, errors.New("installed host file identity changed")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
-	if err != nil || len(data) > limit || int64(len(data)) != before.Size() || !hostfs.OwnedByCurrentUser(file) {
+	// The checked size bounds this allocation. Read one extra byte so growth
+	// still fails, without repeatedly growing and copying executable buffers.
+	data := make([]byte, int(before.Size())+1)
+	n, err := io.ReadFull(file, data)
+	if err != io.ErrUnexpectedEOF || int64(n) != before.Size() || !hostfs.OwnedByCurrentUser(file) {
 		return nil, errors.New("installed host file read failed")
 	}
-	return data, nil
+	return data[:n], nil
 }
 
 func exactPermissions(actual, expected os.FileMode) bool {

@@ -246,7 +246,17 @@ func verifyPublicApplyStopped(t *testing.T, f deploymentApplySDKFixture, result 
 		}
 		escrowCount++
 	}
-	if progress.ProtectionCompleted > 0 && escrowCount != 5 || progress.ProtectionCompleted == 0 && escrowCount == 5 || len(outcome.Verified) != escrowCount+max(0, progress.ProtectionCompleted-1) {
+	storageCount := 0
+	for _, step := range hostoperation.PBMStorageSteps() {
+		if len(outcome.Verified["storage."+step]) == 0 {
+			break
+		}
+		storageCount++
+	}
+	if progress.ProtectionCompleted >= 2 && storageCount != len(hostoperation.PBMStorageSteps()) || progress.ProtectionCompleted < 2 && storageCount == len(hostoperation.PBMStorageSteps()) {
+		t.Fatal("disconnect outcome lost storage step progress", outcome.Progress, storageCount)
+	}
+	if progress.ProtectionCompleted > 0 && escrowCount != 5 || progress.ProtectionCompleted == 0 && escrowCount == 5 || len(outcome.Verified) != escrowCount+storageCount+max(0, progress.ProtectionCompleted-1) {
 		t.Fatal("disconnect outcome lost escrow step progress", outcome.Progress, escrowCount)
 	}
 	for _, kind := range hostoperation.ProtectionKinds()[:progress.ProtectionCompleted] {

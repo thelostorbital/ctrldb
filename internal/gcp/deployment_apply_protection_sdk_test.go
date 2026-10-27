@@ -166,6 +166,8 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 	return servePreparedHostSession(conn, server, enrollment.RunnerInput, public, func(channel io.ReadWriter, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, claim string) error {
 		sequence, completed := uint64(0), 0
 		var escrowChain hostoperation.EscrowStepChain
+		var storageChain hostoperation.PBMStorageStepChain
+		var storagePrior hostoperation.PBMStorageStepReceipt
 		for {
 			frame, err := readTestControllerFrame(channel)
 			if err != nil {
@@ -262,7 +264,7 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 				if completed >= len(hostoperation.ProtectionKinds()) || frame.Kind != hostoperation.ProtectionKinds()[completed] {
 					return errors.New("protection ordering")
 				}
-				receipt, err := testApplyProtectionReceipt(frame, input, request, publishAccess)
+				receipt, err := testApplyProtectionReceipt(frame, input, request, publishAccess, storagePrior)
 				if err != nil {
 					return err
 				}
@@ -276,7 +278,29 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 				if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "protection-result", Document: result}); err != nil {
 					return err
 				}
-				completed++
+				if frame.Kind == "storage" {
+					verified, err := hostoperation.VerifyPBMStorageStepPermit(public, frame.Document, frame.Signature, time.Now().UTC())
+					if err != nil {
+						return err
+					}
+					desired, err := host.RenderProvisionedPBMStorage(input.Configuration())
+					if err != nil {
+						return err
+					}
+					nextChain, err := storageChain.AcceptReceipt(verified, receipt, desired, verified.Permit().Protection.Request, backupHash(public), time.Now().UTC())
+					if err != nil {
+						return err
+					}
+					storageChain = nextChain
+					if err := json.Unmarshal(receipt, &storagePrior); err != nil {
+						return err
+					}
+					if storageChain.Complete() {
+						completed++
+					}
+				} else {
+					completed++
+				}
 				if frame.Kind == "backup" && next != nil {
 					var dispatch hostmongo.BackupDispatchReceipt
 					if json.Unmarshal(receipt, &dispatch) != nil {
@@ -361,18 +385,39 @@ func publishApplyAccessVersions(sdk string, receipt hostoperation.AccessReceipt)
 	return nil
 }
 
-func testApplyProtectionReceipt(frame hostoperation.ControllerFrame, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, publishAccess func(hostoperation.AccessReceipt) error) ([]byte, error) {
+func testApplyProtectionReceipt(frame hostoperation.ControllerFrame, input hostoperation.ValidatedRunnerInput, request hostoperation.Request, publishAccess func(hostoperation.AccessReceipt) error, prior hostoperation.PBMStorageStepReceipt) ([]byte, error) {
 	now := time.Now().UTC()
 	switch frame.Kind {
 	case "storage":
-		var permit hostoperation.PBMStorageProtectionPermit
+		var permit hostoperation.PBMStorageStepProtectionPermit
 		if json.Unmarshal(frame.Document, &permit) != nil {
 			return nil, errors.New("storage permit")
 		}
-		epoch := hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}
-		intent := hostmongo.PBMStorageWriteIntent{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("b", 64), ConfigurationSHA256: permit.Request.ConfigurationSHA256, ManifestSHA256: permit.Request.ManifestSHA256, Epoch: epoch}
-		observed := hostmongo.PBMStorageSnapshot{ConfigID: intent.ConfigID, DocumentSHA256: intent.DocumentSHA256, ConfigurationSHA256: intent.ConfigurationSHA256, ManifestSHA256: intent.ManifestSHA256, Epoch: epoch, ClusterTime: epoch, ObservedAt: now}
-		return json.Marshal(hostoperation.PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: permit.Request.ClaimSHA256, ContainerID: permit.Request.ContainerID, ProtectionSHA256: permit.ProtectionSHA256, Intent: intent, Observed: observed})
+		p := permit.Protection
+		r := hostoperation.PBMStorageStepReceipt{Schema: "HostPBMStorageStepV1", Step: permit.Step, ClaimSHA256: p.Request.ClaimSHA256, ContainerID: p.Request.ContainerID, ConfigurationSHA256: p.Request.ConfigurationSHA256, PermitSHA256: backupHash(frame.Document), PreviousReceiptSHA256: permit.PreviousReceiptSHA256, StartedAt: now, CompletedAt: now, Complete: true, Progress: prior.Progress, Storage: prior.Storage}
+		switch permit.Step {
+		case "admit":
+		case "intent":
+			r.Progress.CompletedStep = "prepare"
+			r.Progress.Intent = hostmongo.PBMStorageWriteIntent{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("b", 64), ConfigurationSHA256: p.Request.ConfigurationSHA256, ManifestSHA256: p.Request.ManifestSHA256, Epoch: hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}}
+		case "insert":
+			r.Progress.CompletedStep = "insert"
+			r.Progress.InsertDispatched, r.Progress.InsertAcknowledged = true, true
+			r.Progress.InsertDispatchedAt, r.Progress.InsertAcknowledgedAt = now, now
+		case "readback", "record":
+			intent := r.Progress.Intent
+			r.Progress.CompletedStep = permit.Step
+			r.Progress.Observed = hostmongo.PBMStorageSnapshot{ConfigID: intent.ConfigID, DocumentSHA256: intent.DocumentSHA256, ConfigurationSHA256: intent.ConfigurationSHA256, ManifestSHA256: intent.ManifestSHA256, Epoch: intent.Epoch, ClusterTime: hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}, ObservedAt: now}
+			if permit.Step == "record" {
+				r.Storage = hostoperation.PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: r.ClaimSHA256, ContainerID: r.ContainerID, ProtectionSHA256: p.ProtectionSHA256, Intent: intent, Observed: r.Progress.Observed}
+			}
+		case "verify":
+			r.Progress.CompletedStep = "verify"
+		case "seal":
+		default:
+			return nil, errors.New("storage step")
+		}
+		return json.Marshal(r)
 	case "access":
 		var permit hostoperation.AccessProtectionPermit
 		if json.Unmarshal(frame.Document, &permit) != nil {

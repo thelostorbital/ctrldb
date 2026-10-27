@@ -149,6 +149,13 @@ func (o *escrowWriteCheck) valid() bool {
 // protectionKey keeps consumed permits and authenticated receipts distinct.
 // Caller holds s.mu; only successful durable readback advances escrowStep.
 func (s *deploymentHostSession) protectionKey(kind string) string {
+	if kind == "storage" {
+		steps := hostoperation.PBMStorageSteps()
+		if s.storageStep < 0 || s.storageStep >= len(steps) {
+			return "storage.complete"
+		}
+		return "storage." + steps[s.storageStep]
+	}
 	if kind != "escrow" {
 		return kind
 	}

@@ -43,6 +43,7 @@ type deploymentHostSession struct {
 	escrowWrite      *escrowWriteCheck
 	escrowStep       int
 	escrowChecks     []escrowWriteCheck
+	storageStep      int
 	storage          *PBMProtectionObservation
 	custody          *backupCustodyCheck
 	granted          *accessCustodyCheck
@@ -303,7 +304,8 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 		s.mu.Lock()
 		escrowDone, storageDone := s.escrowStep == len(hostoperation.EscrowSteps()), len(s.verified["storage"]) != 0
 		needEscrowReadback := request != nil && !escrowDone && len(s.verified[escrowKey]) != 0
-		needStorage := request != nil && escrowDone && s.escrowWrite != nil && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-protectionMargin)))
+		storageKey := s.protectionKey("storage")
+		needStorage := len(s.issued[storageKey]) == 0 && request != nil && escrowDone && s.escrowWrite != nil && !storageDone && (s.storage == nil || !clock().UTC().Before(s.storage.ValidUntil().Add(-protectionMargin)))
 		accessDone := len(s.verified["access"]) != 0
 		needGrant := request != nil && storageDone && !accessDone && len(s.issued["access"]) == 0
 		needReadback := request != nil && accessDone && s.readback == nil
@@ -370,13 +372,15 @@ func (s *deploymentHostSession) collectProtection(ctx context.Context) {
 		if needStorage {
 			observation, err := s.observeStorage(ctx, *request)
 			s.mu.Lock()
-			s.storage = nil
-			if err == nil {
-				s.storage = &observation
-				s.storageFailure = ""
-			} else if ctx.Err() == nil {
-				// Final cancellation must not replace an earlier failed read.
-				s.storageFailure = "storage-" + pbmObservationFailureStage(err)
+			if s.protectionKey("storage") == storageKey && len(s.issued[storageKey]) == 0 {
+				s.storage = nil
+				if err == nil {
+					s.storage = &observation
+					s.storageFailure = ""
+				} else if ctx.Err() == nil {
+					// Final cancellation must not replace an earlier failed read.
+					s.storageFailure = "storage-" + pbmObservationFailureStage(err)
+				}
 			}
 			s.mu.Unlock()
 			if err != nil {
@@ -712,7 +716,21 @@ func (s *deploymentHostSession) IssueHostProtection(ctx context.Context, kind st
 					valid = limit
 				}
 			}
-			document, err := json.Marshal(hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: storage, ProtectionSHA256: s.storage.SHA256(), ObservedAt: s.storage.ObservedAt(), ValidUntil: valid})
+			steps := hostoperation.PBMStorageSteps()
+			if s.storageStep < 0 || s.storageStep >= len(steps) {
+				return nil, errDeploymentHostSession
+			}
+			permit := hostoperation.PBMStorageStepProtectionPermit{Schema: "HostPBMStorageStepProtectionV1", Step: steps[s.storageStep], Protection: hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: storage, ProtectionSHA256: s.storage.SHA256(), ObservedAt: s.storage.ObservedAt(), ValidUntil: valid}}
+			if s.storageStep > 0 {
+				prior := s.verified["storage."+steps[s.storageStep-1]]
+				var receipt hostoperation.PBMStorageStepReceipt
+				var previousPermit hostoperation.PBMStorageStepProtectionPermit
+				if json.Unmarshal(s.issued["storage."+steps[s.storageStep-1]], &previousPermit) != nil || previousPermit.Protection.Request != storage || json.Unmarshal(prior, &receipt) != nil || permit.Protection.ObservedAt.Before(receipt.CompletedAt) {
+					return nil, errDeploymentHostSession
+				}
+				permit.PreviousReceiptSHA256 = backupHash(prior)
+			}
+			document, err := json.Marshal(permit)
 			if err != nil {
 				return nil, errDeploymentHostSession
 			}
@@ -784,15 +802,13 @@ func (s *deploymentHostSession) VerifyHostProtectionResult(ctx context.Context, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := s.protectionKey(kind)
-	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || len(s.issued[key]) == 0 || !bytes.Equal(document, s.issued[key]) || len(result) == 0 || len(s.verified[key]) != 0 {
+	if _, ok := s.current(evidence); ctx == nil || ctx.Err() != nil || !ok || s.request == nil || !sameHostRequest(*s.request, request) || len(s.issued[key]) == 0 || !bytes.Equal(document, s.issued[key]) || len(result) == 0 || len(s.verified[key]) != 0 {
 		return errDeploymentHostSession
 	}
 	if kind == "storage" {
-		var receipt hostoperation.PBMStorageReceipt
-		if json.Unmarshal(result, &receipt) != nil || receipt.Observed.ConfigID == "" {
-			return errDeploymentHostSession
+		if err := s.acceptStorageStep(document, result, s.access.p.owner.store.read.clock().UTC()); err != nil {
+			return err
 		}
-		s.receipt = &receipt
 	}
 	if kind == "access" {
 		var receipt hostoperation.AccessReceipt

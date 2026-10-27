@@ -5,8 +5,6 @@ package hostmongo
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"time"
 
@@ -95,72 +93,20 @@ func CreatePBMStorage(ctx context.Context, id Identity, ca []byte, password host
 }
 
 func createPBMStorage(ctx context.Context, id Identity, desired host.PBMStorageConfiguration, authority PBMStorageAuthority, command func(context.Context, bson.D) (bson.Raw, error)) (PBMStorageSnapshot, error) {
-	fail := func(stage string) (PBMStorageSnapshot, error) { return PBMStorageSnapshot{}, storageFailure(stage) }
-	hello, err := command(ctx, bson.D{{Key: "hello", Value: 1}})
-	if err != nil || verifyHello(hello, id) != nil {
-		return fail("database-hello")
+	// The one-shot API retains its original shared caller deadline. The same
+	// database state machine also supports fresh, independently authorized host
+	// steps without duplicating the insertion or validation implementation.
+	s := &PBMStorageCreation{id: id, desired: desired, authority: authority, command: command}
+	defer func() { _ = s.Close() }()
+	var progress PBMStorageCreationProgress
+	for _, step := range PBMStorageCreationSteps() {
+		var err error
+		progress, err = s.Advance(ctx, step)
+		if err != nil {
+			return PBMStorageSnapshot{}, err
+		}
 	}
-	epoch, err := clusterClock(hello, time.Now().UTC())
-	if err != nil {
-		return fail("database-clock")
-	}
-	body, err := expectedPBMStorage(desired)
-	if err != nil {
-		return fail("database-document")
-	}
-	oid := bson.NewObjectID()
-	doc := bson.D{{Key: "_id", Value: oid}}
-	for _, name := range []string{"storage", "pitr", "backup"} {
-		doc = append(doc, bson.E{Key: name, Value: body.Lookup(name).Document()})
-	}
-	doc = append(doc, bson.E{Key: "epoch", Value: bson.Timestamp{T: epoch.Seconds, I: epoch.Increment}})
-	raw, err := bson.Marshal(doc)
-	if err != nil {
-		return fail("database-document")
-	}
-	hash := sha256.Sum256(raw)
-	intent := PBMStorageWriteIntent{oid.Hex(), hex.EncodeToString(hash[:]), desired.SHA256(), desired.ManifestRevision(), epoch}
-	if authority.BeforePBMStorageInsert(ctx, intent) != nil || ctx.Err() != nil {
-		return fail("database-admission")
-	}
-	indexes, err := command(ctx, pbmStorageIndexesCommand())
-	if err != nil || verifyPBMStorageIndexes(indexes) != nil {
-		return fail("database-indexes-before")
-	}
-	found, err := command(ctx, pbmStorageFindCommand())
-	if err != nil || !emptyPBMStorage(found) {
-		return fail("database-empty")
-	}
-	if authority.RevalidatePBMStorageInsert(ctx, intent) != nil || ctx.Err() != nil {
-		return fail("database-revalidate-before")
-	}
-	inserted, err := command(ctx, pbmStorageInsertCommand(raw))
-	if err != nil || !acknowledgedPBMInsert(inserted) || ctx.Err() != nil {
-		return fail("database-insert")
-	}
-	if authority.RevalidatePBMStorageInsert(ctx, intent) != nil {
-		return fail("database-revalidate-after")
-	}
-	indexes, err = command(ctx, pbmStorageIndexesCommand())
-	if err != nil || verifyPBMStorageIndexes(indexes) != nil {
-		return fail("database-indexes-after")
-	}
-	found, err = command(ctx, pbmStorageFindCommand())
-	if err != nil {
-		return fail("database-readback")
-	}
-	hello, err = command(ctx, bson.D{{Key: "hello", Value: 1}})
-	if err != nil {
-		return fail("database-clock-after")
-	}
-	snapshot, err := parsePBMStorage(found, hello, id, desired, time.Now().UTC())
-	if err != nil || snapshot.ConfigID != intent.ConfigID || snapshot.DocumentSHA256 != intent.DocumentSHA256 || snapshot.Epoch != intent.Epoch {
-		return fail("database-verify")
-	}
-	if authority.RevalidatePBMStorageInsert(ctx, intent) != nil || ctx.Err() != nil || authority.RecordPBMStorageInsert(ctx, intent, snapshot) != nil {
-		return fail("database-record")
-	}
-	return snapshot, nil
+	return progress.Observed, nil
 }
 
 func acknowledgedPBMInsert(raw bson.Raw) bool {

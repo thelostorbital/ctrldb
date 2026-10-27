@@ -51,12 +51,20 @@ func (s *StartedPBM) ConfigureStorage(ctx context.Context, desired host.PBMStora
 			receipt.FailureStage = stage
 		}
 	}()
-	if s == nil || ctx == nil || ctx.Err() != nil || protection == nil || s.inputs == nil || s.inputs.inputs == nil || s.inputs.inputs.claim == nil || s.authority == nil || s.authority.job == nil || s.authority.running == nil {
+	if s == nil || s.inputs == nil || s.inputs.inputs == nil || s.inputs.inputs.claim == nil || s.authority == nil || s.authority.job == nil || s.authority.running == nil {
 		return PBMStorageReceipt{}, errEngineInstall
 	}
 	a := s.authority
 	a.job.mu.Lock()
 	defer a.job.mu.Unlock()
+	if a.storageSteps != nil {
+		a.storageSteps.stopped = true
+		_ = a.storageSteps.database.Close()
+		return PBMStorageReceipt{}, errEngineInstall
+	}
+	if ctx == nil || ctx.Err() != nil || protection == nil {
+		return PBMStorageReceipt{}, errEngineInstall
+	}
 	c := s.inputs.inputs.claim
 	stage = "storage-controller-key"
 	if !protection.matchesControllerKey(c.record.Request.PBMControllerKeySHA256) {

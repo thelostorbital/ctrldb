@@ -318,11 +318,15 @@ func (s *InitializedHost) HeartbeatReceipt(ctx context.Context) (PBMHeartbeatRec
 }
 
 func (s *InitializedHost) ConfigureStorage(ctx context.Context, desired host.PBMStorageConfiguration, permit *SignedPBMStorageProtection) (PBMStorageReceipt, error) {
-	if s == nil || ctx == nil || ctx.Err() != nil {
+	if s == nil {
 		return PBMStorageReceipt{FailureStage: "host-input"}, errInitialization
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.pbm.stopStorageSteps()
+	if ctx == nil || ctx.Err() != nil {
+		return PBMStorageReceipt{FailureStage: "host-input"}, errInitialization
+	}
 	if s.closed || s.pbm == nil || s.recovery == nil || (s.escrowSteps != nil && !s.escrowComplete) || s.recovery.Verify(ctx, time.Now().UTC()) != nil {
 		return PBMStorageReceipt{FailureStage: "host-recovery"}, errInitialization
 	}
@@ -339,6 +343,7 @@ func (s *InitializedHost) Close() {
 		return
 	}
 	s.closed = true
+	s.pbm.stopStorageSteps()
 	for i := len(s.closeHandles) - 1; i >= 0; i-- {
 		s.closeHandles[i]()
 	}

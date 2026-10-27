@@ -108,9 +108,11 @@ func TestStorageStepChainPreservesOriginalInsertAndHistoricalReadbacks(t *testin
 		case "verify":
 			r.Progress.CompletedStep = step
 		}
-		for _, fault := range []string{"schema", "incomplete", "claim", "container", "config", "permit", "predecessor", "step", "start", "completion", "future", "progress", "intent", "ack", "ack_time", "observation", "storage", "duplicate", "unknown", "trailing"} {
+		for _, fault := range []string{"failure-stage", "schema", "incomplete", "claim", "container", "config", "permit", "predecessor", "step", "start", "completion", "future", "progress", "intent", "ack", "ack_time", "observation", "storage", "duplicate", "unknown", "trailing"} {
 			bad := r
 			switch fault {
+			case "failure-stage":
+				bad.FailureStage = "storage-completion"
 			case "schema":
 				bad.Schema = "HostPBMStorageV1"
 			case "incomplete":

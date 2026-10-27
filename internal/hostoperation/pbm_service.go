@@ -133,6 +133,7 @@ type pbmServiceAuthority struct {
 	backupAttempted                                                     bool
 	backupEvidence                                                      jobEvidence
 	storageAttempted                                                    bool
+	storageSteps                                                        *pbmStorageStepState
 	storageProtection, storageAdmission, storageIntent, storageEvidence jobEvidence
 	heartbeatIntent, heartbeatEvidence                                  jobEvidence
 	heartbeatReportIntent, heartbeatReportEvidence                      jobEvidence
@@ -321,6 +322,13 @@ func (a *pbmServiceAuthority) verifyRecordsLocked() error {
 	for _, e := range []jobEvidence{a.heartbeatIntent, a.heartbeatEvidence, a.heartbeatReportIntent, a.heartbeatReportEvidence, a.storageProtection, a.storageAdmission, a.storageIntent, a.storageEvidence} {
 		if len(e.data) > 0 && verifyEngineRecord(c.root, e.name, e.data, e.identity) != nil {
 			return errEngineInstall
+		}
+	}
+	if a.storageSteps != nil {
+		for _, e := range a.storageSteps.evidence {
+			if verifyEngineRecord(c.root, e.name, e.data, e.identity) != nil {
+				return errEngineInstall
+			}
 		}
 	}
 	return nil

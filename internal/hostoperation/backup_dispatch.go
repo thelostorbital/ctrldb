@@ -68,7 +68,7 @@ func (a *hostBackupAuthority) check(ctx context.Context) error {
 		return errInitialization
 	}
 	s, c, p := a.host, a.host.claim, a.permit.permit
-	if s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || s.recovery == nil || len(s.pbm.authority.storageEvidence.data) == 0 || a.permit.keySHA256 != c.record.Request.PBMControllerKeySHA256 {
+	if s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || s.pbm.authority.storageStepsIncomplete() || s.recovery == nil || len(s.pbm.authority.storageEvidence.data) == 0 || a.permit.keySHA256 != c.record.Request.PBMControllerKeySHA256 {
 		return errInitialization
 	}
 	r := c.record.Request

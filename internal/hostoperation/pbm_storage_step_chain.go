@@ -17,6 +17,7 @@ import (
 // PBMStorageStepReceipt is an authenticated host's public report. Complete
 // denotes only this step; only the full chain can certify the storage seal.
 type PBMStorageStepReceipt struct {
+	FailureStage          string                               `json:"failureStage,omitempty"`
 	Schema                string                               `json:"schema"`
 	Step                  string                               `json:"step"`
 	ClaimSHA256           string                               `json:"claimSHA256"`
@@ -87,7 +88,7 @@ func (c PBMStorageStepChain) AcceptReceipt(v *SignedPBMStorageStepProtection, ra
 	}
 	canonical, err := json.Marshal(r)
 	p := v.permit.Protection
-	if err != nil || !bytes.Equal(raw, canonical) || r.Schema != "HostPBMStorageStepV1" || !r.Complete || r.Step != v.permit.Step || r.ClaimSHA256 != request.ClaimSHA256 || r.ContainerID != request.ContainerID || r.ConfigurationSHA256 != request.ConfigurationSHA256 || r.PermitSHA256 != v.digest || r.PreviousReceiptSHA256 != c.PreviousReceiptSHA256() || !reportTime(r.StartedAt, p.ObservedAt, p.ValidUntil, now) || !reportTime(r.CompletedAt, r.StartedAt, p.ValidUntil, now) || c.validateProgress(v, r, desired) != nil {
+	if err != nil || !bytes.Equal(raw, canonical) || r.FailureStage != "" || r.Schema != "HostPBMStorageStepV1" || !r.Complete || r.Step != v.permit.Step || r.ClaimSHA256 != request.ClaimSHA256 || r.ContainerID != request.ContainerID || r.ConfigurationSHA256 != request.ConfigurationSHA256 || r.PermitSHA256 != v.digest || r.PreviousReceiptSHA256 != c.PreviousReceiptSHA256() || !reportTime(r.StartedAt, p.ObservedAt, p.ValidUntil, now) || !reportTime(r.CompletedAt, r.StartedAt, p.ValidUntil, now) || c.validateProgress(v, r, desired) != nil {
 		return c, errStoragePermit
 	}
 	next := PBMStorageStepChain{entries: make([]storageStepEntry, len(c.entries)+1)}

@@ -83,7 +83,7 @@ func (s *InitializedHost) RehearseRestore(ctx context.Context, desired host.PBMS
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.claim == nil || s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || s.pbm.inputs == nil || len(s.pbm.authority.storageEvidence.data) == 0 {
+	if s.closed || s.claim == nil || s.pbm == nil || s.pbm.authority == nil || s.pbm.authority.running == nil || s.pbm.authority.storageStepsIncomplete() || s.pbm.inputs == nil || len(s.pbm.authority.storageEvidence.data) == 0 {
 		return fail()
 	}
 	ctx, cancel := context.WithDeadline(ctx, s.claim.record.Request.ExpiresAt)

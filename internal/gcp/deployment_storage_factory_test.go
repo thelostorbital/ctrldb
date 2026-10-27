@@ -103,6 +103,12 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 	if args[0] != "-I" || args[1] != "-S" || args[2] != "-c" {
 		os.Exit(91)
 	}
+	// The production process boundary prefixes only fixed Troubleshooter
+	// readers with its quota protocol. This synthetic SDK emits replies
+	// without HTTP calls; retain exact program matching after that prefix.
+	if program, ok := strings.CutPrefix(args[3], troubleshooterQuotaPrelude); ok && troubleshooterProgram(program) {
+		args[3] = program
+	}
 	// The ownership actor may renew while network API work is in flight.
 	// Serialize only the synthetic provider's shared state file, so child
 	// processes cannot overwrite each other's independent resource updates.

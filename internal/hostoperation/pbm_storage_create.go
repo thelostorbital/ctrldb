@@ -160,7 +160,8 @@ func (j *pbmStorageAuthority) check(ctx context.Context) error {
 	a := s.authority
 	c := s.inputs.inputs.claim
 	j.failureStage = "storage-records"
-	if a.withCurrent(ctx, func(*Claim) error { return a.verifyRecordsLocked() }) != nil {
+	if stage, err := a.withCurrentStage(ctx, func(*Claim) error { return a.verifyRecordsLocked() }); err != nil {
+		j.failureStage = "storage-records-" + stage
 		return errEngineInstall
 	}
 	j.failureStage = "storage-permit"
@@ -238,6 +239,13 @@ func validStorageIntent(intent hostmongo.PBMStorageWriteIntent, desired host.PBM
 }
 
 func validStorageFailureStage(stage string) bool {
+	for _, phase := range []string{"state", "engine", "script", "inputs", "evidence", "callback"} {
+		for _, ending := range []string{"", "-deadline", "-cancelled"} {
+			if stage == "storage-records-"+phase+ending {
+				return true
+			}
+		}
+	}
 	for _, prefix := range []string{"storage-runtime-", "storage-runtime-after-permit-"} {
 		for _, phase := range []string{"inputs", "inspection", "process", "records"} {
 			for _, ending := range []string{"", "-deadline", "-cancelled"} {

@@ -142,15 +142,34 @@ type pbmServiceAuthority struct {
 // This callback path intentionally performs no Docker API calls: the request
 // gate may be held. The gateway separately runs full Mongo readiness checks.
 func (a *pbmServiceAuthority) withCurrent(ctx context.Context, fn func(*Claim) error) error {
+	_, err := a.withCurrentStage(ctx, fn)
+	return err
+}
+
+// The stage identifies the refusing check, never provider text or authority.
+// Context suffixes describe interruption at refusal, not its original cause.
+func (a *pbmServiceAuthority) withCurrentStage(ctx context.Context, fn func(*Claim) error) (stage string, err error) {
+	stage = "state"
+	defer func() {
+		if err != nil && ctx != nil {
+			switch ctx.Err() {
+			case context.DeadlineExceeded:
+				stage += "-deadline"
+			case context.Canceled:
+				stage += "-cancelled"
+			}
+		}
+	}()
 	if a == nil || a.job == nil || a.job.owner == nil || a.job.authority == nil || a.inputs == nil {
-		return errEngineInstall
+		return stage, errEngineInstall
 	}
 	s := a.job
 	r := s.owner
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	stage = "engine"
 	if r.currentJob != s || r.revalidateLocked(ctx, false) != nil {
-		return errEngineInstall
+		return stage, errEngineInstall
 	}
 	previous := s.authority
 	previous.mu.Lock()
@@ -158,18 +177,28 @@ func (a *pbmServiceAuthority) withCurrent(ctx context.Context, fn func(*Claim) e
 	c := s.inputs.claim
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !s.finished || s.index != 2 || len(s.jobs) != 3 || s.job.Request().ScriptID != "mdb-pbm-init" || c.active != "mdb-pbm-init" || !r.installed.state.validEngineStepLocked() || !previous.scriptVerified || previous.completed == nil || previous.completed.ExitCode != 0 || previous.cleaned == nil || !previous.cleaned.ContainerAbsent || previous.cleaned.Completion != *previous.completed || a.inputs.jobs != s.inputs || a.inputs.verifyLocked(ctx, time.Now().UTC(), true) != nil {
-		return errEngineInstall
+	stage = "script"
+	if !s.finished || s.index != 2 || len(s.jobs) != 3 || s.job.Request().ScriptID != "mdb-pbm-init" || c.active != "mdb-pbm-init" || !r.installed.state.validEngineStepLocked() || !previous.scriptVerified || previous.completed == nil || previous.completed.ExitCode != 0 || previous.cleaned == nil || !previous.cleaned.ContainerAbsent || previous.cleaned.Completion != *previous.completed || a.inputs.jobs != s.inputs {
+		return stage, errEngineInstall
 	}
+	stage = "inputs"
+	if a.inputs.verifyLocked(ctx, time.Now().UTC(), true) != nil {
+		return stage, errEngineInstall
+	}
+	stage = "evidence"
 	for _, e := range []jobEvidence{previous.completionEvidence, previous.cleanupEvidence} {
 		if verifyEngineRecord(c.root, e.name, e.data, e.identity) != nil {
-			return errEngineInstall
+			return stage, errEngineInstall
 		}
 	}
 	if len(a.admission.data) > 0 && verifyEngineRecord(c.root, a.admission.name, a.admission.data, a.admission.identity) != nil {
-		return errEngineInstall
+		return stage, errEngineInstall
 	}
-	return fn(c)
+	stage = "callback"
+	if err := fn(c); err != nil {
+		return stage, err
+	}
+	return "", nil
 }
 
 func (a *pbmServiceAuthority) BeforePBMCreate(ctx context.Context, service hostdocker.PBMService, daemon string) error {

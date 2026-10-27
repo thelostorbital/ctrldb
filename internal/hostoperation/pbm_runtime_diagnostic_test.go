@@ -80,6 +80,11 @@ func TestRuntimeDiagnosticReceiptsCannotClaimSuccessOrForeignEvidence(t *testing
 			}
 		}
 	}
+	for _, phase := range []string{"state", "engine", "script", "inputs", "evidence", "callback"} {
+		for _, ending := range []string{"", "-deadline", "-cancelled"} {
+			stages = append(stages, "storage-records-"+phase+ending)
+		}
+	}
 	for _, stage := range stages {
 		t.Run(stage, func(t *testing.T) {
 			for _, partial := range []bool{false, true} {
@@ -100,7 +105,7 @@ func TestRuntimeDiagnosticReceiptsCannotClaimSuccessOrForeignEvidence(t *testing
 			}
 		})
 	}
-	for _, stage := range []string{"storage-runtime-inspection-password=secret", "storage-runtime-inputs-deadline-extra", "storage-runtime-unknown", "storage-runtime-after-permit-"} {
+	for _, stage := range []string{"storage-runtime-inspection-password=secret", "storage-runtime-inputs-deadline-extra", "storage-runtime-unknown", "storage-runtime-after-permit-", "storage-records-engine-secret=value", "storage-records-unknown", "storage-records-engine-deadline-extra"} {
 		raw, _ := json.Marshal(PBMStorageReceipt{FailureStage: stage})
 		if permit.ValidateStorageReceipt(raw, desired, false, now) == nil {
 			t.Fatal("arbitrary diagnostic accepted")

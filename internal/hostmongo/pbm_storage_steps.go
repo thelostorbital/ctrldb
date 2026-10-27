@@ -19,13 +19,13 @@ import (
 // An acknowledged insert is not a verified configuration. On error, progress is
 // investigation evidence only; it cannot authorize retry, adoption or release.
 type PBMStorageCreationProgress struct {
-	CompletedStep        string
-	Intent               PBMStorageWriteIntent
-	InsertDispatched     bool
-	InsertAcknowledged   bool
-	InsertDispatchedAt   time.Time
-	InsertAcknowledgedAt time.Time
-	Observed             PBMStorageSnapshot
+	CompletedStep        string                `json:"completedStep"`
+	Intent               PBMStorageWriteIntent `json:"intent"`
+	InsertDispatched     bool                  `json:"insertDispatched"`
+	InsertAcknowledged   bool                  `json:"insertAcknowledged"`
+	InsertDispatchedAt   time.Time             `json:"insertDispatchedAt"`
+	InsertAcknowledgedAt time.Time             `json:"insertAcknowledgedAt"`
+	Observed             PBMStorageSnapshot    `json:"observed"`
 }
 
 // PBMStorageCreation retains one database connection and one prospective insert

@@ -61,6 +61,7 @@ type deploymentHostAdmission struct {
 	protection          *deploymentHostProtection
 	protectionCompleted int
 	escrowChain         hostoperation.EscrowStepChain
+	storageChain        hostoperation.PBMStorageStepChain
 	storageReceipt      hostoperation.PBMStorageReceipt
 	backupReceipt       hostmongo.BackupDispatchReceipt
 	restoreBase         *hostoperation.RestoreRehearsalReceipt

@@ -123,19 +123,13 @@ func (a *deploymentHostAdmission) validateProtection(kind string, document, sign
 		}
 		return verified.Permit().Protection.ValidUntil, nil
 	case "storage":
-		if _, err := hostoperation.VerifyPBMStoragePermit(a.public, document, signature, now); err != nil {
+		verified, err := hostoperation.VerifyPBMStorageStepPermit(a.public, document, signature, now)
+		desired, configErr := host.RenderProvisionedPBMStorage(a.input.Configuration())
+		expected := a.storageProtectionRequest(request, desired)
+		if err != nil || configErr != nil || a.storageChain.ValidateNextPermit(verified, desired, expected, request.PBMControllerKeySHA256, now) != nil {
 			return fail()
 		}
-		var p hostoperation.PBMStorageProtectionPermit
-		if json.Unmarshal(document, &p) != nil {
-			return fail()
-		}
-		desired, err := host.RenderProvisionedPBMStorage(a.input.Configuration())
-		expected := hostoperation.PBMStorageProtectionRequest{ClaimSHA256: a.claim, ContainerID: a.container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
-		if err != nil || p.Request != expected {
-			return fail()
-		}
-		return p.ValidUntil, nil
+		return verified.Permit().Protection.ValidUntil, nil
 	case "access":
 		if _, err := hostoperation.VerifyAccessPermit(a.public, document, signature, now); err != nil {
 			return fail()
@@ -225,6 +219,7 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		return a.fail()
 	}
 	now := a.clock().UTC()
+	var nextStorage hostoperation.PBMStorageStepChain
 	switch p.kind {
 	case "restore-base", "restore-pitr":
 		var permit hostoperation.RestoreRehearsalPermit
@@ -249,13 +244,23 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 			return a.fail()
 		}
 	case "storage":
-		var permit hostoperation.PBMStorageProtectionPermit
+		var permit hostoperation.PBMStorageStepProtectionPermit
 		if json.Unmarshal(p.document, &permit) != nil {
 			return a.fail()
 		}
-		verified, err := hostoperation.VerifyPBMStoragePermit(a.public, p.document, p.signature, permit.ObservedAt)
+		verified, err := hostoperation.VerifyPBMStorageStepPermit(a.public, p.document, p.signature, permit.Protection.ObservedAt)
 		desired, configErr := host.RenderProvisionedPBMStorage(a.input.Configuration())
-		if err != nil || configErr != nil || verified.ValidateStorageReceipt(result.Receipt, desired, result.Succeeded, now) != nil {
+		request, requestErr := a.protectionRequest()
+		if err != nil || configErr != nil || requestErr != nil {
+			return a.fail()
+		}
+		expected := a.storageProtectionRequest(request, desired)
+		if result.Succeeded {
+			nextStorage, err = a.storageChain.AcceptReceipt(verified, result.Receipt, desired, expected, request.PBMControllerKeySHA256, now)
+		} else {
+			err = a.storageChain.ValidateFailure(verified, result.Receipt, desired, expected, request.PBMControllerKeySHA256, now)
+		}
+		if err != nil {
 			return a.fail()
 		}
 	case "access":
@@ -310,9 +315,6 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 	}{"DeploymentHostProtectionVerifiedV1", evidence.JSON()}) != nil || ctx.Err() != nil || !a.milestoneCurrent() || !a.clock().UTC().Before(authorizedUntil) {
 		return a.fail()
 	}
-	if p.kind == "storage" && json.Unmarshal(result.Receipt, &a.storageReceipt) != nil {
-		return a.fail()
-	}
 	if p.kind == "backup" && json.Unmarshal(result.Receipt, &a.backupReceipt) != nil {
 		return a.fail()
 	}
@@ -344,6 +346,12 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		if next.Complete() {
 			a.protectionCompleted++
 		}
+	} else if p.kind == "storage" {
+		a.storageChain = nextStorage
+		if nextStorage.Complete() {
+			a.storageReceipt = nextStorage.FinalStorageReceipt()
+			a.protectionCompleted++
+		}
 	} else {
 		a.protectionCompleted++
 	}
@@ -354,6 +362,13 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 // recordKey is derived only from a previously validated signed permit. Unknown
 // values cannot be admitted by validateProtection and never reach journal I/O.
 func (p *deploymentHostProtection) recordKey() string {
+	if p.kind == "storage" {
+		var permit hostoperation.PBMStorageStepProtectionPermit
+		if json.Unmarshal(p.document, &permit) != nil {
+			return "invalid"
+		}
+		return "storage." + permit.Step
+	}
 	if p.kind != "escrow" {
 		return p.kind
 	}
@@ -362,4 +377,8 @@ func (p *deploymentHostProtection) recordKey() string {
 		return "invalid"
 	}
 	return "escrow." + permit.Step
+}
+
+func (a *deploymentHostAdmission) storageProtectionRequest(request hostoperation.Request, desired host.PBMStorageConfiguration) hostoperation.PBMStorageProtectionRequest {
+	return hostoperation.PBMStorageProtectionRequest{ClaimSHA256: a.claim, ContainerID: a.container, Project: request.Project, Zone: request.Zone, InstanceID: request.InstanceID, ManifestSHA256: request.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: request.ExpiresAt}
 }

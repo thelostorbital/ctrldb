@@ -30,6 +30,7 @@ type protectionGateFixture struct {
 	*hostAdmissionGate
 	t                             *testing.T
 	a                             *deploymentHostAdmission
+	storageReceipt                hostoperation.PBMStorageStepReceipt
 	fault                         string
 	issued, revalidated, verified int
 }
@@ -85,7 +86,18 @@ func (g *protectionGateFixture) IssueHostProtection(_ context.Context, kind stri
 		}
 		return json.Marshal(hostoperation.PBMBackupPermit{Schema: "HostPBMBackupProtectionV1", Request: hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: r.ExpiresAt}, StorageConfigID: o.ConfigID, StorageDocumentSHA256: o.DocumentSHA256, StorageEpoch: o.Epoch, ProtectionSHA256: strings.Repeat("e", 64), BudgetSHA256: strings.Repeat("f", 64), ObservedAt: now, ValidUntil: until})
 	}
-	return json.Marshal(hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: r.ExpiresAt}, ProtectionSHA256: strings.Repeat("e", 64), ObservedAt: now, ValidUntil: until})
+	base := hostoperation.PBMStorageProtectionPermit{Schema: "HostPBMStorageProtectionV1", Request: hostoperation.PBMStorageProtectionRequest{ClaimSHA256: claim, ContainerID: container, Project: r.Project, Zone: r.Zone, InstanceID: r.InstanceID, ManifestSHA256: r.ManifestSHA256, ConfigurationSHA256: desired.SHA256(), ExpiresAt: r.ExpiresAt}, ProtectionSHA256: strings.Repeat("e", 64), ObservedAt: now, ValidUntil: until}
+	if g.fault == "legacy-storage" {
+		return json.Marshal(base)
+	}
+	step := hostoperation.PBMStorageStepProtectionPermit{Schema: "HostPBMStorageStepProtectionV1", Protection: base, Step: g.a.storageChain.NextStep(), PreviousReceiptSHA256: g.a.storageChain.PreviousReceiptSHA256()}
+	if g.fault == "skipped-storage" {
+		step.Step = "seal"
+	}
+	if g.fault == "foreign-storage-chain" {
+		step.PreviousReceiptSHA256 = strings.Repeat("0", 64)
+	}
+	return json.Marshal(step)
 }
 func (g *protectionGateFixture) RevalidateHostProtection(_ context.Context, _ string, _ hostoperation.Request, e OwnershipEvidence, document []byte) error {
 	g.revalidated++
@@ -142,14 +154,38 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 		}
 		receipt = r
 	case "storage":
-		var p hostoperation.PBMStorageProtectionPermit
+		var p hostoperation.PBMStorageStepProtectionPermit
 		if json.Unmarshal(a.protection.document, &p) != nil {
 			t.Fatal("permit")
 		}
+		g := a.gate.(*protectionGateFixture)
+		prior := g.storageReceipt
+		sum := sha256.Sum256(a.protection.document)
+		r := hostoperation.PBMStorageStepReceipt{Schema: "HostPBMStorageStepV1", Step: p.Step, ClaimSHA256: a.claim, ContainerID: a.container, ConfigurationSHA256: p.Protection.Request.ConfigurationSHA256, PermitSHA256: hex.EncodeToString(sum[:]), PreviousReceiptSHA256: p.PreviousReceiptSHA256, StartedAt: now, CompletedAt: now, Complete: true, Progress: prior.Progress, Storage: prior.Storage}
 		epoch := hostmongo.Timestamp{Seconds: uint32(now.Unix()), Increment: 1}
-		i := hostmongo.PBMStorageWriteIntent{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("a", 64), ManifestSHA256: p.Request.ManifestSHA256, ConfigurationSHA256: p.Request.ConfigurationSHA256, Epoch: epoch}
-		o := hostmongo.PBMStorageSnapshot{ConfigID: i.ConfigID, DocumentSHA256: i.DocumentSHA256, ManifestSHA256: i.ManifestSHA256, ConfigurationSHA256: i.ConfigurationSHA256, Epoch: epoch, ClusterTime: epoch, ObservedAt: now}
-		receipt = hostoperation.PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: a.claim, ContainerID: a.container, ProtectionSHA256: p.ProtectionSHA256, Intent: i, Observed: o}
+		switch p.Step {
+		case "intent":
+			r.Progress.CompletedStep = "prepare"
+			r.Progress.Intent = hostmongo.PBMStorageWriteIntent{ConfigID: strings.Repeat("1", 24), DocumentSHA256: strings.Repeat("a", 64), ManifestSHA256: p.Protection.Request.ManifestSHA256, ConfigurationSHA256: p.Protection.Request.ConfigurationSHA256, Epoch: epoch}
+		case "insert":
+			r.Progress.CompletedStep = "insert"
+			r.Progress.InsertDispatched, r.Progress.InsertAcknowledged = true, true
+			r.Progress.InsertDispatchedAt, r.Progress.InsertAcknowledgedAt = now, now
+		case "readback", "record":
+			i := r.Progress.Intent
+			r.Progress.CompletedStep = p.Step
+			r.Progress.Observed = hostmongo.PBMStorageSnapshot{ConfigID: i.ConfigID, DocumentSHA256: i.DocumentSHA256, ManifestSHA256: i.ManifestSHA256, ConfigurationSHA256: i.ConfigurationSHA256, Epoch: i.Epoch, ClusterTime: epoch, ObservedAt: now}
+			if p.Step == "record" {
+				r.Storage = hostoperation.PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: a.claim, ContainerID: a.container, ProtectionSHA256: p.Protection.ProtectionSHA256, Intent: i, Observed: r.Progress.Observed}
+			}
+		case "verify":
+			r.Progress.CompletedStep = "verify"
+		}
+		if !success {
+			r.Complete, r.CompletedAt, r.FailureStage = false, time.Time{}, "database-insert"
+		}
+		g.storageReceipt = r
+		receipt = r
 	}
 	if kind == "access" {
 		var p hostoperation.AccessProtectionPermit
@@ -210,7 +246,7 @@ func protectionResultFixture(t *testing.T, a *deploymentHostAdmission, kind stri
 }
 func TestDeploymentProtectionRecordsBothStagesWithoutRelease(t *testing.T) {
 	a, g := protectionAdmissionFixture(t)
-	for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage"} {
+	for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "storage", "storage", "storage", "storage", "storage", "storage"} {
 		document, signature, err := a.IssueProtection(context.Background(), kind)
 		if err != nil {
 			t.Fatal(err)
@@ -218,11 +254,25 @@ func TestDeploymentProtectionRecordsBothStagesWithoutRelease(t *testing.T) {
 		if err := a.BeforeProtection(context.Background(), kind, document, signature); err != nil {
 			t.Fatal(err)
 		}
+		key := a.protection.recordKey()
 		if err := a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)); err != nil {
 			t.Fatal(err)
 		}
+		if kind == "storage" {
+			for _, suffix := range []string{"intent", "result", "verified"} {
+				if _, ok := a.records["host-admission-"+a.operation+".protection."+key+"."+suffix+".json"]; !ok {
+					t.Fatal("missing step journal", key, suffix)
+				}
+			}
+			if !a.storageChain.Complete() && (a.protectionCompleted != 1 || a.storageReceipt != (hostoperation.PBMStorageReceipt{})) {
+				t.Fatal("storage published before seal")
+			}
+		}
 	}
-	if a.protectionCompleted != 2 || g.issued != 6 || g.revalidated != 6 || g.verified != 6 || len(a.records) != 22 || a.lost {
+	if a.storageReceipt.Observed.ConfigID == "" || !a.storageChain.Complete() {
+		t.Fatal("sealed storage unavailable")
+	}
+	if a.protectionCompleted != 2 || g.issued != 12 || g.revalidated != 12 || g.verified != 12 || len(a.records) != 40 || a.lost {
 		t.Fatal("missing ordered durable protection stages")
 	}
 	if _, _, err := a.IssueProtection(context.Background(), "storage"); err == nil {
@@ -318,7 +368,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 				}
 				return
 			}
-			for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access"} {
+			for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "storage", "storage", "storage", "storage", "storage", "storage", "access"} {
 				d, s, err := a.IssueProtection(context.Background(), kind)
 				if err != nil || a.BeforeProtection(context.Background(), kind, d, s) != nil || a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)) != nil {
 					t.Fatal("prerequisite failed", err)
@@ -327,7 +377,7 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 			g.fault = fault
 			d, s, err := a.IssueProtection(context.Background(), "backup")
 			if fault == "foreign-storage" {
-				if err == nil || len(a.records) != 25 {
+				if err == nil || len(a.records) != 43 {
 					t.Fatal("foreign storage issued")
 				}
 				return
@@ -337,10 +387,10 @@ func TestDeploymentBackupRequiresVerifiedStorageAndPreservesUncertainty(t *testi
 			}
 			err = a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, "backup", fault != "partial"))
 			if fault == "success" {
-				if err != nil || a.protectionCompleted != 4 || len(a.records) != 28 || a.lost {
+				if err != nil || a.protectionCompleted != 4 || len(a.records) != 46 || a.lost {
 					t.Fatal("backup stage failed", err)
 				}
-			} else if err == nil || a.protectionCompleted != 3 || len(a.records) != 27 || !a.lost {
+			} else if err == nil || a.protectionCompleted != 3 || len(a.records) != 45 || !a.lost {
 				t.Fatal("uncertainty not preserved")
 			}
 			before := g.issued
@@ -355,7 +405,7 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 	for _, fault := range []string{"complete", "failed", "foreign", "duplicate", "bridge foreign", "window foreign", "window regressed", "byte valid", "byte wrong-input", "byte wrong-bucket", "byte expired", "byte canceled", "byte tampered-record", "byte duplicate", "byte owner-lost", "byte activation", "byte activation-unrecorded", "byte activation-foreign", "byte activation-failed", "byte activation-unbooted"} {
 		t.Run(fault, func(t *testing.T) {
 			a, _ := protectionAdmissionFixture(t)
-			for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "access", "backup"} {
+			for _, kind := range []string{"escrow", "escrow", "escrow", "escrow", "escrow", "storage", "storage", "storage", "storage", "storage", "storage", "storage", "access", "backup"} {
 				d, s, err := a.IssueProtection(context.Background(), kind)
 				if err != nil || a.BeforeProtection(context.Background(), kind, d, s) != nil || a.ObserveHostFrame(context.Background(), protectionResultFixture(t, a, kind, true)) != nil {
 					t.Fatal("prerequisite", err)
@@ -375,22 +425,22 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			frame := milestoneFrame(t, "backup-observation", report)
 			err := a.ObserveHostFrame(context.Background(), frame)
 			if fault == "foreign" {
-				if err == nil || len(a.records) != 28 || !a.lost {
+				if err == nil || len(a.records) != 46 || !a.lost {
 					t.Fatal("foreign observation persisted")
 				}
 				return
 			}
 			if fault == "failed" {
-				if err == nil || len(a.records) != 29 || !a.backupState.Failed() || !a.lost {
+				if err == nil || len(a.records) != 47 || !a.backupState.Failed() || !a.lost {
 					t.Fatal("failure evidence lost")
 				}
 				return
 			}
-			if err != nil || len(a.records) != 29 || a.lost || a.backupState.Complete() {
+			if err != nil || len(a.records) != 47 || a.lost || a.backupState.Complete() {
 				t.Fatal("progress incorrectly completes", err)
 			}
 			if fault == "duplicate" {
-				if a.ObserveHostFrame(context.Background(), frame) == nil || len(a.records) != 29 {
+				if a.ObserveHostFrame(context.Background(), frame) == nil || len(a.records) != 47 {
 					t.Fatal("duplicate persisted")
 				}
 				return
@@ -398,7 +448,7 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			now = now.Add(time.Second)
 			completion := hostmongo.BackupSnapshot{MetadataID: p.MetadataID, Name: r.Intent.Backup.Name, OperationID: r.Intent.Backup.OperationID, MetadataSHA256: strings.Repeat("b", 64), ConfigurationSHA256: r.Intent.ConfigurationSHA256, FirstWrite: hostmongo.Timestamp{Seconds: uint32(r.Intent.Timestamp), Increment: 1}, LastWrite: p.Heartbeat, Size: 1024, StartedAt: time.Unix(r.Intent.Timestamp, 0).UTC(), CompletedAt: now.Truncate(time.Second), ObservedAt: now}
 			report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 2, Completion: &completion}
-			if err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)); err != nil || len(a.records) != 30 || !a.backupState.Complete() || a.lost {
+			if err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)); err != nil || len(a.records) != 48 || !a.backupState.Complete() || a.lost {
 				t.Fatal("completion metadata not persisted", err)
 			}
 			for i, found := range []bool{false, true} {
@@ -421,12 +471,12 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 				report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: uint64(3 + i), PITR: &bridge}
 				err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report))
 				if fault == "bridge foreign" && found {
-					if err == nil || len(a.records) != 31 || !a.lost || a.backupState.BridgeObserved() {
+					if err == nil || len(a.records) != 49 || !a.lost || a.backupState.BridgeObserved() {
 						t.Fatal("foreign bridge persisted")
 					}
 					return
 				}
-				if err != nil || len(a.records) != 31+i || a.backupState.BridgeObserved() != found {
+				if err != nil || len(a.records) != 49+i || a.backupState.BridgeObserved() != found {
 					t.Fatal("bridge persistence", err)
 				}
 			}
@@ -442,12 +492,12 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 			report = hostoperation.BackupObservation{Schema: "HostControllerBackupObservationV1", ClaimSHA256: a.claim, Sequence: 5, Window: &window}
 			err = a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report))
 			if fault == "window foreign" || fault == "window regressed" {
-				if err == nil || len(a.records) != 32 || !a.lost || a.backupState.WindowObserved() {
+				if err == nil || len(a.records) != 50 || !a.lost || a.backupState.WindowObserved() {
 					t.Fatal("invalid window persisted")
 				}
 				return
 			}
-			if err != nil || len(a.records) != 33 || !a.backupState.WindowObserved() || a.lost {
+			if err != nil || len(a.records) != 51 || !a.backupState.WindowObserved() || a.lost {
 				t.Fatal("window not persisted", err)
 			}
 			if !a.owner.last.FreshAt(now) {
@@ -497,19 +547,19 @@ func TestDeploymentBackupObservationsPersistBeforeStopping(t *testing.T) {
 				if (err == nil) != success {
 					t.Fatal("byte persistence decision", err)
 				}
-				count := 33
+				count := 51
 				if success {
-					count = 34
+					count = 52
 				}
 				if len(a.records) != count || a.backupBytesRecorded != success {
 					t.Fatal("missing receipt or invalid evidence persisted")
 				}
-				if fault == "byte duplicate" && (a.RecordPITRBytes(ctx, in, proof) == nil || len(a.records) != 34) {
+				if fault == "byte duplicate" && (a.RecordPITRBytes(ctx, in, proof) == nil || len(a.records) != 52) {
 					t.Fatal("duplicate receipt accepted")
 				}
 				return
 			}
-			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 33 {
+			if a.ObserveHostFrame(context.Background(), milestoneFrame(t, "backup-observation", report)) == nil || len(a.records) != 51 {
 				t.Fatal("window replay persisted")
 			}
 		})
@@ -671,16 +721,16 @@ func TestDeploymentStorageFailureStageIsPreservedWithoutAdvance(t *testing.T) {
 			}
 			verified := g.verified
 			frame := milestoneFrame(t, "protection-result", struct {
-				Schema    string                          `json:"schema"`
-				Kind      string                          `json:"kind"`
-				Receipt   hostoperation.PBMStorageReceipt `json:"receipt"`
-				Succeeded bool                            `json:"succeeded"`
-				Terminal  bool                            `json:"terminal"`
-			}{"HostControllerProtectionResultV1", "storage", hostoperation.PBMStorageReceipt{FailureStage: stage}, false, false})
+				Schema    string                              `json:"schema"`
+				Kind      string                              `json:"kind"`
+				Receipt   hostoperation.PBMStorageStepReceipt `json:"receipt"`
+				Succeeded bool                                `json:"succeeded"`
+				Terminal  bool                                `json:"terminal"`
+			}{"HostControllerProtectionResultV1", "storage", hostoperation.PBMStorageStepReceipt{FailureStage: stage}, false, false})
 			if a.ObserveHostFrame(ctx, frame) == nil || !a.lost || a.protectionCompleted != 1 || g.verified != verified {
 				t.Fatal("failed storage advanced")
 			}
-			record, found := a.records["host-admission-"+a.operation+".protection.storage.result.json"]
+			record, found := a.records["host-admission-"+a.operation+".protection.storage.admit.result.json"]
 			if stage == "untrusted provider text" {
 				if found {
 					t.Fatal("unbounded diagnostic persisted")
@@ -694,6 +744,59 @@ func TestDeploymentStorageFailureStageIsPreservedWithoutAdvance(t *testing.T) {
 			issued := g.issued
 			if _, _, err := a.IssueProtection(ctx, "storage"); err == nil || g.issued != issued {
 				t.Fatal("failure authorized retry")
+			}
+		})
+	}
+}
+
+func TestDeploymentStorageChainRejectsInvalidProgress(t *testing.T) {
+	for _, fault := range []string{"legacy-storage", "skipped-storage", "foreign-storage-chain", "foreign-result", "provider-failed", "partial"} {
+		t.Run(fault, func(t *testing.T) {
+			a, g := protectionAdmissionFixture(t)
+			ctx := context.Background()
+			for i := 0; i < 5; i++ {
+				d, sig, err := a.IssueProtection(ctx, "escrow")
+				if err != nil || a.BeforeProtection(ctx, "escrow", d, sig) != nil || a.ObserveHostFrame(ctx, protectionResultFixture(t, a, "escrow", true)) != nil {
+					t.Fatal("escrow prerequisite", err)
+				}
+			}
+			// Admit and intent are verified first: subsequent rejection must
+			// leave their immutable prefix intact without publishing storage.
+			for i := 0; i < 2; i++ {
+				d, sig, err := a.IssueProtection(ctx, "storage")
+				if err != nil || a.BeforeProtection(ctx, "storage", d, sig) != nil || a.ObserveHostFrame(ctx, protectionResultFixture(t, a, "storage", true)) != nil {
+					t.Fatal("storage prerequisite", err)
+				}
+			}
+			g.fault = fault
+			previous, next := a.storageChain.PreviousReceiptSHA256(), a.storageChain.NextStep()
+			before := len(a.records)
+			d, sig, err := a.IssueProtection(ctx, "storage")
+			if fault == "legacy-storage" || fault == "skipped-storage" || fault == "foreign-storage-chain" {
+				if err == nil || len(a.records) != before {
+					t.Fatal("invalid permit issued")
+				}
+			} else {
+				if err != nil || a.BeforeProtection(ctx, "storage", d, sig) != nil {
+					t.Fatal("dispatch", err)
+				}
+				frame := protectionResultFixture(t, a, "storage", fault != "partial")
+				if fault == "foreign-result" {
+					frame.Document = []byte(strings.Replace(string(frame.Document), a.claim, strings.Repeat("0", 64), 1))
+				}
+				if a.ObserveHostFrame(ctx, frame) == nil {
+					t.Fatal("invalid result accepted")
+				}
+				want := before + 2
+				if fault == "foreign-result" {
+					want--
+				}
+				if len(a.records) != want {
+					t.Fatal("failure evidence", len(a.records), want)
+				}
+			}
+			if !a.lost || a.storageChain.PreviousReceiptSHA256() != previous || a.storageChain.NextStep() != next || a.protectionCompleted != 1 || a.storageReceipt != (hostoperation.PBMStorageReceipt{}) {
+				t.Fatal("failed storage advanced or published")
 			}
 		})
 	}

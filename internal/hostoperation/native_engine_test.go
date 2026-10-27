@@ -230,6 +230,31 @@ func nativePBMInspectionTiming(t *testing.T, parent context.Context, pbm *Starte
 			t.Errorf("native PBM diagnostic phase %s failed", phase.name)
 		}
 	}
+	if os.Getenv("CTRLDB_NATIVE_PBM_STORAGE_WORKLOAD_TIMING") == "1" && !t.Failed() {
+		// The successful storage path invokes pbmStorageAuthority.check seven
+		// times, with two full process revalidations per check. Measure only
+		// that read-only subset under the shared outer deadline. This omits
+		// record/permit checks and database operations, so even success cannot
+		// establish that ConfigureStorage fits its budget. No storage authority,
+		// permit, intent or database mutation is created by this measurement.
+		completed, deadlineReached := 0, false
+		err := measure("storage-revalidation-subset", 40*time.Second, func(ctx context.Context) error {
+			for completed < 14 {
+				if err := pbm.Revalidate(ctx); err != nil {
+					deadlineReached = ctx.Err() == context.DeadlineExceeded && parent.Err() == nil
+					return err
+				}
+				completed++
+			}
+			return nil
+		})
+		t.Logf("native PBM storage subset: completed=%d required=14 deadlineReached=%t storageAcceptance=false", completed, deadlineReached)
+		// Deadline exhaustion is the diagnostic result we are measuring, not
+		// a successful storage operation or a reason to retry any mutation.
+		if err != nil && !deadlineReached {
+			t.Error("native PBM storage subset refused before its diagnostic deadline")
+		}
+	}
 }
 
 func nativeHash(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }

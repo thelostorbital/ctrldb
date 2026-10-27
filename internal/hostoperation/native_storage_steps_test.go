@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -92,4 +93,15 @@ func nativeStorageSteps(t *testing.T, ctx context.Context, initialized *Initiali
 		t.Fatal("native storage seal incomplete")
 	}
 	t.Log("native seven-step storage configuration verified; provider protections, backups and CLI acceptance remain unverified")
+}
+
+// Validate a reviewed native manifest locally before creating a disposable VM.
+func TestNativeStorageManifestConfiguration(t *testing.T) {
+	if os.Getenv("CTRLDB_NATIVE_STORAGE_MANIFEST") == "" {
+		t.Skip("requires reviewed native storage manifest")
+	}
+	desired := nativeStorageConfiguration(t, Request{ManifestSHA256: os.Getenv("CTRLDB_NATIVE_MANIFEST_SHA256"), Project: os.Getenv("CTRLDB_NATIVE_PROJECT"), Zone: os.Getenv("CTRLDB_NATIVE_ZONE")})
+	if desired.SHA256() == "" {
+		t.Fatal("empty native storage configuration")
+	}
 }

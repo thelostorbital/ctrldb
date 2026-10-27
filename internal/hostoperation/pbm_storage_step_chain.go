@@ -154,3 +154,74 @@ func (c PBMStorageStepChain) FinalStorageReceipt() PBMStorageReceipt {
 	}
 	return c.entries[len(c.entries)-1].receipt.Storage
 }
+
+// ValidateFailure validates diagnostic progress without advancing the chain.
+// A late insert acknowledgement is retained as evidence of an uncertain write;
+// it never becomes a successful step or permission to retry.
+func (c PBMStorageStepChain) ValidateFailure(v *SignedPBMStorageStepProtection, raw []byte, desired host.PBMStorageConfiguration, request PBMStorageProtectionRequest, keySHA256 string, now time.Time) error {
+	if v == nil || c.ValidateNextPermit(v, desired, request, keySHA256, v.permit.Protection.ObservedAt) != nil || now.IsZero() || now.Location() != time.UTC || len(raw) == 0 || len(raw) > 16<<10 {
+		return errStoragePermit
+	}
+	var r PBMStorageStepReceipt
+	if json.Unmarshal(raw, &r) != nil {
+		return errStoragePermit
+	}
+	canonical, err := json.Marshal(r)
+	if err != nil || !bytes.Equal(raw, canonical) || r.Complete || !r.CompletedAt.IsZero() || (r.FailureStage != "" && !validStorageFailureStage(r.FailureStage)) {
+		return errStoragePermit
+	}
+	var prior PBMStorageStepReceipt
+	if len(c.entries) > 0 {
+		prior = c.entries[len(c.entries)-1].receipt
+	}
+	// Input or recovery checks can stop the retained handle before a new
+	// receipt is bound. Only the exact previously accepted progress is valid.
+	unbound := r
+	unbound.FailureStage, unbound.Progress, unbound.Storage = "", hostmongo.PBMStorageCreationProgress{}, PBMStorageReceipt{}
+	if unbound == (PBMStorageStepReceipt{}) {
+		if r.Progress == prior.Progress && r.Storage == prior.Storage {
+			return nil
+		}
+		return errStoragePermit
+	}
+	p := v.permit.Protection
+	if r.FailureStage == "" || r.Schema != "HostPBMStorageStepV1" || r.Step != v.permit.Step || r.ClaimSHA256 != request.ClaimSHA256 || r.ContainerID != request.ContainerID || r.ConfigurationSHA256 != request.ConfigurationSHA256 || r.PermitSHA256 != v.digest || r.PreviousReceiptSHA256 != c.PreviousReceiptSHA256() || !reportTime(r.StartedAt, p.ObservedAt, p.ValidUntil, now) {
+		return errStoragePermit
+	}
+	if r.Progress == prior.Progress && r.Storage == prior.Storage {
+		return nil
+	}
+	// Native callbacks may retain intent/observation before the containing
+	// database step completes. Validate that payload with the same rules as
+	// successful progress, while leaving the actual report incomplete.
+	normalized := r
+	normalized.CompletedAt = now
+	switch r.Step {
+	case "intent":
+		if r.Progress.CompletedStep != "" && r.Progress.CompletedStep != "prepare" {
+			return errStoragePermit
+		}
+		normalized.Progress.CompletedStep = "prepare"
+	case "insert":
+		progress := r.Progress
+		if (progress.CompletedStep != prior.Progress.CompletedStep && progress.CompletedStep != "insert") || !progress.InsertDispatched || !reportTime(progress.InsertDispatchedAt, r.StartedAt, p.ValidUntil, now) || (progress.InsertAcknowledged && !reportTime(progress.InsertAcknowledgedAt, progress.InsertDispatchedAt, now.Add(time.Nanosecond), now)) || (!progress.InsertAcknowledged && !progress.InsertAcknowledgedAt.IsZero()) || (progress.CompletedStep == "insert" && !progress.InsertAcknowledged) {
+			return errStoragePermit
+		}
+		progress.CompletedStep = prior.Progress.CompletedStep
+		progress.InsertDispatched, progress.InsertAcknowledged = prior.Progress.InsertDispatched, prior.Progress.InsertAcknowledged
+		progress.InsertDispatchedAt, progress.InsertAcknowledgedAt = prior.Progress.InsertDispatchedAt, prior.Progress.InsertAcknowledgedAt
+		if progress != prior.Progress || r.Storage != prior.Storage {
+			return errStoragePermit
+		}
+		return nil
+	case "readback", "record":
+		if r.Progress.CompletedStep != prior.Progress.CompletedStep && r.Progress.CompletedStep != r.Step {
+			return errStoragePermit
+		}
+		normalized.Progress.CompletedStep = r.Step
+		if r.Step == "record" && r.Storage == prior.Storage {
+			normalized.Storage = PBMStorageReceipt{Schema: "HostPBMStorageV1", ClaimSHA256: r.ClaimSHA256, ContainerID: r.ContainerID, ProtectionSHA256: p.ProtectionSHA256, Intent: r.Progress.Intent, Observed: r.Progress.Observed}
+		}
+	}
+	return c.validateProgress(v, normalized, desired)
+}

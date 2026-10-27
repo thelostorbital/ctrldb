@@ -108,6 +108,58 @@ func TestStorageStepChainPreservesOriginalInsertAndHistoricalReadbacks(t *testin
 		case "verify":
 			r.Progress.CompletedStep = step
 		}
+		failure := r
+		failure.Complete, failure.CompletedAt, failure.FailureStage = false, time.Time{}, "storage-completion"
+		checkFailure := func(candidate PBMStorageStepReceipt, valid bool) {
+			t.Helper()
+			raw, _ := json.Marshal(candidate)
+			if err := chain.ValidateFailure(v, raw, desired, request, v.keySHA256, observed.Add(time.Minute)); (err == nil) != valid {
+				t.Fatalf("failure validation step=%s valid=%v error=%v", step, valid, err)
+			}
+			if _, err := chain.AcceptReceipt(v, raw, desired, request, v.keySHA256, observed.Add(time.Minute)); err == nil {
+				t.Fatal("failure advanced chain", step)
+			}
+		}
+		checkFailure(failure, true)
+		checkFailure(PBMStorageStepReceipt{FailureStage: "host-recovery", Progress: previous.Progress, Storage: previous.Storage}, true)
+		for _, fault := range []string{"claim", "permit", "stage", "complete", "completed", "intent", "previous"} {
+			bad := failure
+			switch fault {
+			case "claim":
+				bad.ClaimSHA256 = strings.Repeat("0", 64)
+			case "permit":
+				bad.PermitSHA256 = strings.Repeat("0", 64)
+			case "stage":
+				bad.FailureStage = "arbitrary diagnostic text"
+			case "complete":
+				bad.Complete = true
+			case "completed":
+				bad.CompletedAt = observed
+			case "intent":
+				bad.Progress.Intent.DocumentSHA256 = "invalid"
+			case "previous":
+				bad.PreviousReceiptSHA256 = strings.Repeat("0", 64)
+			}
+			checkFailure(bad, false)
+		}
+		if step == "intent" || step == "readback" || step == "record" {
+			partial := failure
+			partial.Progress.CompletedStep = previous.Progress.CompletedStep
+			partial.Storage = previous.Storage
+			checkFailure(partial, true)
+		}
+		if step == "insert" {
+			late := failure
+			late.Progress.CompletedStep = previous.Progress.CompletedStep
+			late.Progress.InsertAcknowledgedAt = p.Protection.ValidUntil.Add(time.Second)
+			checkFailure(late, true)
+			late.Progress.InsertAcknowledged = false
+			checkFailure(late, false)
+			late.Progress.InsertAcknowledgedAt = time.Time{}
+			checkFailure(late, true)
+			late.Progress.InsertDispatchedAt = p.Protection.ValidUntil
+			checkFailure(late, false)
+		}
 		for _, fault := range []string{"failure-stage", "schema", "incomplete", "claim", "container", "config", "permit", "predecessor", "step", "start", "completion", "future", "progress", "intent", "ack", "ack_time", "observation", "storage", "duplicate", "unknown", "trailing"} {
 			bad := r
 			switch fault {

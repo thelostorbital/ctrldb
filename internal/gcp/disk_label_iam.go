@@ -68,9 +68,13 @@ func (c *ReadClient) readDiskLabelIAM(ctx context.Context, common commandContext
 		return fail()
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return diskLabelIAMWire{}, projectIAMError(ReadFailureProcess)
+	var runtime sdkRuntime
+	if c.googleIdentity == nil {
+		var err error
+		runtime, err = c.sdkRuntime(ctx)
+		if err != nil {
+			return diskLabelIAMWire{}, projectIAMError(ReadFailureProcess)
+		}
 	}
 	var result diskLabelIAMWire
 	previous := started
@@ -80,7 +84,18 @@ func (c *ReadClient) readDiskLabelIAM(ctx context.Context, common commandContext
 			return fail()
 		}
 		previous = now
-		raw, err := c.boundary.runSDKDiskLabelIAM(ctx, request, runtime, target)
+		var raw runner.Result
+		var err error
+		if c.googleIdentity != nil {
+			bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+			raw.Stdout, err = c.googleIdentity.diskLabelIAM(bounded, target, common.projectNumber)
+			if bounded.Err() != nil || len(raw.Stdout) > readStdoutLimit {
+				err = projectIAMError(ReadFailureProcess)
+			}
+			cancel()
+		} else {
+			raw, err = c.boundary.runSDKDiskLabelIAM(ctx, request, runtime, target)
+		}
 		if err != nil || raw.Stderr.String() != "" {
 			return diskLabelIAMWire{}, projectIAMError(ReadFailureProcess)
 		}

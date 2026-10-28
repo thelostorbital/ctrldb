@@ -127,7 +127,9 @@ func (c *ReadClient) readDiskGrowthLogin(ctx context.Context, b *diskGrowthBasis
 	s := b.source
 	common := commandContext{account: s.inputs.Account, project: s.inputs.Project, zone: s.host.Zone}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	return observeGrowthLogin(ctx, b, a, c.clock, min(c.evidenceTTL, time.Minute), growthLoginReads{
+	// Signing admission must freshly bracket both IAM passes with the
+	// original project identity and full VM configuration, even during reuse.
+	return observeGrowthLogin(withFreshReads(ctx), b, a, c.clock, min(c.evidenceTTL, time.Minute), growthLoginReads{
 		identity: func(ctx context.Context) (string, error) {
 			identity, _, err := c.readSDKIdentity(ctx, runtime, common)
 			return identity.projectNumber, err
@@ -137,7 +139,14 @@ func (c *ReadClient) readDiskGrowthLogin(ctx context.Context, b *diskGrowthBasis
 		},
 		permission: func(ctx context.Context, t sdkIAMContextTarget) ([]byte, error) {
 			// Never reuse earlier IAM evaluations for signing admission.
-			raw, err := c.boundary.runSDKIAMContext(ctx, request, runtime, t)
+			var raw runner.Result
+			var err error
+			if c.googleIdentity != nil {
+				reader := backupAccessReader{client: c, request: request, runtime: runtime}
+				raw, err = reader.googleContextIAM(ctx, t)
+			} else {
+				raw, err = c.boundary.runSDKIAMContext(ctx, request, runtime, t)
+			}
 			if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
 				return nil, errOSLoginCertificate
 			}

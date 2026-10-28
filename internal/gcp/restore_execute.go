@@ -233,7 +233,7 @@ func (c *ReadClient) restoreOperations(ctx context.Context, runtime sdkRuntime, 
 			if err != nil {
 				return nil, err
 			}
-			return c.run(ctx, "restore project policy", iamProjectPolicyGetArguments(common).arguments)
+			return c.readFreshProjectBindingDocument(ctx, common)
 		},
 		create: func(step string, insert restoreInsert) ([]byte, time.Time, time.Time, error) {
 			if !approval.ValidAt(c.clock().UTC()) || !insert.valid() {

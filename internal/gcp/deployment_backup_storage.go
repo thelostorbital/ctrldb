@@ -352,8 +352,7 @@ func (p *approvedPrivateNetwork) prepareBackupTarget(ctx context.Context, common
 		if _, err := c.observeBackupTags(ctx, common, request); err != nil {
 			return err
 		}
-		raw, err := c.run(ctx, "backup deny policy absence", globalArguments(common, "iam", "policies", "list", "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+s.number, "--kind=denypolicies", "--format=json"))
-		if err != nil || backupDenyPolicyAbsent(raw, s.number, body.PolicyID) != nil {
+		if common.projectNumber != s.number || c.verifyBackupDenyPolicyAbsent(ctx, common, body.PolicyID) != nil {
 			return errDeploymentBackupStorage
 		}
 		target.PolicyID, target.Parent, target.Body = body.PolicyID, "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F"+s.number+"/denypolicies", policy.JSON()

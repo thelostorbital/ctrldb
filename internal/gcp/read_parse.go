@@ -193,7 +193,7 @@ func (client *ReadClient) readRegions(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readZones(ctx context.Context, command commandContext) ([]observation.Zone, error) {
-	data, err := client.run(ctx, schemaZones, globalArguments(command, "compute", "zones", "list", "--format=json(name,region,status,deprecated.state,selfLink)"))
+	data, err := client.googleZones(ctx, command)
 	if err != nil {
 		return nil, err
 	}

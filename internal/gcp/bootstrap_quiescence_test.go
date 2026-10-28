@@ -117,10 +117,11 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			regionPagesFixture(t, reader, []string{`{"items":[` + googleRegionItem("us-central1", "UP") + `,` + googleRegionItem("us-east1", "UP") + `]}`}, nil)
 			zonePagesFixture(t, reader, []string{`{"items":[` + googleZoneItem("us-central1-a", "UP") + `,` + googleZoneItem("us-east1-b", "DOWN") + `]}`}, nil)
 			machinePagesFixture(t, reader, []string{`{"items":[` + googleMachineItem("e2-standard-2") + `]}`}, nil)
+			networkPagesFixture(t, reader, []string{`{}`}, nil)
 			base := reader.base
 			reader.base = identityRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 				response, err := base.RoundTrip(request)
-				if err == nil && request.URL.Host == "cloudresourcemanager.googleapis.com" && counts[2] == 6 {
+				if err == nil && request.URL.Host == "cloudresourcemanager.googleapis.com" && counts[2] == 7 {
 					response.StatusCode = status
 				}
 				return response, err
@@ -139,11 +140,11 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			} else if err == nil || value.Sealed() {
 				t.Fatal("failed project read sealed activity")
 			}
-			if counts[2] != 6 {
-				t.Fatalf("official project calls=%d want=6", counts[2])
+			if counts[2] != 7 {
+				t.Fatalf("official project calls=%d want=7", counts[2])
 			}
 			for _, command := range commandLog(t, sdk) {
-				if strings.HasPrefix(command, "projects describe ") || strings.HasPrefix(command, "services list ") || strings.HasPrefix(command, "compute regions list ") || strings.HasPrefix(command, "compute zones list ") || strings.HasPrefix(command, "compute machine-types list ") {
+				if strings.HasPrefix(command, "projects describe ") || strings.HasPrefix(command, "services list ") || strings.HasPrefix(command, "compute regions list ") || strings.HasPrefix(command, "compute zones list ") || strings.HasPrefix(command, "compute machine-types list ") || strings.HasPrefix(command, "compute networks list ") {
 					t.Fatal("legacy project/service API dispatched")
 				}
 				if status != 200 && (strings.HasPrefix(command, "compute operations ") || strings.HasPrefix(command, "run jobs executions ")) {

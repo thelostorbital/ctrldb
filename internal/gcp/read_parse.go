@@ -252,7 +252,11 @@ func parseMachineTypes(data []byte, command commandContext) ([]observation.Machi
 }
 
 func (client *ReadClient) readNetworks(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	return client.readGlobalResources(ctx, command, schemaNetworks, observation.ResourceNetwork, []string{"compute", "networks", "list", "--format=json(name,selfLink)"})
+	data, err := client.googleNetworks(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	return parseGlobalResources(data, command, schemaNetworks, observation.ResourceNetwork)
 }
 
 func (client *ReadClient) readSubnets(ctx context.Context, command commandContext) ([]observation.SubnetRange, []observation.Resource, error) {
@@ -549,6 +553,10 @@ func (client *ReadClient) readGlobalResources(ctx context.Context, command comma
 	if err != nil {
 		return nil, err
 	}
+	return parseGlobalResources(data, command, schema, kind)
+}
+
+func parseGlobalResources(data []byte, command commandContext, schema string, kind observation.ResourceKind) ([]observation.Resource, error) {
 	var wire []namedGlobalWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schema, err)

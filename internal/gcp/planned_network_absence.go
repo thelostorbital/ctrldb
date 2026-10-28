@@ -25,7 +25,7 @@ func (p PlannedNetworkAbsence) FreshFor(plan provision.Plan, at time.Time) bool 
 }
 
 // ObservePlannedNetworkAbsence reads the complete unfiltered project network list
-// twice through gcloud's automatic pagination. Only explicit empty/valid arrays
+// twice with complete pagination. Only explicit empty/valid arrays
 // establish absence; failures, malformed entries and collisions stop the gate.
 func (c *ReadClient) ObservePlannedNetworkAbsence(ctx context.Context, plan provision.Plan) (PlannedNetworkAbsence, error) {
 	fail := func() (PlannedNetworkAbsence, error) {
@@ -61,13 +61,15 @@ func (c *ReadClient) ObservePlannedNetworkAbsence(ctx context.Context, plan prov
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
+	// Each absence pass and the final identity check must observe fresh state.
+	ctx = withFreshReads(ctx)
 	common, _, err := c.readIdentity(ctx, commandContext{account: review.Account, project: request.Project})
 	if err != nil {
 		return PlannedNetworkAbsence{}, err
 	}
 	previous := started
 	for range 2 {
-		raw, err := c.run(ctx, schemaNetworks, globalArguments(common, "compute", "networks", "list", "--format=json(name,selfLink)"))
+		raw, err := c.googleNetworks(ctx, common)
 		if err != nil {
 			return PlannedNetworkAbsence{}, err
 		}

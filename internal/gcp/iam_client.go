@@ -83,19 +83,23 @@ func iamError(kind IAMFailureKind, source string) error { return &IAMError{kind:
 // IAMClientOptions mirrors ReadClientOptions and adds the run-owned scratch
 // directory that holds the transient role and policy documents gcloud reads.
 type IAMClientOptions struct {
-	GcloudPath       string
-	SearchPath       string
-	Home             string
-	CloudSDKConfig   string
-	Locale           string
-	CommandTimeout   time.Duration
-	ScratchDirectory string
-	Clock            func() time.Time
+	// GoogleCredentialsFile explicitly selects Go permission observations.
+	// Empty retains the SDK transport; a selected reader never falls back.
+	GoogleCredentialsFile string
+	GcloudPath            string
+	SearchPath            string
+	Home                  string
+	CloudSDKConfig        string
+	Locale                string
+	CommandTimeout        time.Duration
+	ScratchDirectory      string
+	Clock                 func() time.Time
 }
 
 // IAMClient exposes only typed WF-TEST-01 identity operations. It has no
 // generic command, key, impersonation, or arbitrary-policy method.
 type IAMClient struct {
+	googleIdentity *googleIdentityReader
 	runner         runner.Runner
 	executable     string
 	environment    []runner.EnvironmentVariable
@@ -204,6 +208,9 @@ func iamBindingsFromPlan(values []bootstrap.IAMBindingDesiredState) []IAMBinding
 // NewIAMClient seals gcloud into the process boundary exactly as
 // NewReadClient does. It accepts no runner, argv, or environment injection.
 func NewIAMClient(options IAMClientOptions) (*IAMClient, error) {
+	if options.GoogleCredentialsFile != "" && !filepath.IsAbs(options.GoogleCredentialsFile) {
+		return nil, iamError(IAMFailureInvalid, "Google credentials selection")
+	}
 	if options.CommandTimeout <= 0 || options.CommandTimeout > iamMaxCommandTimeout || options.Clock == nil {
 		return nil, iamError(IAMFailureInvalid, "client options")
 	}
@@ -226,8 +233,13 @@ func NewIAMClient(options IAMClientOptions) (*IAMClient, error) {
 	if err != nil {
 		return nil, iamError(IAMFailureInvalid, "process boundary")
 	}
+	var identity *googleIdentityReader
+	if options.GoogleCredentialsFile != "" {
+		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
+	}
 	return &IAMClient{
-		runner: &iamSDKBoundary{runtime: storageSDKBoundary{process: boundary, request: runner.Request{Executable: options.GcloudPath, Environment: append([]runner.EnvironmentVariable(nil), environment...), Timeout: options.CommandTimeout, StdoutLimitBytes: iamStdoutLimit, StderrLimitBytes: iamStderrLimit}}}, executable: options.GcloudPath, environment: append([]runner.EnvironmentVariable(nil), environment...),
+		googleIdentity: identity,
+		runner:         &iamSDKBoundary{runtime: storageSDKBoundary{process: boundary, request: runner.Request{Executable: options.GcloudPath, Environment: append([]runner.EnvironmentVariable(nil), environment...), Timeout: options.CommandTimeout, StdoutLimitBytes: iamStdoutLimit, StderrLimitBytes: iamStderrLimit}}}, executable: options.GcloudPath, environment: append([]runner.EnvironmentVariable(nil), environment...),
 		commandTimeout: options.CommandTimeout, scratch: options.ScratchDirectory, clock: options.Clock,
 	}, nil
 }

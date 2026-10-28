@@ -413,7 +413,7 @@ func (client *IAMClient) evaluateProbes(
 		if !iamValidUTC(now) || now.Before(notBefore) || !now.Before(deadline) {
 			return nil, iamError(IAMFailureAuthorization, "proof authorization expired or clock regressed")
 		}
-		output, err := client.run(ctx, iamContextArguments(command, probe), true)
+		output, err := client.readContextPermission(ctx, command, probe)
 		if err != nil {
 			return nil, fmt.Errorf("permission probe %s %s: %w", probe.StepID, probe.Permission, err)
 		}
@@ -424,6 +424,22 @@ func (client *IAMClient) evaluateProbes(
 		rows = append(rows, IAMPermissionDecision{IAMProbe: probe, Decision: decision})
 	}
 	return rows, nil
+}
+
+func (client *IAMClient) readContextPermission(ctx context.Context, command commandContext, probe IAMProbe) ([]byte, error) {
+	if client.googleIdentity == nil {
+		return client.run(ctx, iamContextArguments(command, probe), true)
+	}
+	if ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
+		return nil, iamError(IAMFailureInvalid, iamContextSchema)
+	}
+	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
+	defer cancel()
+	output, err := client.googleIdentity.contextIAM(bounded, sdkIAMContextTarget{Account: command.account, Project: command.project, Probe: probe})
+	if err != nil || bounded.Err() != nil || len(output) > iamStdoutLimit {
+		return nil, iamError(IAMFailureProcess, iamContextSchema)
+	}
+	return output, nil
 }
 
 func iamMatrixRevision(matrix IAMPermissionMatrix) (string, error) {

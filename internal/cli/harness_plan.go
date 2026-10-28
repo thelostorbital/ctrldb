@@ -233,7 +233,8 @@ func (run *invocation) proveBootstrapPermissions(ctx context.Context, gcloudPath
 		return bootstrap.PermissionEvidence{}, fmt.Errorf("create permission scratch directory: %w", err)
 	}
 	client, clientErr := gcp.NewIAMClient(gcp.IAMClientOptions{
-		GcloudPath: gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
+		GoogleCredentialsFile: filepath.Join(sdkConfig, "application_default_credentials.json"),
+		GcloudPath:            gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
 		// Permission Troubleshooter can spend most of 30 seconds evaluating PAB.
 		// Include SDK/auth overhead without extending the outer evidence deadline.
 		Locale: "C.UTF-8", CommandTimeout: permissionCommandTimeout, ScratchDirectory: scratch,

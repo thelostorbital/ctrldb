@@ -351,7 +351,7 @@ func (client *ReadClient) readInstances(ctx context.Context, command commandCont
 }
 
 func (client *ReadClient) readDisks(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaDisks, globalArguments(command, "compute", "disks", "list", "--format=json(name,zone,region,selfLink)"))
+	data, err := client.googleDisks(ctx, command)
 	if err != nil {
 		return nil, err
 	}

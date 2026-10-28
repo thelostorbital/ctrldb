@@ -81,16 +81,10 @@ func (client *ReadClient) readBackupConfigurationBucket(ctx context.Context, com
 	if err != nil {
 		return backupConfigurationBucket{}, err
 	}
-	command := iamServiceAccountDescribeArguments(common, r.Writer.Email)
-	raw, err = client.run(ctx, command.schema, command.arguments)
-	if err != nil {
-		return backupConfigurationBucket{}, errBackupDeny
+	if err := client.verifyBackupWriterAccount(ctx, common, r.Writer); err != nil {
+		return backupConfigurationBucket{}, err
 	}
-	writer, err := iamParseServiceAccount(raw, common.project, r.Writer.Email)
-	if err != nil || writer != r.Writer || writer.Disabled {
-		return backupConfigurationBucket{}, errBackupDeny
-	}
-	command = iamServiceAccountKeysArguments(common, r.Writer.Email)
+	command := iamServiceAccountKeysArguments(common, r.Writer.Email)
 	raw, err = client.run(ctx, command.schema, command.arguments)
 	if err != nil {
 		return backupConfigurationBucket{}, errBackupDeny

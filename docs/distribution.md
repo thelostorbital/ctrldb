@@ -47,7 +47,8 @@ explicitly as documented for each command. CtrlDB does not change the global
 machine-readable provider behavior is verified; see
 [supported command behavior](commands.md#inspect-a-disposable-harness).
 
-Identity and enabled-service reads now also require authorized-user Application Default Credentials
+Identity, region-discovery, and enabled-service reads now also require
+authorized-user Application Default Credentials
 (ADC) for the same explicitly selected account. Set up ADC with
 `gcloud auth application-default login` and select the same account in the login
 flow; set its quota project with `gcloud auth application-default set-quota-project

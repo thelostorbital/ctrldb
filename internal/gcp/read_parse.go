@@ -173,7 +173,7 @@ func projectArguments(ctx commandContext) []string {
 }
 
 func (client *ReadClient) readRegions(ctx context.Context, command commandContext) ([]observation.Region, error) {
-	data, err := client.run(ctx, schemaRegions, globalArguments(command, "compute", "regions", "list", "--format=json(name,status,deprecated.state,selfLink)"))
+	data, err := client.googleRegions(ctx, command)
 	if err != nil {
 		return nil, err
 	}

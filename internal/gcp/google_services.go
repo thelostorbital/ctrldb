@@ -64,7 +64,7 @@ func (r *googleIdentityReader) enabledServices(ctx context.Context, target googl
 	if err != nil {
 		return nil, googleServicesFailure()
 	}
-	httpClient.Transport = googleServicesContextHTTP{ctx: ctx, base: httpClient.Transport}
+	httpClient.Transport = googleReadContextHTTP{ctx: ctx, base: httpClient.Transport}
 	httpClient.Timeout = 30 * time.Second
 	httpClient.CheckRedirect = noGoogleIdentityRedirect
 	client, err := serviceusage.NewRESTClient(ctx, option.WithHTTPClient(httpClient), option.WithEndpoint("https://serviceusage.googleapis.com"), option.WithLogger(logger))
@@ -181,24 +181,4 @@ func (t *googleServicesHTTP) RoundTrip(request *http.Request) (*http.Response, e
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	return response, nil
-}
-
-// The pinned generated REST client creates requests without attaching its
-// method context. Bind the operation here, outside authentication, while also
-// retaining the HTTP client's own request deadline. This is required for both
-// token refresh and page fetches to stop when the caller cancels.
-type googleServicesContextHTTP struct {
-	ctx  context.Context
-	base http.RoundTripper
-}
-
-func (t googleServicesContextHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	if t.ctx.Err() != nil {
-		return nil, googleServicesFailure()
-	}
-	merged, cancel := context.WithCancel(request.Context())
-	stop := context.AfterFunc(t.ctx, cancel)
-	defer stop()
-	defer cancel()
-	return t.base.RoundTrip(request.Clone(merged))
 }

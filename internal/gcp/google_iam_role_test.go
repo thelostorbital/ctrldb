@@ -5,6 +5,7 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"reflect"
@@ -116,6 +117,17 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 	r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 	base := r.base
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "cloudresourcemanager.googleapis.com" && strings.HasSuffix(req.URL.Path, ":getIamPolicy") {
+			raw, _ := io.ReadAll(req.Body)
+			var input googleProjectPolicyRequest
+			if req.Method != "POST" || req.URL.Path != "/v1/projects/"+testProject+":getIamPolicy" || req.URL.Query().Get("fields") != string(projectPolicyBindings) || decodeVersionJSON(raw, &input) != nil || input.Options.Version != 3 {
+				t.Fatal("project policy request changed")
+			}
+			if sim.failCommand == "projects get-iam-policy" {
+				return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+			}
+			return inheritedRoleHTTPResponse(req, sim.policyJSON("project"), 200), nil
+		}
 		if req.URL.Host != "iam.googleapis.com" {
 			return base.RoundTrip(req)
 		}

@@ -549,7 +549,7 @@ func (client *IAMClient) ApplyIdentities(ctx context.Context, authorization IAMM
 		return client.finishRecord(desired, record, err)
 	}
 	documentPrefix := authorization.OperationID + "-" + authorization.StepID + "-" + iamAttemptSuffix(uint64(authorization.Attempt))
-	added, err := client.applyPolicy(ctx, command, iamProjectPolicyGetArguments(command), func(path string) iamCommand {
+	added, err := client.applyPolicy(ctx, command, client.projectPolicyReader(command), func(path string) iamCommand {
 		return iamProjectPolicySetArguments(command, path)
 	}, documentPrefix+"-project", desired.ProjectBindings, authorize)
 	if err != nil {
@@ -557,7 +557,7 @@ func (client *IAMClient) ApplyIdentities(ctx context.Context, authorization IAMM
 	}
 	record.AddedBindings = append(record.AddedBindings, added...)
 	added, err = client.applyPolicy(ctx, command,
-		iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region()),
+		client.legacyPolicyReader(iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region())),
 		func(path string) iamCommand {
 			return iamSubnetworkPolicySetArguments(command, desired.configuration.Subnet(), desired.configuration.Region(), path)
 		}, documentPrefix+"-subnetwork", desired.SubnetBindings, authorize)
@@ -571,7 +571,7 @@ func (client *IAMClient) ApplyIdentities(ctx context.Context, authorization IAMM
 			continue
 		}
 		email := account.Email
-		added, err := client.applyPolicy(ctx, command, iamServiceAccountPolicyGetArguments(command, email), func(path string) iamCommand {
+		added, err := client.applyPolicy(ctx, command, client.legacyPolicyReader(iamServiceAccountPolicyGetArguments(command, email)), func(path string) iamCommand {
 			return iamServiceAccountPolicySetArguments(command, email, path)
 		}, documentPrefix+"-"+iamDocumentToken(email), specs, authorize)
 		if err != nil {
@@ -883,9 +883,9 @@ func (client *IAMClient) mutateRole(ctx context.Context, command commandContext,
 // etag-conflict retries. It returns the bindings that were absent before
 // this operation added them. A set failure whose re-read shows an unchanged
 // etag is terminal; only an observed etag change is retried.
-func (client *IAMClient) applyPolicy(ctx context.Context, command commandContext, get iamCommand, set func(string) iamCommand, documentName string, specs []IAMBindingSpec, authorize func() error) ([]IAMBindingSpec, error) {
+func (client *IAMClient) applyPolicy(ctx context.Context, command commandContext, get iamPolicyRead, set func(string) iamCommand, documentName string, specs []IAMBindingSpec, authorize func() error) ([]IAMBindingSpec, error) {
 	for attempt := 1; attempt <= iamEtagAttempts; attempt++ {
-		current, err := client.readPolicy(ctx, get)
+		current, err := get(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -921,7 +921,7 @@ func (client *IAMClient) readPolicy(ctx context.Context, get iamCommand) (iamPol
 	return policy, nil
 }
 
-func (client *IAMClient) setPolicy(ctx context.Context, command commandContext, get iamCommand, set func(string) iamCommand, documentName string, policy iamPolicy, sentEtag string, authorize func() error) (iamPolicy, error) {
+func (client *IAMClient) setPolicy(ctx context.Context, command commandContext, get iamPolicyRead, set func(string) iamCommand, documentName string, policy iamPolicy, sentEtag string, authorize func() error) (iamPolicy, error) {
 	document, err := iamRenderPolicyDocument(policy)
 	if err != nil {
 		return iamPolicy{}, iamError(IAMFailureInvalid, "policy document")
@@ -937,7 +937,7 @@ func (client *IAMClient) setPolicy(ctx context.Context, command commandContext, 
 	}
 	output, runErr := client.run(ctx, rendered, false)
 	if runErr != nil {
-		observed, readErr := client.readPolicy(ctx, get)
+		observed, readErr := get(ctx)
 		if readErr == nil && iamEqualPolicyBindings(observed, policy) {
 			return iamPolicy{}, iamError(IAMFailureVerification, "ambiguous policy mutation ownership")
 		}
@@ -948,13 +948,13 @@ func (client *IAMClient) setPolicy(ctx context.Context, command commandContext, 
 	}
 	result, parseErr := iamParsePolicy(output)
 	if parseErr != nil {
-		observed, readErr := client.readPolicy(ctx, get)
+		observed, readErr := get(ctx)
 		if readErr == nil && iamEqualPolicyBindings(observed, policy) {
 			return observed, nil
 		}
 		return iamPolicy{}, iamError(IAMFailureSchema, rendered.schema)
 	}
-	observed, readErr := client.readPolicy(ctx, get)
+	observed, readErr := get(ctx)
 	if readErr != nil {
 		return iamPolicy{}, readErr
 	}
@@ -1325,7 +1325,7 @@ func (client *IAMClient) rollbackBindings(ctx context.Context, command commandCo
 			continue
 		}
 		email := account.Email
-		removed, err := client.removePolicyBindings(ctx, iamServiceAccountPolicyGetArguments(command, email), func(path string) iamCommand {
+		removed, err := client.removePolicyBindings(ctx, client.legacyPolicyReader(iamServiceAccountPolicyGetArguments(command, email)), func(path string) iamCommand {
 			return iamServiceAccountPolicySetArguments(command, email, path)
 		}, documentPrefix+"-"+iamDocumentToken(email), specs, authorize)
 		if err != nil {
@@ -1336,7 +1336,7 @@ func (client *IAMClient) rollbackBindings(ctx context.Context, command commandCo
 	subnetSpecs := iamBindingsForTarget(record.AddedBindings, IAMBindingTargetSubnetwork)
 	if len(subnetSpecs) > 0 {
 		removed, err := client.removePolicyBindings(ctx,
-			iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region()),
+			client.legacyPolicyReader(iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region())),
 			func(path string) iamCommand {
 				return iamSubnetworkPolicySetArguments(command, desired.configuration.Subnet(), desired.configuration.Region(), path)
 			}, documentPrefix+"-subnetwork", subnetSpecs, authorize)
@@ -1349,7 +1349,7 @@ func (client *IAMClient) rollbackBindings(ctx context.Context, command commandCo
 	if len(projectSpecs) == 0 {
 		return nil
 	}
-	removed, err := client.removePolicyBindings(ctx, iamProjectPolicyGetArguments(command), func(path string) iamCommand {
+	removed, err := client.removePolicyBindings(ctx, client.projectPolicyReader(command), func(path string) iamCommand {
 		return iamProjectPolicySetArguments(command, path)
 	}, documentPrefix+"-project", projectSpecs, authorize)
 	if err != nil {
@@ -1365,9 +1365,9 @@ func iamAllDesiredBindings(desired IAMIdentitiesDesired) []IAMBindingSpec {
 	return append(all, desired.ServiceAccountBindings...)
 }
 
-func (client *IAMClient) removePolicyBindings(ctx context.Context, get iamCommand, set func(string) iamCommand, documentName string, specs []IAMBindingSpec, authorize func() error) ([]IAMBindingSpec, error) {
+func (client *IAMClient) removePolicyBindings(ctx context.Context, get iamPolicyRead, set func(string) iamCommand, documentName string, specs []IAMBindingSpec, authorize func() error) ([]IAMBindingSpec, error) {
 	for attempt := 1; attempt <= iamEtagAttempts; attempt++ {
-		current, err := client.readPolicy(ctx, get)
+		current, err := get(ctx)
 		if err != nil {
 			return nil, err
 		}

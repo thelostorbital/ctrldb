@@ -155,7 +155,7 @@ func (client *IAMClient) observeT8IdentityState(ctx context.Context, desired IAM
 	testMembers := iamT8TestMembers(desired.Principals)
 	allMembers := iamT8AllMembers(desired.Principals)
 	customRoles := iamT8RoleSet(desired.ProjectBindings, desired.SubnetBindings)
-	project, err := client.readPolicy(ctx, iamProjectPolicyGetArguments(command))
+	project, err := client.readProjectPolicy(ctx, command)
 	if err != nil {
 		return iamT8StatePayload{}, err
 	}

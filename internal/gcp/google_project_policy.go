@@ -69,7 +69,13 @@ func (c *ReadClient) readProjectPolicy(ctx context.Context, common commandContex
 }
 
 func (r *googleIdentityReader) projectPolicy(ctx context.Context, target googleProjectPolicyTarget) ([]byte, error) {
-	if !target.View.valid() {
+	return r.projectPolicyWithLimit(ctx, target, 256<<10)
+}
+
+// The two existing callers have distinct response bounds. Preserve both rather
+// than narrowing IAMClient's policy reconciliation or widening audit reads.
+func (r *googleIdentityReader) projectPolicyWithLimit(ctx context.Context, target googleProjectPolicyTarget, responseLimit int64) ([]byte, error) {
+	if !target.View.valid() || (responseLimit != 256<<10 && responseLimit != iamStdoutLimit) || (responseLimit == iamStdoutLimit && target.View != projectPolicyBindings) {
 		return nil, errIAMParse
 	}
 	creds, err := r.identityCredentials(ctx, target.Identity)
@@ -82,7 +88,7 @@ func (r *googleIdentityReader) projectPolicy(ctx context.Context, target googleP
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleProjectPolicyHTTP{base: r.base, project: identity.Project, view: target.View}
+	transport := &googleProjectPolicyHTTP{base: r.base, project: identity.Project, view: target.View, responseLimit: responseLimit}
 	client, err := httptransport.NewClient(&httptransport.Options{
 		Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:     http.Header{"X-Goog-User-Project": []string{identity.Project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport,
@@ -112,15 +118,16 @@ type googleProjectPolicyRequest struct {
 	} `json:"options"`
 }
 type googleProjectPolicyHTTP struct {
-	base    http.RoundTripper
-	project string
-	view    projectPolicyView
-	raw     []byte
+	base          http.RoundTripper
+	project       string
+	view          projectPolicyView
+	responseLimit int64
+	raw           []byte
 }
 
 func (t *googleProjectPolicyHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("Google project policy transport rejected")
-	if req == nil || req.URL == nil || !t.view.valid() || !runProjectPattern.MatchString(t.project) || req.URL.Scheme != "https" || req.URL.Host != "cloudresourcemanager.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v1/projects/"+t.project+":getIamPolicy" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil {
+	if (t.responseLimit != 0 && t.responseLimit != 256<<10 && t.responseLimit != iamStdoutLimit) || (t.responseLimit == iamStdoutLimit && t.view != projectPolicyBindings) || req == nil || req.URL == nil || !t.view.valid() || !runProjectPattern.MatchString(t.project) || req.URL.Scheme != "https" || req.URL.Host != "cloudresourcemanager.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v1/projects/"+t.project+":getIamPolicy" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil {
 		return nil, invalid
 	}
 	q := req.URL.Query()
@@ -142,13 +149,19 @@ func (t *googleProjectPolicyHTTP) RoundTrip(req *http.Request) (*http.Response, 
 		}
 		return nil, invalid
 	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, (256<<10)+1))
+	limit := t.responseLimit
+	if limit == 0 {
+		limit = 256 << 10
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	_ = response.Body.Close()
-	if err != nil || len(raw) > 256<<10 || req.Context().Err() != nil {
+	if err != nil || int64(len(raw)) > limit || req.Context().Err() != nil {
 		return nil, invalid
 	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		if t.view.validate(raw) != nil {
+		// IAMClient applies its original parser after this read. Audit and
+		// inheritance retain their stricter size/cardinality validation here.
+		if limit != iamStdoutLimit && t.view.validate(raw) != nil {
 			return nil, invalid
 		}
 		t.raw = raw

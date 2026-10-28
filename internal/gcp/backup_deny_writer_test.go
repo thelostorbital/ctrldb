@@ -16,7 +16,7 @@ import (
 func TestGoogleBackupDenyWriterPreservesBrackets(t *testing.T) {
 	var original BackupDenyObservation
 	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "replacement", "late replacement", "late etag", "disabled", "forbidden", "absent"} {
+		for _, fault := range []string{"none", "replacement", "late replacement", "late etag", "disabled", "forbidden", "absent", "user key", "late key", "key failure", "late key failure"} {
 			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
 				c, sdk := testReadClient(t, "valid", 5*time.Second)
 				if e := os.Mkdir(filepath.Join(sdk, "responses"), 0700); e != nil {
@@ -33,6 +33,18 @@ func TestGoogleBackupDenyWriterPreservesBrackets(t *testing.T) {
 				policyRaw, _ := json.Marshal(backupPolicyResponse(t, policy))
 				scriptResponse(t, sdk, "iam_policies_get_"+request.PolicyID, string(policyRaw), 0)
 				scriptResponse(t, sdk, "iam_service-accounts_keys_list", "[]", 0)
+				userKey := `[{"name":"projects/example-project/serviceAccounts/fixture/keys/key","keyType":"USER_MANAGED"}]`
+				switch fault {
+				case "user key":
+					scriptResponse(t, sdk, "iam_service-accounts_keys_list", userKey, 0)
+				case "late key":
+					scriptResponseSequence(t, sdk, "iam_service-accounts_keys_list", "[]", userKey)
+				case "key failure":
+					scriptResponse(t, sdk, "iam_service-accounts_keys_list", "", 1)
+				case "late key failure":
+					scriptResponseSequence(t, sdk, "iam_service-accounts_keys_list", "[]", "[]")
+					scriptResponse(t, sdk, "iam_service-accounts_keys_list.2", "", 1)
+				}
 				writer := request.Writer
 				if fault == "replacement" {
 					writer.UniqueID = "223456789012345678901"
@@ -58,7 +70,7 @@ func TestGoogleBackupDenyWriterPreservesBrackets(t *testing.T) {
 				if strings.HasPrefix(fault, "late ") {
 					c.reuseIdentities()
 				}
-				metadataCalls, policyCalls := 0, 0
+				metadataCalls, policyCalls, keyCalls := 0, 0, 0
 				if native {
 					r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", "operator@example.invalid"), identityProjectFixture, 200)
 					base := r.base
@@ -72,6 +84,18 @@ func TestGoogleBackupDenyWriterPreservesBrackets(t *testing.T) {
 					r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						raw, code := "", 200
 						switch {
+						case req.URL.Host == "iam.googleapis.com" && strings.HasSuffix(req.URL.Path, "/keys"):
+							keyCalls++
+							if req.URL.Path != "/v1/projects/example-project/serviceAccounts/"+request.Writer.Email+"/keys" || req.URL.Query().Get("fields") != googleIAMKeysProjection || req.URL.Query().Get("keyTypes") != "USER_MANAGED" || keyCalls > 2 || keyCalls != metadataCalls {
+								t.Fatal("unsafe key dispatch or metadata order")
+							}
+							raw = `{}`
+							if fault == "user key" || (fault == "late key" && keyCalls == 2) {
+								raw = `{"keys":` + userKey + `}`
+							}
+							if fault == "key failure" || (fault == "late key failure" && keyCalls == 2) {
+								code = 503
+							}
 						case req.URL.Host == "iam.googleapis.com" && strings.HasPrefix(req.URL.Path, "/v1/"):
 							metadataCalls++
 							if req.URL.Path != "/v1/projects/example-project/serviceAccounts/"+request.Writer.Email || req.URL.Query().Get("fields") != googleIAMAccountProjection || metadataCalls > 2 {
@@ -125,14 +149,20 @@ func TestGoogleBackupDenyWriterPreservesBrackets(t *testing.T) {
 				if strings.HasPrefix(fault, "late ") {
 					wantMetadata, wantKeys, wantPolicy = 2, 1, 1
 				}
+				if fault == "user key" || fault == "key failure" {
+					wantKeys = 1
+				}
+				if fault == "late key" || fault == "late key failure" {
+					wantKeys = 2
+				}
 				if native {
-					if metadataCalls != wantMetadata || policyCalls != wantPolicy || strings.Contains(log, "iam service-accounts describe") {
+					if metadataCalls != wantMetadata || policyCalls != wantPolicy || keyCalls != wantKeys || strings.Contains(log, "iam service-accounts describe") || strings.Contains(log, "iam service-accounts keys list") {
 						t.Fatal("metadata bracket or fallback changed")
 					}
 				} else if strings.Count(log, "iam service-accounts describe") != wantMetadata {
 					t.Fatal("writer metadata was reused")
 				}
-				if strings.Count(log, "iam service-accounts keys list") != wantKeys {
+				if !native && strings.Count(log, "iam service-accounts keys list") != wantKeys {
 					t.Fatal("metadata-before-keys order changed")
 				}
 				for _, mutation := range []string{" create ", " delete ", " update ", " set-iam-policy "} {

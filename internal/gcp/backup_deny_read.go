@@ -32,16 +32,7 @@ func (client *ReadClient) ObserveBackupDeny(ctx context.Context, account string,
 		if err := client.verifyBackupWriterAccount(ctx, common, request.Writer); err != nil {
 			return err
 		}
-		command := iamServiceAccountKeysArguments(common, request.Writer.Email)
-		raw, err := client.run(ctx, command.schema, command.arguments)
-		if err != nil {
-			return errBackupDeny
-		}
-		count, err := iamParseUserManagedKeyCount(raw)
-		if err != nil || count != 0 {
-			return errBackupDeny
-		}
-		return nil
+		return client.verifyBackupWriterKeys(ctx, common, request.Writer.Email)
 	}
 	if checkWriter() != nil {
 		return BackupDenyObservation{}, errBackupDeny

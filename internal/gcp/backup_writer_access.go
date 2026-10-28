@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/runner"
 	"net/url"
 	"slices"
 	"strings"
@@ -311,7 +312,12 @@ func (reader backupAccessReader) readBackupWriterDecision(ctx context.Context, p
 		return fail()
 	}
 	target := sdkBackupDenyAccessTarget{sdkIAMContextTarget: sdkIAMContextTarget{Account: reader.common.account, Project: reader.common.project, ProjectNumber: reader.common.projectNumber, Probe: probe.Probe}, PolicyName: ownPolicy.Name(), OtherPolicyName: otherPolicy.Name()}
-	raw, err := reader.client.boundary.runSDKBackupDenyAccess(ctx, reader.request, reader.runtime, target)
+	var raw runner.Result
+	if reader.client.googleIdentity != nil {
+		raw, err = reader.googleBackupDenyAccess(ctx, target)
+	} else {
+		raw, err = reader.client.boundary.runSDKBackupDenyAccess(ctx, reader.request, reader.runtime, target)
+	}
 	if err != nil || ctx.Err() != nil || raw.Stderr.String() != "" {
 		return fail()
 	}

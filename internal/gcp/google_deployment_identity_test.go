@@ -30,7 +30,7 @@ func deploymentIdentityReaderFixture(t *testing.T, account string, service http.
 func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testing.T) {
 	var baseline string
 	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "late numeric ID", "late etag", "late OAuth ID", "late description", "disabled", "malformed", "empty", "null", "duplicate", "unknown", "forbidden"} {
+		for _, fault := range []string{"none", "late numeric ID", "late etag", "late OAuth ID", "late description", "disabled", "malformed", "empty", "null", "duplicate", "unknown", "forbidden", "late key", "key denied", "key malformed"} {
 			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
 				target, raw := identityTargetFixture(t)
 				original, err := parseProvisionedIdentity(raw, target)
@@ -60,8 +60,25 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 				case "unknown":
 					first = strings.Replace(first, `"etag":`, `"unexpected":true,"etag":`, 1)
 				}
-				calls := 0
+				calls, keyCalls := 0, 0
 				reader := deploymentIdentityReaderFixture(t, target.Account, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if strings.HasSuffix(req.URL.Path, "/keys") {
+						keyCalls++
+						if calls == 0 || req.URL.Path != "/v1/projects/example-project/serviceAccounts/6001/keys" || req.URL.Query().Get("keyTypes") != "USER_MANAGED" || req.URL.Query().Get("fields") != "keys(name,keyType)" {
+							t.Fatal("unbound or premature key read")
+						}
+						body, code := `{}`, 200
+						if fault == "late key" && keyCalls > 1 {
+							body = `{"keys":[{"name":"projects/example-project/serviceAccounts/6001/keys/foreign","keyType":"USER_MANAGED"}]}`
+						}
+						if fault == "key denied" {
+							body, code = `{"error":{"message":"sensitive provider detail"}}`, 403
+						}
+						if fault == "key malformed" {
+							body = `{"keys":null}`
+						}
+						return inheritedRoleHTTPResponse(req, body, code), nil
+					}
 					calls++
 					if req.Method != "GET" || req.URL.Path != "/v1/projects/example-project/serviceAccounts/6001" || req.URL.Query().Get("fields") != "email,name,projectId,uniqueId,disabled,etag,displayName,description,oauth2ClientId" || req.Header.Get("X-Goog-User-Project") != "example-project" {
 						t.Fatal("numeric incarnation request changed")
@@ -96,6 +113,15 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 					scriptResponseSequence(t, sdk, key, first, second)
 				}
 				scriptResponse(t, sdk, "iam_service-accounts_keys_list", `[]`, 0)
+				if fault == "late key" {
+					scriptResponseSequence(t, sdk, "iam_service-accounts_keys_list", `[]`, `[{"name":"projects/example-project/serviceAccounts/6001/keys/foreign","keyType":"USER_MANAGED"}]`)
+				}
+				if fault == "key denied" {
+					scriptResponse(t, sdk, "iam_service-accounts_keys_list", `denied`, 23)
+				}
+				if fault == "key malformed" {
+					scriptResponse(t, sdk, "iam_service-accounts_keys_list", `null`, 0)
+				}
 				scriptResponse(t, sdk, "iam_service-accounts_get-iam-policy_6001", `{"etag":"ACAB"}`, 0)
 				p := &approvedPrivateNetwork{until: fixedClock().Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}
 				proof, err := p.readIdentityIncarnation(context.Background(), target, original)
@@ -124,9 +150,26 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 				} else if strings.Count(log, "iam service-accounts describe 6001") != want {
 					t.Fatal("legacy freshness changed")
 				}
-				if want == 1 || fault == "forbidden" {
+				if (want == 1 && !strings.HasPrefix(fault, "key ")) || fault == "forbidden" {
 					if strings.Contains(log, "iam service-accounts keys list") || strings.Contains(log, "iam service-accounts get-iam-policy") {
 						t.Fatal("keys/policy read before identity validation")
+					}
+				}
+				if native {
+					if strings.Contains(log, "iam service-accounts keys list") {
+						t.Fatal("legacy key fallback")
+					}
+					wantKeys := 0
+					switch {
+					case fault == "none" || fault == "late key":
+						wantKeys = 2
+					case strings.HasPrefix(fault, "late ") || fault == "key malformed":
+						wantKeys = 1
+					case fault == "key denied":
+						wantKeys = identitySettleAttempts
+					}
+					if keyCalls != wantKeys {
+						t.Fatal("key count/order changed", keyCalls, wantKeys)
 					}
 				}
 				for _, verb := range []string{" create ", " update ", " delete ", " set-iam-policy "} {

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -72,7 +73,7 @@ func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Con
 		if err != nil || got != original {
 			return nil, errIdentityInsert
 		}
-		keys, err := runSettling(ctx, c, p.until, "original identity user keys", iamServiceAccountKeysArguments(common, original.UniqueID).arguments)
+		keys, err := c.readDeploymentIdentityKeys(ctx, common, original.UniqueID, p.until)
 		var keyRows []iamKeyWire
 		if err != nil || decodeNetworkProviderJSON(keys, &keyRows) != nil || keyRows == nil || len(keyRows) != 0 {
 			return nil, errIdentityInsert
@@ -272,8 +273,9 @@ func runSettlingRead(ctx context.Context, c *ReadClient, until time.Time, read f
 				break
 			}
 		}
-		if raw, err = read(ctx); err == nil {
-			return raw, nil
+		// A received but invalid key document is final, like a caller parser rejection.
+		if raw, err = read(ctx); err == nil || errors.Is(err, errGoogleIAMKeysSchema) {
+			return raw, err
 		}
 	}
 	return raw, err

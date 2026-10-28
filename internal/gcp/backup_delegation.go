@@ -70,7 +70,18 @@ func compareBackupDelegation(raw []byte, r BackupConfigurationRequest, operator 
 
 func (client *ReadClient) readBackupDelegation(ctx context.Context, common commandContext, r BackupConfigurationRequest, operator string) (BackupDelegationObservation, error) {
 	// Numeric target prevents resolving an email to a replacement identity.
-	raw, err := client.run(ctx, "BackupTransferDelegation", globalArguments(common, "iam", "service-accounts", "get-iam-policy", r.DR.Writer.UniqueID, "--format=json"))
+	// Delegation is compared across observation brackets; do not reuse the
+	// preceding policy while a long-running operation enables stable reads.
+	if ctx != nil {
+		ctx = withFreshReads(ctx)
+	}
+	var raw []byte
+	var err error
+	if client.googleIdentity != nil {
+		raw, err = client.googleBackupDelegationPolicy(ctx, common, r.DR.Writer.UniqueID)
+	} else {
+		raw, err = client.run(ctx, "BackupTransferDelegation", globalArguments(common, "iam", "service-accounts", "get-iam-policy", r.DR.Writer.UniqueID, "--format=json"))
+	}
 	if err != nil {
 		return BackupDelegationObservation{}, errBackupDeny
 	}

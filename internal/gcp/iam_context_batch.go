@@ -58,6 +58,9 @@ func (r backupAccessReader) readDecisions(ctx context.Context, probes []backupAc
 		return nil, errBackupDeny
 	}
 	raw, err := r.client.reusedRead(ctx, "iam-batch", target, nil, func() (runner.Result, error) {
+		if r.client.googleIdentity != nil {
+			return r.googleContextIAMBatch(ctx, target)
+		}
 		return r.client.boundary.runSDKIAMContextBatch(ctx, r.request, r.runtime, target)
 	})
 	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {

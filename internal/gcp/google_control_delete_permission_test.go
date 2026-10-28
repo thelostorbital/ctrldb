@@ -197,6 +197,7 @@ func TestGoogleControlDeletePermissionHTTPS(t *testing.T) {
 }
 
 func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
+	fastGoogleContextQuota(t)
 	var legacy []byte
 	for _, mode := range []string{"legacy", "google", "missing permission"} {
 		t.Run(mode, func(t *testing.T) {
@@ -218,6 +219,22 @@ func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
 				r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 				base := r.base
 				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "policytroubleshooter.googleapis.com" {
+						var input struct {
+							Tuple googleContextIAMTuple `json:"accessTuple"`
+						}
+						if json.NewDecoder(req.Body).Decode(&input) != nil {
+							t.Fatal("invalid contextual request")
+						}
+						for _, row := range rows {
+							p := row.Target.Probe
+							if p.Permission == input.Tuple.Permission && p.FullResourceName == input.Tuple.Resource && p.ResourceName == input.Tuple.Context.Resource.Name {
+								raw := googleContextProvider(t, row.Target, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
+								return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
+							}
+						}
+						t.Fatal("unexpected contextual probe")
+					}
 					if req.URL.Host != "storage.googleapis.com" {
 						return base.RoundTrip(req)
 					}

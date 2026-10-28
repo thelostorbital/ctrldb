@@ -104,6 +104,11 @@ func (r *googleIdentityReader) contextIAM(ctx context.Context, target sdkIAMCont
 	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
 		return nil, err
 	}
+	var retry googleContextIAMRetry
+	return r.contextIAMWithCredentials(ctx, target, creds, &retry)
+}
+
+func (r *googleIdentityReader) contextIAMWithCredentials(ctx context.Context, target sdkIAMContextTarget, creds *auth.Credentials, retry *googleContextIAMRetry) ([]byte, error) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	transport := &googleContextIAMHTTP{base: r.base, target: target}
 	client, err := httptransport.NewClient(&httptransport.Options{
@@ -123,7 +128,6 @@ func (r *googleIdentityReader) contextIAM(ctx context.Context, target sdkIAMCont
 		Principal: p.Principal, FullResourceName: p.FullResourceName, Permission: p.Permission,
 		ConditionContext: &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaConditionContext{Resource: &troubleshooter.GoogleCloudPolicytroubleshooterIamV3betaConditionContextResource{Name: p.ResourceName, Service: p.ResourceService, Type: p.ResourceType}},
 	}}
-	var retry googleContextIAMRetry
 	for {
 		// Every attempt, including quota retries, shares the SDK workers' pacing.
 		// Waiting is bounded by the caller context, outside the HTTP30s timeout.

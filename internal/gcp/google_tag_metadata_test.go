@@ -240,6 +240,7 @@ func TestGoogleTagMetadataConnectedCanonicalHomeAndDR(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
 			calls := 0
+			bindingStatus := http.StatusOK
 			target, _ := backupTarget(request)
 			key := map[string]string{"name": request.TagKeyID, "parent": "projects/" + request.ProjectNumber, "shortName": target.key, "namespacedName": "example-project/" + target.key, "etag": "fictional-etag", "createTime": "2026-09-18T00:00:00Z", "updateTime": "2026-09-18T00:00:01Z"}
 			value := map[string]string{"name": request.TagValueID, "parent": request.TagKeyID, "shortName": class, "namespacedName": "example-project/" + target.key + "/" + class, "etag": "fictional-etag", "createTime": "2026-09-18T00:00:00Z", "updateTime": "2026-09-18T00:00:01Z"}
@@ -248,6 +249,11 @@ func TestGoogleTagMetadataConnectedCanonicalHomeAndDR(t *testing.T) {
 					return base.RoundTrip(req)
 				}
 				calls++
+				if req.URL.Path == "/v3/tagBindings" {
+					parent := "//storage.googleapis.com/projects/_/buckets/" + target.bucket
+					raw, _ := json.Marshal(map[string]any{"tagBindings": []any{map[string]string{"name": "tagBindings/" + url.PathEscape(parent) + "/" + request.TagValueID, "parent": parent, "tagValue": request.TagValueID}}})
+					return &http.Response{StatusCode: bindingStatus, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(raw))), Request: req}, nil
+				}
 				fields := key
 				if strings.HasPrefix(req.URL.Path, "/v3/tagValues/") {
 					fields = value
@@ -257,11 +263,11 @@ func TestGoogleTagMetadataConnectedCanonicalHomeAndDR(t *testing.T) {
 			})
 			c.googleIdentity = r
 			migrated, e := c.observeBackupTags(context.Background(), common, request)
-			if e != nil || migrated != original || calls != 2 {
+			if e != nil || migrated != original || calls != 3 {
 				t.Fatal("canonical backup observation changed", e)
 			}
 			commands, err := os.ReadFile(filepath.Join(sdk, "commands.log"))
-			if err != nil || strings.Count(string(commands), "tags keys describe") != 1 || strings.Count(string(commands), "tags values describe") != 1 {
+			if err != nil || strings.Count(string(commands), "tags keys describe") != 1 || strings.Count(string(commands), "tags values describe") != 1 || strings.Count(string(commands), "tags bindings list") != 1 {
 				t.Fatal("migrated metadata used legacy fallback", err)
 			}
 			key["parent"] = "projects/foreign-project"
@@ -272,6 +278,15 @@ func TestGoogleTagMetadataConnectedCanonicalHomeAndDR(t *testing.T) {
 			key["purpose"] = "GCE_FIREWALL"
 			if failed, e := c.observeBackupTags(context.Background(), common, request); e == nil || failed != (BackupTagObservation{}) {
 				t.Fatal("specialized tag accepted")
+			}
+			delete(key, "purpose")
+			bindingStatus = http.StatusServiceUnavailable
+			if failed, e := c.observeBackupTags(context.Background(), common, request); e == nil || failed != (BackupTagObservation{}) {
+				t.Fatal("failed binding read accepted")
+			}
+			commands, err = os.ReadFile(filepath.Join(sdk, "commands.log"))
+			if err != nil || strings.Count(string(commands), "tags bindings list") != 1 {
+				t.Fatal("binding failure used legacy fallback", err)
 			}
 		})
 	}

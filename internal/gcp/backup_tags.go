@@ -102,7 +102,7 @@ func (client *ReadClient) observeBackupTags(ctx context.Context, common commandC
 		return BackupTagObservation{}, errBackupDeny
 	}
 	parent := "//storage.googleapis.com/projects/_/buckets/" + target.bucket
-	raw, err := client.run(ctx, "BackupTagBindingsV3", globalArguments(common, "resource-manager", "tags", "bindings", "list", "--parent="+parent, "--location="+target.location, "--format=json"))
+	raw, err := client.readTagBindings(ctx, common, target.bucket, target.location)
 	if err != nil {
 		return BackupTagObservation{}, errBackupDeny
 	}

@@ -120,25 +120,19 @@ func (c *ReadClient) readEscrowInheritance(ctx context.Context, common commandCo
 	bindings := make([]escrowScopedBinding, 0)
 	organization := ""
 	for _, a := range before {
-		args := []string{"projects", "get-iam-policy", common.project}
-		switch a.Type {
-		case "folder":
-			args = []string{"resource-manager", "folders", "get-iam-policy", a.ID}
-		case "organization":
-			args = []string{"organizations", "get-iam-policy", a.ID}
-			organization = a.ID
-		}
 		// Audit configs are independently verified by the audit observer. Include
 		// complete bindings, including conditions, and the policy revision here.
-		args = append(args, "--format=json(bindings,etag,version)")
 		var raw []byte
 		switch a.Type {
 		case "project":
 			raw, err = c.readProjectPolicy(ctx, common, projectPolicyBindings)
 		case "organization":
+			organization = a.ID
 			raw, err = c.readOrganizationPolicy(ctx, common, a.ID, projectPolicyBindings)
+		case "folder":
+			raw, err = c.readFolderPolicy(ctx, common, a.ID, projectPolicyBindings)
 		default:
-			raw, err = c.run(ctx, "EscrowInheritedPolicy", globalArguments(common, args...))
+			return invalid, errEscrowInheritance
 		}
 		if err != nil {
 			return invalid, err

@@ -187,22 +187,16 @@ func (client *ReadClient) readAuditSnapshot(ctx context.Context, common commandC
 	}
 	policies := make([]backupAuditPolicy, 0, len(before))
 	for _, ancestor := range before {
-		args := []string{"projects", "get-iam-policy", common.project}
-		switch ancestor.Type {
-		case "folder":
-			args = []string{"resource-manager", "folders", "get-iam-policy", ancestor.ID}
-		case "organization":
-			args = []string{"organizations", "get-iam-policy", ancestor.ID}
-		}
-		args = append(args, "--format=json(etag,auditConfigs)")
 		var raw []byte
 		switch ancestor.Type {
 		case "project":
 			raw, err = client.readProjectPolicy(ctx, common, projectPolicyAudit)
 		case "organization":
 			raw, err = client.readOrganizationPolicy(ctx, common, ancestor.ID, projectPolicyAudit)
+		case "folder":
+			raw, err = client.readFolderPolicy(ctx, common, ancestor.ID, projectPolicyAudit)
 		default:
-			raw, err = client.run(ctx, "BackupAuditPolicy", globalArguments(common, args...))
+			return "", errBackupDeny
 		}
 		if err != nil {
 			return "", errBackupDeny

@@ -363,7 +363,13 @@ func (p *approvedPrivateNetwork) prepareBackupTarget(ctx context.Context, common
 }
 
 func (p *approvedPrivateNetwork) backupTagAbsent(ctx context.Context, common commandContext, group, parent, short string) error {
-	raw, err := p.owner.store.read.run(ctx, "backup tag absence", globalArguments(common, "resource-manager", "tags", group, "list", "--parent="+parent, "--format=json(name,shortName)"))
+	var raw []byte
+	var err error
+	if group == "keys" {
+		raw, err = p.owner.store.read.readBackupTagKeys(ctx, common, parent, false)
+	} else {
+		raw, err = p.owner.store.read.run(ctx, "backup tag absence", globalArguments(common, "resource-manager", "tags", group, "list", "--parent="+parent, "--format=json(name,shortName)"))
+	}
 	var rows []struct {
 		Name      string `json:"name"`
 		ShortName string `json:"shortName"`
@@ -493,7 +499,13 @@ func (p *approvedPrivateNetwork) verifyBackupTarget(ctx context.Context, common 
 		// Absence was proven before the single dispatch; the only matching
 		// short name created inside this window is the original resource.
 		raw, err := pollBackup(ctx, func() ([]byte, error) {
-			raw, err := c.run(ctx, "original backup tag", globalArguments(common, "resource-manager", "tags", group, "list", "--parent="+parent, "--format=json(name,shortName,createTime)"))
+			var raw []byte
+			var err error
+			if group == "keys" {
+				raw, err = c.readBackupTagKeys(ctx, common, parent, true)
+			} else {
+				raw, err = c.run(ctx, "original backup tag", globalArguments(common, "resource-manager", "tags", group, "list", "--parent="+parent, "--format=json(name,shortName,createTime)"))
+			}
 			var rows []struct {
 				Name       string    `json:"name"`
 				ShortName  string    `json:"shortName"`

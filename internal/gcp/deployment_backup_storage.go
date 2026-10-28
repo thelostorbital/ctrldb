@@ -326,7 +326,7 @@ func (p *approvedPrivateNetwork) prepareBackupTarget(ctx context.Context, common
 		if _, err := p.readOriginalBackupBucket(ctx, common, class); err != nil {
 			return err
 		}
-		raw, err := c.run(ctx, "backup tag binding absence", globalArguments(common, "resource-manager", "tags", "bindings", "list", "--parent="+body.Parent, "--location="+body.Location, "--format=json"))
+		raw, err := c.readTagBindings(withFreshReads(ctx), common, original.Identity.Name, body.Location)
 		var rows []json.RawMessage
 		if err != nil || decodeNetworkProviderJSON(raw, &rows) != nil || rows == nil || len(rows) != 0 {
 			return errDeploymentBackupStorage

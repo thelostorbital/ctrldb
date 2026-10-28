@@ -215,7 +215,7 @@ func (p *approvedPrivateNetwork) verifyFirewallReadback(ctx context.Context, s f
 		if ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
 			return nil, errFirewallInsert
 		}
-		raw, readErr := c.run(ctx, "original administrative firewall", globalArguments(common, "compute", "firewall-rules", "describe", s.firewallID, "--format=json("+provisionedFirewallFields+")"))
+		raw, readErr := c.readOriginalFirewall(ctx, common, s.firewallID)
 		if readErr != nil {
 			return nil, readErr
 		}

@@ -5,7 +5,7 @@ package gcp
 
 import "context"
 
-// ObserveBackupDeny reads the exact policy through the pinned SDK, checks its
+// ObserveBackupDeny reads the exact policy through the selected transport, checks its
 // original UID and template, and brackets it with keyless writer-incarnation
 // and direct tag-binding checks. This is only one part of protection discovery: bucket
 // settings, allow policies and effective/live permission proofs are separate.
@@ -56,8 +56,7 @@ func (client *ReadClient) ObserveBackupDeny(ctx context.Context, account string,
 	if err != nil {
 		return BackupDenyObservation{}, errBackupDeny
 	}
-	args := globalArguments(common, "iam", "policies", "get", request.PolicyID, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json")
-	raw, err := client.run(ctx, "IAMBackupDenyPolicyV2", args)
+	raw, err := client.readBackupDenyPolicy(ctx, common, request.PolicyID)
 	if err != nil {
 		return BackupDenyObservation{}, errBackupDeny
 	}

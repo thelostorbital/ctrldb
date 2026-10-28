@@ -107,7 +107,7 @@ func (client *ReadClient) readBackupConfigurationBucket(ctx context.Context, com
 	if err != nil {
 		return backupConfigurationBucket{}, err
 	}
-	raw, err = client.run(ctx, "IAMBackupDenyPolicyV2", globalArguments(common, "iam", "policies", "get", r.PolicyID, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json"))
+	raw, err = client.readBackupDenyPolicy(ctx, common, r.PolicyID)
 	if err != nil {
 		return backupConfigurationBucket{}, errBackupDeny
 	}

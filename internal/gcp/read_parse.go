@@ -516,7 +516,7 @@ func (client *ReadClient) readSchedulerJobs(ctx context.Context, command command
 }
 
 func (client *ReadClient) readAPIs(ctx context.Context, command commandContext, required []string) ([]observation.APIService, error) {
-	data, err := client.run(ctx, schemaAPIs, globalArguments(command, "services", "list", "--enabled", "--format=json(config.name,state)"))
+	data, err := client.enabledServices(ctx, command)
 	if err != nil {
 		return nil, err
 	}

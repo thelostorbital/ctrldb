@@ -69,20 +69,35 @@ func googleIdentityFailure(kind ReadFailureKind) error {
 // Userinfo is an OAuth API, not a quota-consuming Cloud API. It shares the
 // selected token provider but must not receive the Cloud quota-project header.
 func (r *googleIdentityReader) Read(ctx context.Context, target googleIdentityTarget) (googleProjectIdentity, error) {
-	fail := func(kind ReadFailureKind) (googleProjectIdentity, error) {
-		return googleProjectIdentity{}, googleIdentityFailure(kind)
+	creds, err := r.identityCredentials(ctx, target)
+	if err != nil {
+		return googleProjectIdentity{}, err
 	}
+	defer r.closeIdle()
+	return r.readWithCredentials(ctx, target, creds)
+}
+
+// identityCredentials and readWithCredentials let another read-only API use
+// exactly the credential object whose principal and project were verified.
+// Reloading ADC between verification and dispatch could select another user.
+func (r *googleIdentityReader) identityCredentials(ctx context.Context, target googleIdentityTarget) (*auth.Credentials, error) {
 	if r == nil || r.base == nil || r.closeIdle == nil || ctx == nil || ctx.Err() != nil {
-		return fail(ReadFailureInvalid)
+		return nil, googleIdentityFailure(ReadFailureInvalid)
 	}
 	if !iamHumanAccountPattern.MatchString(target.Account) || !runProjectPattern.MatchString(target.Project) ||
 		(target.ProjectNumber != "" && !iamUniqueIDPattern.MatchString(target.ProjectNumber)) {
-		return fail(ReadFailureIdentity)
+		return nil, googleIdentityFailure(ReadFailureIdentity)
 	}
-	defer r.closeIdle()
 	creds, err := r.credentials(target)
 	if err != nil || ctx.Err() != nil {
-		return fail(ReadFailureIdentity)
+		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	return creds, nil
+}
+
+func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target googleIdentityTarget, creds *auth.Credentials) (googleProjectIdentity, error) {
+	fail := func(kind ReadFailureKind) (googleProjectIdentity, error) {
+		return googleProjectIdentity{}, googleIdentityFailure(kind)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	makeClient := func(kind string) (*http.Client, error) {

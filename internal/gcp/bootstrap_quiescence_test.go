@@ -113,10 +113,11 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			reader, counts := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), identityProjectFixture, 200)
+			servicePagesFixture(t, reader, []string{`{"services":[` + googleServiceItem("compute.googleapis.com") + `,` + googleServiceItem("iam.googleapis.com") + `]}`}, nil)
 			base := reader.base
 			reader.base = identityRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 				response, err := base.RoundTrip(request)
-				if err == nil && request.URL.Host == "cloudresourcemanager.googleapis.com" && counts[2] == 2 {
+				if err == nil && request.URL.Host == "cloudresourcemanager.googleapis.com" && counts[2] == 3 {
 					response.StatusCode = status
 				}
 				return response, err
@@ -135,12 +136,12 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			} else if err == nil || value.Sealed() {
 				t.Fatal("failed project read sealed activity")
 			}
-			if counts[2] != 2 {
-				t.Fatalf("official project calls=%d want=2", counts[2])
+			if counts[2] != 3 {
+				t.Fatalf("official project calls=%d want=3", counts[2])
 			}
 			for _, command := range commandLog(t, sdk) {
-				if strings.HasPrefix(command, "projects describe ") {
-					t.Fatal("legacy project API dispatched")
+				if strings.HasPrefix(command, "projects describe ") || strings.HasPrefix(command, "services list ") {
+					t.Fatal("legacy project/service API dispatched")
 				}
 				if status != 200 && (strings.HasPrefix(command, "compute operations ") || strings.HasPrefix(command, "run jobs executions ")) {
 					t.Fatal("continued after failed project identity")

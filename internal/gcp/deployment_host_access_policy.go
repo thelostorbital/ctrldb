@@ -17,7 +17,7 @@ func (p *approvedPrivateNetwork) prepareHostRole(ctx context.Context, common com
 	if json.Unmarshal(r.Body, &s.roleRequest) != nil {
 		return errHostAccess
 	}
-	raw, err := p.owner.store.read.run(ctx, "host role absence", globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,etag,deleted)"))
+	raw, err := p.owner.store.read.customRolesWithEtags(ctx, common)
 	var rows []struct {
 		Name    string `json:"name"`
 		Etag    string `json:"etag"`

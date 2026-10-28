@@ -11,17 +11,39 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"cloud.google.com/go/auth"
 	"cloud.google.com/go/auth/httptransport"
 	"github.com/thelostorbital/ctrldb/internal/runner"
+	"google.golang.org/api/googleapi"
 	iam "google.golang.org/api/iam/v1"
 	"google.golang.org/api/option"
 )
 
 const googleRolesProjection = "roles(name,deleted),nextPageToken"
+const googleRolesEtagsProjection = "roles(name,etag,deleted),nextPageToken"
+
+type googleRoleListWire struct {
+	Name    string `json:"name"`
+	Deleted bool   `json:"deleted"`
+	Etag    string `json:"etag,omitempty"`
+}
+
+// Creation admission requires a fresh list, including deleted roles and etags.
+func (c *ReadClient) customRolesWithEtags(ctx context.Context, common commandContext) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, googleRolesFailure()
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, "custom role absence", globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,etag,deleted)"))
+	}
+	return c.googleIdentity.customRoleDocuments(bounded, googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, true)
+}
 
 func googleRolesFailure() error {
 	return &ReadError{kind: ReadFailureSchema, source: schemaRoles}
@@ -45,6 +67,10 @@ func (c *ReadClient) customRoles(ctx context.Context, common commandContext) ([]
 }
 
 func (r *googleIdentityReader) customRoles(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+	return r.customRoleDocuments(ctx, target, false)
+}
+
+func (r *googleIdentityReader) customRoleDocuments(ctx context.Context, target googleIdentityTarget, includeEtags bool) ([]byte, error) {
 	creds, err := r.identityCredentials(ctx, target)
 	if err != nil {
 		return nil, err
@@ -56,7 +82,7 @@ func (r *googleIdentityReader) customRoles(ctx context.Context, target googleIde
 	}
 	parent := "projects/" + identity.Project
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleRolesHTTP{base: r.base, parent: parent}
+	transport := &googleRolesHTTP{base: r.base, parent: parent, includeEtags: includeEtags}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -76,10 +102,10 @@ func (r *googleIdentityReader) customRoles(ctx context.Context, target googleIde
 	// any partial failure discard the entire observation.
 	seenTokens := map[string]bool{"": true}
 	seenRoles := map[string]bool{}
-	values := make([]roleWire, 0)
+	values := make([]googleRoleListWire, 0)
 	token := ""
 	for {
-		page, err := client.Projects.Roles.List(parent).PageSize(300).ShowDeleted(true).View("BASIC").PageToken(token).Fields(googleRolesProjection).Context(ctx).Do()
+		page, err := client.Projects.Roles.List(parent).PageSize(300).ShowDeleted(true).View("BASIC").PageToken(token).Fields(googleapi.Field(transport.projection())).Context(ctx).Do()
 		if err != nil || page == nil || ctx.Err() != nil {
 			return nil, googleRolesFailure()
 		}
@@ -88,7 +114,11 @@ func (r *googleIdentityReader) customRoles(ctx context.Context, target googleIde
 				return nil, googleRolesFailure()
 			}
 			seenRoles[item.Name] = true
-			values = append(values, roleWire{Name: item.Name, Deleted: item.Deleted})
+			value := googleRoleListWire{Name: item.Name, Deleted: item.Deleted}
+			if includeEtags {
+				value.Etag = item.Etag
+			}
+			values = append(values, value)
 		}
 		if page.NextPageToken == "" {
 			break
@@ -111,20 +141,31 @@ func (r *googleIdentityReader) customRoles(ctx context.Context, target googleIde
 // precedes the generated client's permissive JSON decoder. Total response
 // bytes across pages retain the old process output bound.
 type googleRolesHTTP struct {
-	base   http.RoundTripper
-	parent string
-	bytes  int64
+	includeEtags bool
+	base         http.RoundTripper
+	parent       string
+	bytes        int64
+}
+
+func (t *googleRolesHTTP) projection() string {
+	if t.includeEtags {
+		return googleRolesEtagsProjection
+	}
+	return googleRolesProjection
 }
 
 func (t *googleRolesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
 	invalid := errors.New("Google custom-role transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "iam.googleapis.com" ||
 		request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != "/v1/"+t.parent+"/roles" || request.Method != http.MethodGet ||
-		(request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {
+		(request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
 		return nil, invalid
 	}
-	query := request.URL.Query()
-	if query.Get("pageSize") != "300" || query.Get("showDeleted") != "true" || query.Get("view") != "BASIC" || query.Get("fields") != googleRolesProjection || query.Get("alt") != "json" || query.Get("prettyPrint") != "false" {
+	query, queryErr := url.ParseQuery(request.URL.RawQuery)
+	if queryErr != nil {
+		return nil, invalid
+	}
+	if query.Get("pageSize") != "300" || query.Get("showDeleted") != "true" || query.Get("view") != "BASIC" || query.Get("fields") != t.projection() || query.Get("alt") != "json" || query.Get("prettyPrint") != "false" {
 		return nil, invalid
 	}
 	for key, values := range query {
@@ -164,8 +205,16 @@ func (t *googleRolesHTTP) RoundTrip(request *http.Request) (*http.Response, erro
 			}
 		}
 		for _, rawRole := range page.Roles {
-			var role roleWire
-			if decodeVersionJSON(rawRole, &role) != nil || !strings.HasPrefix(role.Name, t.parent+"/roles/") {
+			var role googleRoleListWire
+			var decodeErr error
+			if t.includeEtags {
+				decodeErr = decodeVersionJSON(rawRole, &role)
+			} else {
+				var original roleWire
+				decodeErr = decodeVersionJSON(rawRole, &original)
+				role.Name, role.Deleted = original.Name, original.Deleted
+			}
+			if decodeErr != nil || !strings.HasPrefix(role.Name, t.parent+"/roles/") {
 				return nil, invalid
 			}
 			var fields map[string]json.RawMessage

@@ -331,8 +331,25 @@ func (client *ReadClient) readFirewalls(ctx context.Context, command commandCont
 }
 
 func (client *ReadClient) readInstances(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	return client.readZonalResources(ctx, command, schemaInstances, observation.ResourceInstance, []string{"compute", "instances", "list", "--format=json(name,zone,selfLink)"})
+	data, err := client.googleInstances(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	var wire []namedZonalWire
+	if err := decodeStrictJSON(data, &wire); err != nil {
+		return nil, sourceError(schemaInstances, err)
+	}
+	result := make([]observation.Resource, 0, len(wire))
+	for _, item := range wire {
+		location, locationOK := normalizeComputeLocation(item.Zone, command.project, "zones")
+		if !locationOK {
+			return nil, sourceError(schemaInstances, errInvalidJSON)
+		}
+		result = append(result, resource(command.project, observation.ResourceInstance, item.Name, location, item.SelfLink))
+	}
+	return result, nil
 }
+
 func (client *ReadClient) readDisks(ctx context.Context, command commandContext) ([]observation.Resource, error) {
 	data, err := client.run(ctx, schemaDisks, globalArguments(command, "compute", "disks", "list", "--format=json(name,zone,region,selfLink)"))
 	if err != nil {
@@ -579,25 +596,6 @@ func (client *ReadClient) readRegionalResources(ctx context.Context, command com
 	result := make([]observation.Resource, 0, len(wire))
 	for _, item := range wire {
 		location, locationOK := normalizeComputeLocation(item.Region, command.project, "regions")
-		if !locationOK {
-			return nil, sourceError(schema, errInvalidJSON)
-		}
-		result = append(result, resource(command.project, kind, item.Name, location, item.SelfLink))
-	}
-	return result, nil
-}
-func (client *ReadClient) readZonalResources(ctx context.Context, command commandContext, schema string, kind observation.ResourceKind, commandParts []string) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schema, globalArguments(command, commandParts...))
-	if err != nil {
-		return nil, err
-	}
-	var wire []namedZonalWire
-	if err := decodeStrictJSON(data, &wire); err != nil {
-		return nil, sourceError(schema, err)
-	}
-	result := make([]observation.Resource, 0, len(wire))
-	for _, item := range wire {
-		location, locationOK := normalizeComputeLocation(item.Zone, command.project, "zones")
 		if !locationOK {
 			return nil, sourceError(schema, errInvalidJSON)
 		}

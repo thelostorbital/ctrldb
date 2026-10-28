@@ -436,7 +436,7 @@ func (client *ReadClient) readServiceAccounts(ctx context.Context, command comma
 }
 
 func (client *ReadClient) readRoles(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaRoles, globalArguments(command, "iam", "roles", "list", "--show-deleted", "--format=json(name,deleted)"))
+	data, err := client.customRoles(ctx, command)
 	if err != nil {
 		return nil, err
 	}

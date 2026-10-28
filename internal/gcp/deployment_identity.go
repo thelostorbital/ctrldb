@@ -145,18 +145,8 @@ func (p *approvedPrivateNetwork) PrepareIdentity(ctx context.Context, scope cont
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	raw, err = c.run(ctx, "deployment identity absence", globalArguments(common, "iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)"))
-	var rows []iamServiceAccountListWire
-	var body provisionedIdentityBody
-	if err != nil || decodeNetworkProviderJSON(raw, &rows) != nil || !backupAuditExactJSON(raw, "email projectId uniqueId") || rows == nil || json.Unmarshal(r.Body, &body) != nil {
-		return nil, time.Time{}, errIdentityInsert
-	}
-	seenNames, seenIDs := map[string]bool{}, map[string]bool{}
-	for _, v := range rows {
-		if v.ProjectID != scope.Project || v.Email == "" || iamContainsControlOrSpace(v.Email) || seenNames[v.Email] || seenIDs[v.UniqueID] || !iamUniqueIDPattern.MatchString(v.UniqueID) || v.Email == body.AccountID+"@"+scope.Project+".iam.gserviceaccount.com" {
-			return nil, time.Time{}, errIdentityInsert
-		}
-		seenNames[v.Email], seenIDs[v.UniqueID] = true, true
+	if err := c.deploymentIdentityAbsent(ctx, common, r.Body); err != nil {
+		return nil, time.Time{}, err
 	}
 	second, err := reader.readDecision(ctx, probe)
 	if err != nil {
@@ -279,4 +269,22 @@ func runSettlingRead(ctx context.Context, c *ReadClient, until time.Time, read f
 		}
 	}
 	return raw, err
+}
+
+// Check fresh project-wide account discovery before authorizing identity creation.
+func (c *ReadClient) deploymentIdentityAbsent(ctx context.Context, common commandContext, bodyRaw []byte) error {
+	raw, err := c.serviceAccounts(withFreshReads(ctx), common)
+	var rows []iamServiceAccountListWire
+	var body provisionedIdentityBody
+	if err != nil || decodeNetworkProviderJSON(raw, &rows) != nil || !backupAuditExactJSON(raw, "email projectId uniqueId") || rows == nil || json.Unmarshal(bodyRaw, &body) != nil {
+		return errIdentityInsert
+	}
+	seenNames, seenIDs := map[string]bool{}, map[string]bool{}
+	for _, v := range rows {
+		if v.ProjectID != common.project || v.Email == "" || iamContainsControlOrSpace(v.Email) || seenNames[v.Email] || seenIDs[v.UniqueID] || !iamUniqueIDPattern.MatchString(v.UniqueID) || v.Email == body.AccountID+"@"+common.project+".iam.gserviceaccount.com" {
+			return errIdentityInsert
+		}
+		seenNames[v.Email], seenIDs[v.UniqueID] = true, true
+	}
+	return nil
 }

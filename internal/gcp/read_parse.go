@@ -260,7 +260,7 @@ func (client *ReadClient) readNetworks(ctx context.Context, command commandConte
 }
 
 func (client *ReadClient) readSubnets(ctx context.Context, command commandContext) ([]observation.SubnetRange, []observation.Resource, error) {
-	data, err := client.run(ctx, schemaSubnets, globalArguments(command, "compute", "networks", "subnets", "list", "--format=json(name,region,ipCidrRange,secondaryIpRanges[].ipCidrRange,selfLink)"))
+	data, err := client.googleSubnets(ctx, command)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -285,7 +285,7 @@ func (client *ReadClient) readSubnets(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readRouters(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaRouters, globalArguments(command, "compute", "routers", "list", "--format=json(name,region,nats[].name,selfLink)"))
+	data, err := client.googleRouters(ctx, command)
 	if err != nil {
 		return nil, err
 	}

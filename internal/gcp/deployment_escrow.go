@@ -363,7 +363,7 @@ func (p *approvedPrivateNetwork) prepareEscrowRole(ctx context.Context, common c
 	if json.Unmarshal(r.Body, &body) != nil || body.RoleID != s.definition.ID || body.Role.Title != s.definition.Title || body.Role.Description != s.definition.Description || body.Role.Stage != s.definition.Stage || !slices.Equal(body.Role.IncludedPermissions, s.definition.Permissions) {
 		return errDeploymentEscrow
 	}
-	raw, err := p.owner.store.read.run(ctx, "escrow writer role absence", globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,etag,deleted)"))
+	raw, err := p.owner.store.read.customRolesWithEtags(ctx, common)
 	var rows []struct {
 		Name    string `json:"name"`
 		Etag    string `json:"etag"`

@@ -16,6 +16,7 @@ import (
 // local and read-only; it must finish before mutation admission/revalidation.
 type sdkRuntime struct {
 	root, python string
+	version      string
 	pythonInfo   os.FileInfo
 }
 
@@ -59,7 +60,7 @@ func discoverSDKRuntime(ctx context.Context, boundary *processBoundary, request 
 		return fail()
 	}
 	info, err := os.Stat(python)
-	runtime := sdkRuntime{root: root, python: python, pythonInfo: info}
+	runtime := sdkRuntime{root: root, python: python, pythonInfo: info, version: wire.Basic.Version}
 	if err != nil || ctx.Err() != nil || !runtime.matches(boundary) {
 		return fail()
 	}

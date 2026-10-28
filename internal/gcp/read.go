@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -77,13 +78,17 @@ func (failure *ReadError) Kind() ReadFailureKind {
 }
 
 type ReadClientOptions struct {
-	GcloudPath     string
-	SearchPath     string
-	Home           string
-	CloudSDKConfig string
-	Locale         string
-	CommandTimeout time.Duration
-	EvidenceTTL    time.Duration
+	// GoogleCredentialsFile explicitly selects the official Go identity reader.
+	// Empty retains the legacy boundary during incremental migration. There is
+	// no runtime fallback when a selected Go reader fails.
+	GoogleCredentialsFile string
+	GcloudPath            string
+	SearchPath            string
+	Home                  string
+	CloudSDKConfig        string
+	Locale                string
+	CommandTimeout        time.Duration
+	EvidenceTTL           time.Duration
 	// PricingEvidenceTTL is the price-quote lifetime; zero uses EvidenceTTL.
 	PricingEvidenceTTL time.Duration
 	Clock              func() time.Time
@@ -95,6 +100,7 @@ type ReadClientOptions struct {
 // ReadClient exposes closed read-only inventory and identity operations. It
 // has no generic command or mutation method.
 type ReadClient struct {
+	googleIdentity *googleIdentityReader
 	boundary       *processBoundary
 	executable     string
 	environment    []runner.EnvironmentVariable
@@ -119,6 +125,9 @@ func (client *ReadClient) pricingLifetime() time.Duration {
 }
 
 func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
+	if options.GoogleCredentialsFile != "" && !filepath.IsAbs(options.GoogleCredentialsFile) {
+		return nil, &ReadError{kind: ReadFailureInvalid, source: "Google credentials selection"}
+	}
 	if options.CommandTimeout <= 0 || options.CommandTimeout > readTimeout ||
 		options.EvidenceTTL <= 0 || options.EvidenceTTL > observation.MaxEvidenceLifetime || options.Clock == nil ||
 		options.PricingEvidenceTTL < 0 || options.PricingEvidenceTTL > observation.MaxPricingEvidenceLifetime || (options.PricingEvidenceTTL > 0 && options.PricingEvidenceTTL < options.EvidenceTTL) {
@@ -140,8 +149,13 @@ func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 	if err != nil {
 		return nil, &ReadError{kind: ReadFailureInvalid, source: "process boundary"}
 	}
+	var identity *googleIdentityReader
+	if options.GoogleCredentialsFile != "" {
+		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
+	}
 	return &ReadClient{
-		boundary: boundary, executable: options.GcloudPath,
+		googleIdentity: identity,
+		boundary:       boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
 		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, runtimes: &sdkRuntimeCache{}, commandTimeout: options.CommandTimeout, clock: options.Clock,
 		sdkWorkers: options.SDKWorkers,
@@ -235,9 +249,9 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 
 // readIdentity verifies SDK compatibility, selected credentials, effective
 // configuration and the authoritative project identity without inventory. One
-// pinned-SDK process reads all four (identity_snapshot.py) instead of four
-// gcloud start-ups; nothing is cached between calls except the re-verified
-// SDK runtime location.
+// selected transport reads the identity snapshot: official Go clients for the
+// CLI, or the legacy SDK boundary during migration. Identity reuse remains
+// explicit and operation-scoped; ordinary reads observe the provider afresh.
 func (client *ReadClient) readIdentity(ctx context.Context, common commandContext) (commandContext, string, error) {
 	runtime, err := client.sdkRuntime(ctx)
 	if err != nil {

@@ -299,7 +299,8 @@ func (run *invocation) readClient(gcloudPath string) (*gcp.ReadClient, error) {
 		sdkConfig = filepath.Join(home, ".config", "gcloud")
 	}
 	client, err := gcp.NewReadClient(gcp.ReadClientOptions{
-		GcloudPath: gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
+		GoogleCredentialsFile: filepath.Join(sdkConfig, "application_default_credentials.json"),
+		GcloudPath:            gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
 		Locale: "C.UTF-8", CommandTimeout: readCommandTimeout, EvidenceTTL: readEvidenceTTL, PricingEvidenceTTL: observation.MaxPricingEvidenceLifetime,
 		Clock: func() time.Time { return run.environment.Now().UTC() },
 		// Persistent SDK read workers stay opt-in until a live apply has run

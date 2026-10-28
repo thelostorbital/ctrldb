@@ -1,0 +1,296 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"cloud.google.com/go/auth"
+	"cloud.google.com/go/auth/credentials"
+	"cloud.google.com/go/auth/httptransport"
+	"github.com/thelostorbital/ctrldb/internal/observation"
+	"github.com/thelostorbital/ctrldb/internal/runner"
+	resourcemanager "google.golang.org/api/cloudresourcemanager/v1"
+	oauth "google.golang.org/api/oauth2/v2"
+	"google.golang.org/api/option"
+)
+
+const googleIdentityLimit = 64 << 10
+
+// This boundary reads only the explicitly selected human and project. It does
+// not discover ambient credentials, impersonate, grant access, or fall back to
+// the SDK. Provider evidence is never cached here; only refreshable credentials
+// for the unchanged, explicitly selected ADC file are retained.
+type googleIdentityReader struct {
+	filename  string
+	base      http.RoundTripper
+	closeIdle func()
+	mu        sync.Mutex
+	digest    [sha256.Size]byte
+	creds     *auth.Credentials
+}
+
+type googleIdentityTarget struct {
+	Account, Project, ProjectNumber string
+}
+
+type googleProjectIdentity struct {
+	Account, Project, ProjectNumber string
+}
+
+func newGoogleIdentityReader(filename string) *googleIdentityReader {
+	transport := &http.Transport{
+		DialContext:       (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2: true, MaxIdleConns: 4, MaxIdleConnsPerHost: 2,
+		IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second, MaxResponseHeaderBytes: googleIdentityLimit,
+	}
+	return &googleIdentityReader{filename: filename, base: transport, closeIdle: transport.CloseIdleConnections}
+}
+
+func googleIdentityFailure(kind ReadFailureKind) error {
+	return &ReadError{kind: kind, source: "GoogleProjectIdentityV1"}
+}
+
+// Userinfo is an OAuth API, not a quota-consuming Cloud API. It shares the
+// selected token provider but must not receive the Cloud quota-project header.
+func (r *googleIdentityReader) Read(ctx context.Context, target googleIdentityTarget) (googleProjectIdentity, error) {
+	fail := func(kind ReadFailureKind) (googleProjectIdentity, error) {
+		return googleProjectIdentity{}, googleIdentityFailure(kind)
+	}
+	if r == nil || r.base == nil || r.closeIdle == nil || ctx == nil || ctx.Err() != nil {
+		return fail(ReadFailureInvalid)
+	}
+	if !iamHumanAccountPattern.MatchString(target.Account) || !runProjectPattern.MatchString(target.Project) ||
+		(target.ProjectNumber != "" && !iamUniqueIDPattern.MatchString(target.ProjectNumber)) {
+		return fail(ReadFailureIdentity)
+	}
+	defer r.closeIdle()
+	creds, err := r.credentials(target)
+	if err != nil || ctx.Err() != nil {
+		return fail(ReadFailureIdentity)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	makeClient := func(kind string) (*http.Client, error) {
+		headers := http.Header{}
+		if kind == "project" {
+			headers.Set("X-Goog-User-Project", target.Project)
+		}
+		client, err := httptransport.NewClient(&httptransport.Options{
+			Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
+			Headers:     headers, DisableTelemetry: true,
+			UniverseDomain: "googleapis.com", Logger: logger,
+			BaseRoundTripper: googleIdentityHTTP{base: r.base, kind: kind, project: target.Project},
+		})
+		if err != nil {
+			return nil, googleIdentityFailure(ReadFailureIdentity)
+		}
+		client.Timeout = 30 * time.Second
+		client.CheckRedirect = noGoogleIdentityRedirect
+		return client, nil
+	}
+	identityHTTP, err := makeClient("identity")
+	if err != nil {
+		return fail(ReadFailureIdentity)
+	}
+	identity, err := oauth.NewService(ctx, option.WithHTTPClient(identityHTTP), option.WithEndpoint("https://www.googleapis.com/"), option.WithLogger(logger))
+	if err != nil {
+		return fail(ReadFailureIdentity)
+	}
+	who, err := identity.Userinfo.Get().Fields("email,verified_email").Context(ctx).Do()
+	if err != nil || ctx.Err() != nil {
+		return fail(ReadFailureIdentity)
+	}
+	if who == nil || who.Email != target.Account || who.VerifiedEmail == nil || !*who.VerifiedEmail {
+		return fail(ReadFailureIdentity)
+	}
+	projectHTTP, err := makeClient("project")
+	if err != nil {
+		return fail(ReadFailureIdentity)
+	}
+	resource, err := resourcemanager.NewService(ctx, option.WithHTTPClient(projectHTTP), option.WithEndpoint("https://cloudresourcemanager.googleapis.com/"), option.WithLogger(logger))
+	if err != nil {
+		return fail(ReadFailureIdentity)
+	}
+	project, err := resource.Projects.Get(target.Project).Fields("projectId,projectNumber,lifecycleState").Context(ctx).Do()
+	if err != nil || ctx.Err() != nil || project == nil || project.ProjectId != target.Project || project.ProjectNumber <= 0 || project.LifecycleState != "ACTIVE" {
+		return fail(ReadFailureIdentity)
+	}
+	number := strconv.FormatInt(project.ProjectNumber, 10)
+	if target.ProjectNumber != "" && target.ProjectNumber != number {
+		return fail(ReadFailureIdentity)
+	}
+	return googleProjectIdentity{Account: who.Email, Project: project.ProjectId, ProjectNumber: number}, nil
+}
+
+func noGoogleIdentityRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func (r *googleIdentityReader) credentials(target googleIdentityTarget) (*auth.Credentials, error) {
+	// Explicit file/target selection must not silently compete with ambient ADC
+	// or a quota override. Neither metadata credentials nor another file is tried.
+	if !filepath.IsAbs(r.filename) || os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" || os.Getenv("GOOGLE_CLOUD_QUOTA_PROJECT") != "" {
+		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	file, err := os.Open(r.filename)
+	if err != nil {
+		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > googleIdentityLimit {
+		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, googleIdentityLimit+1))
+	if err != nil || len(raw) > googleIdentityLimit {
+		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	defer clear(raw)
+	var config struct {
+		Type         string `json:"type"`
+		Account      string `json:"account"`
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+		RefreshToken string `json:"refresh_token"`
+		QuotaProject string `json:"quota_project_id"`
+		Universe     string `json:"universe_domain"`
+	}
+	if decodeVersionJSON(raw, &config) != nil || config.Type != "authorized_user" ||
+		config.ClientID == "" || config.ClientSecret == "" || config.RefreshToken == "" ||
+		config.QuotaProject != target.Project || (config.Account != "" && config.Account != target.Account) ||
+		(config.Universe != "" && config.Universe != "googleapis.com") {
+		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	digest := sha256.Sum256(raw)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.creds != nil && r.digest == digest {
+		return r.creds, nil
+	}
+	client := &http.Client{Transport: googleIdentityHTTP{base: r.base, kind: "token"}, Timeout: 30 * time.Second, CheckRedirect: noGoogleIdentityRedirect}
+	loaded, err := credentials.NewCredentialsFromJSON(credentials.AuthorizedUser, raw, &credentials.DetectOptions{
+		Scopes:   []string{"https://www.googleapis.com/auth/cloud-platform", oauth.UserinfoEmailScope},
+		TokenURL: "https://oauth2.googleapis.com/token", Client: client,
+		DisableAsyncRefresh: true, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	// Retain the official refreshable token provider, not raw credential JSON or
+	// an implicit quota provider. Each Cloud request sets its verified quota.
+	r.creds = auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: loaded.TokenProvider})
+	r.digest = digest
+	return r.creds, nil
+}
+
+// Restrict the credential-bearing transport before network dispatch and bound
+// success/error bodies before official decoders or diagnostics consume them.
+// Generated client methods make one API attempt; no retry loop is added here.
+type googleIdentityHTTP struct {
+	base    http.RoundTripper
+	kind    string
+	project string
+}
+
+func (t googleIdentityHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
+	invalid := errors.New("Google identity transport rejected")
+	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.User != nil || request.URL.Fragment != "" {
+		return nil, invalid
+	}
+	wantHost, wantPath, wantMethod := "", "", http.MethodGet
+	switch t.kind {
+	case "token":
+		wantHost, wantPath, wantMethod = "oauth2.googleapis.com", "/token", http.MethodPost
+	case "identity":
+		wantHost, wantPath = "www.googleapis.com", "/oauth2/v2/userinfo"
+	case "project":
+		wantHost, wantPath = "cloudresourcemanager.googleapis.com", "/v1/projects/"+t.project
+	default:
+		return nil, invalid
+	}
+	if request.Method != wantMethod || request.URL.Host != wantHost || request.URL.EscapedPath() != wantPath ||
+		(request.Host != "" && request.Host != wantHost) || request.Context().Err() != nil {
+		return nil, invalid
+	}
+	response, err := t.base.RoundTrip(request)
+	if err != nil {
+		return nil, invalid
+	}
+	if response == nil || response.Body == nil {
+		return nil, invalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, googleIdentityLimit+1))
+	_ = response.Body.Close()
+	if err != nil || len(raw) > googleIdentityLimit || request.Context().Err() != nil {
+		return nil, invalid
+	}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		var wire any = &map[string]json.RawMessage{}
+		if t.kind == "identity" {
+			wire = &struct {
+				Email         string `json:"email"`
+				VerifiedEmail *bool  `json:"verified_email"`
+			}{}
+		}
+		if t.kind == "project" {
+			// Validate the provider's original decimal representation before
+			// the generated int64 decoder can normalize a noncanonical value.
+			if _, err := verifiedProjectNumber(raw, t.project); err != nil {
+				return nil, invalid
+			}
+			wire = &projectWire{}
+		}
+		if decodeVersionJSON(raw, wire) != nil {
+			return nil, invalid
+		}
+	}
+	response.Body = io.NopCloser(bytes.NewReader(raw))
+	return response, nil
+}
+
+// googleIdentitySnapshot preserves the canonical internal identity envelope.
+// Its version remains the actually discovered SDK version while other reads
+// still use that SDK. Account/project fields are backed by official API reads.
+// Guard-bearing snapshots remain explicitly on their existing IAM boundary.
+func (c *ReadClient) googleIdentitySnapshot(ctx context.Context, runtime sdkRuntime, target sdkIdentitySnapshotTarget) (runner.Result, error) {
+	if c == nil || c.googleIdentity == nil || ctx == nil || !target.valid() || target.Guard != nil || !observation.IsSupportedGcloudVersion(runtime.version) || !runtime.matches(c.boundary) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return runner.Result{}, googleIdentityFailure(ReadFailureInvalid)
+	}
+	bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+	defer cancel()
+	// SDK files can be updated without replacing the launcher or interpreter.
+	// The former Python snapshot read its version afresh; preserve that evidence
+	// until all remaining SDK callers migrate. This is local runtime discovery,
+	// not a legacy API fallback.
+	currentRuntime, err := discoverSDKRuntime(bounded, c.boundary, c.identitySnapshotRequest())
+	if err != nil || currentRuntime.root != runtime.root || currentRuntime.python != runtime.python || !os.SameFile(currentRuntime.pythonInfo, runtime.pythonInfo) {
+		return runner.Result{}, googleIdentityFailure(ReadFailureUnsupported)
+	}
+	identity, err := c.googleIdentity.Read(bounded, googleIdentityTarget{Account: target.Account, Project: target.Project})
+	if err != nil {
+		return runner.Result{}, err
+	}
+	raw, err := json.Marshal(map[string]any{
+		"version":       map[string]string{"Google Cloud SDK": currentRuntime.version},
+		"accounts":      []map[string]string{{"account": identity.Account}},
+		"configuration": map[string]any{"core": map[string]string{"account": identity.Account, "project": identity.Project}, "auth": map[string]string{"impersonate_service_account": ""}},
+		"project":       projectWire{ProjectID: identity.Project, ProjectNumber: identity.ProjectNumber, LifecycleState: "ACTIVE"},
+	})
+	if err != nil || bounded.Err() != nil {
+		return runner.Result{}, googleIdentityFailure(ReadFailureIdentity)
+	}
+	return runner.Result{Stdout: raw}, nil
+}

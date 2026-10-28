@@ -27,8 +27,9 @@ func (c *ReadClient) identitySnapshotRequest() runner.Request {
 	return runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: readStderrLimit}
 }
 
-// No credential or project result is cached: both sides of a caller's bracket
-// execute a new SDK process and an authenticated project API request.
+// Reads through the selected identity boundary. Ordinary callers observe the
+// provider afresh; long operations may explicitly reuse identity snapshots
+// until a relevant mutation or withFreshReads forces a new observation.
 func (c *ReadClient) readSDKIdentity(ctx context.Context, runtime sdkRuntime, common commandContext) (commandContext, string, error) {
 	fail := func() (commandContext, string, error) {
 		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: "SDKIdentitySnapshotV1"}

@@ -124,8 +124,18 @@ func TestGoogleBackupWriterAccountStopsBeforeUnsafeKeys(t *testing.T) {
 				observed.Disabled = true
 			}
 			raw, _ := json.Marshal(observed)
-			calls := 0
+			calls, keyCalls := 0, 0
 			native := inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.Path, "/keys") {
+					keyCalls++
+					if req.Method != "GET" || req.URL.Query().Get("keyTypes") != "USER_MANAGED" || req.URL.Query().Get("fields") != googleIAMKeysProjection {
+						t.Fatal("unsafe key read")
+					}
+					if fault == "key failure" {
+						return inheritedRoleHTTPResponse(req, `{}`, 503), nil
+					}
+					return inheritedRoleHTTPResponse(req, `{"keys":[{"name":"projects/example-project/serviceAccounts/fixture/keys/key","keyType":"USER_MANAGED"}]}`, 200), nil
+				}
 				calls++
 				if req.Method != "GET" || req.URL.Path != "/v1/projects/example-project/serviceAccounts/"+expected.Email {
 					t.Fatal("unexpected account request")
@@ -137,12 +147,6 @@ func TestGoogleBackupWriterAccountStopsBeforeUnsafeKeys(t *testing.T) {
 				return inheritedRoleHTTPResponse(req, string(raw), code), nil
 			}))
 			c.googleIdentity = native.googleIdentity
-			if fault == "user key" {
-				scriptResponse(t, sdk, "iam_service-accounts_keys_list", `[{"name":"projects/example-project/serviceAccounts/fixture/keys/key","keyType":"USER_MANAGED"}]`, 0)
-			}
-			if fault == "key failure" {
-				scriptResponse(t, sdk, "iam_service-accounts_keys_list", "", 1)
-			}
 			got, e := c.readBackupConfigurationBucket(context.Background(), commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}, request.Home, request.HomeBucket, request.HomePolicyUID, c.clock().UTC())
 			if e == nil || got != (backupConfigurationBucket{}) || calls != 1 {
 				log, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
@@ -157,7 +161,7 @@ func TestGoogleBackupWriterAccountStopsBeforeUnsafeKeys(t *testing.T) {
 			if fault == "user key" || fault == "key failure" {
 				wantKeys = 1
 			}
-			if strings.Count(log, "iam service-accounts keys list") != wantKeys || strings.Contains(log, "iam service-accounts describe") || strings.Contains(log, " set-iam-policy ") {
+			if keyCalls != wantKeys || strings.Contains(log, "iam service-accounts keys list") || strings.Contains(log, "iam service-accounts describe") || strings.Contains(log, " set-iam-policy ") {
 				t.Fatal("metadata/key order or mutation changed")
 			}
 		})

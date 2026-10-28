@@ -84,14 +84,8 @@ func (client *ReadClient) readBackupConfigurationBucket(ctx context.Context, com
 	if err := client.verifyBackupWriterAccount(ctx, common, r.Writer); err != nil {
 		return backupConfigurationBucket{}, err
 	}
-	command := iamServiceAccountKeysArguments(common, r.Writer.Email)
-	raw, err = client.run(ctx, command.schema, command.arguments)
-	if err != nil {
-		return backupConfigurationBucket{}, errBackupDeny
-	}
-	count, err := iamParseUserManagedKeyCount(raw)
-	if err != nil || count != 0 {
-		return backupConfigurationBucket{}, errBackupDeny
+	if err := client.verifyBackupWriterKeys(ctx, common, r.Writer.Email); err != nil {
+		return backupConfigurationBucket{}, err
 	}
 	tags, err := client.observeBackupTags(ctx, common, r)
 	if err != nil {

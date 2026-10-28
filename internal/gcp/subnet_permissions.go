@@ -86,9 +86,13 @@ func (c *ReadClient) readSubnetPermissions(ctx context.Context, common commandCo
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return subnetPermissionsWire{}, projectIAMError(ReadFailureProcess)
+	var runtime sdkRuntime
+	if c.googleIdentity == nil {
+		var err error
+		runtime, err = c.sdkRuntime(ctx)
+		if err != nil {
+			return subnetPermissionsWire{}, projectIAMError(ReadFailureProcess)
+		}
 	}
 	previous := started
 	fresh := func() bool {
@@ -104,7 +108,18 @@ func (c *ReadClient) readSubnetPermissions(ctx context.Context, common commandCo
 		if !fresh() {
 			return fail()
 		}
-		raw, err := c.boundary.runSDKSubnetPermissions(ctx, request, runtime, target)
+		var raw runner.Result
+		var err error
+		if c.googleIdentity != nil {
+			bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+			raw.Stdout, err = c.googleIdentity.subnetPermissions(bounded, target, common.projectNumber)
+			if bounded.Err() != nil || len(raw.Stdout) > readStdoutLimit {
+				err = projectIAMError(ReadFailureProcess)
+			}
+			cancel()
+		} else {
+			raw, err = c.boundary.runSDKSubnetPermissions(ctx, request, runtime, target)
+		}
 		if err != nil || raw.Stderr.String() != "" {
 			return subnetPermissionsWire{}, projectIAMError(ReadFailureProcess)
 		}

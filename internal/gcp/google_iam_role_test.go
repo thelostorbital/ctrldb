@@ -1,0 +1,251 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+const googleIAMRoleFixture = `{"name":"projects/example-project/roles/custom","title":"old","description":"prior revision","stage":"GA","etag":"etag-4","includedPermissions":["compute.instances.get"]}`
+
+func TestGoogleIAMRoleObservesEveryRevision(t *testing.T) {
+	for _, raw := range []string{googleIAMRoleFixture, strings.Replace(googleIAMRoleFixture, `"GA"`, `"DISABLED"`, 1), `{"deleted":true,` + googleIAMRoleFixture[1:], strings.Replace(googleIAMRoleFixture, `["compute.instances.get"]`, `[]`, 1)} {
+		t.Run("revision", func(t *testing.T) {
+			calls := 0
+			c := inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.Method != "GET" || req.URL.Query().Get("fields") != googleIAMRoleProjection || req.URL.Path != "/v1/projects/example-project/roles/custom" || req.Header.Get("X-Goog-User-Project") != "example-project" || req.Header.Get("Authorization") != "Bearer fictional-access" {
+					t.Fatal("wrong request")
+				}
+				return inheritedRoleHTTPResponse(req, raw, 200), nil
+			}))
+			client := &IAMClient{googleIdentity: c.googleIdentity, commandTimeout: time.Second}
+			common := commandContext{account: "operator@example.com", project: "example-project"}
+			want, err := iamParseRole([]byte(raw), common.project, "custom")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				got, err := client.describeRole(context.Background(), common, "custom")
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatal("revision changed", err)
+				}
+			}
+			if calls != 2 {
+				t.Fatal("stale reuse")
+			}
+		})
+	}
+}
+
+func TestGoogleIAMRoleRejectsFailureAndInterruption(t *testing.T) {
+	for _, fault := range []string{"unknown", "duplicate", "wrong name", "missing etag", "null", "trailing", "oversize", "forbidden", "absent", "quota", "transient", "redirect", "identity", "canceled", "deadline"} {
+		t.Run(fault, func(t *testing.T) {
+			raw, code, calls := googleIAMRoleFixture, 200, 0
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c := inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				switch fault {
+				case "unknown":
+					raw = `{"future":true,` + raw[1:]
+				case "duplicate":
+					raw = `{"etag":"other",` + raw[1:]
+				case "wrong name":
+					raw = strings.Replace(raw, "/custom", "/foreign", 1)
+				case "missing etag":
+					raw = strings.Replace(raw, `"etag-4"`, `""`, 1)
+				case "null":
+					raw = "null"
+				case "trailing":
+					raw += "{}"
+				case "oversize":
+					raw = strings.Repeat(" ", iamStdoutLimit+1)
+				case "forbidden":
+					code = 403
+				case "absent":
+					code = 404
+				case "quota":
+					code = 429
+				case "transient":
+					code = 503
+				case "redirect":
+					code = 302
+				case "deadline":
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				}
+				if code != 200 {
+					raw = `{"error":{"message":"sensitive provider details"}}`
+				}
+				return inheritedRoleHTTPResponse(req, raw, code), nil
+			}))
+			client := &IAMClient{googleIdentity: c.googleIdentity, commandTimeout: time.Second}
+			common := commandContext{account: "operator@example.com", project: "example-project"}
+			if fault == "identity" {
+				common.account = "foreign@example.com"
+			}
+			if fault == "canceled" {
+				cancel()
+			}
+			if fault == "deadline" {
+				client.commandTimeout = 50 * time.Millisecond
+			}
+			got, err := client.describeRole(ctx, common, "custom")
+			if err == nil || got.Name != "" || calls > 1 || strings.Contains(err.Error(), "sensitive") {
+				t.Fatal("failed read accepted/replayed/leaked", err, calls)
+			}
+			if (fault == "identity" || fault == "canceled") && calls != 0 {
+				t.Fatal("dispatch before identity")
+			}
+		})
+	}
+}
+
+func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
+	t.Helper()
+	user, _ := json.Marshal(map[string]any{"email": testHumanAccount, "verified_email": true})
+	r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
+	base := r.base
+	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "iam.googleapis.com" {
+			return base.RoundTrip(req)
+		}
+		prefix := "/v1/projects/" + testProject + "/roles/"
+		if req.Method != "GET" || !strings.HasPrefix(req.URL.Path, prefix) {
+			t.Fatal("unexpected capability")
+		}
+		raw, err := sim.roleJSON(strings.TrimPrefix(req.URL.Path, prefix))
+		if err != nil {
+			return inheritedRoleHTTPResponse(req, `{}`, 404), nil
+		}
+		return inheritedRoleHTTPResponse(req, raw, 200), nil
+	})
+	client.googleIdentity = r
+}
+
+func TestGoogleIAMRoleApplyAndRollbackPreservePriorRevision(t *testing.T) {
+	simulator := newIAMSimulator(t)
+	prior := iamRoleDocument{Title: "old", Description: "old", IncludedPermissions: []string{"compute.instances.get", "compute.snapshots.create"}, Stage: "GA"}
+	simulator.roles[IAMTestOperatorRoleID] = iamSimulatedRole{document: prior, etag: 4}
+	preexisting := "ctrldb-test-vm@example-project.iam.gserviceaccount.com"
+	simulator.accounts[preexisting] = "100000000000000000009"
+	client := testIAMClient(t, simulator)
+	connectGoogleIAMRole(t, client, simulator)
+	desired := testDesired(t)
+	record, err := client.ApplyIdentities(context.Background(), testAuthorization(), testIdentityIntent(), desired)
+	if err != nil {
+		t.Fatalf("ApplyIdentities() error = %v", err)
+	}
+	if len(record.UpdatedRoles) != 1 || record.UpdatedRoles[0].ID != IAMTestOperatorRoleID || record.UpdatedRoles[0].Prior.Etag != "role-etag-4" ||
+		len(record.CreatedRoles) != 4 || len(record.CreatedServiceAccounts) != 3 {
+		t.Fatalf("record = %#v", record)
+	}
+	if !iamRoleMatches(mustRole(t, simulator, IAMTestOperatorRoleID), IAMTestOperatorRole()) {
+		t.Fatal("drifted role was not converged")
+	}
+	rollback, err := client.RollbackIdentities(context.Background(), testRollbackAuthorization(record), testIdentityIntent(), desired, record)
+	if err != nil {
+		t.Fatalf("RollbackIdentities() error = %v", err)
+	}
+	if len(rollback.RestoredRoles) != 1 || len(rollback.DeletedRoles) != 4 || len(rollback.DeletedServiceAccounts) != 3 {
+		t.Fatalf("rollback = %#v", rollback)
+	}
+	restored := mustRole(t, simulator, IAMTestOperatorRoleID)
+	if restored.Title != "old" || len(restored.Permissions) != 2 {
+		t.Fatalf("restored role = %#v", restored)
+	}
+	if _, exists := simulator.accounts[preexisting]; !exists {
+		t.Fatal("rollback deleted a preexisting service account")
+	}
+}
+
+func TestGoogleIAMRoleFailedObservationStopsRoleMutation(t *testing.T) {
+	for _, fault := range []string{"identity", "drift", "permission", "canceled", "unapproved"} {
+		t.Run(fault, func(t *testing.T) {
+			sim := newIAMSimulator(t)
+			sim.roles[IAMTestOperatorRoleID] = iamSimulatedRole{document: iamRoleDocument{Title: "old", Stage: "DISABLED"}, etag: 4}
+			c := testIAMClient(t, sim)
+			connectGoogleIAMRole(t, c, sim)
+			base := c.googleIdentity.base
+			c.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if fault == "identity" && req.URL.Host == "www.googleapis.com" {
+					return inheritedRoleHTTPResponse(req, `{"email":"foreign@example.com","verified_email":true}`, 200), nil
+				}
+				if req.URL.Host == "iam.googleapis.com" {
+					if fault == "permission" {
+						return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+					}
+					if fault == "drift" {
+						return inheritedRoleHTTPResponse(req, googleIAMRoleFixture, 200), nil
+					}
+				}
+				return base.RoundTrip(req)
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			common := commandContext{account: testHumanAccount, project: testProject}
+			if fault == "canceled" {
+				cancel()
+			}
+			record := IAMIdentitiesRecord{OperationID: testOperationID, StepID: "t5-identities", Attempt: 1}
+			authorize := func() error { return nil }
+			if fault == "unapproved" {
+				authorize = func() error { return iamError(IAMFailureAuthorization, "approval") }
+			}
+			if err := c.applyRoles(ctx, common, testDesired(t), &record, authorize); err == nil || sim.mutations != 0 {
+				t.Fatal("failed observation or authorization allowed mutation", err, sim.mutations)
+			}
+		})
+	}
+}
+
+func TestGoogleIAMRoleInstalled(t *testing.T) {
+	filename := os.Getenv("CTRLDB_TEST_GOOGLE_ADC")
+	if filename == "" {
+		t.Skip("explicit compatibility target not configured")
+	}
+	common := commandContext{account: os.Getenv("CTRLDB_TEST_GOOGLE_ACCOUNT"), project: os.Getenv("CTRLDB_TEST_GOOGLE_PROJECT"), projectNumber: os.Getenv("CTRLDB_TEST_GOOGLE_PROJECT_NUMBER")}
+	if common.projectNumber == "" {
+		t.Fatal("explicit project identity required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	r := newGoogleIdentityReader(filename)
+	raw, err := r.customRoles(ctx, googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber})
+	if err != nil {
+		t.Fatal("live role inventory failed", err)
+	}
+	var roles []struct {
+		Name    string `json:"name"`
+		Deleted bool   `json:"deleted"`
+	}
+	if json.Unmarshal(raw, &roles) != nil {
+		t.Fatal("invalid inventory")
+	}
+	prefix := "projects/" + common.project + "/roles/"
+	for _, role := range roles {
+		if !strings.HasPrefix(role.Name, prefix+"ctrldb") {
+			continue
+		}
+		id := strings.TrimPrefix(role.Name, prefix)
+		c := &IAMClient{googleIdentity: r, commandTimeout: iamMaxCommandTimeout}
+		first, err := c.describeRole(ctx, common, id)
+		if err != nil {
+			t.Fatal("live role observation failed", err)
+		}
+		second, err := c.describeRole(ctx, common, id)
+		if err != nil || !reflect.DeepEqual(first, second) || first.Deleted != role.Deleted {
+			t.Fatal("live role observation changed", err)
+		}
+		return
+	}
+	t.Fatal("no scoped CtrlDB role available for verification")
+}

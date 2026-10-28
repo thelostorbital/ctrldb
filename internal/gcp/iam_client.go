@@ -843,7 +843,7 @@ func (client *IAMClient) applyRoles(ctx context.Context, command commandContext,
 }
 
 func (client *IAMClient) describeRole(ctx context.Context, command commandContext, roleID string) (IAMRoleObservation, error) {
-	output, err := client.run(ctx, iamRoleDescribeArguments(command, roleID), true)
+	output, err := client.readRoleDocument(ctx, command, roleID)
 	if err != nil {
 		return IAMRoleObservation{}, err
 	}

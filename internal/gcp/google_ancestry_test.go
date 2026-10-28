@@ -161,6 +161,11 @@ func TestGoogleAncestryCallerBracketsAndCanonicalAudit(t *testing.T) {
 			if fault == "escrow" {
 				policy = `{"bindings":[],"etag":"fictional-etag","version":3}`
 			}
+			view := projectPolicyAudit
+			if fault == "escrow" {
+				view = projectPolicyBindings
+			}
+			projectPolicyResponses(t, r, view, []string{policy}, nil)
 			for _, key := range []string{"projects_get-iam-policy_example-project", "resource-manager_folders_get-iam-policy_123", "organizations_get-iam-policy_456"} {
 				code := 0
 				if fault == "parent denied" && strings.HasPrefix(key, "organizations") {

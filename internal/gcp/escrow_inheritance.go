@@ -131,7 +131,12 @@ func (c *ReadClient) readEscrowInheritance(ctx context.Context, common commandCo
 		// Audit configs are independently verified by the audit observer. Include
 		// complete bindings, including conditions, and the policy revision here.
 		args = append(args, "--format=json(bindings,etag,version)")
-		raw, err := c.run(ctx, "EscrowInheritedPolicy", globalArguments(common, args...))
+		var raw []byte
+		if a.Type == "project" {
+			raw, err = c.readProjectPolicy(ctx, common, projectPolicyBindings)
+		} else {
+			raw, err = c.run(ctx, "EscrowInheritedPolicy", globalArguments(common, args...))
+		}
 		if err != nil {
 			return invalid, err
 		}

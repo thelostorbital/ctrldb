@@ -42,7 +42,7 @@ func (client *ReadClient) readBackupRunRole(ctx context.Context, common commandC
 	var raw []byte
 	var err error
 	if client.googleIdentity != nil {
-		raw, err = client.googleBackupRunRole(ctx, common, roleID)
+		raw, err = client.googleCustomRole(ctx, common, roleID)
 	} else {
 		command := iamRoleDescribeArguments(common, roleID)
 		raw, err = client.run(ctx, command.schema, command.arguments)

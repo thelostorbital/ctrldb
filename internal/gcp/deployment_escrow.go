@@ -418,7 +418,14 @@ func (p *approvedPrivateNetwork) escrowSecretAbsent(ctx context.Context, common 
 
 func (p *approvedPrivateNetwork) readOriginalEscrowRoleUncached(ctx context.Context, common commandContext) ([]byte, error) {
 	s := p.escrow
-	raw, err := p.owner.store.read.run(ctx, "original escrow writer role", iamRoleDescribeArguments(common, s.definition.ID).arguments)
+	reader := p.owner.store.read
+	var raw []byte
+	var err error
+	if reader.googleIdentity != nil {
+		raw, err = reader.googleCustomRole(ctx, common, s.definition.ID)
+	} else {
+		raw, err = reader.run(ctx, "original escrow writer role", iamRoleDescribeArguments(common, s.definition.ID).arguments)
+	}
 	if err != nil {
 		return nil, err
 	}

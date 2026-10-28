@@ -12,7 +12,7 @@ type sdkIdentityGuardTarget struct {
 	PolicyID      string `json:"policyId"`
 }
 
-// Read both resources inside the same authenticated SDK process. The caller
+// Read both resources using the same selected credential context. The caller
 // still brackets its permission checks with two independent fresh snapshots.
 func (c *ReadClient) readSDKGuardedIdentity(ctx context.Context, runtime sdkRuntime, common commandContext, guard deploymentDeletionGuardRequest) (commandContext, []byte, error) {
 	fail := func() (commandContext, []byte, error) { return commandContext{}, nil, errBackupDeny }

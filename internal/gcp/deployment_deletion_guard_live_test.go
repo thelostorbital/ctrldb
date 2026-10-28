@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -48,5 +49,15 @@ func TestLiveGoogleDeploymentDeletionGuard(t *testing.T) {
 	if err != nil || len(observation.original) == 0 {
 		t.Fatal("original guard identity and content not proven", err)
 	}
+	runtime, err := discoverSDKRuntime(ctx, c.boundary, c.identitySnapshotRequest())
+	if err != nil {
+		t.Fatal("SDK runtime unavailable")
+	}
+	common := commandContext{account: r.Account, project: r.Project, projectNumber: r.ProjectNumber}
+	identity, policy, err := c.readSDKGuardedIdentity(withFreshReads(ctx), runtime, common, r)
+	if err != nil || identity != common || !bytes.Equal(policy, observation.original) {
+		t.Fatal("combined guarded snapshot differs from original observation")
+	}
+	t.Log("combined same-credential project and policy snapshot matches original observation")
 	t.Log("original guard UID, creation time, etag and unconditional deny rules matched twice; no mutations or custody authorization")
 }

@@ -67,6 +67,11 @@ func (r *googleIdentityReader) backupDenyPolicy(ctx context.Context, target goog
 	if _, err = r.readWithCredentials(ctx, target.Identity, creds); err != nil {
 		return nil, err
 	}
+	return r.backupDenyPolicyWithCredentials(ctx, target, creds)
+}
+
+// The caller must verify this target with the same credentials before dispatch.
+func (r *googleIdentityReader) backupDenyPolicyWithCredentials(ctx context.Context, target googleBackupDenyTarget, creds *auth.Credentials) ([]byte, error) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	transport := &googleBackupDenyHTTP{base: r.base, target: target}
 	client, err := httptransport.NewClient(&httptransport.Options{

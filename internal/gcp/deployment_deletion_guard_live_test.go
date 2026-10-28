@@ -12,7 +12,7 @@ import (
 
 // Read-only comparison against private original provider evidence. This does
 // not import ownership, authorize mutations or prove denial for all principals.
-func TestLiveSDKDeploymentDeletionGuard(t *testing.T) {
+func TestLiveGoogleDeploymentDeletionGuard(t *testing.T) {
 	path := os.Getenv("CTRLDB_LIVE_DELETION_GUARD")
 	if path == "" {
 		t.Skip("live deletion guard readback not requested")
@@ -25,6 +25,10 @@ func TestLiveSDKDeploymentDeletionGuard(t *testing.T) {
 	if decodeProviderJSON(raw, &r, false) != nil {
 		t.Fatal("private guard evidence invalid")
 	}
+	credentials := os.Getenv("CTRLDB_TEST_GOOGLE_ADC")
+	if credentials == "" {
+		t.Fatal("explicit Go credentials required")
+	}
 	executable := os.Getenv("CTRLDB_VERIFY_SDK_PATH")
 	home, err := os.UserHomeDir()
 	if err != nil || executable == "" {
@@ -34,9 +38,9 @@ func TestLiveSDKDeploymentDeletionGuard(t *testing.T) {
 	if config == "" {
 		config = filepath.Join(home, ".config", "gcloud")
 	}
-	c, err := NewReadClient(ReadClientOptions{GcloudPath: executable, SearchPath: filepath.Dir(executable) + string(os.PathListSeparator) + os.Getenv("PATH"), Home: home, CloudSDKConfig: config, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, EvidenceTTL: time.Minute, Clock: time.Now})
+	c, err := NewReadClient(ReadClientOptions{GoogleCredentialsFile: credentials, GcloudPath: executable, SearchPath: filepath.Dir(executable) + string(os.PathListSeparator) + os.Getenv("PATH"), Home: home, CloudSDKConfig: config, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, EvidenceTTL: time.Minute, Clock: time.Now})
 	if err != nil {
-		t.Fatal("SDK reader rejected")
+		t.Fatal("Go reader rejected")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

@@ -12,7 +12,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-const provisionedIdentityFields = "--format=json(email,name,projectId,uniqueId,disabled,etag,displayName,description,oauth2ClientId)"
+const provisionedIdentityFields = "--format=json(" + googleDeploymentIdentityProjection + ")"
 
 func (p *approvedPrivateNetwork) identityDependenciesUncached(ctx context.Context, kind string) ([]byte, error) {
 	if len(p.identityAddress.JSON()) == 0 || len(p.addressOperation) == 0 {
@@ -64,7 +64,7 @@ func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Con
 		if ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
 			return nil, errIdentityInsert
 		}
-		raw, err := runSettling(ctx, c, p.until, "original deployment identity", globalArguments(common, "iam", "service-accounts", "describe", original.UniqueID, provisionedIdentityFields))
+		raw, err := c.readDeploymentIdentityDocument(ctx, common, original.UniqueID, p.until)
 		if err != nil {
 			return nil, err
 		}
@@ -260,6 +260,10 @@ var (
 )
 
 func runSettling(ctx context.Context, c *ReadClient, until time.Time, source string, arguments []string) ([]byte, error) {
+	return runSettlingRead(ctx, c, until, func(ctx context.Context) ([]byte, error) { return c.run(ctx, source, arguments) })
+}
+
+func runSettlingRead(ctx context.Context, c *ReadClient, until time.Time, read func(context.Context) ([]byte, error)) ([]byte, error) {
 	var raw []byte
 	var err error
 	for i := 0; i < identitySettleAttempts; i++ {
@@ -268,7 +272,7 @@ func runSettling(ctx context.Context, c *ReadClient, until time.Time, source str
 				break
 			}
 		}
-		if raw, err = c.run(ctx, source, arguments); err == nil {
+		if raw, err = read(ctx); err == nil {
 			return raw, nil
 		}
 	}

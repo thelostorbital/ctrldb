@@ -414,7 +414,7 @@ func (client *ReadClient) readResourcePolicies(ctx context.Context, command comm
 }
 
 func (client *ReadClient) readServiceAccounts(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaServiceAccounts, globalArguments(command, "iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)"))
+	data, err := client.serviceAccounts(ctx, command)
 	if err != nil {
 		return nil, err
 	}

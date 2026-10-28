@@ -119,7 +119,7 @@ func (p *approvedPrivateNetwork) prepareHostBinding(ctx context.Context, common 
 	if _, err := p.readOriginalHostRole(ctx, common, p.hostAccess); err != nil {
 		return err
 	}
-	raw, err := p.owner.store.read.run(ctx, "host access project policy", iamProjectPolicyGetArguments(common).arguments)
+	raw, err := p.owner.store.read.readFreshProjectBindingDocument(ctx, common)
 	if err != nil {
 		return err
 	}

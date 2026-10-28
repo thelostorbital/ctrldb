@@ -1,0 +1,281 @@
+{
+  "bindings": [
+    {
+      "condition": {
+        "description": "Unicode café <&> \\u2028 literal / separators   and  ",
+        "expression": "resource.name.startsWith('projects/example-project')",
+        "title": "Existing scope"
+      },
+      "members": [
+        "serviceAccount:fixture-reader-00@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver00"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-01@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver01"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-02@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver02"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-03@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver03"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-04@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver04"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-05@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver05"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-06@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver06"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-07@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver07"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-08@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver08"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-09@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver09"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-10@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver10"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-11@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver11"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-12@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver12"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-13@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver13"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-14@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver14"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-15@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver15"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-16@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver16"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-17@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver17"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-18@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver18"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-19@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver19"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-20@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver20"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-21@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver21"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-22@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver22"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-23@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver23"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-24@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver24"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-25@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver25"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-26@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver26"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-27@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver27"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-28@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver28"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-29@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver29"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-30@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver30"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-31@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver31"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-32@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver32"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-33@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver33"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-34@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver34"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-35@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver35"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-36@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver36"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-37@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver37"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-38@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver38"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-39@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver39"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-40@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver40"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-41@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver41"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-42@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver42"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-43@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver43"
+    },
+    {
+      "members": [
+        "serviceAccount:fixture-reader-44@example-project.iam.gserviceaccount.com"
+      ],
+      "role": "projects/example-project/roles/fixtureObserver44"
+    }
+  ],
+  "etag": "AQAB",
+  "version": 3
+}

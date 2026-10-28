@@ -62,12 +62,7 @@ func (p *approvedPrivateNetwork) instanceDependenciesUncached(ctx context.Contex
 			return nil, err
 		}
 		rows = append(rows, raw)
-		raw, err = c.run(ctx, "VM original firewall", globalArguments(common, "compute", "firewall-rules", "describe", p.firewallSubmission.firewallID, "--format=json("+provisionedFirewallFields+")"))
-		var firewallOp networkSubmissionWire
-		if err != nil || json.Unmarshal(p.firewallOperation, &firewallOp) != nil {
-			return nil, errInstanceInsert
-		}
-		firewall, err := matchProvisionedFirewall(raw, p.firewallSubmission, firewallOp)
+		firewall, err := p.instanceFirewallDependency(ctx, common)
 		if err != nil {
 			return nil, err
 		}
@@ -90,6 +85,15 @@ func (p *approvedPrivateNetwork) instanceDependenciesUncached(ctx context.Contex
 		return nil, errInstanceInsert
 	}
 	return previous, nil
+}
+
+func (p *approvedPrivateNetwork) instanceFirewallDependency(ctx context.Context, common commandContext) ([]byte, error) {
+	raw, err := p.owner.store.read.readOriginalFirewall(ctx, common, p.firewallSubmission.firewallID)
+	var op networkSubmissionWire
+	if err != nil || json.Unmarshal(p.firewallOperation, &op) != nil {
+		return nil, errInstanceInsert
+	}
+	return matchProvisionedFirewall(raw, p.firewallSubmission, op)
 }
 
 func (p *approvedPrivateNetwork) instanceAddressDependency(ctx context.Context, common commandContext, vm *instanceSubmission) ([]byte, error) {

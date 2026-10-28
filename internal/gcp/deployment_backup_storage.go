@@ -607,7 +607,7 @@ func (p *approvedPrivateNetwork) verifyBackupTarget(ctx context.Context, common 
 			return nil, err
 		}
 		raw, err := pollBackup(ctx, func() ([]byte, error) {
-			return c.run(ctx, "original backup deny policy", globalArguments(common, "iam", "policies", "get", body.PolicyID, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+s.number, "--kind=denypolicies", "--format=json"))
+			return c.readCreatedBackupDenyPolicy(ctx, common, body.PolicyID)
 		})
 		if err != nil {
 			return nil, err
@@ -686,4 +686,11 @@ func backupDenyPolicyAbsent(raw []byte, projectNumber, policyID string) error {
 		seen[name] = true
 	}
 	return nil
+}
+
+func (c *ReadClient) readCreatedBackupDenyPolicy(ctx context.Context, common commandContext, id string) ([]byte, error) {
+	if c.googleIdentity != nil {
+		return c.readBackupDenyPolicy(ctx, common, id)
+	}
+	return c.run(ctx, "original backup deny policy", globalArguments(common, "iam", "policies", "get", id, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json"))
 }

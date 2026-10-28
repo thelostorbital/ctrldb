@@ -478,7 +478,7 @@ func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCusto
 		if err != nil {
 			return backupCustodyCheck{}, err
 		}
-		raw, err = c.run(ctx, "protected deny policy", globalArguments(common, "iam", "policies", "get", request.PolicyID, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+p.backup.number, "--kind=denypolicies", "--format=json"))
+		raw, err = c.readCustodyDenyPolicy(ctx, common, request.PolicyID)
 		if err != nil {
 			return backupCustodyCheck{}, err
 		}
@@ -871,4 +871,11 @@ func (s *deploymentHostSession) RevalidateHostActivation(ctx context.Context, re
 		return errDeploymentHostSession
 	}
 	return nil
+}
+
+func (c *ReadClient) readCustodyDenyPolicy(ctx context.Context, common commandContext, id string) ([]byte, error) {
+	if c.googleIdentity != nil {
+		return c.readBackupDenyPolicy(ctx, common, id)
+	}
+	return c.run(ctx, "protected deny policy", globalArguments(common, "iam", "policies", "get", id, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json"))
 }

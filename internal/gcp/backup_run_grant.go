@@ -48,8 +48,7 @@ func compareBackupRunGrant(raw []byte, r BackupConfigurationRequest, roleID, eta
 }
 
 func (client *ReadClient) readBackupRunGrant(ctx context.Context, common commandContext, r BackupConfigurationRequest, expected backupReplicationExpectation) (BackupRunGrantObservation, error) {
-	command := iamProjectPolicyGetArguments(common)
-	raw, err := client.run(ctx, command.schema, command.arguments)
+	raw, err := client.readFreshProjectBindingDocument(ctx, common)
 	if err != nil {
 		return BackupRunGrantObservation{}, errBackupDeny
 	}

@@ -20,9 +20,13 @@ func TestGoogleIAMAccountExactMetadataAndKeyCheck(t *testing.T) {
 	c := testIAMClient(t, sim)
 	connectGoogleIAMRole(t, c, sim)
 	base := c.googleIdentity.base
-	calls := 0
+	calls, keyCalls := 0, 0
 	c.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host == "iam.googleapis.com" {
+			if strings.HasSuffix(req.URL.Path, "/keys") {
+				keyCalls++
+				return base.RoundTrip(req)
+			}
 			calls++
 			if req.Method != "GET" || req.URL.Path != "/v1/projects/example-project/serviceAccounts/"+googleIAMAccountEmail || req.URL.Query().Get("fields") != googleIAMAccountProjection || req.Header.Get("X-Goog-User-Project") != "example-project" || req.Header.Get("Authorization") != "Bearer fictional-access" {
 				t.Fatal("unbound metadata request")
@@ -40,7 +44,7 @@ func TestGoogleIAMAccountExactMetadataAndKeyCheck(t *testing.T) {
 			t.Fatal("metadata changed", err)
 		}
 	}
-	if calls != 2 || sim.countCalls("iam service-accounts describe") != 0 || sim.countCalls("iam service-accounts keys list") != 2 {
+	if calls != 2 || sim.countCalls("iam service-accounts describe") != 0 || keyCalls != 2 || sim.countCalls("iam service-accounts keys list") != 0 {
 		t.Fatal("stale read,legacy dispatch or omitted key verification", calls)
 	}
 }
@@ -59,12 +63,16 @@ func TestGoogleIAMAccountRejectsMetadataBeforeKeys(t *testing.T) {
 			c := testIAMClient(t, sim)
 			connectGoogleIAMRole(t, c, sim)
 			base := c.googleIdentity.base
-			calls := 0
+			calls, keyCalls := 0, 0
 			c.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if fault == "identity" && req.URL.Host == "www.googleapis.com" {
 					return inheritedRoleHTTPResponse(req, `{"email":"foreign@example.com","verified_email":true}`, 200), nil
 				}
 				if req.URL.Host != "iam.googleapis.com" {
+					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/keys") {
+					keyCalls++
 					return base.RoundTrip(req)
 				}
 				calls++
@@ -127,7 +135,7 @@ func TestGoogleIAMAccountRejectsMetadataBeforeKeys(t *testing.T) {
 			if fault == "user key" || fault == "key failure" {
 				keys = 1
 			}
-			if sim.countCalls("iam service-accounts keys list") != keys {
+			if keyCalls != keys || sim.countCalls("iam service-accounts keys list") != 0 {
 				t.Fatal("key check preceded metadata validation")
 			}
 			if (fault == "identity" || fault == "canceled") && calls != 0 {

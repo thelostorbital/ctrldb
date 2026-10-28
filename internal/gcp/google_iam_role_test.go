@@ -122,6 +122,26 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 		accountPrefix := "/v1/projects/" + testProject + "/serviceAccounts/"
 		if req.Method == "GET" && strings.HasPrefix(req.URL.Path, accountPrefix) {
 			email := strings.TrimPrefix(req.URL.Path, accountPrefix)
+			if strings.HasSuffix(email, "/keys") {
+				email = strings.TrimSuffix(email, "/keys")
+				if req.URL.Query().Get("fields") != googleIAMKeysProjection || req.URL.Query().Get("keyTypes") != "USER_MANAGED" {
+					t.Fatal("key projection or filter changed")
+				}
+				if sim.failCommand == "iam service-accounts keys" {
+					return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+				}
+				if _, ok := sim.accounts[email]; !ok {
+					return inheritedRoleHTTPResponse(req, `{}`, 404), nil
+				}
+				rows := make([]iamKeyWire, 0, sim.keys[email])
+				for i := 0; i < sim.keys[email]; i++ {
+					rows = append(rows, iamKeyWire{Name: "projects/" + testProject + "/serviceAccounts/" + email + "/keys/fictional", KeyType: "USER_MANAGED"})
+				}
+				raw, _ := json.Marshal(struct {
+					Keys []iamKeyWire `json:"keys"`
+				}{rows})
+				return inheritedRoleHTTPResponse(req, string(raw), 200), nil
+			}
 			if req.URL.Query().Get("fields") != googleIAMAccountProjection {
 				t.Fatal("account metadata projection changed")
 			}

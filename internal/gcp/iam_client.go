@@ -706,7 +706,7 @@ func (client *IAMClient) verifyServiceAccount(ctx context.Context, command comma
 	if observed.Disabled {
 		return IAMServiceAccountObservation{}, iamError(IAMFailureDrift, "service account disabled")
 	}
-	keysOutput, runErr := client.run(ctx, iamServiceAccountKeysArguments(command, email), true)
+	keysOutput, runErr := client.readAccountKeysDocument(ctx, command, email)
 	if runErr != nil {
 		return IAMServiceAccountObservation{}, runErr
 	}

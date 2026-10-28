@@ -368,7 +368,7 @@ func (p *approvedPrivateNetwork) backupTagAbsent(ctx context.Context, common com
 	if group == "keys" {
 		raw, err = p.owner.store.read.readBackupTagKeys(ctx, common, parent, false)
 	} else {
-		raw, err = p.owner.store.read.run(ctx, "backup tag absence", globalArguments(common, "resource-manager", "tags", group, "list", "--parent="+parent, "--format=json(name,shortName)"))
+		raw, err = p.owner.store.read.readBackupTagValues(ctx, common, parent, false)
 	}
 	var rows []struct {
 		Name      string `json:"name"`
@@ -504,7 +504,7 @@ func (p *approvedPrivateNetwork) verifyBackupTarget(ctx context.Context, common 
 			if group == "keys" {
 				raw, err = c.readBackupTagKeys(ctx, common, parent, true)
 			} else {
-				raw, err = c.run(ctx, "original backup tag", globalArguments(common, "resource-manager", "tags", group, "list", "--parent="+parent, "--format=json(name,shortName,createTime)"))
+				raw, err = c.readBackupTagValues(ctx, common, parent, true)
 			}
 			var rows []struct {
 				Name       string    `json:"name"`

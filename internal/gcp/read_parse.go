@@ -376,7 +376,11 @@ func (client *ReadClient) readDisks(ctx context.Context, command commandContext)
 	return result, nil
 }
 func (client *ReadClient) readSnapshots(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	return client.readGlobalResources(ctx, command, schemaSnapshots, observation.ResourceSnapshot, []string{"compute", "snapshots", "list", "--format=json(name,selfLink)"})
+	data, err := client.googleSnapshots(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	return parseGlobalResources(data, command, schemaSnapshots, observation.ResourceSnapshot)
 }
 func (client *ReadClient) readAddresses(ctx context.Context, command commandContext) ([]observation.Resource, error) {
 	data, err := client.run(ctx, schemaAddresses, globalArguments(command, "compute", "addresses", "list", "--format=json(name,region,selfLink)"))
@@ -563,14 +567,6 @@ func (client *ReadClient) readAPIs(ctx context.Context, command commandContext, 
 		result = append(result, observation.APIService{Name: name, State: state})
 	}
 	return result, nil
-}
-
-func (client *ReadClient) readGlobalResources(ctx context.Context, command commandContext, schema string, kind observation.ResourceKind, commandParts []string) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schema, globalArguments(command, commandParts...))
-	if err != nil {
-		return nil, err
-	}
-	return parseGlobalResources(data, command, schema, kind)
 }
 
 func parseGlobalResources(data []byte, command commandContext, schema string, kind observation.ResourceKind) ([]observation.Resource, error) {

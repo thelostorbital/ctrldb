@@ -57,30 +57,8 @@ func (p *approvedPrivateNetwork) instanceDependenciesUncached(ctx context.Contex
 			}
 			rows = append(rows, identity)
 		}
-		// The original reservation may acquire precisely the original VM as user.
-		raw, err := c.run(ctx, "VM original address", globalArguments(common, "compute", "addresses", "describe", p.addressSubmission.addressID, "--region="+p.addressTarget.Region, "--format=json("+provisionedAddressFields+")"))
+		raw, err := p.instanceAddressDependency(ctx, common, vm)
 		if err != nil {
-			return nil, err
-		}
-		var address provisionedAddressReadback
-		var op addressSubmissionWire
-		if decodeNetworkProviderJSON(raw, &address) != nil || json.Unmarshal(p.addressOperation, &op) != nil {
-			return nil, errInstanceInsert
-		}
-		normalized := bytes.Clone(raw)
-		if vm != nil {
-			if address.Status != "IN_USE" || len(address.Users) != 1 || !computeSelfLinkMatches(address.Users[0], "projects/"+vm.target.Project+"/zones/"+vm.target.Zone+"/instances/"+vm.instanceName) {
-				return nil, errInstanceInsert
-			}
-			var fields map[string]json.RawMessage
-			if json.Unmarshal(raw, &fields) != nil {
-				return nil, errInstanceInsert
-			}
-			fields["status"] = json.RawMessage(`"RESERVED"`)
-			delete(fields, "users")
-			normalized, _ = json.Marshal(fields)
-		}
-		if _, err := matchProvisionedAddress(normalized, p.addressSubmission, op); err != nil {
 			return nil, err
 		}
 		rows = append(rows, raw)
@@ -112,6 +90,36 @@ func (p *approvedPrivateNetwork) instanceDependenciesUncached(ctx context.Contex
 		return nil, errInstanceInsert
 	}
 	return previous, nil
+}
+
+func (p *approvedPrivateNetwork) instanceAddressDependency(ctx context.Context, common commandContext, vm *instanceSubmission) ([]byte, error) {
+	// The original reservation may acquire precisely the original VM as user.
+	raw, err := p.owner.store.read.readOriginalAddress(ctx, common, p.addressTarget.Region, p.addressSubmission.addressID)
+	if err != nil {
+		return nil, err
+	}
+	var address provisionedAddressReadback
+	var op addressSubmissionWire
+	if decodeNetworkProviderJSON(raw, &address) != nil || json.Unmarshal(p.addressOperation, &op) != nil {
+		return nil, errInstanceInsert
+	}
+	normalized := bytes.Clone(raw)
+	if vm != nil {
+		if address.Status != "IN_USE" || len(address.Users) != 1 || !computeSelfLinkMatches(address.Users[0], "projects/"+vm.target.Project+"/zones/"+vm.target.Zone+"/instances/"+vm.instanceName) {
+			return nil, errInstanceInsert
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			return nil, errInstanceInsert
+		}
+		fields["status"] = json.RawMessage(`"RESERVED"`)
+		delete(fields, "users")
+		normalized, _ = json.Marshal(fields)
+	}
+	if _, err := matchProvisionedAddress(normalized, p.addressSubmission, op); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 func (p *approvedPrivateNetwork) instanceDiskDependency(ctx context.Context, common commandContext, kind string, vm *instanceSubmission) ([]byte, error) {

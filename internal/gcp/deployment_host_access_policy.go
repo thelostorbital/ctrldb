@@ -45,7 +45,14 @@ func (p *approvedPrivateNetwork) matchHostRole(s *deploymentHostAccessStage, raw
 	return observed, nil
 }
 func (p *approvedPrivateNetwork) readOriginalHostRoleUncached(ctx context.Context, common commandContext, s *deploymentHostAccessStage) ([]byte, error) {
-	raw, err := p.owner.store.read.run(ctx, "original host role", iamRoleDescribeArguments(common, s.roleRequest.RoleID).arguments)
+	reader := p.owner.store.read
+	var raw []byte
+	var err error
+	if reader.googleIdentity != nil {
+		raw, err = reader.googleCustomRole(ctx, common, s.roleRequest.RoleID)
+	} else {
+		raw, err = reader.run(ctx, "original host role", iamRoleDescribeArguments(common, s.roleRequest.RoleID).arguments)
+	}
 	if err != nil {
 		return nil, err
 	}

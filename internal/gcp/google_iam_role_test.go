@@ -119,6 +119,17 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 		if req.URL.Host != "iam.googleapis.com" {
 			return base.RoundTrip(req)
 		}
+		accountPrefix := "/v1/projects/" + testProject + "/serviceAccounts/"
+		if req.Method == "GET" && strings.HasPrefix(req.URL.Path, accountPrefix) {
+			email := strings.TrimPrefix(req.URL.Path, accountPrefix)
+			if req.URL.Query().Get("fields") != googleIAMAccountProjection {
+				t.Fatal("account metadata projection changed")
+			}
+			if _, ok := sim.accounts[email]; !ok {
+				return inheritedRoleHTTPResponse(req, `{}`, 404), nil
+			}
+			return inheritedRoleHTTPResponse(req, sim.serviceAccountJSON(email), 200), nil
+		}
 		if req.Method == "GET" && req.URL.Path == "/v1/projects/"+testProject+"/serviceAccounts" {
 			if req.URL.Query().Get("fields") != googleServiceAccountsProjection {
 				t.Fatal("account list projection changed")

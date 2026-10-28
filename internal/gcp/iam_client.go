@@ -695,7 +695,7 @@ func (client *IAMClient) createServiceAccount(ctx context.Context, command comma
 // verifyServiceAccount proves the exact account exists in the project, is
 // enabled, and has no user-managed key.
 func (client *IAMClient) verifyServiceAccount(ctx context.Context, command commandContext, email string) (IAMServiceAccountObservation, error) {
-	output, runErr := client.run(ctx, iamServiceAccountDescribeArguments(command, email), true)
+	output, runErr := client.readAccountDocument(ctx, command, email)
 	if runErr != nil {
 		return IAMServiceAccountObservation{}, runErr
 	}

@@ -86,22 +86,7 @@ func (client *ReadClient) observeBackupTags(ctx context.Context, common commandC
 	if err != nil {
 		return BackupTagObservation{}, err
 	}
-	read := func(group, id string) (map[string]string, error) {
-		// Project only supported metadata; purposeData is not needed for ordinary
-		// tags because a specialized purpose itself is rejected below.
-		fields := "name,parent,shortName,namespacedName,etag,createTime,updateTime"
-		allowed := "name parent shortName namespacedName etag createTime updateTime"
-		if group == "keys" {
-			fields += ",purpose,allowedValuesRegex"
-			allowed += " purpose allowedValuesRegex"
-		}
-		raw, err := client.run(ctx, "BackupTagMetadataV3", globalArguments(common, "resource-manager", "tags", group, "describe", id, "--format=json("+fields+")"))
-		if err != nil {
-			return nil, errBackupDeny
-		}
-		return backupTagFields(raw, allowed)
-	}
-	key, err := read("keys", r.TagKeyID)
+	key, err := client.readTagMetadata(ctx, common, googleTagKey, r.TagKeyID)
 	if err != nil {
 		return BackupTagObservation{}, err
 	}
@@ -109,7 +94,7 @@ func (client *ReadClient) observeBackupTags(ctx context.Context, common commandC
 	if key["name"] != r.TagKeyID || (key["parent"] != "projects/"+common.project && key["parent"] != "projects/"+common.projectNumber) || key["shortName"] != target.key || key["namespacedName"] != namespace || (key["purpose"] != "" && key["purpose"] != "PURPOSE_UNSPECIFIED") || key["allowedValuesRegex"] != "" || !backupTagDates(key, client.clock().UTC()) {
 		return BackupTagObservation{}, errBackupDeny
 	}
-	value, err := read("values", r.TagValueID)
+	value, err := client.readTagMetadata(ctx, common, googleTagValue, r.TagValueID)
 	if err != nil {
 		return BackupTagObservation{}, err
 	}

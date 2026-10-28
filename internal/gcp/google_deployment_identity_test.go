@@ -30,7 +30,7 @@ func deploymentIdentityReaderFixture(t *testing.T, account string, service http.
 func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testing.T) {
 	var baseline string
 	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "late numeric ID", "late etag", "late OAuth ID", "late description", "disabled", "malformed", "empty", "null", "duplicate", "unknown", "forbidden", "late key", "key denied", "key malformed"} {
+		for _, fault := range []string{"none", "late numeric ID", "late etag", "late OAuth ID", "late description", "disabled", "malformed", "empty", "null", "duplicate", "unknown", "forbidden", "late key", "key denied", "key malformed", "late binding", "late policy etag", "policy denied", "policy malformed"} {
 			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
 				target, raw := identityTargetFixture(t)
 				original, err := parseProvisionedIdentity(raw, target)
@@ -60,8 +60,28 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 				case "unknown":
 					first = strings.Replace(first, `"etag":`, `"unexpected":true,"etag":`, 1)
 				}
-				calls, keyCalls := 0, 0
+				calls, keyCalls, policyCalls := 0, 0, 0
 				reader := deploymentIdentityReaderFixture(t, target.Account, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if strings.HasSuffix(req.URL.Path, ":getIamPolicy") {
+						policyCalls++
+						if calls == 0 || keyCalls == 0 || req.Method != "POST" || req.URL.Path != "/v1/projects/example-project/serviceAccounts/6001:getIamPolicy" || req.URL.Query().Get("fields") != "bindings,etag,version" || req.URL.Query().Get("options.requestedPolicyVersion") != "3" {
+							t.Fatal("unbound or premature policy read")
+						}
+						body, code := `{"etag":"ACAB"}`, 200
+						if fault == "late binding" && policyCalls > 1 {
+							body = `{"etag":"ACAB","bindings":[{"role":"roles/viewer","members":["user:other@example.com"]}]}`
+						}
+						if fault == "late policy etag" && policyCalls > 1 {
+							body = `{"etag":"AQAB"}`
+						}
+						if fault == "policy denied" {
+							body, code = `{"error":{"message":"sensitive detail"}}`, 403
+						}
+						if fault == "policy malformed" {
+							body = `{`
+						}
+						return inheritedRoleHTTPResponse(req, body, code), nil
+					}
 					if strings.HasSuffix(req.URL.Path, "/keys") {
 						keyCalls++
 						if calls == 0 || req.URL.Path != "/v1/projects/example-project/serviceAccounts/6001/keys" || req.URL.Query().Get("keyTypes") != "USER_MANAGED" || req.URL.Query().Get("fields") != "keys(name,keyType)" {
@@ -123,6 +143,19 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 					scriptResponse(t, sdk, "iam_service-accounts_keys_list", `null`, 0)
 				}
 				scriptResponse(t, sdk, "iam_service-accounts_get-iam-policy_6001", `{"etag":"ACAB"}`, 0)
+				if fault == "late binding" {
+					scriptResponseSequence(t, sdk, "iam_service-accounts_get-iam-policy_6001", `{"etag":"ACAB"}`, `{"etag":"ACAB","bindings":[{"role":"roles/viewer","members":["user:other@example.com"]}]}`)
+				}
+				if fault == "late policy etag" {
+					scriptResponseSequence(t, sdk, "iam_service-accounts_get-iam-policy_6001", `{"etag":"ACAB"}`, `{"etag":"AQAB"}`)
+				}
+				if fault == "policy denied" {
+					scriptResponse(t, sdk, "iam_service-accounts_get-iam-policy_6001", `denied`, 23)
+				}
+				if fault == "policy malformed" {
+					scriptResponse(t, sdk, "iam_service-accounts_get-iam-policy_6001", `{`, 0)
+				}
+
 				p := &approvedPrivateNetwork{until: fixedClock().Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}
 				proof, err := p.readIdentityIncarnation(context.Background(), target, original)
 				if (err == nil) != (fault == "none") || (err != nil && len(proof) != 0) {
@@ -150,7 +183,7 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 				} else if strings.Count(log, "iam service-accounts describe 6001") != want {
 					t.Fatal("legacy freshness changed")
 				}
-				if (want == 1 && !strings.HasPrefix(fault, "key ")) || fault == "forbidden" {
+				if (want == 1 && !strings.HasPrefix(fault, "key ") && !strings.HasPrefix(fault, "policy ")) || fault == "forbidden" {
 					if strings.Contains(log, "iam service-accounts keys list") || strings.Contains(log, "iam service-accounts get-iam-policy") {
 						t.Fatal("keys/policy read before identity validation")
 					}
@@ -161,9 +194,9 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 					}
 					wantKeys := 0
 					switch {
-					case fault == "none" || fault == "late key":
+					case fault == "none" || fault == "late key" || fault == "late binding" || fault == "late policy etag":
 						wantKeys = 2
-					case strings.HasPrefix(fault, "late ") || fault == "key malformed":
+					case strings.HasPrefix(fault, "late ") || fault == "key malformed" || strings.HasPrefix(fault, "policy "):
 						wantKeys = 1
 					case fault == "key denied":
 						wantKeys = identitySettleAttempts
@@ -171,6 +204,22 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 					if keyCalls != wantKeys {
 						t.Fatal("key count/order changed", keyCalls, wantKeys)
 					}
+				}
+				wantPolicy := 0
+				switch fault {
+				case "none", "late binding", "late policy etag":
+					wantPolicy = 2
+				case "late numeric ID", "late etag", "late OAuth ID", "late description", "late key", "policy malformed":
+					wantPolicy = 1
+				case "policy denied":
+					wantPolicy = identitySettleAttempts
+				}
+				if native {
+					if policyCalls != wantPolicy || strings.Contains(log, "iam service-accounts get-iam-policy") {
+						t.Fatal("policy count/fallback", policyCalls, wantPolicy)
+					}
+				} else if strings.Count(log, "iam service-accounts get-iam-policy") != wantPolicy {
+					t.Fatal("legacy policy freshness")
 				}
 				for _, verb := range []string{" create ", " update ", " delete ", " set-iam-policy "} {
 					if strings.Contains(log, verb) {

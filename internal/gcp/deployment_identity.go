@@ -78,7 +78,7 @@ func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Con
 		if err != nil || decodeNetworkProviderJSON(keys, &keyRows) != nil || keyRows == nil || len(keyRows) != 0 {
 			return nil, errIdentityInsert
 		}
-		policy, err := runSettling(ctx, c, p.until, "original identity policy", iamServiceAccountPolicyGetArguments(common, original.UniqueID).arguments)
+		policy, err := c.readDeploymentIdentityPolicy(ctx, common, original.UniqueID, p.until)
 		var wire iamPolicyWire
 		if err != nil || decodeNetworkProviderJSON(policy, &wire) != nil || !backupAuditExactJSON(policy, "bindings etag version") || len(wire.Bindings) != 0 || !iamEtagPattern.MatchString(wire.Etag) || (wire.Version != 0 && wire.Version != 1 && wire.Version != 3) {
 			return nil, errIdentityInsert

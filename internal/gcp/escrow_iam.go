@@ -49,7 +49,7 @@ func (client *ReadClient) ObserveEscrowResourceIAM(ctx context.Context, account 
 	if sinks.validUntil.Before(until) {
 		until = sinks.validUntil
 	}
-	ctx, cancel := context.WithDeadline(ctx, time.Now().Add(until.Sub(started)))
+	ctx, cancel := context.WithDeadline(withFreshReads(ctx), time.Now().Add(until.Sub(started)))
 	defer cancel()
 	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project()})
 	if err != nil {
@@ -58,7 +58,7 @@ func (client *ReadClient) ObserveEscrowResourceIAM(ctx context.Context, account 
 	var originalRole string
 	policies := make([]string, 4)
 	for round := 0; round < 2; round++ {
-		raw, err := client.run(ctx, "EscrowWriterRole", globalArguments(common, "iam", "roles", "describe", desired.RoleID(), "--format=json"))
+		raw, err := client.readEscrowWriterRole(ctx, common, desired.RoleID())
 		if err != nil {
 			return EscrowResourceIAMObservation{}, err
 		}
@@ -85,7 +85,7 @@ func (client *ReadClient) ObserveEscrowResourceIAM(ctx context.Context, account 
 	}
 	// Close the final policy reads with another role read: no policy may be
 	// paired with a role definition that changed during that read interval.
-	raw, err := client.run(ctx, "EscrowWriterRole", globalArguments(common, "iam", "roles", "describe", desired.RoleID(), "--format=json"))
+	raw, err := client.readEscrowWriterRole(ctx, common, desired.RoleID())
 	if err != nil {
 		return EscrowResourceIAMObservation{}, err
 	}
@@ -104,6 +104,13 @@ func (client *ReadClient) ObserveEscrowResourceIAM(ctx context.Context, account 
 		return EscrowResourceIAMObservation{}, errEscrowIAM
 	}
 	return EscrowResourceIAMObservation{data, backupHash(data), account, desired.SHA256(), started, until}, nil
+}
+
+func (client *ReadClient) readEscrowWriterRole(ctx context.Context, common commandContext, roleID string) ([]byte, error) {
+	if client.googleIdentity != nil {
+		return client.googleCustomRole(ctx, common, roleID)
+	}
+	return client.run(ctx, "EscrowWriterRole", globalArguments(common, "iam", "roles", "describe", roleID, "--format=json"))
 }
 
 func parseEscrowRole(raw []byte, project string, definition IAMRoleDefinition) (string, error) {

@@ -55,7 +55,7 @@ func (p *approvedPrivateNetwork) verifyAddressReadback(ctx context.Context, s ad
 		if ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
 			return nil, errAddressInsert
 		}
-		raw, err := c.run(ctx, "original private address", globalArguments(common, "compute", "addresses", "describe", s.addressID, "--region="+s.target.Region, "--format=json("+provisionedAddressFields+")"))
+		raw, err := c.readOriginalAddress(ctx, common, s.target.Region, s.addressID)
 		if err != nil {
 			return nil, err
 		}

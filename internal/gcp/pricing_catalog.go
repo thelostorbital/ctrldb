@@ -222,7 +222,15 @@ func (client *ReadClient) readPricingPages(ctx context.Context, request runner.R
 		// Catalog pages are multi-megabyte; one page may outlast the general
 		// read cap, but never the evidence window of the whole observation.
 		request.Timeout = min(sdkCallTimeout, until.Sub(at))
-		result, err := client.boundary.runSDKPricingCatalog(ctx, request, runtime, target)
+		var result runner.Result
+		var err error
+		if client.googleIdentity != nil {
+			bounded, cancel := context.WithTimeout(ctx, request.Timeout)
+			result.Stdout, err = client.googleIdentity.pricingPage(bounded, target)
+			cancel()
+		} else {
+			result, err = client.boundary.runSDKPricingCatalog(ctx, request, runtime, target)
+		}
 		if err != nil || result.Stderr.String() != "" {
 			return nil, catalogReadError(ReadFailureProcess)
 		}

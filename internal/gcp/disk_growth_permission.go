@@ -117,11 +117,20 @@ func (c *ReadClient) readDiskGrowthPermission(ctx context.Context, a control.Dep
 		ttl = time.Minute
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	return observeGrowthPermission(ctx, a, c.clock, ttl, growthPermissionReads{
+	// Capacity and permission revalidation must both reach the provider, even
+	// when the surrounding long-running operation enables read reuse.
+	return observeGrowthPermission(withFreshReads(ctx), a, c.clock, ttl, growthPermissionReads{
 		capacity: c.ObserveHostDiskCapacity,
 		permission: func(ctx context.Context, target sdkIAMContextTarget) ([]byte, error) {
 			// Deliberately bypass read reuse: both evaluations must be new reads.
-			raw, err := c.boundary.runSDKIAMContext(ctx, request, runtime, target)
+			var raw runner.Result
+			var err error
+			if c.googleIdentity != nil {
+				reader := backupAccessReader{client: c, request: request, runtime: runtime}
+				raw, err = reader.googleContextIAM(ctx, target)
+			} else {
+				raw, err = c.boundary.runSDKIAMContext(ctx, request, runtime, target)
+			}
 			if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
 				return nil, errDiskResize
 			}

@@ -39,8 +39,14 @@ func (p BackupTransferPlan) CompareRunRole(raw []byte, roleID, etag string, now 
 }
 
 func (client *ReadClient) readBackupRunRole(ctx context.Context, common commandContext, plan BackupTransferPlan, roleID, etag string) (BackupRunRoleObservation, error) {
-	command := iamRoleDescribeArguments(common, roleID)
-	raw, err := client.run(ctx, command.schema, command.arguments)
+	var raw []byte
+	var err error
+	if client.googleIdentity != nil {
+		raw, err = client.googleBackupRunRole(ctx, common, roleID)
+	} else {
+		command := iamRoleDescribeArguments(common, roleID)
+		raw, err = client.run(ctx, command.schema, command.arguments)
+	}
 	if err != nil {
 		return BackupRunRoleObservation{}, errBackupDeny
 	}

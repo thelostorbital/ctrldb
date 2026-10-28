@@ -217,8 +217,7 @@ func (client *ReadClient) readZones(ctx context.Context, command commandContext)
 }
 
 func (client *ReadClient) readMachineTypes(ctx context.Context, command commandContext) ([]observation.MachineType, error) {
-	args := globalArguments(command, "compute", "machine-types", "list", "--zones="+command.zone, "--format=json(name,zone,guestCpus,memoryMb,isSharedCpu,deprecated.state,selfLink)")
-	data, err := client.run(ctx, schemaMachineTypes, args)
+	data, err := client.googleMachineTypes(ctx, command)
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,8 @@ package gcp
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,6 +100,125 @@ func TestBootstrapActivityUsesCompleteExplicitReadPath(t *testing.T) {
 				if !strings.HasPrefix(command, "version ") && !strings.HasPrefix(command, "info ") && (!strings.Contains(command, "--project=example-project") || !strings.Contains(command, "--account=operator@example.invalid")) {
 					t.Fatalf("implicit identity: %s", command)
 				}
+			}
+		})
+	}
+}
+
+func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
+	for _, status := range []int{200, 403} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			client, sdk := testReadClient(t, "quiescence", 5*time.Second)
+			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			reader, counts := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), identityProjectFixture, 200)
+			base := reader.base
+			reader.base = identityRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				response, err := base.RoundTrip(request)
+				if err == nil && request.URL.Host == "cloudresourcemanager.googleapis.com" && counts[2] == 2 {
+					response.StatusCode = status
+				}
+				return response, err
+			})
+			client.googleIdentity = reader
+			client.clock = runTestClock
+			// A legacy project call must fail rather than conceal bad dispatch.
+			scriptResponse(t, sdk, "projects_describe", "", 1)
+			scriptResponseSequence(t, sdk, "compute_operations_list", "[]", "[]", "[]")
+			scriptResponse(t, sdk, "run_jobs_executions_list", terminalExecutionActivity, 0)
+			value, err := client.ObserveBootstrapActivity(context.Background(), validHarnessReadRequest(t))
+			if status == 200 {
+				if err != nil || !value.Sealed() || !value.Quiescent {
+					t.Fatalf("activity=%+v err=%v", value, err)
+				}
+			} else if err == nil || value.Sealed() {
+				t.Fatal("failed project read sealed activity")
+			}
+			if counts[2] != 2 {
+				t.Fatalf("official project calls=%d want=2", counts[2])
+			}
+			for _, command := range commandLog(t, sdk) {
+				if strings.HasPrefix(command, "projects describe ") {
+					t.Fatal("legacy project API dispatched")
+				}
+				if status != 200 && (strings.HasPrefix(command, "compute operations ") || strings.HasPrefix(command, "run jobs executions ")) {
+					t.Fatal("continued after failed project identity")
+				}
+			}
+		})
+	}
+}
+
+func TestBootstrapProjectOfficialReuseAndFreshness(t *testing.T) {
+	reader, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+	now := runTestNow
+	client := &ReadClient{googleIdentity: reader, commandTimeout: time.Second, clock: func() time.Time { return now }}
+	client.reuseIdentities()
+	target := commandContext{account: "operator@example.com", project: "example-project"}
+	read := func(ctx context.Context, want int) {
+		t.Helper()
+		raw, err := client.bootstrapProject(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if number, err := verifiedProjectNumber(raw, target.project); err != nil || number != "123456789" {
+			t.Fatal("project representation changed")
+		}
+		if counts[2] != want {
+			t.Fatalf("project calls=%d want=%d", counts[2], want)
+		}
+	}
+	read(context.Background(), 1)
+	read(context.Background(), 1)
+	read(withFreshReads(context.Background()), 2)
+	read(context.Background(), 2)
+	now = now.Add(readDedupWindow)
+	read(context.Background(), 3)
+	noteProviderMutation("identity")
+	read(context.Background(), 4)
+	noteProviderMutation("lock")
+	read(context.Background(), 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := client.bootstrapProject(ctx, target); err == nil || counts[2] != 4 {
+		t.Fatal("canceled read reused or dispatched")
+	}
+	read(context.Background(), 5)
+}
+
+func TestBootstrapProjectOfficialDeadlineAndRejection(t *testing.T) {
+	for _, fault := range []string{"denied", "malformed", "deadline"} {
+		t.Run(fault, func(t *testing.T) {
+			project, status := identityProjectFixture, 200
+			if fault == "denied" {
+				status = 403
+			}
+			if fault == "malformed" {
+				project = strings.Replace(project, "123456789", "0123456789", 1)
+			}
+			reader, counts := identityReaderFixture(t, identityUserFixture, project, status)
+			if fault == "deadline" {
+				base := reader.base
+				reader.base = identityRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+					if request.URL.Host == "cloudresourcemanager.googleapis.com" {
+						<-request.Context().Done()
+						return nil, request.Context().Err()
+					}
+					return base.RoundTrip(request)
+				})
+			}
+			client := &ReadClient{googleIdentity: reader, commandTimeout: 100 * time.Millisecond, clock: runTestClock}
+			client.reuseIdentities()
+			// A second rejected read must dispatch again, never reuse failure.
+			for range 2 {
+				raw, err := client.bootstrapProject(context.Background(), commandContext{account: "operator@example.com", project: "example-project"})
+				if err == nil || len(raw) != 0 {
+					t.Fatal("failed observation returned evidence")
+				}
+			}
+			if fault != "deadline" && counts[2] != 2 {
+				t.Fatal("failed observation reused or retried", counts[2])
 			}
 		})
 	}

@@ -55,7 +55,7 @@ func (client *ReadClient) ObserveBootstrapActivity(ctx context.Context, request 
 		return BootstrapProviderActivity{}, err
 	}
 	common := commandContext{account: request.Account, project: request.Configuration.Project(), region: request.Configuration.Region(), zone: request.Configuration.Zone()}
-	projectOutput, err := client.run(ctx, schemaProject, projectArguments(common))
+	projectOutput, err := client.bootstrapProject(ctx, common)
 	if err != nil {
 		return BootstrapProviderActivity{}, err
 	}

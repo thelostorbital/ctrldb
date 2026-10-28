@@ -294,3 +294,30 @@ func (c *ReadClient) googleIdentitySnapshot(ctx context.Context, runtime sdkRunt
 	}
 	return runner.Result{Stdout: raw}, nil
 }
+
+// bootstrapProject selects its transport before dispatch. The typed Go path
+// keeps the former project read's short reuse window and mutation invalidation;
+// a failed official-client observation never falls back to a legacy API call.
+func (c *ReadClient) bootstrapProject(ctx context.Context, common commandContext) ([]byte, error) {
+	if c.googleIdentity == nil {
+		return c.run(ctx, schemaProject, projectArguments(common))
+	}
+	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, googleIdentityFailure(ReadFailureInvalid)
+	}
+	target := googleIdentityTarget{Account: common.account, Project: common.project}
+	result, err := c.reusedReadFor(ctx, "google-bootstrap-project", target, nil, readDedupWindow, func() (runner.Result, error) {
+		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+		defer cancel()
+		identity, err := c.googleIdentity.Read(bounded, target)
+		if err != nil {
+			return runner.Result{}, err
+		}
+		raw, err := json.Marshal(projectWire{ProjectID: identity.Project, ProjectNumber: identity.ProjectNumber, LifecycleState: "ACTIVE"})
+		if err != nil || bounded.Err() != nil {
+			return runner.Result{}, googleIdentityFailure(ReadFailureIdentity)
+		}
+		return runner.Result{Stdout: raw}, nil
+	})
+	return result.Stdout, err
+}

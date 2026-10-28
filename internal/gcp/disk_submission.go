@@ -130,7 +130,7 @@ func (c *ReadClient) observeSubmittedDisk(ctx context.Context, s diskSubmission,
 	if err != nil {
 		return fail()
 	}
-	raw, err := c.run(ctx, "submitted disk identity", hostDiskArguments(common, "disks", s.diskID, provisionedDiskProjection))
+	raw, err := c.readOriginalDisk(ctx, common, s.target.Zone, s.diskID)
 	if err != nil {
 		return fail()
 	}

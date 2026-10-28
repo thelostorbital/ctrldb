@@ -193,7 +193,7 @@ func (p *approvedPrivateNetwork) prepareMetricsBinding(ctx context.Context, comm
 	if _, err := p.readOriginalHostRole(ctx, common, s); err != nil {
 		return err
 	}
-	raw, err := p.owner.store.read.run(ctx, "host metrics project policy", iamProjectPolicyGetArguments(common).arguments)
+	raw, err := p.owner.store.read.readFreshProjectBindingDocument(ctx, common)
 	if err != nil {
 		return err
 	}

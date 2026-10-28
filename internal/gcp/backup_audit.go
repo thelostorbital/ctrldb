@@ -175,11 +175,11 @@ func (client *ReadClient) readBackupAuditSnapshot(ctx context.Context, common co
 
 func (client *ReadClient) readAuditSnapshot(ctx context.Context, common commandContext, covered func([]backupAuditPolicy) bool) (string, error) {
 	readAncestry := func() ([]backupAuditAncestor, error) {
-		raw, err := client.run(ctx, "BackupAuditAncestry", globalArguments(common, "projects", "get-ancestors", common.project, "--format=json"))
+		ancestry, err := client.readProjectAncestry(ctx, common, "BackupAuditAncestry")
 		if err != nil {
 			return nil, errBackupDeny
 		}
-		return parseBackupAncestry(raw, common)
+		return ancestry, nil
 	}
 	before, err := readAncestry()
 	if err != nil {

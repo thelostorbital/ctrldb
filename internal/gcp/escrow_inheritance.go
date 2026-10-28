@@ -109,11 +109,7 @@ func (o EscrowInheritanceObservation) Matches(account string, desired host.Escro
 func (c *ReadClient) readEscrowInheritance(ctx context.Context, common commandContext) (escrowInheritanceSnapshot, error) {
 	invalid := escrowInheritanceSnapshot{}
 	ancestry := func() ([]backupAuditAncestor, error) {
-		raw, err := c.run(ctx, "EscrowIAMAncestry", globalArguments(common, "projects", "get-ancestors", common.project, "--format=json"))
-		if err != nil {
-			return nil, err
-		}
-		return parseBackupAncestry(raw, common)
+		return c.readProjectAncestry(ctx, common, "EscrowIAMAncestry")
 	}
 	before, err := ancestry()
 	if err != nil {

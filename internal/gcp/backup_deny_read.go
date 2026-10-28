@@ -29,17 +29,11 @@ func (client *ReadClient) ObserveBackupDeny(ctx context.Context, account string,
 		return BackupDenyObservation{}, errBackupDeny
 	}
 	checkWriter := func() error {
-		command := iamServiceAccountDescribeArguments(common, request.Writer.Email)
+		if err := client.verifyBackupWriterAccount(ctx, common, request.Writer); err != nil {
+			return err
+		}
+		command := iamServiceAccountKeysArguments(common, request.Writer.Email)
 		raw, err := client.run(ctx, command.schema, command.arguments)
-		if err != nil {
-			return errBackupDeny
-		}
-		got, err := iamParseServiceAccount(raw, common.project, request.Writer.Email)
-		if err != nil || got != request.Writer || got.Disabled {
-			return errBackupDeny
-		}
-		command = iamServiceAccountKeysArguments(common, request.Writer.Email)
-		raw, err = client.run(ctx, command.schema, command.arguments)
 		if err != nil {
 			return errBackupDeny
 		}

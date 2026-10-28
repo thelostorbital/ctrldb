@@ -51,6 +51,9 @@ func (r backupAccessReader) readControlDeletePermission(ctx context.Context, tar
 	if r.client == nil || ctx == nil || ctx.Err() != nil || !target.valid() || target.Account != r.common.account || target.Project != r.common.project || target.ProjectNumber != r.common.projectNumber {
 		return controlDeletePermission{}, errBackupDeny
 	}
+	if r.client.googleIdentity != nil {
+		return r.readGoogleControlDeletePermission(ctx, target)
+	}
 	// Read afresh: this is authoritative Storage evidence, not a reinterpretation
 	// of an unknown Policy Troubleshooter decision or an earlier permission.
 	raw, err := r.client.boundary.runSDKControlDeletePermission(ctx, r.request, r.runtime, target)

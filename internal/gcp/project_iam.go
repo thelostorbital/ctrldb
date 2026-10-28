@@ -125,9 +125,9 @@ func (o ProjectIAMObservation) JSON() []byte {
 	return data
 }
 
-// ObserveProjectIAM uses the pinned SDK's v3beta client directly, so it cannot
-// install the optional gcloud beta component. The GA v3 response lacks PAB and
-// is deliberately not a fallback. No condition attributes are fabricated.
+// ObserveProjectIAM evaluates the exact v3beta contract through the selected
+// transport. The GA v3 response lacks PAB and is deliberately not a fallback.
+// No condition attributes are fabricated.
 func (c *ReadClient) ObserveProjectIAM(ctx context.Context, r ProjectIAMRequest) (ProjectIAMObservation, error) {
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !r.valid() {
 		return ProjectIAMObservation{}, projectIAMError(ReadFailureInvalid)
@@ -156,7 +156,15 @@ func (c *ReadClient) ObserveProjectIAM(ctx context.Context, r ProjectIAMRequest)
 			return ProjectIAMObservation{}, projectIAMError(ReadFailureInvalid)
 		}
 		previous = at
-		result, err := c.boundary.runSDKProjectIAM(ctx, request, runtime, r)
+		var result runner.Result
+		var err error
+		if c.googleIdentity != nil {
+			bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+			result.Stdout, err = c.googleIdentity.projectIAM(bounded, r, common.projectNumber)
+			cancel()
+		} else {
+			result, err = c.boundary.runSDKProjectIAM(ctx, request, runtime, r)
+		}
 		if err != nil || result.Stderr.String() != "" {
 			return ProjectIAMObservation{}, projectIAMError(ReadFailureProcess)
 		}

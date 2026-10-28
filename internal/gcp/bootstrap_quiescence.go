@@ -46,8 +46,8 @@ func bootstrapActivityRevision(value BootstrapProviderActivity) string {
 
 // ObserveBootstrapActivity requires a complete fresh harness preflight, then
 // reads each Compute operation scope separately to avoid relying on a partial
-// aggregated response. SDK lists are unbounded by item count and follow pages;
-// the process boundary still limits elapsed time and output bytes. Unknown or
+// aggregated response. Lists follow all pages within the existing elapsed-time
+// and output-byte limits. Unknown or
 // interrupted reads return no sealed observation.
 func (client *ReadClient) ObserveBootstrapActivity(ctx context.Context, request HarnessReadRequest) (BootstrapProviderActivity, error) {
 	preflight, err := client.ObserveHarness(ctx, request)
@@ -65,9 +65,9 @@ func (client *ReadClient) ObserveBootstrapActivity(ctx context.Context, request 
 	}
 	quiescent := true
 	evidence := make([]json.RawMessage, 0, 4)
-	for _, scope := range []string{"--global", "--regions=" + common.region, "--zones=" + common.zone} {
-		args := globalArguments(common, "compute", "operations", "list", scope, "--filter=status!=DONE", "--format=json(id,name,status)")
-		encoded, err := client.run(ctx, bootstrapActivitySchema, args)
+	common.projectNumber = projectNumber
+	for _, scope := range []googleOperationScope{{kind: "global"}, {kind: "regions", location: common.region}, {kind: "zones", location: common.zone}} {
+		encoded, err := client.googlePendingOperations(ctx, common, scope)
 		if err != nil {
 			return BootstrapProviderActivity{}, err
 		}

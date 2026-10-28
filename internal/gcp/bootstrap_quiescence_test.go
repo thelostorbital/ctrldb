@@ -6,6 +6,7 @@ package gcp
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -106,8 +107,14 @@ func TestBootstrapActivityUsesCompleteExplicitReadPath(t *testing.T) {
 }
 
 func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
-	for _, status := range []int{200, 403} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
+	for _, test := range []struct {
+		status       int
+		active, item string
+	}{
+		{200, "", ""}, {403, "", ""}, {200, "/global/", `{}`}, {200, "/regions/", `{"status":"DONE"}`}, {200, "/zones/", `{"id":"123","status":"RUNNING"}`},
+	} {
+		status := test.status
+		t.Run(fmt.Sprint(status)+test.active, func(t *testing.T) {
 			client, sdk := testReadClient(t, "quiescence", 5*time.Second)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
@@ -126,6 +133,19 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			snapshotPagesFixture(t, reader, []string{`{}`}, nil)
 			addressPagesFixture(t, reader, []string{`{}`}, nil)
 			resourcePolicyPagesFixture(t, reader, []string{`{}`}, nil)
+			operations := 0
+			operationBase := reader.base
+			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "compute.googleapis.com" && strings.HasSuffix(req.URL.Path, "/operations") {
+					operations++
+					body := `{}`
+					if test.active != "" && strings.Contains(req.URL.Path, test.active) {
+						body = `{"items":[` + test.item + `]}`
+					}
+					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+				}
+				return operationBase.RoundTrip(req)
+			})
 			base := reader.base
 			reader.base = identityRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 				response, err := base.RoundTrip(request)
@@ -142,17 +162,21 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			scriptResponse(t, sdk, "run_jobs_executions_list", terminalExecutionActivity, 0)
 			value, err := client.ObserveBootstrapActivity(context.Background(), validHarnessReadRequest(t))
 			if status == 200 {
-				if err != nil || !value.Sealed() || !value.Quiescent {
+				if err != nil || !value.Sealed() || value.Quiescent != (test.active == "") {
 					t.Fatalf("activity=%+v err=%v", value, err)
 				}
 			} else if err == nil || value.Sealed() {
 				t.Fatal("failed project read sealed activity")
 			}
-			if counts[2] != 15 {
-				t.Fatalf("official project calls=%d want=15", counts[2])
+			wantProject, wantOperations := 18, 3
+			if status != 200 {
+				wantProject, wantOperations = 15, 0
+			}
+			if counts[2] != wantProject || operations != wantOperations {
+				t.Fatalf("project calls=%d operations=%d", counts[2], operations)
 			}
 			for _, command := range commandLog(t, sdk) {
-				if strings.HasPrefix(command, "projects describe ") || strings.HasPrefix(command, "services list ") || strings.HasPrefix(command, "compute regions list ") || strings.HasPrefix(command, "compute zones list ") || strings.HasPrefix(command, "compute machine-types list ") || strings.HasPrefix(command, "compute networks list ") || strings.HasPrefix(command, "compute networks subnets list ") || strings.HasPrefix(command, "compute routers list ") || strings.HasPrefix(command, "compute firewall-rules list ") || strings.HasPrefix(command, "compute instances list ") || strings.HasPrefix(command, "compute disks list ") || strings.HasPrefix(command, "compute snapshots list ") || strings.HasPrefix(command, "compute addresses list ") || strings.HasPrefix(command, "compute resource-policies list ") {
+				if strings.HasPrefix(command, "projects describe ") || strings.HasPrefix(command, "services list ") || strings.HasPrefix(command, "compute regions list ") || strings.HasPrefix(command, "compute zones list ") || strings.HasPrefix(command, "compute machine-types list ") || strings.HasPrefix(command, "compute networks list ") || strings.HasPrefix(command, "compute networks subnets list ") || strings.HasPrefix(command, "compute routers list ") || strings.HasPrefix(command, "compute firewall-rules list ") || strings.HasPrefix(command, "compute instances list ") || strings.HasPrefix(command, "compute disks list ") || strings.HasPrefix(command, "compute snapshots list ") || strings.HasPrefix(command, "compute addresses list ") || strings.HasPrefix(command, "compute resource-policies list ") || strings.HasPrefix(command, "compute operations list ") {
 					t.Fatal("legacy project/service API dispatched")
 				}
 				if status != 200 && (strings.HasPrefix(command, "compute operations ") || strings.HasPrefix(command, "run jobs executions ")) {

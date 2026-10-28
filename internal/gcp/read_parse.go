@@ -383,7 +383,7 @@ func (client *ReadClient) readSnapshots(ctx context.Context, command commandCont
 	return parseGlobalResources(data, command, schemaSnapshots, observation.ResourceSnapshot)
 }
 func (client *ReadClient) readAddresses(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaAddresses, globalArguments(command, "compute", "addresses", "list", "--format=json(name,region,selfLink)"))
+	data, err := client.googleAddresses(ctx, command)
 	if err != nil {
 		return nil, err
 	}

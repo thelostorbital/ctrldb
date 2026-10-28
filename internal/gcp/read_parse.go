@@ -406,7 +406,11 @@ func (client *ReadClient) readAddresses(ctx context.Context, command commandCont
 	return result, nil
 }
 func (client *ReadClient) readResourcePolicies(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	return client.readRegionalResources(ctx, command, schemaResourcePolicies, observation.ResourceResourcePolicy, []string{"compute", "resource-policies", "list", "--format=json(name,region,selfLink)"})
+	data, err := client.googleResourcePolicies(ctx, command)
+	if err != nil {
+		return nil, err
+	}
+	return parseRegionalResources(data, command, schemaResourcePolicies, observation.ResourceResourcePolicy)
 }
 
 func (client *ReadClient) readServiceAccounts(ctx context.Context, command commandContext) ([]observation.Resource, error) {
@@ -580,11 +584,7 @@ func parseGlobalResources(data []byte, command commandContext, schema string, ki
 	}
 	return result, nil
 }
-func (client *ReadClient) readRegionalResources(ctx context.Context, command commandContext, schema string, kind observation.ResourceKind, commandParts []string) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schema, globalArguments(command, commandParts...))
-	if err != nil {
-		return nil, err
-	}
+func parseRegionalResources(data []byte, command commandContext, schema string, kind observation.ResourceKind) ([]observation.Resource, error) {
 	var wire []namedRegionalWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schema, err)

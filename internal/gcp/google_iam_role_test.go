@@ -119,6 +119,18 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 		if req.URL.Host != "iam.googleapis.com" {
 			return base.RoundTrip(req)
 		}
+		if req.Method == "GET" && req.URL.Path == "/v1/projects/"+testProject+"/serviceAccounts" {
+			if req.URL.Query().Get("fields") != googleServiceAccountsProjection {
+				t.Fatal("account list projection changed")
+			}
+			rows := make([]serviceAccountWire, 0, len(sim.accounts))
+			for email, id := range sim.accounts {
+				rows = append(rows, serviceAccountWire{Email: email, ProjectID: testProject, UniqueID: id})
+			}
+			sort.Slice(rows, func(i, j int) bool { return rows[i].Email < rows[j].Email })
+			raw, _ := json.Marshal(map[string]any{"accounts": rows})
+			return inheritedRoleHTTPResponse(req, string(raw), 200), nil
+		}
 		if req.Method == "GET" && req.URL.Path == "/v1/projects/"+testProject+"/roles" {
 			if req.URL.Query().Get("showDeleted") != "true" || req.URL.Query().Get("fields") != googleRolesProjection {
 				t.Fatal("role list projection changed")

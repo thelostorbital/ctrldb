@@ -727,7 +727,7 @@ type iamServiceAccountListWire struct {
 }
 
 func (client *IAMClient) listServiceAccounts(ctx context.Context, command commandContext) (map[string]string, error) {
-	output, err := client.run(ctx, iamCommand{schemaServiceAccounts, globalArguments(command, "iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)")}, true)
+	output, err := client.readAccountList(ctx, command)
 	if err != nil {
 		return nil, err
 	}

@@ -150,6 +150,9 @@ func (r backupAccessReader) readDecisionWire(ctx context.Context, probe backupAc
 	}
 	target := sdkIAMContextTarget{Account: r.common.account, Project: r.common.project, ProjectNumber: r.common.projectNumber, Probe: probe.Probe}
 	raw, err := r.client.reusedRead(ctx, "iam", target, nil, func() (runner.Result, error) {
+		if r.client.googleIdentity != nil {
+			return r.googleContextIAM(ctx, target)
+		}
 		return r.client.boundary.runSDKIAMContext(ctx, r.request, r.runtime, target)
 	})
 	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {

@@ -309,7 +309,7 @@ func (client *ReadClient) readRouters(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readFirewalls(ctx context.Context, command commandContext) ([]observation.FirewallRule, []observation.Resource, error) {
-	data, err := client.run(ctx, schemaFirewalls, globalArguments(command, "compute", "firewall-rules", "list", "--format=json(name,selfLink,direction,disabled,sourceRanges,allowed[].IPProtocol,allowed[].ports)"))
+	data, err := client.googleFirewalls(ctx, command)
 	if err != nil {
 		return nil, nil, err
 	}

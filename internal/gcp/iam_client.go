@@ -756,7 +756,7 @@ type iamRoleListWire struct {
 }
 
 func (client *IAMClient) listRoles(ctx context.Context, command commandContext) (map[string]bool, error) {
-	output, err := client.run(ctx, iamCommand{schemaRoles, globalArguments(command, "iam", "roles", "list", "--show-deleted", "--format=json(name,deleted)")}, true)
+	output, err := client.readRoleList(ctx, command)
 	if err != nil {
 		return nil, err
 	}

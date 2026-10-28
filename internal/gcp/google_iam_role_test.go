@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,18 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "iam.googleapis.com" {
 			return base.RoundTrip(req)
+		}
+		if req.Method == "GET" && req.URL.Path == "/v1/projects/"+testProject+"/roles" {
+			if req.URL.Query().Get("showDeleted") != "true" || req.URL.Query().Get("fields") != googleRolesProjection {
+				t.Fatal("role list projection changed")
+			}
+			rows := make([]roleWire, 0, len(sim.roles))
+			for id, role := range sim.roles {
+				rows = append(rows, roleWire{Name: IAMCustomRoleName(testProject, id), Deleted: role.deleted})
+			}
+			sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+			raw, _ := json.Marshal(map[string]any{"roles": rows})
+			return inheritedRoleHTTPResponse(req, string(raw), 200), nil
 		}
 		prefix := "/v1/projects/" + testProject + "/roles/"
 		if req.Method != "GET" || !strings.HasPrefix(req.URL.Path, prefix) {

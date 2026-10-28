@@ -166,6 +166,11 @@ func TestGoogleAncestryCallerBracketsAndCanonicalAudit(t *testing.T) {
 				view = projectPolicyBindings
 			}
 			projectPolicyResponses(t, r, view, []string{policy}, nil)
+			orgCode := 200
+			if fault == "parent denied" {
+				orgCode = 403
+			}
+			organizationPolicyResponses(t, r, view, []string{policy}, []int{orgCode})
 			for _, key := range []string{"projects_get-iam-policy_example-project", "resource-manager_folders_get-iam-policy_123", "organizations_get-iam-policy_456"} {
 				code := 0
 				if fault == "parent denied" && strings.HasPrefix(key, "organizations") {
@@ -196,7 +201,7 @@ func TestGoogleAncestryCallerBracketsAndCanonicalAudit(t *testing.T) {
 				}
 			}
 			for _, line := range providerCommandLog(t, sdk) {
-				if strings.Contains(line, "get-ancestors") {
+				if strings.Contains(line, "get-ancestors") || strings.Contains(line, "organizations get-iam-policy") {
 					t.Fatal("legacy ancestry fallback")
 				}
 			}

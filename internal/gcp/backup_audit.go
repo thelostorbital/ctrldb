@@ -196,9 +196,12 @@ func (client *ReadClient) readAuditSnapshot(ctx context.Context, common commandC
 		}
 		args = append(args, "--format=json(etag,auditConfigs)")
 		var raw []byte
-		if ancestor.Type == "project" {
+		switch ancestor.Type {
+		case "project":
 			raw, err = client.readProjectPolicy(ctx, common, projectPolicyAudit)
-		} else {
+		case "organization":
+			raw, err = client.readOrganizationPolicy(ctx, common, ancestor.ID, projectPolicyAudit)
+		default:
 			raw, err = client.run(ctx, "BackupAuditPolicy", globalArguments(common, args...))
 		}
 		if err != nil {

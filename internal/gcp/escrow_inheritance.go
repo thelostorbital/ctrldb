@@ -132,9 +132,12 @@ func (c *ReadClient) readEscrowInheritance(ctx context.Context, common commandCo
 		// complete bindings, including conditions, and the policy revision here.
 		args = append(args, "--format=json(bindings,etag,version)")
 		var raw []byte
-		if a.Type == "project" {
+		switch a.Type {
+		case "project":
 			raw, err = c.readProjectPolicy(ctx, common, projectPolicyBindings)
-		} else {
+		case "organization":
+			raw, err = c.readOrganizationPolicy(ctx, common, a.ID, projectPolicyBindings)
+		default:
 			raw, err = c.run(ctx, "EscrowInheritedPolicy", globalArguments(common, args...))
 		}
 		if err != nil {

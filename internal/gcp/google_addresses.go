@@ -168,9 +168,10 @@ func validGoogleAddressPage(raw []byte, project string) bool {
 	if decodeVersionJSON(raw, &page) != nil || len(page.Unreachables) != 0 {
 		return false
 	}
-	// Explicit null in a projected structure must not become absent evidence.
+	// Neither null nor aliased keys may become absent evidence when the
+	// generated decoder normalizes or discards provider fields.
 	var tree any
-	if json.Unmarshal(raw, &tree) != nil || !googleAddressNonNull(tree) {
+	if json.Unmarshal(raw, &tree) != nil || !googleAddressProjectionKeys(tree) {
 		return false
 	}
 	count := 0
@@ -202,20 +203,28 @@ func validGoogleAddressPage(raw []byte, project string) bool {
 	return page.Warning == nil || (page.Warning.Code == "NO_RESULTS_ON_PAGE" && count == 0)
 }
 
-func googleAddressNonNull(value any) bool {
+func googleAddressProjectionKeys(value any) bool {
 	if value == nil {
 		return false
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		for _, field := range v {
-			if !googleAddressNonNull(field) {
+		for key, field := range v {
+			switch key {
+			case "items", "nextPageToken", "warning", "code", "unreachables", "addresses", "name", "region", "selfLink", "global":
+			default:
+				parts := strings.Split(key, "/")
+				if len(parts) != 2 || (parts[0] != "zones" && parts[0] != "regions") || !networkNamePattern.MatchString(parts[1]) {
+					return false
+				}
+			}
+			if !googleAddressProjectionKeys(field) {
 				return false
 			}
 		}
 	case []any:
 		for _, field := range v {
-			if !googleAddressNonNull(field) {
+			if !googleAddressProjectionKeys(field) {
 				return false
 			}
 		}

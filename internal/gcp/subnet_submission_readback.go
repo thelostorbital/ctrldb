@@ -127,9 +127,8 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 	if err != nil || common.projectNumber != baseline.projectNumber || !fresh() {
 		return fail()
 	}
-	operationArgs := globalArguments(common, "compute", "operations", "describe", s.operationName, "--region="+s.target.Region, "--format=json("+submittedNetworkOperationFields+",region)")
 	readOperation := func() ([]byte, subnetSubmissionWire, error) {
-		raw, err := c.run(ctx, "submitted subnet operation", operationArgs)
+		raw, err := c.readRegionalOperation(ctx, common, s.operationName)
 		if err != nil || !fresh() {
 			return nil, subnetSubmissionWire{}, errSubnetInsert
 		}

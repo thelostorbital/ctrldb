@@ -522,11 +522,14 @@ func (client *ReadClient) readRunJobs(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readSchedulerJobs(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	args := globalArguments(command, "scheduler", "jobs", "list", "--location="+command.region, "--format=json(name)")
-	data, err := client.run(ctx, schemaSchedulerJobs, args)
+	data, err := client.googleSchedulerJobs(ctx, command)
 	if err != nil {
 		return nil, err
 	}
+	return parseSchedulerJobs(data, command)
+}
+
+func parseSchedulerJobs(data []byte, command commandContext) ([]observation.Resource, error) {
 	var wire []schedulerJobWire
 	if err := decodeStrictJSON(data, &wire); err != nil {
 		return nil, sourceError(schemaSchedulerJobs, err)

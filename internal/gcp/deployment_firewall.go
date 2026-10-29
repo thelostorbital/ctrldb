@@ -233,7 +233,7 @@ func (c *ReadClient) requireAdministrativeFirewallAbsence(ctx context.Context, c
 	reads := []func() ([]byte, error){
 		func() ([]byte, error) { return c.readAdministrativeFirewallAbsence(ctx, common, name) },
 		func() ([]byte, error) {
-			return c.run(ctx, "administrative firewall absence", globalArguments(common, "compute", "operations", "list", "--global", "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+common.project+"/global/firewalls/"+name+" AND status!=DONE", "--format=json(id,status)"))
+			return c.readAdministrativeFirewallPending(ctx, common, name)
 		},
 	}
 	for _, read := range reads {

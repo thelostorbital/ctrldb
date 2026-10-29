@@ -46,10 +46,31 @@ func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			calls, base := 0, r.base
+			calls, pending, base := 0, 0, r.base
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/global/operations") {
+					pending++
+					q := req.URL.Query()
+					if req.Method != "GET" || q.Get("filter") != googleTargetPendingFilter("projects/example-project/global/firewalls/"+name) || q.Get("fields") != "items(id,status),nextPageToken,warning(code)" || q.Get("maxResults") != "500" || req.Header.Get("X-Goog-User-Project") != "example-project" {
+						t.Fatal("pending scope")
+					}
+					status, raw := 200, `{}`
+					switch fault {
+					case "pending":
+						raw = `{"items":[{"id":"1","status":"RUNNING"}]}`
+					case "late pending":
+						if pending == 2 {
+							raw = `{"items":[{"id":"1","status":"RUNNING"}]}`
+						}
+					case "pending denied":
+						status, raw = 403, `{"error":{"message":"sensitive detail"}}`
+					case "pending malformed":
+						raw = `{`
+					}
+					return inheritedRoleHTTPResponse(req, raw, status), nil
 				}
 				calls++
 				q := req.URL.Query()
@@ -63,8 +84,7 @@ func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
 				if fault == "cycle" {
 					priorPending = 0
 				}
-				commands := strings.Join(providerCommandLog(t, sdk), "\n")
-				if strings.Count(commands, "compute operations list") != priorPending {
+				if pending != priorPending {
 					t.Fatal("resource/pending pass order")
 				}
 				status, raw := 200, `{}`
@@ -157,17 +177,21 @@ func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
 				wantCalls, wantPending = 2, 2
 			}
 			commands := strings.Join(providerCommandLog(t, sdk), "\n")
-			if calls != wantCalls || strings.Count(commands, "compute operations list") != wantPending {
+			observedPending := pending
+			if fault == "legacy" {
+				observedPending = strings.Count(commands, "compute operations list")
+			}
+			if calls != wantCalls || observedPending != wantPending {
 				t.Fatal("retry or work after failed absence", calls, wantCalls, commands)
 			}
 			if fault == "legacy" {
 				if strings.Count(commands, "compute firewall-rules list") != 2 || !strings.Contains(commands, "--format=json(id,name,selfLink)") {
 					t.Fatal("legacy projection/freshness")
 				}
-			} else if strings.Contains(commands, "compute firewall-rules") {
+			} else if strings.Contains(commands, "compute ") {
 				t.Fatal("legacy fallback")
 			}
-			if wantPending > 0 && !strings.Contains(commands, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/example-project/global/firewalls/example-firewall AND status!=DONE") {
+			if fault == "legacy" && wantPending > 0 && !strings.Contains(commands, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/example-project/global/firewalls/example-firewall AND status!=DONE") {
 				t.Fatal("pending operation scope changed")
 			}
 			for _, command := range providerCommandLog(t, sdk) {
@@ -205,17 +229,25 @@ func TestGoogleAdministrativeFirewallAbsenceProjection(t *testing.T) {
 }
 
 // The resource list is fresh; pending-operation reads retain the original
-// short duplicate window until their transport is migrated separately.
+// short duplicate window with both supported and legacy transports.
 func TestGoogleAdministrativeFirewallPendingReuseWindow(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	now := c.clock()
 	c.clock = func() time.Time { return now }
-	base, calls := r.base, 0
+	base, calls, pending := r.base, 0, 0
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "compute.googleapis.com" {
 			return base.RoundTrip(req)
+		}
+		if strings.HasSuffix(req.URL.Path, "/global/operations") {
+			pending++
+			raw := `{}`
+			if pending == 2 {
+				raw = `{"items":[{"id":"1","status":"RUNNING"}]}`
+			}
+			return inheritedRoleHTTPResponse(req, raw, 200), nil
 		}
 		calls++
 		return inheritedRoleHTTPResponse(req, `{}`, 200), nil
@@ -227,14 +259,14 @@ func TestGoogleAdministrativeFirewallPendingReuseWindow(t *testing.T) {
 			t.Fatal("unchanged duplicate window", err)
 		}
 	}
-	if calls != 2 || strings.Count(strings.Join(providerCommandLog(t, sdk), "\n"), "compute operations list") != 1 {
+	if calls != 2 || pending != 1 {
 		t.Fatal("resource freshness or pending reuse changed")
 	}
 	now = now.Add(readDedupWindow + time.Millisecond)
 	if err := c.requireAdministrativeFirewallAbsence(context.Background(), common, "example-firewall"); err == nil {
 		t.Fatal("pending result reused after window")
 	}
-	if calls != 3 || strings.Count(strings.Join(providerCommandLog(t, sdk), "\n"), "compute operations list") != 2 {
+	if calls != 3 || pending != 2 {
 		t.Fatal("expiry dispatch count")
 	}
 }

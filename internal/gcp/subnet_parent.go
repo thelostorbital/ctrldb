@@ -157,7 +157,7 @@ func (c *ReadClient) observeSubnetParent(ctx context.Context, parent networkSubm
 		child := children[0].submission
 		childCommon := common
 		childCommon.region = child.target.Region
-		raw, err = c.run(withFreshReads(ctx), "subnet parent child", globalArguments(childCommon, "compute", "networks", "subnets", "describe", child.subnetID, "--region="+child.target.Region, "--format=json("+submittedSubnetFields+")"))
+		raw, err = c.readOriginalSubnet(ctx, childCommon, child.subnetID)
 		if err != nil || !fresh() {
 			return fail()
 		}

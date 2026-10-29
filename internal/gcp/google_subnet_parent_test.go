@@ -44,7 +44,7 @@ func TestGoogleSubnetParentCanonicalAndFresh(t *testing.T) {
 		}
 		baseline[withChild] = proof
 	}
-	for _, fault := range []string{"none", "no child", "late parent", "late attachment", "third parent", "late operation", "late denied", "network denied", "child drift", "late child drift", "stale proof", "wrong parent", "canceled", "expiry"} {
+	for _, fault := range []string{"none", "no child", "late parent", "late attachment", "third parent", "late operation", "late denied", "network denied", "child drift", "late child drift", "child denied", "stale proof", "wrong parent", "canceled", "expiry"} {
 		t.Run(fault, func(t *testing.T) {
 			withChild := fault != "no child"
 			c, sdk := makeClient(withChild)
@@ -60,14 +60,8 @@ func TestGoogleSubnetParentCanonicalAndFresh(t *testing.T) {
 			if fault == "wrong parent" {
 				children[0].submission.target.NetworkID = "2999"
 			}
-			if fault == "child drift" {
-				scriptResponse(t, sdk, "compute_networks_subnets_describe_5001.1", strings.Replace(string(child.proof.subnet), `"id":"5001"`, `"id":"5999"`, 1), 0)
-			}
-			if fault == "late child drift" {
-				scriptResponse(t, sdk, "compute_networks_subnets_describe_5001.2", strings.Replace(string(child.proof.subnet), `"id":"5001"`, `"id":"5999"`, 1), 0)
-			}
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", parent.target.Account), identityProjectFixture, 200)
-			base, netCalls, opCalls := r.base, 0, 0
+			base, netCalls, opCalls, childCalls := r.base, 0, 0, 0
 			now := fixedClock()
 			c.clock = func() time.Time { return now }
 			ctx, cancel := context.WithCancel(context.Background())
@@ -118,6 +112,18 @@ func TestGoogleSubnetParentCanonicalAndFresh(t *testing.T) {
 					if netCalls == 2 && fault == "expiry" {
 						now = now.Add(c.evidenceTTL)
 					}
+				case "/compute/v1/projects/example-project/regions/us-central1/subnetworks/5001":
+					childCalls++
+					if req.URL.Query().Get("fields") != googleOriginalSubnetFields {
+						t.Fatal("child fields")
+					}
+					raw = string(child.proof.subnet)
+					if (childCalls == 1 && fault == "child drift") || (childCalls == 2 && fault == "late child drift") {
+						raw = strings.Replace(raw, `"id":"5001"`, `"id":"5999"`, 1)
+					}
+					if fault == "child denied" {
+						status, raw = 403, `{"error":{"message":"SYNTHETIC_SECRET"}}`
+					}
 				default:
 					t.Fatal("unscoped parent request")
 				}
@@ -143,7 +149,7 @@ func TestGoogleSubnetParentCanonicalAndFresh(t *testing.T) {
 			switch fault {
 			case "stale proof", "wrong parent", "canceled":
 				expectedNet, expectedOp = 0, 0
-			case "network denied", "child drift":
+			case "network denied", "child drift", "child denied":
 				expectedNet, expectedOp = 1, 1
 			case "late parent", "late attachment", "expiry", "late child drift":
 				expectedNet, expectedOp = 2, 1
@@ -154,16 +160,16 @@ func TestGoogleSubnetParentCanonicalAndFresh(t *testing.T) {
 				t.Fatal("parent reused or retried", netCalls, opCalls)
 			}
 			log := strings.Join(commandLog(t, sdk), "\n")
-			if strings.Contains(log, "operations describe") || strings.Contains(log, "networks describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
+			if strings.Contains(log, "subnets describe") || strings.Contains(log, "operations describe") || strings.Contains(log, "networks describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("fallback or mutation")
 			}
 			if expectedOp == 0 && log != "" {
 				t.Fatal("invalid input dispatched")
 			}
-			if fault == "none" && strings.Count(log, "subnets describe 5001") != 2 {
+			if fault == "none" && childCalls != 2 {
 				t.Fatal("child not bracketed")
 			}
-			if fault == "no child" && strings.Contains(log, "subnets describe") {
+			if fault == "no child" && childCalls != 0 {
 				t.Fatal("unrequested child read")
 			}
 		})

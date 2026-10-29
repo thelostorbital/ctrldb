@@ -59,9 +59,17 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 	}
 	// An empty list is the only accepted dependency/pre-existing operation
 	// state. Lists exhaust pagination through the pinned SDK, without --limit.
+	if !firewall {
+		data, err := client.readNetworkSubnetDependencies(ctx, expected, expected.resource.ID+" deletion dependencies")
+		if err != nil {
+			return nil, err
+		}
+		if !emptyNetworkInventory(data) {
+			return nil, expected.drift("deletion dependencies or operations remain")
+		}
+	}
 	networkFilter := "--filter=network=https://www.googleapis.com/compute/v1/" + expected.resource.ProviderID
 	queries := [][]string{
-		globalArguments(expected.command, "compute", "networks", "subnets", "list", networkFilter, "--format=json(id)"),
 		globalArguments(expected.command, "compute", "routers", "list", networkFilter, "--format=json(id)"),
 		globalArguments(expected.command, "compute", "firewall-rules", "list", networkFilter, "--format=json(id)"),
 		globalArguments(expected.command, "compute", "operations", "list", "--global",

@@ -63,9 +63,17 @@ func (client *NetworkClient) deleteClaimedNetworkByID(ctx context.Context, item 
 	if routes[0] != proof.Routes[0] {
 		return nil, expected.drift("automatic route changed")
 	}
+	{
+		data, err := client.readNetworkSubnetDependencies(ctx, expected, expected.resource.ID+" numeric deletion dependencies")
+		if err != nil {
+			return nil, err
+		}
+		if !emptyNetworkInventory(data) {
+			return nil, expected.drift("deletion dependencies or operations remain")
+		}
+	}
 	networkFilter := "--filter=network=https://www.googleapis.com/compute/v1/" + expected.resource.ProviderID
 	for _, query := range [][]string{
-		globalArguments(expected.command, "compute", "networks", "subnets", "list", networkFilter, "--format=json(id)"),
 		globalArguments(expected.command, "compute", "routers", "list", networkFilter, "--format=json(id)"),
 		globalArguments(expected.command, "compute", "firewall-rules", "list", networkFilter, "--format=json(id)"),
 		globalArguments(expected.command, "compute", "operations", "list", "--global",

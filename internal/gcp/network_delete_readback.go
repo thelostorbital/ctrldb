@@ -51,14 +51,16 @@ func (c *ReadClient) observeOriginalNetworkDeletion(ctx context.Context, submiss
 			return fail(result)
 		}
 		for _, inventory := range []struct {
-			kind, id, name string
-			into           *[2][]byte
-			args           []string
+			id, name string
+			into     *[2][]byte
+			read     func() ([]byte, error)
 		}{
-			{"network", submission.target.NetworkID, networkName, &result.networkInventory, globalArguments(common, "compute", "networks", "list", "--format=json(id,name)")},
-			{"route", routeID, routeName, &result.routeInventory, globalArguments(common, "compute", "routes", "list", "--format=json(id,name)")},
+			{submission.target.NetworkID, networkName, &result.networkInventory, func() ([]byte, error) {
+				return c.run(ctx, "numeric network deletion network inventory", globalArguments(common, "compute", "networks", "list", "--format=json(id,name)"))
+			}},
+			{routeID, routeName, &result.routeInventory, func() ([]byte, error) { return c.readCompleteRouteInventory(ctx, common) }},
 		} {
-			raw, err := c.run(ctx, "numeric network deletion "+inventory.kind+" inventory", inventory.args)
+			raw, err := inventory.read()
 			if err != nil || ctx.Err() != nil || !absentFromCompleteNetworkInventory(raw, inventory.id, inventory.name) {
 				return fail(result)
 			}

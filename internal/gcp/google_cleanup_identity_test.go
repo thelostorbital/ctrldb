@@ -78,6 +78,12 @@ func TestGoogleClaimedCleanupIdentity(t *testing.T) {
 						if req.URL.Host != "compute.googleapis.com" {
 							return base.RoundTrip(req)
 						}
+						if req.URL.Path == "/compute/v1/projects/example-project/global/routes" {
+							if kind != bootstrap.IntentNetwork || req.Method != "GET" || req.URL.Query().Get("fields") != googleRouteInventoryProjection {
+								t.Fatal("unbound cleanup route inventory")
+							}
+							return inheritedRoleHTTPResponse(req, `{}`, 200), nil
+						}
 						operations++
 						scope := "/global/"
 						if kind == bootstrap.IntentSubnet {

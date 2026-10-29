@@ -119,7 +119,7 @@ func TestGoogleNumericSubnetPendingSelectors(t *testing.T) {
 			case "global":
 				scope = googleOperationScope{kind: "global"}
 			}
-			_, err := r.selectedOperationInventory(context.Background(), googleIdentityTarget{Account: "operator@example.com", Project: "example-project", ProjectNumber: "123456789"}, scope, "projects/example-project/regions/us-central1/subnetworks/example-subnet", insertion, operation, id)
+			_, err := r.selectedOperationInventory(context.Background(), googleIdentityTarget{Account: "operator@example.com", Project: "example-project", ProjectNumber: "123456789"}, scope, "projects/example-project/regions/us-central1/subnetworks/example-subnet", googleOperationSelection{insertionID: insertion, operationID: operation, pendingID: id})
 			if err == nil || counts[1] != 0 || counts[2] != 0 {
 				t.Fatal("invalid selector dispatched")
 			}

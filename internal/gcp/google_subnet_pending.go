@@ -34,7 +34,7 @@ func (client *NetworkClient) readNumericSubnetOperations(ctx context.Context, ex
 		return nil, err
 	}
 	target.ProjectNumber = identity.ProjectNumber
-	data, err := client.googleIdentity.selectedOperationInventory(bounded, target, googleOperationScope{kind: "regions", location: expected.command.region}, expected.resource.ProviderID, "", "", id)
+	data, err := client.googleIdentity.selectedOperationInventory(bounded, target, googleOperationScope{kind: "regions", location: expected.command.region}, expected.resource.ProviderID, googleOperationSelection{pendingID: id})
 	if err != nil {
 		return nil, err
 	}

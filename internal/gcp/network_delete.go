@@ -119,9 +119,7 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 	if err != nil || result.ExitCode != 0 {
 		return nil, networkMutationError(NetworkFailureProcess, "network delete outcome requires investigation", domain.MutationUnknown)
 	}
-	args := globalArguments(expected.command, "compute", "operations", "list", "--global",
-		"--filter=targetId="+proof.IncarnationID+" AND operationType=delete", networkInsertionFormat)
-	data, err := client.run(ctx, args, expected.resource.ID+" deletion operation")
+	data, err := client.readDeletionOperations(ctx, expected, proof.IncarnationID)
 	if err != nil {
 		return nil, networkMutationError(NetworkFailureUnverified, "network deletion operation", domain.MutationUnknown)
 	}

@@ -36,15 +36,14 @@ func (c *ReadClient) waitOriginalInstanceDeletionOperation(ctx context.Context, 
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}
-	args := append(globalArguments(common, "compute", "operations", "describe", submission.operationName),
-		"--zone="+submission.target.Zone, "--format=json("+instanceOperationProjection+")")
 	for {
 		now := c.clock().UTC()
 		if ctx.Err() != nil || now.Before(previous) || !now.Before(until) {
 			return fail()
 		}
 		previous = now
-		raw, err := c.run(ctx, "original numeric VM deletion operation", args)
+		// Deletion uses the same full projection as submitted VM operations.
+		raw, err := c.readZonalOperation(ctx, common, submission.operationName, googleZonalInstanceSubmission)
 		if err != nil || ctx.Err() != nil {
 			return fail()
 		}

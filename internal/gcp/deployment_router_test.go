@@ -60,7 +60,13 @@ func routerSDKReply(t *testing.T, state *storageFactorySDKState, program string,
 		if state.Fault == "network-egress-replaced" {
 			observed["id"] = "4999"
 		}
-		scriptResponse(t, state.SDK, "compute_routers_describe_4001", encode(observed), 0)
+		// The SDK JSON printer sorts nested NAT keys; raw NAT bytes become part
+		// of the canonical router receipt, so model the actual printer here.
+		printed, err := legacyProjectPolicyJSON([]byte(encode(observed)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		scriptResponse(t, state.SDK, "compute_routers_describe_4001", string(printed), 0)
 		scriptResponse(t, state.SDK, "compute_routers_get-nat-ip-info_4001", encode(map[string]any{"result": []any{map[string]any{"natName": body.NATs[0].Name, "natIpInfoMappings": []any{map[string]string{"natIp": "203.0.113.11", "usage": "UNUSED", "mode": "AUTO"}}}}}), 0)
 		state.Events = append(state.Events, "router:4001", "nat:auto:203.0.113.11")
 		persist()

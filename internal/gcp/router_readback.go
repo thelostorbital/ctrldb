@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const provisionedRouterFields = "id,name,selfLink,creationTimestamp,region,network,description,nats,interfaces,bgpPeers,bgp,encryptedInterconnectRouter,nccGateway,md5AuthenticationKeys.name"
+const provisionedRouterFields = "id,name,selfLink,creationTimestamp,region,network,description,nats,interfaces,bgpPeers,bgp,encryptedInterconnectRouter,nccGateway,md5AuthenticationKeys[].name"
 
 type provisionedRouterReadback struct {
 	ID          string                     `json:"id"`
@@ -126,7 +126,7 @@ func (p *approvedPrivateNetwork) verifyRouterReadbackUncached(ctx context.Contex
 			return nil, errRouterInsert
 		}
 		p.stage = "router dependency numeric read"
-		raw, err := c.run(ctx, "router original readback", globalArguments(common, "compute", "routers", "describe", s.routerID, "--region="+s.target.Region, "--format=json("+provisionedRouterFields+")"))
+		raw, err := c.readOriginalRouter(ctx, common, s.routerID)
 		if err != nil {
 			return nil, err
 		}

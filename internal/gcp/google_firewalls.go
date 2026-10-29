@@ -71,7 +71,7 @@ func (r *googleIdentityReader) firewalls(ctx context.Context, target googleIdent
 	if err != nil {
 		return nil, googleFirewallsFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	// No filter, partial-success opt-in, default retry, or new timeout. Every
 	// page belongs to the same verified project and caller-bounded operation.
 	pages := client.List(ctx, &computepb.ListFirewallsRequest{Project: identity.Project}, gax.WithRetry(func() gax.Retryer { return nil }))
@@ -173,7 +173,7 @@ func (t *googleFirewallsHTTP) RoundTrip(request *http.Request) (*http.Response, 
 			return nil, invalid
 		}
 		var tree any
-		if json.Unmarshal(raw, &tree) != nil || !googleFirewallNonNull(tree) {
+		if json.Unmarshal(raw, &tree) != nil || !googleFirewallProjectionKeys(tree) {
 			return nil, invalid
 		}
 		if page.Warning != nil && (page.Warning.Code != "NO_RESULTS_ON_PAGE" || len(page.Items) != 0) {
@@ -189,21 +189,27 @@ func (t *googleFirewallsHTTP) RoundTrip(request *http.Request) (*http.Response, 
 	return response, nil
 }
 
-// Explicit null cannot be treated as an omitted provider default.
-func googleFirewallNonNull(value any) bool {
+// Explicit null and aliased keys cannot become omitted provider defaults.
+// The typed decoder still enforces the schema and duplicate/value checks.
+func googleFirewallProjectionKeys(value any) bool {
 	if value == nil {
 		return false
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		for _, field := range v {
-			if !googleFirewallNonNull(field) {
+		for key, field := range v {
+			switch key {
+			case "items", "nextPageToken", "warning", "code", "name", "selfLink", "direction", "disabled", "sourceRanges", "allowed", "IPProtocol", "ports":
+			default:
+				return false
+			}
+			if !googleFirewallProjectionKeys(field) {
 				return false
 			}
 		}
 	case []any:
 		for _, field := range v {
-			if !googleFirewallNonNull(field) {
+			if !googleFirewallProjectionKeys(field) {
 				return false
 			}
 		}

@@ -196,7 +196,7 @@ func TestGoogleRouterObservationApprovalStopsMutation(t *testing.T) {
 
 func TestGoogleRouterObservationParentContinuity(t *testing.T) {
 	intent, target := networkIntent(bootstrap.IntentNAT), networkTarget(t)
-	c, fake := testNetworkClient(t, ok(presentNATOwner), ok(presentStatus))
+	c, fake := testNetworkClient(t, ok(presentStatus))
 	r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 	c.googleIdentity = r
 	base := r.base
@@ -209,6 +209,9 @@ func TestGoogleRouterObservationParentContinuity(t *testing.T) {
 		}
 		if req.Method != "GET" || !strings.HasSuffix(req.URL.Path, "/routers") {
 			t.Fatal("unexpected native dispatch")
+		}
+		if req.URL.Query().Get("filter") == "id eq "+routerIncarnation {
+			return inheritedRoleHTTPResponse(req, `{"items":`+presentNATOwner+`}`, 200), nil
 		}
 		return inheritedRoleHTTPResponse(req, `{"items":`+presentRouter+`}`, 200), nil
 	})

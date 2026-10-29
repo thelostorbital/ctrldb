@@ -1,0 +1,214 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"cloud.google.com/go/auth"
+	"cloud.google.com/go/auth/httptransport"
+	compute "cloud.google.com/go/compute/apiv1"
+	"cloud.google.com/go/compute/apiv1/computepb"
+	"github.com/googleapis/gax-go/v2"
+	"google.golang.org/api/option"
+)
+
+const googleNATOwnersProjection = "items(id,name,selfLink,region,network,nats(name,natIpAllocateOption,sourceSubnetworkIpRangesToNat,natIps,type)),nextPageToken,warning(code)"
+
+func googleNATOwnersFailure() error {
+	return &ReadError{kind: ReadFailureSchema, source: "NAT owner observation"}
+}
+
+type googleNATOwnersProcessError struct{ error }
+
+func (e *googleNATOwnersProcessError) Unwrap() error { return e.error }
+
+type googleNATOwnerTarget struct {
+	Identity googleIdentityTarget
+	ID       string
+	Region   string
+}
+
+func (t googleNATOwnerTarget) valid() bool {
+	return iamProjectIDPattern.MatchString(t.Identity.Project) && validNetworkID(t.Identity.ProjectNumber) && networkRegionPattern.MatchString(t.Region) && validNetworkID(t.ID)
+}
+func googleNATOwnersFilter(id string) string { return "id eq " + id }
+func (r *googleIdentityReader) natOwners(ctx context.Context, target googleNATOwnerTarget) ([]byte, error) {
+	if !target.valid() {
+		return nil, googleNATOwnersFailure()
+	}
+	creds, err := r.identityCredentials(ctx, target.Identity)
+	if err != nil {
+		return nil, err
+	}
+	defer r.closeIdle()
+	identity, err := r.readWithCredentials(ctx, target.Identity, creds)
+	if err != nil {
+		return nil, err
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	transport := &googleNATOwnersHTTP{base: r.base, project: identity.Project, region: target.Region, name: target.ID}
+	httpClient, err := httptransport.NewClient(&httptransport.Options{
+		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
+		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
+		DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport,
+	})
+	if err != nil {
+		return nil, googleNATOwnersFailure()
+	}
+	httpClient.Transport = googleReadContextHTTP{ctx: ctx, base: httpClient.Transport}
+	httpClient.Timeout = 30 * time.Second
+	httpClient.CheckRedirect = noGoogleIdentityRedirect
+	opts := []option.ClientOption{option.WithHTTPClient(httpClient), option.WithEndpoint("https://compute.googleapis.com"), option.WithLogger(logger)}
+	filter := googleNATOwnersFilter(target.ID)
+	noRetry := gax.WithRetry(func() gax.Retryer { return nil })
+	client, err := compute.NewRoutersRESTClient(ctx, opts...)
+	if err != nil {
+		return nil, googleNATOwnersFailure()
+	}
+	defer client.Close()
+	pages := client.List(ctx, &computepb.ListRoutersRequest{Project: identity.Project, Region: target.Region, Filter: &filter}, noRetry)
+
+	seenTokens := map[string]bool{"": true}
+	values := make([]json.RawMessage, 0)
+	token := ""
+	for {
+		transport.receivedEvidence = false
+		items, next, err := pages.InternalFetch(500, token)
+		if err != nil || ctx.Err() != nil || len(items) != len(transport.items) {
+			if !transport.receivedEvidence || ctx.Err() != nil {
+				return nil, &googleNATOwnersProcessError{googleNATOwnersFailure()}
+			}
+			return nil, googleNATOwnersFailure()
+		}
+		// Preserve every returned row for the unchanged domain identity/fingerprint parser.
+		// Canonicalize projected keys as the gcloud JSON printer does; retain exact
+		// uint64 JSON strings and omitted fields instead of protobuf defaults.
+		values = append(values, transport.items...)
+		if next == "" {
+			break
+		}
+		if seenTokens[next] {
+			return nil, googleNATOwnersFailure()
+		}
+		seenTokens[next] = true
+		token = next
+	}
+	raw, err := json.Marshal(values)
+	if err != nil || int64(len(raw)) > readStdoutLimit || ctx.Err() != nil {
+		return nil, googleNATOwnersFailure()
+	}
+	return raw, nil
+}
+
+type googleNATOwnersHTTP struct {
+	receivedEvidence bool
+	base             http.RoundTripper
+	project          string
+	region           string
+	name             string
+	items            []json.RawMessage
+	bytes            int64
+}
+
+func (t *googleNATOwnersHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
+	invalid := errors.New("Google NAT owners transport rejected")
+	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
+		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/regions/"+t.region+"/routers" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
+		return nil, invalid
+	}
+	query := request.URL.Query()
+	if query.Get("maxResults") != "500" || query.Get("filter") != googleNATOwnersFilter(t.name) {
+		return nil, invalid
+	}
+	for key, values := range query {
+		if len(values) != 1 || (key != "maxResults" && key != "pageToken" && key != "filter") {
+			return nil, invalid
+		}
+	}
+	projected := request.Clone(request.Context())
+	query.Set("fields", googleNATOwnersProjection)
+	projected.URL.RawQuery = query.Encode()
+	response, err := t.base.RoundTrip(projected)
+	if err != nil || response == nil || response.Body == nil {
+		if response != nil && response.Body != nil {
+			response.Body.Close()
+		}
+		return nil, invalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
+	response.Body.Close()
+	t.bytes += int64(len(raw))
+	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
+		return nil, invalid
+	}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		t.receivedEvidence = true
+		var page struct {
+			Items         []json.RawMessage `json:"items"`
+			NextPageToken string            `json:"nextPageToken"`
+			Warning       *struct {
+				Code string `json:"code"`
+			} `json:"warning"`
+		}
+		if decodeNetworkProviderJSON(raw, &page) != nil {
+			return nil, invalid
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || fields == nil {
+			return nil, invalid
+		}
+		for key, v := range fields {
+			if key != "items" && key != "nextPageToken" && key != "warning" {
+				return nil, invalid
+			}
+			if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+				return nil, invalid
+			}
+		}
+		if warning, exists := fields["warning"]; exists {
+			var keys map[string]json.RawMessage
+			if json.Unmarshal(warning, &keys) != nil || len(keys) != 1 || keys["code"] == nil {
+				return nil, invalid
+			}
+		}
+		if page.Warning != nil && (page.Warning.Code != "NO_RESULTS_ON_PAGE" || len(page.Items) != 0) {
+			return nil, invalid
+		}
+		t.items = make([]json.RawMessage, 0, len(page.Items))
+		for _, item := range page.Items {
+			var fields map[string]json.RawMessage
+			if decodeNetworkProviderJSON(item, &fields) != nil || fields == nil {
+				return nil, invalid
+			}
+			for key := range fields {
+				if key != "id" && key != "name" && key != "selfLink" && key != "region" && key != "network" && key != "nats" {
+					return nil, invalid
+				}
+			}
+			var typed natOwnerWire
+			if decodeNetworkProviderJSON(item, &typed) != nil {
+				return nil, invalid
+			}
+			if nats, ok := fields["nats"]; ok {
+				if _, err := googleObservedNATJSON(append(append([]byte(`{"nats":`), nats...), '}')); err != nil {
+					return nil, invalid
+				}
+			}
+			encoded, err := json.Marshal(fields)
+			if err != nil {
+				return nil, invalid
+			}
+			t.items = append(t.items, encoded)
+		}
+	}
+	response.Body = io.NopCloser(bytes.NewReader(raw))
+	return response, nil
+}

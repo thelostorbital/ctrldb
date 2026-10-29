@@ -475,7 +475,7 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 		return observed, nil
 	}
 	if expected.resource.Kind == bootstrap.ResourceNAT {
-		ownerData, ownerErr := client.run(ctx, natOwnerObserveArguments(expected.command, expected.parentIncarnationID), expected.resource.ID+" owner")
+		ownerData, ownerErr := client.readNATOwnerObservation(ctx, expected)
 		if ownerErr != nil {
 			return networkObservation{}, ownerErr
 		}

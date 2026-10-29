@@ -36,14 +36,13 @@ func (c *ReadClient) waitOriginalNetworkDeletionOperation(ctx context.Context, s
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}
-	args := globalArguments(common, "compute", "operations", "describe", submission.operationName, "--global", "--format=json("+submittedNetworkOperationFields+")")
 	for {
 		now := c.clock().UTC()
 		if ctx.Err() != nil || now.Before(previous) || !now.Before(until) {
 			return fail()
 		}
 		previous = now
-		raw, err := c.run(ctx, "original numeric network deletion operation", args)
+		raw, err := c.readGlobalOperation(ctx, common, submission.operationName)
 		if err != nil || ctx.Err() != nil {
 			return fail()
 		}

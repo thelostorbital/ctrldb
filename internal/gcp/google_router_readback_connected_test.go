@@ -34,13 +34,34 @@ func TestGoogleOriginalRouterControllerReadback(t *testing.T) {
 		}
 		// Dependencies retain the authentic cache created by the controller.
 		// The router itself must be freshly fetched on both sides of NAT reads.
-		for _, fault := range []string{"none", "late id", "late profile", "late denied", "unknown", "canceled"} {
+		for _, fault := range []string{"none", "late id", "late profile", "late denied", "unknown", "canceled", "late nat ip", "late nat denied", "extra nat"} {
 			t.Run(fault, func(t *testing.T) {
 				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", p.routerTarget.Account), identityProjectFixture, 200)
-				base, calls := r.base, 0
+				base, calls, natCalls := r.base, 0, 0
 				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Host != "compute.googleapis.com" {
 						return base.RoundTrip(req)
+					}
+					if strings.HasSuffix(req.URL.Path, "/getNatIpInfo") {
+						natCalls++
+						if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/regions/"+p.routerTarget.Region+"/routers/"+p.routerSubmission.routerID+"/getNatIpInfo" || req.URL.RawQuery != "" {
+							t.Fatal("unscoped NAT read")
+						}
+						var reference struct{ NATIPs json.RawMessage }
+						if json.Unmarshal(baseline, &reference) != nil {
+							t.Fatal("baseline NAT proof")
+						}
+						body, status := string(reference.NATIPs), 200
+						if fault == "extra nat" {
+							body = `{"result":[{"natName":"foreign-nat"}]}`
+						}
+						if natCalls == 2 && fault == "late nat ip" {
+							body = strings.ReplaceAll(body, "203.0.113.11", "203.0.113.12")
+						}
+						if natCalls == 2 && fault == "late nat denied" {
+							body, status = `{"error":{"message":"SYNTHETIC_SECRET"}}`, 403
+						}
+						return inheritedRoleHTTPResponse(req, body, status), nil
 					}
 					calls++
 					if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/regions/"+p.routerTarget.Region+"/routers/"+p.routerSubmission.routerID || req.URL.Query().Get("fields") != googleOriginalRouterFields || len(req.URL.Query()) != 1 {
@@ -78,11 +99,21 @@ func TestGoogleOriginalRouterControllerReadback(t *testing.T) {
 					t.Fatal("unsafe router proof", err, p.stage)
 				}
 				want := 2
-				if fault == "unknown" {
+				if fault == "unknown" || fault == "extra nat" {
 					want = 1
 				}
 				if fault == "canceled" {
 					want = 0
+				}
+				wantNAT := 2
+				if fault == "late id" || fault == "late profile" || fault == "late denied" || fault == "extra nat" {
+					wantNAT = 1
+				}
+				if fault == "unknown" || fault == "canceled" {
+					wantNAT = 0
+				}
+				if natCalls != wantNAT {
+					t.Fatal("NAT reused or retried", natCalls, wantNAT)
 				}
 				if calls != want {
 					t.Fatal("router reused or retried", calls, want)

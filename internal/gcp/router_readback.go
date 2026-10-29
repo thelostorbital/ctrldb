@@ -139,7 +139,7 @@ func (p *approvedPrivateNetwork) verifyRouterReadbackUncached(ctx context.Contex
 		p.stage = "router dependency NAT inventory"
 		// Nested field projection can discard a NAT entry before it has any IPs.
 		// Read the full response; parseRouterNATIPs rejects unknown fields.
-		raw, err = c.run(ctx, "router NAT allocation inventory", globalArguments(common, "compute", "routers", "get-nat-ip-info", s.routerID, "--region="+s.target.Region, "--format=json"))
+		raw, err = c.readRouterNATInfo(ctx, common, s.routerID)
 		if err != nil {
 			return nil, err
 		}

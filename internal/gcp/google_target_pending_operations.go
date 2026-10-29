@@ -35,7 +35,7 @@ func (e *googleTargetPendingProcessError) Unwrap() error { return e.error }
 
 func validGooglePendingTarget(project string, scope googleOperationScope, resource string) bool {
 	path, ok := scope.path()
-	if !ok || (scope.kind != "global" && scope.kind != "regions") || !iamProjectIDPattern.MatchString(project) {
+	if !ok || !iamProjectIDPattern.MatchString(project) {
 		return false
 	}
 	prefix := "projects/" + project + "/" + path + "/"
@@ -45,6 +45,9 @@ func validGooglePendingTarget(project string, scope googleOperationScope, resour
 	}
 	if scope.kind == "global" {
 		return parts[0] == "networks" || parts[0] == "firewalls"
+	}
+	if scope.kind == "zones" {
+		return parts[0] == "instances"
 	}
 	return parts[0] == "subnetworks" || parts[0] == "routers" || parts[0] == "addresses"
 }
@@ -75,6 +78,9 @@ func (s googleOperationSelection) valid(scope string) bool {
 			return false
 		}
 		selected++
+	}
+	if scope == "zones" {
+		return selected == 0
 	}
 	return selected <= 1 && (s.pendingID == "" || scope == "regions") && (s.deletionID == "" || scope == "global")
 }
@@ -154,6 +160,13 @@ func (r *googleIdentityReader) selectedOperationInventory(ctx context.Context, t
 		}
 		defer func() { _ = client.Close() }()
 		pages = client.List(ctx, &computepb.ListRegionOperationsRequest{Project: identity.Project, Region: scope.location, Filter: &filter}, noRetry)
+	case "zones":
+		client, err := compute.NewZoneOperationsRESTClient(ctx, opts...)
+		if err != nil {
+			return nil, googleTargetPendingOperationsFailure()
+		}
+		defer func() { _ = client.Close() }()
+		pages = client.List(ctx, &computepb.ListZoneOperationsRequest{Project: identity.Project, Zone: scope.location, Filter: &filter}, noRetry)
 
 	}
 	seenTokens := map[string]bool{"": true}

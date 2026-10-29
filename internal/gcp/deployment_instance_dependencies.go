@@ -236,7 +236,7 @@ func (c *ReadClient) requireInstanceAbsence(ctx context.Context, common commandC
 	reads := []func() ([]byte, error){
 		func() ([]byte, error) { return c.readInstanceAbsence(ctx, common, name) },
 		func() ([]byte, error) {
-			return c.run(ctx, "VM absence", globalArguments(common, "compute", "operations", "list", "--zones="+common.zone, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+common.project+"/zones/"+common.zone+"/instances/"+name+" AND status!=DONE", "--format=json(id,status)"))
+			return c.readInstancePending(ctx, common, name)
 		},
 	}
 	for _, read := range reads {

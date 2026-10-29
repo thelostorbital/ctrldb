@@ -26,7 +26,7 @@ func TestGoogleNetworkRouteClientCreationCustody(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			var script []networkFakeStep
 			for i, step := range createScript(intent.Kind) {
-				if i != 2 && i != 5 {
+				if i != 1 && i != 2 && i != 5 {
 					script = append(script, step)
 				}
 			}
@@ -45,6 +45,9 @@ func TestGoogleNetworkRouteClientCreationCustody(t *testing.T) {
 				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/operations") {
+					return inheritedRoleHTTPResponse(req, `{"items":[]}`, 200), nil
 				}
 				calls++
 				if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/global/routes" || req.URL.Query().Get("fields") != googleNetworkRoutesProjection || req.URL.Query().Get("filter") != googleSubnetRoutesFilter("projects/example-project/global/networks/ctrldb-test-vpc") || req.Header.Get("X-Goog-User-Project") != "example-project" {

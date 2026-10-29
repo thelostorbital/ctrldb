@@ -183,11 +183,11 @@ func TestGoogleNetworkSubnetRouteApplyCustody(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			intent, target := networkIntent(bootstrap.IntentSubnet), networkTarget(t)
 			legacy := createScript(intent.Kind)
-			// The two route observations move to HTTP; all other existing
-			// controller steps still execute through the original fake runner.
+			// The pending-operation preflight and two route observations use HTTP;
+			// remaining controller steps execute through the original fake runner.
 			var script []networkFakeStep
 			for i, step := range legacy {
-				if i != 3 && i != 7 {
+				if i != 2 && i != 3 && i != 7 {
 					script = append(script, step)
 				}
 			}
@@ -198,6 +198,9 @@ func TestGoogleNetworkSubnetRouteApplyCustody(t *testing.T) {
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/operations") {
+					return inheritedRoleHTTPResponse(req, `{"items":[]}`, 200), nil
 				}
 				calls++
 				if req.Method != http.MethodGet || calls > 2 {

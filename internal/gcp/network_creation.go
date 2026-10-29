@@ -6,6 +6,7 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
@@ -53,10 +54,8 @@ type networkInsertionWire struct {
 func (client *NetworkClient) createNetworkResource(ctx context.Context, expected expectedNetworkResource, authorizeMutation func() error) (*NetworkCreationEvidence, error) {
 	// Prove permission to obtain the required post-create evidence before any
 	// mutation. Refuse an in-flight operation on this name or an existing route.
-	pending := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
-		"--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id,status)")
 	source := expected.resource.ID + " creation evidence preflight"
-	data, err := client.run(ctx, pending, source)
+	data, err := client.readCreationPendingOperations(ctx, expected, source)
 	if err != nil {
 		return nil, err
 	}
@@ -163,4 +162,39 @@ func networkOperationProvider(expected expectedNetworkResource, name string) str
 		return networkProvider(expected.command.project, "regions", expected.command.region, "operations", name)
 	}
 	return networkProvider(expected.command.project, "global", "operations", name)
+}
+
+func (client *NetworkClient) readCreationPendingOperations(ctx context.Context, expected expectedNetworkResource, source string) ([]byte, error) {
+	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
+		return nil, networkError(NetworkFailureProcess, source)
+	}
+	if client.googleIdentity == nil {
+		return client.run(ctx, globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected), "--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id,status)"), source)
+	}
+	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
+	defer cancel()
+	target := googleIdentityTarget{Account: expected.command.account, Project: expected.command.project, ProjectNumber: expected.command.projectNumber}
+	identity, err := client.googleIdentity.Read(bounded, target)
+	if err != nil {
+		return nil, networkError(NetworkFailureProcess, source)
+	}
+	target.ProjectNumber = identity.ProjectNumber
+	scope := googleOperationScope{kind: "global"}
+	if expected.resource.Kind == bootstrap.ResourceSubnetwork || expected.resource.Kind == bootstrap.ResourceRouter {
+		scope = googleOperationScope{kind: "regions", location: expected.command.region}
+	}
+	raw, err := client.googleIdentity.targetPendingOperations(bounded, target, scope, expected.resource.ProviderID)
+	if err != nil {
+		var process *googleTargetPendingProcessError
+		var read *ReadError
+		if bounded.Err() == nil && !errors.As(err, &process) && errors.As(err, &read) && read.kind == ReadFailureSchema {
+			return nil, networkError(NetworkFailureUnverified, source)
+		}
+		return nil, networkError(NetworkFailureProcess, source)
+	}
+	final, err := client.googleIdentity.Read(bounded, target)
+	if err != nil || final != identity || bounded.Err() != nil {
+		return nil, networkError(NetworkFailureProcess, source)
+	}
+	return raw, nil
 }

@@ -55,6 +55,8 @@ func parseBootstrapSerial(raw []byte) ([]byte, error) {
 	return []byte(w.Contents), nil
 }
 
+const bootstrapInstanceProjection = "id,name,creationTimestamp,status"
+
 type bootstrapInstanceWire struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -102,18 +104,17 @@ func (c *ReadClient) ObserveBootstrapHostKey(ctx context.Context, t BootstrapHos
 	if err != nil {
 		return BootstrapHostKeyObservation{}, err
 	}
-	instanceArgs := append(globalArguments(common, "compute", "instances", "describe", t.InstanceID), "--zone="+t.Zone, "--format=json(id,name,creationTimestamp,status)")
 	serialArgs := append(globalArguments(common, "compute", "instances", "get-serial-port-output", t.InstanceID), "--zone="+t.Zone, "--port=4", "--start=0", "--format=json(contents,start,next)")
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
-		raw, e := c.run(ctx, "bootstrap original instance", instanceArgs)
+		raw, e := c.readBootstrapInstance(ctx, common, t.InstanceID, false)
 		if e != nil {
 			return BootstrapHostKeyObservation{}, e
 		}
 		if parseBootstrapInstance(raw, t) != nil {
 			return fail()
 		}
-		raw, e = c.run(ctx, "bootstrap serial port", serialArgs)
+		raw, e = c.run(withFreshReads(ctx), "bootstrap serial port", serialArgs)
 		if e != nil {
 			return BootstrapHostKeyObservation{}, e
 		}
@@ -123,7 +124,7 @@ func (c *ReadClient) ObserveBootstrapHostKey(ctx context.Context, t BootstrapHos
 		}
 		previous = contents
 	}
-	raw, err := c.run(ctx, "bootstrap original instance after serial read", instanceArgs)
+	raw, err := c.readBootstrapInstance(ctx, common, t.InstanceID, true)
 	if err != nil {
 		return BootstrapHostKeyObservation{}, err
 	}

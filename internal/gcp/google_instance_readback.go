@@ -32,6 +32,7 @@ const (
 	googleInstanceHostAttachment
 	googleInstanceHostBackup
 	googleInstancePower
+	googleInstanceBootstrap
 )
 
 func (k googleInstanceReadKind) fields() string {
@@ -44,6 +45,8 @@ func (k googleInstanceReadKind) fields() string {
 		return googleInstanceHostAttachment.fields() + ",serviceAccounts(email,scopes)"
 	case googleInstancePower:
 		return googleInstanceHostAttachment.fields() + ",deletionProtection,machineType"
+	case googleInstanceBootstrap:
+		return bootstrapInstanceProjection
 	default:
 		return ""
 	}
@@ -90,6 +93,28 @@ func (c *ReadClient) readHostInstanceAttachment(ctx context.Context, common comm
 		return c.run(bounded, "host instance attachment", hostDiskArguments(common, "instances", id, hostInstanceProjection))
 	}
 	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceHostAttachment)
+	if err != nil {
+		return nil, failure
+	}
+	return raw, nil
+}
+
+func (c *ReadClient) readBootstrapInstance(ctx context.Context, common commandContext, id string, afterSerial bool) ([]byte, error) {
+	source := "bootstrap original instance"
+	if afterSerial {
+		source = "bootstrap original instance after serial read"
+	}
+	failure := &ReadError{kind: ReadFailureProcess, source: source}
+	target := googleOriginalInstanceTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, common.zone, id}
+	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, failure
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, source, globalArguments(common, "compute", "instances", "describe", id, "--zone="+common.zone, "--format=json("+bootstrapInstanceProjection+")"))
+	}
+	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceBootstrap)
 	if err != nil {
 		return nil, failure
 	}

@@ -17,7 +17,7 @@ import (
 
 func TestGoogleBackupReadbackPreservesCreationAndUIDChecks(t *testing.T) {
 	for _, class := range []string{BackupHome, BackupDR} {
-		for _, fault := range []string{"none", "old creation", "future creation", "replacement", "writer replacement", "failed operation", "malformed body", "permission", "canceled", "eventual visibility"} {
+		for _, fault := range []string{"none", "old creation", "future creation", "initial creation alias", "initial uid alias", "replacement", "writer replacement", "failed operation", "malformed body", "permission", "canceled", "eventual visibility"} {
 			t.Run(class+"/"+fault, func(t *testing.T) {
 				r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 				c, _, sdk := googleSnapshotClientFixture(t, r)
@@ -42,9 +42,6 @@ func TestGoogleBackupReadbackPreservesCreationAndUIDChecks(t *testing.T) {
 				if fault == "writer replacement" {
 					writer.UniqueID = "223456789012345678901"
 				}
-				encoded, _ := json.Marshal(writer)
-				scriptResponse(t, sdk, "iam_service-accounts_describe_"+desired.Writer.Email, string(encoded), 0)
-				scriptResponse(t, sdk, "iam_service-accounts_keys_list", "[]", 0)
 				target, err := backupTarget(desired)
 				if err != nil {
 					t.Fatal(err)
@@ -52,11 +49,23 @@ func TestGoogleBackupReadbackPreservesCreationAndUIDChecks(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				base := r.base
-				policyCalls := 0
+				policyCalls, metadataCalls, keyCalls := 0, 0, 0
 				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					var response any
 					status := 200
 					switch {
+					case req.URL.Host == "iam.googleapis.com" && strings.HasSuffix(req.URL.Path, "/keys"):
+						keyCalls++
+						if req.Method != "GET" || req.URL.Path != "/v1/projects/example-project/serviceAccounts/"+desired.Writer.Email+"/keys" || req.URL.Query().Get("fields") != googleIAMKeysProjection || req.URL.Query().Get("keyTypes") != "USER_MANAGED" || keyCalls != metadataCalls {
+							t.Fatal("wrong writer key dispatch or metadata order")
+						}
+						response = map[string]any{}
+					case req.URL.Host == "iam.googleapis.com" && strings.HasPrefix(req.URL.Path, "/v1/"):
+						metadataCalls++
+						if req.Method != "GET" || req.URL.Path != "/v1/projects/example-project/serviceAccounts/"+desired.Writer.Email || req.URL.Query().Get("fields") != googleIAMAccountProjection {
+							t.Fatal("wrong writer metadata dispatch")
+						}
+						response = writer
 					case req.URL.Host == "iam.googleapis.com":
 						policyCalls++
 						if req.Method != "GET" || req.URL.Path != "/v2/"+policy.Name() {
@@ -64,13 +73,23 @@ func TestGoogleBackupReadbackPreservesCreationAndUIDChecks(t *testing.T) {
 						}
 						wire := backupPolicyResponse(t, policy)
 						created := now.Add(-time.Minute)
-						if fault == "old creation" {
+						if fault == "old creation" || fault == "initial creation alias" {
 							created = now.Add(-10 * time.Minute)
 						}
 						if fault == "future creation" {
 							created = now.Add(6 * time.Minute)
 						}
 						wire["createTime"], wire["updateTime"] = created.Format(time.RFC3339Nano), created.Format(time.RFC3339Nano)
+						if policyCalls == 1 {
+							switch fault {
+							case "initial creation alias":
+								wire["createtime"] = now.Add(-time.Minute).Format(time.RFC3339Nano)
+								delete(wire, "createTime")
+							case "initial uid alias":
+								wire["UID"] = wire["uid"]
+								delete(wire, "uid")
+							}
+						}
 						if fault == "replacement" && policyCalls > 1 {
 							wire["uid"] = "replacement-policy-uid"
 						}
@@ -123,15 +142,18 @@ func TestGoogleBackupReadbackPreservesCreationAndUIDChecks(t *testing.T) {
 					if fault == "eventual visibility" {
 						want = 3
 					}
-					if policyCalls != want {
-						t.Fatal("read retry count changed", policyCalls, want)
+					if policyCalls != want || metadataCalls != 2 || keyCalls != 2 {
+						t.Fatal("read retry count or writer bracket changed", policyCalls, want, metadataCalls, keyCalls)
 					}
+				}
+				if strings.HasPrefix(fault, "initial ") && policyCalls != 1 {
+					t.Fatal("malformed initial creation evidence was replaced by a later read")
 				}
 				if (fault == "failed operation" || fault == "malformed body" || fault == "canceled") && policyCalls != 0 {
 					t.Fatal("rejected operation read policy")
 				}
 				log := strings.Join(commandLog(t, sdk), "\n")
-				for _, verb := range []string{"iam policies get ", " create ", " update ", " delete ", " set-iam-policy ", "sdk-identity"} {
+				for _, verb := range []string{"iam policies get ", "iam service-accounts ", " create ", " update ", " delete ", " set-iam-policy ", "sdk-identity"} {
 					if strings.Contains(log, verb) {
 						t.Fatal("readback used legacy API or mutated", verb)
 					}

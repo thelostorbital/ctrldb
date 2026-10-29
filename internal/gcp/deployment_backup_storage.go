@@ -627,7 +627,9 @@ func (p *approvedPrivateNetwork) verifyBackupTarget(ctx context.Context, common 
 			UID        string    `json:"uid"`
 			CreateTime time.Time `json:"createTime"`
 		}
-		if json.Unmarshal(raw, &created) != nil || !backupUID.MatchString(created.UID) || created.CreateTime.Before(sent.Add(-5*time.Minute)) || created.CreateTime.After(time.Now().UTC().Add(5*time.Minute)) {
+		// Validate the initial field names before using them as creation evidence.
+		// A later policy read cannot validate this response.
+		if !exactBackupPolicyKeys(raw) || json.Unmarshal(raw, &created) != nil || !backupUID.MatchString(created.UID) || created.CreateTime.Before(sent.Add(-5*time.Minute)) || created.CreateTime.After(time.Now().UTC().Add(5*time.Minute)) {
 			return nil, errDeploymentBackupStorage
 		}
 		observation, err := c.ObserveBackupDeny(ctx, common.account, request, created.UID)

@@ -290,7 +290,7 @@ func TestGoogleNetworksPlannedAbsenceFreshPasses(t *testing.T) {
 	if json.Unmarshal(requests[0].Body, &body) != nil || body.Name == "" {
 		t.Fatal("invalid network fixture")
 	}
-	for _, fault := range []string{"none", "appears", "denied second", "final identity drift", "expired", "zero plan", "canceled"} {
+	for _, fault := range []string{"none", "appears", "hidden collision", "hidden continuation", "denied second", "final identity drift", "expired", "zero plan", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _ := publicBootSourceClient(t)
 			c.evidenceTTL = 30 * time.Second
@@ -301,6 +301,12 @@ func TestGoogleNetworksPlannedAbsenceFreshPasses(t *testing.T) {
 			statuses := []int{200, 200, 200}
 			if fault == "appears" {
 				pages[2] = `{"items":[` + googleNetworkItem(body.Name) + `]}`
+			}
+			if fault == "hidden collision" {
+				pages[2] = `{"Items":[` + googleNetworkItem(body.Name) + `]}`
+			}
+			if fault == "hidden continuation" {
+				pages[2] = `{"items":[],"NextPageToken":"hidden"}`
 			}
 			if fault == "denied second" {
 				statuses[2] = 403
@@ -340,7 +346,7 @@ func TestGoogleNetworksPlannedAbsenceFreshPasses(t *testing.T) {
 			} else if err == nil || len(proof.JSON()) != 0 {
 				t.Fatal("unsafe absence accepted")
 			}
-			if fault == "appears" || fault == "denied second" || fault == "final identity drift" {
+			if fault == "appears" || fault == "hidden collision" || fault == "hidden continuation" || fault == "denied second" || fault == "final identity drift" {
 				if *calls != 3 {
 					t.Fatal("second fresh pass missing", *calls)
 				}

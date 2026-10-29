@@ -175,6 +175,9 @@ func (t *googleNetworksHTTP) RoundTrip(request *http.Request) (*http.Response, e
 				return nil, invalid
 			}
 		}
+		if !googleNetworkListExactKeys(fields) {
+			return nil, invalid
+		}
 		if page.Warning != nil && (page.Warning.Code != "NO_RESULTS_ON_PAGE" || len(page.Items) != 0) {
 			return nil, invalid
 		}
@@ -186,4 +189,39 @@ func (t *googleNetworksHTTP) RoundTrip(request *http.Request) (*http.Response, e
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	return response, nil
+}
+
+// Keep raw field names intact until their exact spelling is validated. The
+// typed decoder above remains responsible for duplicate, shape and value checks.
+func googleNetworkListExactKeys(fields map[string]json.RawMessage) bool {
+	for key := range fields {
+		if key != "items" && key != "nextPageToken" && key != "warning" {
+			return false
+		}
+	}
+	if raw := fields["warning"]; len(raw) > 0 {
+		var warning map[string]json.RawMessage
+		if json.Unmarshal(raw, &warning) != nil {
+			return false
+		}
+		for key := range warning {
+			if key != "code" {
+				return false
+			}
+		}
+	}
+	if raw := fields["items"]; len(raw) > 0 {
+		var rows []map[string]json.RawMessage
+		if json.Unmarshal(raw, &rows) != nil {
+			return false
+		}
+		for _, row := range rows {
+			for key := range row {
+				if key != "name" && key != "selfLink" {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }

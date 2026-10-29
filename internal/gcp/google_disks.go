@@ -72,7 +72,7 @@ func (r *googleIdentityReader) disks(ctx context.Context, target googleIdentityT
 	if err != nil {
 		return nil, googleDisksFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	// No filter, partial-success opt-in, default retry, or new timeout. Every
 	// page belongs to the same verified project and caller-bounded operation.
 	includeAllScopes := true
@@ -152,9 +152,10 @@ func validGoogleDiskPage(raw []byte, project string) bool {
 	if decodeVersionJSON(raw, &page) != nil || len(page.Unreachables) != 0 {
 		return false
 	}
-	// Explicit null in a projected structure must not become absent evidence.
+	// Neither null nor aliased keys may become absent evidence when the
+	// generated decoder normalizes or discards provider fields.
 	var tree any
-	if json.Unmarshal(raw, &tree) != nil || !googleDiskNonNull(tree) {
+	if json.Unmarshal(raw, &tree) != nil || !googleDiskProjectionKeys(tree) {
 		return false
 	}
 	count := 0
@@ -187,20 +188,28 @@ func validGoogleDiskPage(raw []byte, project string) bool {
 	return page.Warning == nil || (page.Warning.Code == "NO_RESULTS_ON_PAGE" && count == 0)
 }
 
-func googleDiskNonNull(value any) bool {
+func googleDiskProjectionKeys(value any) bool {
 	if value == nil {
 		return false
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		for _, field := range v {
-			if !googleDiskNonNull(field) {
+		for key, field := range v {
+			switch key {
+			case "items", "nextPageToken", "warning", "code", "unreachables", "disks", "name", "zone", "region", "selfLink", "global":
+			default:
+				parts := strings.Split(key, "/")
+				if len(parts) != 2 || (parts[0] != "zones" && parts[0] != "regions") || !networkNamePattern.MatchString(parts[1]) {
+					return false
+				}
+			}
+			if !googleDiskProjectionKeys(field) {
 				return false
 			}
 		}
 	case []any:
 		for _, field := range v {
-			if !googleDiskNonNull(field) {
+			if !googleDiskProjectionKeys(field) {
 				return false
 			}
 		}
@@ -218,7 +227,7 @@ type googleDisksHTTP struct {
 }
 
 func (t *googleDisksHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google disks transport rejected")
+	invalid := errors.New("google disks transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/aggregated/disks" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {
 		return nil, invalid
@@ -238,12 +247,12 @@ func (t *googleDisksHTTP) RoundTrip(request *http.Request) (*http.Response, erro
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid

@@ -79,7 +79,7 @@ func (c *ReadClient) ObserveHostBackupIdentity(ctx context.Context, target HostD
 	}
 	var prior []byte
 	for pass := 0; pass < 2; pass++ {
-		raw, err := c.run(ctx, "host PBM service account attachment", hostDiskArguments(common, "instances", target.Instance.ID, hostBackupIdentityProjection))
+		raw, err := c.readHostBackupInstance(ctx, common, target.Instance.ID)
 		if err != nil {
 			return HostBackupIdentity{}, err
 		}
@@ -88,7 +88,8 @@ func (c *ReadClient) ObserveHostBackupIdentity(ctx context.Context, target HostD
 			return HostBackupIdentity{}, err
 		}
 		command := iamServiceAccountDescribeArguments(common, writer.UniqueID)
-		raw, err = c.run(ctx, command.schema, command.arguments)
+		// Both passes must observe the writer even when operation reuse is enabled.
+		raw, err = c.run(withFreshReads(ctx), command.schema, command.arguments)
 		if err != nil {
 			return HostBackupIdentity{}, err
 		}

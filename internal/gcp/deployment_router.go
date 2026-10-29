@@ -51,7 +51,9 @@ func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context,
 		for _, child := range []subnetParentAttachment{p.primary, p.restore} {
 			s := child.submission
 			p.stage = "subnet dependency original operation"
-			raw, err := c.run(ctx, "router original subnet operation", globalArguments(common, "compute", "operations", "describe", s.operationName, "--region="+s.target.Region, "--format=json("+submittedNetworkOperationFields+",region)"))
+			childCommon := common
+			childCommon.region = s.target.Region
+			raw, err := c.readRegionalOperation(ctx, childCommon, s.operationName)
 			if err != nil {
 				return nil, err
 			}

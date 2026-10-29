@@ -43,7 +43,7 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 		}
 		originalProof := bytes.Clone(p.parentProof)
 		parents := p.routerParents
-		for _, fault := range []string{"none", "late parent", "late attachment", "late operation", "first denied", "late denied", "network denied", "malformed", "canceled", "expired", "parent proof", "custody absent"} {
+		for _, fault := range []string{"none", "late parent", "late attachment", "late operation", "first denied", "late denied", "network denied", "malformed", "canceled", "expired", "parent proof", "custody absent", "child operation denied", "late child operation", "late child denied"} {
 			t.Run(fault, func(t *testing.T) {
 				p.parentProof = bytes.Clone(originalProof)
 				p.routerParents = parents
@@ -54,7 +54,7 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 					p.routerParents = control.DeploymentPrivateNetworkEvidence{}
 				}
 				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", p.parent.target.Account), identityProjectFixture, 200)
-				base, opCalls, netCalls := r.base, 0, 0
+				base, opCalls, netCalls, childCalls := r.base, 0, 0, 0
 				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Host != "compute.googleapis.com" {
 						return base.RoundTrip(req)
@@ -101,6 +101,23 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 						if fault == "network denied" {
 							status = 403
 						}
+					case "/compute/v1/projects/example-project/regions/" + p.primary.submission.target.Region + "/operations/" + p.primary.submission.operationName,
+						"/compute/v1/projects/example-project/regions/" + p.restore.submission.target.Region + "/operations/" + p.restore.submission.operationName:
+						childCalls++
+						if req.URL.Query().Get("fields") != googleRegionalOperationFields {
+							t.Fatal("child operation projection")
+						}
+						child := p.primary
+						if strings.HasSuffix(req.URL.Path, "/"+p.restore.submission.operationName) {
+							child = p.restore
+						}
+						body = strings.Replace(string(child.proof.operation), `"error":null,`, "", 1)
+						if childCalls == 3 && fault == "late child operation" {
+							body = strings.Replace(body, `"id":"`+child.submission.operationID+`"`, `"id":"99999"`, 1)
+						}
+						if fault == "child operation denied" || (childCalls == 3 && fault == "late child denied") {
+							status = 403
+						}
 					default:
 						t.Fatal("unscoped parent request")
 					}
@@ -132,12 +149,18 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 				switch fault {
 				case "canceled", "expired", "custody absent":
 					wantOp, wantNet = 0, 0
-				case "first denied", "parent proof":
+				case "first denied", "parent proof", "child operation denied":
 					wantOp, wantNet = 1, 0
-				case "late operation", "late denied":
+				case "late operation", "late denied", "late child operation", "late child denied":
 					wantNet = 1
 				case "network denied":
 					wantOp, wantNet = 1, 1
+				}
+				if fault == "none" && childCalls != 4 {
+					t.Fatal("child operations not freshly bracketed", childCalls)
+				}
+				if fault == "child operation denied" && childCalls != 1 {
+					t.Fatal("child denial retried", childCalls)
 				}
 				if opCalls != wantOp || netCalls != wantNet {
 					t.Fatal("parent cached or retried", opCalls, netCalls)

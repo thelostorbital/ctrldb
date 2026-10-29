@@ -240,7 +240,7 @@ func (p *approvedPrivateNetwork) waitDiskOperation(ctx context.Context, s diskSu
 		if ctx.Err() != nil || at.Before(previous) || !at.Before(p.until) {
 			return nil, errDiskInsert
 		}
-		raw, err := c.run(ctx, "original disk operation", globalArguments(common, "compute", "operations", "describe", s.operationName, "--zone="+s.target.Zone, "--format=json("+submittedNetworkOperationFields+",zone)"))
+		raw, err := c.readSubmittedDiskOperation(ctx, common, s.operationName)
 		now := c.clock().UTC()
 		current, parseErr := parseDiskSubmission(raw, s.target, s.dispatchedAt, now)
 		var wire diskSubmissionWire

@@ -20,7 +20,29 @@ import (
 	"google.golang.org/api/option"
 )
 
-const googleZonalOperationFields = diskInsertionProjection
+type googleZonalOperationKind uint8
+
+const (
+	googleZonalDiskInsertion googleZonalOperationKind = iota
+	googleZonalDiskSubmission
+)
+
+func (k googleZonalOperationKind) fields() string {
+	switch k {
+	case googleZonalDiskInsertion:
+		return diskInsertionProjection
+	case googleZonalDiskSubmission:
+		return submittedNetworkOperationFields + ",zone"
+	default:
+		return ""
+	}
+}
+func (k googleZonalOperationKind) source() string {
+	if k == googleZonalDiskSubmission {
+		return "original disk operation"
+	}
+	return "VM original disk operation"
+}
 
 var errGoogleZonalOperation = errors.New("google zonal operation read rejected")
 
@@ -28,25 +50,32 @@ type googleZonalOperationTarget struct {
 	Identity googleIdentityTarget
 	Name     string
 	Zone     string
+	Kind     googleZonalOperationKind
 }
 
 func (t googleZonalOperationTarget) valid() bool {
-	return accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && networkNamePattern.MatchString(t.Name) && hostDiskZonePattern.MatchString(t.Zone)
+	return t.Kind.fields() != "" && accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && networkNamePattern.MatchString(t.Name) && hostDiskZonePattern.MatchString(t.Zone)
 }
 func (t googleZonalOperationTarget) path() string {
 	return "/compute/v1/projects/" + t.Identity.Project + "/zones/" + t.Zone + "/operations/" + t.Name
 }
 
 func (c *ReadClient) readZonalDiskOperation(ctx context.Context, common commandContext, name string) ([]byte, error) {
-	failure := &ReadError{kind: ReadFailureProcess, source: "VM original disk operation"}
-	target := googleZonalOperationTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, name, common.zone}
+	return c.readZonalOperation(ctx, common, name, googleZonalDiskInsertion)
+}
+func (c *ReadClient) readSubmittedDiskOperation(ctx context.Context, common commandContext, name string) ([]byte, error) {
+	return c.readZonalOperation(ctx, common, name, googleZonalDiskSubmission)
+}
+func (c *ReadClient) readZonalOperation(ctx context.Context, common commandContext, name string, kind googleZonalOperationKind) ([]byte, error) {
+	failure := &ReadError{kind: ReadFailureProcess, source: kind.source()}
+	target := googleZonalOperationTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, name, common.zone, kind}
 	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, failure
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
 	if c.googleIdentity == nil {
-		return c.run(bounded, "VM original disk operation", globalArguments(common, "compute", "operations", "describe", name, "--zone="+common.zone, "--format=json("+googleZonalOperationFields+")"))
+		return c.run(bounded, kind.source(), globalArguments(common, "compute", "operations", "describe", name, "--zone="+common.zone, "--format=json("+kind.fields()+")"))
 	}
 	raw, err := c.googleIdentity.zonalOperation(bounded, target)
 	if err != nil {
@@ -113,7 +142,7 @@ func (t *googleZonalOperationHTTP) RoundTrip(req *http.Request) (*http.Response,
 		return nil, invalid
 	}
 	projected := req.Clone(req.Context())
-	projected.URL.RawQuery = url.Values{"fields": []string{googleZonalOperationFields}}.Encode()
+	projected.URL.RawQuery = url.Values{"fields": []string{t.target.Kind.fields()}}.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {

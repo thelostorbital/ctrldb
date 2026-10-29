@@ -12,7 +12,7 @@ import (
 )
 
 func TestGoogleZonalOperationAdmissionAndDeadline(t *testing.T) {
-	for _, fault := range []string{"deadline", "canceled", "identity", "project number", "name", "zone", "timeout"} {
+	for _, fault := range []string{"deadline", "canceled", "identity", "project number", "name", "zone", "timeout", "kind"} {
 		t.Run(fault, func(t *testing.T) {
 			user := identityUserFixture
 			if fault == "identity" {
@@ -46,7 +46,11 @@ func TestGoogleZonalOperationAdmissionAndDeadline(t *testing.T) {
 			if fault == "canceled" {
 				cancel()
 			}
-			raw, err := c.readZonalDiskOperation(ctx, common, name)
+			kind := googleZonalDiskInsertion
+			if fault == "kind" {
+				kind = googleZonalOperationKind(255)
+			}
+			raw, err := c.readZonalOperation(ctx, common, name, kind)
 			want := 0
 			if fault == "deadline" {
 				want = 1
@@ -59,7 +63,7 @@ func TestGoogleZonalOperationAdmissionAndDeadline(t *testing.T) {
 }
 
 func TestGoogleZonalOperationTransportRejectsBroaderAccess(t *testing.T) {
-	target := googleZonalOperationTarget{googleIdentityTarget{"operator@example.com", "example-project", "123456789"}, "operation-example", "us-central1-a"}
+	target := googleZonalOperationTarget{googleIdentityTarget{"operator@example.com", "example-project", "123456789"}, "operation-example", "us-central1-a", googleZonalDiskInsertion}
 	for _, fault := range []string{"method", "host", "path", "wait", "query", "conditional", "body"} {
 		t.Run(fault, func(t *testing.T) {
 			called := false

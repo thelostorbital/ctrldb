@@ -17,6 +17,7 @@ func TestGooglePowerInstanceReadback(t *testing.T) {
 		for _, fault := range []string{"none", "replacement", "protection", "missing protection", "machine", "state", "unknown", "duplicate", "malformed", "denied", "absent", "cancel", "expiry", "invalid"} {
 			t.Run(action+"/"+fault, func(t *testing.T) {
 				c, sdk, submission, expected, instance, boot, data := powerReadbackFixture(t, action)
+				googlePowerOperationFixture(t, sdk, &submission)
 				var legacy instancePowerReadback
 				if fault == "none" {
 					var err error
@@ -31,10 +32,18 @@ func TestGooglePowerInstanceReadback(t *testing.T) {
 				defer cancel()
 				at := fixedClock()
 				c.clock = func() time.Time { return at }
-				instances, disks := 0, 0
+				instances, disks, operations := 0, 0, 0
 				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Host != "compute.googleapis.com" {
 						return base.RoundTrip(req)
+					}
+					if strings.Contains(req.URL.Path, "/operations/") {
+						operations++
+						if operations != 1 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/operations/operation-example" || req.URL.Query().Get("fields") != instanceOperationProjection || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != expected.host.Project || instances != 0 {
+							t.Fatal("operation scope/order/retry")
+						}
+
+						return inheritedRoleHTTPResponse(req, string(submission.response), 200), nil
 					}
 					if strings.Contains(req.URL.Path, "/instances/") {
 						instances++
@@ -97,14 +106,14 @@ func TestGooglePowerInstanceReadback(t *testing.T) {
 					t.Fatal("unsafe power proof", err)
 				}
 				log := strings.Join(commandLog(t, sdk)[before:], "\n")
-				if strings.Contains(log, "compute instances describe") || strings.Contains(log, "compute disks describe") {
+				if strings.Contains(log, "compute ") {
 					t.Fatal("legacy VM/disk fallback")
 				}
 				if fault == "invalid" {
-					if instances != 0 || disks != 0 || log != "" || len(got.operation) != 0 {
+					if operations != 0 || instances != 0 || disks != 0 || log != "" || len(got.operation) != 0 {
 						t.Fatal("invalid admission dispatched")
 					}
-				} else if instances != 3 || disks != 4 || !bytes.Equal(got.operation, submission.response) {
+				} else if operations != 1 || instances != 3 || disks != 4 || !bytes.Equal(got.operation, submission.response) {
 					t.Fatal("brackets or original operation retention changed", instances, disks)
 				}
 			})

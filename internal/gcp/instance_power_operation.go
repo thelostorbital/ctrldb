@@ -42,15 +42,13 @@ func (c *ReadClient) waitOriginalInstancePowerOperation(ctx context.Context, sub
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}
-	args := append(globalArguments(common, "compute", "operations", "describe", submission.operationName),
-		"--zone="+submission.target.Zone, "--format=json("+instanceOperationProjection+")")
 	for {
 		now := c.clock().UTC()
 		if ctx.Err() != nil || now.Before(previous) || !now.Before(until) {
 			return fail()
 		}
 		previous = now
-		raw, err := c.run(ctx, "original numeric VM power operation", args)
+		raw, err := c.readSubmittedInstanceOperation(ctx, common, submission.operationName)
 		if err != nil || ctx.Err() != nil {
 			return fail()
 		}

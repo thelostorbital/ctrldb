@@ -25,7 +25,7 @@ func (p PlannedDiskAbsence) FreshFor(plan provision.Plan, id string, at time.Tim
 }
 
 // ObservePlannedDiskAbsence reads the complete unfiltered project disk list
-// twice through gcloud's automatic pagination. Only explicit empty/valid arrays
+// twice with complete pagination. Only explicit empty/valid arrays
 // establish absence; failures, malformed entries and collisions stop the gate.
 func (c *ReadClient) ObservePlannedDiskAbsence(ctx context.Context, plan provision.Plan, id string) (PlannedDiskAbsence, error) {
 	fail := func() (PlannedDiskAbsence, error) {
@@ -59,7 +59,7 @@ func (c *ReadClient) ObservePlannedDiskAbsence(ctx context.Context, plan provisi
 	}
 	previous := started
 	for range 2 {
-		raw, err := c.run(ctx, schemaDisks, globalArguments(common, "compute", "disks", "list", "--format=json(name,zone,region,selfLink)"))
+		raw, err := c.googleDisks(withFreshReads(ctx), common)
 		if err != nil {
 			return PlannedDiskAbsence{}, err
 		}

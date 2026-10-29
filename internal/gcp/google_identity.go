@@ -189,6 +189,19 @@ func (r *googleIdentityReader) credentials(target googleIdentityTarget) (*auth.C
 		(config.Universe != "" && config.Universe != "googleapis.com") {
 		return nil, googleIdentityFailure(ReadFailureIdentity)
 	}
+	// Validate exact field names before the official credential decoder can
+	// accept aliases that conceal conflicting principal or quota evidence.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	for key := range fields {
+		switch key {
+		case "type", "account", "client_id", "client_secret", "refresh_token", "quota_project_id", "universe_domain":
+		default:
+			return nil, googleIdentityFailure(ReadFailureIdentity)
+		}
+	}
 	digest := sha256.Sum256(raw)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -255,6 +268,15 @@ func (t googleIdentityHTTP) RoundTrip(request *http.Request) (*http.Response, er
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		var wire any = &map[string]json.RawMessage{}
 		if t.kind == "identity" {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(raw, &fields) != nil {
+				return nil, invalid
+			}
+			for key := range fields {
+				if key != "email" && key != "verified_email" {
+					return nil, invalid
+				}
+			}
 			wire = &struct {
 				Email         string `json:"email"`
 				VerifiedEmail *bool  `json:"verified_email"`

@@ -120,7 +120,7 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			reader, counts := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), identityProjectFixture, 200)
-			servicePagesFixture(t, reader, []string{`{"services":[` + googleServiceItem("compute.googleapis.com") + `,` + googleServiceItem("iam.googleapis.com") + `]}`}, nil)
+			serviceCalls := servicePagesFixture(t, reader, []string{`{"services":[` + googleServiceItem("compute.googleapis.com") + `,` + googleServiceItem("iam.googleapis.com") + `]}`}, nil)
 			regionPagesFixture(t, reader, []string{`{"items":[` + googleRegionItem("us-central1", "UP") + `,` + googleRegionItem("us-east1", "UP") + `]}`}, nil)
 			zonePagesFixture(t, reader, []string{`{"items":[` + googleZoneItem("us-central1-a", "UP") + `,` + googleZoneItem("us-east1-b", "DOWN") + `]}`}, nil)
 			machinePagesFixture(t, reader, []string{`{"items":[` + googleMachineItem("e2-standard-2") + `]}`}, nil)
@@ -135,10 +135,18 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			resourcePolicyPagesFixture(t, reader, []string{`{}`}, nil)
 			serviceAccountPagesFixture(t, reader, []string{`{}`}, nil)
 			rolePagesFixture(t, reader, []string{`{}`}, nil)
+			bucketCalls := bucketPagesFixture(t, reader, []string{`{"items":[` + googleBucketItem("example-project-ctrldb-state") + `]}`}, nil)
+			secretCalls := secretPagesFixture(t, reader, []string{`{"secrets":[` + googleSecretItem("ctrldb-test-run-secret") + `]}`}, nil)
+			runCalls := runJobPagesFixture(t, reader, []string{`{"items":[` + googleRunJobItem("ctrldb-test-wipe") + `]}`}, nil)
+			schedulerCalls := schedulerJobPagesFixture(t, reader, []string{`{"jobs":[` + googleSchedulerJobItem("ctrldb-test-wipe-schedule") + `]}`}, nil)
+			projectGuardObserved := false
 			operations := 0
 			operationBase := reader.base
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host == "compute.googleapis.com" && strings.HasSuffix(req.URL.Path, "/operations") {
+					if !projectGuardObserved {
+						t.Fatal("operation read preceded final project guard")
+					}
 					operations++
 					body := `{}`
 					if test.active != "" && strings.Contains(req.URL.Path, test.active) {
@@ -151,7 +159,8 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			base := reader.base
 			reader.base = identityRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 				response, err := base.RoundTrip(request)
-				if err == nil && request.URL.Host == "cloudresourcemanager.googleapis.com" && counts[2] == 17 {
+				if err == nil && request.URL.Host == "cloudresourcemanager.googleapis.com" && *serviceCalls == 1 && *schedulerCalls == 1 && !projectGuardObserved {
+					projectGuardObserved = true
 					response.StatusCode = status
 				}
 				return response, err
@@ -170,15 +179,19 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			} else if err == nil || value.Sealed() {
 				t.Fatal("failed project read sealed activity")
 			}
-			wantProject, wantOperations := 20, 3
+			// Four additional native inventory readers each verify project identity.
+			wantProject, wantOperations := 24, 3
 			if status != 200 {
-				wantProject, wantOperations = 17, 0
+				wantProject, wantOperations = 21, 0
+			}
+			if !projectGuardObserved || *serviceCalls != 1 || *bucketCalls != 1 || *secretCalls != 1 || *runCalls != 1 || *schedulerCalls != 1 {
+				t.Fatal("native preflight or final project guard missing")
 			}
 			if counts[2] != wantProject || operations != wantOperations {
 				t.Fatalf("project calls=%d operations=%d", counts[2], operations)
 			}
 			for _, command := range commandLog(t, sdk) {
-				if strings.HasPrefix(command, "projects describe ") || strings.HasPrefix(command, "services list ") || strings.HasPrefix(command, "compute regions list ") || strings.HasPrefix(command, "compute zones list ") || strings.HasPrefix(command, "compute machine-types list ") || strings.HasPrefix(command, "compute networks list ") || strings.HasPrefix(command, "compute networks subnets list ") || strings.HasPrefix(command, "compute routers list ") || strings.HasPrefix(command, "compute firewall-rules list ") || strings.HasPrefix(command, "compute instances list ") || strings.HasPrefix(command, "compute disks list ") || strings.HasPrefix(command, "compute snapshots list ") || strings.HasPrefix(command, "compute addresses list ") || strings.HasPrefix(command, "compute resource-policies list ") || strings.HasPrefix(command, "compute operations list ") || strings.HasPrefix(command, "iam service-accounts list ") || strings.HasPrefix(command, "iam roles list ") {
+				if strings.HasPrefix(command, "projects describe ") || strings.HasPrefix(command, "services list ") || strings.HasPrefix(command, "compute regions list ") || strings.HasPrefix(command, "compute zones list ") || strings.HasPrefix(command, "compute machine-types list ") || strings.HasPrefix(command, "compute networks list ") || strings.HasPrefix(command, "compute networks subnets list ") || strings.HasPrefix(command, "compute routers list ") || strings.HasPrefix(command, "compute firewall-rules list ") || strings.HasPrefix(command, "compute instances list ") || strings.HasPrefix(command, "compute disks list ") || strings.HasPrefix(command, "compute snapshots list ") || strings.HasPrefix(command, "compute addresses list ") || strings.HasPrefix(command, "compute resource-policies list ") || strings.HasPrefix(command, "compute operations list ") || strings.HasPrefix(command, "iam service-accounts list ") || strings.HasPrefix(command, "iam roles list ") || strings.HasPrefix(command, "storage buckets list ") || strings.HasPrefix(command, "secrets list ") || strings.HasPrefix(command, "run jobs list ") || strings.HasPrefix(command, "scheduler jobs list ") {
 					t.Fatal("legacy project/service API dispatched")
 				}
 				if status != 200 && (strings.HasPrefix(command, "compute operations ") || strings.HasPrefix(command, "run jobs executions ")) {

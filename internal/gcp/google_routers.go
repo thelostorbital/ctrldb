@@ -162,9 +162,10 @@ func validGoogleRouterPage(raw []byte, project string) bool {
 	if decodeVersionJSON(raw, &page) != nil || len(page.Unreachables) != 0 {
 		return false
 	}
-	// Explicit null in a projected structure must not become absent evidence.
+	// Neither null nor case-mismatched fields may become absent evidence when
+	// the generated decoder normalizes or discards provider fields.
 	var tree any
-	if json.Unmarshal(raw, &tree) != nil || !googleRouterNonNull(tree) {
+	if json.Unmarshal(raw, &tree) != nil || !googleRouterProjectionKeys(tree) {
 		return false
 	}
 	count := 0
@@ -186,20 +187,28 @@ func validGoogleRouterPage(raw []byte, project string) bool {
 	return page.Warning == nil || (page.Warning.Code == "NO_RESULTS_ON_PAGE" && count == 0)
 }
 
-func googleRouterNonNull(value any) bool {
+func googleRouterProjectionKeys(value any) bool {
 	if value == nil {
 		return false
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		for _, field := range v {
-			if !googleRouterNonNull(field) {
+		for key, field := range v {
+			switch key {
+			case "items", "nextPageToken", "warning", "code", "unreachables", "routers", "name", "region", "nats", "selfLink":
+			default:
+				region := strings.TrimPrefix(key, "regions/")
+				if key != "regions/"+region || !networkRegionPattern.MatchString(region) {
+					return false
+				}
+			}
+			if !googleRouterProjectionKeys(field) {
 				return false
 			}
 		}
 	case []any:
 		for _, field := range v {
-			if !googleRouterNonNull(field) {
+			if !googleRouterProjectionKeys(field) {
 				return false
 			}
 		}

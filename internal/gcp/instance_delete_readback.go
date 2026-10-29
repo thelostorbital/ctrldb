@@ -54,8 +54,7 @@ func (c *ReadClient) observeOriginalInstanceDeletion(ctx context.Context, deleti
 		if err != nil || common.projectNumber != projectNumber {
 			return fail(result)
 		}
-		args := globalArguments(common, "compute", "instances", "list", "--format=json(id,name,zone)")
-		raw, err := c.run(ctx, "numeric VM deletion project inventory", args)
+		raw, err := c.readCompleteInstanceInventory(ctx, common)
 		if err != nil || ctx.Err() != nil || !absentFromCompleteInstanceInventory(raw, deletion.target.Project, deletion.target.Zone, original.instanceID, original.instanceName) {
 			return fail(result)
 		}

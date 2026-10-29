@@ -196,13 +196,16 @@ func TestGoogleRouterObservationApprovalStopsMutation(t *testing.T) {
 
 func TestGoogleRouterObservationParentContinuity(t *testing.T) {
 	intent, target := networkIntent(bootstrap.IntentNAT), networkTarget(t)
-	c, fake := testNetworkClient(t, ok(presentNAT), ok(presentNATOwner), ok(presentStatus))
+	c, fake := testNetworkClient(t, ok(presentNATOwner), ok(presentStatus))
 	r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 	c.googleIdentity = r
 	base := r.base
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "compute.googleapis.com" {
 			return base.RoundTrip(req)
+		}
+		if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/routers/ctrldb-test-router") {
+			return inheritedRoleHTTPResponse(req, `{"nats":`+presentNAT+`}`, 200), nil
 		}
 		if req.Method != "GET" || !strings.HasSuffix(req.URL.Path, "/routers") {
 			t.Fatal("unexpected native dispatch")

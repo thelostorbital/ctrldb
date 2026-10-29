@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGoogleTargetPendingOperationsPages(t *testing.T) {
@@ -215,5 +216,62 @@ func TestGoogleTargetPendingOperationsCapabilityAndBound(t *testing.T) {
 	}
 	if _, err := transport.RoundTrip(request()); err == nil || calls != 3 {
 		t.Fatal("aggregate bound reset between pages")
+	}
+}
+
+// Exact response keys must survive the typed client boundary: an aliased
+// operation list or continuation token must never become verified absence.
+func TestGooglePendingWrapperExactKeys(t *testing.T) {
+	for _, kind := range []string{"address", "administrative firewall"} {
+		for _, tc := range []struct {
+			name, body string
+			valid      bool
+		}{
+			{"empty", `{"items":[]}`, true},
+			{"blocking operation", `{"items":[{"id":"18446744073709551615","status":"RUNNING"}]}`, true},
+			{"list alias", `{"Items":[]}`, false},
+			{"hidden list", `{"items":[],"ITEMS":[{"id":"1","status":"RUNNING"}]}`, false},
+			{"token alias", `{"items":[],"NextPageToken":"more"}`, false},
+			{"hidden token", `{"items":[],"nextPageToken":"","NEXTPageToken":"more"}`, false},
+			{"id alias", `{"items":[{"ID":"1","status":"RUNNING"}]}`, false},
+			{"mixed id", `{"items":[{"id":"1","ID":"1","status":"RUNNING"}]}`, false},
+			{"status alias", `{"items":[{"id":"1","Status":"RUNNING"}]}`, false},
+			{"mixed status", `{"items":[{"id":"1","status":"RUNNING","STATUS":"DONE"}]}`, false},
+			{"warning alias", `{"items":[],"Warning":{"code":"NO_RESULTS_ON_PAGE"}}`, false},
+			{"mixed warning code", `{"items":[],"warning":{"code":"NO_RESULTS_ON_PAGE","Code":"NO_RESULTS_ON_PAGE"}}`, false},
+		} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+				original, calls := reader.base, 0
+				reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host != "compute.googleapis.com" {
+						return original.RoundTrip(req)
+					}
+					calls++
+					if req.Method != "GET" || req.URL.Query().Get("fields") != googleTargetPendingOperationsProjection {
+						t.Fatal("read scope changed")
+					}
+					return inheritedRoleHTTPResponse(req, tc.body, 200), nil
+				})
+				client := &ReadClient{googleIdentity: reader, commandTimeout: time.Second}
+				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+				var raw []byte
+				var err error
+				if kind == "address" {
+					raw, err = client.readAddressPending(context.Background(), common, "us-central1", "example-address")
+				} else {
+					raw, err = client.readAdministrativeFirewallPending(context.Background(), common, "example-firewall")
+				}
+				if calls != 1 || (err == nil) != tc.valid {
+					t.Fatal("exact-key rejection or dispatch count", err, calls)
+				}
+				if !tc.valid && len(raw) != 0 {
+					t.Fatal("invalid response leaked partial absence evidence")
+				}
+				if tc.valid && emptyNetworkInventory(raw) != (tc.name == "empty") {
+					t.Fatal("blocking operation hidden")
+				}
+			})
+		}
 	}
 }

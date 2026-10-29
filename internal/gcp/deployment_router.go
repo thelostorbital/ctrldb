@@ -71,7 +71,7 @@ func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context,
 			}
 			rows = append(rows, canonical)
 			p.stage = "subnet dependency numeric readback"
-			raw, err = c.run(ctx, "router original subnet", globalArguments(common, "compute", "networks", "subnets", "describe", s.subnetID, "--region="+s.target.Region, "--format=json("+submittedSubnetFields+")"))
+			raw, err = c.readOriginalSubnet(ctx, childCommon, s.subnetID)
 			if err != nil {
 				return nil, err
 			}

@@ -254,7 +254,7 @@ func (c *ReadClient) readRouterCreationAbsence(ctx context.Context, common comma
 	if !validGooglePendingTarget(common.project, scope, resource) {
 		return errRouterInsert
 	}
-	found, err := c.run(ctx, "router absence", globalArguments(common, "compute", "routers", "list", "--regions="+common.region, exactNameFilter(name), "--format=json(id,name,selfLink)"))
+	found, err := c.readNamedRouters(ctx, common, name)
 	var items []json.RawMessage
 	if err != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
 		return errRouterInsert

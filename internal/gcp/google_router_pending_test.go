@@ -27,7 +27,7 @@ func TestGoogleRouterPendingPreparationAbsence(t *testing.T) {
 			}
 			scriptResponse(t, sdk, "compute_routers_list", router, status)
 			scriptResponse(t, sdk, "compute_operations_list", "SYNTHETIC_SECRET", 23)
-			base, calls := r.base, 0
+			base, calls, routerCalls := r.base, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "expired" {
@@ -41,6 +41,17 @@ func TestGoogleRouterPendingPreparationAbsence(t *testing.T) {
 				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/routers") {
+					routerCalls++
+					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/regions/us-central1/routers" || req.URL.Query().Get("filter") != `name eq ".*\bexample\-router\b.*"` || req.URL.Query().Get("fields") != googleNamedRoutersProjection {
+						t.Fatal("unsafe router absence request")
+					}
+					httpStatus := 200
+					if status != 0 {
+						httpStatus = 403
+					}
+					return inheritedRoleHTTPResponse(req, `{"items":`+router+`}`, httpStatus), nil
 				}
 				calls++
 				if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/regions/us-central1/operations" || req.URL.Query().Get("fields") != googleTargetPendingOperationsProjection || req.URL.Query().Get("filter") != `(targetLink eq ".*\bhttps://www\.googleapis\.com/compute/v1/projects/example\-project/regions/us\-central1/routers/example\-router\b.*")(status ne DONE)` {
@@ -89,15 +100,25 @@ func TestGoogleRouterPendingPreparationAbsence(t *testing.T) {
 					t.Fatal(err)
 				}
 				want = 2
-				if counts[2] != 2 {
+				if counts[2] != 4 {
 					t.Fatal("pending identity observations reused", counts)
 				}
+			}
+			wantRouters := 1
+			if fault == "none" {
+				wantRouters = 2
+			}
+			if fault == "expired" || fault == "project drift" {
+				wantRouters = 0
+			}
+			if routerCalls != wantRouters {
+				t.Fatal("router absence reused or retried", routerCalls)
 			}
 			if calls != want {
 				t.Fatal("pending operation reused or retried", calls)
 			}
 			for _, call := range commandLog(t, sdk) {
-				if strings.Contains(call, "operations list") || strings.Contains(call, " create ") || strings.Contains(call, " delete ") || strings.Contains(call, " update ") {
+				if strings.Contains(call, "routers list") || strings.Contains(call, "operations list") || strings.Contains(call, " create ") || strings.Contains(call, " delete ") || strings.Contains(call, " update ") {
 					t.Fatal("legacy fallback or mutation", call)
 				}
 			}

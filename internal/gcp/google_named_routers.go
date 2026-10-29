@@ -1,0 +1,212 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"cloud.google.com/go/auth"
+	"cloud.google.com/go/auth/httptransport"
+	compute "cloud.google.com/go/compute/apiv1"
+	"cloud.google.com/go/compute/apiv1/computepb"
+	"github.com/googleapis/gax-go/v2"
+	"google.golang.org/api/option"
+)
+
+const googleNamedRoutersProjection = "items(id,name,selfLink),nextPageToken,warning(code)"
+
+func googleNamedRoutersFailure() error {
+	return &ReadError{kind: ReadFailureSchema, source: "router absence"}
+}
+
+type googleNamedRouterTarget struct {
+	Identity     googleIdentityTarget
+	Region, Name string
+}
+
+func (t googleNamedRouterTarget) valid() bool {
+	return iamProjectIDPattern.MatchString(t.Identity.Project) && validNetworkID(t.Identity.ProjectNumber) && networkRegionPattern.MatchString(t.Region) && networkNamePattern.MatchString(t.Name)
+}
+func googleNamedRoutersFilter(name string) string {
+	escaped := strings.ReplaceAll(regexp.QuoteMeta(name), "-", `\-`)
+	return `name eq ".*\b` + escaped + `\b.*"`
+}
+func (c *ReadClient) readNamedRouters(ctx context.Context, common commandContext, name string) ([]byte, error) {
+	target := googleNamedRouterTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Region: common.region, Name: name}
+	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, googleNamedRoutersFailure()
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, "router absence", globalArguments(common, "compute", "routers", "list", "--regions="+common.region, exactNameFilter(name), "--format=json(id,name,selfLink)"))
+	}
+	return c.googleIdentity.namedRouters(bounded, target)
+}
+
+func (r *googleIdentityReader) namedRouters(ctx context.Context, target googleNamedRouterTarget) ([]byte, error) {
+	if !target.valid() {
+		return nil, googleNamedRoutersFailure()
+	}
+	creds, err := r.identityCredentials(ctx, target.Identity)
+	if err != nil {
+		return nil, err
+	}
+	defer r.closeIdle()
+	identity, err := r.readWithCredentials(ctx, target.Identity, creds)
+	if err != nil {
+		return nil, err
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	transport := &googleNamedRoutersHTTP{base: r.base, project: identity.Project, region: target.Region, name: target.Name}
+	httpClient, err := httptransport.NewClient(&httptransport.Options{
+		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
+		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
+		DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport,
+	})
+	if err != nil {
+		return nil, googleNamedRoutersFailure()
+	}
+	httpClient.Transport = googleReadContextHTTP{ctx: ctx, base: httpClient.Transport}
+	httpClient.Timeout = 30 * time.Second
+	httpClient.CheckRedirect = noGoogleIdentityRedirect
+	opts := []option.ClientOption{option.WithHTTPClient(httpClient), option.WithEndpoint("https://compute.googleapis.com"), option.WithLogger(logger)}
+	filter := googleNamedRoutersFilter(target.Name)
+	noRetry := gax.WithRetry(func() gax.Retryer { return nil })
+	client, err := compute.NewRoutersRESTClient(ctx, opts...)
+	if err != nil {
+		return nil, googleNamedRoutersFailure()
+	}
+	defer client.Close()
+	pages := client.List(ctx, &computepb.ListRoutersRequest{Project: identity.Project, Region: target.Region, Filter: &filter}, noRetry)
+
+	seenTokens := map[string]bool{"": true}
+	values := make([]json.RawMessage, 0)
+	token := ""
+	for {
+		items, next, err := pages.InternalFetch(500, token)
+		if err != nil || ctx.Err() != nil || len(items) != len(transport.items) {
+			return nil, googleNamedRoutersFailure()
+		}
+		// Preserve every returned row, including missing fields: any row blocks absence.
+		// Canonicalize projected keys as the gcloud JSON printer does; retain exact
+		// uint64 JSON strings and omitted fields instead of protobuf defaults.
+		values = append(values, transport.items...)
+		if next == "" {
+			break
+		}
+		if seenTokens[next] {
+			return nil, googleNamedRoutersFailure()
+		}
+		seenTokens[next] = true
+		token = next
+	}
+	raw, err := json.Marshal(values)
+	if err != nil || int64(len(raw)) > readStdoutLimit || ctx.Err() != nil {
+		return nil, googleNamedRoutersFailure()
+	}
+	return raw, nil
+}
+
+type googleNamedRoutersHTTP struct {
+	base    http.RoundTripper
+	project string
+	region  string
+	name    string
+	items   []json.RawMessage
+	bytes   int64
+}
+
+func (t *googleNamedRoutersHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
+	invalid := errors.New("Google named routers transport rejected")
+	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
+		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/regions/"+t.region+"/routers" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
+		return nil, invalid
+	}
+	query := request.URL.Query()
+	if query.Get("maxResults") != "500" || query.Get("filter") != googleNamedRoutersFilter(t.name) {
+		return nil, invalid
+	}
+	for key, values := range query {
+		if len(values) != 1 || (key != "maxResults" && key != "pageToken" && key != "filter") {
+			return nil, invalid
+		}
+	}
+	projected := request.Clone(request.Context())
+	query.Set("fields", googleNamedRoutersProjection)
+	projected.URL.RawQuery = query.Encode()
+	response, err := t.base.RoundTrip(projected)
+	if err != nil || response == nil || response.Body == nil {
+		if response != nil && response.Body != nil {
+			response.Body.Close()
+		}
+		return nil, invalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
+	response.Body.Close()
+	t.bytes += int64(len(raw))
+	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
+		return nil, invalid
+	}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		var page struct {
+			Items         []json.RawMessage `json:"items"`
+			NextPageToken string            `json:"nextPageToken"`
+			Warning       *struct {
+				Code string `json:"code"`
+			} `json:"warning"`
+		}
+		if decodeNetworkProviderJSON(raw, &page) != nil {
+			return nil, invalid
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || fields == nil {
+			return nil, invalid
+		}
+		for key, v := range fields {
+			if key != "items" && key != "nextPageToken" && key != "warning" {
+				return nil, invalid
+			}
+			if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+				return nil, invalid
+			}
+		}
+		if warning, exists := fields["warning"]; exists {
+			var keys map[string]json.RawMessage
+			if json.Unmarshal(warning, &keys) != nil || len(keys) != 1 || keys["code"] == nil {
+				return nil, invalid
+			}
+		}
+		if page.Warning != nil && (page.Warning.Code != "NO_RESULTS_ON_PAGE" || len(page.Items) != 0) {
+			return nil, invalid
+		}
+		t.items = make([]json.RawMessage, 0, len(page.Items))
+		for _, item := range page.Items {
+			var fields map[string]json.RawMessage
+			if decodeNetworkProviderJSON(item, &fields) != nil || fields == nil {
+				return nil, invalid
+			}
+			for key := range fields {
+				if key != "id" && key != "name" && key != "selfLink" {
+					return nil, invalid
+				}
+			}
+			encoded, err := json.Marshal(fields)
+			if err != nil {
+				return nil, invalid
+			}
+			t.items = append(t.items, encoded)
+		}
+	}
+	response.Body = io.NopCloser(bytes.NewReader(raw))
+	return response, nil
+}

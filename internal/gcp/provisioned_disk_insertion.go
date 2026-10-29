@@ -100,9 +100,8 @@ func (c *ReadClient) observeProvisionedDiskInsertion(ctx context.Context, a disk
 	if err != nil {
 		return fail()
 	}
-	args := append(globalArguments(common, "compute", "operations", "describe", a.OperationName), "--zone="+a.Request.Zone, "--format=json("+diskInsertionProjection+")")
 	read := func() ([]byte, error) {
-		raw, err := c.run(ctx, "disk insert operation", args)
+		raw, err := c.readZonalDiskOperation(ctx, common, a.OperationName)
 		if err != nil {
 			return nil, err
 		}

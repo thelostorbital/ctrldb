@@ -72,6 +72,12 @@ func TestGoogleSubmittedDiskReadback(t *testing.T) {
 					if req.URL.Host != "compute.googleapis.com" {
 						return base.RoundTrip(req)
 					}
+					if strings.Contains(req.URL.Path, "/operations/") {
+						if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/operations/operation-example" || req.URL.Query().Get("fields") != diskInsertionProjection || len(req.URL.Query()) != 1 {
+							t.Fatal("original operation request scope")
+						}
+						return inheritedRoleHTTPResponse(req, op, 200), nil
+					}
 					calls++
 					if calls > 3 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/disks/2001" || req.URL.Query().Get("fields") != provisionedDiskProjection || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" {
 						t.Fatal("original disk request scope")
@@ -132,7 +138,7 @@ func TestGoogleSubmittedDiskReadback(t *testing.T) {
 					t.Fatal("invalid input reached provider", log)
 				}
 				for _, line := range log {
-					if native && strings.Contains(line, "disks describe") {
+					if native && (strings.Contains(line, "disks describe") || strings.Contains(line, "operations describe")) {
 						t.Fatal("legacy disk fallback", line)
 					}
 					if strings.Contains(line, "disks describe") && !strings.Contains(line, "disks describe 2001 ") {

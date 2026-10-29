@@ -25,10 +25,10 @@ func TestGoogleNATObservationAdmission(t *testing.T) {
 			if fault == "owner replaced" {
 				owner = strings.ReplaceAll(owner, `"id":"`+routerIncarnation+`"`, `"id":"9999"`)
 			}
-			c, fake := testNetworkClient(t, ok(presentStatus))
+			c, fake := testNetworkClient(t)
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 			c.googleIdentity = r
-			base, calls := r.base, 0
+			base, calls, statuses := r.base, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -37,6 +37,10 @@ func TestGoogleNATObservationAdmission(t *testing.T) {
 				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/getRouterStatus") {
+					statuses++
+					return inheritedRoleHTTPResponse(req, presentStatus, 200), nil
 				}
 				if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/routers") {
 					if req.URL.Query().Get("filter") != "id eq "+routerIncarnation {
@@ -80,7 +84,7 @@ func TestGoogleNATObservationAdmission(t *testing.T) {
 				t.Fatal("read mutated or retried")
 			}
 			if fault == "none" {
-				if err != nil || got.ParentIncarnationID != routerIncarnation || got.Outcome != NetworkResourceAlreadyPresent || len(fake.calls) != 1 {
+				if err != nil || got.ParentIncarnationID != routerIncarnation || got.Outcome != NetworkResourceAlreadyPresent || len(fake.calls) != 0 || statuses != 1 {
 					t.Fatal("owner continuity lost", err)
 				}
 				return
@@ -93,7 +97,7 @@ func TestGoogleNATObservationAdmission(t *testing.T) {
 				kind = NetworkFailureSchema
 			}
 			assertNetworkFailure(t, fault, err, kind, domain.MutationNotOccurred)
-			if len(fake.calls) != 0 {
+			if len(fake.calls) != 0 || statuses != 0 {
 				t.Fatal("failure crossed observation boundary")
 			}
 		})

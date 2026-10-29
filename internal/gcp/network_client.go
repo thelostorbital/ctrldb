@@ -487,7 +487,7 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 		if !requireOperational {
 			return observed, nil
 		}
-		statusData, statusErr := client.run(ctx, expected.statusArguments(), expected.resource.ID+" status")
+		statusData, statusErr := client.readNATStatusObservation(ctx, expected)
 		if statusErr != nil {
 			return observed, statusErr
 		}

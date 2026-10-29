@@ -21,10 +21,10 @@ func TestGoogleNATOwnerObservation(t *testing.T) {
 			}
 			expected := resources[1]
 			expected.parentIncarnationID = routerIncarnation
-			c, fake := testNetworkClient(t, ok(presentStatus))
+			c, fake := testNetworkClient(t)
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 			c.googleIdentity = r
-			base, owners := r.base, 0
+			base, owners, statuses := r.base, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -33,6 +33,10 @@ func TestGoogleNATOwnerObservation(t *testing.T) {
 				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/getRouterStatus") {
+					statuses++
+					return inheritedRoleHTTPResponse(req, presentStatus, 200), nil
 				}
 				if req.Method != "GET" {
 					t.Fatal("mutation capability")
@@ -78,7 +82,7 @@ func TestGoogleNATOwnerObservation(t *testing.T) {
 				t.Fatal("owner failure mutated or retried")
 			}
 			if fault == "none" {
-				if err != nil || got.ParentIncarnationID != routerIncarnation || len(fake.calls) != 1 {
+				if err != nil || got.ParentIncarnationID != routerIncarnation || len(fake.calls) != 0 || statuses != 1 {
 					t.Fatal("owner continuity lost", err)
 				}
 				return
@@ -91,7 +95,7 @@ func TestGoogleNATOwnerObservation(t *testing.T) {
 				kind = NetworkFailureDrift
 			}
 			assertNetworkFailure(t, fault, err, kind, domain.MutationNotOccurred)
-			if len(fake.calls) != 0 {
+			if len(fake.calls) != 0 || statuses != 0 {
 				t.Fatal("invalid owner reached status")
 			}
 		})

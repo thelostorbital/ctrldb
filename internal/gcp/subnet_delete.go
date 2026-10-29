@@ -13,7 +13,7 @@ func (client *NetworkClient) requireOriginalSubnetRoute(ctx context.Context, exp
 	if !validNetworkID(original.IncarnationID) {
 		return networkError(NetworkFailureUnverified, "subnet original route identity")
 	}
-	data, err := client.run(ctx, globalArguments(expected.command, "compute", "routes", "list", "--filter=id="+original.IncarnationID, subnetRoutesFormat), "subnet original route")
+	data, err := client.readSelectedRouteInventory(ctx, expected, "subnet original route", "subnet original route inventory", true, original.IncarnationID)
 	if err != nil {
 		return err
 	}

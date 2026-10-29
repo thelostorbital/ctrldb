@@ -54,6 +54,15 @@ func (r *googleIdentityReader) subnetRoutes(ctx context.Context, target googleId
 // The two existing route consumers have different closed field projections.
 // Keep their transport identical without widening either evidence schema.
 func (r *googleIdentityReader) projectRoutes(ctx context.Context, target googleIdentityTarget, network string, networkProjection bool) ([]byte, error) {
+	return r.selectedProjectRoutes(ctx, target, network, networkProjection, "")
+}
+
+// A numeric selector reads the original subnet route; the domain still verifies
+// its complete creation evidence. It cannot be combined with the network mask.
+func (r *googleIdentityReader) selectedProjectRoutes(ctx context.Context, target googleIdentityTarget, network string, networkProjection bool, routeID string) ([]byte, error) {
+	if routeID != "" && (networkProjection || !validNetworkID(routeID)) {
+		return nil, googleSubnetRoutesFailure()
+	}
 	if !validGoogleSubnetRouteNetwork(target.Project, network) {
 		return nil, googleSubnetRoutesFailure()
 	}
@@ -67,7 +76,7 @@ func (r *googleIdentityReader) projectRoutes(ctx context.Context, target googleI
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleSubnetRoutesHTTP{base: r.base, project: identity.Project, network: network, networkProjection: networkProjection}
+	transport := &googleSubnetRoutesHTTP{base: r.base, project: identity.Project, network: network, networkProjection: networkProjection, routeID: routeID}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -84,9 +93,9 @@ func (r *googleIdentityReader) projectRoutes(ctx context.Context, target googleI
 		return nil, googleSubnetRoutesFailure()
 	}
 	defer func() { _ = client.Close() }()
-	// The network filter is fixed by the typed target. No partial-success
+	// The filter is fixed by the typed target or original numeric ID. No partial-success
 	// opt-in or default retry; all pages share the original caller deadline.
-	filter := googleSubnetRoutesFilter(network)
+	filter := transport.filter()
 	pages := client.List(ctx, &computepb.ListRoutesRequest{Project: identity.Project, Filter: &filter}, gax.WithRetry(func() gax.Retryer { return nil }))
 	seenTokens := map[string]bool{"": true}
 	seenRoutes := map[string]bool{}
@@ -155,6 +164,14 @@ type googleSubnetRoutesHTTP struct {
 	bytes             int64
 	receivedEvidence  bool
 	networkProjection bool
+	routeID           string
+}
+
+func (t *googleSubnetRoutesHTTP) filter() string {
+	if t.routeID != "" {
+		return "id eq " + t.routeID
+	}
+	return googleSubnetRoutesFilter(t.network)
 }
 
 func (t *googleSubnetRoutesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -164,7 +181,7 @@ func (t *googleSubnetRoutesHTTP) RoundTrip(request *http.Request) (*http.Respons
 		return nil, invalid
 	}
 	query := request.URL.Query()
-	if query.Get("maxResults") != "500" || query.Get("filter") != googleSubnetRoutesFilter(t.network) {
+	if query.Get("maxResults") != "500" || query.Get("filter") != t.filter() || (t.routeID != "" && (t.networkProjection || !validNetworkID(t.routeID))) {
 		return nil, invalid
 	}
 	for key, values := range query {

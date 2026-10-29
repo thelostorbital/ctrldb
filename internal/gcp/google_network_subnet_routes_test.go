@@ -182,22 +182,28 @@ func TestGoogleNetworkSubnetRouteApplyCustody(t *testing.T) {
 	for _, fault := range []string{"none", "baseline denied", "created denied", "approval"} {
 		t.Run(fault, func(t *testing.T) {
 			intent, target := networkIntent(bootstrap.IntentSubnet), networkTarget(t)
-			legacy := createScript(intent.Kind)
-			// The pending-operation preflight and two route observations use HTTP;
-			// remaining controller steps execute through the original fake runner.
-			var script []networkFakeStep
-			for i, step := range legacy {
-				if i != 2 && i != 3 && i != 6 && i != 7 {
-					script = append(script, step)
-				}
-			}
-			c, fake := testNetworkClient(t, script...)
+			// Reads use the selected Go client; only creation remains on this fixture runner.
+			c, fake := testNetworkClient(t, ok(subnetCreationFixture()))
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 			c.googleIdentity = r
-			base, calls := r.base, 0
+			base, calls, observations := r.base, 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/aggregated/subnetworks") {
+					return inheritedRoleHTTPResponse(req, `{"items":{}}`, 200), nil
+				}
+				if strings.HasSuffix(req.URL.Path, "/subnetworks") {
+					observations++
+					rows := "[]"
+					if observations == 2 {
+						rows = presentSubnet
+					}
+					if observations > 2 {
+						t.Fatal("unexpected observation retry")
+					}
+					return inheritedRoleHTTPResponse(req, `{"items":`+rows+`}`, 200), nil
 				}
 				if strings.HasSuffix(req.URL.Path, "/operations") {
 					if strings.HasPrefix(req.URL.Query().Get("filter"), "(targetId eq ") {
@@ -206,7 +212,7 @@ func TestGoogleNetworkSubnetRouteApplyCustody(t *testing.T) {
 					return inheritedRoleHTTPResponse(req, `{"items":[]}`, 200), nil
 				}
 				calls++
-				if req.Method != http.MethodGet || calls > 2 {
+				if req.Method != http.MethodGet || !strings.HasSuffix(req.URL.Path, "/routes") || calls > 2 {
 					t.Fatal("unsafe route dispatch")
 				}
 				if fault == "baseline denied" || fault == "created denied" && calls == 2 {

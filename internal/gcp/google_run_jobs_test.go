@@ -1,0 +1,405 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
+)
+
+func googleRunJobItem(name string) string {
+	return `{"metadata":{"name":"` + name + `"}}`
+}
+
+func runJobPagesFixture(t *testing.T, reader *googleIdentityReader, pages []string, statuses []int) *int {
+	t.Helper()
+	base := reader.base
+	calls := new(int)
+	reader.base = identityRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Host != "us-central1-run.googleapis.com" || request.URL.Path != "/apis/run.googleapis.com/v1/namespaces/example-project/jobs" {
+			return base.RoundTrip(request)
+		}
+		index := *calls
+		*calls++
+		if request.Method != "GET" || request.URL.Path != "/apis/run.googleapis.com/v1/namespaces/example-project/jobs" || request.Header.Get("X-Goog-User-Project") != "example-project" || request.Header.Get("Authorization") != "Bearer fictional-access" || request.URL.Query().Get("fields") != googleRunJobsProjection || request.URL.Query().Has("filter") || request.URL.Query().Has("returnPartialSuccess") {
+			t.Fatal("incorrect job request")
+		}
+		if index >= len(pages) {
+			t.Fatal("unexpected job retry/page")
+		}
+		status := 200
+		if index < len(statuses) {
+			status = statuses[index]
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(pages[index])), Request: request}, nil
+	})
+	return calls
+}
+
+func TestGoogleRunJobsPreserveIdentityAndPagination(t *testing.T) {
+	reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+	calls := runJobPagesFixture(t, reader, []string{`{"items":[` + googleRunJobItem("second-job") + `],"metadata":{"continue":"next"}}`, `{"items":[` + googleRunJobItem("first-job") + `]}`}, nil)
+	base := reader.base
+	reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "us-central1-run.googleapis.com" && *calls == 1 && req.URL.Query().Get("continue") != "next" {
+			t.Fatal("lost pagination")
+		}
+		return base.RoundTrip(req)
+	})
+	c := &ReadClient{googleIdentity: reader, commandTimeout: time.Second, clock: runTestClock}
+	got, err := c.readRunJobs(context.Background(), commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"})
+	if err != nil || len(got) != 2 || *calls != 2 {
+		t.Fatal("incomplete runJobs", err)
+	}
+	if got[0].Kind != observation.ResourceRunJob || got[0].Name != "first-job" || got[0].Location != "us-central1" || got[0].ProviderID != "projects/example-project/regions/us-central1/run.job/first-job" {
+		t.Fatal("job identity changed", got)
+	}
+
+}
+
+func TestGoogleRunJobsRejectIncompleteOrAmbiguousLists(t *testing.T) {
+	item := googleRunJobItem("first-job")
+	for _, test := range []struct {
+		name     string
+		pages    []string
+		statuses []int
+	}{
+		{"denied", []string{`{"error":{"message":"sensitive text"}}`}, []int{403}},
+		{"absent", []string{`{}`}, []int{404}},
+
+		{"quota", []string{`{}`}, []int{429}},
+		{"transient", []string{`{}`}, []int{503}},
+		{"partial denied", []string{`{"items":[` + item + `],"metadata":{"continue":"next"}}`, `{}`}, []int{200, 403}},
+		{"cycle", []string{`{"metadata":{"continue":"next"}}`, `{"metadata":{"continue":"next"}}`}, nil},
+		{"duplicate job", []string{`{"items":[` + item + `],"metadata":{"continue":"next"}}`, `{"items":[` + item + `]}`}, nil},
+		{"partial warning", []string{`{"warning":{"code":"PARTIAL_SUCCESS"}}`}, nil},
+		{"contradictory warning", []string{`{"items":[` + item + `],"warning":{"code":"NO_RESULTS_ON_PAGE"}}`}, nil},
+		{"null", []string{`null`}, nil},
+		{"null items", []string{`{"items":null}`}, nil},
+		{"null entry", []string{`{"items":[null]}`}, nil},
+		{"null token", []string{`{"metadata":{"continue":null}}`}, nil},
+		{"duplicate key", []string{`{"items":[],"items":[]}`}, nil},
+		{"unknown", []string{`{"extra":true}`}, nil},
+		{"missing name", []string{`{"items":[{"metadata":{}}]}`}, nil},
+		{"missing metadata", []string{`{"items":[{}]}`}, nil},
+		{"null metadata", []string{`{"items":[{"metadata":null}]}`}, nil},
+		{"null name", []string{`{"items":[{"metadata":{"name":null}}]}`}, nil},
+		{"unknown item", []string{`{"items":[{"metadata":{"name":"example-job"},"extra":true}]}`}, nil},
+		{"duplicate name", []string{`{"items":[{"metadata":{"name":"example-job","name":"other-job"}}]}`}, nil},
+		{"invalid name", []string{`{"items":[{"metadata":{"name":"other/job"}}]}`}, nil},
+		{"null page metadata", []string{`{"metadata":null}`}, nil},
+		{"unknown page metadata", []string{`{"metadata":{"extra":true}}`}, nil},
+		{"partial locations", []string{`{"unreachable":["us-central1"]}`}, nil},
+		{"trailing", []string{`{} {}`}, nil},
+		{"oversized", []string{strings.Repeat(" ", int(readStdoutLimit)+1)}, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+			calls := runJobPagesFixture(t, reader, test.pages, test.statuses)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			raw, err := reader.runJobs(ctx, googleIdentityTarget{Account: "operator@example.com", Project: "example-project"}, "us-central1")
+			if err == nil || len(raw) != 0 || strings.Contains(err.Error(), "sensitive") || *calls != len(test.pages) {
+				t.Fatalf("invalid job list accepted/retried: %v calls=%d", err, *calls)
+			}
+		})
+	}
+}
+
+func TestGoogleRunJobsEmptyPageAndFreshReads(t *testing.T) {
+	reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+	calls := runJobPagesFixture(t, reader, []string{`{"metadata":{"continue":"next"}}`, `{}`, `{"items":[]}`, `{}`, `{}`}, nil)
+	now := runTestNow
+	c := &ReadClient{googleIdentity: reader, commandTimeout: time.Second, clock: func() time.Time { return now }}
+	c.reuseIdentities()
+	target := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
+	check := func(ctx context.Context, want int) {
+		t.Helper()
+		raw, err := c.googleRunJobs(ctx, target)
+		if err != nil || string(raw) != "[]" || *calls != want {
+			t.Fatalf("empty/reuse: %s %v calls=%d", raw, err, *calls)
+		}
+	}
+	check(context.Background(), 2)
+	check(context.Background(), 2)
+	check(withFreshReads(context.Background()), 3)
+	noteProviderMutation("project")
+	check(context.Background(), 4)
+	now = now.Add(readDedupWindow)
+	check(context.Background(), 5)
+}
+
+func TestGoogleRunJobsDeadlineAndIdentity(t *testing.T) {
+	for _, mode := range []string{"identity", "number", "deadline", "canceled"} {
+		t.Run(mode, func(t *testing.T) {
+			user := identityUserFixture
+			if mode == "identity" {
+				user = strings.ReplaceAll(user, "operator@", "foreign@")
+			}
+			reader, _ := identityReaderFixture(t, user, identityProjectFixture, 200)
+			base := reader.base
+			calls := 0
+			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "us-central1-run.googleapis.com" {
+					return base.RoundTrip(req)
+				}
+				calls++
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			})
+			c := &ReadClient{googleIdentity: reader, commandTimeout: 100 * time.Millisecond, clock: runTestClock}
+			target := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
+			if mode == "number" {
+				target.projectNumber = "987654321"
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if mode == "canceled" {
+				cancel()
+			}
+			start := time.Now()
+			raw, err := c.googleRunJobs(ctx, target)
+			want := 0
+			if mode == "deadline" {
+				want = 1
+			}
+			if err == nil || len(raw) != 0 || calls != want || time.Since(start) > time.Second {
+				t.Fatal("deadline/identity did not stop job observation", err, calls)
+			}
+		})
+	}
+}
+
+func TestGoogleRunJobsHTTPSCancellationAndRedirect(t *testing.T) {
+	for _, mode := range []string{"success", "redirect", "deadline"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				calls.Add(1)
+				if req.Host != "us-central1-run.googleapis.com" || req.URL.Query().Get("fields") != googleRunJobsProjection || req.Header.Get("Authorization") != "Bearer fictional-access" || req.Header.Get("X-Goog-User-Project") != "example-project" {
+					t.Error("bad job HTTPS request")
+					w.WriteHeader(400)
+					return
+				}
+				if mode == "redirect" {
+					w.Header().Set("Location", "https://other.invalid/sensitive")
+					w.WriteHeader(302)
+					return
+				}
+				if mode == "deadline" {
+					<-req.Context().Done()
+					return
+				}
+				_, _ = io.WriteString(w, `{"items":[`+googleRunJobItem("first-job")+`]}`)
+			}))
+			defer server.Close()
+			reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+			base := reader.base
+			transport := server.Client().Transport.(*http.Transport).Clone()
+			transport.TLSClientConfig.ServerName = "127.0.0.1"
+			transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+			}
+			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "us-central1-run.googleapis.com" {
+					return transport.RoundTrip(req)
+				}
+				return base.RoundTrip(req)
+			})
+			reader.closeIdle = transport.CloseIdleConnections
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			started := time.Now()
+			raw, err := reader.runJobs(ctx, googleIdentityTarget{Account: "operator@example.com", Project: "example-project"}, "us-central1")
+			if mode == "success" {
+				if err != nil || len(raw) == 0 {
+					t.Fatal("HTTPS job read failed", err)
+				}
+			} else if err == nil || len(raw) != 0 {
+				t.Fatal("redirect/interrupted job evidence accepted")
+			}
+			if calls.Load() != 1 || time.Since(started) > time.Second {
+				t.Fatal("job HTTPS retry or cancellation lost")
+			}
+		})
+	}
+}
+
+func TestGoogleRunJobsCapabilityAndAggregateBound(t *testing.T) {
+	query := "?fields=" + googleRunJobsProjection + "&alt=json&prettyPrint=false"
+	for _, fault := range []string{"host", "path", "scheme", "project", "fields", "duplicate", "partial", "soft deleted", "filter", "token", "method", "body", "conditional", "invalid query"} {
+		t.Run(fault, func(t *testing.T) {
+			transport := &googleRunJobsHTTP{project: "example-project", region: "us-central1", base: identityRoundTripFunc(func(*http.Request) (*http.Response, error) { t.Fatal("capability dispatched"); return nil, nil })}
+			req, _ := http.NewRequest("GET", "https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/example-project/jobs"+query, nil)
+			switch fault {
+			case "host":
+				req.URL.Host = "other.invalid"
+			case "path":
+				req.URL.Path += "/foreign-job"
+			case "scheme":
+				req.URL.Scheme = "http"
+			case "project":
+				req.URL.Path = strings.ReplaceAll(req.URL.Path, "example-project", "foreign-project")
+			case "fields":
+				req.URL.RawQuery = strings.ReplaceAll(req.URL.RawQuery, "metadata(name)", "metadata")
+			case "duplicate":
+				req.URL.RawQuery += "&project=example-project"
+			case "partial":
+				req.URL.RawQuery += "&returnPartialSuccess=true"
+			case "soft deleted":
+				req.URL.RawQuery += "&softDeleted=true"
+			case "filter":
+				req.URL.RawQuery += "&prefix=example"
+			case "token":
+				req.URL.RawQuery += "&continue=unexpected"
+			case "method":
+				req.Method = "POST"
+			case "body":
+				req.Body = io.NopCloser(strings.NewReader("{}"))
+			case "conditional":
+				req.Header.Set("If-None-Match", "etag")
+			case "invalid query":
+				req.URL.RawQuery += "&x=%zz"
+			}
+			if _, err := transport.RoundTrip(req); err == nil {
+				t.Fatal("unsafe request accepted")
+			}
+		})
+	}
+	calls := 0
+	transport := &googleRunJobsHTTP{project: "example-project", region: "us-central1", bytes: readStdoutLimit - 3, base: identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return inheritedRoleHTTPResponse(req, `{}`, 200), nil
+	})}
+	req, _ := http.NewRequest("GET", "https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/example-project/jobs"+query, nil)
+	response, err := transport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response, err = transport.RoundTrip(req); err == nil || response != nil || calls != 2 {
+		t.Fatal("aggregate bound reset")
+	}
+}
+
+func TestGoogleRunJobsNoFallbackAndLegacyParity(t *testing.T) {
+	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+	c, _, sdk := googleSnapshotClientFixture(t, r)
+	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
+	runJobPagesFixture(t, r, []string{`{"items":[` + googleRunJobItem("example-job") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
+	got, err := c.readRunJobs(context.Background(), common)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.readRunJobs(withFreshReads(context.Background()), common); err == nil {
+		t.Fatal("denial accepted")
+	}
+	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "run jobs ") {
+		t.Fatal("native fallback")
+	}
+	c.googleIdentity = nil
+	scriptResponse(t, sdk, "run_jobs_list", "["+googleRunJobItem("example-job")+"]", 0)
+	legacy, err := c.readRunJobs(context.Background(), common)
+	if err != nil || !reflect.DeepEqual(got, legacy) {
+		t.Fatal("legacy resource identity changed", err)
+	}
+}
+
+func TestGoogleRunJobsCacheIsolationAndFailure(t *testing.T) {
+	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+	now := runTestNow
+	c := &ReadClient{googleIdentity: r, commandTimeout: time.Second, clock: func() time.Time { return now }}
+	c.reuseIdentities()
+	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
+	base, calls, fail := r.base, 0, false
+	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(req.URL.Host, "-run.googleapis.com") {
+			return base.RoundTrip(req)
+		}
+		calls++
+		if fail {
+			return inheritedRoleHTTPResponse(req, `{"error":{"message":"sensitive"}}`, 503), nil
+		}
+		return inheritedRoleHTTPResponse(req, `{"items":[`+googleRunJobItem("example-job")+`]}`, 200), nil
+	})
+	check := func(ctx context.Context, want int, wantError bool) []byte {
+		t.Helper()
+		raw, err := c.googleRunJobs(ctx, common)
+		if (err != nil) != wantError || calls != want || (err != nil && (len(raw) != 0 || strings.Contains(err.Error(), "sensitive"))) {
+			t.Fatal("cache boundary", calls, want, err)
+		}
+		if err == nil && string(raw) != "["+googleRunJobItem("example-job")+"]" {
+			t.Fatal("cached data mutated")
+		}
+		return raw
+	}
+	ctx := context.Background()
+	raw := check(ctx, 1, false)
+	raw[2] = 'x'
+	check(ctx, 1, false)
+	noteProviderMutation("lock")
+	check(ctx, 1, false)
+	noteProviderMutation("storage")
+	check(ctx, 2, false)
+	check(withFreshReads(ctx), 3, false)
+	now = now.Add(readDedupWindow)
+	check(ctx, 4, false)
+	fail = true
+	check(withFreshReads(ctx), 5, true)
+	check(ctx, 6, true)
+	fail = false
+	check(ctx, 7, false)
+	common.region = "europe-west1"
+	check(ctx, 8, false)
+	common.region = "us-central1"
+	check(ctx, 8, false)
+	for _, field := range []string{"account", "project", "number"} {
+		original := common
+		switch field {
+		case "account":
+			common.account = "foreign@example.com"
+		case "project":
+			common.project = "foreign-project"
+		case "number":
+			common.projectNumber = "987654321"
+		}
+		check(ctx, 8, true)
+		common = original
+	}
+}
+func TestGoogleRunJobsAdmission(t *testing.T) {
+	for _, fault := range []string{"nil client", "nil context", "zero timeout", "large timeout", "invalid region"} {
+		t.Run(fault, func(t *testing.T) {
+			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+			r.base = identityRoundTripFunc(func(*http.Request) (*http.Response, error) { t.Fatal("invalid admission dispatched"); return nil, nil })
+			c := &ReadClient{googleIdentity: r, commandTimeout: time.Second}
+			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
+			ctx := context.Background()
+			switch fault {
+			case "nil client":
+				c = nil
+			case "nil context":
+				ctx = nil
+			case "zero timeout":
+				c.commandTimeout = 0
+			case "large timeout":
+				c.commandTimeout = readTimeout + time.Second
+			case "invalid region":
+				common.region = "foreign/path"
+			}
+			if raw, err := c.googleRunJobs(ctx, common); err == nil || len(raw) != 0 {
+				t.Fatal("invalid admission")
+			}
+		})
+	}
+}

@@ -505,8 +505,7 @@ func parseSecrets(data []byte, command commandContext) ([]observation.Resource, 
 }
 
 func (client *ReadClient) readRunJobs(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	args := globalArguments(command, "run", "jobs", "list", "--region="+command.region, "--format=json(metadata.name)")
-	data, err := client.run(ctx, schemaRunJobs, args)
+	data, err := client.googleRunJobs(ctx, command)
 	if err != nil {
 		return nil, err
 	}

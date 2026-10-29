@@ -187,7 +187,7 @@ func TestGoogleNetworkSubnetRouteApplyCustody(t *testing.T) {
 			// remaining controller steps execute through the original fake runner.
 			var script []networkFakeStep
 			for i, step := range legacy {
-				if i != 2 && i != 3 && i != 7 {
+				if i != 2 && i != 3 && i != 6 && i != 7 {
 					script = append(script, step)
 				}
 			}
@@ -200,6 +200,9 @@ func TestGoogleNetworkSubnetRouteApplyCustody(t *testing.T) {
 					return base.RoundTrip(req)
 				}
 				if strings.HasSuffix(req.URL.Path, "/operations") {
+					if strings.HasPrefix(req.URL.Query().Get("filter"), "(targetId eq ") {
+						return inheritedRoleHTTPResponse(req, `{"items":`+subnetInsertionFixture()+`}`, 200), nil
+					}
 					return inheritedRoleHTTPResponse(req, `{"items":[]}`, 200), nil
 				}
 				calls++

@@ -26,7 +26,7 @@ func TestGoogleNetworkRouteClientCreationCustody(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			var script []networkFakeStep
 			for i, step := range createScript(intent.Kind) {
-				if i != 1 && i != 2 && i != 5 {
+				if i != 1 && i != 2 && i != 4 && i != 5 {
 					script = append(script, step)
 				}
 			}
@@ -47,6 +47,9 @@ func TestGoogleNetworkRouteClientCreationCustody(t *testing.T) {
 					return base.RoundTrip(req)
 				}
 				if strings.HasSuffix(req.URL.Path, "/operations") {
+					if strings.HasPrefix(req.URL.Query().Get("filter"), "(targetId eq ") {
+						return inheritedRoleHTTPResponse(req, `{"items":`+networkInsertionFixture()+`}`, 200), nil
+					}
 					return inheritedRoleHTTPResponse(req, `{"items":[]}`, 200), nil
 				}
 				calls++

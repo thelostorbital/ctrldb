@@ -103,9 +103,7 @@ func (client *NetworkClient) createNetworkResource(ctx context.Context, expected
 	if !validNetworkID(item.ID) || !expected.identityMatches(item.Name, item.SelfLink) || item.CreationTimestamp.Before(started) || item.CreationTimestamp.After(client.clock().UTC()) {
 		return nil, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" creation identity", domain.MutationUnknown)
 	}
-	args := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
-		"--filter=targetId="+item.ID+" AND operationType=insert", networkInsertionFormat)
-	data, err = client.run(ctx, args, expected.resource.ID+" insertion")
+	data, err = client.readCreationInsertionOperations(ctx, expected, item.ID, expected.resource.ID+" insertion")
 	if err != nil {
 		return nil, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" insertion observation", domain.MutationUnknown)
 	}
@@ -165,10 +163,24 @@ func networkOperationProvider(expected expectedNetworkResource, name string) str
 }
 
 func (client *NetworkClient) readCreationPendingOperations(ctx context.Context, expected expectedNetworkResource, source string) ([]byte, error) {
+	return client.readCreationOperationInventory(ctx, expected, source, "")
+}
+
+func (client *NetworkClient) readCreationInsertionOperations(ctx context.Context, expected expectedNetworkResource, id, source string) ([]byte, error) {
+	if !validNetworkID(id) {
+		return nil, networkError(NetworkFailureUnverified, source)
+	}
+	return client.readCreationOperationInventory(ctx, expected, source, id)
+}
+
+func (client *NetworkClient) readCreationOperationInventory(ctx context.Context, expected expectedNetworkResource, source, insertionID string) ([]byte, error) {
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
 	if client.googleIdentity == nil {
+		if insertionID != "" {
+			return client.run(ctx, globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected), "--filter=targetId="+insertionID+" AND operationType=insert", networkInsertionFormat), source)
+		}
 		return client.run(ctx, globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected), "--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id,status)"), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
@@ -183,7 +195,12 @@ func (client *NetworkClient) readCreationPendingOperations(ctx context.Context, 
 	if expected.resource.Kind == bootstrap.ResourceSubnetwork || expected.resource.Kind == bootstrap.ResourceRouter {
 		scope = googleOperationScope{kind: "regions", location: expected.command.region}
 	}
-	raw, err := client.googleIdentity.targetPendingOperations(bounded, target, scope, expected.resource.ProviderID)
+	var raw []byte
+	if insertionID == "" {
+		raw, err = client.googleIdentity.targetPendingOperations(bounded, target, scope, expected.resource.ProviderID)
+	} else {
+		raw, err = client.googleIdentity.insertionOperations(bounded, target, scope, expected.resource.ProviderID, insertionID)
+	}
 	if err != nil {
 		var process *googleTargetPendingProcessError
 		var read *ReadError

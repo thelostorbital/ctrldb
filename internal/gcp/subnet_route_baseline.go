@@ -55,7 +55,7 @@ func (c *ReadClient) observeSubnetRouteBaseline(ctx context.Context, target sdkS
 		return fail()
 	}
 	until := started.Add(c.evidenceTTL)
-	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
+	ctx, cancel := context.WithTimeout(withFreshReads(ctx), c.evidenceTTL)
 	defer cancel()
 	previous := started
 	fresh := func() bool {
@@ -71,9 +71,8 @@ func (c *ReadClient) observeSubnetRouteBaseline(ctx context.Context, target sdkS
 		return fail()
 	}
 	result := submittedSubnetRouteBaseline{targetDigest: subnetRouteTargetDigest(target), projectNumber: common.projectNumber}
-	args := globalArguments(common, "compute", "networks", "describe", target.NetworkID, "--format=json("+submittedSubnetParentFields+")")
 	for i := 0; i < 3; i++ {
-		raw, err := c.run(ctx, "subnet baseline parent", args)
+		raw, err := c.readOriginalSubnetParent(ctx, common, target.NetworkID)
 		if err != nil || !fresh() {
 			return fail()
 		}

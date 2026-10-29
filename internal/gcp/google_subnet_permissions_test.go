@@ -279,7 +279,7 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 			user := strings.ReplaceAll(identityUserFixture, "operator@example.com", permissionTarget.Account)
 			reader, _ := identityReaderFixture(t, user, identityProjectFixture, 200)
 			base := reader.base
-			iamCalls, projectCalls, inventoryCalls := 0, 0, 0
+			iamCalls, projectCalls, inventoryCalls, parentCalls := 0, 0, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -287,6 +287,17 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 					return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 				}
 				if req.URL.Host == "compute.googleapis.com" {
+					if req.URL.Path == "/compute/v1/projects/example-project/global/networks/2001" {
+						parentCalls++
+						if req.Method != "GET" || req.URL.Query().Get("fields") != submittedSubnetParentFields || parentCalls > 6 {
+							t.Fatal("unbound parent read")
+						}
+						raw := parent
+						if parentCalls >= 4 {
+							raw = afterParent
+						}
+						return response(raw, 200)
+					}
 					inventoryCalls++
 					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/aggregated/subnetworks" || req.URL.Query().Get("fields") != googleSubnetsProjection || req.URL.Query().Has("filter") || inventoryCalls > 2 {
 						t.Fatal("unbound or repeated inventory")
@@ -383,13 +394,13 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 			if (fault == "inventory drift" || fault == "inventory denied" || fault == "inventory cancel") && inventoryCalls != 2 {
 				t.Fatal("late inventory fault not exercised", inventoryCalls)
 			}
-			if (fault == "canceled" || fault == "invalid deadline" || fault == "invalid target") && (iamCalls != 0 || projectCalls != 0 || inventoryCalls != 0) {
+			if (fault == "canceled" || fault == "invalid deadline" || fault == "invalid target") && (iamCalls != 0 || projectCalls != 0 || inventoryCalls != 0 || parentCalls != 0) {
 				t.Fatal("invalid input dispatched native request")
 			}
-			if inventories != 0 {
+			if inventories != 0 || parents != 0 {
 				t.Fatal("legacy inventory fallback")
 			}
-			if (fault == "none" || fault == "no secondary") && (inventoryCalls != 2 || parents != 6) {
+			if (fault == "none" || fault == "no secondary") && (inventoryCalls != 2 || parentCalls != 6) {
 				t.Fatal("missing brackets", inventories, parents)
 			}
 		})

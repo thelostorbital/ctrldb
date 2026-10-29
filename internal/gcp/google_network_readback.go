@@ -22,6 +22,25 @@ import (
 
 const googleOriginalNetworkFields = "id,name,selfLink,description,creationTimestamp,autoCreateSubnetworks,routingConfig/routingMode,mtu,subnetworks,peerings,IPv4Range,firewallPolicy"
 
+// Closed projections preserve each existing domain parser's exact contract.
+type googleNetworkReadProjection uint8
+
+const (
+	googleNetworkFullProjection googleNetworkReadProjection = iota
+	googleSubnetParentProjection
+)
+
+func (p googleNetworkReadProjection) fields() (string, bool) {
+	switch p {
+	case googleNetworkFullProjection:
+		return googleOriginalNetworkFields, true
+	case googleSubnetParentProjection:
+		return submittedSubnetParentFields, true
+	default:
+		return "", false
+	}
+}
+
 type googleOriginalNetworkTarget struct {
 	Identity googleIdentityTarget
 	ID       string
@@ -49,7 +68,12 @@ func (c *ReadClient) readOriginalNetwork(ctx context.Context, common commandCont
 }
 
 func (r *googleIdentityReader) originalNetwork(ctx context.Context, target googleOriginalNetworkTarget) ([]byte, error) {
-	if !target.valid() {
+	return r.originalNetworkWithProjection(ctx, target, googleNetworkFullProjection)
+}
+
+func (r *googleIdentityReader) originalNetworkWithProjection(ctx context.Context, target googleOriginalNetworkTarget, projection googleNetworkReadProjection) ([]byte, error) {
+	_, valid := projection.fields()
+	if !target.valid() || !valid {
 		return nil, errNetworkInsert
 	}
 	creds, err := r.identityCredentials(ctx, target.Identity)
@@ -61,7 +85,7 @@ func (r *googleIdentityReader) originalNetwork(ctx context.Context, target googl
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleOriginalNetworkHTTP{base: r.base, target: target}
+	transport := &googleOriginalNetworkHTTP{base: r.base, target: target, projection: projection}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{target.Identity.Project}},
@@ -88,19 +112,21 @@ func (r *googleIdentityReader) originalNetwork(ctx context.Context, target googl
 }
 
 type googleOriginalNetworkHTTP struct {
-	base    http.RoundTripper
-	target  googleOriginalNetworkTarget
-	raw     []byte
-	success bool
+	projection googleNetworkReadProjection
+	base       http.RoundTripper
+	target     googleOriginalNetworkTarget
+	raw        []byte
+	success    bool
 }
 
 func (t *googleOriginalNetworkHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google original network transport rejected")
-	if req == nil || req.URL == nil || !t.target.valid() || req.URL.Scheme != "https" || req.URL.Host != "compute.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != t.target.path() || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) || req.Header.Get("If-None-Match") != "" || req.URL.RawQuery != "" {
+	fields, valid := t.projection.fields()
+	if !valid || req == nil || req.URL == nil || !t.target.valid() || req.URL.Scheme != "https" || req.URL.Host != "compute.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != t.target.path() || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) || req.Header.Get("If-None-Match") != "" || req.URL.RawQuery != "" {
 		return nil, invalid
 	}
 	projected := req.Clone(req.Context())
-	projected.URL.RawQuery = url.Values{"fields": []string{googleOriginalNetworkFields}}.Encode()
+	projected.URL.RawQuery = url.Values{"fields": []string{fields}}.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {

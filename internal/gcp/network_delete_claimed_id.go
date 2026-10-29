@@ -47,7 +47,7 @@ func (client *NetworkClient) deleteClaimedNetworkByID(ctx context.Context, item 
 	if readTimeout > sdkCallTimeout {
 		readTimeout = sdkCallTimeout
 	}
-	reader := &ReadClient{boundary: boundary, executable: client.executable, environment: append([]runner.EnvironmentVariable(nil), client.environment...),
+	reader := &ReadClient{googleIdentity: client.googleIdentity, boundary: boundary, executable: client.executable, environment: append([]runner.EnvironmentVariable(nil), client.environment...),
 		commandTimeout: readTimeout, clock: client.clock}
 	common, _, err := reader.readIdentity(ctx, commandContext{account: expected.command.account, project: expected.command.project})
 	if err != nil || !validNetworkID(common.projectNumber) {

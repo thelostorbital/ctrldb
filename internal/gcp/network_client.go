@@ -6,6 +6,7 @@ package gcp
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"time"
@@ -126,17 +127,21 @@ func networkMutationError(kind NetworkFailureKind, source string, mutation domai
 // NetworkClientOptions mirrors ReadClientOptions. Evidence freshness comes
 // from the authorization, not from a client-level TTL.
 type NetworkClientOptions struct {
-	GcloudPath     string
-	SearchPath     string
-	Home           string
-	CloudSDKConfig string
-	Locale         string
-	CommandTimeout time.Duration
-	Clock          func() time.Time
+	// GoogleCredentialsFile explicitly selects Go cleanup observations. During
+	// migration an empty path selects the SDK before dispatch, never on failure.
+	GoogleCredentialsFile string
+	GcloudPath            string
+	SearchPath            string
+	Home                  string
+	CloudSDKConfig        string
+	Locale                string
+	CommandTimeout        time.Duration
+	Clock                 func() time.Time
 }
 
 // NetworkClient exposes only the closed T1-T4 apply and verify operations.
 type NetworkClient struct {
+	googleIdentity *googleIdentityReader
 	boundary       runner.Runner
 	executable     string
 	environment    []runner.EnvironmentVariable
@@ -147,6 +152,9 @@ type NetworkClient struct {
 // NewNetworkClient seals one validated absolute gcloud executable and the
 // explicit minimal SDK environment exactly like NewReadClient.
 func NewNetworkClient(options NetworkClientOptions) (*NetworkClient, error) {
+	if options.GoogleCredentialsFile != "" && !filepath.IsAbs(options.GoogleCredentialsFile) {
+		return nil, networkError(NetworkFailureInvalid, "Google credentials selection")
+	}
 	if options.CommandTimeout <= 0 || options.CommandTimeout > networkStepTimeout || options.Clock == nil {
 		return nil, networkError(NetworkFailureInvalid, "client options")
 	}
@@ -166,8 +174,13 @@ func NewNetworkClient(options NetworkClientOptions) (*NetworkClient, error) {
 	if err != nil {
 		return nil, networkError(NetworkFailureInvalid, "process boundary")
 	}
+	var identity *googleIdentityReader
+	if options.GoogleCredentialsFile != "" {
+		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
+	}
 	return &NetworkClient{
-		boundary: boundary, executable: options.GcloudPath,
+		googleIdentity: identity,
+		boundary:       boundary, executable: options.GcloudPath,
 		environment:    append([]runner.EnvironmentVariable(nil), environment...),
 		commandTimeout: options.CommandTimeout, clock: options.Clock,
 	}, nil

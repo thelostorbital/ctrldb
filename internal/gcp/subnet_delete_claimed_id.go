@@ -46,7 +46,7 @@ func (client *NetworkClient) deleteClaimedSubnetByID(ctx context.Context, item c
 	if readTimeout > sdkCallTimeout {
 		readTimeout = sdkCallTimeout
 	}
-	reader := &ReadClient{boundary: boundary, executable: client.executable,
+	reader := &ReadClient{googleIdentity: client.googleIdentity, boundary: boundary, executable: client.executable,
 		environment: append([]runner.EnvironmentVariable(nil), client.environment...), commandTimeout: readTimeout, clock: client.clock}
 	common, _, err := reader.readIdentity(ctx, commandContext{account: expected.command.account, project: expected.command.project,
 		region: expected.command.region})

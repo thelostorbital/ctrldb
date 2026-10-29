@@ -158,8 +158,8 @@ func (t *googleSchedulerJobsHTTP) RoundTrip(req *http.Request) (*http.Response, 
 		if decodeVersionJSON(raw, &page) != nil || json.Unmarshal(raw, &fields) != nil || fields == nil {
 			return nil, invalid
 		}
-		for _, v := range fields {
-			if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		for k, v := range fields {
+			if (k != "jobs" && k != "nextPageToken") || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 				return nil, invalid
 			}
 		}
@@ -169,8 +169,8 @@ func (t *googleSchedulerJobsHTTP) RoundTrip(req *http.Request) (*http.Response, 
 			if decodeVersionJSON(row, &value) != nil || json.Unmarshal(row, &fields) != nil || fields == nil {
 				return nil, invalid
 			}
-			for _, v := range fields {
-				if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			for k, v := range fields {
+				if k != "name" || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 					return nil, invalid
 				}
 			}

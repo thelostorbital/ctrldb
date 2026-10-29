@@ -162,7 +162,7 @@ func (t *googleRunJobsHTTP) RoundTrip(req *http.Request) (*http.Response, error)
 			} `json:"metadata"`
 			Unreachable []string `json:"unreachable"`
 		}
-		if decodeVersionJSON(raw, &page) != nil || !runJobsNoNull(raw) || len(page.Unreachable) != 0 {
+		if decodeVersionJSON(raw, &page) != nil || !runJobsValidFields(raw) || len(page.Unreachable) != 0 {
 			return nil, invalid
 		}
 		for _, row := range page.Items {
@@ -177,9 +177,9 @@ func (t *googleRunJobsHTTP) RoundTrip(req *http.Request) (*http.Response, error)
 	return response, nil
 }
 
-// Reject null at every projected level before the official JSON decoder can
-// turn missing/ambiguous evidence into zero values.
-func runJobsNoNull(raw []byte) bool {
+// Reject null and noncanonical field names before decoding can turn ambiguous
+// evidence into zero values or accept case-insensitive aliases.
+func runJobsValidFields(raw []byte) bool {
 	var value any
 	if json.Unmarshal(raw, &value) != nil {
 		return false
@@ -190,7 +190,12 @@ func runJobsNoNull(raw []byte) bool {
 		case nil:
 			return false
 		case map[string]any:
-			for _, child := range x {
+			for key, child := range x {
+				switch key {
+				case "items", "metadata", "name", "continue", "unreachable":
+				default:
+					return false
+				}
 				if !valid(child) {
 					return false
 				}

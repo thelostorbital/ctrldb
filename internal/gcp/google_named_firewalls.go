@@ -29,6 +29,7 @@ type googleNamedFirewallKind uint8
 const (
 	googleNamedFirewallObservation googleNamedFirewallKind = iota
 	googleNamedFirewallApplicationAbsence
+	googleNamedFirewallAdministrativeAbsence
 )
 
 func (k googleNamedFirewallKind) fields() string {
@@ -37,21 +38,38 @@ func (k googleNamedFirewallKind) fields() string {
 		return googleNamedFirewallsProjection
 	case googleNamedFirewallApplicationAbsence:
 		return "items(id,name),nextPageToken,warning(code)"
+	case googleNamedFirewallAdministrativeAbsence:
+		return "items(id,name,selfLink),nextPageToken,warning(code)"
 	default:
 		return ""
 	}
 }
 
 func (c *ReadClient) readApplicationFirewallAbsence(ctx context.Context, common commandContext, name string) ([]byte, error) {
-	failure := &ReadError{kind: ReadFailureProcess, source: "application firewall absence"}
-	target := googleNamedFirewallTarget{Identity: googleIdentityTarget{common.account, common.project, common.projectNumber}, Name: name, Kind: googleNamedFirewallApplicationAbsence}
+	return c.readFirewallAbsenceProjection(ctx, common, name, googleNamedFirewallApplicationAbsence)
+}
+
+func (c *ReadClient) readAdministrativeFirewallAbsence(ctx context.Context, common commandContext, name string) ([]byte, error) {
+	return c.readFirewallAbsenceProjection(ctx, common, name, googleNamedFirewallAdministrativeAbsence)
+}
+
+func (c *ReadClient) readFirewallAbsenceProjection(ctx context.Context, common commandContext, name string, kind googleNamedFirewallKind) ([]byte, error) {
+	source, fields := "application firewall absence", "id,name"
+	if kind == googleNamedFirewallAdministrativeAbsence {
+		source, fields = "administrative firewall absence", "id,name,selfLink"
+	}
+	failure := &ReadError{kind: ReadFailureProcess, source: source}
+	if kind != googleNamedFirewallApplicationAbsence && kind != googleNamedFirewallAdministrativeAbsence {
+		return nil, failure
+	}
+	target := googleNamedFirewallTarget{Identity: googleIdentityTarget{common.account, common.project, common.projectNumber}, Name: name, Kind: kind}
 	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, failure
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
 	if c.googleIdentity == nil {
-		return c.run(bounded, "application firewall absence", globalArguments(common, "compute", "firewall-rules", "list", exactNameFilter(name), "--format=json(id,name)"))
+		return c.run(bounded, source, globalArguments(common, "compute", "firewall-rules", "list", exactNameFilter(name), "--format=json("+fields+")"))
 	}
 	raw, err := c.googleIdentity.namedFirewalls(bounded, target)
 	if err != nil {
@@ -290,11 +308,11 @@ func (k googleNamedFirewallKind) acceptsFields(fields map[string]json.RawMessage
 	if k == googleNamedFirewallObservation {
 		return true
 	}
-	if k != googleNamedFirewallApplicationAbsence {
+	if k != googleNamedFirewallApplicationAbsence && k != googleNamedFirewallAdministrativeAbsence {
 		return false
 	}
 	for key := range fields {
-		if key != "id" && key != "name" {
+		if key != "id" && key != "name" && (k != googleNamedFirewallAdministrativeAbsence || key != "selfLink") {
 			return false
 		}
 	}

@@ -112,16 +112,10 @@ func (p *approvedPrivateNetwork) PrepareFirewall(ctx context.Context, scope cont
 			return nil, time.Time{}, errFirewallInsert
 		}
 		previous = permissions
-		for _, args := range [][]string{
-			globalArguments(common, "compute", "firewall-rules", "list", exactNameFilter(body.Name), "--format=json(id,name,selfLink)"),
-			globalArguments(common, "compute", "operations", "list", "--global", "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+scope.Project+"/global/firewalls/"+body.Name+" AND status!=DONE", "--format=json(id,status)"),
-		} {
-			found, readErr := c.run(ctx, "administrative firewall absence", args)
-			var items []json.RawMessage
-			if readErr != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
-				return nil, time.Time{}, errFirewallInsert
-			}
+		if err := c.requireAdministrativeFirewallAbsence(ctx, common, body.Name); err != nil {
+			return nil, time.Time{}, err
 		}
+
 	}
 	after, err := p.firewallDependencies(ctx)
 	if err != nil || !bytes.Equal(before, after) || ctx.Err() != nil || !c.clock().UTC().Before(until) {
@@ -230,4 +224,24 @@ func (p *approvedPrivateNetwork) verifyFirewallReadback(ctx context.Context, s f
 		return nil, errFirewallInsert
 	}
 	return json.Marshal(struct{ Firewall, Dependencies json.RawMessage }{previous, after})
+}
+
+// requireAdministrativeFirewallAbsence preserves the ordered resource and pending
+// operation checks in each preparation pass. Any incomplete or nonempty read stops
+// before preparation can authorize an insertion.
+func (c *ReadClient) requireAdministrativeFirewallAbsence(ctx context.Context, common commandContext, name string) error {
+	reads := []func() ([]byte, error){
+		func() ([]byte, error) { return c.readAdministrativeFirewallAbsence(ctx, common, name) },
+		func() ([]byte, error) {
+			return c.run(ctx, "administrative firewall absence", globalArguments(common, "compute", "operations", "list", "--global", "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+common.project+"/global/firewalls/"+name+" AND status!=DONE", "--format=json(id,status)"))
+		},
+	}
+	for _, read := range reads {
+		found, err := read()
+		var items []json.RawMessage
+		if err != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
+			return errFirewallInsert
+		}
+	}
+	return nil
 }

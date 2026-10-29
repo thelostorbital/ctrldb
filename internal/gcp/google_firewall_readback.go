@@ -20,21 +20,57 @@ import (
 	"google.golang.org/api/option"
 )
 
+const applicationFirewallReadbackFields = "id,name,network,direction,priority,disabled,sourceServiceAccounts,targetServiceAccounts,allowed,logConfig,sourceRanges,sourceTags,targetTags,denied"
+
+type googleFirewallReadbackKind uint8
+
+const (
+	googleFirewallAdministrativeReadback googleFirewallReadbackKind = iota
+	googleFirewallApplicationReadback
+)
+
+func (k googleFirewallReadbackKind) fields() string {
+	switch k {
+	case googleFirewallAdministrativeReadback:
+		return provisionedFirewallFields
+	case googleFirewallApplicationReadback:
+		return applicationFirewallReadbackFields
+	default:
+		return ""
+	}
+}
+
 type googleOriginalFirewallTarget struct {
 	Identity googleIdentityTarget
 	ID       string
+	Name     string
+	Kind     googleFirewallReadbackKind
 }
 
 func (t googleOriginalFirewallTarget) valid() bool {
-	return accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && validNetworkID(t.ID)
+	return accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && t.selector() != ""
+}
+
+func (t googleOriginalFirewallTarget) selector() string {
+	switch t.Kind {
+	case googleFirewallAdministrativeReadback:
+		if t.Name == "" && validNetworkID(t.ID) {
+			return t.ID
+		}
+	case googleFirewallApplicationReadback:
+		if t.ID == "" && networkNamePattern.MatchString(t.Name) {
+			return t.Name
+		}
+	}
+	return ""
 }
 
 func (t googleOriginalFirewallTarget) path() string {
-	return "/compute/v1/projects/" + t.Identity.Project + "/global/firewalls/" + t.ID
+	return "/compute/v1/projects/" + t.Identity.Project + "/global/firewalls/" + t.selector()
 }
 
 func (c *ReadClient) readOriginalFirewall(ctx context.Context, common commandContext, id string) ([]byte, error) {
-	target := googleOriginalFirewallTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, id}
+	target := googleOriginalFirewallTarget{Identity: googleIdentityTarget{common.account, common.project, common.projectNumber}, ID: id}
 	if ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errFirewallInsert
 	}
@@ -42,6 +78,19 @@ func (c *ReadClient) readOriginalFirewall(ctx context.Context, common commandCon
 	defer cancel()
 	if c.googleIdentity == nil {
 		return c.run(bounded, "original administrative firewall", globalArguments(common, "compute", "firewall-rules", "describe", id, "--format=json("+provisionedFirewallFields+")"))
+	}
+	return c.googleIdentity.originalFirewall(bounded, target)
+}
+
+func (c *ReadClient) readApplicationFirewall(ctx context.Context, common commandContext, name string) ([]byte, error) {
+	target := googleOriginalFirewallTarget{Identity: googleIdentityTarget{common.account, common.project, common.projectNumber}, Name: name, Kind: googleFirewallApplicationReadback}
+	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, errApplicationFirewall
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, "original application firewall", globalArguments(common, "compute", "firewall-rules", "describe", name, "--format=json("+applicationFirewallReadbackFields+")"))
 	}
 	return c.googleIdentity.originalFirewall(bounded, target)
 }
@@ -75,10 +124,10 @@ func (r *googleIdentityReader) originalFirewall(ctx context.Context, target goog
 		return nil, errFirewallInsert
 	}
 	defer func() { _ = client.Close() }()
-	// Match the SDK's numeric Get selector. Keep the raw projection so protobuf
+	// Preserve the caller's numeric or name Get selector. Keep the raw projection so protobuf
 	// decoding cannot discard unknown fields or normalize ambiguous evidence.
 	// The unchanged domain parser validates it before any proof can be returned.
-	_, _ = client.Get(ctx, &computepb.GetFirewallRequest{Project: target.Identity.Project, Firewall: target.ID}, gax.WithRetry(func() gax.Retryer { return nil }))
+	_, _ = client.Get(ctx, &computepb.GetFirewallRequest{Project: target.Identity.Project, Firewall: target.selector()}, gax.WithRetry(func() gax.Retryer { return nil }))
 	if ctx.Err() != nil || !transport.success {
 		return nil, errFirewallInsert
 	}
@@ -98,7 +147,7 @@ func (t *googleOriginalFirewallHTTP) RoundTrip(req *http.Request) (*http.Respons
 		return nil, invalid
 	}
 	projected := req.Clone(req.Context())
-	projected.URL.RawQuery = url.Values{"fields": []string{provisionedFirewallFields}}.Encode()
+	projected.URL.RawQuery = url.Values{"fields": []string{t.target.Kind.fields()}}.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {

@@ -196,7 +196,7 @@ func TestGoogleOriginalFirewallFailuresAndAdmission(t *testing.T) {
 }
 
 func TestGoogleOriginalFirewallCapability(t *testing.T) {
-	target := googleOriginalFirewallTarget{googleIdentityTarget{"operator@example.com", "example-project", "123456789"}, "7001"}
+	target := googleOriginalFirewallTarget{Identity: googleIdentityTarget{"operator@example.com", "example-project", "123456789"}, ID: "7001"}
 	for _, fault := range []string{"host", "project", "name", "query", "conditional", "method", "body", "scheme", "fragment", "user", "host override"} {
 		t.Run(fault, func(t *testing.T) {
 			req, _ := http.NewRequest("GET", "https://compute.googleapis.com"+target.path(), nil)

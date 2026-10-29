@@ -127,13 +127,11 @@ func (r *approvedDeploymentPrerequisites) createApplicationFirewall(ctx context.
 		return result, err
 	}
 	ops := applicationFirewallOperations{
-		absence: func(name string) ([]byte, error) { return c.readApplicationFirewallAbsence(ctx, common, name) },
-		now:     func() time.Time { return c.clock().UTC() },
-		wait:    waitMonitoring,
-		stage:   func(stage string) { p.stage = stage },
-		read: func(label string, arguments ...string) ([]byte, error) {
-			return c.run(ctx, label, globalArguments(common, arguments...))
-		},
+		absence:  func(name string) ([]byte, error) { return c.readApplicationFirewallAbsence(ctx, common, name) },
+		now:      func() time.Time { return c.clock().UTC() },
+		wait:     waitMonitoring,
+		stage:    func(stage string) { p.stage = stage },
+		readback: func(name string) ([]byte, error) { return c.readApplicationFirewall(ctx, common, name) },
 		operation: func(name string) ([]byte, error) {
 			return c.readApplicationFirewallOperation(ctx, common, name)
 		},
@@ -185,7 +183,7 @@ type applicationFirewallOperations struct {
 	now       func() time.Time
 	wait      func(context.Context, time.Duration) error
 	stage     func(string)
-	read      func(label string, arguments ...string) ([]byte, error)
+	readback  func(name string) ([]byte, error)
 	operation func(name string) ([]byte, error)
 	insert    func(body []byte) ([]byte, error)
 }
@@ -240,7 +238,7 @@ func installApplicationFirewall(ctx context.Context, ops applicationFirewallOper
 	ops.stage("application firewall readback")
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
-		out, err := ops.read("original application firewall", "compute", "firewall-rules", "describe", body.Name, "--format=json(id,name,network,direction,priority,disabled,sourceServiceAccounts,targetServiceAccounts,allowed,logConfig,sourceRanges,sourceTags,targetTags,denied)")
+		out, err := ops.readback(body.Name)
 		if err != nil {
 			return result, errApplicationFirewall
 		}

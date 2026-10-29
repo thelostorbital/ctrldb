@@ -42,8 +42,8 @@ func (m *appFirewallProvider) ops() applicationFirewallOperations {
 			}
 			return []byte(`[]`), nil
 		},
-		read: func(label string, arguments ...string) ([]byte, error) {
-			m.log = append(m.log, "read:"+arguments[1]+":"+arguments[2])
+		readback: func(string) ([]byte, error) {
+			m.log = append(m.log, "read:firewall-rules:describe")
 			if m.rule == nil {
 				return nil, errors.New("not found")
 			}

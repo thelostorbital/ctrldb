@@ -149,7 +149,7 @@ func (p *approvedPrivateNetwork) instanceDiskDependency(ctx context.Context, com
 	if err != nil || parseErr != nil || !bytes.Equal(canonical, original.observation.operation) {
 		return nil, errInstanceInsert
 	}
-	raw, err := c.run(ctx, "VM original disk attachment", hostDiskArguments(common, "disks", identity.ID, provisionedDiskProjection))
+	raw, err := c.readOriginalDisk(ctx, common, common.zone, identity.ID)
 	if err != nil {
 		return nil, err
 	}

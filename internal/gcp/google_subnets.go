@@ -25,6 +25,10 @@ import (
 
 const googleSubnetsProjection = "items/*(subnetworks(name,region,ipCidrRange,secondaryIpRanges(ipCidrRange),selfLink),warning(code)),nextPageToken,warning(code),unreachables"
 
+type googleSubnetsProcessError struct{ error }
+
+func (e *googleSubnetsProcessError) Unwrap() error { return e.error }
+
 func googleSubnetsFailure() error {
 	return &ReadError{kind: ReadFailureSchema, source: schemaSubnets}
 }
@@ -43,6 +47,12 @@ func (c *ReadClient) googleSubnets(ctx context.Context, common commandContext) (
 		raw, err := c.googleIdentity.subnets(bounded, target)
 		return runner.Result{Stdout: raw}, err
 	})
+	// Existing ReadClient callers retain their original concrete error type.
+	// The marker is private provenance for NetworkClient's process/schema mapping.
+	var process *googleSubnetsProcessError
+	if errors.As(err, &process) {
+		err = process.error
+	}
 	return result.Stdout, err
 }
 
@@ -82,8 +92,12 @@ func (r *googleIdentityReader) subnets(ctx context.Context, target googleIdentit
 	values := make([]subnetWire, 0)
 	token := ""
 	for {
+		transport.receivedEvidence = false
 		items, next, err := pages.InternalFetch(500, token)
 		if err != nil || ctx.Err() != nil {
+			if !transport.receivedEvidence || ctx.Err() != nil {
+				return nil, &googleSubnetsProcessError{googleSubnetsFailure()}
+			}
 			return nil, googleSubnetsFailure()
 		}
 		for _, scope := range items {
@@ -232,9 +246,10 @@ func validGoogleSubnetProjectionKeys(value any) bool {
 // decoder can discard unknown fields or normalize missing/ambiguous data.
 // The byte allowance is shared across every page of one observation.
 type googleSubnetsHTTP struct {
-	base    http.RoundTripper
-	project string
-	bytes   int64
+	receivedEvidence bool
+	base             http.RoundTripper
+	project          string
+	bytes            int64
 }
 
 func (t *googleSubnetsHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -268,8 +283,11 @@ func (t *googleSubnetsHTTP) RoundTrip(request *http.Request) (*http.Response, er
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid
 	}
-	if response.StatusCode >= 200 && response.StatusCode < 300 && !validGoogleSubnetPage(raw, t.project) {
-		return nil, invalid
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		t.receivedEvidence = true
+		if !validGoogleSubnetPage(raw, t.project) {
+			return nil, invalid
+		}
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	return response, nil

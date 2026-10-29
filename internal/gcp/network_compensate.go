@@ -211,7 +211,7 @@ func (client *NetworkClient) requireCurrentSubnetRanges(
 	expected expectedNetworkResource,
 	preflight observation.HarnessPreflight,
 ) error {
-	data, err := client.run(ctx, allSubnetObserveArguments(expected.command), expected.resource.ID+" subnet ranges")
+	data, err := client.readCurrentSubnetInventory(ctx, expected)
 	if err != nil {
 		return err
 	}

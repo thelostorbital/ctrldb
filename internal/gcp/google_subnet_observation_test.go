@@ -96,7 +96,7 @@ func TestGoogleSubnetObservationPostCreateCustody(t *testing.T) {
 	for _, fault := range []string{"none", "denied", "absent", "replaced", "final identity"} {
 		t.Run(fault, func(t *testing.T) {
 			intent, target := networkIntent(bootstrap.IntentSubnet), networkTarget(t)
-			c, fake := testNetworkClient(t, ok("[]"), ok("[]"), ok(subnetCreationFixture()))
+			c, fake := testNetworkClient(t, ok(subnetCreationFixture()))
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 			c.googleIdentity = r
 			base, reads, routes := r.base, 0, 0
@@ -108,6 +108,8 @@ func TestGoogleSubnetObservationPostCreateCustody(t *testing.T) {
 					return base.RoundTrip(req)
 				}
 				switch {
+				case strings.HasSuffix(req.URL.Path, "/aggregated/subnetworks"):
+					return inheritedRoleHTTPResponse(req, `{"items":{}}`, 200), nil
 				case strings.HasSuffix(req.URL.Path, "/subnetworks"):
 					reads++
 					if reads == 1 {
@@ -153,7 +155,7 @@ func TestGoogleSubnetObservationPostCreateCustody(t *testing.T) {
 			} else {
 				assertNetworkFailure(t, fault, err, NetworkFailureUnverified, domain.MutationOccurred)
 			}
-			if reads != 2 || countCreates(fake.calls) != 1 || len(fake.calls) != 3 || len(result.Created) != 1 || result.Created[0].IncarnationID != subnetIncarnation || result.Created[0].CreationEvidence == nil || len(result.Created[0].CreationEvidence.Routes) != 1 {
+			if reads != 2 || countCreates(fake.calls) != 1 || len(fake.calls) != 1 || len(result.Created) != 1 || result.Created[0].IncarnationID != subnetIncarnation || result.Created[0].CreationEvidence == nil || len(result.Created[0].CreationEvidence.Routes) != 1 {
 				t.Fatal("creation custody lost or mutation repeated")
 			}
 		})

@@ -57,14 +57,14 @@ func googleTargetPendingFilter(resource string) string {
 }
 
 func (r *googleIdentityReader) targetPendingOperations(ctx context.Context, target googleIdentityTarget, scope googleOperationScope, resource string) ([]byte, error) {
-	return r.targetOperationInventory(ctx, target, scope, resource, "")
+	return r.targetOperationInventory(ctx, target, scope, resource, "", "")
 }
 
-// Both existing creation reads use the same bounded scoped List operation.
+// Pending, insertion and original-operation reads share the bounded scoped List.
 // Their filters and closed projections remain separately selected before dispatch.
-func (r *googleIdentityReader) targetOperationInventory(ctx context.Context, target googleIdentityTarget, scope googleOperationScope, resource, insertionID string) ([]byte, error) {
+func (r *googleIdentityReader) targetOperationInventory(ctx context.Context, target googleIdentityTarget, scope googleOperationScope, resource, insertionID, operationID string) ([]byte, error) {
 	scopePath, ok := scope.path()
-	if !ok || !validGooglePendingTarget(target.Project, scope, resource) {
+	if !ok || !validGooglePendingTarget(target.Project, scope, resource) || (insertionID != "" && !validNetworkID(insertionID)) || (operationID != "" && !validNetworkID(operationID)) || (insertionID != "" && operationID != "") {
 		return nil, googleTargetPendingOperationsFailure()
 	}
 	creds, err := r.identityCredentials(ctx, target)
@@ -77,7 +77,7 @@ func (r *googleIdentityReader) targetOperationInventory(ctx context.Context, tar
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleTargetPendingOperationsHTTP{base: r.base, project: identity.Project, scopePath: scopePath, resource: resource, insertionID: insertionID}
+	transport := &googleTargetPendingOperationsHTTP{base: r.base, project: identity.Project, scopePath: scopePath, resource: resource, insertionID: insertionID, operationID: operationID}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -93,6 +93,9 @@ func (r *googleIdentityReader) targetOperationInventory(ctx context.Context, tar
 	filter := googleTargetPendingFilter(resource)
 	if insertionID != "" {
 		filter = googleInsertionOperationsFilter(insertionID)
+	}
+	if operationID != "" {
+		filter = "id eq " + operationID
 	}
 	noRetry := gax.WithRetry(func() gax.Retryer { return nil })
 	var pages *compute.OperationIterator
@@ -151,6 +154,7 @@ type googleTargetPendingOperationsHTTP struct {
 	scopePath        string
 	resource         string
 	insertionID      string
+	operationID      string
 	receivedEvidence bool
 	items            []json.RawMessage
 	bytes            int64
@@ -162,6 +166,9 @@ func (t *googleTargetPendingOperationsHTTP) RoundTrip(request *http.Request) (*h
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/"+t.scopePath+"/operations" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
 		return nil, invalid
 	}
+	if (t.operationID != "" && !validNetworkID(t.operationID)) || (t.operationID != "" && t.insertionID != "") {
+		return nil, invalid
+	}
 	query := request.URL.Query()
 	filter := googleTargetPendingFilter(t.resource)
 	if t.insertionID != "" {
@@ -169,6 +176,9 @@ func (t *googleTargetPendingOperationsHTTP) RoundTrip(request *http.Request) (*h
 			return nil, invalid
 		}
 		filter = googleInsertionOperationsFilter(t.insertionID)
+	}
+	if t.operationID != "" {
+		filter = "id eq " + t.operationID
 	}
 	if query.Get("maxResults") != "500" || query.Get("filter") != filter {
 		return nil, invalid
@@ -180,7 +190,7 @@ func (t *googleTargetPendingOperationsHTTP) RoundTrip(request *http.Request) (*h
 	}
 	projected := request.Clone(request.Context())
 	query.Set("fields", googleTargetPendingOperationsProjection)
-	if t.insertionID != "" {
+	if t.insertionID != "" || t.operationID != "" {
 		query.Set("fields", googleInsertionOperationsProjection)
 	}
 	projected.URL.RawQuery = query.Encode()
@@ -237,7 +247,7 @@ func (t *googleTargetPendingOperationsHTTP) RoundTrip(request *http.Request) (*h
 				return nil, invalid
 			}
 			for key := range fields {
-				if !googleCreationOperationField(key, t.insertionID != "") {
+				if !googleCreationOperationField(key, t.insertionID != "" || t.operationID != "") {
 					return nil, invalid
 				}
 			}

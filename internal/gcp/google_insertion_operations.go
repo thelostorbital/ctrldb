@@ -30,5 +30,12 @@ func (r *googleIdentityReader) insertionOperations(ctx context.Context, target g
 	if !validNetworkID(id) {
 		return nil, googleTargetPendingOperationsFailure()
 	}
-	return r.targetOperationInventory(ctx, target, scope, resource, id)
+	return r.targetOperationInventory(ctx, target, scope, resource, id, "")
+}
+
+func (r *googleIdentityReader) originalInsertionOperations(ctx context.Context, target googleIdentityTarget, scope googleOperationScope, resource, operationID string) ([]byte, error) {
+	if !validNetworkID(operationID) {
+		return nil, googleTargetPendingOperationsFailure()
+	}
+	return r.targetOperationInventory(ctx, target, scope, resource, "", operationID)
 }

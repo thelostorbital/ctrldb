@@ -189,9 +189,7 @@ func networkDeletionTargetMatches(expected expectedNetworkResource, incarnation,
 func (client *NetworkClient) verifyOriginalNetworkInsertion(ctx context.Context, expected expectedNetworkResource, proof *NetworkCreationEvidence) error {
 	// Re-read the authoritative insertion, rather than trusting the exported
 	// record fields or a name/label/prefix to confer ownership.
-	args := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
-		"--filter=id="+proof.OperationID, networkInsertionFormat)
-	data, err := client.run(ctx, args, expected.resource.ID+" original insertion")
+	data, err := client.readOriginalInsertionInventory(ctx, expected, proof.OperationID)
 	if err != nil {
 		return err
 	}

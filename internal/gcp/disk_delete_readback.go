@@ -47,7 +47,7 @@ func (c *ReadClient) observeOriginalDiskDeletion(ctx context.Context, deletion d
 		if err != nil || common.projectNumber != projectNumber {
 			return fail(result)
 		}
-		raw, err := c.run(ctx, "numeric disk deletion project inventory", globalArguments(common, "compute", "disks", "list", "--format=json(id,name,zone)"))
+		raw, err := c.readCompleteDiskInventory(ctx, common)
 		if err != nil || ctx.Err() != nil ||
 			!absentFromCompleteInstanceInventory(raw, deletion.target.Project, deletion.target.Zone, original.diskID, original.diskName) {
 			return fail(result)

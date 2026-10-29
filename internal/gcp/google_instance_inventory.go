@@ -42,6 +42,13 @@ func (c *ReadClient) readCompleteInstanceInventory(ctx context.Context, common c
 }
 
 func (r *googleIdentityReader) instanceInventory(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+	return r.selectedInstanceInventory(ctx, target, "")
+}
+
+func (r *googleIdentityReader) selectedInstanceInventory(ctx context.Context, target googleIdentityTarget, name string) ([]byte, error) {
+	if name != "" && !networkNamePattern.MatchString(name) {
+		return nil, googleInstanceInventoryFailure()
+	}
 	creds, err := r.identityCredentials(ctx, target)
 	if err != nil {
 		return nil, err
@@ -52,7 +59,7 @@ func (r *googleIdentityReader) instanceInventory(ctx context.Context, target goo
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleInstanceInventoryHTTP{base: r.base, project: identity.Project}
+	transport := &googleInstanceInventoryHTTP{base: r.base, project: identity.Project, name: name}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -69,10 +76,15 @@ func (r *googleIdentityReader) instanceInventory(ctx context.Context, target goo
 		return nil, googleInstanceInventoryFailure()
 	}
 	defer func() { _ = client.Close() }()
-	// No filter, partial-success opt-in, default retry, or new timeout. Every
+	// No partial-success opt-in, default retry, or new timeout. Every
 	// page belongs to the same verified project and caller-bounded operation.
 	includeAllScopes := true
-	pages := client.AggregatedList(ctx, &computepb.AggregatedListInstancesRequest{Project: identity.Project, IncludeAllScopes: &includeAllScopes}, gax.WithRetry(func() gax.Retryer { return nil }))
+	request := &computepb.AggregatedListInstancesRequest{Project: identity.Project, IncludeAllScopes: &includeAllScopes}
+	if name != "" {
+		filter := googleInstanceAbsenceFilter(name)
+		request.Filter = &filter
+	}
+	pages := client.AggregatedList(ctx, request, gax.WithRetry(func() gax.Retryer { return nil }))
 	seenTokens := map[string]bool{"": true}
 	seenInstances := map[string]bool{}
 	seenIDs := map[string]bool{}
@@ -217,6 +229,7 @@ func validGoogleInstanceInventoryKeys(value any) bool {
 type googleInstanceInventoryHTTP struct {
 	base    http.RoundTripper
 	project string
+	name    string
 	bytes   int64
 }
 
@@ -227,11 +240,14 @@ func (t *googleInstanceInventoryHTTP) RoundTrip(request *http.Request) (*http.Re
 		return nil, invalid
 	}
 	query := request.URL.Query()
+	if (t.name != "" && (!networkNamePattern.MatchString(t.name) || query.Get("filter") != googleInstanceAbsenceFilter(t.name))) || (t.name == "" && query.Has("filter")) {
+		return nil, invalid
+	}
 	if query.Get("maxResults") != "500" || query.Get("includeAllScopes") != "true" {
 		return nil, invalid
 	}
 	for key, values := range query {
-		if len(values) != 1 || (key != "maxResults" && key != "pageToken" && key != "includeAllScopes") {
+		if len(values) != 1 || (key != "maxResults" && key != "pageToken" && key != "includeAllScopes" && (key != "filter" || t.name == "")) {
 			return nil, invalid
 		}
 	}

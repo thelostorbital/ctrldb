@@ -178,16 +178,10 @@ func (p *approvedPrivateNetwork) instanceAbsent(ctx context.Context, common comm
 	if json.Unmarshal(p.instanceTarget.Body, &body) != nil {
 		return errInstanceInsert
 	}
-	for _, args := range [][]string{
-		globalArguments(common, "compute", "instances", "list", exactNameFilter(body.Name), "--format=json(id,name,zone)"),
-		globalArguments(common, "compute", "operations", "list", "--zones="+common.zone, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+common.project+"/zones/"+common.zone+"/instances/"+body.Name+" AND status!=DONE", "--format=json(id,status)"),
-	} {
-		raw, err := p.owner.store.read.run(ctx, "VM absence", args)
-		var items []json.RawMessage
-		if err != nil || decodeProviderJSON(raw, &items, false) != nil || items == nil || len(items) != 0 {
-			return errInstanceInsert
-		}
+	if err := p.owner.store.read.requireInstanceAbsence(ctx, common, body.Name); err != nil {
+		return err
 	}
+
 	var wire struct {
 		PricingShape *observation.MachineType `json:"pricingShape"`
 	}
@@ -236,4 +230,21 @@ func (p *approvedPrivateNetwork) instanceAncestors(ctx context.Context, vm *inst
 		return nil, errInstanceInsert
 	}
 	return current, nil
+}
+
+func (c *ReadClient) requireInstanceAbsence(ctx context.Context, common commandContext, name string) error {
+	reads := []func() ([]byte, error){
+		func() ([]byte, error) { return c.readInstanceAbsence(ctx, common, name) },
+		func() ([]byte, error) {
+			return c.run(ctx, "VM absence", globalArguments(common, "compute", "operations", "list", "--zones="+common.zone, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+common.project+"/zones/"+common.zone+"/instances/"+name+" AND status!=DONE", "--format=json(id,status)"))
+		},
+	}
+	for _, read := range reads {
+		raw, err := read()
+		var items []json.RawMessage
+		if err != nil || decodeProviderJSON(raw, &items, false) != nil || items == nil || len(items) != 0 {
+			return errInstanceInsert
+		}
+	}
+	return nil
 }

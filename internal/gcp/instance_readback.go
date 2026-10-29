@@ -248,11 +248,10 @@ func (c *ReadClient) observeSubmittedInstance(ctx context.Context, s instanceSub
 	if _, ok := fresh(); !ok {
 		return fail()
 	}
-	vmArgs := hostDiskArguments(common, "instances", s.instanceID, instanceReadbackProjection)
 	opArgs := append(globalArguments(common, "compute", "operations", "describe", s.operationName), "--zone="+s.target.Zone, "--format=json("+instanceOperationProjection+")")
 	var priorVM, priorOp []byte
 	for i := 0; i < 2; i++ {
-		vmRaw, e := c.run(ctx, "submitted VM numeric identity", vmArgs)
+		vmRaw, e := c.readOriginalInstance(ctx, common, s.target.Zone, s.instanceID)
 		if e != nil {
 			return fail()
 		}

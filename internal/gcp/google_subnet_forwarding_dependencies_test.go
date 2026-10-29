@@ -15,7 +15,7 @@ func TestGoogleSubnetForwardingDependencies(t *testing.T) {
 	for _, fault := range []string{"empty", "no subnet", "empty subnet", "other subnet", "global", "paged", "same subnet", "duplicate id", "missing id", "invalid id", "invalid subnet", "null row", "unknown", "case", "null", "duplicate key", "partial", "warning", "populated zone", "denied", "quota", "late denied", "cycle", "identity drift", "cancel", "expired"} {
 		t.Run(fault, func(t *testing.T) {
 			expected := networkSubnetRouteTarget(t)
-			c, fake := testNetworkClient(t, ok("[]"))
+			c, fake := testNetworkClient(t)
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 			c.googleIdentity = r
 			ctx, cancel := context.WithCancel(context.Background())
@@ -25,7 +25,7 @@ func TestGoogleSubnetForwardingDependencies(t *testing.T) {
 				ctx, stop = context.WithDeadline(ctx, time.Now().Add(-time.Second))
 				defer stop()
 			}
-			base, calls := r.base, 0
+			base, calls, laterReads := r.base, 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host == "cloudresourcemanager.googleapis.com" && calls > 0 && fault == "identity drift" {
 					return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
@@ -37,6 +37,10 @@ func TestGoogleSubnetForwardingDependencies(t *testing.T) {
 					t.Fatal("mutation")
 				}
 				if strings.HasSuffix(req.URL.Path, "/aggregated/instances") || strings.HasSuffix(req.URL.Path, "/aggregated/addresses") {
+					return inheritedRoleHTTPResponse(req, `{}`, 200), nil
+				}
+				if strings.HasSuffix(req.URL.Path, "/aggregated/routers") {
+					laterReads++
 					return inheritedRoleHTTPResponse(req, `{}`, 200), nil
 				}
 				calls++
@@ -121,7 +125,7 @@ func TestGoogleSubnetForwardingDependencies(t *testing.T) {
 			if positive {
 				wantLegacy = 1
 			}
-			if calls != want || len(fake.calls) != wantLegacy {
+			if calls != want || len(fake.calls) != 0 || laterReads != wantLegacy {
 				t.Fatal("fallback, retry or read after rejection", calls, len(fake.calls))
 			}
 			if positive {

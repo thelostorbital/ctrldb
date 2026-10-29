@@ -21,6 +21,8 @@ import (
 	"google.golang.org/api/option"
 )
 
+const googleSubnetRouterDependenciesProjection = "items/*(routers(id,network),warning(code)),nextPageToken,warning(code),unreachables"
+
 const googleNetworkRouterDependenciesProjection = "items/*(routers(id),warning(code)),nextPageToken,warning(code),unreachables"
 
 func googleNetworkRouterDependenciesFailure() error {
@@ -28,7 +30,11 @@ func googleNetworkRouterDependenciesFailure() error {
 }
 
 func (r *googleIdentityReader) networkRouterDependencies(ctx context.Context, target googleIdentityTarget, network string) ([]byte, error) {
-	if !validGoogleSubnetRouteNetwork(target.Project, network) {
+	return r.routerDependencies(ctx, target, network, false)
+}
+
+func (r *googleIdentityReader) routerDependencies(ctx context.Context, target googleIdentityTarget, network string, allRouters bool) ([]byte, error) {
+	if (allRouters && network != "") || (!allRouters && !validGoogleSubnetRouteNetwork(target.Project, network)) {
 		return nil, googleNetworkRouterDependenciesFailure()
 	}
 	creds, err := r.identityCredentials(ctx, target)
@@ -41,7 +47,7 @@ func (r *googleIdentityReader) networkRouterDependencies(ctx context.Context, ta
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleNetworkRouterDependenciesHTTP{base: r.base, project: identity.Project, network: network}
+	transport := &googleNetworkRouterDependenciesHTTP{base: r.base, project: identity.Project, network: network, allRouters: allRouters}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -58,9 +64,16 @@ func (r *googleIdentityReader) networkRouterDependencies(ctx context.Context, ta
 		return nil, googleNetworkRouterDependenciesFailure()
 	}
 	defer func() { _ = client.Close() }()
-	// Preserve the SDK network filter and require complete project-wide evidence.
-	filter := googleSubnetRoutesFilter(network)
-	pages := client.AggregatedList(ctx, &computepb.AggregatedListRoutersRequest{Project: identity.Project, Filter: &filter}, gax.WithRetry(func() gax.Retryer { return nil }))
+	// Select the original filtered network inventory or complete subnet dependency read.
+	request := &computepb.AggregatedListRoutersRequest{Project: identity.Project}
+	if allRouters {
+		allScopes := true
+		request.IncludeAllScopes = &allScopes
+	} else {
+		filter := googleSubnetRoutesFilter(network)
+		request.Filter = &filter
+	}
+	pages := client.AggregatedList(ctx, request, gax.WithRetry(func() gax.Retryer { return nil }))
 	seenTokens := map[string]bool{"": true}
 	values := make([]json.RawMessage, 0)
 	token := ""
@@ -73,7 +86,7 @@ func (r *googleIdentityReader) networkRouterDependencies(ctx context.Context, ta
 			}
 			return nil, googleNetworkRouterDependenciesFailure()
 		}
-		// Every returned row blocks deletion, including an omitted or zero ID.
+		// Preserve every row for the corresponding unchanged domain decision.
 		values = append(values, transport.items...)
 
 		if next == "" {
@@ -108,14 +121,21 @@ type googleNetworkRouterDependenciesPage struct {
 	Unreachables  []string                                         `json:"unreachables"`
 }
 
-func parseGoogleNetworkRouterDependencies(raw []byte) ([]json.RawMessage, bool) {
+func parseGoogleRouterDependencies(raw []byte, allRouters bool) ([]json.RawMessage, bool) {
 	var page googleNetworkRouterDependenciesPage
 	var tree map[string]any
-	if decodeNetworkProviderJSON(raw, &page) != nil || len(page.Unreachables) != 0 || json.Unmarshal(raw, &tree) != nil || tree == nil || !validGoogleNetworkRouterDependenciesKeys(tree) {
+	if decodeNetworkProviderJSON(raw, &page) != nil || len(page.Unreachables) != 0 || json.Unmarshal(raw, &tree) != nil || tree == nil || !validGoogleRouterDependenciesKeys(tree, allRouters) {
 		return nil, false
 	}
 	values := make([]json.RawMessage, 0)
 	for scope, group := range page.Items {
+		if allRouters && (scope == "global" || strings.HasPrefix(scope, "zones/")) {
+			zone := strings.TrimPrefix(scope, "zones/")
+			if (scope != "global" && !networkNamePattern.MatchString(zone)) || group == nil || len(group.Routers) != 0 || group.Warning == nil || group.Warning.Code != "NO_RESULTS_ON_PAGE" {
+				return nil, false
+			}
+			continue
+		}
 		region := strings.TrimPrefix(scope, "regions/")
 		if scope != "regions/"+region || !networkRegionPattern.MatchString(region) || group == nil || (group.Warning != nil && (group.Warning.Code != "NO_RESULTS_ON_PAGE" || len(group.Routers) != 0)) {
 			return nil, false
@@ -126,7 +146,16 @@ func parseGoogleNetworkRouterDependencies(raw []byte) ([]json.RawMessage, bool) 
 				return nil, false
 			}
 			for key := range fields {
-				if key != "id" {
+				if key != "id" && (!allRouters || key != "network") {
+					return nil, false
+				}
+			}
+			if allRouters {
+				var item struct {
+					ID      string `json:"id"`
+					Network string `json:"network"`
+				}
+				if decodeNetworkProviderJSON(row, &item) != nil {
 					return nil, false
 				}
 			}
@@ -136,7 +165,7 @@ func parseGoogleNetworkRouterDependencies(raw []byte) ([]json.RawMessage, bool) 
 	return values, page.Warning == nil || (page.Warning.Code == "NO_RESULTS_ON_PAGE" && len(values) == 0)
 }
 
-func validGoogleNetworkRouterDependenciesKeys(value any) bool {
+func validGoogleRouterDependenciesKeys(value any, allRouters bool) bool {
 	if value == nil {
 		return false
 	}
@@ -145,19 +174,29 @@ func validGoogleNetworkRouterDependenciesKeys(value any) bool {
 		for key, child := range v {
 			switch key {
 			case "items", "nextPageToken", "warning", "unreachables", "routers", "id", "code":
+			case "network", "global":
+				if !allRouters {
+					return false
+				}
 			default:
+				if allRouters && strings.HasPrefix(key, "zones/") && networkNamePattern.MatchString(strings.TrimPrefix(key, "zones/")) {
+					if !validGoogleRouterDependenciesKeys(child, allRouters) {
+						return false
+					}
+					continue
+				}
 				region := strings.TrimPrefix(key, "regions/")
 				if key != "regions/"+region || !networkRegionPattern.MatchString(region) {
 					return false
 				}
 			}
-			if !validGoogleNetworkRouterDependenciesKeys(child) {
+			if !validGoogleRouterDependenciesKeys(child, allRouters) {
 				return false
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if !validGoogleNetworkRouterDependenciesKeys(child) {
+			if !validGoogleRouterDependenciesKeys(child, allRouters) {
 				return false
 			}
 		}
@@ -175,42 +214,55 @@ type googleNetworkRouterDependenciesHTTP struct {
 	network          string
 	items            []json.RawMessage
 	receivedEvidence bool
+	allRouters       bool
 }
 
 func (t *googleNetworkRouterDependenciesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google router dependency inventory transport rejected")
+	invalid := errors.New("google router dependency inventory transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/aggregated/routers" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
 		return nil, invalid
 	}
 	query := request.URL.Query()
-	if query.Get("maxResults") != "500" || query.Get("filter") != googleSubnetRoutesFilter(t.network) {
+	if query.Get("maxResults") != "500" {
+		return nil, invalid
+	}
+	scopeKey := "filter"
+	if t.allRouters {
+		scopeKey = "includeAllScopes"
+		if t.network != "" || query.Get(scopeKey) != "true" {
+			return nil, invalid
+		}
+	} else if query.Get(scopeKey) != googleSubnetRoutesFilter(t.network) {
 		return nil, invalid
 	}
 	for key, values := range query {
-		if len(values) != 1 || (key != "maxResults" && key != "pageToken" && key != "filter") {
+		if len(values) != 1 || (key != "maxResults" && key != "pageToken" && key != scopeKey) {
 			return nil, invalid
 		}
 	}
 	projected := request.Clone(request.Context())
 	query.Set("fields", googleNetworkRouterDependenciesProjection)
+	if t.allRouters {
+		query.Set("fields", googleSubnetRouterDependenciesProjection)
+	}
 	projected.URL.RawQuery = query.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid
 	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		t.receivedEvidence = true
-		items, ok := parseGoogleNetworkRouterDependencies(raw)
+		items, ok := parseGoogleRouterDependencies(raw, t.allRouters)
 		if !ok {
 			return nil, invalid
 		}

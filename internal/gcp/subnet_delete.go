@@ -36,10 +36,6 @@ func (client *NetworkClient) requireNoSubnetDependents(ctx context.Context, expe
 		return err
 	}
 	for _, kind := range []string{"addresses", "forwarding-rules", "routers"} {
-		format := "--format=json(id,subnetwork)"
-		if kind == "routers" {
-			format = "--format=json(id,network)"
-		}
 		var data []byte
 		var err error
 		switch kind {
@@ -48,7 +44,7 @@ func (client *NetworkClient) requireNoSubnetDependents(ctx context.Context, expe
 		case "forwarding-rules":
 			data, err = client.readSubnetReferenceDependencies(ctx, expected, true)
 		default:
-			data, err = client.run(ctx, globalArguments(expected.command, "compute", kind, "list", format), "subnet dependencies")
+			data, err = client.readRouterDependencies(ctx, expected, "subnet dependencies", true)
 		}
 		if err != nil {
 			return err

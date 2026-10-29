@@ -15,7 +15,7 @@ func TestGoogleSubnetAddressDependencies(t *testing.T) {
 	for _, fault := range []string{"empty", "no subnet", "empty subnet", "other subnet", "global", "paged", "same subnet", "duplicate id", "missing id", "invalid id", "invalid subnet", "null row", "unknown", "case", "null", "duplicate key", "partial", "warning", "populated zone", "denied", "quota", "late denied", "cycle", "identity drift", "cancel", "expired"} {
 		t.Run(fault, func(t *testing.T) {
 			expected := networkSubnetRouteTarget(t)
-			c, fake := testNetworkClient(t, ok("[]"))
+			c, fake := testNetworkClient(t)
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 			c.googleIdentity = r
 			ctx, cancel := context.WithCancel(context.Background())
@@ -37,6 +37,9 @@ func TestGoogleSubnetAddressDependencies(t *testing.T) {
 					t.Fatal("mutation")
 				}
 				if strings.HasSuffix(req.URL.Path, "/aggregated/instances") {
+					return inheritedRoleHTTPResponse(req, `{}`, 200), nil
+				}
+				if strings.HasSuffix(req.URL.Path, "/aggregated/routers") {
 					return inheritedRoleHTTPResponse(req, `{}`, 200), nil
 				}
 				if strings.HasSuffix(req.URL.Path, "/aggregated/forwardingRules") {
@@ -125,7 +128,7 @@ func TestGoogleSubnetAddressDependencies(t *testing.T) {
 			if positive {
 				wantLegacy = 1
 			}
-			if calls != want || len(fake.calls) != wantLegacy || laterReads != wantLegacy {
+			if calls != want || len(fake.calls) != 0 || laterReads != wantLegacy {
 				t.Fatal("fallback, retry or read after rejection", calls, len(fake.calls))
 			}
 			if positive {

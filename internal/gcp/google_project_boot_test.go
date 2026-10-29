@@ -48,7 +48,7 @@ func TestGoogleProjectBootMetadata(t *testing.T) {
 					}
 					c, sdk := googleBootFixture(t)
 					r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", "operator@example.invalid"), identityProjectFixture, 200)
-					base, calls := r.base, 0
+					base, calls, zonalCalls := r.base, 0, 0
 					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
 					at := fixedClock()
@@ -57,11 +57,18 @@ func TestGoogleProjectBootMetadata(t *testing.T) {
 						if req.URL.Host != "compute.googleapis.com" {
 							return base.RoundTrip(req)
 						}
+						if strings.HasSuffix(req.URL.Path, "/instanceSettings") {
+							zonalCalls++
+							if calls != (zonalCalls+1)/2 {
+								t.Fatal("zonal/project ordering")
+							}
+							return inheritedRoleHTTPResponse(req, googleZonalBootFixture, 200), nil
+						}
 						calls++
 						if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project" || req.URL.Query().Get("fields") != "id,name,commonInstanceMetadata(fingerprint,items(key))" || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" {
 							t.Fatal("project keys-only capability")
 						}
-						if combined && strings.Count(strings.Join(commandLog(t, sdk), "\n"), "compute project-zonal-metadata describe") != (calls-1)*2 {
+						if combined && zonalCalls != (calls-1)*2 {
 							t.Fatal("project/zonal ordering")
 						}
 						body, status := projectBootFixture, 200
@@ -127,10 +134,10 @@ func TestGoogleProjectBootMetadata(t *testing.T) {
 					if strings.Contains(log, "compute project-info") {
 						t.Fatal("legacy fallback")
 					}
-					if combined && fault == "none" && strings.Count(log, "compute project-zonal-metadata describe") != 4 {
+					if combined && fault == "none" && zonalCalls != 4 {
 						t.Fatal("zonal observations reused")
 					}
-					if combined && fault == "first denied" && strings.Contains(log, "compute project-zonal-metadata") {
+					if combined && fault == "first denied" && zonalCalls != 0 {
 						t.Fatal("failed project read allowed zonal access")
 					}
 				})
@@ -152,13 +159,21 @@ func TestGoogleBootMetadataFreshnessWithReuse(t *testing.T) {
 				if scope == "zone" {
 					scriptResponseSequence(t, sdk, "compute_project-zonal-metadata_describe", zonalKeysFixture, zonalCountFixture, strings.Replace(zonalKeysFixture, "YWJjZA==", "YWJjZQ==", 1), strings.Replace(zonalCountFixture, "YWJjZA==", "YWJjZQ==", 1))
 				}
-				calls := 0
+				calls, zonalCalls := 0, 0
 				if native {
 					r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", "operator@example.invalid"), identityProjectFixture, 200)
 					base := r.base
 					r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						if req.URL.Host != "compute.googleapis.com" {
 							return base.RoundTrip(req)
+						}
+						if strings.HasSuffix(req.URL.Path, "/instanceSettings") {
+							zonalCalls++
+							body := googleZonalBootFixture
+							if scope == "zone" && zonalCalls >= 3 {
+								body = strings.Replace(body, "YWJjZA==", "YWJjZQ==", 1)
+							}
+							return inheritedRoleHTTPResponse(req, body, 200), nil
 						}
 						calls++
 						body := projectBootFixture
@@ -174,8 +189,9 @@ func TestGoogleBootMetadataFreshnessWithReuse(t *testing.T) {
 				log := strings.Join(commandLog(t, sdk), "\n")
 				if !native {
 					calls = strings.Count(log, "compute project-info describe")
+					zonalCalls = strings.Count(log, "compute project-zonal-metadata describe")
 				}
-				if err == nil || digest != "" || calls != 2 || strings.Count(log, "compute project-zonal-metadata describe") != 4 {
+				if err == nil || digest != "" || calls != 2 || zonalCalls != 4 {
 					t.Fatal("reuse concealed drift", err, calls)
 				}
 			})

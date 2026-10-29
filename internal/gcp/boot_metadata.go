@@ -143,12 +143,11 @@ func (c *ReadClient) ObserveBootMetadata(ctx context.Context, account, project, 
 		if err != nil {
 			return fail()
 		}
-		args := globalArguments(common, "compute", "project-zonal-metadata", "describe", "--zone="+zone)
-		keys, err := c.run(withFreshReads(ctx), "zonal boot metadata keys", append(append([]string(nil), args...), zonalBootKeysProjection))
+		keys, err := c.readZonalBootMetadata(ctx, common, googleZonalBootKeys)
 		if err != nil {
 			return BootMetadataEvidence{}, err
 		}
-		count, err := c.run(withFreshReads(ctx), "zonal boot metadata key count", append(append([]string(nil), args...), zonalBootCountProjection))
+		count, err := c.readZonalBootMetadata(ctx, common, googleZonalBootCount)
 		if err != nil {
 			return BootMetadataEvidence{}, err
 		}

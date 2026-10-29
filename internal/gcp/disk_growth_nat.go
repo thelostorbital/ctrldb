@@ -103,14 +103,16 @@ func (c *ReadClient) readDiskGrowthNAT(ctx context.Context, runtime sdkRuntime, 
 	if c == nil || c.boundary == nil || c.clock == nil || source == nil {
 		return diskGrowthNAT{}, errRouterInsert
 	}
-	common := commandContext{account: source.inputs.Account, project: source.inputs.Project, region: source.inputs.Region}
+	common := commandContext{account: source.inputs.Account, project: source.inputs.Project, projectNumber: source.number, region: source.inputs.Region}
 	return observeGrowthNAT(ctx, source, c.clock, c.evidenceTTL, growthNATReads{
 		identity: func(ctx context.Context) (string, error) {
 			identity, _, err := c.readSDKIdentity(ctx, runtime, common)
 			return identity.projectNumber, err
 		},
 		router: func(ctx context.Context, t growthRouterTarget) ([]byte, error) {
-			return c.run(ctx, "growth original router", globalArguments(common, "compute", "routers", "describe", t.submission.routerID, "--region="+t.submission.target.Region, "--format=json("+provisionedRouterFields+")"))
+			routerCommon := common
+			routerCommon.region = t.submission.target.Region
+			return c.readOriginalRouter(ctx, routerCommon, t.submission.routerID)
 		},
 		addresses: func(ctx context.Context, t growthRouterTarget) ([]byte, error) {
 			return c.run(ctx, "growth NAT allocation inventory", globalArguments(common, "compute", "routers", "get-nat-ip-info", t.submission.routerID, "--region="+t.submission.target.Region, "--format=json"))

@@ -13,7 +13,7 @@ func (client *NetworkClient) readNetworkObservation(ctx context.Context, expecte
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
-	if client.googleIdentity == nil || expected.resource.Kind != bootstrap.ResourceNetwork {
+	if client.googleIdentity == nil || (expected.resource.Kind != bootstrap.ResourceNetwork && expected.resource.Kind != bootstrap.ResourceSubnetwork) {
 		return client.run(ctx, expected.observeArguments(), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
@@ -24,11 +24,18 @@ func (client *NetworkClient) readNetworkObservation(ctx context.Context, expecte
 		return nil, networkError(NetworkFailureProcess, source)
 	}
 	target.ProjectNumber = identity.ProjectNumber
-	raw, err := client.googleIdentity.namedNetworks(bounded, googleNamedNetworkTarget{Identity: target, Name: expected.resource.Name})
+	var raw []byte
+	switch expected.resource.Kind {
+	case bootstrap.ResourceNetwork:
+		raw, err = client.googleIdentity.namedNetworks(bounded, googleNamedNetworkTarget{Identity: target, Name: expected.resource.Name})
+	case bootstrap.ResourceSubnetwork:
+		raw, err = client.googleIdentity.namedSubnets(bounded, googleNamedSubnetTarget{Identity: target, Region: expected.command.region, Name: expected.resource.Name})
+	}
 	if err != nil {
 		var process *googleNamedNetworksProcessError
+		var subnetProcess *googleNamedSubnetsProcessError
 		var read *ReadError
-		if bounded.Err() == nil && !errors.As(err, &process) && errors.As(err, &read) && read.kind == ReadFailureSchema {
+		if bounded.Err() == nil && !errors.As(err, &process) && !errors.As(err, &subnetProcess) && errors.As(err, &read) && read.kind == ReadFailureSchema {
 			return nil, networkError(NetworkFailureSchema, source)
 		}
 		return nil, networkError(NetworkFailureProcess, source)

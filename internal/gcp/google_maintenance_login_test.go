@@ -43,7 +43,7 @@ func TestGoogleMaintenanceLoginPreservesSigningAdmission(t *testing.T) {
 	}
 	original := growthLoginVMFixture(t, s)
 	replaced := strings.Replace(string(original), `"id":"`+s.host.Instance.ID+`"`, `"id":"999999999"`, 1)
-	for _, fault := range []string{"none", "VM replacement", "legacy VM replacement", "project after", "denied login", "denied serial", "denied actAs", "unknown", "tuple", "decision drift", "unavailable", "expired", "canceled", "approval", "source changed", "review changed", "recovery expired"} {
+	for _, fault := range []string{"none", "VM replacement", "legacy VM replacement", "VM denied", "VM schema", "VM service account", "VM canceled", "project after", "denied login", "denied serial", "denied actAs", "unknown", "tuple", "decision drift", "unavailable", "expired", "canceled", "approval", "source changed", "review changed", "recovery expired"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _ := hostDiskReadFixture(t)
 			at := now
@@ -64,14 +64,39 @@ func TestGoogleMaintenanceLoginPreservesSigningAdmission(t *testing.T) {
 			base := r.base
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			calls, projects := 0, 0
+			calls, projects, instances := 0, 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host == "cloudresourcemanager.googleapis.com" {
 					projects++
-					if fault == "project after" && projects == 8 {
+					if fault == "project after" && projects == 10 {
 						raw := strings.Replace(string(project), s.number, "999999999", 1)
 						return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 					}
+				}
+				if req.URL.Host == "compute.googleapis.com" {
+					instances++
+					if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/"+vm || req.URL.Query().Get("fields") != googleInstanceReadbackFields || req.Header.Get("X-Goog-User-Project") != s.inputs.Project {
+						t.Fatal("unbound original VM read")
+					}
+					if calls != (instances-1)*3 {
+						t.Fatal("VM and permission ordering changed")
+					}
+					raw, status := string(original), http.StatusOK
+					if instances == 2 {
+						switch fault {
+						case "VM replacement":
+							raw = replaced
+						case "VM denied":
+							raw, status = `{"error":{"message":"sensitive"}}`, http.StatusForbidden
+						case "VM schema":
+							raw = `{"unknown":true,` + raw[1:]
+						case "VM service account":
+							raw = strings.ReplaceAll(raw, s.inputs.ServiceAccount, "foreign@example.invalid")
+						case "VM canceled":
+							cancel()
+						}
+					}
+					return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 				}
 				if req.URL.Host != "policytroubleshooter.googleapis.com" {
 					return base.RoundTrip(req)
@@ -110,9 +135,6 @@ func TestGoogleMaintenanceLoginPreservesSigningAdmission(t *testing.T) {
 						cancel()
 					}
 				}
-				if calls == 3 && fault == "VM replacement" {
-					scriptResponse(t, sdk, "compute_instances_describe_"+s.host.Instance.ID, replaced, 0)
-				}
 				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 			})
 			c.googleIdentity = r
@@ -139,7 +161,7 @@ func TestGoogleMaintenanceLoginPreservesSigningAdmission(t *testing.T) {
 			before := len(commandLog(t, sdk))
 			got, err := c.readOriginalVMMaintenanceLogin(ctx, &h, a)
 			if fault == "none" {
-				if err != nil || calls != 6 || projects != 8 || !bytes.Equal(got.JSON(), legacy.JSON()) || !got.matches(&h, a, now) {
+				if err != nil || calls != 6 || projects != 10 || instances != 2 || !bytes.Equal(got.JSON(), legacy.JSON()) || !got.matches(&h, a, now) {
 					t.Fatal("signing admission or fresh brackets changed", err, calls, projects)
 				}
 			} else if err == nil || len(got.JSON()) != 0 {
@@ -151,7 +173,7 @@ func TestGoogleMaintenanceLoginPreservesSigningAdmission(t *testing.T) {
 				want = 6
 			case "denied serial":
 				want = 5
-			case "VM replacement":
+			case "VM replacement", "VM denied", "VM schema", "VM service account", "VM canceled":
 				want = 3
 			case "approval", "source changed", "review changed", "recovery expired", "legacy VM replacement":
 				want = 0
@@ -166,14 +188,11 @@ func TestGoogleMaintenanceLoginPreservesSigningAdmission(t *testing.T) {
 				}
 				return
 			}
-			if strings.Contains(log, "sdk-context") || strings.Contains(log, " sign ") || strings.Contains(log, " delete ") {
+			if strings.Contains(log, "compute instances describe ") || strings.Contains(log, "sdk-context") || strings.Contains(log, " sign ") || strings.Contains(log, " delete ") {
 				t.Fatal("legacy fallback or mutation")
 			}
 			if (fault == "approval" || fault == "source changed" || fault == "review changed" || fault == "recovery expired") && (projects != 0 || log != "") {
 				t.Fatal("unapproved signing read")
-			}
-			if fault == "none" && strings.Count(log, "compute instances describe ") != 2 {
-				t.Fatal("VM bracket reused")
 			}
 		})
 	}

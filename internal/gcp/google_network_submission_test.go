@@ -14,37 +14,67 @@ import (
 )
 
 func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
-	for _, fault := range []string{"none", "first denied", "late id", "late target", "late name", "late denied", "late malformed", "late cancel", "late expiry", "network denied", "second network drift", "third network drift", "tampered"} {
+	fixture, op, network := submittedNetworkFixture(t)
+	routes := strings.ReplaceAll(networkRoutesFixture(), "ctrldb-test-vpc", fixture.networkName)
+	routes = strings.ReplaceAll(routes, fixedClock().Format(time.RFC3339Nano), fixture.receivedAt.Add(-time.Second).Format(time.RFC3339Nano))
+	makeClient := func(t *testing.T) (*ReadClient, string) {
+		c, sdk := testReadClient(t, "valid", 30*time.Second)
+		c.evidenceTTL = 30 * time.Second
+		if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example", op, op)
+		scriptResponseSequence(t, sdk, "compute_networks_describe_2001", network, network, network)
+		scriptResponseSequence(t, sdk, "compute_routes_list", routes, routes)
+		return c, sdk
+	}
+	legacy, _ := makeClient(t)
+	expected, err := legacy.observeSubmittedNetwork(context.Background(), fixture)
+	if err != nil {
+		t.Fatal("legacy reference", err)
+	}
+
+	for _, fault := range []string{"none", "first denied", "late id", "late target", "late name", "late denied", "late malformed", "late cancel", "late expiry", "network denied", "second network drift", "third network drift", "tampered", "first route denied", "late route denied", "late route drift", "late route cancel", "late route expiry", "route malformed", "final project drift"} {
 		t.Run(fault, func(t *testing.T) {
-			s, op, network := submittedNetworkFixture(t)
-			routes := strings.ReplaceAll(networkRoutesFixture(), "ctrldb-test-vpc", s.networkName)
-			routes = strings.ReplaceAll(routes, fixedClock().Format(time.RFC3339Nano), s.receivedAt.Add(-time.Second).Format(time.RFC3339Nano))
-			makeClient := func() (*ReadClient, string) {
-				c, sdk := testReadClient(t, "valid", 30*time.Second)
-				c.evidenceTTL = 30 * time.Second
-				if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-					t.Fatal(err)
-				}
-				scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example", op, op)
-				scriptResponseSequence(t, sdk, "compute_networks_describe_2001", network, network, network)
-				scriptResponseSequence(t, sdk, "compute_routes_list", routes, routes)
-				return c, sdk
-			}
-			legacy, _ := makeClient()
-			expected, err := legacy.observeSubmittedNetwork(context.Background(), s)
-			if err != nil {
-				t.Fatal("legacy reference", err)
-			}
-			c, sdk := makeClient()
+			s := fixture
+			c, sdk := makeClient(t)
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
-			base, calls, networkCalls := r.base, 0, 0
+			base, calls, networkCalls, routeCalls := r.base, 0, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			now := fixedClock()
 			c.clock = func() time.Time { return now }
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "cloudresourcemanager.googleapis.com" && fault == "final project drift" && calls == 2 {
+					return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
+				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if req.URL.Path == "/compute/v1/projects/example-project/global/routes" {
+					routeCalls++
+					if req.Method != http.MethodGet || req.URL.Query().Get("fields") != "items(id,name,selfLink,network,creationTimestamp,destRange,nextHopGateway,priority,tags),nextPageToken,warning(code)" || req.URL.Query().Get("filter") != googleSubnetRoutesFilter(fictionalRouteNetwork) {
+						t.Fatal("route projection or scope")
+					}
+					body, status := `{"items":`+routes+`}`, 200
+					if fault == "first route denied" || fault == "late route denied" && routeCalls == 2 {
+						status = 403
+						body = `{"error":{"message":"SYNTHETIC_SECRET"}}`
+					}
+					if fault == "route malformed" {
+						body = "{"
+					}
+					if routeCalls == 2 {
+						switch fault {
+						case "late route drift":
+							body = strings.Replace(body, `"id":"3001"`, `"id":"3999"`, 1)
+						case "late route cancel":
+							cancel()
+						case "late route expiry":
+							now = now.Add(c.evidenceTTL)
+						}
+					}
+					return inheritedRoleHTTPResponse(req, body, status), nil
 				}
 				if strings.Contains(req.URL.Path, "/networks/") {
 					networkCalls++
@@ -111,7 +141,7 @@ func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
 				}
 			}
 			want := 2
-			if fault == "first denied" || fault == "network denied" || strings.Contains(fault, "network drift") {
+			if fault == "first denied" || fault == "network denied" || strings.Contains(fault, "network drift") || strings.Contains(fault, "route") {
 				want = 1
 			}
 			if fault == "tampered" {
@@ -124,17 +154,23 @@ func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
 			if fault == "first denied" || fault == "tampered" {
 				wantNetworks = 0
 			}
-			if fault == "network denied" {
+			if fault == "network denied" || fault == "first route denied" || fault == "route malformed" {
 				wantNetworks = 1
 			}
-			if fault == "second network drift" {
+			if fault == "second network drift" || strings.HasPrefix(fault, "late route") {
 				wantNetworks = 2
 			}
 			if networkCalls != wantNetworks {
 				t.Fatal("network observations reused", networkCalls)
 			}
+			if (fault == "none" || fault == "final project drift" || strings.HasPrefix(fault, "late route")) && routeCalls != 2 {
+				t.Fatal("routes reused", routeCalls)
+			}
+			if (fault == "first route denied" || fault == "route malformed") && routeCalls != 1 {
+				t.Fatal("route retry", routeCalls)
+			}
 			log := strings.Join(commandLog(t, sdk), "\n")
-			if strings.Contains(log, "operations describe") || strings.Contains(log, "networks describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
+			if strings.Contains(log, "operations describe") || strings.Contains(log, "networks describe") || strings.Contains(log, "routes list") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("fallback or mutation")
 			}
 			if fault == "tampered" && log != "" {

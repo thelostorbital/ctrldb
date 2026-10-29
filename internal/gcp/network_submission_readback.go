@@ -107,6 +107,7 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
+	ctx = withFreshReads(ctx)
 	original, err := parseNetworkSubmission(s.response, s.target, s.dispatchedAt, s.receivedAt)
 	if err != nil || original.operationID != s.operationID || original.operationName != s.operationName || original.networkID != s.networkID || original.networkName != s.networkName {
 		return fail()
@@ -157,7 +158,7 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 		return fail()
 	}
 	result.operation = bytes.Clone(op)
-	routeArgs := globalArguments(common, "compute", "routes", "list", "--filter=network=https://www.googleapis.com/compute/v1/projects/"+s.target.Project+"/global/networks/"+s.networkName, networkRoutesFormat)
+	routeNetwork := "projects/" + s.target.Project + "/global/networks/" + s.networkName
 	for i := 0; i < 3; i++ {
 		raw, err := c.readOriginalNetwork(ctx, common, s.networkID)
 		if err != nil || !fresh() {
@@ -174,7 +175,7 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 		if i == 2 {
 			break
 		}
-		rawRoutes, err := c.run(ctx, "submitted network routes", routeArgs)
+		rawRoutes, err := c.readNetworkRoutes(ctx, common, routeNetwork)
 		if err != nil || !fresh() {
 			return fail()
 		}

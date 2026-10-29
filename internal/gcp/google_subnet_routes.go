@@ -48,6 +48,12 @@ func (c *ReadClient) readSubnetRoutes(ctx context.Context, common commandContext
 }
 
 func (r *googleIdentityReader) subnetRoutes(ctx context.Context, target googleIdentityTarget, network string) ([]byte, error) {
+	return r.projectRoutes(ctx, target, network, false)
+}
+
+// The two existing route consumers have different closed field projections.
+// Keep their transport identical without widening either evidence schema.
+func (r *googleIdentityReader) projectRoutes(ctx context.Context, target googleIdentityTarget, network string, networkProjection bool) ([]byte, error) {
 	if !validGoogleSubnetRouteNetwork(target.Project, network) {
 		return nil, googleSubnetRoutesFailure()
 	}
@@ -61,7 +67,7 @@ func (r *googleIdentityReader) subnetRoutes(ctx context.Context, target googleId
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleSubnetRoutesHTTP{base: r.base, project: identity.Project, network: network}
+	transport := &googleSubnetRoutesHTTP{base: r.base, project: identity.Project, network: network, networkProjection: networkProjection}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -142,12 +148,13 @@ func validGoogleSubnetRouteNetwork(project, network string) bool {
 // decoder can discard unknown fields or normalize missing/ambiguous data.
 // The byte allowance is shared across every page of one observation.
 type googleSubnetRoutesHTTP struct {
-	base             http.RoundTripper
-	project          string
-	network          string
-	page             []networkRouteWire
-	bytes            int64
-	receivedEvidence bool
+	base              http.RoundTripper
+	project           string
+	network           string
+	page              []networkRouteWire
+	bytes             int64
+	receivedEvidence  bool
+	networkProjection bool
 }
 
 func (t *googleSubnetRoutesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -167,6 +174,9 @@ func (t *googleSubnetRoutesHTTP) RoundTrip(request *http.Request) (*http.Respons
 	}
 	projected := request.Clone(request.Context())
 	query.Set("fields", googleSubnetRoutesProjection)
+	if t.networkProjection {
+		query.Set("fields", googleNetworkRoutesProjection)
+	}
 	projected.URL.RawQuery = query.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
@@ -211,6 +221,17 @@ func (t *googleSubnetRoutesHTTP) RoundTrip(request *http.Request) (*http.Respons
 		t.page = nil
 		if len(page.Items) > 0 && decodeSubnetRouteInventory(page.Items, &t.page) != nil {
 			return nil, invalid
+		}
+		if t.networkProjection && len(page.Items) > 0 {
+			var items []map[string]json.RawMessage
+			if json.Unmarshal(page.Items, &items) != nil {
+				return nil, invalid
+			}
+			for _, item := range items {
+				if _, exists := item["nextHopNetwork"]; exists {
+					return nil, invalid
+				}
+			}
 		}
 		if page.Warning != nil && (page.Warning.Code != "NO_RESULTS_ON_PAGE" || len(t.page) != 0) {
 			return nil, invalid

@@ -143,7 +143,7 @@ func (p *approvedPrivateNetwork) instanceDiskDependency(ctx context.Context, com
 	}
 	identity := ComputeIdentity{Name: disk.Name, ID: disk.ID, CreatedAt: created}
 	c := p.owner.store.read
-	operation, err := c.run(ctx, "VM original disk operation", globalArguments(common, "compute", "operations", "describe", original.submission.operationName, "--zone="+common.zone, "--format=json("+diskInsertionProjection+")"))
+	operation, err := c.readZonalDiskOperation(ctx, common, original.submission.operationName)
 	attempt := diskInsertAttempt{Account: common.account, Request: original.request, Disk: identity, OperationID: original.submission.operationID, OperationName: original.submission.operationName, RequestID: original.submission.target.RequestID, DispatchedAt: original.submission.dispatchedAt}
 	canonical, parseErr := parseDiskInsertion(operation, attempt, c.clock().UTC())
 	if err != nil || parseErr != nil || !bytes.Equal(canonical, original.observation.operation) {

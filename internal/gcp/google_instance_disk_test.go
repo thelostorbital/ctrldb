@@ -17,7 +17,7 @@ import (
 func TestGoogleInstanceDiskDependency(t *testing.T) {
 	for _, native := range []bool{false, true} {
 		for _, attached := range []bool{false, true} {
-			for _, fault := range []string{"none", "ID", "foreign user", "multiple users", "status", "unknown", "duplicate", "malformed", "denied", "operation", "canceled"} {
+			for _, fault := range []string{"none", "ID", "foreign user", "multiple users", "status", "unknown", "duplicate", "malformed", "denied", "operation", "canceled", "op ID", "op target", "op zone", "op request", "op HTTP", "op error", "op unknown", "op duplicate", "op null", "op malformed", "op denied", "op absent", "op quota", "op unavailable", "op oversized"} {
 				label := map[bool]string{false: "legacy", true: "google"}[native] + "/" + map[bool]string{false: "unused", true: "attached"}[attached] + "/" + fault
 				t.Run(label, func(t *testing.T) {
 					attempt, operation, disk := diskInsertionFixture(t)
@@ -83,11 +83,54 @@ func TestGoogleInstanceDiskDependency(t *testing.T) {
 					case "malformed":
 						second = `{`
 					}
+					operationSecond, operationStatus := operation, 200
+					switch fault {
+					case "op ID":
+						operationSecond = strings.Replace(operation, `"id":"3001"`, `"id":"3999"`, 1)
+					case "op target":
+						operationSecond = strings.Replace(operation, `"targetId":"2001"`, `"targetId":"2999"`, 1)
+					case "op zone":
+						operationSecond = strings.ReplaceAll(operation, "us-central1-a", "us-central1-b")
+					case "op request":
+						operationSecond = strings.ReplaceAll(operation, attempt.RequestID, "11111111-1111-4111-8111-111111111111")
+					case "op HTTP":
+						operationSecond = `{"httpErrorStatusCode":403,` + operation[1:]
+					case "op error":
+						operationSecond = `{"error":{"errors":[{"message":"sensitive detail"}]},` + operation[1:]
+					case "op unknown":
+						operationSecond = `{"unexpected":true,` + operation[1:]
+					case "op duplicate":
+						operationSecond = `{"id":"3001",` + operation[1:]
+					case "op null":
+						operationSecond = `{"httpErrorMessage":null,` + operation[1:]
+					case "op malformed":
+						operationSecond = `{`
+					case "op denied":
+						operationStatus = 403
+					case "op absent":
+						operationStatus = 404
+					case "op quota":
+						operationStatus = 429
+					case "op unavailable":
+						operationStatus = 503
+					case "op oversized":
+						operationSecond = strings.Repeat("x", int(readStdoutLimit)+1)
+					}
 					r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", attempt.Account), identityProjectFixture, 200)
-					base, calls := r.base, 0
+					base, calls, operationCalls := r.base, 0, 0
 					r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						if req.URL.Host != "compute.googleapis.com" {
 							return base.RoundTrip(req)
+						}
+						if strings.Contains(req.URL.Path, "/operations/") {
+							operationCalls++
+							if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/operations/operation-example" || req.URL.Query().Get("fields") != diskInsertionProjection || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" || operationCalls > 2 {
+								t.Fatal("original operation scope or retries")
+							}
+							if operationCalls == 2 {
+								return inheritedRoleHTTPResponse(req, operationSecond, operationStatus), nil
+							}
+							return inheritedRoleHTTPResponse(req, operation, 200), nil
 						}
 						calls++
 						if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/disks/2001" || req.URL.Query().Get("fields") != provisionedDiskProjection || len(req.URL.Query()) != 1 || calls > 2 {
@@ -114,7 +157,10 @@ func TestGoogleInstanceDiskDependency(t *testing.T) {
 					if !native && fault == "denied" {
 						scriptResponse(t, sdk, "compute_disks_describe_2001.2", "denied", 23)
 					}
-					scriptResponse(t, sdk, "compute_operations_describe_operation-example", operation, 0)
+					scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example", operation, operationSecond)
+					if !native && operationStatus != 200 {
+						scriptResponse(t, sdk, "compute_operations_describe_operation-example.2", "sensitive detail", 23)
+					}
 					original := deploymentDiskResult{request: attempt.Request, submission: submission, observation: diskInsertionObservation{operation: op, disk: ProvisionedDiskObservation{data: saved}}}
 					p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, disks: map[string]deploymentDiskResult{"boot-disk": original}}
 					common := commandContext{account: attempt.Account, project: attempt.Request.Project, projectNumber: "123456789", zone: attempt.Request.Zone}
@@ -139,12 +185,16 @@ func TestGoogleInstanceDiskDependency(t *testing.T) {
 						t.Fatal("raw attachment evidence changed")
 					}
 					want := 2
-					if fault == "canceled" || fault == "operation" {
+					if fault == "canceled" || fault == "operation" || strings.HasPrefix(fault, "op ") {
 						want = 1
 					}
 					log := strings.Join(providerCommandLog(t, sdk), "\n")
 					if native {
-						if calls != want || strings.Contains(log, "compute disks describe") {
+						wantOperations := 2
+						if fault == "canceled" {
+							wantOperations = 1
+						}
+						if calls != want || operationCalls != wantOperations || strings.Contains(log, "compute disks describe") || strings.Contains(log, "compute operations describe") {
 							t.Fatal("native freshness or fallback", calls)
 						}
 					} else if strings.Count(log, "compute disks describe 2001") != want {

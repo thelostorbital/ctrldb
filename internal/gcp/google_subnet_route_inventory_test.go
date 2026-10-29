@@ -47,6 +47,9 @@ func TestGoogleSubnetCleanupRouteInventory(t *testing.T) {
 					operations++
 					return inheritedRoleHTTPResponse(req, string(operation), 200), nil
 				}
+				if req.URL.Path == "/compute/v1/projects/example-project/aggregated/subnetworks" {
+					return inheritedRoleHTTPResponse(req, `{}`, 200), nil
+				}
 				if req.URL.Path != "/compute/v1/projects/example-project/global/routes" || req.URL.Query().Get("fields") != googleRouteInventoryProjection || req.URL.Query().Get("maxResults") != "500" || req.URL.Query().Has("filter") {
 					t.Fatal("incomplete route inventory request")
 				}

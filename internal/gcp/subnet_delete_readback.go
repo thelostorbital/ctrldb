@@ -65,8 +65,7 @@ func (c *ReadClient) observeNumericSubnetDeletion(ctx context.Context, deletion 
 		if err != nil || common.projectNumber != projectNumber {
 			return fail(result)
 		}
-		raw, err := c.run(ctx, "numeric subnet deletion project inventory", globalArguments(common,
-			"compute", "networks", "subnets", "list", "--format=json(id,name,region)"))
+		raw, err := c.readCompleteSubnetInventory(ctx, common)
 		if err != nil || ctx.Err() != nil || !absentFromCompleteSubnetInventory(raw, deletion.target) {
 			return fail(result)
 		}

@@ -13,7 +13,7 @@ func (client *NetworkClient) readNetworkObservation(ctx context.Context, expecte
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
-	if client.googleIdentity == nil || (expected.resource.Kind != bootstrap.ResourceNetwork && expected.resource.Kind != bootstrap.ResourceSubnetwork && expected.resource.Kind != bootstrap.ResourceRouter && expected.resource.Kind != bootstrap.ResourceNAT) {
+	if client.googleIdentity == nil || (expected.resource.Kind != bootstrap.ResourceNetwork && expected.resource.Kind != bootstrap.ResourceSubnetwork && expected.resource.Kind != bootstrap.ResourceRouter && expected.resource.Kind != bootstrap.ResourceNAT && expected.resource.Kind != bootstrap.ResourceFirewall) {
 		return client.run(ctx, expected.observeArguments(), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
@@ -28,6 +28,8 @@ func (client *NetworkClient) readNetworkObservation(ctx context.Context, expecte
 	switch expected.resource.Kind {
 	case bootstrap.ResourceNetwork:
 		raw, err = client.googleIdentity.namedNetworks(bounded, googleNamedNetworkTarget{Identity: target, Name: expected.resource.Name})
+	case bootstrap.ResourceFirewall:
+		raw, err = client.googleIdentity.namedFirewalls(bounded, googleNamedFirewallTarget{Identity: target, Name: expected.resource.Name})
 	case bootstrap.ResourceNAT:
 		raw, err = client.googleIdentity.observedNATs(bounded, googleObservedNATTarget{Identity: target, Region: expected.command.region, Name: expected.router})
 	case bootstrap.ResourceRouter:
@@ -40,8 +42,9 @@ func (client *NetworkClient) readNetworkObservation(ctx context.Context, expecte
 		var subnetProcess *googleNamedSubnetsProcessError
 		var routerProcess *googleObservedRoutersProcessError
 		var natProcess *googleObservedNATProcessError
+		var firewallProcess *googleNamedFirewallsProcessError
 		var read *ReadError
-		if bounded.Err() == nil && !errors.As(err, &process) && !errors.As(err, &subnetProcess) && !errors.As(err, &routerProcess) && !errors.As(err, &natProcess) && errors.As(err, &read) && read.kind == ReadFailureSchema {
+		if bounded.Err() == nil && !errors.As(err, &process) && !errors.As(err, &subnetProcess) && !errors.As(err, &routerProcess) && !errors.As(err, &natProcess) && !errors.As(err, &firewallProcess) && errors.As(err, &read) && read.kind == ReadFailureSchema {
 			return nil, networkError(NetworkFailureSchema, source)
 		}
 		return nil, networkError(NetworkFailureProcess, source)

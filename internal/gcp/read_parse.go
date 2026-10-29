@@ -456,7 +456,7 @@ func (client *ReadClient) readRoles(ctx context.Context, command commandContext)
 }
 
 func (client *ReadClient) readBuckets(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaBuckets, globalArguments(command, "storage", "buckets", "list", "--format=json(name,location,generation)"))
+	data, err := client.googleBuckets(ctx, command)
 	if err != nil {
 		return nil, err
 	}

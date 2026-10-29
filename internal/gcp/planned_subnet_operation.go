@@ -35,14 +35,13 @@ func (c *ReadClient) waitOriginalSubnetOperation(ctx context.Context, submission
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}
-	args := globalArguments(common, "compute", "operations", "describe", submission.operationName, "--region="+submission.target.Region, "--format=json("+submittedNetworkOperationFields+",region)")
 	for {
 		now := c.clock().UTC()
 		if ctx.Err() != nil || now.Before(previous) || !now.Before(until) {
 			return fail()
 		}
 		previous = now
-		raw, err := c.run(ctx, "original subnet operation", args)
+		raw, err := c.readRegionalOperation(ctx, common, submission.operationName)
 		if err != nil || ctx.Err() != nil {
 			return fail()
 		}

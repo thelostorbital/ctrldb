@@ -63,8 +63,12 @@ func (r *googleIdentityReader) targetPendingOperations(ctx context.Context, targ
 // Pending, insertion and original-operation reads share the bounded scoped List.
 // Their filters and closed projections remain separately selected before dispatch.
 func (r *googleIdentityReader) targetOperationInventory(ctx context.Context, target googleIdentityTarget, scope googleOperationScope, resource, insertionID, operationID string) ([]byte, error) {
+	return r.selectedOperationInventory(ctx, target, scope, resource, insertionID, operationID, "")
+}
+
+func (r *googleIdentityReader) selectedOperationInventory(ctx context.Context, target googleIdentityTarget, scope googleOperationScope, resource, insertionID, operationID, pendingID string) ([]byte, error) {
 	scopePath, ok := scope.path()
-	if !ok || !validGooglePendingTarget(target.Project, scope, resource) || (insertionID != "" && !validNetworkID(insertionID)) || (operationID != "" && !validNetworkID(operationID)) || (insertionID != "" && operationID != "") {
+	if (pendingID != "" && (!validNetworkID(pendingID) || insertionID != "" || operationID != "" || scope.kind != "regions")) || !ok || !validGooglePendingTarget(target.Project, scope, resource) || (insertionID != "" && !validNetworkID(insertionID)) || (operationID != "" && !validNetworkID(operationID)) || (insertionID != "" && operationID != "") {
 		return nil, googleTargetPendingOperationsFailure()
 	}
 	creds, err := r.identityCredentials(ctx, target)
@@ -77,7 +81,7 @@ func (r *googleIdentityReader) targetOperationInventory(ctx context.Context, tar
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleTargetPendingOperationsHTTP{base: r.base, project: identity.Project, scopePath: scopePath, resource: resource, insertionID: insertionID, operationID: operationID}
+	transport := &googleTargetPendingOperationsHTTP{base: r.base, project: identity.Project, scopePath: scopePath, resource: resource, insertionID: insertionID, operationID: operationID, pendingID: pendingID}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -97,6 +101,9 @@ func (r *googleIdentityReader) targetOperationInventory(ctx context.Context, tar
 	if operationID != "" {
 		filter = "id eq " + operationID
 	}
+	if pendingID != "" {
+		filter = googleNumericPendingFilter(pendingID)
+	}
 	noRetry := gax.WithRetry(func() gax.Retryer { return nil })
 	var pages *compute.OperationIterator
 	switch scope.kind {
@@ -105,14 +112,14 @@ func (r *googleIdentityReader) targetOperationInventory(ctx context.Context, tar
 		if err != nil {
 			return nil, googleTargetPendingOperationsFailure()
 		}
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 		pages = client.List(ctx, &computepb.ListGlobalOperationsRequest{Project: identity.Project, Filter: &filter}, noRetry)
 	case "regions":
 		client, err := compute.NewRegionOperationsRESTClient(ctx, opts...)
 		if err != nil {
 			return nil, googleTargetPendingOperationsFailure()
 		}
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 		pages = client.List(ctx, &computepb.ListRegionOperationsRequest{Project: identity.Project, Region: scope.location, Filter: &filter}, noRetry)
 
 	}
@@ -155,18 +162,22 @@ type googleTargetPendingOperationsHTTP struct {
 	resource         string
 	insertionID      string
 	operationID      string
+	pendingID        string
 	receivedEvidence bool
 	items            []json.RawMessage
 	bytes            int64
 }
 
 func (t *googleTargetPendingOperationsHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google pendingOperations transport rejected")
+	invalid := errors.New("google pending operations transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/"+t.scopePath+"/operations" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
 		return nil, invalid
 	}
 	if (t.operationID != "" && !validNetworkID(t.operationID)) || (t.operationID != "" && t.insertionID != "") {
+		return nil, invalid
+	}
+	if t.pendingID != "" && (!validNetworkID(t.pendingID) || t.insertionID != "" || t.operationID != "" || !strings.HasPrefix(t.scopePath, "regions/")) {
 		return nil, invalid
 	}
 	query := request.URL.Query()
@@ -179,6 +190,9 @@ func (t *googleTargetPendingOperationsHTTP) RoundTrip(request *http.Request) (*h
 	}
 	if t.operationID != "" {
 		filter = "id eq " + t.operationID
+	}
+	if t.pendingID != "" {
+		filter = googleNumericPendingFilter(t.pendingID)
 	}
 	if query.Get("maxResults") != "500" || query.Get("filter") != filter {
 		return nil, invalid
@@ -193,16 +207,19 @@ func (t *googleTargetPendingOperationsHTTP) RoundTrip(request *http.Request) (*h
 	if t.insertionID != "" || t.operationID != "" {
 		query.Set("fields", googleInsertionOperationsProjection)
 	}
+	if t.pendingID != "" {
+		query.Set("fields", "items(id),nextPageToken,warning(code)")
+	}
 	projected.URL.RawQuery = query.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid
@@ -247,7 +264,7 @@ func (t *googleTargetPendingOperationsHTTP) RoundTrip(request *http.Request) (*h
 				return nil, invalid
 			}
 			for key := range fields {
-				if !googleCreationOperationField(key, t.insertionID != "" || t.operationID != "") {
+				if (t.pendingID != "" && key != "id") || !googleCreationOperationField(key, t.insertionID != "" || t.operationID != "") {
 					return nil, invalid
 				}
 			}

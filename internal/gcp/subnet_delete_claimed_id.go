@@ -62,11 +62,8 @@ func (client *NetworkClient) deleteClaimedSubnetByID(ctx context.Context, item c
 	if err := client.requireNoSubnetDependents(ctx, expected); err != nil {
 		return nil, err
 	}
-	pending := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
-		"--filter=targetId="+proof.IncarnationID+" AND status!=DONE", "--format=json(id)")
-	data, err := client.run(ctx, pending, "numeric subnet pending operations")
-	if err != nil || !emptyNetworkInventory(data) {
-		return nil, expected.drift("subnet operation remains active or unverified")
+	if err := client.requireNoNumericSubnetOperations(ctx, expected, proof.IncarnationID); err != nil {
+		return nil, err
 	}
 	observed, err := client.observe(ctx, expected, false)
 	if err != nil {

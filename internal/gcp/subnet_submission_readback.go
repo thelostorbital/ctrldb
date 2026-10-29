@@ -112,7 +112,7 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 		return fail()
 	}
 	until := started.Add(c.evidenceTTL)
-	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
+	ctx, cancel := context.WithTimeout(withFreshReads(ctx), c.evidenceTTL)
 	defer cancel()
 	previous := started
 	fresh := func() bool {
@@ -148,9 +148,8 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 		return fail()
 	}
 	result.operation = bytes.Clone(op)
-	parentArgs := globalArguments(common, "compute", "networks", "describe", s.target.NetworkID, "--format=json("+submittedSubnetParentFields+")")
 	for i := 0; i < 3; i++ {
-		raw, err := c.run(ctx, "submitted subnet parent", parentArgs)
+		raw, err := c.readOriginalSubnetParent(ctx, common, s.target.NetworkID)
 		if err != nil || !fresh() {
 			return fail()
 		}

@@ -53,6 +53,12 @@ func TestGoogleSubmittedSubnetOperationBrackets(t *testing.T) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
 				}
+				if req.URL.Path == "/compute/v1/projects/example-project/global/networks/2001" {
+					if req.Method != http.MethodGet || req.URL.Query().Get("fields") != "id,name,selfLink,creationTimestamp" {
+						t.Fatal("wrong numeric parent request")
+					}
+					return inheritedRoleHTTPResponse(req, parent, 200), nil
+				}
 				if strings.Contains(req.URL.Path, "/subnetworks/") {
 					subnetCalls++
 					if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/regions/us-central1/subnetworks/5001" || req.URL.Query().Get("fields") != googleOriginalSubnetFields {
@@ -140,7 +146,7 @@ func TestGoogleSubmittedSubnetOperationBrackets(t *testing.T) {
 				t.Fatal("subnet observations reused", subnetCalls)
 			}
 			log := strings.Join(commandLog(t, sdk), "\n")
-			if strings.Contains(log, "operations describe") || strings.Contains(log, "subnets describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
+			if strings.Contains(log, "networks describe") || strings.Contains(log, "operations describe") || strings.Contains(log, "subnets describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("fallback or mutation")
 			}
 			if fault == "tampered" && (log != "" || *identities != [3]int{}) {

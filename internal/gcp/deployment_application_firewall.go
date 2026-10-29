@@ -133,6 +133,9 @@ func (r *approvedDeploymentPrerequisites) createApplicationFirewall(ctx context.
 		read: func(label string, arguments ...string) ([]byte, error) {
 			return c.run(ctx, label, globalArguments(common, arguments...))
 		},
+		operation: func(name string) ([]byte, error) {
+			return c.readApplicationFirewallOperation(ctx, common, name)
+		},
 		insert: func(body []byte) ([]byte, error) {
 			id, err := newMonitoringRequestID()
 			if err != nil {
@@ -177,11 +180,12 @@ func (r *approvedDeploymentPrerequisites) createApplicationFirewall(ctx context.
 // applicationFirewallOperations isolates provider effects so the ordering,
 // absence, single-dispatch and readback rules are testable without GCP.
 type applicationFirewallOperations struct {
-	now    func() time.Time
-	wait   func(context.Context, time.Duration) error
-	stage  func(string)
-	read   func(label string, arguments ...string) ([]byte, error)
-	insert func(body []byte) ([]byte, error)
+	now       func() time.Time
+	wait      func(context.Context, time.Duration) error
+	stage     func(string)
+	read      func(label string, arguments ...string) ([]byte, error)
+	operation func(name string) ([]byte, error)
+	insert    func(body []byte) ([]byte, error)
 }
 
 // installApplicationFirewall requires the rule to be absent, inserts it once,
@@ -212,7 +216,7 @@ func installApplicationFirewall(ctx context.Context, ops applicationFirewallOper
 	ops.stage("application firewall original operation")
 	deadline := ops.now().Add(2 * time.Minute)
 	for {
-		out, err := ops.read("application firewall operation", "compute", "operations", "describe", operation.Name, "--global", "--format=json(name,status,error)")
+		out, err := ops.operation(operation.Name)
 		var op struct {
 			Name   string          `json:"name"`
 			Status string          `json:"status"`

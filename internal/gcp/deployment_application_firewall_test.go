@@ -37,22 +37,12 @@ func (m *appFirewallProvider) ops() applicationFirewallOperations {
 		stage: func(string) {},
 		read: func(label string, arguments ...string) ([]byte, error) {
 			m.log = append(m.log, "read:"+arguments[1]+":"+arguments[2])
-			switch {
-			case arguments[2] == "list":
+			switch arguments[2] {
+			case "list":
 				if m.existing {
 					return []byte(`[{"id":"1","name":"x"}]`), nil
 				}
 				return []byte(`[]`), nil
-			case arguments[1] == "operations":
-				m.opReads++
-				op := map[string]any{"name": arguments[3], "status": "RUNNING"}
-				if m.opReads >= m.doneAfter {
-					op["status"] = "DONE"
-				}
-				if m.opError {
-					op["error"] = map[string]any{"errors": []any{map[string]any{"code": "QUOTA"}}}
-				}
-				return json.Marshal(op)
 			default:
 				if m.rule == nil {
 					return nil, errors.New("not found")
@@ -62,6 +52,18 @@ func (m *appFirewallProvider) ops() applicationFirewallOperations {
 				}
 				return json.Marshal(m.rule)
 			}
+		},
+		operation: func(name string) ([]byte, error) {
+			m.log = append(m.log, "read:operations:describe")
+			m.opReads++
+			op := map[string]any{"name": name, "status": "RUNNING"}
+			if m.opReads >= m.doneAfter {
+				op["status"] = "DONE"
+			}
+			if m.opError {
+				op["error"] = map[string]any{"errors": []any{map[string]any{"code": "QUOTA"}}}
+			}
+			return json.Marshal(op)
 		},
 		insert: func(body []byte) ([]byte, error) {
 			m.log = append(m.log, "insert")

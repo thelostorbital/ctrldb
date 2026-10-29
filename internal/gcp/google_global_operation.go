@@ -22,30 +22,61 @@ import (
 
 const googleGlobalOperationFields = submittedNetworkOperationFields
 
+type googleGlobalOperationKind uint8
+
+const (
+	googleGlobalSubmittedOperation googleGlobalOperationKind = iota
+	googleGlobalStatusOperation
+)
+
+func (k googleGlobalOperationKind) fields() string {
+	switch k {
+	case googleGlobalSubmittedOperation:
+		return googleGlobalOperationFields
+	case googleGlobalStatusOperation:
+		return "name,status,error"
+	default:
+		return ""
+	}
+}
+
 var errGoogleGlobalOperation = errors.New("google global operation read rejected")
 
 type googleGlobalOperationTarget struct {
 	Identity googleIdentityTarget
 	Name     string
+	Kind     googleGlobalOperationKind
 }
 
 func (t googleGlobalOperationTarget) valid() bool {
-	return accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && networkNamePattern.MatchString(t.Name)
+	return t.Kind.fields() != "" && accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && networkNamePattern.MatchString(t.Name)
 }
 func (t googleGlobalOperationTarget) path() string {
 	return "/compute/v1/projects/" + t.Identity.Project + "/global/operations/" + t.Name
 }
 
 func (c *ReadClient) readGlobalOperation(ctx context.Context, common commandContext, name string) ([]byte, error) {
-	failure := &ReadError{kind: ReadFailureProcess, source: "original network operation"}
-	target := googleGlobalOperationTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, name}
+	return c.readGlobalOperationProjection(ctx, common, name, googleGlobalSubmittedOperation)
+}
+
+func (c *ReadClient) readApplicationFirewallOperation(ctx context.Context, common commandContext, name string) ([]byte, error) {
+	return c.readGlobalOperationProjection(ctx, common, name, googleGlobalStatusOperation)
+}
+
+func (c *ReadClient) readGlobalOperationProjection(ctx context.Context, common commandContext, name string, kind googleGlobalOperationKind) ([]byte, error) {
+	source := "original network operation"
+	if kind == googleGlobalStatusOperation {
+		source = "application firewall operation"
+	}
+	failure := &ReadError{kind: ReadFailureProcess, source: source}
+	target := googleGlobalOperationTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, name, kind}
 	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, failure
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
 	if c.googleIdentity == nil {
-		return c.run(bounded, "original network operation", globalArguments(common, "compute", "operations", "describe", name, "--global", "--format=json("+submittedNetworkOperationFields+")"))
+		return c.run(bounded, source, globalArguments(common, "compute", "operations", "describe", name, "--global", "--format=json("+kind.fields()+")"))
 	}
 	raw, err := c.googleIdentity.globalOperation(bounded, target)
 	if err != nil {
@@ -112,7 +143,7 @@ func (t *googleGlobalOperationHTTP) RoundTrip(req *http.Request) (*http.Response
 		return nil, invalid
 	}
 	projected := req.Clone(req.Context())
-	projected.URL.RawQuery = url.Values{"fields": []string{googleGlobalOperationFields}}.Encode()
+	projected.URL.RawQuery = url.Values{"fields": []string{t.target.Kind.fields()}}.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {

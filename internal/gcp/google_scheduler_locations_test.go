@@ -456,6 +456,17 @@ func TestGoogleSchedulerLocationsBackupOrdering(t *testing.T) {
 				if fault == "denied" {
 					scriptResponse(t, sdk, "scheduler_locations_list.2", "sensitive", 23)
 				}
+				jobCalls, base := 0, reader.base
+				reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "cloudscheduler.googleapis.com" && strings.Contains(req.URL.Path, "/jobs/") {
+						jobCalls++
+						if req.Method != "GET" || req.URL.Query().Get("fields") != googleBackupSchedulerFields {
+							t.Fatal("incorrect scheduler get")
+						}
+						return inheritedRoleHTTPResponse(req, job, 200), nil
+					}
+					return base.RoundTrip(req)
+				})
 				scriptResponse(t, sdk, "scheduler_jobs_describe_ctrldb-example", job, 0)
 				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 				first, err := c.readBackupScheduler(context.Background(), common, region, "ctrldb-example", plan, expected)
@@ -476,7 +487,7 @@ func TestGoogleSchedulerLocationsBackupOrdering(t *testing.T) {
 				if fault == "none" {
 					reads = 2
 				}
-				if strings.Count(log, "scheduler jobs describe") != reads {
+				if (native && (jobCalls != reads || strings.Contains(log, "scheduler jobs describe"))) || (!native && strings.Count(log, "scheduler jobs describe") != reads) {
 					t.Fatal("job read before supported location")
 				}
 				lists := 2

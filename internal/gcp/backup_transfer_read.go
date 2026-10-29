@@ -184,14 +184,14 @@ func (client *ReadClient) observeBackupTransfer(ctx context.Context, account str
 
 // Include every writable field and alternative target: projecting only the
 // desired HTTP subfields could conceal a foreign target or authorization mode.
-const backupSchedulerProjection = "json(name,description,schedule,timeZone,userUpdateTime,state,retryConfig,attemptDeadline,httpTarget,pubsubTarget,appEngineHttpTarget)"
+const backupSchedulerProjection = "json(" + googleBackupSchedulerFields + ")"
 
 func (client *ReadClient) readBackupScheduler(ctx context.Context, common commandContext, region, name string, plan BackupTransferPlan, expected backupReplicationExpectation) (BackupSchedulerObservation, error) {
 	locations, err := client.googleSchedulerLocations(ctx, common)
 	if err != nil || requireBackupSchedulerLocation(locations, region) != nil {
 		return BackupSchedulerObservation{}, errBackupDeny
 	}
-	raw, err := client.run(ctx, "BackupScheduler", globalArguments(common, "scheduler", "jobs", "describe", name, "--location="+region, "--format="+backupSchedulerProjection))
+	raw, err := client.googleBackupScheduler(ctx, common, region, name)
 	if err != nil {
 		return BackupSchedulerObservation{}, errBackupDeny
 	}

@@ -42,9 +42,12 @@ func (client *NetworkClient) requireNoSubnetDependents(ctx context.Context, expe
 		}
 		var data []byte
 		var err error
-		if kind == "addresses" {
+		switch kind {
+		case "addresses":
 			data, err = client.readSubnetAddressDependencies(ctx, expected)
-		} else {
+		case "forwarding-rules":
+			data, err = client.readSubnetReferenceDependencies(ctx, expected, true)
+		default:
 			data, err = client.run(ctx, globalArguments(expected.command, "compute", kind, "list", format), "subnet dependencies")
 		}
 		if err != nil {

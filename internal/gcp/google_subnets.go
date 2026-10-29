@@ -165,12 +165,13 @@ type googleSubnetPage struct {
 
 func validGoogleSubnetPage(raw []byte, project string) bool {
 	var page googleSubnetPage
-	if decodeVersionJSON(raw, &page) != nil || len(page.Unreachables) != 0 {
+	if decodeNetworkProviderJSON(raw, &page) != nil || len(page.Unreachables) != 0 {
 		return false
 	}
-	// Explicit null in a projected structure must not become absent evidence.
+	// Neither null nor case-mismatched fields may become absent evidence when
+	// the generated protobuf decoder normalizes or discards provider fields.
 	var tree any
-	if json.Unmarshal(raw, &tree) != nil || !googleSubnetNonNull(tree) {
+	if json.Unmarshal(raw, &tree) != nil || !validGoogleSubnetProjectionKeys(tree) {
 		return false
 	}
 	count := 0
@@ -192,20 +193,28 @@ func validGoogleSubnetPage(raw []byte, project string) bool {
 	return page.Warning == nil || (page.Warning.Code == "NO_RESULTS_ON_PAGE" && count == 0)
 }
 
-func googleSubnetNonNull(value any) bool {
+func validGoogleSubnetProjectionKeys(value any) bool {
 	if value == nil {
 		return false
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		for _, field := range v {
-			if !googleSubnetNonNull(field) {
+		for key, field := range v {
+			switch key {
+			case "items", "nextPageToken", "warning", "code", "unreachables", "subnetworks", "name", "region", "ipCidrRange", "secondaryIpRanges", "selfLink":
+			default:
+				region := strings.TrimPrefix(key, "regions/")
+				if key != "regions/"+region || !networkRegionPattern.MatchString(region) {
+					return false
+				}
+			}
+			if !validGoogleSubnetProjectionKeys(field) {
 				return false
 			}
 		}
 	case []any:
 		for _, field := range v {
-			if !googleSubnetNonNull(field) {
+			if !validGoogleSubnetProjectionKeys(field) {
 				return false
 			}
 		}

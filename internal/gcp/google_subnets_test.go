@@ -122,6 +122,32 @@ func TestGoogleSubnetsRejectPartialAndAmbiguous(t *testing.T) {
 	}
 }
 
+// Go's case-insensitive JSON matching must not hide fields that the generated
+// protobuf decoder discards, especially inventories and pagination tokens.
+func TestGoogleSubnetsRejectWrongCaseProjection(t *testing.T) {
+	item := googleSubnetItem("us-central1", "example-subnet", "10.10.0.0/24")
+	secondary := strings.TrimSuffix(item, "}") + `,"secondaryIpRanges":[{"ipCidrRange":"10.11.0.0/24"}]}`
+	for _, tc := range []struct{ name, raw string }{
+		{"items", strings.Replace(subnetPage(item, ""), `"items"`, `"Items"`, 1)},
+		{"subnetworks", strings.Replace(subnetPage(item, ""), `"subnetworks"`, `"Subnetworks"`, 1)},
+		{"token", strings.Replace(subnetPage(item, "next"), `"nextPageToken"`, `"NextPageToken"`, 1)},
+		{"secondary", strings.Replace(subnetPage(secondary, ""), `"secondaryIpRanges"`, `"SecondaryIpRanges"`, 1)},
+		{"folded name", subnetPage(strings.Replace(item, `"name":`, `"Name":"example-subnet","name":`, 1), "")},
+		{"warning", `{"items":{"regions/us-central1":{"Warning":{"code":"NO_RESULTS_ON_PAGE"}}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+			calls := subnetPagesFixture(t, r, []string{tc.raw}, nil)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			raw, err := r.subnets(ctx, googleIdentityTarget{Account: "operator@example.com", Project: "example-project"})
+			if err == nil || len(raw) != 0 || *calls != 1 {
+				t.Fatal("case-mismatched projection accepted", err, *calls)
+			}
+		})
+	}
+}
+
 func TestGoogleSubnetsEmptyScopesAndFreshReads(t *testing.T) {
 	reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	calls := subnetPagesFixture(t, reader, []string{`{"items":{"regions/us-central1":{"warning":{"code":"NO_RESULTS_ON_PAGE"}}},"nextPageToken":"next"}`, `{}`, `{"items":{}}`, `{"unreachables":[]}`, `{}`}, nil)

@@ -73,18 +73,19 @@ func TestGoogleSubmittedDiskReadback(t *testing.T) {
 						return base.RoundTrip(req)
 					}
 					calls++
-					if calls > 1 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/disks/2001" || req.URL.Query().Get("fields") != provisionedDiskProjection || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" {
+					if calls > 3 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/disks/2001" || req.URL.Query().Get("fields") != provisionedDiskProjection || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" {
 						t.Fatal("original disk request scope")
 					}
 					body, status := initial, 200
+					if calls > 1 {
+						body = disk
+					}
 					if fault == "denied" {
 						body, status = `{"error":{"message":"sensitive detail"}}`, 403
 					}
 					return inheritedRoleHTTPResponse(req, body, status), nil
 				})
-				if native {
-					scriptResponseSequence(t, sdk, "compute_disks_describe_2001", disk, disk)
-				} else {
+				if !native {
 					scriptResponseSequence(t, sdk, "compute_disks_describe_2001", initial, disk, disk)
 					if fault == "denied" {
 						scriptResponse(t, sdk, "compute_disks_describe_2001.1", "denied", 23)
@@ -113,6 +114,9 @@ func TestGoogleSubmittedDiskReadback(t *testing.T) {
 				}
 				if native {
 					want := 1
+					if fault == "none" || fault == "changed" || fault == "expired" {
+						want = 3
+					}
 					if fault == "zero" || fault == "request" || fault == "canceled" {
 						want = 0
 					}
@@ -128,6 +132,9 @@ func TestGoogleSubmittedDiskReadback(t *testing.T) {
 					t.Fatal("invalid input reached provider", log)
 				}
 				for _, line := range log {
+					if native && strings.Contains(line, "disks describe") {
+						t.Fatal("legacy disk fallback", line)
+					}
 					if strings.Contains(line, "disks describe") && !strings.Contains(line, "disks describe 2001 ") {
 						t.Fatal("name fallback", line)
 					}

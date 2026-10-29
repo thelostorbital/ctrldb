@@ -166,7 +166,7 @@ func (c *ReadClient) ObserveProvisionedDisk(ctx context.Context, account string,
 	}
 	var prior []byte
 	for pass := 0; pass < 2; pass++ {
-		raw, err := c.run(ctx, "provisioned disk readback", hostDiskArguments(common, "disks", id.ID, provisionedDiskProjection))
+		raw, err := c.readOriginalDisk(ctx, common, r.Zone, id.ID)
 		if err != nil {
 			return fail()
 		}

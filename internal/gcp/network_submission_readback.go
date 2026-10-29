@@ -136,9 +136,8 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 	if err != nil || !fresh() {
 		return fail()
 	}
-	operationArgs := globalArguments(common, "compute", "operations", "describe", s.operationName, "--global", "--format=json("+submittedNetworkOperationFields+")")
 	readOperation := func() ([]byte, networkSubmissionWire, error) {
-		raw, err := c.run(ctx, "submitted network operation", operationArgs)
+		raw, err := c.readGlobalOperation(ctx, common, s.operationName)
 		if err != nil || !fresh() {
 			return nil, networkSubmissionWire{}, errNetworkInsert
 		}

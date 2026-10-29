@@ -107,7 +107,7 @@ func (c *ReadClient) ObserveProjectBootMetadata(ctx context.Context, account, pr
 	}
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
-		raw, err := c.run(ctx, "project boot metadata keys", append(globalArguments(common, "compute", "project-info", "describe"), projectBootProjection))
+		raw, err := c.readProjectBootMetadata(ctx, common)
 		if err != nil {
 			return ProjectBootMetadata{}, err
 		}

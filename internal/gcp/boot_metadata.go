@@ -135,7 +135,7 @@ func (c *ReadClient) ObserveBootMetadata(ctx context.Context, account, project, 
 	}
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
-		raw, err := c.run(ctx, "project boot metadata keys", append(globalArguments(common, "compute", "project-info", "describe"), projectBootProjection))
+		raw, err := c.readProjectBootMetadata(ctx, common)
 		if err != nil {
 			return BootMetadataEvidence{}, err
 		}
@@ -144,11 +144,11 @@ func (c *ReadClient) ObserveBootMetadata(ctx context.Context, account, project, 
 			return fail()
 		}
 		args := globalArguments(common, "compute", "project-zonal-metadata", "describe", "--zone="+zone)
-		keys, err := c.run(ctx, "zonal boot metadata keys", append(append([]string(nil), args...), zonalBootKeysProjection))
+		keys, err := c.run(withFreshReads(ctx), "zonal boot metadata keys", append(append([]string(nil), args...), zonalBootKeysProjection))
 		if err != nil {
 			return BootMetadataEvidence{}, err
 		}
-		count, err := c.run(ctx, "zonal boot metadata key count", append(append([]string(nil), args...), zonalBootCountProjection))
+		count, err := c.run(withFreshReads(ctx), "zonal boot metadata key count", append(append([]string(nil), args...), zonalBootCountProjection))
 		if err != nil {
 			return BootMetadataEvidence{}, err
 		}

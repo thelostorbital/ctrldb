@@ -78,10 +78,16 @@ func (client *NetworkClient) deleteClaimedNetworkByID(ctx context.Context, item 
 		if !emptyNetworkInventory(data) {
 			return nil, expected.drift("deletion dependencies or operations remain")
 		}
+		data, err = client.readNetworkFirewallDependencies(ctx, expected, expected.resource.ID+" numeric deletion dependencies")
+		if err != nil {
+			return nil, err
+		}
+		if !emptyNetworkInventory(data) {
+			return nil, expected.drift("deletion dependencies or operations remain")
+		}
+
 	}
-	networkFilter := "--filter=network=https://www.googleapis.com/compute/v1/" + expected.resource.ProviderID
 	for _, query := range [][]string{
-		globalArguments(expected.command, "compute", "firewall-rules", "list", networkFilter, "--format=json(id)"),
 		globalArguments(expected.command, "compute", "operations", "list", "--global",
 			"--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id)"),
 	} {

@@ -60,7 +60,7 @@ func (c *ReadClient) ObservePublicBootSource(ctx context.Context, r BootImageReq
 	if now.Before(started) || !pin.FreshFor(r, now) || !policy.FreshFor(r.Account, r.Project, r.ImageProject, now) {
 		return fail()
 	}
-	raw, err := c.run(ctx, "public boot source identity", append(globalArguments(commandContext{account: r.Account, project: r.ImageProject}, "compute", "images", "describe", pin.ID()), bootImageProjection))
+	raw, err := c.readPublicBootImage(ctx, r, pin.ID())
 	if err != nil {
 		return PublicBootSource{}, err
 	}
@@ -88,4 +88,18 @@ func (c *ReadClient) ObservePublicBootSource(ctx context.Context, r BootImageReq
 		return fail()
 	}
 	return PublicBootSource{pin, policy, started, until, document}, nil
+}
+
+// Revalidate the original image after policy discovery. This observation must
+// not reuse the numeric read made while resolving the earlier family pin.
+func (c *ReadClient) readPublicBootImage(ctx context.Context, request BootImageRequest, id string) ([]byte, error) {
+	ctx = withFreshReads(ctx)
+	if c.googleIdentity == nil {
+		return c.run(ctx, "public boot source identity", append(globalArguments(commandContext{account: request.Account, project: request.ImageProject}, "compute", "images", "describe", id), bootImageProjection))
+	}
+	common, _, err := c.readIdentity(ctx, commandContext{account: request.Account, project: request.Project})
+	if err != nil {
+		return nil, err
+	}
+	return c.readBootImage(ctx, common, request.ImageProject, id, googleBootImageNumeric)
 }

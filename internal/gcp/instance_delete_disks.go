@@ -79,13 +79,13 @@ func (c *ReadClient) observeOriginalInstanceDisksDeleted(ctx context.Context, de
 		if err != nil || common.projectNumber != projectNumber {
 			return fail(result)
 		}
-		vms, err := c.run(ctx, "numeric VM disk deletion project VM inventory", globalArguments(common, "compute", "instances", "list", "--format=json(id,name,zone)"))
+		vms, err := c.readCompleteInstanceInventory(ctx, common)
 		if err != nil || ctx.Err() != nil ||
 			!absentFromCompleteInstanceInventory(vms, disks.Project, disks.Zone, disks.Instance.ID, disks.Instance.Name) {
 			return fail(result)
 		}
 		result.vmInventory[pass] = bytes.Clone(vms)
-		raw, err := c.run(ctx, "numeric VM disk deletion project inventory", globalArguments(common, "compute", "disks", "list", "--format=json(id,name,zone)"))
+		raw, err := c.readCompleteDiskInventory(ctx, common)
 		if err != nil || ctx.Err() != nil ||
 			!absentFromCompleteInstanceInventory(raw, disks.Project, disks.Zone, disks.Boot.ID, disks.Boot.Name) ||
 			!absentFromCompleteInstanceInventory(raw, disks.Project, disks.Zone, disks.Data.ID, disks.Data.Name) {

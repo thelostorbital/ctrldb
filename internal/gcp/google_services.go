@@ -168,10 +168,13 @@ func (t *googleServicesHTTP) RoundTrip(request *http.Request) (*http.Response, e
 		if json.Unmarshal(raw, &fields) != nil || fields == nil {
 			return nil, invalid
 		}
-		for _, value := range fields {
-			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		for key, value := range fields {
+			if (key != "services" && key != "nextPageToken") || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 				return nil, invalid
 			}
+		}
+		if !googleServiceRowsExactKeys(fields["services"]) {
+			return nil, invalid
 		}
 		for _, item := range page.Services {
 			if item == nil || item.Config == nil || item.Config.Name == "" || item.State != "ENABLED" || item.Parent != t.parent || item.Name != t.parent+"/services/"+item.Config.Name {
@@ -181,4 +184,35 @@ func (t *googleServicesHTTP) RoundTrip(request *http.Request) (*http.Response, e
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	return response, nil
+}
+
+// Check spelling at both row levels before protobuf decoding can discard aliases.
+// The existing typed decoder retains responsibility for values and nulls.
+func googleServiceRowsExactKeys(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	var rows []map[string]json.RawMessage
+	if json.Unmarshal(raw, &rows) != nil {
+		return false
+	}
+	for _, row := range rows {
+		for key := range row {
+			switch key {
+			case "name", "parent", "config", "state":
+			default:
+				return false
+			}
+		}
+		var config map[string]json.RawMessage
+		if json.Unmarshal(row["config"], &config) != nil {
+			return false
+		}
+		for key := range config {
+			if key != "name" {
+				return false
+			}
+		}
+	}
+	return true
 }

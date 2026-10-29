@@ -157,7 +157,7 @@ func (client *NetworkClient) deleteResource(
 // requireNoNAT refuses a router delete while any NAT is attached, because a
 // router delete would also remove a NAT this operation did not record.
 func (client *NetworkClient) requireNoNAT(ctx context.Context, expected expectedNetworkResource) error {
-	data, err := client.run(ctx, natObserveArguments(expected.command, expected.router), expected.resource.ID+" nats")
+	data, err := client.readSelectedNetworkObservation(ctx, expected, true)
 	if err != nil {
 		return err
 	}

@@ -9,11 +9,24 @@ import (
 )
 
 func (client *NetworkClient) readNetworkObservation(ctx context.Context, expected expectedNetworkResource) ([]byte, error) {
+	return client.readSelectedNetworkObservation(ctx, expected, false)
+}
+
+func (client *NetworkClient) readSelectedNetworkObservation(ctx context.Context, expected expectedNetworkResource, natsOnly bool) ([]byte, error) {
 	source := expected.resource.ID + " observe"
+	if natsOnly {
+		source = expected.resource.ID + " nats"
+		if expected.resource.Kind != bootstrap.ResourceRouter {
+			return nil, networkError(NetworkFailureInvalid, source)
+		}
+	}
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
 	if client.googleIdentity == nil || (expected.resource.Kind != bootstrap.ResourceNetwork && expected.resource.Kind != bootstrap.ResourceSubnetwork && expected.resource.Kind != bootstrap.ResourceRouter && expected.resource.Kind != bootstrap.ResourceNAT && expected.resource.Kind != bootstrap.ResourceFirewall) {
+		if natsOnly {
+			return client.run(ctx, natObserveArguments(expected.command, expected.router), source)
+		}
 		return client.run(ctx, expected.observeArguments(), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
@@ -25,7 +38,11 @@ func (client *NetworkClient) readNetworkObservation(ctx context.Context, expecte
 	}
 	target.ProjectNumber = identity.ProjectNumber
 	var raw []byte
-	switch expected.resource.Kind {
+	kind := expected.resource.Kind
+	if natsOnly {
+		kind = bootstrap.ResourceNAT
+	}
+	switch kind {
 	case bootstrap.ResourceNetwork:
 		raw, err = client.googleIdentity.namedNetworks(bounded, googleNamedNetworkTarget{Identity: target, Name: expected.resource.Name})
 	case bootstrap.ResourceFirewall:

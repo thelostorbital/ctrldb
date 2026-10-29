@@ -121,9 +121,8 @@ func (c *ReadClient) observeSubnetParent(ctx context.Context, parent networkSubm
 	if err != nil || !fresh() || (len(children) == 1 && common.projectNumber != children[0].proof.projectNumber) {
 		return fail()
 	}
-	operationArgs := globalArguments(common, "compute", "operations", "describe", parent.operationName, "--global", "--format=json("+submittedNetworkOperationFields+")")
 	readOperation := func() ([]byte, networkSubmissionWire, error) {
-		raw, err := c.run(ctx, "subnet parent operation", operationArgs)
+		raw, err := c.readGlobalOperation(ctx, common, parent.operationName)
 		if err != nil || !fresh() {
 			return nil, networkSubmissionWire{}, errNetworkInsert
 		}
@@ -143,7 +142,7 @@ func (c *ReadClient) observeSubnetParent(ctx context.Context, parent networkSubm
 		return fail()
 	}
 	for i := 0; i < 3; i++ {
-		raw, err := c.run(ctx, "subnet parent network", globalArguments(common, "compute", "networks", "describe", parent.networkID, "--format=json("+submittedNetworkFields+")"))
+		raw, err := c.readOriginalNetwork(ctx, common, parent.networkID)
 		if err != nil || !fresh() {
 			return fail()
 		}
@@ -158,7 +157,7 @@ func (c *ReadClient) observeSubnetParent(ctx context.Context, parent networkSubm
 		child := children[0].submission
 		childCommon := common
 		childCommon.region = child.target.Region
-		raw, err = c.run(ctx, "subnet parent child", globalArguments(childCommon, "compute", "networks", "subnets", "describe", child.subnetID, "--region="+child.target.Region, "--format=json("+submittedSubnetFields+")"))
+		raw, err = c.run(withFreshReads(ctx), "subnet parent child", globalArguments(childCommon, "compute", "networks", "subnets", "describe", child.subnetID, "--region="+child.target.Region, "--format=json("+submittedSubnetFields+")"))
 		if err != nil || !fresh() {
 			return fail()
 		}

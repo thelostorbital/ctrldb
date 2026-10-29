@@ -39,8 +39,12 @@ func networkRoutesArguments(expected expectedNetworkResource) []string {
 		"--filter=network=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID, networkRoutesFormat)
 }
 
+func (client *NetworkClient) readNetworkRouteInventory(ctx context.Context, expected expectedNetworkResource, source, invalidSource string) ([]byte, error) {
+	return client.readRouteInventory(ctx, expected, source, invalidSource, false)
+}
+
 func (client *NetworkClient) observeCreatedNetworkRoutes(ctx context.Context, expected expectedNetworkResource, creation NetworkCreationEvidence) ([]NetworkRouteEvidence, error) {
-	data, err := client.run(ctx, networkRoutesArguments(expected), expected.resource.ID+" routes")
+	data, err := client.readNetworkRouteInventory(ctx, expected, expected.resource.ID+" routes", expected.resource.ID+" automatic route inventory")
 	if err != nil {
 		return nil, err
 	}

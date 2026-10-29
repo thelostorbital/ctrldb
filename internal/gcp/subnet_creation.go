@@ -19,11 +19,18 @@ func subnetRoutesArguments(expected expectedNetworkResource) []string {
 }
 
 func (client *NetworkClient) readSubnetRouteInventory(ctx context.Context, expected expectedNetworkResource, source, invalidSource string) ([]byte, error) {
+	return client.readRouteInventory(ctx, expected, source, invalidSource, true)
+}
+
+func (client *NetworkClient) readRouteInventory(ctx context.Context, expected expectedNetworkResource, source, invalidSource string, subnet bool) ([]byte, error) {
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
 	if client.googleIdentity == nil {
-		return client.run(ctx, subnetRoutesArguments(expected), source)
+		if subnet {
+			return client.run(ctx, subnetRoutesArguments(expected), source)
+		}
+		return client.run(ctx, networkRoutesArguments(expected), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()
@@ -35,7 +42,12 @@ func (client *NetworkClient) readSubnetRouteInventory(ctx context.Context, expec
 	common := expected.command
 	common.projectNumber = identity.ProjectNumber
 	reader := &ReadClient{googleIdentity: client.googleIdentity, commandTimeout: client.commandTimeout}
-	raw, err := reader.readSubnetRoutes(bounded, common, networkProvider(common.project, "global", "networks", expected.vpc))
+	var raw []byte
+	if subnet {
+		raw, err = reader.readSubnetRoutes(bounded, common, networkProvider(common.project, "global", "networks", expected.vpc))
+	} else {
+		raw, err = reader.readNetworkRoutes(bounded, common, expected.resource.ProviderID)
+	}
 	if err != nil {
 		var process *googleSubnetRoutesProcessError
 		var read *ReadError

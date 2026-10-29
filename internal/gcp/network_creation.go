@@ -55,18 +55,21 @@ func (client *NetworkClient) createNetworkResource(ctx context.Context, expected
 	// mutation. Refuse an in-flight operation on this name or an existing route.
 	pending := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
 		"--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id,status)")
-	queries := [][]string{pending}
-	if expected.resource.Kind == bootstrap.ResourceNetwork {
-		queries = append(queries, networkRoutesArguments(expected))
+	source := expected.resource.ID + " creation evidence preflight"
+	data, err := client.run(ctx, pending, source)
+	if err != nil {
+		return nil, err
 	}
-	for _, args := range queries {
-		data, err := client.run(ctx, args, expected.resource.ID+" creation evidence preflight")
+	if !emptyNetworkInventory(data) {
+		return nil, networkError(NetworkFailureUnverified, source)
+	}
+	if expected.resource.Kind == bootstrap.ResourceNetwork {
+		data, err := client.readNetworkRouteInventory(ctx, expected, source, source)
 		if err != nil {
 			return nil, err
 		}
-		var empty []json.RawMessage
-		if err := decodeNetworkProviderJSON(data, &empty); err != nil || empty == nil || len(empty) != 0 {
-			return nil, networkError(NetworkFailureUnverified, expected.resource.ID+" creation evidence preflight")
+		if !emptyNetworkInventory(data) {
+			return nil, networkError(NetworkFailureUnverified, source)
 		}
 	}
 	var subnetBaseline []networkRouteWire
@@ -103,7 +106,7 @@ func (client *NetworkClient) createNetworkResource(ctx context.Context, expected
 	}
 	args := globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected),
 		"--filter=targetId="+item.ID+" AND operationType=insert", networkInsertionFormat)
-	data, err := client.run(ctx, args, expected.resource.ID+" insertion")
+	data, err = client.run(ctx, args, expected.resource.ID+" insertion")
 	if err != nil {
 		return nil, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" insertion observation", domain.MutationUnknown)
 	}

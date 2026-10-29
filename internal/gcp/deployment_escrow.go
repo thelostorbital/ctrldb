@@ -400,7 +400,14 @@ func (p *approvedPrivateNetwork) prepareEscrowSecret(ctx context.Context, common
 }
 
 func (p *approvedPrivateNetwork) escrowSecretAbsent(ctx context.Context, common commandContext, id string) error {
-	raw, err := p.owner.store.read.run(ctx, "escrow secret absence", globalArguments(common, "secrets", "list", "--format=json(name)"))
+	reader := p.owner.store.read
+	var raw []byte
+	var err error
+	if reader.googleIdentity != nil {
+		raw, err = reader.googleSecrets(ctx, common)
+	} else {
+		raw, err = reader.run(ctx, "escrow secret absence", globalArguments(common, "secrets", "list", "--format=json(name)"))
+	}
 	var rows []struct {
 		Name string `json:"name"`
 	}

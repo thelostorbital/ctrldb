@@ -70,6 +70,8 @@ func (c *ReadClient) observeSubnetRouteBaseline(ctx context.Context, target sdkS
 	if err != nil || !fresh() {
 		return fail()
 	}
+	var body provisionedSubnetBody
+	_ = json.Unmarshal(target.Body, &body)
 	result := submittedSubnetRouteBaseline{targetDigest: subnetRouteTargetDigest(target), projectNumber: common.projectNumber}
 	for i := 0; i < 3; i++ {
 		raw, err := c.readOriginalSubnetParent(ctx, common, target.NetworkID)
@@ -84,7 +86,7 @@ func (c *ReadClient) observeSubnetRouteBaseline(ctx context.Context, target sdkS
 		if i == 2 {
 			break
 		}
-		raw, err = c.run(ctx, "subnet baseline routes", submittedSubnetRouteArguments(common, target))
+		raw, err = c.readSubnetRoutes(ctx, common, body.Network)
 		if err != nil || !fresh() {
 			return fail()
 		}

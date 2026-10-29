@@ -279,7 +279,7 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 			user := strings.ReplaceAll(identityUserFixture, "operator@example.com", permissionTarget.Account)
 			reader, _ := identityReaderFixture(t, user, identityProjectFixture, 200)
 			base := reader.base
-			iamCalls, projectCalls, inventoryCalls, parentCalls := 0, 0, 0, 0
+			iamCalls, projectCalls, inventoryCalls, parentCalls, routeCalls := 0, 0, 0, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -297,6 +297,17 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 							raw = afterParent
 						}
 						return response(raw, 200)
+					}
+					if req.URL.Path == "/compute/v1/projects/example-project/global/routes" {
+						routeCalls++
+						if req.Method != "GET" || req.URL.Query().Get("fields") != googleSubnetRoutesProjection || req.URL.Query().Get("filter") != fictionalRouteFilter || routeCalls > 4 {
+							t.Fatal("unbound route inventory")
+						}
+						raw := routes
+						if routeCalls >= 3 {
+							raw = afterRoutes
+						}
+						return response(`{"items":`+raw+`}`, 200)
 					}
 					inventoryCalls++
 					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/aggregated/subnetworks" || req.URL.Query().Get("fields") != googleSubnetsProjection || req.URL.Query().Has("filter") || inventoryCalls > 2 {
@@ -387,20 +398,20 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 				if strings.Contains(call, "networks describe") {
 					parents++
 				}
-				if strings.Contains(call, " create ") || strings.Contains(call, " delete ") {
-					t.Fatal("mutation")
+				if strings.Contains(call, "routes list") || strings.Contains(call, " create ") || strings.Contains(call, " delete ") {
+					t.Fatal("mutation or legacy route fallback")
 				}
 			}
 			if (fault == "inventory drift" || fault == "inventory denied" || fault == "inventory cancel") && inventoryCalls != 2 {
 				t.Fatal("late inventory fault not exercised", inventoryCalls)
 			}
-			if (fault == "canceled" || fault == "invalid deadline" || fault == "invalid target") && (iamCalls != 0 || projectCalls != 0 || inventoryCalls != 0 || parentCalls != 0) {
+			if (fault == "canceled" || fault == "invalid deadline" || fault == "invalid target") && (iamCalls != 0 || projectCalls != 0 || inventoryCalls != 0 || parentCalls != 0 || routeCalls != 0) {
 				t.Fatal("invalid input dispatched native request")
 			}
 			if inventories != 0 || parents != 0 {
 				t.Fatal("legacy inventory fallback")
 			}
-			if (fault == "none" || fault == "no secondary") && (inventoryCalls != 2 || parentCalls != 6) {
+			if (fault == "none" || fault == "no secondary") && (inventoryCalls != 2 || parentCalls != 6 || routeCalls != 4) {
 				t.Fatal("missing brackets", inventories, parents)
 			}
 		})

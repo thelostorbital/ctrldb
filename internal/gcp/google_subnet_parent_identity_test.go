@@ -200,13 +200,20 @@ func TestGoogleSubnetParentBaseline(t *testing.T) {
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", submission.target.Account), identityProjectFixture, 200)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			base, parents := r.base, 0
+			base, parents, nativeRoutes := r.base, 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host == "cloudresourcemanager.googleapis.com" && fault == "late project" && parents == 3 {
 					return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
 				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if req.URL.Path == "/compute/v1/projects/example-project/global/routes" {
+					nativeRoutes++
+					if req.URL.Query().Get("fields") != googleSubnetRoutesProjection || req.URL.Query().Get("filter") != fictionalRouteFilter {
+						t.Fatal("wrong route scope")
+					}
+					return inheritedRoleHTTPResponse(req, `{"items":`+routes+`}`, 200), nil
 				}
 				parents++
 				if req.URL.Query().Get("fields") != submittedSubnetParentFields || req.URL.Path != "/compute/v1/projects/example-project/global/networks/2001" || req.Method != "GET" {
@@ -248,7 +255,7 @@ func TestGoogleSubnetParentBaseline(t *testing.T) {
 					routeReads++
 				}
 			}
-			if routeReads != 2 {
+			if routeReads != 0 || nativeRoutes != 2 {
 				t.Fatal("route brackets reused", routeReads)
 			}
 		})

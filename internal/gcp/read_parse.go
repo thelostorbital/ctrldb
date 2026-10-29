@@ -475,7 +475,7 @@ func (client *ReadClient) readBuckets(ctx context.Context, command commandContex
 }
 
 func (client *ReadClient) readSecrets(ctx context.Context, command commandContext) ([]observation.Resource, error) {
-	data, err := client.run(ctx, schemaSecrets, globalArguments(command, "secrets", "list", "--format=json(name)"))
+	data, err := client.googleSecrets(ctx, command)
 	if err != nil {
 		return nil, err
 	}

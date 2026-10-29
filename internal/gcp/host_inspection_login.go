@@ -126,7 +126,7 @@ func (c *ReadClient) readHostInspectionLogin(ctx context.Context, h *hostInspect
 		return hostInspectionLoginAdmission{}, err
 	}
 	s := h.source
-	common := commandContext{account: s.inputs.Account, project: s.inputs.Project, zone: s.host.Zone}
+	common := commandContext{account: s.inputs.Account, project: s.inputs.Project, projectNumber: s.number, zone: s.host.Zone}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
 	// Both identity and full-instance passes must reach the provider.
 	return observeHostInspectionLogin(withFreshReads(ctx), h, a, c.clock, min(c.evidenceTTL, time.Minute), growthLoginReads{
@@ -136,7 +136,7 @@ func (c *ReadClient) readHostInspectionLogin(ctx context.Context, h *hostInspect
 			return identity.projectNumber, err
 		},
 		instance: func(ctx context.Context) ([]byte, error) {
-			return c.run(ctx, "inspection login original VM", hostDiskArguments(common, "instances", s.host.Instance.ID, instanceReadbackProjection))
+			return c.readOriginalInstance(ctx, common, s.host.Zone, s.host.Instance.ID)
 		},
 		permission: func(ctx context.Context, t sdkIAMContextTarget) ([]byte, error) {
 			// Never reuse earlier IAM evaluations for signing admission.

@@ -79,7 +79,7 @@ func (client *NetworkClient) requireNoSubnetDependents(ctx context.Context, expe
 }
 
 func (client *NetworkClient) requireNoSubnetWorkloads(ctx context.Context, expected expectedNetworkResource) error {
-	data, err := client.run(ctx, globalArguments(expected.command, "compute", "instances", "list", "--format=json(id,networkInterfaces[].subnetwork)"), "subnet workload dependencies")
+	data, err := client.readWorkloadInventory(ctx, expected, true)
 	if err != nil {
 		return err
 	}

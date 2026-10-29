@@ -8,12 +8,20 @@ import (
 )
 
 func (client *NetworkClient) readFirewallWorkloads(ctx context.Context, expected expectedNetworkResource) ([]byte, error) {
-	source := "firewall workload dependencies"
+	return client.readWorkloadInventory(ctx, expected, false)
+}
+
+func (client *NetworkClient) readWorkloadInventory(ctx context.Context, expected expectedNetworkResource, subnet bool) ([]byte, error) {
+	kind, format := "firewall", "--format=json(id,networkInterfaces[].network)"
+	if subnet {
+		kind, format = "subnet", "--format=json(id,networkInterfaces[].subnetwork)"
+	}
+	source := kind + " workload dependencies"
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
 	if client.googleIdentity == nil {
-		return client.run(ctx, globalArguments(expected.command, "compute", "instances", "list", "--format=json(id,networkInterfaces[].network)"), source)
+		return client.run(ctx, globalArguments(expected.command, "compute", "instances", "list", format), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()
@@ -23,12 +31,12 @@ func (client *NetworkClient) readFirewallWorkloads(ctx context.Context, expected
 		return nil, networkError(NetworkFailureProcess, source)
 	}
 	target.ProjectNumber = identity.ProjectNumber
-	raw, err := client.googleIdentity.firewallWorkloads(bounded, target)
+	raw, err := client.googleIdentity.workloadInventory(bounded, target, subnet)
 	if err != nil {
 		var process *googleFirewallWorkloadsProcessError
 		var read *ReadError
 		if bounded.Err() == nil && !errors.As(err, &process) && errors.As(err, &read) && read.kind == ReadFailureSchema {
-			return nil, networkError(NetworkFailureSchema, "firewall workload inventory")
+			return nil, networkError(NetworkFailureSchema, kind+" workload inventory")
 		}
 		return nil, networkError(NetworkFailureProcess, source)
 	}

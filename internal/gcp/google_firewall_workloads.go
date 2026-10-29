@@ -23,11 +23,18 @@ import (
 
 const googleFirewallWorkloadsProjection = "items/*(instances(id,networkInterfaces(network)),warning(code)),nextPageToken,warning(code),unreachables"
 
+const googleSubnetWorkloadsProjection = "items/*(instances(id,networkInterfaces(subnetwork)),warning(code)),nextPageToken,warning(code),unreachables"
+
 func googleFirewallWorkloadsFailure() error {
 	return &ReadError{kind: ReadFailureSchema, source: "firewall workload inventory"}
 }
 
 func (r *googleIdentityReader) firewallWorkloads(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+	return r.workloadInventory(ctx, target, false)
+}
+
+// Select the existing firewall or subnet projection before dispatch.
+func (r *googleIdentityReader) workloadInventory(ctx context.Context, target googleIdentityTarget, subnet bool) ([]byte, error) {
 	creds, err := r.identityCredentials(ctx, target)
 	if err != nil {
 		return nil, err
@@ -38,7 +45,7 @@ func (r *googleIdentityReader) firewallWorkloads(ctx context.Context, target goo
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleFirewallWorkloadsHTTP{base: r.base, project: identity.Project}
+	transport := &googleFirewallWorkloadsHTTP{base: r.base, project: identity.Project, subnet: subnet}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -104,10 +111,10 @@ type googleFirewallWorkloadsPage struct {
 	Unreachables  []string                                 `json:"unreachables"`
 }
 
-func parseGoogleFirewallWorkloads(raw []byte) ([]json.RawMessage, bool) {
+func parseGoogleFirewallWorkloads(raw []byte, subnet bool) ([]json.RawMessage, bool) {
 	var page googleFirewallWorkloadsPage
 	var tree map[string]any
-	if decodeNetworkProviderJSON(raw, &page) != nil || len(page.Unreachables) != 0 || json.Unmarshal(raw, &tree) != nil || tree == nil || !validGoogleFirewallWorkloadsKeys(tree) {
+	if decodeNetworkProviderJSON(raw, &page) != nil || len(page.Unreachables) != 0 || json.Unmarshal(raw, &tree) != nil || tree == nil || !validGoogleFirewallWorkloadsKeys(tree, subnet) {
 		return nil, false
 	}
 	values := make([]json.RawMessage, 0)
@@ -120,7 +127,8 @@ func parseGoogleFirewallWorkloads(raw []byte) ([]json.RawMessage, bool) {
 			var item struct {
 				ID         string `json:"id"`
 				Interfaces []struct {
-					Network string `json:"network"`
+					Network    string `json:"network"`
+					Subnetwork string `json:"subnetwork"`
 				} `json:"networkInterfaces"`
 			}
 			var fields map[string]json.RawMessage
@@ -138,7 +146,7 @@ func parseGoogleFirewallWorkloads(raw []byte) ([]json.RawMessage, bool) {
 	return values, page.Warning == nil || (page.Warning.Code == "NO_RESULTS_ON_PAGE" && len(values) == 0)
 }
 
-func validGoogleFirewallWorkloadsKeys(value any) bool {
+func validGoogleFirewallWorkloadsKeys(value any, subnet bool) bool {
 	if value == nil {
 		return false
 	}
@@ -146,20 +154,24 @@ func validGoogleFirewallWorkloadsKeys(value any) bool {
 	case map[string]any:
 		for key, child := range v {
 			switch key {
-			case "items", "nextPageToken", "warning", "unreachables", "instances", "id", "code", "networkInterfaces", "network":
+			case "items", "nextPageToken", "warning", "unreachables", "instances", "id", "code", "networkInterfaces":
+			case "network", "subnetwork":
+				if (key == "subnetwork") != subnet {
+					return false
+				}
 			default:
 				zone := strings.TrimPrefix(key, "zones/")
 				if key != "zones/"+zone || !networkNamePattern.MatchString(zone) {
 					return false
 				}
 			}
-			if !validGoogleFirewallWorkloadsKeys(child) {
+			if !validGoogleFirewallWorkloadsKeys(child, subnet) {
 				return false
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if !validGoogleFirewallWorkloadsKeys(child) {
+			if !validGoogleFirewallWorkloadsKeys(child, subnet) {
 				return false
 			}
 		}
@@ -176,6 +188,7 @@ type googleFirewallWorkloadsHTTP struct {
 	bytes            int64
 	items            []json.RawMessage
 	receivedEvidence bool
+	subnet           bool
 }
 
 func (t *googleFirewallWorkloadsHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -195,6 +208,9 @@ func (t *googleFirewallWorkloadsHTTP) RoundTrip(request *http.Request) (*http.Re
 	}
 	projected := request.Clone(request.Context())
 	query.Set("fields", googleFirewallWorkloadsProjection)
+	if t.subnet {
+		query.Set("fields", googleSubnetWorkloadsProjection)
+	}
 	projected.URL.RawQuery = query.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
@@ -211,7 +227,7 @@ func (t *googleFirewallWorkloadsHTTP) RoundTrip(request *http.Request) (*http.Re
 	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		t.receivedEvidence = true
-		items, ok := parseGoogleFirewallWorkloads(raw)
+		items, ok := parseGoogleFirewallWorkloads(raw, t.subnet)
 		if !ok {
 			return nil, invalid
 		}

@@ -72,7 +72,7 @@ func (r *googleIdentityReader) instances(ctx context.Context, target googleIdent
 	if err != nil {
 		return nil, googleInstancesFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	// No filter, partial-success opt-in, default retry, or new timeout. Every
 	// page belongs to the same verified project and caller-bounded operation.
 	pages := client.AggregatedList(ctx, &computepb.AggregatedListInstancesRequest{Project: identity.Project}, gax.WithRetry(func() gax.Retryer { return nil }))
@@ -147,9 +147,10 @@ func validGoogleInstancePage(raw []byte, project string) bool {
 	if decodeVersionJSON(raw, &page) != nil || len(page.Unreachables) != 0 {
 		return false
 	}
-	// Explicit null in a projected structure must not become absent evidence.
+	// Neither null nor aliased keys may become absent evidence when the
+	// generated decoder normalizes or discards provider fields.
 	var tree any
-	if json.Unmarshal(raw, &tree) != nil || !googleInstanceNonNull(tree) {
+	if json.Unmarshal(raw, &tree) != nil || !googleInstanceProjectionKeys(tree) {
 		return false
 	}
 	count := 0
@@ -174,20 +175,28 @@ func validGoogleInstancePage(raw []byte, project string) bool {
 	return page.Warning == nil || (page.Warning.Code == "NO_RESULTS_ON_PAGE" && count == 0)
 }
 
-func googleInstanceNonNull(value any) bool {
+func googleInstanceProjectionKeys(value any) bool {
 	if value == nil {
 		return false
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		for _, field := range v {
-			if !googleInstanceNonNull(field) {
+		for key, field := range v {
+			switch key {
+			case "items", "nextPageToken", "warning", "code", "unreachables", "instances", "name", "zone", "selfLink":
+			default:
+				zone := strings.TrimPrefix(key, "zones/")
+				if key != "zones/"+zone || !networkNamePattern.MatchString(zone) {
+					return false
+				}
+			}
+			if !googleInstanceProjectionKeys(field) {
 				return false
 			}
 		}
 	case []any:
 		for _, field := range v {
-			if !googleInstanceNonNull(field) {
+			if !googleInstanceProjectionKeys(field) {
 				return false
 			}
 		}

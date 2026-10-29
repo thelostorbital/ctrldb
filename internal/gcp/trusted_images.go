@@ -51,8 +51,7 @@ func (c *ReadClient) ObserveTrustedImagePolicy(ctx context.Context, account, pro
 	}
 	var original []byte
 	for pass := 0; pass < 2; pass++ {
-		args := append(globalArguments(common, "resource-manager", "org-policies", "describe", "compute.trustedImageProjects"), "--effective", "--format=json")
-		raw, err := c.run(ctx, "trusted image policy", args)
+		raw, err := c.readTrustedImagePolicy(ctx, common)
 		if err != nil {
 			return TrustedImagePolicy{}, err
 		}

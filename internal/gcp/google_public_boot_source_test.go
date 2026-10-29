@@ -28,17 +28,28 @@ func TestGooglePublicBootSourceFinalImageBracket(t *testing.T) {
 				scriptResponse(t, sdk, trustedImagesCommand, strings.Replace(trustedImagesAllow, "ALLOW", "DENY", 1), 0)
 			}
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", request.Account), identityProjectFixture, 200)
-			base, calls := r.base, 0
+			base, calls, policies := r.base, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			at := fixedClock()
 			c.clock = func() time.Time { return at }
 			policyObserved := func() bool {
-				return strings.Contains(strings.Join(commandLog(t, sdk), "\n"), "resource-manager org-policies describe")
+				return policies > 0
 			}
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.Path, ":getEffectiveOrgPolicy") {
+					policies++
+					if calls != 3 {
+						t.Fatal("policy outside image brackets")
+					}
+					raw := trustedImagesAllow
+					if fault == "policy denied" {
+						raw = strings.Replace(raw, "ALLOW", "DENY", 1)
+					}
+					return inheritedRoleHTTPResponse(req, raw, 200), nil
+				}
 				if req.URL.Host != "compute.googleapis.com" {
-					if fault == "identity" && req.URL.Host == "www.googleapis.com" && policyObserved() {
+					if fault == "identity" && req.URL.Host == "www.googleapis.com" && policies == 2 {
 						return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityUserFixture, "operator@", "foreign@"), 200), nil
 					}
 					return base.RoundTrip(req)
@@ -97,8 +108,16 @@ func TestGooglePublicBootSourceFinalImageBracket(t *testing.T) {
 			if calls != want {
 				t.Fatal("missing or retried bracket", calls)
 			}
-			if strings.Contains(strings.Join(commandLog(t, sdk), "\n"), "compute images") {
-				t.Fatal("image legacy fallback")
+			wantPolicies := 2
+			if fault == "policy denied" {
+				wantPolicies = 1
+			}
+			if policies != wantPolicies {
+				t.Fatal("policy observations reused", policies)
+			}
+			log := strings.Join(commandLog(t, sdk), "\n")
+			if strings.Contains(log, "compute images") || strings.Contains(log, "resource-manager org-policies") {
+				t.Fatal("legacy fallback")
 			}
 		})
 	}

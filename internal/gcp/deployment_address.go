@@ -26,7 +26,7 @@ func (p *approvedPrivateNetwork) addressDependenciesUncached(ctx context.Context
 		return nil, errAddressInsert
 	}
 	p.stage = "address dependency original operation read"
-	raw, err := c.run(ctx, "address original router operation", globalArguments(common, "compute", "operations", "describe", p.routerSubmission.operationName, "--region="+p.routerTarget.Region, "--format=json("+submittedNetworkOperationFields+",region)"))
+	raw, err := c.readRegionalOperation(ctx, common, p.routerSubmission.operationName)
 	var current, original routerSubmissionWire
 	if err != nil || decodeNetworkProviderJSON(raw, &current) != nil || json.Unmarshal(p.routerOperation, &original) != nil {
 		return nil, errAddressInsert

@@ -91,15 +91,8 @@ func (p *approvedPrivateNetwork) PrepareAddress(ctx context.Context, scope contr
 	if err != nil || !permissions.granted() {
 		return nil, time.Time{}, errAddressInsert
 	}
-	for _, args := range [][]string{
-		globalArguments(common, "compute", "addresses", "list", "--regions="+r.Region, exactNameFilter(body.Name), "--format=json(id,name,selfLink)"),
-		globalArguments(common, "compute", "operations", "list", "--regions="+r.Region, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+r.Project+"/regions/"+r.Region+"/addresses/"+body.Name+" AND status!=DONE", "--format=json(id,status)"),
-	} {
-		found, readErr := c.run(ctx, "address absence", args)
-		var items []json.RawMessage
-		if readErr != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
-			return nil, time.Time{}, errAddressInsert
-		}
+	if err := c.requireAddressAbsence(ctx, common, r.Region, body.Name); err != nil {
+		return nil, time.Time{}, err
 	}
 	after, err := p.addressDependencies(ctx, until)
 	if err != nil || !bytes.Equal(before, after) {
@@ -177,4 +170,23 @@ func (p *approvedPrivateNetwork) VerifyAddress(ctx context.Context, r provision.
 		p.stage = "address durable completion"
 	}
 	return raw, err
+}
+
+// requireAddressAbsence retains the ordered resource and pending-operation checks
+// before preparation can authorize an address insertion.
+func (c *ReadClient) requireAddressAbsence(ctx context.Context, common commandContext, region, name string) error {
+	reads := []func() ([]byte, error){
+		func() ([]byte, error) { return c.readAddressAbsence(ctx, common, region, name) },
+		func() ([]byte, error) {
+			return c.run(ctx, "address absence", globalArguments(common, "compute", "operations", "list", "--regions="+region, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+common.project+"/regions/"+region+"/addresses/"+name+" AND status!=DONE", "--format=json(id,status)"))
+		},
+	}
+	for _, read := range reads {
+		found, err := read()
+		var items []json.RawMessage
+		if err != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
+			return errAddressInsert
+		}
+	}
+	return nil
 }

@@ -15,7 +15,7 @@ import (
 
 func TestGoogleAddressPermissionsConnected(t *testing.T) {
 	fastGoogleContextQuota(t)
-	for _, fault := range []string{"none", "denied", "unknown", "second matrix drift", "tuple", "missing boundary", "duplicate", "quota", "unavailable", "expired", "clock reversed", "canceled", "deadline", "identity", "final identity", "invalid", "parent denied", "parent unknown", "not enforced", "row ordering", "wrong region", "second parent failure", "generic create", "foreign subnet"} {
+	for _, fault := range []string{"none", "denied", "unknown", "second matrix drift", "tuple", "tuple alias", "context alias", "state alias", "missing boundary", "duplicate", "quota", "unavailable", "expired", "clock reversed", "canceled", "deadline", "identity", "final identity", "invalid", "parent denied", "parent unknown", "not enforced", "row ordering", "wrong region", "second parent failure", "generic create", "foreign subnet"} {
 		t.Run(fault, func(t *testing.T) {
 			now := fixedClock()
 			target, expected := addressPermissionsFixture(t)
@@ -84,6 +84,12 @@ func TestGoogleAddressPermissionsConnected(t *testing.T) {
 					raw = strings.ReplaceAll(raw, "/subnetworks/3001", "/subnetworks/3999")
 				case "tuple":
 					raw = strings.ReplaceAll(raw, `compute.subnetworks"`, `compute.googleapis.com/Subnetwork"`)
+				case "tuple alias":
+					raw = strings.Replace(raw, `"accessTuple":`, `"ACCESSTUPLE":`, 1)
+				case "context alias":
+					raw = strings.Replace(raw, `"conditionContext":`, `"CONDITIONCONTEXT":`, 1)
+				case "state alias":
+					raw = strings.Replace(raw, `"overallAccessState":`, `"OVERALLACCESSSTATE":`, 1)
 				case "missing boundary":
 					raw = strings.ReplaceAll(raw, `"principalAccessBoundaryAccessState":"PAB_ACCESS_STATE_ALLOWED"`, ``)
 				case "duplicate":

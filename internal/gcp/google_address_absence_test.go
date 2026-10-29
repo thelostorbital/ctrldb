@@ -13,7 +13,7 @@ import (
 )
 
 func TestGoogleAddressAbsence(t *testing.T) {
-	for _, fault := range []string{"none", "legacy", "pages", "existing", "late existing", "late denied", "denied", "absent", "quota", "transient", "malformed", "null", "null items", "duplicate", "wrong projection", "warning", "cycle", "oversized", "canceled", "deadline", "project", "name", "pending", "late pending", "pending denied", "pending malformed"} {
+	for _, fault := range []string{"none", "legacy", "pages", "existing", "late existing", "late denied", "denied", "absent", "quota", "transient", "malformed", "null", "null items", "duplicate", "wrong projection", "items alias", "token alias", "warning alias", "code alias", "id alias", "name alias", "selfLink alias", "warning", "cycle", "oversized", "canceled", "deadline", "project", "name", "pending", "late pending", "pending denied", "pending malformed"} {
 		t.Run(fault, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			c, _, sdk := googleSnapshotClientFixture(t, r)
@@ -125,6 +125,20 @@ func TestGoogleAddressAbsence(t *testing.T) {
 					raw = `{"items":[],"items":[]}`
 				case "wrong projection":
 					raw = `{"items":[{"network":"foreign"}]}`
+				case "items alias":
+					raw = `{"ITEMS":[]}`
+				case "token alias":
+					raw = `{"NEXTPAGETOKEN":"next"}`
+				case "warning alias":
+					raw = `{"WARNING":{"code":"NO_RESULTS_ON_PAGE"}}`
+				case "code alias":
+					raw = `{"warning":{"CODE":"NO_RESULTS_ON_PAGE"}}`
+				case "id alias":
+					raw = `{"items":[{"ID":"5001"}]}`
+				case "name alias":
+					raw = `{"items":[{"NAME":"example-address"}]}`
+				case "selfLink alias":
+					raw = `{"items":[{"SELFLINK":"foreign"}]}`
 				case "warning":
 					raw = `{"warning":{"code":"UNREACHABLE"}}`
 				case "cycle":

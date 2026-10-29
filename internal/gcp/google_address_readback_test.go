@@ -35,13 +35,19 @@ func originalAddressFixture(t *testing.T) (addressSubmission, []byte, []byte) {
 func TestGoogleOriginalAddressCanonicalAndFresh(t *testing.T) {
 	var baseline []byte
 	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "late ID", "late fingerprint", "late user", "late unknown", "late duplicate", "late malformed", "late denied", "dependencies", "expired", "canceled"} {
+		for _, fault := range []string{"none", "late ID", "late id alias", "late users alias", "late fingerprint alias", "late fingerprint", "late user", "late unknown", "late duplicate", "late malformed", "late denied", "dependencies", "expired", "canceled"} {
 			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
 				s, good, op := originalAddressFixture(t)
 				second := string(good)
 				switch fault {
 				case "late ID":
 					second = strings.Replace(second, `"id":"5001"`, `"id":"5999"`, 1)
+				case "late id alias":
+					second = strings.Replace(second, `"id":`, `"ID":`, 1)
+				case "late users alias":
+					second = strings.TrimSuffix(second, "}") + `,"USERS":[]}`
+				case "late fingerprint alias":
+					second = strings.Replace(second, `"labelFingerprint":`, `"LABELFINGERPRINT":`, 1)
 				case "late fingerprint":
 					second = strings.Replace(second, `"labelFingerprint":"AQAB"`, `"labelFingerprint":"ACAB"`, 1)
 				case "late user":

@@ -34,7 +34,7 @@ func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context,
 		}
 		rows = nil
 		p.stage = "network dependency original operation"
-		raw, err := c.run(ctx, "router original parent operation", globalArguments(common, "compute", "operations", "describe", p.parent.operationName, "--global", "--format=json("+submittedNetworkOperationFields+")"))
+		raw, err := c.readGlobalOperation(ctx, common, p.parent.operationName)
 		if err != nil {
 			return nil, err
 		}
@@ -81,7 +81,7 @@ func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context,
 			paths = append(paths, "projects/"+s.target.Project+"/regions/"+s.target.Region+"/subnetworks/"+s.subnetName)
 		}
 		p.stage = "network dependency numeric readback"
-		raw, err = c.run(ctx, "router original network", globalArguments(common, "compute", "networks", "describe", p.parent.networkID, "--format=json("+submittedNetworkFields+")"))
+		raw, err = c.readOriginalNetwork(ctx, common, p.parent.networkID)
 		if err != nil {
 			return nil, err
 		}

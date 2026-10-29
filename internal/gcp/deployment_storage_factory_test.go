@@ -533,6 +533,11 @@ type deploymentApplySDKFixture struct {
 }
 
 func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostFixture, faults []string, apply func(*testing.T, deploymentApplySDKFixture)) {
+	runApprovedStorageFactoryWithNetwork(t, artifacts, faults, apply, nil)
+}
+
+// A network observer test obtains actual controller custody before selecting its read adapter.
+func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHostFixture, faults []string, apply func(*testing.T, deploymentApplySDKFixture), owned func(*testing.T, *approvedDeploymentOwnership, *storageFactorySDKState, string)) {
 	var executor *provision.HostExecutorReview
 	if artifacts != nil {
 		executor = &artifacts.Review
@@ -718,7 +723,11 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 							// admission. Setup speed must not determine this boundary.
 							time.Sleep(time.Until(at.Add(time.Minute + time.Millisecond)))
 						}
-						verifyPrivateNetworkFactory(t, ownership, &state, path, fault)
+						if owned != nil {
+							owned(t, ownership, &state, path)
+						} else {
+							verifyPrivateNetworkFactory(t, ownership, &state, path, fault)
+						}
 						if fault == "network-instance-access-install" {
 							raw, err := os.ReadFile(path)
 							if err != nil || json.Unmarshal(raw, &state) != nil {

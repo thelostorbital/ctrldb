@@ -56,7 +56,7 @@ func (c *ReadClient) observeOriginalNetworkDeletion(ctx context.Context, submiss
 			read     func() ([]byte, error)
 		}{
 			{submission.target.NetworkID, networkName, &result.networkInventory, func() ([]byte, error) {
-				return c.run(ctx, "numeric network deletion network inventory", globalArguments(common, "compute", "networks", "list", "--format=json(id,name)"))
+				return c.readCompleteNetworkInventory(ctx, common)
 			}},
 			{routeID, routeName, &result.routeInventory, func() ([]byte, error) { return c.readCompleteRouteInventory(ctx, common) }},
 		} {

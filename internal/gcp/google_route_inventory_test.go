@@ -179,6 +179,9 @@ func TestGoogleRouteDeletionReadbackPreservesPartialOperation(t *testing.T) {
 				if strings.Contains(req.URL.Path, "/operations/") {
 					return inheritedRoleHTTPResponse(req, string(done), 200), nil
 				}
+				if req.URL.Path == "/compute/v1/projects/example-project/global/networks" {
+					return inheritedRoleHTTPResponse(req, `{}`, 200), nil
+				}
 				routeReads++
 				if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/global/routes" || req.URL.Query().Get("fields") != googleRouteInventoryProjection {
 					t.Fatal("wrong route readback")

@@ -84,6 +84,12 @@ func TestGoogleClaimedCleanupIdentity(t *testing.T) {
 							}
 							return inheritedRoleHTTPResponse(req, `{}`, 200), nil
 						}
+						if req.URL.Path == "/compute/v1/projects/example-project/global/networks" {
+							if kind != bootstrap.IntentNetwork || req.Method != "GET" || req.URL.Query().Get("fields") != googleNetworkInventoryProjection {
+								t.Fatal("unbound cleanup network inventory")
+							}
+							return inheritedRoleHTTPResponse(req, `{}`, 200), nil
+						}
 						operations++
 						scope := "/global/"
 						if kind == bootstrap.IntentSubnet {

@@ -51,6 +51,42 @@ func ancestryIdentity() googleIdentityTarget {
 	return googleIdentityTarget{Account: "operator@example.com", Project: "example-project", ProjectNumber: "123456789"}
 }
 
+func TestGoogleAncestryExactKeys(t *testing.T) {
+	for _, key := range []string{"ancestor", "resourceId", "id", "type"} {
+		for _, mode := range []string{"alias", "mixed", "conflicting"} {
+			t.Run(key+"/"+mode, func(t *testing.T) {
+				alias := strings.ToUpper(key)
+				needle := `"` + key + `":`
+				replacement := `"` + alias + `":`
+				if mode != "alias" {
+					value := `null`
+					if mode == "mixed" {
+						switch key {
+						case "ancestor":
+							value = googleAncestryFixture[len(`{"ancestor":`) : len(googleAncestryFixture)-1]
+						case "resourceId":
+							value = `{"id":"example-project","type":"project"}`
+						case "id":
+							value = `"example-project"`
+						case "type":
+							value = `"project"`
+						}
+					}
+					replacement = needle + value + `,` + replacement
+				}
+				raw := strings.Replace(googleAncestryFixture, needle, replacement, 1)
+				r, calls := ancestryReaderFixture(t, []string{raw}, nil)
+				c := &ReadClient{googleIdentity: r, commandTimeout: time.Second}
+				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+				got, err := c.readProjectAncestry(context.Background(), common, "test")
+				if err == nil || len(got) != 0 || *calls != 1 {
+					t.Fatal("noncanonical ancestry key accepted", err)
+				}
+			})
+		}
+	}
+}
+
 func TestGoogleAncestryPreservesFullHierarchyAndCanonicalOrder(t *testing.T) {
 	for _, raw := range []string{googleAncestryFixture, strings.Replace(googleAncestryFixture, "example-project", "123456789", 1), `{"ancestor":[{"resourceId":{"id":"example-project","type":"project"}}]}`} {
 		t.Run("hierarchy", func(t *testing.T) {

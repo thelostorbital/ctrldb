@@ -71,7 +71,7 @@ func (r *googleIdentityReader) snapshots(ctx context.Context, target googleIdent
 	if err != nil {
 		return nil, googleSnapshotsFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	// No filter, partial-success opt-in, default retry, or new timeout. Every
 	// page belongs to the same verified project and caller-bounded operation.
 	pages := client.List(ctx, &computepb.ListSnapshotsRequest{Project: identity.Project}, gax.WithRetry(func() gax.Retryer { return nil }))
@@ -125,7 +125,7 @@ type googleSnapshotsHTTP struct {
 }
 
 func (t *googleSnapshotsHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google snapshots transport rejected")
+	invalid := errors.New("google snapshots transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/global/snapshots" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {
 		return nil, invalid
@@ -145,12 +145,12 @@ func (t *googleSnapshotsHTTP) RoundTrip(request *http.Request) (*http.Response, 
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid
@@ -175,6 +175,9 @@ func (t *googleSnapshotsHTTP) RoundTrip(request *http.Request) (*http.Response, 
 				return nil, invalid
 			}
 		}
+		if !googleSnapshotListExactKeys(fields) {
+			return nil, invalid
+		}
 		if page.Warning != nil && (page.Warning.Code != "NO_RESULTS_ON_PAGE" || len(page.Items) != 0) {
 			return nil, invalid
 		}
@@ -186,4 +189,39 @@ func (t *googleSnapshotsHTTP) RoundTrip(request *http.Request) (*http.Response, 
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	return response, nil
+}
+
+// Keep raw field names intact until their exact spelling is validated. The
+// typed decoder above remains responsible for duplicate, shape and value checks.
+func googleSnapshotListExactKeys(fields map[string]json.RawMessage) bool {
+	for key := range fields {
+		if key != "items" && key != "nextPageToken" && key != "warning" {
+			return false
+		}
+	}
+	if raw := fields["warning"]; len(raw) > 0 {
+		var warning map[string]json.RawMessage
+		if json.Unmarshal(raw, &warning) != nil {
+			return false
+		}
+		for key := range warning {
+			if key != "code" {
+				return false
+			}
+		}
+	}
+	if raw := fields["items"]; len(raw) > 0 {
+		var rows []map[string]json.RawMessage
+		if json.Unmarshal(raw, &rows) != nil {
+			return false
+		}
+		for _, row := range rows {
+			for key := range row {
+				if key != "name" && key != "selfLink" {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }

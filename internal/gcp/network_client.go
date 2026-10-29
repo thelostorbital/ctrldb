@@ -463,7 +463,7 @@ func (client *NetworkClient) observe(ctx context.Context, expected expectedNetwo
 	if expected.resource.Kind == bootstrap.ResourceNAT && !validNetworkID(expected.parentIncarnationID) {
 		return networkObservation{}, networkError(NetworkFailureTarget, "NAT parent identity missing")
 	}
-	data, err := client.run(ctx, expected.observeArguments(), expected.resource.ID+" observe")
+	data, err := client.readNetworkObservation(ctx, expected)
 	if err != nil {
 		return networkObservation{}, err
 	}

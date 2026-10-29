@@ -26,14 +26,14 @@ func TestGoogleNetworkRouteClientCreationCustody(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			var script []networkFakeStep
 			for i, step := range createScript(intent.Kind) {
-				if i != 1 && i != 2 && i != 4 && i != 5 {
+				if i == 3 {
 					script = append(script, step)
 				}
 			}
 			c, fake := testNetworkClient(t, script...)
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 			c.googleIdentity = r
-			base, calls := r.base, 0
+			base, calls, networkCalls := r.base, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "canceled" {
@@ -45,6 +45,17 @@ func TestGoogleNetworkRouteClientCreationCustody(t *testing.T) {
 				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/networks") {
+					networkCalls++
+					rows := "[]"
+					if networkCalls == 2 {
+						rows = presentNetwork
+					}
+					if networkCalls > 2 {
+						t.Fatal("network observation retried")
+					}
+					return inheritedRoleHTTPResponse(req, `{"items":`+rows+`}`, 200), nil
 				}
 				if strings.HasSuffix(req.URL.Path, "/operations") {
 					if strings.HasPrefix(req.URL.Query().Get("filter"), "(targetId eq ") {

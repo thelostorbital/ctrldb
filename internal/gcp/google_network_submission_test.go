@@ -14,7 +14,7 @@ import (
 )
 
 func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
-	for _, fault := range []string{"none", "first denied", "late id", "late target", "late name", "late denied", "late malformed", "late cancel", "late expiry", "network denied", "tampered"} {
+	for _, fault := range []string{"none", "first denied", "late id", "late target", "late name", "late denied", "late malformed", "late cancel", "late expiry", "network denied", "second network drift", "third network drift", "tampered"} {
 		t.Run(fault, func(t *testing.T) {
 			s, op, network := submittedNetworkFixture(t)
 			routes := strings.ReplaceAll(networkRoutesFixture(), "ctrldb-test-vpc", s.networkName)
@@ -37,7 +37,7 @@ func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
 			}
 			c, sdk := makeClient()
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
-			base, calls := r.base, 0
+			base, calls, networkCalls := r.base, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			now := fixedClock()
@@ -45,6 +45,21 @@ func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.Contains(req.URL.Path, "/networks/") {
+					networkCalls++
+					if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/global/networks/2001" || req.URL.Query().Get("fields") != googleOriginalNetworkFields {
+						t.Fatal("wrong numeric network request")
+					}
+					raw, status := network, 200
+					if fault == "network denied" {
+						status = 403
+						raw = `{"error":{"message":"SYNTHETIC_SECRET"}}`
+					}
+					if (fault == "second network drift" && networkCalls == 2) || (fault == "third network drift" && networkCalls == 3) {
+						raw = strings.Replace(raw, `"id":"2001"`, `"id":"2999"`, 1)
+					}
+					return inheritedRoleHTTPResponse(req, raw, status), nil
 				}
 				calls++
 				if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/global/operations/operation-example" || req.URL.Query().Get("fields") != submittedNetworkOperationFields {
@@ -79,9 +94,6 @@ func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
 			})
 			c.googleIdentity = r
 			c.reuseIdentities()
-			if fault == "network denied" {
-				scriptResponse(t, sdk, "compute_networks_describe_2001.1", "SYNTHETIC_SECRET", 1)
-			}
 			if fault == "tampered" {
 				s.operationName = "operation-foreign"
 			}
@@ -99,7 +111,7 @@ func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
 				}
 			}
 			want := 2
-			if fault == "first denied" || fault == "network denied" {
+			if fault == "first denied" || fault == "network denied" || strings.Contains(fault, "network drift") {
 				want = 1
 			}
 			if fault == "tampered" {
@@ -108,8 +120,21 @@ func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
 			if calls != want {
 				t.Fatal("operation cache/retry", calls)
 			}
+			wantNetworks := 3
+			if fault == "first denied" || fault == "tampered" {
+				wantNetworks = 0
+			}
+			if fault == "network denied" {
+				wantNetworks = 1
+			}
+			if fault == "second network drift" {
+				wantNetworks = 2
+			}
+			if networkCalls != wantNetworks {
+				t.Fatal("network observations reused", networkCalls)
+			}
 			log := strings.Join(commandLog(t, sdk), "\n")
-			if strings.Contains(log, "operations describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
+			if strings.Contains(log, "operations describe") || strings.Contains(log, "networks describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("fallback or mutation")
 			}
 			if fault == "tampered" && log != "" {

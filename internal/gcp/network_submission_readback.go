@@ -157,10 +157,9 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 		return fail()
 	}
 	result.operation = bytes.Clone(op)
-	networkArgs := globalArguments(common, "compute", "networks", "describe", s.networkID, "--format=json("+submittedNetworkFields+")")
 	routeArgs := globalArguments(common, "compute", "routes", "list", "--filter=network=https://www.googleapis.com/compute/v1/projects/"+s.target.Project+"/global/networks/"+s.networkName, networkRoutesFormat)
 	for i := 0; i < 3; i++ {
-		raw, err := c.run(ctx, "submitted network identity", networkArgs)
+		raw, err := c.readOriginalNetwork(ctx, common, s.networkID)
 		if err != nil || !fresh() {
 			return fail()
 		}

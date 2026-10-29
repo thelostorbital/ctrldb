@@ -87,9 +87,7 @@ func (c *ReadClient) ObserveHostBackupIdentity(ctx context.Context, target HostD
 		if err != nil {
 			return HostBackupIdentity{}, err
 		}
-		command := iamServiceAccountDescribeArguments(common, writer.UniqueID)
-		// Both passes must observe the writer even when operation reuse is enabled.
-		raw, err = c.run(withFreshReads(ctx), command.schema, command.arguments)
+		raw, err = c.readHostBackupAccount(ctx, common, writer.UniqueID)
 		if err != nil {
 			return HostBackupIdentity{}, err
 		}

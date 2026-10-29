@@ -27,14 +27,24 @@ func TestGoogleHostBackupInstance(t *testing.T) {
 			at := fixedClock()
 			c.clock = func() time.Time { return at }
 			before := len(commandLog(t, sdk))
-			calls := 0
+			calls, accountCalls := 0, 0
+			accountRaw, err := json.Marshal(writer)
+			if err != nil {
+				t.Fatal(err)
+			}
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "iam.googleapis.com" {
+					accountCalls++
+					if req.Method != http.MethodGet || req.URL.Path != "/v1/projects/example-project/serviceAccounts/"+writer.UniqueID || req.URL.Query().Get("fields") != googleIAMAccountProjection || calls != accountCalls {
+						t.Fatal("numeric writer request or ordering")
+					}
+					return inheritedRoleHTTPResponse(req, string(accountRaw), http.StatusOK), nil
+				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
 				}
 				calls++
-				log := strings.Join(commandLog(t, sdk)[before:], "\n")
-				if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/instances/1001" || req.URL.Query().Get("fields") != googleInstanceHostBackup.fields() || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != target.Project || strings.Count(log, "iam service-accounts describe") != calls-1 {
+				if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/instances/1001" || req.URL.Query().Get("fields") != googleInstanceHostBackup.fields() || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != target.Project || accountCalls != calls-1 {
 					t.Fatal("instance request or VM/account ordering")
 				}
 				body, status := raw, http.StatusOK
@@ -86,17 +96,17 @@ func TestGoogleHostBackupInstance(t *testing.T) {
 				}
 			}
 			log := strings.Join(commandLog(t, sdk)[before:], "\n")
-			if strings.Contains(log, "compute instances describe") {
-				t.Fatal("legacy VM fallback")
+			if strings.Contains(log, "compute instances describe") || strings.Contains(log, "iam service-accounts describe") {
+				t.Fatal("legacy VM/account fallback")
 			}
 			if fault == "invalid" {
-				if calls != 0 || log != "" {
+				if calls != 0 || accountCalls != 0 || log != "" {
 					t.Fatal("invalid identity dispatched")
 				}
 			} else if calls != 2 {
 				t.Fatal("VM read freshness/retry", calls)
 			}
-			if fault == "none" && strings.Count(log, "iam service-accounts describe") != 2 {
+			if fault == "none" && accountCalls != 2 {
 				t.Fatal("missing repeated numeric account read")
 			}
 		})
@@ -133,11 +143,22 @@ func TestHostBackupIdentityRejectsLateWriterWithReuse(t *testing.T) {
 					t.Fatal(err)
 				}
 				scriptResponseSequence(t, sdk, "iam_service-accounts_describe_"+writer.UniqueID, string(first), string(second))
-				calls := 0
+				calls, accountCalls := 0, 0
 				if native {
 					r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
 					base := r.base
 					r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+						if req.URL.Host == "iam.googleapis.com" {
+							accountCalls++
+							if req.Method != http.MethodGet || req.URL.Path != "/v1/projects/example-project/serviceAccounts/"+writer.UniqueID || calls != accountCalls {
+								t.Fatal("unexpected writer request or order")
+							}
+							body := string(first)
+							if accountCalls == 2 {
+								body = string(second)
+							}
+							return inheritedRoleHTTPResponse(req, body, http.StatusOK), nil
+						}
 						if req.URL.Host != "compute.googleapis.com" {
 							return base.RoundTrip(req)
 						}
@@ -156,7 +177,7 @@ func TestHostBackupIdentityRejectsLateWriterWithReuse(t *testing.T) {
 					t.Fatal("cached writer concealed late change")
 				}
 				log := strings.Join(commandLog(t, sdk)[before:], "\n")
-				if strings.Count(log, "iam service-accounts describe "+writer.UniqueID+" ") != 2 || native && (calls != 2 || strings.Contains(log, "compute instances describe")) {
+				if !native && strings.Count(log, "iam service-accounts describe "+writer.UniqueID+" ") != 2 || native && (calls != 2 || accountCalls != 2 || strings.Contains(log, "compute instances describe") || strings.Contains(log, "iam service-accounts describe")) {
 					t.Fatal("missing fresh original identity reads")
 				}
 			})

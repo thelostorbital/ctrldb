@@ -12,7 +12,7 @@ import (
 // filter or limit. Cleanup waits until the firewall's network has no VM NICs,
 // including stopped VMs; it never infers safety from test tags or VM names.
 func (client *NetworkClient) requireNoFirewallWorkloads(ctx context.Context, expected expectedNetworkResource) error {
-	data, err := client.run(ctx, globalArguments(expected.command, "compute", "instances", "list", "--format=json(id,networkInterfaces[].network)"), "firewall workload dependencies")
+	data, err := client.readFirewallWorkloads(ctx, expected)
 	if err != nil {
 		return err
 	}

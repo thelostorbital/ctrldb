@@ -100,6 +100,8 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 		return fail()
 	}
 	s = original
+	var body provisionedSubnetBody
+	_ = json.Unmarshal(s.target.Body, &body)
 	if !baseline.validFor(s) {
 		return fail()
 	}
@@ -170,7 +172,7 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 			return fail()
 		}
 		result.subnet = bytes.Clone(subnet)
-		raw, err = c.run(ctx, "submitted subnet routes", submittedSubnetRouteArguments(common, s.target))
+		raw, err = c.readSubnetRoutes(ctx, common, body.Network)
 		if err != nil || !fresh() {
 			return fail()
 		}

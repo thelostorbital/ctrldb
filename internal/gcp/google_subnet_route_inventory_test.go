@@ -1,0 +1,119 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
+)
+
+func TestGoogleSubnetCleanupRouteInventory(t *testing.T) {
+	for _, fault := range []string{"none", "late original", "late replacement", "late denied", "late project", "cancel"} {
+		t.Run(fault, func(t *testing.T) {
+			claim, target, now, _ := durableCleanupKindFixture(t, bootstrap.IntentSubnet)
+			c, sdk, mutationCalls := subnetCleanupProcessFixture(t, claim, now, "success")
+			record, err := claim.Record()
+			if err != nil || len(record.Resource.NetworkCreation.Routes) != 1 {
+				t.Fatal("route custody fixture", err)
+			}
+			original := record.Resource.NetworkCreation.Routes[0]
+			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
+			c.googleIdentity = r
+			operation, err := os.ReadFile(filepath.Join(sdk, "responses", "compute_operations_describe_operation-deletion"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			base, routeReads, operations := r.base, 0, 0
+			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "cloudresourcemanager.googleapis.com" && fault == "late project" && routeReads == 1 {
+					return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
+				}
+				if req.URL.Host != "compute.googleapis.com" {
+					return base.RoundTrip(req)
+				}
+				if req.Method != "GET" || req.Header.Get("X-Goog-User-Project") != "example-project" {
+					t.Fatal("mutation or unbound project")
+				}
+				if req.URL.Path == "/compute/v1/projects/example-project/regions/"+networkTestRegion+"/operations/operation-deletion" {
+					operations++
+					return inheritedRoleHTTPResponse(req, string(operation), 200), nil
+				}
+				if req.URL.Path != "/compute/v1/projects/example-project/global/routes" || req.URL.Query().Get("fields") != googleRouteInventoryProjection || req.URL.Query().Get("maxResults") != "500" || req.URL.Query().Has("filter") {
+					t.Fatal("incomplete route inventory request")
+				}
+				routeReads++
+				body, status := `{}`, 200
+				if routeReads == 2 {
+					switch fault {
+					case "late original", "late replacement":
+						id := original.IncarnationID
+						if fault == "late replacement" {
+							id = "9999"
+						}
+						raw, marshalErr := json.Marshal(map[string]any{"items": []networkAbsenceWire{{ID: id, Name: original.Name}}})
+						if marshalErr != nil {
+							t.Fatal(marshalErr)
+						}
+						body = string(raw)
+					case "late denied":
+						body = `{"error":{"message":"SYNTHETIC_SECRET"}}`
+						status = 403
+					case "cancel":
+						cancel()
+					}
+				}
+				return inheritedRoleHTTPResponse(req, body, status), nil
+			})
+			result, err := c.CompensateNetworkClaim(ctx, claim, target)
+			if fault == "none" {
+				if err != nil || !result.VerifiedAbsent {
+					t.Fatal("subnet route absence failed", err)
+				}
+			} else if err == nil || result.VerifiedAbsent || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
+				t.Fatal("unsafe absence accepted", err)
+			}
+			if result.Deletion == nil || result.Deletion.OperationID != "4001" || result.SubmissionRef.Descriptor.Generation == 0 || result.ResultRef.Descriptor.Generation == 0 {
+				t.Fatal("original completion or durable uncertainty lost")
+			}
+			want := 2
+			if fault == "late project" {
+				want = 1
+			}
+			if routeReads != want || operations != 1 {
+				t.Fatal("readback reused or retried", routeReads, operations)
+			}
+			legacyRoutes := 0
+			for _, call := range commandLog(t, sdk) {
+				if strings.Contains(call, "compute routes list") {
+					legacyRoutes++
+					if !strings.Contains(call, "--filter=id=") {
+						t.Fatal("legacy absence fallback")
+					}
+				}
+			}
+			if legacyRoutes != 1 {
+				t.Fatal("original route custody checks changed", legacyRoutes)
+			}
+			before, readErr := os.ReadFile(mutationCalls)
+			if readErr != nil || strings.Count(string(before), `"requestId":"`+mustCleanupRequestID(t, claim)+`"`) != 1 {
+				t.Fatal("delete dispatch changed", readErr)
+			}
+			if _, retryErr := c.CompensateNetworkClaim(context.Background(), claim, target); retryErr == nil {
+				t.Fatal("consumed cleanup claim replayed")
+			}
+			after, readErr := os.ReadFile(mutationCalls)
+			if readErr != nil || string(before) != string(after) {
+				t.Fatal("second delete dispatched")
+			}
+		})
+	}
+}

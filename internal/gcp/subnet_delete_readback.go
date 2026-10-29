@@ -72,8 +72,7 @@ func (c *ReadClient) observeNumericSubnetDeletion(ctx context.Context, deletion 
 		}
 		result.inventory[pass] = bytes.Clone(raw)
 		if route != nil {
-			raw, err = c.run(ctx, "numeric subnet deletion project route inventory", globalArguments(common,
-				"compute", "routes", "list", "--format=json(id,name)"))
+			raw, err = c.readCompleteRouteInventory(ctx, common)
 			if err != nil || ctx.Err() != nil || !absentFromCompleteNetworkInventory(raw, route.IncarnationID, route.Name) {
 				return fail(result)
 			}

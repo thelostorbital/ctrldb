@@ -94,10 +94,6 @@ func (c *ReadClient) observeHostDisks(ctx context.Context, target HostDiskTarget
 	if err != nil {
 		return HostDiskBinding{}, hostDiskSnapshot{}, err
 	}
-	projection := hostDiskProjection
-	if capacity {
-		projection += ",sizeGb,type"
-	}
 	var prior []byte
 	var snapshot hostDiskSnapshot
 	for pass := 0; pass < 2; pass++ {
@@ -110,7 +106,7 @@ func (c *ReadClient) observeHostDisks(ctx context.Context, target HostDiskTarget
 			return fail(ReadFailureIdentity)
 		}
 		for i, disk := range []HostDiskIdentity{target.Boot, target.Data} {
-			raw, err = c.run(ctx, "host disk incarnation", hostDiskArguments(command, "disks", disk.ID, projection))
+			raw, err = c.readHostDiskMetadata(ctx, command, disk.ID, capacity)
 			if err != nil {
 				return HostDiskBinding{}, hostDiskSnapshot{}, err
 			}

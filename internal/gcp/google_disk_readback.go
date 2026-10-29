@@ -26,6 +26,27 @@ type googleOriginalDiskTarget struct {
 	ID       string
 }
 
+type googleDiskReadKind uint8
+
+const (
+	googleDiskProvisioned googleDiskReadKind = iota
+	googleDiskHost
+	googleDiskHostCapacity
+)
+
+func (k googleDiskReadKind) fields() string {
+	switch k {
+	case googleDiskProvisioned:
+		return provisionedDiskProjection
+	case googleDiskHost:
+		return hostDiskProjection
+	case googleDiskHostCapacity:
+		return hostDiskProjection + ",sizeGb,type"
+	default:
+		return ""
+	}
+}
+
 func (t googleOriginalDiskTarget) valid() bool {
 	return accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && hostDiskZonePattern.MatchString(t.Zone) && validNetworkID(t.ID)
 }
@@ -48,7 +69,33 @@ func (c *ReadClient) readOriginalDisk(ctx context.Context, common commandContext
 }
 
 func (r *googleIdentityReader) originalDisk(ctx context.Context, target googleOriginalDiskTarget) ([]byte, error) {
-	if !target.valid() {
+	return r.diskReadback(ctx, target, googleDiskProvisioned)
+}
+
+func (c *ReadClient) readHostDiskMetadata(ctx context.Context, common commandContext, id string, capacity bool) ([]byte, error) {
+	failure := &ReadError{kind: ReadFailureProcess, source: "host disk incarnation"}
+	target := googleOriginalDiskTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, common.zone, id}
+	if ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, failure
+	}
+	kind := googleDiskHost
+	if capacity {
+		kind = googleDiskHostCapacity
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, "host disk incarnation", hostDiskArguments(common, "disks", id, kind.fields()))
+	}
+	raw, err := c.googleIdentity.diskReadback(bounded, target, kind)
+	if err != nil {
+		return nil, failure
+	}
+	return raw, nil
+}
+
+func (r *googleIdentityReader) diskReadback(ctx context.Context, target googleOriginalDiskTarget, kind googleDiskReadKind) ([]byte, error) {
+	if !target.valid() || kind.fields() == "" {
 		return nil, errDiskInsert
 	}
 	creds, err := r.identityCredentials(ctx, target.Identity)
@@ -60,7 +107,7 @@ func (r *googleIdentityReader) originalDisk(ctx context.Context, target googleOr
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleOriginalDiskHTTP{base: r.base, target: target}
+	transport := &googleOriginalDiskHTTP{base: r.base, target: target, kind: kind}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{target.Identity.Project}},
@@ -89,17 +136,18 @@ func (r *googleIdentityReader) originalDisk(ctx context.Context, target googleOr
 type googleOriginalDiskHTTP struct {
 	base    http.RoundTripper
 	target  googleOriginalDiskTarget
+	kind    googleDiskReadKind
 	raw     []byte
 	success bool
 }
 
 func (t *googleOriginalDiskHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google original disk transport rejected")
-	if req == nil || req.URL == nil || !t.target.valid() || req.URL.Scheme != "https" || req.URL.Host != "compute.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != t.target.path() || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) || req.Header.Get("If-None-Match") != "" || req.URL.RawQuery != "" {
+	if req == nil || req.URL == nil || !t.target.valid() || t.kind.fields() == "" || req.URL.Scheme != "https" || req.URL.Host != "compute.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != t.target.path() || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) || req.Header.Get("If-None-Match") != "" || req.URL.RawQuery != "" {
 		return nil, invalid
 	}
 	projected := req.Clone(req.Context())
-	projected.URL.RawQuery = url.Values{"fields": []string{provisionedDiskProjection}}.Encode()
+	projected.URL.RawQuery = url.Values{"fields": []string{t.kind.fields()}}.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {

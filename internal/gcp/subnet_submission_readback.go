@@ -149,7 +149,6 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 	}
 	result.operation = bytes.Clone(op)
 	parentArgs := globalArguments(common, "compute", "networks", "describe", s.target.NetworkID, "--format=json("+submittedSubnetParentFields+")")
-	subnetArgs := globalArguments(common, "compute", "networks", "subnets", "describe", s.subnetID, "--region="+s.target.Region, "--format=json("+submittedSubnetFields+")")
 	for i := 0; i < 3; i++ {
 		raw, err := c.run(ctx, "submitted subnet parent", parentArgs)
 		if err != nil || !fresh() {
@@ -163,7 +162,7 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 		if i == 2 {
 			break
 		}
-		raw, err = c.run(ctx, "submitted subnet identity", subnetArgs)
+		raw, err = c.readOriginalSubnet(ctx, common, s.subnetID)
 		if err != nil || !fresh() {
 			return fail()
 		}

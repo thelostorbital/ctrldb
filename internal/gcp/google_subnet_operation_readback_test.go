@@ -14,7 +14,7 @@ import (
 )
 
 func TestGoogleSubmittedSubnetOperationBrackets(t *testing.T) {
-	for _, fault := range []string{"none", "first denied", "late id", "late target", "late name", "late region", "late denied", "late malformed", "late cancel", "late expiry", "subnet denied", "tampered"} {
+	for _, fault := range []string{"none", "first denied", "late id", "late target", "late name", "late region", "late denied", "late malformed", "late cancel", "late expiry", "subnet denied", "late subnet drift", "tampered"} {
 		t.Run(fault, func(t *testing.T) {
 			s, op, subnet, parent := submittedSubnetFixture(t)
 			_, prior, added := subnetRouteDeltaFixture(t, true)
@@ -44,7 +44,7 @@ func TestGoogleSubmittedSubnetOperationBrackets(t *testing.T) {
 			}
 			c, sdk := makeClient()
 			r, identities := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
-			base, calls := r.base, 0
+			base, calls, subnetCalls := r.base, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			now := fixedClock()
@@ -52,6 +52,21 @@ func TestGoogleSubmittedSubnetOperationBrackets(t *testing.T) {
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.Contains(req.URL.Path, "/subnetworks/") {
+					subnetCalls++
+					if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/regions/us-central1/subnetworks/5001" || req.URL.Query().Get("fields") != googleOriginalSubnetFields {
+						t.Fatal("wrong numeric subnet request")
+					}
+					raw, status := subnet, 200
+					if fault == "subnet denied" {
+						status = 403
+						raw = `{"error":{"message":"SYNTHETIC_SECRET"}}`
+					}
+					if fault == "late subnet drift" && subnetCalls == 2 {
+						raw = strings.Replace(raw, `"id":"5001"`, `"id":"5999"`, 1)
+					}
+					return inheritedRoleHTTPResponse(req, raw, status), nil
 				}
 				calls++
 				if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/regions/us-central1/operations/operation-example" || req.URL.Query().Get("fields") != googleRegionalOperationFields {
@@ -91,9 +106,6 @@ func TestGoogleSubmittedSubnetOperationBrackets(t *testing.T) {
 			if fault == "tampered" {
 				s.operationName = "operation-foreign"
 			}
-			if fault == "subnet denied" {
-				scriptResponse(t, sdk, "compute_networks_subnets_describe_5001.1", "SYNTHETIC_SECRET", 1)
-			}
 			got, err := c.observeSubmittedSubnet(ctx, s, baseline)
 			if fault == "none" {
 				if err != nil || !bytes.Equal(got.operation, expected.operation) || !bytes.Equal(got.subnet, expected.subnet) || !bytes.Equal(got.parent, expected.parent) || got.route != expected.route || got.projectNumber != expected.projectNumber || !got.observedAt.Equal(expected.observedAt) || !got.validUntil.Equal(expected.validUntil) {
@@ -108,7 +120,7 @@ func TestGoogleSubmittedSubnetOperationBrackets(t *testing.T) {
 				}
 			}
 			want := 2
-			if fault == "first denied" || fault == "subnet denied" {
+			if fault == "first denied" || fault == "subnet denied" || fault == "late subnet drift" {
 				want = 1
 			}
 			if fault == "tampered" {
@@ -117,8 +129,18 @@ func TestGoogleSubmittedSubnetOperationBrackets(t *testing.T) {
 			if calls != want {
 				t.Fatal("operation cache/retry", calls)
 			}
+			wantSubnets := 2
+			if fault == "first denied" || fault == "tampered" {
+				wantSubnets = 0
+			}
+			if fault == "subnet denied" {
+				wantSubnets = 1
+			}
+			if subnetCalls != wantSubnets {
+				t.Fatal("subnet observations reused", subnetCalls)
+			}
 			log := strings.Join(commandLog(t, sdk), "\n")
-			if strings.Contains(log, "operations describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
+			if strings.Contains(log, "operations describe") || strings.Contains(log, "subnets describe") || strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("fallback or mutation")
 			}
 			if fault == "tampered" && (log != "" || *identities != [3]int{}) {

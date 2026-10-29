@@ -3,7 +3,7 @@
 
 package gcp
 
-// requireBackupSchedulerLocation consumes the SDK's complete, automatically
+// requireBackupSchedulerLocation consumes the provider's complete, automatically
 // paginated location listing. No filter, limit or fixed regional allowlist may
 // substitute for provider capability discovery. A denied or malformed listing
 // is not evidence that the configured region is supported.

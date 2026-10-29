@@ -187,7 +187,7 @@ func (client *ReadClient) observeBackupTransfer(ctx context.Context, account str
 const backupSchedulerProjection = "json(name,description,schedule,timeZone,userUpdateTime,state,retryConfig,attemptDeadline,httpTarget,pubsubTarget,appEngineHttpTarget)"
 
 func (client *ReadClient) readBackupScheduler(ctx context.Context, common commandContext, region, name string, plan BackupTransferPlan, expected backupReplicationExpectation) (BackupSchedulerObservation, error) {
-	locations, err := client.run(ctx, "BackupSchedulerLocations", globalArguments(common, "scheduler", "locations", "list", "--format=json(locationId)"))
+	locations, err := client.googleSchedulerLocations(ctx, common)
 	if err != nil || requireBackupSchedulerLocation(locations, region) != nil {
 		return BackupSchedulerObservation{}, errBackupDeny
 	}

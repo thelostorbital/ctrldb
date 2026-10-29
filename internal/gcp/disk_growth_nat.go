@@ -115,7 +115,9 @@ func (c *ReadClient) readDiskGrowthNAT(ctx context.Context, runtime sdkRuntime, 
 			return c.readOriginalRouter(ctx, routerCommon, t.submission.routerID)
 		},
 		addresses: func(ctx context.Context, t growthRouterTarget) ([]byte, error) {
-			return c.run(ctx, "growth NAT allocation inventory", globalArguments(common, "compute", "routers", "get-nat-ip-info", t.submission.routerID, "--region="+t.submission.target.Region, "--format=json"))
+			routerCommon := common
+			routerCommon.region = t.submission.target.Region
+			return c.readRouterNATInfo(ctx, routerCommon, t.submission.routerID)
 		},
 	})
 }

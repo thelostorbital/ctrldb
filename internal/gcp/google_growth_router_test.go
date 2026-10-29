@@ -23,7 +23,7 @@ func TestGoogleGrowthRouterPreservesInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	ips := growthSourceJSON(t, map[string]any{"result": []any{map[string]any{"natName": target.natName, "natIpInfoMappings": []any{map[string]string{"natIp": "203.0.113.11", "usage": "IN_USE", "mode": "AUTO"}, map[string]string{"natIp": "203.0.113.12", "usage": "UNUSED", "mode": "AUTO"}}}}})
-	for _, fault := range []string{"none", "late id", "late profile", "denied", "late project", "project before", "expired", "canceled", "source changed", "legacy late id"} {
+	for _, fault := range []string{"none", "late id", "late profile", "denied", "late project", "project before", "expired", "canceled", "source changed", "legacy late id", "late NAT IP", "late NAT denied", "foreign NAT", "private IP", "legacy late NAT"} {
 		t.Run(fault, func(t *testing.T) {
 			s := *source
 			s.files = map[string][]byte{}
@@ -51,7 +51,7 @@ func TestGoogleGrowthRouterPreservesInventory(t *testing.T) {
 			user, _ := json.Marshal(map[string]any{"email": s.inputs.Account, "verified_email": true})
 			project, _ := json.Marshal(map[string]any{"projectId": s.inputs.Project, "projectNumber": s.number, "lifecycleState": "ACTIVE"})
 			r, _ := identityReaderFixture(t, string(user), string(project), 200)
-			base, calls, projects := r.base, 0, 0
+			base, calls, projects, natCalls := r.base, 0, 0, 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -63,6 +63,26 @@ func TestGoogleGrowthRouterPreservesInventory(t *testing.T) {
 				}
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/getNatIpInfo") {
+					natCalls++
+					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.inputs.Project+"/regions/"+target.submission.target.Region+"/routers/"+target.submission.routerID+"/getNatIpInfo" || req.URL.RawQuery != "" || req.Header.Get("X-Goog-User-Project") != s.inputs.Project {
+						t.Fatal("unbound growth NAT read")
+					}
+					body, status := string(ips), 200
+					if natCalls == 2 && fault == "late NAT IP" {
+						body = strings.ReplaceAll(body, "203.0.113.12", "203.0.113.13")
+					}
+					if natCalls == 2 && fault == "late NAT denied" {
+						body, status = `{"error":{"message":"SYNTHETIC_SECRET"}}`, 403
+					}
+					if fault == "foreign NAT" {
+						body = strings.ReplaceAll(body, target.natName, "foreign-nat")
+					}
+					if fault == "private IP" {
+						body = strings.ReplaceAll(body, "203.0.113.12", "10.0.0.1")
+					}
+					return inheritedRoleHTTPResponse(req, body, status), nil
 				}
 				calls++
 				if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.inputs.Project+"/regions/"+target.submission.target.Region+"/routers/"+target.submission.routerID || req.URL.Query().Get("fields") != googleOriginalRouterFields || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != s.inputs.Project {
@@ -99,6 +119,10 @@ func TestGoogleGrowthRouterPreservesInventory(t *testing.T) {
 				c.googleIdentity = nil
 				scriptResponseSequence(t, sdk, "compute_routers_describe_"+target.submission.routerID, string(target.router), strings.Replace(string(target.router), `"id":"4001"`, `"id":"4999"`, 1))
 			}
+			if fault == "legacy late NAT" {
+				c.googleIdentity = nil
+				scriptResponseSequence(t, sdk, "compute_routers_get-nat-ip-info_"+target.submission.routerID, string(ips), strings.ReplaceAll(string(ips), "203.0.113.12", "203.0.113.13"))
+			}
 			before := len(commandLog(t, sdk))
 			got, err := c.readDiskGrowthNAT(ctx, runtime, &s)
 			if fault == "none" {
@@ -109,17 +133,27 @@ func TestGoogleGrowthRouterPreservesInventory(t *testing.T) {
 				t.Fatal("unsafe growth evidence", fault, err)
 			}
 			want := 2
-			if fault == "late project" {
+			if fault == "late project" || fault == "foreign NAT" || fault == "private IP" {
 				want = 1
 			}
-			if fault == "project before" || fault == "canceled" || fault == "source changed" || fault == "legacy late id" {
+			if fault == "project before" || fault == "canceled" || fault == "source changed" || fault == "legacy late id" || fault == "legacy late NAT" {
 				want = 0
+			}
+			wantNAT := 2
+			if fault == "late id" || fault == "late profile" || fault == "denied" || fault == "expired" || fault == "foreign NAT" || fault == "private IP" {
+				wantNAT = 1
+			}
+			if fault == "late project" || fault == "project before" || fault == "canceled" || fault == "source changed" || fault == "legacy late id" || fault == "legacy late NAT" {
+				wantNAT = 0
+			}
+			if natCalls != wantNAT {
+				t.Fatal("NAT reused/retried", natCalls, wantNAT)
 			}
 			if calls != want {
 				t.Fatal("router reused/retried", calls, want)
 			}
 			log := strings.Join(commandLog(t, sdk)[before:], "\n")
-			if fault != "legacy late id" && strings.Contains(log, "compute routers describe ") {
+			if fault != "legacy late id" && fault != "legacy late NAT" && (strings.Contains(log, "compute routers describe ") || strings.Contains(log, "compute routers get-nat-ip-info ")) {
 				t.Fatal("legacy router fallback")
 			}
 			for _, verb := range []string{" create ", " delete ", " resize ", " update "} {

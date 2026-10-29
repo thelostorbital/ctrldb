@@ -33,6 +33,46 @@ func googleDelegationFixture(t *testing.T) (BackupConfigurationRequest, string) 
 	return r, string(raw)
 }
 
+func TestGoogleBackupDelegationExactKeys(t *testing.T) {
+	for _, key := range []string{"bindings", "etag", "version", "role", "members"} {
+		for _, mode := range []string{"alias", "mixed", "conflicting"} {
+			t.Run(key+"/"+mode, func(t *testing.T) {
+				request, raw := googleDelegationFixture(t)
+				var fields map[string]any
+				if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+					t.Fatal(err)
+				}
+				object := fields
+				if key == "role" || key == "members" {
+					object = fields["bindings"].([]any)[0].(map[string]any)
+				}
+				alias := strings.ToUpper(key)
+				object[alias] = object[key]
+				switch mode {
+				case "alias":
+					delete(object, key)
+				case "conflicting":
+					object[alias] = nil
+				}
+				encoded, err := json.Marshal(fields)
+				if err != nil {
+					t.Fatal(err)
+				}
+				calls := 0
+				c := inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					calls++
+					return inheritedRoleHTTPResponse(req, string(encoded), 200), nil
+				}))
+				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+				got, err := c.readBackupDelegation(context.Background(), common, request, "operator@example.invalid")
+				if err == nil || got != (BackupDelegationObservation{}) || calls != 1 {
+					t.Fatal("noncanonical delegation key accepted", err)
+				}
+			})
+		}
+	}
+}
+
 func TestGoogleBackupDelegationPreservesCanonicalPolicy(t *testing.T) {
 	for _, fault := range []string{"none", "version omitted", "unknown", "condition", "extra member", "wrong operator", "extra binding", "duplicate", "folded", "missing etag", "null", "trailing", "oversize", "unauthorized", "redirect", "denied", "absent", "quota", "transient", "canceled", "deadline", "identity", "number", "invalid id"} {
 		t.Run(fault, func(t *testing.T) {

@@ -169,7 +169,7 @@ func (c *ReadClient) observeOriginalInstancePowerState(ctx context.Context, expe
 	var originalVM []byte
 	var originalDisks [2][]byte
 	for pass := range 3 {
-		raw, err := c.run(reads, "original numeric VM power state", hostDiskArguments(common, "instances", target.Instance.ID, instancePowerProjection))
+		raw, err := c.readInstancePowerVM(reads, common, target.Instance.ID)
 		if err != nil || !current() {
 			return fail()
 		}

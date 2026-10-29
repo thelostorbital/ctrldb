@@ -31,6 +31,7 @@ const (
 	googleInstanceProvisioned googleInstanceReadKind = iota
 	googleInstanceHostAttachment
 	googleInstanceHostBackup
+	googleInstancePower
 )
 
 func (k googleInstanceReadKind) fields() string {
@@ -41,6 +42,8 @@ func (k googleInstanceReadKind) fields() string {
 		return "id,name,selfLink,zone,creationTimestamp,status,disks(source,deviceName,index,boot,autoDelete,interface,mode,type)"
 	case googleInstanceHostBackup:
 		return googleInstanceHostAttachment.fields() + ",serviceAccounts(email,scopes)"
+	case googleInstancePower:
+		return googleInstanceHostAttachment.fields() + ",deletionProtection,machineType"
 	default:
 		return ""
 	}
@@ -87,6 +90,24 @@ func (c *ReadClient) readHostInstanceAttachment(ctx context.Context, common comm
 		return c.run(bounded, "host instance attachment", hostDiskArguments(common, "instances", id, hostInstanceProjection))
 	}
 	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceHostAttachment)
+	if err != nil {
+		return nil, failure
+	}
+	return raw, nil
+}
+
+func (c *ReadClient) readInstancePowerVM(ctx context.Context, common commandContext, id string) ([]byte, error) {
+	failure := &ReadError{kind: ReadFailureProcess, source: "original numeric VM power state"}
+	target := googleOriginalInstanceTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, common.zone, id}
+	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, failure
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, "original numeric VM power state", hostDiskArguments(common, "instances", id, instancePowerProjection))
+	}
+	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstancePower)
 	if err != nil {
 		return nil, failure
 	}

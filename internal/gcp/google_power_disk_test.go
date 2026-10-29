@@ -18,7 +18,7 @@ func TestGooglePowerDiskReadback(t *testing.T) {
 		for _, native := range []bool{false, true} {
 			for _, fault := range []string{"none", "late ID", "late user", "late size", "late type", "late unknown", "late denied", "operation", "invalid", "canceled"} {
 				t.Run(action+"/"+map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
-					c, sdk, submission, expected, _, boot, data := powerReadbackFixture(t, action)
+					c, sdk, submission, expected, instance, boot, data := powerReadbackFixture(t, action)
 					changed := data
 					changes := map[string][2]string{"late ID": {`"id":"2002"`, `"id":"2999"`}, "late user": {"instances/example-node", "instances/foreign-node"}, "late size": {`"sizeGb":"100"`, `"sizeGb":"101"`}, "late type": {"pd-ssd", "pd-balanced"}}
 					if pair, ok := changes[fault]; ok {
@@ -31,10 +31,17 @@ func TestGooglePowerDiskReadback(t *testing.T) {
 						changed = strings.TrimSuffix(data, "}") + `,"unexpected":true}`
 					}
 					reader, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", expected.host.Account), identityProjectFixture, 200)
-					calls, base := 0, reader.base
+					calls, instances, base := 0, 0, reader.base
 					reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 						if req.URL.Host != "compute.googleapis.com" {
 							return base.RoundTrip(req)
+						}
+						if strings.Contains(req.URL.Path, "/instances/") {
+							instances++
+							if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/instances/1001" || req.URL.Query().Get("fields") != googleInstancePower.fields() || calls != (instances-1)*2 {
+								t.Fatal("power VM projection/order")
+							}
+							return inheritedRoleHTTPResponse(req, instance, http.StatusOK), nil
 						}
 						calls++
 						id := expected.host.Boot.ID
@@ -102,16 +109,16 @@ func TestGooglePowerDiskReadback(t *testing.T) {
 						t.Fatal("native dispatch/retry", calls, want)
 					}
 					op, vm, disks := powerReadbackCalls(t, sdk)
-					if native && disks != 0 || !native && disks != want {
+					if native && (disks != 0 || vm != 0) || !native && disks != want {
 						t.Fatal("disk fallback or incomplete reads", disks, want)
 					}
-					if fault == "none" && (op != 1 || vm != 3) {
+					if fault == "none" && (op != 1 || native && instances != 3 || !native && vm != 3) {
 						t.Fatal("originalVM/operation brackets changed", op, vm)
 					}
-					if fault == "operation" && (op != 1 || vm != 0) {
+					if fault == "operation" && (op != 1 || vm != 0 || instances != 0) {
 						t.Fatal("failed operation reached VM")
 					}
-					if (fault == "invalid" || fault == "canceled") && len(commandLog(t, sdk)) != before {
+					if (fault == "invalid" || fault == "canceled") && (len(commandLog(t, sdk)) != before || instances != 0) {
 						t.Fatal("invalid admission dispatched")
 					}
 				})
@@ -127,14 +134,21 @@ func TestGooglePowerDiskPrecondition(t *testing.T) {
 			if action == "start" {
 				opposite = "stop"
 			}
-			c, sdk, submission, expected, _, boot, data := powerReadbackFixture(t, opposite)
+			c, sdk, submission, expected, instance, boot, data := powerReadbackFixture(t, opposite)
 			target := submission.target
 			target.Action = action
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
-			calls, base := 0, r.base
+			calls, instances, base := 0, 0, r.base
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.Contains(req.URL.Path, "/instances/") {
+					instances++
+					if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/instances/1001" || req.URL.Query().Get("fields") != googleInstancePower.fields() || calls != (instances-1)*2 {
+						t.Fatal("precondition VM projection/order")
+					}
+					return inheritedRoleHTTPResponse(req, instance, http.StatusOK), nil
 				}
 				calls++
 				id, raw := expected.host.Boot.ID, boot
@@ -152,7 +166,7 @@ func TestGooglePowerDiskPrecondition(t *testing.T) {
 				t.Fatal("precondition proof", err)
 			}
 			op, vm, disks := powerReadbackCalls(t, sdk)
-			if op != 0 || vm != 3 || disks != 0 || calls != 4 {
+			if op != 0 || vm != 0 || instances != 3 || disks != 0 || calls != 4 {
 				t.Fatal("precondition bracket/fallback", op, vm, disks, calls)
 			}
 			for _, pass := range got.disks {

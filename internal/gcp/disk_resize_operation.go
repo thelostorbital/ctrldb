@@ -37,8 +37,6 @@ func (c *ReadClient) waitOriginalDiskResizeOperation(ctx context.Context, submis
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}
-	args := append(globalArguments(common, "compute", "operations", "describe", submission.operationName),
-		"--zone="+submission.target.Zone, "--format=json("+instanceOperationProjection+")")
 	last := first
 	for {
 		now := c.clock().UTC()
@@ -46,7 +44,7 @@ func (c *ReadClient) waitOriginalDiskResizeOperation(ctx context.Context, submis
 			return fail()
 		}
 		previous = now
-		raw, err := c.run(ctx, "original numeric disk resize operation", args)
+		raw, err := c.readSubmittedInstanceOperation(ctx, common, submission.operationName)
 		if err != nil || ctx.Err() != nil {
 			return fail()
 		}

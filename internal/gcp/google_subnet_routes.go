@@ -28,6 +28,12 @@ func googleSubnetRoutesFailure() error {
 	return &ReadError{kind: ReadFailureSchema, source: "subnet route inventory"}
 }
 
+// Retain the existing ReadError contract while allowing NetworkClient to
+// distinguish a failed provider read from successfully read, invalid evidence.
+type googleSubnetRoutesProcessError struct{ error }
+
+func (e *googleSubnetRoutesProcessError) Unwrap() error { return e.error }
+
 func (c *ReadClient) readSubnetRoutes(ctx context.Context, common commandContext, network string) ([]byte, error) {
 	target := googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}
 	if c == nil || ctx == nil || ctx.Err() != nil || !accountPattern.MatchString(target.Account) || !iamProjectIDPattern.MatchString(target.Project) || !validNetworkID(target.ProjectNumber) || !validGoogleSubnetRouteNetwork(target.Project, network) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
@@ -82,8 +88,12 @@ func (r *googleIdentityReader) subnetRoutes(ctx context.Context, target googleId
 	values := make([]networkRouteWire, 0)
 	token := ""
 	for {
+		transport.receivedEvidence = false
 		_, next, err := pages.InternalFetch(500, token)
 		if err != nil || ctx.Err() != nil {
+			if !transport.receivedEvidence || ctx.Err() != nil {
+				return nil, &googleSubnetRoutesProcessError{googleSubnetRoutesFailure()}
+			}
 			return nil, googleSubnetRoutesFailure()
 		}
 		for _, value := range transport.page {
@@ -132,11 +142,12 @@ func validGoogleSubnetRouteNetwork(project, network string) bool {
 // decoder can discard unknown fields or normalize missing/ambiguous data.
 // The byte allowance is shared across every page of one observation.
 type googleSubnetRoutesHTTP struct {
-	base    http.RoundTripper
-	project string
-	network string
-	page    []networkRouteWire
-	bytes   int64
+	base             http.RoundTripper
+	project          string
+	network          string
+	page             []networkRouteWire
+	bytes            int64
+	receivedEvidence bool
 }
 
 func (t *googleSubnetRoutesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -171,6 +182,10 @@ func (t *googleSubnetRoutesHTTP) RoundTrip(request *http.Request) (*http.Respons
 		return nil, invalid
 	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		// Only a bounded successful provider response can be invalid evidence.
+		// Authentication or transport failures before this point remain failed
+		// reads, including failures before the base transport was invoked.
+		t.receivedEvidence = true
 		var page struct {
 			Items         json.RawMessage `json:"items"`
 			NextPageToken string          `json:"nextPageToken"`

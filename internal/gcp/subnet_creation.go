@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 )
@@ -17,10 +18,44 @@ func subnetRoutesArguments(expected expectedNetworkResource) []string {
 	return globalArguments(expected.command, "compute", "routes", "list", "--filter=network=https://www.googleapis.com/compute/v1/"+networkProvider(expected.command.project, "global", "networks", expected.vpc), subnetRoutesFormat)
 }
 
+func (client *NetworkClient) readSubnetRouteInventory(ctx context.Context, expected expectedNetworkResource, source, invalidSource string) ([]byte, error) {
+	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
+		return nil, networkError(NetworkFailureProcess, source)
+	}
+	if client.googleIdentity == nil {
+		return client.run(ctx, subnetRoutesArguments(expected), source)
+	}
+	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
+	defer cancel()
+	target := googleIdentityTarget{Account: expected.command.account, Project: expected.command.project, ProjectNumber: expected.command.projectNumber}
+	identity, err := client.googleIdentity.Read(bounded, target)
+	if err != nil {
+		return nil, networkError(NetworkFailureProcess, source)
+	}
+	common := expected.command
+	common.projectNumber = identity.ProjectNumber
+	reader := &ReadClient{googleIdentity: client.googleIdentity, commandTimeout: client.commandTimeout}
+	raw, err := reader.readSubnetRoutes(bounded, common, networkProvider(common.project, "global", "networks", expected.vpc))
+	if err != nil {
+		var process *googleSubnetRoutesProcessError
+		var read *ReadError
+		if bounded.Err() == nil && !errors.As(err, &process) && errors.As(err, &read) && read.kind == ReadFailureSchema {
+			return nil, networkError(NetworkFailureUnverified, invalidSource)
+		}
+		return nil, networkError(NetworkFailureProcess, source)
+	}
+	target.ProjectNumber = identity.ProjectNumber
+	final, err := client.googleIdentity.Read(bounded, target)
+	if err != nil || final != identity || bounded.Err() != nil {
+		return nil, networkError(NetworkFailureProcess, source)
+	}
+	return raw, nil
+}
+
 // The supported first subnet starts with only the custom network's default
 // route. This observation does not confer ownership of that existing route.
 func (client *NetworkClient) subnetRouteBaseline(ctx context.Context, expected expectedNetworkResource) ([]networkRouteWire, error) {
-	data, err := client.run(ctx, subnetRoutesArguments(expected), expected.resource.ID+" route baseline")
+	data, err := client.readSubnetRouteInventory(ctx, expected, expected.resource.ID+" route baseline", "subnet route baseline")
 	if err != nil {
 		return nil, err
 	}
@@ -37,7 +72,7 @@ func (client *NetworkClient) subnetRouteBaseline(ctx context.Context, expected e
 }
 
 func (client *NetworkClient) observeCreatedSubnetRoutes(ctx context.Context, expected expectedNetworkResource, creation NetworkCreationEvidence, baseline []networkRouteWire) ([]NetworkRouteEvidence, error) {
-	data, err := client.run(ctx, subnetRoutesArguments(expected), expected.resource.ID+" subnet route")
+	data, err := client.readSubnetRouteInventory(ctx, expected, expected.resource.ID+" subnet route", "subnet automatic route evidence")
 	if err != nil {
 		return nil, err
 	}

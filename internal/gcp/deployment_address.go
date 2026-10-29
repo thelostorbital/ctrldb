@@ -178,7 +178,7 @@ func (c *ReadClient) requireAddressAbsence(ctx context.Context, common commandCo
 	reads := []func() ([]byte, error){
 		func() ([]byte, error) { return c.readAddressAbsence(ctx, common, region, name) },
 		func() ([]byte, error) {
-			return c.run(ctx, "address absence", globalArguments(common, "compute", "operations", "list", "--regions="+region, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+common.project+"/regions/"+region+"/addresses/"+name+" AND status!=DONE", "--format=json(id,status)"))
+			return c.readAddressPending(ctx, common, region, name)
 		},
 	}
 	for _, read := range reads {

@@ -48,10 +48,31 @@ func TestGoogleAddressAbsence(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			calls, base := 0, r.base
+			calls, pending, base := 0, 0, r.base
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				if strings.HasSuffix(req.URL.Path, "/operations") {
+					pending++
+					q := req.URL.Query()
+					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/regions/us-central1/operations" || q.Get("filter") != googleTargetPendingFilter("projects/example-project/regions/us-central1/addresses/"+name) || q.Get("fields") != "items(id,status),nextPageToken,warning(code)" || q.Get("maxResults") != "500" || req.Header.Get("X-Goog-User-Project") != "example-project" {
+						t.Fatal("pending scope")
+					}
+					status, raw := 200, `{}`
+					switch fault {
+					case "pending":
+						raw = `{"items":[{"id":"1","status":"RUNNING"}]}`
+					case "late pending":
+						if pending == 2 {
+							raw = `{"items":[{"id":"1","status":"RUNNING"}]}`
+						}
+					case "pending denied":
+						status, raw = 403, `{"error":{"message":"sensitive detail"}}`
+					case "pending malformed":
+						raw = `{`
+					}
+					return inheritedRoleHTTPResponse(req, raw, status), nil
 				}
 				calls++
 				q := req.URL.Query()
@@ -65,8 +86,7 @@ func TestGoogleAddressAbsence(t *testing.T) {
 				if fault == "cycle" {
 					priorPending = 0
 				}
-				commands := strings.Join(providerCommandLog(t, sdk), "\n")
-				if strings.Count(commands, "compute operations list") != priorPending {
+				if pending != priorPending {
 					t.Fatal("resource/pending pass order")
 				}
 				status, raw := 200, `{}`
@@ -159,17 +179,21 @@ func TestGoogleAddressAbsence(t *testing.T) {
 				wantCalls, wantPending = 2, 2
 			}
 			commands := strings.Join(providerCommandLog(t, sdk), "\n")
-			if calls != wantCalls || strings.Count(commands, "compute operations list") != wantPending {
+			observedPending := pending
+			if fault == "legacy" {
+				observedPending = strings.Count(commands, "compute operations list")
+			}
+			if calls != wantCalls || observedPending != wantPending {
 				t.Fatal("retry or work after failed absence", calls, wantCalls, commands)
 			}
 			if fault == "legacy" {
 				if strings.Count(commands, "compute addresses list") != 2 || !strings.Contains(commands, "--format=json(id,name,selfLink)") {
 					t.Fatal("legacy projection/freshness")
 				}
-			} else if strings.Contains(commands, "compute addresses") {
+			} else if strings.Contains(commands, "compute ") {
 				t.Fatal("legacy fallback")
 			}
-			if wantPending > 0 && !strings.Contains(commands, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/addresses/example-address AND status!=DONE") {
+			if fault == "legacy" && wantPending > 0 && !strings.Contains(commands, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/addresses/example-address AND status!=DONE") {
 				t.Fatal("pending operation scope changed")
 			}
 			for _, command := range providerCommandLog(t, sdk) {

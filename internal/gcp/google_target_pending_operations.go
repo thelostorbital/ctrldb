@@ -46,7 +46,7 @@ func validGooglePendingTarget(project string, scope googleOperationScope, resour
 	if scope.kind == "global" {
 		return parts[0] == "networks" || parts[0] == "firewalls"
 	}
-	return parts[0] == "subnetworks" || parts[0] == "routers"
+	return parts[0] == "subnetworks" || parts[0] == "routers" || parts[0] == "addresses"
 }
 
 // Preserve the SDK word-boundary match: exact equality could hide an operation

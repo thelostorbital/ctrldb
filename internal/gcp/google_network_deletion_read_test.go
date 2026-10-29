@@ -11,17 +11,17 @@ import (
 )
 
 func TestGoogleNetworkDeletionOperation(t *testing.T) {
-	for _, fault := range []string{"none", "paged", "denied", "quota", "missing", "malformed", "duplicate", "wrong target", "running", "warning", "late denied", "cycle", "identity drift", "cancel", "approval"} {
+	for _, fault := range []string{"none", "paged", "denied", "quota", "missing", "malformed", "duplicate", "wrong target", "running", "warning", "late denied", "cycle", "identity drift", "cancel", "approval", "inventory present", "route present", "inventory denied", "route denied", "inventory drift", "route drift", "inventory cancel", "route cancel"} {
 		t.Run(fault, func(t *testing.T) {
 			item := deletionItem(t)
-			c, fake := testNetworkClient(t, ok(""), ok("[]"), ok("[]"))
+			c, fake := testNetworkClient(t, ok(""))
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
 			c.googleIdentity = r
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			base, calls := r.base, 0
+			base, calls, inventories := r.base, 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Host == "cloudresourcemanager.googleapis.com" && calls > 0 && fault == "identity drift" {
+				if req.URL.Host == "cloudresourcemanager.googleapis.com" && ((calls > 0 && fault == "identity drift") || (inventories > 0 && fault == "inventory drift") || (inventories > 1 && fault == "route drift")) {
 					return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
 				}
 				if req.URL.Host != "compute.googleapis.com" {
@@ -30,6 +30,34 @@ func TestGoogleNetworkDeletionOperation(t *testing.T) {
 				if req.Method != "GET" {
 					t.Fatal("unexpected native mutation")
 				}
+				if req.URL.Query().Get("fields") == googleNetworkFirewallDependenciesProjection && (req.URL.Query().Get("filter") == "id eq "+item.record.IncarnationID || req.URL.Query().Get("filter") == "id eq "+item.record.CreationEvidence.Routes[0].IncarnationID) {
+					inventories++
+					if len(fake.calls) != 1 || calls == 0 {
+						t.Fatal("inventory before verified deletion")
+					}
+					collection, id := "networks", item.record.IncarnationID
+					if inventories == 2 {
+						collection, id = "routes", item.record.CreationEvidence.Routes[0].IncarnationID
+					}
+					if req.URL.Path != "/compute/v1/projects/example-project/global/"+collection || req.URL.Query().Get("filter") != "id eq "+id {
+						t.Fatal("inventory order or selector changed")
+					}
+					body, status := `{}`, 200
+					relevant := (inventories == 1 && strings.HasPrefix(fault, "inventory ")) || (inventories == 2 && strings.HasPrefix(fault, "route "))
+					if relevant {
+						switch {
+						case strings.HasSuffix(fault, "present"):
+							body = `{"items":[{"id":"42"}]}`
+						case strings.HasSuffix(fault, "denied"):
+							status = 403
+						case strings.HasSuffix(fault, "cancel"):
+							cancel()
+							return nil, ctx.Err()
+						}
+					}
+					return inheritedRoleHTTPResponse(req, body, status), nil
+				}
+
 				switch {
 				case strings.HasSuffix(req.URL.Path, "/global/operations") && req.URL.Query().Get("filter") == "id eq "+item.record.CreationEvidence.OperationID:
 					return inheritedRoleHTTPResponse(req, `{"items":`+networkInsertionFixture()+`}`, 200), nil
@@ -103,7 +131,7 @@ func TestGoogleNetworkDeletionOperation(t *testing.T) {
 				want = 2
 			}
 			if positive {
-				wantLegacy = 3
+				wantLegacy = 1
 				if err != nil || receipt == nil || receipt.IncarnationID != networkIncarnation {
 					t.Fatal("lost verified deletion", err)
 				}
@@ -111,10 +139,21 @@ func TestGoogleNetworkDeletionOperation(t *testing.T) {
 				want = 0
 				wantLegacy = 0
 				assertNetworkFailure(t, fault, err, NetworkFailureAuthorization, domain.MutationNotOccurred)
+			} else if strings.HasPrefix(fault, "inventory ") || strings.HasPrefix(fault, "route ") {
+				assertNetworkFailure(t, fault, err, NetworkFailureUnverified, domain.MutationOccurred)
+				if receipt == nil {
+					t.Fatal("verified deletion receipt lost")
+				}
 			} else {
 				assertNetworkFailure(t, fault, err, NetworkFailureUnverified, domain.MutationUnknown)
 			}
-			if calls != want || len(fake.calls) != wantLegacy || approvals != 1 {
+			wantInventories := 0
+			if positive || strings.HasPrefix(fault, "route ") {
+				wantInventories = 2
+			} else if strings.HasPrefix(fault, "inventory ") {
+				wantInventories = 1
+			}
+			if calls != want || len(fake.calls) != wantLegacy || approvals != 1 || inventories != wantInventories {
 				t.Fatal("retry or fallback", calls, len(fake.calls), approvals)
 			}
 		})

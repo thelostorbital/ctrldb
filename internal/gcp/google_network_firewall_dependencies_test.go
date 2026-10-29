@@ -215,7 +215,7 @@ func TestGoogleNetworkFirewallDependenciesCapability(t *testing.T) {
 				q.Add("maxResults", "500")
 			}
 			req.URL.RawQuery = q.Encode()
-			transport := &googleNetworkFirewallDependenciesHTTP{project: "example-project", network: fictionalRouteNetwork, base: identityRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			transport := &googleNetworkFirewallDependenciesHTTP{project: "example-project", selection: googleGlobalIDSelection{collection: googleGlobalFirewalls, network: fictionalRouteNetwork}, base: identityRoundTripFunc(func(*http.Request) (*http.Response, error) {
 				t.Fatal("expanded read capability dispatched")
 				return nil, nil
 			})}

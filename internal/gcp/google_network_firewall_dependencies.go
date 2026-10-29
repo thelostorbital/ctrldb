@@ -30,8 +30,44 @@ type googleNetworkFirewallDependenciesProcessError struct{ error }
 
 func (e *googleNetworkFirewallDependenciesProcessError) Unwrap() error { return e.error }
 
+type googleGlobalIDCollection string
+
+const (
+	googleGlobalNetworks  googleGlobalIDCollection = "networks"
+	googleGlobalFirewalls googleGlobalIDCollection = "firewalls"
+	googleGlobalRoutes    googleGlobalIDCollection = "routes"
+)
+
+type googleGlobalIDSelection struct {
+	collection googleGlobalIDCollection
+	network    string
+	id         string
+}
+
+func (s googleGlobalIDSelection) valid(project string) bool {
+	if s.collection != googleGlobalNetworks && s.collection != googleGlobalFirewalls && s.collection != googleGlobalRoutes {
+		return false
+	}
+	if s.id != "" {
+		return s.network == "" && validNetworkID(s.id)
+	}
+	return s.collection == googleGlobalFirewalls && validGoogleSubnetRouteNetwork(project, s.network)
+}
+
+func (s googleGlobalIDSelection) filter() string {
+	if s.id != "" {
+		return "id eq " + s.id
+	}
+	return googleSubnetRoutesFilter(s.network)
+}
+
 func (r *googleIdentityReader) networkFirewallDependencies(ctx context.Context, target googleIdentityTarget, network string) ([]byte, error) {
-	if !validGoogleSubnetRouteNetwork(target.Project, network) {
+	return r.globalIDInventory(ctx, target, googleGlobalIDSelection{collection: googleGlobalFirewalls, network: network})
+}
+
+// These global inventories share the same bounded id-only response contract.
+func (r *googleIdentityReader) globalIDInventory(ctx context.Context, target googleIdentityTarget, selection googleGlobalIDSelection) ([]byte, error) {
+	if !selection.valid(target.Project) {
 		return nil, googleNetworkFirewallDependenciesFailure()
 	}
 	creds, err := r.identityCredentials(ctx, target)
@@ -44,7 +80,7 @@ func (r *googleIdentityReader) networkFirewallDependencies(ctx context.Context, 
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleNetworkFirewallDependenciesHTTP{base: r.base, project: identity.Project, network: network}
+	transport := &googleNetworkFirewallDependenciesHTTP{base: r.base, project: identity.Project, selection: selection}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -57,22 +93,52 @@ func (r *googleIdentityReader) networkFirewallDependencies(ctx context.Context, 
 	httpClient.Timeout = 30 * time.Second
 	httpClient.CheckRedirect = noGoogleIdentityRedirect
 	opts := []option.ClientOption{option.WithHTTPClient(httpClient), option.WithEndpoint("https://compute.googleapis.com"), option.WithLogger(logger)}
-	filter := googleSubnetRoutesFilter(network)
+	filter := selection.filter()
 	noRetry := gax.WithRetry(func() gax.Retryer { return nil })
-	client, err := compute.NewFirewallsRESTClient(ctx, opts...)
-	if err != nil {
-		return nil, googleNetworkFirewallDependenciesFailure()
+	var fetch func(int, string) (int, string, error)
+	switch selection.collection {
+	case googleGlobalNetworks:
+		client, err := compute.NewNetworksRESTClient(ctx, opts...)
+		if err != nil {
+			return nil, googleNetworkFirewallDependenciesFailure()
+		}
+		defer func() { _ = client.Close() }()
+		pages := client.List(ctx, &computepb.ListNetworksRequest{Project: identity.Project, Filter: &filter}, noRetry)
+		fetch = func(size int, token string) (int, string, error) {
+			items, next, err := pages.InternalFetch(size, token)
+			return len(items), next, err
+		}
+	case googleGlobalFirewalls:
+		client, err := compute.NewFirewallsRESTClient(ctx, opts...)
+		if err != nil {
+			return nil, googleNetworkFirewallDependenciesFailure()
+		}
+		defer func() { _ = client.Close() }()
+		pages := client.List(ctx, &computepb.ListFirewallsRequest{Project: identity.Project, Filter: &filter}, noRetry)
+		fetch = func(size int, token string) (int, string, error) {
+			items, next, err := pages.InternalFetch(size, token)
+			return len(items), next, err
+		}
+	case googleGlobalRoutes:
+		client, err := compute.NewRoutesRESTClient(ctx, opts...)
+		if err != nil {
+			return nil, googleNetworkFirewallDependenciesFailure()
+		}
+		defer func() { _ = client.Close() }()
+		pages := client.List(ctx, &computepb.ListRoutesRequest{Project: identity.Project, Filter: &filter}, noRetry)
+		fetch = func(size int, token string) (int, string, error) {
+			items, next, err := pages.InternalFetch(size, token)
+			return len(items), next, err
+		}
 	}
-	defer client.Close()
-	pages := client.List(ctx, &computepb.ListFirewallsRequest{Project: identity.Project, Filter: &filter}, noRetry)
 
 	seenTokens := map[string]bool{"": true}
 	values := make([]json.RawMessage, 0)
 	token := ""
 	for {
 		transport.receivedEvidence = false
-		items, next, err := pages.InternalFetch(500, token)
-		if err != nil || ctx.Err() != nil || len(items) != len(transport.items) {
+		count, next, err := fetch(500, token)
+		if err != nil || ctx.Err() != nil || count != len(transport.items) {
 			if !transport.receivedEvidence || ctx.Err() != nil {
 				return nil, &googleNetworkFirewallDependenciesProcessError{googleNetworkFirewallDependenciesFailure()}
 			}
@@ -102,19 +168,22 @@ type googleNetworkFirewallDependenciesHTTP struct {
 	receivedEvidence bool
 	base             http.RoundTripper
 	project          string
-	network          string
+	selection        googleGlobalIDSelection
 	items            []json.RawMessage
 	bytes            int64
 }
 
 func (t *googleNetworkFirewallDependenciesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google network firewall dependencies transport rejected")
+	invalid := errors.New("google global id inventory transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
-		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/global/firewalls" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
+		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/global/"+string(t.selection.collection) || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
+		return nil, invalid
+	}
+	if !t.selection.valid(t.project) {
 		return nil, invalid
 	}
 	query := request.URL.Query()
-	if query.Get("maxResults") != "500" || query.Get("filter") != googleSubnetRoutesFilter(t.network) {
+	if query.Get("maxResults") != "500" || query.Get("filter") != t.selection.filter() {
 		return nil, invalid
 	}
 	for key, values := range query {
@@ -128,12 +197,12 @@ func (t *googleNetworkFirewallDependenciesHTTP) RoundTrip(request *http.Request)
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid

@@ -129,12 +129,12 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 	}
 	// Independently read inventory must prove the original resource and any
 	// automatic route absent. An API success alone is not complete cleanup.
-	inventories := [][]string{globalArguments(expected.command, "compute", collection, "list", "--filter=id="+proof.IncarnationID, "--format=json(id)")}
-	if !firewall {
-		inventories = append(inventories, globalArguments(expected.command, "compute", "routes", "list", "--filter=id="+proof.Routes[0].IncarnationID, "--format=json(id)"))
+	data, err = client.readDeletedInventory(ctx, expected, proof.IncarnationID, false)
+	if err != nil || !emptyNetworkInventory(data) {
+		return deletion, networkMutationError(NetworkFailureUnverified, "network deletion inventory", domain.MutationOccurred)
 	}
-	for _, query := range inventories {
-		data, err := client.run(ctx, query, expected.resource.ID+" deletion inventory")
+	if !firewall {
+		data, err = client.readDeletedInventory(ctx, expected, proof.Routes[0].IncarnationID, true)
 		if err != nil || !emptyNetworkInventory(data) {
 			return deletion, networkMutationError(NetworkFailureUnverified, "network deletion inventory", domain.MutationOccurred)
 		}

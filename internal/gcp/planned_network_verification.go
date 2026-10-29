@@ -47,7 +47,7 @@ func (c *ReadClient) waitOriginalNetworkOperation(ctx context.Context, submissio
 		return fail()
 	}
 	original, err := parseNetworkSubmission(submission.response, submission.target, submission.dispatchedAt, submission.receivedAt)
-	if err != nil || original.operationID != submission.operationID || original.networkID != submission.networkID {
+	if err != nil || original.operationID != submission.operationID || original.operationName != submission.operationName || original.networkID != submission.networkID {
 		return fail()
 	}
 	var first networkSubmissionWire
@@ -62,21 +62,20 @@ func (c *ReadClient) waitOriginalNetworkOperation(ctx context.Context, submissio
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}
-	args := globalArguments(common, "compute", "operations", "describe", submission.operationName, "--global", "--format=json("+submittedNetworkOperationFields+")")
 	for {
 		now := c.clock().UTC()
 		if ctx.Err() != nil || now.Before(previous) || !now.Before(until) {
 			return fail()
 		}
 		previous = now
-		raw, err := c.run(ctx, "original network operation", args)
+		raw, err := c.readGlobalOperation(ctx, common, submission.operationName)
 		if err != nil || ctx.Err() != nil {
 			return fail()
 		}
 		now = c.clock().UTC()
 		current, err := parseNetworkSubmission(raw, submission.target, submission.dispatchedAt, now)
 		var wire networkSubmissionWire
-		if err != nil || json.Unmarshal(raw, &wire) != nil || current.operationID != submission.operationID || current.networkID != submission.networkID || !wire.InsertTime.Equal(first.InsertTime) || (!first.StartTime.IsZero() && !wire.StartTime.Equal(first.StartTime)) || (!first.EndTime.IsZero() && !wire.EndTime.Equal(first.EndTime)) || now.Before(previous) || !now.Before(until) {
+		if err != nil || json.Unmarshal(raw, &wire) != nil || current.operationID != submission.operationID || current.operationName != submission.operationName || current.networkID != submission.networkID || !wire.InsertTime.Equal(first.InsertTime) || (!first.StartTime.IsZero() && !wire.StartTime.Equal(first.StartTime)) || (!first.EndTime.IsZero() && !wire.EndTime.Equal(first.EndTime)) || now.Before(previous) || !now.Before(until) {
 			return fail()
 		}
 		previous = now

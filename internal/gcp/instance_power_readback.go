@@ -183,7 +183,7 @@ func (c *ReadClient) observeOriginalInstancePowerState(ctx context.Context, expe
 			break
 		}
 		for index, disk := range []HostDiskIdentity{target.Boot, target.Data} {
-			raw, err := c.run(reads, "original numeric VM power disk", hostDiskArguments(common, "disks", disk.ID, hostDiskProjection+",sizeGb,type"))
+			raw, err := c.readHostDiskMetadata(reads, common, disk.ID, true)
 			if err != nil || !current() {
 				return fail()
 			}

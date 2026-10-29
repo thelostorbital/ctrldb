@@ -172,16 +172,10 @@ func (p *approvedPrivateNetwork) PrepareRouter(ctx context.Context, scope contro
 	if err != nil || !permissions.granted() {
 		return nil, time.Time{}, errRouterInsert
 	}
-	for _, args := range [][]string{
-		globalArguments(common, "compute", "routers", "list", "--regions="+r.Region, exactNameFilter(body.Name), "--format=json(id,name,selfLink)"),
-		globalArguments(common, "compute", "operations", "list", "--regions="+r.Region, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/"+r.Project+"/regions/"+r.Region+"/routers/"+body.Name+" AND status!=DONE", "--format=json(id,status)"),
-	} {
-		found, readErr := c.run(ctx, "router absence", args)
-		var items []json.RawMessage
-		if readErr != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
-			return nil, time.Time{}, errRouterInsert
-		}
+	if err := c.readRouterCreationAbsence(ctx, common, body.Name); err != nil {
+		return nil, time.Time{}, err
 	}
+
 	after, err := p.routerDependencies(ctx, until)
 	if err != nil || !bytes.Equal(before, after) {
 		return nil, time.Time{}, errRouterInsert
@@ -250,4 +244,24 @@ func (p *approvedPrivateNetwork) VerifyRouter(ctx context.Context, r provision.N
 		p.routerSubmission, p.routerOperation, p.routerReadback = submission, bytes.Clone(operation), bytes.Clone(readback)
 	}
 	return raw, err
+}
+
+// Keep router absence before the pending-operation check. Both must be empty
+// before the caller's final dependency observation can establish preparation.
+func (c *ReadClient) readRouterCreationAbsence(ctx context.Context, common commandContext, name string) error {
+	resource := "projects/" + common.project + "/regions/" + common.region + "/routers/" + name
+	scope := googleOperationScope{kind: "regions", location: common.region}
+	if !validGooglePendingTarget(common.project, scope, resource) {
+		return errRouterInsert
+	}
+	found, err := c.run(ctx, "router absence", globalArguments(common, "compute", "routers", "list", "--regions="+common.region, exactNameFilter(name), "--format=json(id,name,selfLink)"))
+	var items []json.RawMessage
+	if err != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
+		return errRouterInsert
+	}
+	found, err = c.readTargetPendingOperations(ctx, common, scope, resource)
+	if err != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
+		return errRouterInsert
+	}
+	return nil
 }

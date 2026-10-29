@@ -83,20 +83,13 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 		}
 
 	}
-	queries := [][]string{
-		globalArguments(expected.command, "compute", "operations", "list", "--global",
-			"--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id)"),
-	}
 	if firewall {
 		if err := client.requireNoFirewallWorkloads(ctx, expected); err != nil {
 			return nil, err
 		}
-		queries = [][]string{
-			globalArguments(expected.command, "compute", "operations", "list", "--global", "--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id)"),
-		}
 	}
-	for _, query := range queries {
-		data, err := client.run(ctx, query, expected.resource.ID+" deletion dependencies")
+	{
+		data, err := client.readCleanupPendingOperations(ctx, expected, expected.resource.ID+" deletion dependencies")
 		if err != nil {
 			return nil, err
 		}

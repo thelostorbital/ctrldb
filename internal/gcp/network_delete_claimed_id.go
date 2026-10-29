@@ -87,11 +87,8 @@ func (client *NetworkClient) deleteClaimedNetworkByID(ctx context.Context, item 
 		}
 
 	}
-	for _, query := range [][]string{
-		globalArguments(expected.command, "compute", "operations", "list", "--global",
-			"--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id)"),
-	} {
-		data, err := client.run(ctx, query, expected.resource.ID+" numeric deletion dependencies")
+	{
+		data, err := client.readCleanupPendingOperations(ctx, expected, expected.resource.ID+" numeric deletion dependencies")
 		if err != nil {
 			return nil, err
 		}

@@ -192,6 +192,9 @@ func (t *googleMachineTypesHTTP) RoundTrip(request *http.Request) (*http.Respons
 				return nil, invalid
 			}
 		}
+		if !googleTopologyExactKeys(fields) {
+			return nil, invalid
+		}
 		if page.Warning != nil && (page.Warning.Code != "NO_RESULTS_ON_PAGE" || len(page.Items) != 0) {
 			return nil, invalid
 		}

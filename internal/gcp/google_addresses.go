@@ -46,6 +46,10 @@ func (c *ReadClient) googleAddresses(ctx context.Context, common commandContext)
 }
 
 func (r *googleIdentityReader) addresses(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+	return r.selectedAddresses(ctx, target, false)
+}
+
+func (r *googleIdentityReader) selectedAddresses(ctx context.Context, target googleIdentityTarget, dependencies bool) ([]byte, error) {
 	creds, err := r.identityCredentials(ctx, target)
 	if err != nil {
 		return nil, err
@@ -56,7 +60,7 @@ func (r *googleIdentityReader) addresses(ctx context.Context, target googleIdent
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleAddressesHTTP{base: r.base, project: identity.Project}
+	transport := &googleAddressesHTTP{base: r.base, project: identity.Project, dependencies: dependencies}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -72,7 +76,7 @@ func (r *googleIdentityReader) addresses(ctx context.Context, target googleIdent
 	if err != nil {
 		return nil, googleAddressesFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	// No filter, partial-success opt-in, default retry, or new timeout. Every
 	// page belongs to the same verified project and caller-bounded operation.
 	includeAllScopes := true
@@ -80,27 +84,36 @@ func (r *googleIdentityReader) addresses(ctx context.Context, target googleIdent
 	seenTokens := map[string]bool{"": true}
 	seenAddresses := map[string]bool{}
 	values := make([]namedRegionalWire, 0)
+	dependencyRows := make([]json.RawMessage, 0)
 	token := ""
 	for {
+		transport.receivedEvidence = false
 		items, next, err := pages.InternalFetch(500, token)
 		if err != nil || ctx.Err() != nil {
+			if dependencies && (!transport.receivedEvidence || ctx.Err() != nil) {
+				return nil, &googleAddressDependenciesProcessError{googleAddressesFailure()}
+			}
 			return nil, googleAddressesFailure()
 		}
-		for _, scope := range items {
-			if scope.Value == nil {
-				return nil, googleAddressesFailure()
-			}
-			for _, item := range scope.Value.GetAddresses() {
-				if item == nil {
+		if dependencies {
+			dependencyRows = append(dependencyRows, transport.rows...)
+		} else {
+			for _, scope := range items {
+				if scope.Value == nil {
 					return nil, googleAddressesFailure()
 				}
-				value := namedRegionalWire{Name: item.GetName(), Region: item.GetRegion(), SelfLink: item.GetSelfLink()}
-				key := scope.Key + "/" + value.Name
-				if seenAddresses[key] || !validGoogleAddress(value, identity.Project, scope.Key) {
-					return nil, googleAddressesFailure()
+				for _, item := range scope.Value.GetAddresses() {
+					if item == nil {
+						return nil, googleAddressesFailure()
+					}
+					value := namedRegionalWire{Name: item.GetName(), Region: item.GetRegion(), SelfLink: item.GetSelfLink()}
+					key := scope.Key + "/" + value.Name
+					if seenAddresses[key] || !validGoogleAddress(value, identity.Project, scope.Key) {
+						return nil, googleAddressesFailure()
+					}
+					seenAddresses[key] = true
+					values = append(values, value)
 				}
-				seenAddresses[key] = true
-				values = append(values, value)
 			}
 		}
 		if next == "" {
@@ -112,7 +125,11 @@ func (r *googleIdentityReader) addresses(ctx context.Context, target googleIdent
 		seenTokens[next] = true
 		token = next
 	}
-	raw, err := json.Marshal(values)
+	var projection any = values
+	if dependencies {
+		projection = dependencyRows
+	}
+	raw, err := json.Marshal(projection)
 	if err != nil || int64(len(raw)) > readStdoutLimit || ctx.Err() != nil {
 		return nil, googleAddressesFailure()
 	}
@@ -210,13 +227,16 @@ func googleAddressNonNull(value any) bool {
 // decoder can discard unknown fields or normalize missing/ambiguous data.
 // The byte allowance is shared across every page of one observation.
 type googleAddressesHTTP struct {
-	base    http.RoundTripper
-	project string
-	bytes   int64
+	base             http.RoundTripper
+	project          string
+	bytes            int64
+	dependencies     bool
+	rows             []json.RawMessage
+	receivedEvidence bool
 }
 
 func (t *googleAddressesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google addresses transport rejected")
+	invalid := errors.New("google addresses transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/aggregated/addresses" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {
 		return nil, invalid
@@ -232,22 +252,34 @@ func (t *googleAddressesHTTP) RoundTrip(request *http.Request) (*http.Response, 
 	}
 	projected := request.Clone(request.Context())
 	query.Set("fields", googleAddressesProjection)
+	if t.dependencies {
+		query.Set("fields", googleSubnetAddressDependenciesProjection)
+	}
 	projected.URL.RawQuery = query.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid
 	}
-	if response.StatusCode >= 200 && response.StatusCode < 300 && !validGoogleAddressPage(raw, t.project) {
-		return nil, invalid
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		t.receivedEvidence = true
+		if t.dependencies {
+			rows, ok := parseGoogleSubnetAddressDependencies(raw)
+			if !ok {
+				return nil, invalid
+			}
+			t.rows = rows
+		} else if !validGoogleAddressPage(raw, t.project) {
+			return nil, invalid
+		}
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	return response, nil

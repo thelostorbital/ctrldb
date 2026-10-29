@@ -40,7 +40,13 @@ func (client *NetworkClient) requireNoSubnetDependents(ctx context.Context, expe
 		if kind == "routers" {
 			format = "--format=json(id,network)"
 		}
-		data, err := client.run(ctx, globalArguments(expected.command, "compute", kind, "list", format), "subnet dependencies")
+		var data []byte
+		var err error
+		if kind == "addresses" {
+			data, err = client.readSubnetAddressDependencies(ctx, expected)
+		} else {
+			data, err = client.run(ctx, globalArguments(expected.command, "compute", kind, "list", format), "subnet dependencies")
+		}
 		if err != nil {
 			return err
 		}

@@ -25,6 +25,24 @@ import (
 // in full here. Keep the legacy projection and strict domain rejection intact.
 const googleInstanceReadbackFields = "id,name,selfLink,zone,creationTimestamp,status,machineType,canIpForward,deletionProtection,labels,tags(items),disks(source,deviceName,index,boot,autoDelete,interface,mode,type),networkInterfaces(network,subnetwork,networkIP,stackType,accessConfigs,ipv6AccessConfigs),metadata(items(key,value)),serviceAccounts(email,scopes),scheduling(automaticRestart,onHostMaintenance,preemptible,provisioningModel,maxRunDuration,terminationTime,instanceTerminationAction),resourceStatus(scheduling(terminationTimestamp)),shieldedInstanceConfig(enableSecureBoot,enableVtpm,enableIntegrityMonitoring),reservationAffinity(consumeReservationType)"
 
+type googleInstanceReadKind uint8
+
+const (
+	googleInstanceProvisioned googleInstanceReadKind = iota
+	googleInstanceHostAttachment
+)
+
+func (k googleInstanceReadKind) fields() string {
+	switch k {
+	case googleInstanceProvisioned:
+		return googleInstanceReadbackFields
+	case googleInstanceHostAttachment:
+		return "id,name,selfLink,zone,creationTimestamp,status,disks(source,deviceName,index,boot,autoDelete,interface,mode,type)"
+	default:
+		return ""
+	}
+}
+
 var errInstanceReadback = errors.New("original instance read failed")
 
 type googleOriginalInstanceTarget struct {
@@ -54,8 +72,30 @@ func (c *ReadClient) readOriginalInstance(ctx context.Context, common commandCon
 	return c.googleIdentity.originalInstance(bounded, target)
 }
 
+func (c *ReadClient) readHostInstanceAttachment(ctx context.Context, common commandContext, id string) ([]byte, error) {
+	failure := &ReadError{kind: ReadFailureProcess, source: "host instance attachment"}
+	target := googleOriginalInstanceTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, common.zone, id}
+	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, failure
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, "host instance attachment", hostDiskArguments(common, "instances", id, hostInstanceProjection))
+	}
+	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceHostAttachment)
+	if err != nil {
+		return nil, failure
+	}
+	return raw, nil
+}
+
 func (r *googleIdentityReader) originalInstance(ctx context.Context, target googleOriginalInstanceTarget) ([]byte, error) {
-	if !target.valid() {
+	return r.instanceReadback(ctx, target, googleInstanceProvisioned)
+}
+
+func (r *googleIdentityReader) instanceReadback(ctx context.Context, target googleOriginalInstanceTarget, kind googleInstanceReadKind) ([]byte, error) {
+	if !target.valid() || kind.fields() == "" {
 		return nil, errInstanceReadback
 	}
 	creds, err := r.identityCredentials(ctx, target.Identity)
@@ -67,7 +107,7 @@ func (r *googleIdentityReader) originalInstance(ctx context.Context, target goog
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleOriginalInstanceHTTP{base: r.base, target: target}
+	transport := &googleOriginalInstanceHTTP{base: r.base, target: target, kind: kind}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{target.Identity.Project}},
@@ -96,17 +136,18 @@ func (r *googleIdentityReader) originalInstance(ctx context.Context, target goog
 type googleOriginalInstanceHTTP struct {
 	base    http.RoundTripper
 	target  googleOriginalInstanceTarget
+	kind    googleInstanceReadKind
 	raw     []byte
 	success bool
 }
 
 func (t *googleOriginalInstanceHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google original instance transport rejected")
-	if req == nil || req.URL == nil || !t.target.valid() || req.URL.Scheme != "https" || req.URL.Host != "compute.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != t.target.path() || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) || req.Header.Get("If-None-Match") != "" || req.URL.RawQuery != "" {
+	if req == nil || req.URL == nil || !t.target.valid() || t.kind.fields() == "" || req.URL.Scheme != "https" || req.URL.Host != "compute.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != t.target.path() || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) || req.Header.Get("If-None-Match") != "" || req.URL.RawQuery != "" {
 		return nil, invalid
 	}
 	projected := req.Clone(req.Context())
-	projected.URL.RawQuery = url.Values{"fields": []string{googleInstanceReadbackFields}}.Encode()
+	projected.URL.RawQuery = url.Values{"fields": []string{t.kind.fields()}}.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {

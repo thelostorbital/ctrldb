@@ -16,14 +16,12 @@ import (
 
 func TestGoogleHostDiskMetadata(t *testing.T) {
 	for _, capacity := range []bool{false, true} {
-		var legacyBinding HostDiskBinding
-		var legacySnapshot []byte
 		for _, native := range []bool{false, true} {
 			for _, fault := range []string{"none", "late replacement", "late user", "late malformed", "late unknown", "late duplicate", "late denied", "late capacity", "canceled", "invalid"} {
 				label := map[bool]string{false: "attachment", true: "capacity"}[capacity] + "/" + map[bool]string{false: "legacy", true: "google"}[native] + "/" + fault
 				t.Run(label, func(t *testing.T) {
 					c, sdk, target := hostDiskReadFixture(t)
-					_, _, boot, data := hostDiskFixture(t)
+					_, instance, boot, data := hostDiskFixture(t)
 					projection := hostDiskProjection
 					if capacity {
 						boot = capacityResponse(boot, "20", "pd-balanced")
@@ -55,6 +53,12 @@ func TestGoogleHostDiskMetadata(t *testing.T) {
 						if req.URL.Host != "compute.googleapis.com" {
 							return base.RoundTrip(req)
 						}
+						if req.URL.Path == "/compute/v1/projects/example-project/zones/us-central1-a/instances/"+target.Instance.ID {
+							if req.Method != http.MethodGet || req.URL.Query().Get("fields") != googleInstanceHostAttachment.fields() || calls != 0 && calls != 2 {
+								t.Fatal("VM projection/order")
+							}
+							return inheritedRoleHTTPResponse(req, instance, http.StatusOK), nil
+						}
 						calls++
 						id := target.Boot.ID
 						if calls%2 == 0 {
@@ -75,14 +79,27 @@ func TestGoogleHostDiskMetadata(t *testing.T) {
 						}
 						return inheritedRoleHTTPResponse(req, raw, status), nil
 					})
-					if native {
-						c.googleIdentity = r
-					}
 					c.reuseIdentities()
 					scriptResponse(t, sdk, "compute_disks_describe_2001", boot, 0)
 					scriptResponseSequence(t, sdk, "compute_disks_describe_2002", data, second)
 					if !native && fault == "late denied" {
 						scriptResponse(t, sdk, "compute_disks_describe_2002.2", "sensitive detail", 23)
+					}
+					var legacyBinding HostDiskBinding
+					var legacySnapshot []byte
+					if native {
+						if fault == "none" {
+							binding, snapshot, err := c.observeHostDisks(context.Background(), target, capacity)
+							if err != nil {
+								t.Fatal("legacy baseline", err)
+							}
+							legacyBinding = binding
+							legacySnapshot, err = json.Marshal(snapshot)
+							if err != nil {
+								t.Fatal(err)
+							}
+						}
+						c.googleIdentity = r
 					}
 					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
@@ -102,9 +119,7 @@ func TestGoogleHostDiskMetadata(t *testing.T) {
 						if err != nil || got.ObservedAt().IsZero() || got.Target() != target {
 							t.Fatal("missing host binding", err)
 						}
-						if !native {
-							legacyBinding, legacySnapshot = got, canonical
-						} else if got != legacyBinding || !bytes.Equal(canonical, legacySnapshot) {
+						if native && (got != legacyBinding || !bytes.Equal(canonical, legacySnapshot)) {
 							t.Fatal("binding/snapshot compatibility")
 						}
 					} else if err == nil || !got.ObservedAt().IsZero() || !reflect.DeepEqual(snapshot, hostDiskSnapshot{}) || strings.Contains(err.Error(), "sensitive") {
@@ -124,7 +139,7 @@ func TestGoogleHostDiskMetadata(t *testing.T) {
 						t.Fatal("native freshness/retry", calls, want)
 					}
 					log := strings.Join(commandLog(t, sdk)[before:], "\n")
-					if native && strings.Contains(log, "compute disks describe") || !native && strings.Count(log, "compute disks describe") != want {
+					if native && (strings.Contains(log, "compute disks describe") || strings.Contains(log, "compute instances describe")) || !native && strings.Count(log, "compute disks describe") != want {
 						t.Fatal("fallback or cached disk read")
 					}
 					if want == 0 && log != "" {

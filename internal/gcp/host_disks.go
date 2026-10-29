@@ -98,7 +98,7 @@ func (c *ReadClient) observeHostDisks(ctx context.Context, target HostDiskTarget
 	var snapshot hostDiskSnapshot
 	for pass := 0; pass < 2; pass++ {
 		snapshot = hostDiskSnapshot{}
-		raw, err := c.run(ctx, "host instance attachment", hostDiskArguments(command, "instances", target.Instance.ID, hostInstanceProjection))
+		raw, err := c.readHostInstanceAttachment(ctx, command, target.Instance.ID)
 		if err != nil {
 			return HostDiskBinding{}, hostDiskSnapshot{}, err
 		}

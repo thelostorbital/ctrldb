@@ -89,15 +89,14 @@ func (c *ReadClient) ObserveBootImage(ctx context.Context, r BootImageRequest) (
 	if err != nil {
 		return BootImagePin{}, err
 	}
-	common.project = r.ImageProject
 	var original bootImageWire
 	var encoded []byte
 	for pass := 0; pass < 3; pass++ {
-		verb, id := "describe-from-family", r.Family
+		kind, id := googleBootImageFamily, r.Family
 		if pass == 1 {
-			verb, id = "describe", original.ID
+			kind, id = googleBootImageNumeric, original.ID
 		}
-		raw, err := c.run(ctx, "boot image incarnation", append(globalArguments(common, "compute", "images", verb, id), bootImageProjection))
+		raw, err := c.readBootImage(ctx, common, r.ImageProject, id, kind)
 		if err != nil {
 			return BootImagePin{}, err
 		}

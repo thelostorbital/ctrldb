@@ -35,23 +35,22 @@ func (m *appFirewallProvider) ops() applicationFirewallOperations {
 			return nil
 		},
 		stage: func(string) {},
+		absence: func(string) ([]byte, error) {
+			m.log = append(m.log, "read:firewall-rules:list")
+			if m.existing {
+				return []byte(`[{"id":"1","name":"x"}]`), nil
+			}
+			return []byte(`[]`), nil
+		},
 		read: func(label string, arguments ...string) ([]byte, error) {
 			m.log = append(m.log, "read:"+arguments[1]+":"+arguments[2])
-			switch arguments[2] {
-			case "list":
-				if m.existing {
-					return []byte(`[{"id":"1","name":"x"}]`), nil
-				}
-				return []byte(`[]`), nil
-			default:
-				if m.rule == nil {
-					return nil, errors.New("not found")
-				}
-				if m.widen != nil {
-					m.widen(m.rule)
-				}
-				return json.Marshal(m.rule)
+			if m.rule == nil {
+				return nil, errors.New("not found")
 			}
+			if m.widen != nil {
+				m.widen(m.rule)
+			}
+			return json.Marshal(m.rule)
 		},
 		operation: func(name string) ([]byte, error) {
 			m.log = append(m.log, "read:operations:describe")

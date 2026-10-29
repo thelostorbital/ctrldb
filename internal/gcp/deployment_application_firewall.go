@@ -127,9 +127,10 @@ func (r *approvedDeploymentPrerequisites) createApplicationFirewall(ctx context.
 		return result, err
 	}
 	ops := applicationFirewallOperations{
-		now:   func() time.Time { return c.clock().UTC() },
-		wait:  waitMonitoring,
-		stage: func(stage string) { p.stage = stage },
+		absence: func(name string) ([]byte, error) { return c.readApplicationFirewallAbsence(ctx, common, name) },
+		now:     func() time.Time { return c.clock().UTC() },
+		wait:    waitMonitoring,
+		stage:   func(stage string) { p.stage = stage },
 		read: func(label string, arguments ...string) ([]byte, error) {
 			return c.run(ctx, label, globalArguments(common, arguments...))
 		},
@@ -180,6 +181,7 @@ func (r *approvedDeploymentPrerequisites) createApplicationFirewall(ctx context.
 // applicationFirewallOperations isolates provider effects so the ordering,
 // absence, single-dispatch and readback rules are testable without GCP.
 type applicationFirewallOperations struct {
+	absence   func(name string) ([]byte, error)
 	now       func() time.Time
 	wait      func(context.Context, time.Duration) error
 	stage     func(string)
@@ -196,7 +198,7 @@ func installApplicationFirewall(ctx context.Context, ops applicationFirewallOper
 		return result, errApplicationFirewall
 	}
 	ops.stage("application firewall absence")
-	found, err := ops.read("application firewall absence", "compute", "firewall-rules", "list", exactNameFilter(body.Name), "--format=json(id,name)")
+	found, err := ops.absence(body.Name)
 	var items []json.RawMessage
 	if err != nil || decodeProviderJSON(found, &items, false) != nil || items == nil || len(items) != 0 {
 		return result, errApplicationFirewall

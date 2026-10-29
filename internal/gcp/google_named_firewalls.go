@@ -24,6 +24,42 @@ import (
 
 const googleNamedFirewallsProjection = "items(id,name,selfLink,network,direction,disabled,priority,description,sourceRanges,sourceTags,targetTags,destinationRanges,sourceServiceAccounts,targetServiceAccounts,allowed(IPProtocol,ports),denied(IPProtocol,ports),logConfig/enable),nextPageToken,warning(code)"
 
+type googleNamedFirewallKind uint8
+
+const (
+	googleNamedFirewallObservation googleNamedFirewallKind = iota
+	googleNamedFirewallApplicationAbsence
+)
+
+func (k googleNamedFirewallKind) fields() string {
+	switch k {
+	case googleNamedFirewallObservation:
+		return googleNamedFirewallsProjection
+	case googleNamedFirewallApplicationAbsence:
+		return "items(id,name),nextPageToken,warning(code)"
+	default:
+		return ""
+	}
+}
+
+func (c *ReadClient) readApplicationFirewallAbsence(ctx context.Context, common commandContext, name string) ([]byte, error) {
+	failure := &ReadError{kind: ReadFailureProcess, source: "application firewall absence"}
+	target := googleNamedFirewallTarget{Identity: googleIdentityTarget{common.account, common.project, common.projectNumber}, Name: name, Kind: googleNamedFirewallApplicationAbsence}
+	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, failure
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, "application firewall absence", globalArguments(common, "compute", "firewall-rules", "list", exactNameFilter(name), "--format=json(id,name)"))
+	}
+	raw, err := c.googleIdentity.namedFirewalls(bounded, target)
+	if err != nil {
+		return nil, failure
+	}
+	return raw, nil
+}
+
 func googleNamedFirewallsFailure() error {
 	return &ReadError{kind: ReadFailureSchema, source: "firewall observation"}
 }
@@ -35,10 +71,11 @@ func (e *googleNamedFirewallsProcessError) Unwrap() error { return e.error }
 type googleNamedFirewallTarget struct {
 	Identity googleIdentityTarget
 	Name     string
+	Kind     googleNamedFirewallKind
 }
 
 func (t googleNamedFirewallTarget) valid() bool {
-	return iamProjectIDPattern.MatchString(t.Identity.Project) && validNetworkID(t.Identity.ProjectNumber) && networkNamePattern.MatchString(t.Name)
+	return t.Kind.fields() != "" && iamProjectIDPattern.MatchString(t.Identity.Project) && validNetworkID(t.Identity.ProjectNumber) && networkNamePattern.MatchString(t.Name)
 }
 func googleNamedFirewallsFilter(name string) string {
 	escaped := strings.ReplaceAll(regexp.QuoteMeta(name), "-", `\-`)
@@ -58,7 +95,7 @@ func (r *googleIdentityReader) namedFirewalls(ctx context.Context, target google
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	transport := &googleNamedFirewallsHTTP{base: r.base, project: identity.Project, name: target.Name}
+	transport := &googleNamedFirewallsHTTP{base: r.base, project: identity.Project, name: target.Name, kind: target.Kind}
 	httpClient, err := httptransport.NewClient(&httptransport.Options{
 		Credentials:      auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}),
 		Headers:          http.Header{"X-Goog-User-Project": []string{identity.Project}},
@@ -117,13 +154,14 @@ type googleNamedFirewallsHTTP struct {
 	base             http.RoundTripper
 	project          string
 	name             string
+	kind             googleNamedFirewallKind
 	items            []json.RawMessage
 	bytes            int64
 }
 
 func (t *googleNamedFirewallsHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
 	invalid := errors.New("Google named firewalls transport rejected")
-	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
+	if t.kind.fields() == "" || request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/global/firewalls" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
 		return nil, invalid
 	}
@@ -137,7 +175,7 @@ func (t *googleNamedFirewallsHTTP) RoundTrip(request *http.Request) (*http.Respo
 		}
 	}
 	projected := request.Clone(request.Context())
-	query.Set("fields", googleNamedFirewallsProjection)
+	query.Set("fields", t.kind.fields())
 	projected.URL.RawQuery = query.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
@@ -191,7 +229,7 @@ func (t *googleNamedFirewallsHTTP) RoundTrip(request *http.Request) (*http.Respo
 			if decodeNetworkProviderJSON(item, &fields) != nil || fields == nil {
 				return nil, invalid
 			}
-			if !googleNamedFirewallProjection(item, fields) {
+			if !googleNamedFirewallProjection(item, fields) || !t.kind.acceptsFields(fields) {
 				return nil, invalid
 			}
 			encoded, err := json.Marshal(fields)
@@ -242,6 +280,21 @@ func googleNamedFirewallProjection(raw []byte, fields map[string]json.RawMessage
 				}
 			}
 		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (k googleNamedFirewallKind) acceptsFields(fields map[string]json.RawMessage) bool {
+	if k == googleNamedFirewallObservation {
+		return true
+	}
+	if k != googleNamedFirewallApplicationAbsence {
+		return false
+	}
+	for key := range fields {
+		if key != "id" && key != "name" {
 			return false
 		}
 	}

@@ -25,6 +25,7 @@ type googleZonalOperationKind uint8
 const (
 	googleZonalDiskInsertion googleZonalOperationKind = iota
 	googleZonalDiskSubmission
+	googleZonalInstanceSubmission
 )
 
 func (k googleZonalOperationKind) fields() string {
@@ -33,11 +34,16 @@ func (k googleZonalOperationKind) fields() string {
 		return diskInsertionProjection
 	case googleZonalDiskSubmission:
 		return submittedNetworkOperationFields + ",zone"
+	case googleZonalInstanceSubmission:
+		return instanceOperationProjection
 	default:
 		return ""
 	}
 }
 func (k googleZonalOperationKind) source() string {
+	if k == googleZonalInstanceSubmission {
+		return "original VM operation"
+	}
 	if k == googleZonalDiskSubmission {
 		return "original disk operation"
 	}
@@ -65,6 +71,9 @@ func (c *ReadClient) readZonalDiskOperation(ctx context.Context, common commandC
 }
 func (c *ReadClient) readSubmittedDiskOperation(ctx context.Context, common commandContext, name string) ([]byte, error) {
 	return c.readZonalOperation(ctx, common, name, googleZonalDiskSubmission)
+}
+func (c *ReadClient) readSubmittedInstanceOperation(ctx context.Context, common commandContext, name string) ([]byte, error) {
+	return c.readZonalOperation(ctx, common, name, googleZonalInstanceSubmission)
 }
 func (c *ReadClient) readZonalOperation(ctx context.Context, common commandContext, name string, kind googleZonalOperationKind) ([]byte, error) {
 	failure := &ReadError{kind: ReadFailureProcess, source: kind.source()}

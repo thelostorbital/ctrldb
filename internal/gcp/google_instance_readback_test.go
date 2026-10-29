@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -18,16 +19,24 @@ import (
 )
 
 func TestGoogleSubmittedInstanceReadback(t *testing.T) {
+	original, originalRequest, originalVM, originalOperation, observedAt := instanceReadbackFixture(t)
 	var legacy instanceInsertionObservation
 	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "replacement", "unknown", "duplicate", "external IPv6", "denied", "operation drift", "wrong request", "canceled"} {
+		for _, fault := range []string{"none", "replacement", "unknown", "duplicate", "external IPv6", "denied", "operation drift", "wrong request", "canceled", "operation first denied", "operation denied", "operation malformed", "operation canceled", "operation expired"} {
+			if !native && (fault == "operation canceled" || fault == "operation expired") {
+				continue
+			}
 			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
-				s, request, vm, op, now := instanceReadbackFixture(t)
+				s, request, now := original, originalRequest, observedAt
+				s.response, s.target.Body = bytes.Clone(original.response), bytes.Clone(original.target.Body)
+				request.Body = bytes.Clone(originalRequest.Body)
+				vm, op := bytes.Clone(originalVM), bytes.Clone(originalOperation)
 				c, sdk := testReadClient(t, "valid", 30*time.Second)
 				if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 					t.Fatal(err)
 				}
 				c.clock = func() time.Time { return now }
+				c.reuseIdentities()
 				changed := string(vm)
 				switch fault {
 				case "replacement":
@@ -50,15 +59,51 @@ func TestGoogleSubmittedInstanceReadback(t *testing.T) {
 				if fault == "operation drift" {
 					secondOp = strings.Replace(secondOp, `"id":"3001"`, `"id":"3002"`, 1)
 				}
+				if fault == "operation malformed" {
+					secondOp = `{`
+				}
 				scriptResponseSequence(t, sdk, "compute_operations_describe_"+s.operationName, string(op), secondOp)
+				if !native && fault == "operation denied" {
+					scriptResponse(t, sdk, "compute_operations_describe_"+s.operationName+".2", "sensitive detail", 23)
+				}
+				if !native && fault == "operation first denied" {
+					scriptResponse(t, sdk, "compute_operations_describe_"+s.operationName+".1", "sensitive detail", 23)
+				}
 				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
-				calls, base := 0, r.base
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				calls, operations, base := 0, 0, r.base
 				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Host != "compute.googleapis.com" {
 						return base.RoundTrip(req)
 					}
+					if strings.Contains(req.URL.Path, "/operations/") {
+						operations++
+						if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.target.Project+"/zones/"+s.target.Zone+"/operations/"+s.operationName || req.URL.Query().Get("fields") != instanceOperationProjection || len(req.URL.Query()) != 1 || operations != calls || operations > 2 {
+							t.Fatal("operation scope/order/retry")
+						}
+						raw, status := string(op), 200
+						if operations == 2 {
+							raw = secondOp
+							switch fault {
+							case "operation denied":
+								status = 403
+							case "operation canceled":
+								cancel()
+							case "operation expired":
+								now = now.Add(time.Hour)
+							}
+						}
+						if fault == "operation first denied" {
+							status = 403
+						}
+						if status != 200 {
+							raw = `{"error":{"message":"sensitive detail"}}`
+						}
+						return inheritedRoleHTTPResponse(req, raw, status), nil
+					}
 					calls++
-					if calls > 2 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.target.Project+"/zones/"+s.target.Zone+"/instances/"+s.instanceID || req.URL.Query().Get("fields") != googleInstanceReadbackFields || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != s.target.Project {
+					if operations != calls-1 || calls > 2 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.target.Project+"/zones/"+s.target.Zone+"/instances/"+s.instanceID || req.URL.Query().Get("fields") != googleInstanceReadbackFields || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != s.target.Project {
 						t.Fatal("instance request scope/order")
 					}
 					raw, status := string(vm), 200
@@ -76,8 +121,6 @@ func TestGoogleSubmittedInstanceReadback(t *testing.T) {
 				if fault == "wrong request" {
 					request.Project = "foreign-project"
 				}
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
 				if fault == "canceled" {
 					cancel()
 				}
@@ -100,15 +143,34 @@ func TestGoogleSubmittedInstanceReadback(t *testing.T) {
 					if len(commandLog(t, sdk)) != before {
 						t.Fatal("invalid admission dispatched")
 					}
-				} else if len(got.operation) == 0 {
+				} else if fault != "operation first denied" && !bytes.Equal(got.operation, legacy.operation) {
 					t.Fatal("original operation evidence lost")
+				}
+				if fault == "operation first denied" {
+					want = 1
+					if len(got.operation) != 0 {
+						t.Fatal("invented operation evidence")
+					}
 				}
 				if native && calls != want {
 					t.Fatal("native dispatch or retry", calls, want)
 				}
 				if native {
+					wantOps := 1
+					if fault == "none" || strings.HasPrefix(fault, "operation ") {
+						wantOps = 2
+					}
+					if fault == "operation first denied" {
+						wantOps = 1
+					}
+					if fault == "wrong request" || fault == "canceled" {
+						wantOps = 0
+					}
+					if operations != wantOps {
+						t.Fatal("operation freshness/order", operations, wantOps)
+					}
 					for _, cmd := range commandLog(t, sdk)[before:] {
-						if strings.Contains(cmd, "compute instances describe") {
+						if strings.Contains(cmd, "compute instances describe") || strings.Contains(cmd, "compute operations describe") {
 							t.Fatal("legacy fallback")
 						}
 					}

@@ -222,7 +222,7 @@ func (p *approvedPrivateNetwork) waitInstanceOperation(ctx context.Context, s in
 		if ctx.Err() != nil || at.Before(previous) || !at.Before(p.until) {
 			return nil, errInstanceInsert
 		}
-		raw, err := c.run(ctx, "original VM operation", globalArguments(common, "compute", "operations", "describe", s.operationName, "--zone="+s.target.Zone, "--format=json("+instanceOperationProjection+")"))
+		raw, err := c.readSubmittedInstanceOperation(ctx, common, s.operationName)
 		now := c.clock().UTC()
 		current, parseErr := parseInstanceSubmission(raw, s.target, s.dispatchedAt, now)
 		var wire instanceSubmissionWire

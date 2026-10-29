@@ -248,7 +248,6 @@ func (c *ReadClient) observeSubmittedInstance(ctx context.Context, s instanceSub
 	if _, ok := fresh(); !ok {
 		return fail()
 	}
-	opArgs := append(globalArguments(common, "compute", "operations", "describe", s.operationName), "--zone="+s.target.Zone, "--format=json("+instanceOperationProjection+")")
 	var priorVM, priorOp []byte
 	for i := 0; i < 2; i++ {
 		vmRaw, e := c.readOriginalInstance(ctx, common, s.target.Zone, s.instanceID)
@@ -263,7 +262,7 @@ func (c *ReadClient) observeSubmittedInstance(ctx context.Context, s instanceSub
 		if e != nil || i > 0 && (!bytes.Equal(vm, priorVM) || identity != result.identity) {
 			return fail()
 		}
-		opRaw, e := c.run(ctx, "submitted VM original operation", opArgs)
+		opRaw, e := c.readSubmittedInstanceOperation(ctx, common, s.operationName)
 		if e != nil {
 			return fail()
 		}

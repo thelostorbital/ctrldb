@@ -104,7 +104,6 @@ func (c *ReadClient) ObserveBootstrapHostKey(ctx context.Context, t BootstrapHos
 	if err != nil {
 		return BootstrapHostKeyObservation{}, err
 	}
-	serialArgs := append(globalArguments(common, "compute", "instances", "get-serial-port-output", t.InstanceID), "--zone="+t.Zone, "--port=4", "--start=0", "--format=json(contents,start,next)")
 	var previous []byte
 	for pass := 0; pass < 2; pass++ {
 		raw, e := c.readBootstrapInstance(ctx, common, t.InstanceID, false)
@@ -114,7 +113,7 @@ func (c *ReadClient) ObserveBootstrapHostKey(ctx context.Context, t BootstrapHos
 		if parseBootstrapInstance(raw, t) != nil {
 			return fail()
 		}
-		raw, e = c.run(withFreshReads(ctx), "bootstrap serial port", serialArgs)
+		raw, e = c.readBootstrapSerial(ctx, common, t.InstanceID)
 		if e != nil {
 			return BootstrapHostKeyObservation{}, e
 		}

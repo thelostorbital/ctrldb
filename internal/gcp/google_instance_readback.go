@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"time"
 
 	"cloud.google.com/go/auth"
@@ -33,6 +32,7 @@ const (
 	googleInstanceHostBackup
 	googleInstancePower
 	googleInstanceBootstrap
+	googleInstanceBootstrapSerial
 )
 
 func (k googleInstanceReadKind) fields() string {
@@ -47,6 +47,8 @@ func (k googleInstanceReadKind) fields() string {
 		return googleInstanceHostAttachment.fields() + ",deletionProtection,machineType"
 	case googleInstanceBootstrap:
 		return bootstrapInstanceProjection
+	case googleInstanceBootstrapSerial:
+		return "contents,start,next"
 	default:
 		return ""
 	}
@@ -93,6 +95,26 @@ func (c *ReadClient) readHostInstanceAttachment(ctx context.Context, common comm
 		return c.run(bounded, "host instance attachment", hostDiskArguments(common, "instances", id, hostInstanceProjection))
 	}
 	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceHostAttachment)
+	if err != nil {
+		return nil, failure
+	}
+	return raw, nil
+}
+
+// readBootstrapSerial observes only port 4 from offset zero on the original
+// numeric VM. Every call is fresh, including when other reads may be reused.
+func (c *ReadClient) readBootstrapSerial(ctx context.Context, common commandContext, id string) ([]byte, error) {
+	failure := &ReadError{kind: ReadFailureProcess, source: "bootstrap serial port"}
+	target := googleOriginalInstanceTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, common.zone, id}
+	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, failure
+	}
+	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
+	defer cancel()
+	if c.googleIdentity == nil {
+		return c.run(bounded, "bootstrap serial port", globalArguments(common, "compute", "instances", "get-serial-port-output", id, "--zone="+common.zone, "--port=4", "--start=0", "--format=json(contents,start,next)"))
+	}
+	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceBootstrapSerial)
 	if err != nil {
 		return nil, failure
 	}
@@ -193,7 +215,12 @@ func (r *googleIdentityReader) instanceReadback(ctx context.Context, target goog
 	// Match the SDK's numeric Get selector. Keep the raw projection so protobuf
 	// decoding cannot discard unknown fields or normalize ambiguous evidence.
 	// The unchanged domain parser validates it before any proof can be returned.
-	_, _ = client.Get(ctx, &computepb.GetInstanceRequest{Project: target.Identity.Project, Zone: target.Zone, Instance: target.ID}, gax.WithRetry(func() gax.Retryer { return nil }))
+	if kind == googleInstanceBootstrapSerial {
+		port, start := int32(4), int64(0)
+		_, _ = client.GetSerialPortOutput(ctx, &computepb.GetSerialPortOutputInstanceRequest{Project: target.Identity.Project, Zone: target.Zone, Instance: target.ID, Port: &port, Start: &start}, gax.WithRetry(func() gax.Retryer { return nil }))
+	} else {
+		_, _ = client.Get(ctx, &computepb.GetInstanceRequest{Project: target.Identity.Project, Zone: target.Zone, Instance: target.ID}, gax.WithRetry(func() gax.Retryer { return nil }))
+	}
 	if ctx.Err() != nil || !transport.success {
 		return nil, errInstanceReadback
 	}
@@ -210,11 +237,18 @@ type googleOriginalInstanceHTTP struct {
 
 func (t *googleOriginalInstanceHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google original instance transport rejected")
-	if req == nil || req.URL == nil || !t.target.valid() || t.kind.fields() == "" || req.URL.Scheme != "https" || req.URL.Host != "compute.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != t.target.path() || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) || req.Header.Get("If-None-Match") != "" || req.URL.RawQuery != "" {
+	path, query := t.target.path(), ""
+	if t.kind == googleInstanceBootstrapSerial {
+		path += "/serialPort"
+		query = "port=4&start=0"
+	}
+	if req == nil || req.URL == nil || !t.target.valid() || t.kind.fields() == "" || req.URL.Scheme != "https" || req.URL.Host != "compute.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != path || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) || req.Header.Get("If-None-Match") != "" || req.URL.RawQuery != query {
 		return nil, invalid
 	}
 	projected := req.Clone(req.Context())
-	projected.URL.RawQuery = url.Values{"fields": []string{t.kind.fields()}}.Encode()
+	params := req.URL.Query()
+	params.Set("fields", t.kind.fields())
+	projected.URL.RawQuery = params.Encode()
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {

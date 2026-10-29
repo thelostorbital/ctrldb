@@ -29,7 +29,7 @@ func googleBootstrapFixture(t *testing.T) (*ReadClient, string, BootstrapHostKey
 func TestGoogleBootstrapInstance(t *testing.T) {
 	for _, fault := range []string{"none", "replacement", "name", "created", "status", "unknown", "duplicate", "malformed", "first denied", "denied", "absent", "cancel", "expiry", "invalid"} {
 		t.Run(fault, func(t *testing.T) {
-			c, sdk, target, _, instance := googleBootstrapFixture(t)
+			c, sdk, target, serial, instance := googleBootstrapFixture(t)
 			var legacy BootstrapHostKeyObservation
 			if fault == "none" {
 				var err error
@@ -45,14 +45,20 @@ func TestGoogleBootstrapInstance(t *testing.T) {
 			at := fixedClock()
 			c.clock = func() time.Time { return at }
 			before := len(commandLog(t, sdk))
-			calls := 0
+			calls, serialCalls := 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
 				}
+				if strings.HasSuffix(req.URL.Path, "/serialPort") {
+					serialCalls++
+					if calls != serialCalls {
+						t.Fatal("serial ordering")
+					}
+					return inheritedRoleHTTPResponse(req, serial, http.StatusOK), nil
+				}
 				calls++
-				log := strings.Join(commandLog(t, sdk)[before:], "\n")
-				if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/instances/"+target.InstanceID || req.URL.Query().Get("fields") != "id,name,creationTimestamp,status" || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != target.Project || strings.Count(log, "compute instances get-serial-port-output") != calls-1 {
+				if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/instances/"+target.InstanceID || req.URL.Query().Get("fields") != "id,name,creationTimestamp,status" || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != target.Project || serialCalls != calls-1 {
 					t.Fatal("VM projection/scope/serial ordering")
 				}
 				body, status := instance, http.StatusOK
@@ -111,7 +117,7 @@ func TestGoogleBootstrapInstance(t *testing.T) {
 				}
 			}
 			log := strings.Join(commandLog(t, sdk)[before:], "\n")
-			if strings.Contains(log, "compute instances describe") {
+			if strings.Contains(log, "compute instances") {
 				t.Fatal("legacy VM fallback")
 			}
 			wantVM, wantSerial := 3, 2
@@ -124,7 +130,7 @@ func TestGoogleBootstrapInstance(t *testing.T) {
 			if fault == "first denied" {
 				wantVM, wantSerial = 1, 0
 			}
-			if calls != wantVM || strings.Count(log, "compute instances get-serial-port-output") != wantSerial {
+			if calls != wantVM || serialCalls != wantSerial {
 				t.Fatal("freshness/retry/order", calls)
 			}
 		})
@@ -136,13 +142,21 @@ func TestBootstrapSerialFreshnessWithReuse(t *testing.T) {
 		t.Run(map[bool]string{false: "legacy", true: "google"}[native], func(t *testing.T) {
 			c, sdk, target, serial, instance := googleBootstrapFixture(t)
 			scriptResponseSequence(t, sdk, "compute_instances_get-serial-port-output_"+target.InstanceID, serial, strings.Replace(serial, target.Nonce, strings.Repeat("b", 64), 1))
-			calls := 0
+			calls, serialCalls := 0, 0
 			if native {
 				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
 				base := r.base
 				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.Host != "compute.googleapis.com" {
 						return base.RoundTrip(req)
+					}
+					if strings.HasSuffix(req.URL.Path, "/serialPort") {
+						serialCalls++
+						body := serial
+						if serialCalls == 2 {
+							body = strings.Replace(serial, target.Nonce, strings.Repeat("b", 64), 1)
+						}
+						return inheritedRoleHTTPResponse(req, body, http.StatusOK), nil
 					}
 					calls++
 					if req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/instances/"+target.InstanceID {
@@ -155,7 +169,10 @@ func TestBootstrapSerialFreshnessWithReuse(t *testing.T) {
 			c.reuseIdentities()
 			got, err := c.ObserveBootstrapHostKey(context.Background(), target)
 			log := strings.Join(commandLog(t, sdk), "\n")
-			if err == nil || len(got.public) != 0 || strings.Count(log, "compute instances get-serial-port-output") != 2 || native && calls != 2 {
+			if !native {
+				serialCalls = strings.Count(log, "compute instances get-serial-port-output")
+			}
+			if err == nil || len(got.public) != 0 || serialCalls != 2 || native && (calls != 2 || strings.Contains(log, "compute instances")) {
 				t.Fatal("cached serial concealed changed record", err)
 			}
 		})

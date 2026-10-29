@@ -95,7 +95,7 @@ func (c *ReadClient) observeSubnetPreparation(ctx context.Context, target sdkSub
 	if started.IsZero() || !started.Before(until) || until.After(started.Add(c.evidenceTTL)) {
 		return fail()
 	}
-	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
+	ctx, cancel := context.WithTimeout(withFreshReads(ctx), until.Sub(started))
 	defer cancel()
 	previous := started
 	fresh := func() bool {
@@ -112,7 +112,7 @@ func (c *ReadClient) observeSubnetPreparation(ctx context.Context, target sdkSub
 	}
 	common := commandContext{account: target.Account, project: target.Project, region: target.Region, projectNumber: baseline.projectNumber}
 	readInventory := func() ([]byte, error) {
-		raw, err := c.run(ctx, schemaSubnets, globalArguments(common, "compute", "networks", "subnets", "list", allSubnetFormat))
+		raw, err := c.googleSubnets(ctx, common)
 		if err != nil || !fresh() {
 			return nil, errSubnetInsert
 		}

@@ -188,8 +188,13 @@ func TestGoogleSubnetPermissionsHoldCredentialSnapshot(t *testing.T) {
 }
 
 func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
-	for _, fault := range []string{"none", "parent drift", "route drift", "inventory drift", "collision", "unknown permission", "provider failure", "expired", "clock reversal", "canceled", "invalid deadline", "invalid target", "project drift"} {
+	for _, fault := range []string{"none", "parent drift", "route drift", "inventory drift", "collision", "unknown permission", "provider failure", "expired", "clock reversal", "canceled", "invalid deadline", "invalid target", "project drift", "inventory denied", "inventory cancel", "no secondary"} {
 		t.Run(fault, func(t *testing.T) {
+			// Independent fictional operations must not share quota history.
+			// Keep the production window/limit and deadline unchanged.
+			priorPacer := sharedTroubleshooterPacer
+			sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: troubleshooterWindowLimit}
+			t.Cleanup(func() { sharedTroubleshooterPacer = priorPacer })
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = 30 * time.Second
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
@@ -207,8 +212,11 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 			}
 			scriptResponseSequence(t, sdk, "compute_networks_describe_2001", parent, parent, parent, afterParent, afterParent, afterParent)
 			scriptResponseSequence(t, sdk, "compute_routes_list", routes, routes, afterRoutes, afterRoutes)
-			inventory := `[]`
+			inventory := `[{"name":"other","region":"projects/example-project/regions/us-central1","selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/other","ipCidrRange":"10.41.0.0/24","secondaryIpRanges":[{"ipCidrRange":"10.42.0.0/24"}]}]`
 			changed := `[{"name":"other","region":"projects/example-project/regions/us-central1","selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/other","ipCidrRange":"10.41.0.0/24"}]`
+			if fault == "no secondary" {
+				inventory = changed
+			}
 			afterInventory := inventory
 			if fault == "inventory drift" {
 				afterInventory = changed
@@ -256,7 +264,7 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 				s.target.NetworkID = "named-parent"
 			}
 			var expected subnetPreparation
-			if fault == "none" {
+			if fault == "none" || fault == "no secondary" {
 				var err error
 				expected, err = c.observeSubnetPreparation(context.Background(), s.target, until)
 				if err != nil {
@@ -271,10 +279,30 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 			user := strings.ReplaceAll(identityUserFixture, "operator@example.com", permissionTarget.Account)
 			reader, _ := identityReaderFixture(t, user, identityProjectFixture, 200)
 			base := reader.base
-			iamCalls, projectCalls := 0, 0
+			iamCalls, projectCalls, inventoryCalls := 0, 0, 0
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				response := func(raw string, status int) (*http.Response, error) {
 					return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
+				}
+				if req.URL.Host == "compute.googleapis.com" {
+					inventoryCalls++
+					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/aggregated/subnetworks" || req.URL.Query().Get("fields") != googleSubnetsProjection || req.URL.Query().Has("filter") || inventoryCalls > 2 {
+						t.Fatal("unbound or repeated inventory")
+					}
+					rows := inventory
+					if inventoryCalls == 2 {
+						rows = afterInventory
+						if fault == "inventory denied" {
+							return response(`{"error":{"message":"SYNTHETIC_SECRET"}}`, 403)
+						}
+						if fault == "inventory cancel" {
+							cancel()
+						}
+					}
+					rows = strings.ReplaceAll(rows, `"region":"projects/`, `"region":"https://www.googleapis.com/compute/v1/projects/`)
+					return response(`{"items":{"regions/us-central1":{"subnetworks":`+rows+`}}}`, 200)
 				}
 				if req.URL.Host == "policytroubleshooter.googleapis.com" {
 					iamCalls++
@@ -304,15 +332,14 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 				return base.RoundTrip(req)
 			})
 			c.googleIdentity = reader
+			c.reuseIdentities()
 			before := len(commandLog(t, sdk))
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
 			if fault == "canceled" {
 				cancel()
 			}
 			got, err := c.observeSubnetPreparation(ctx, s.target, until)
-			if fault == "none" {
-				if err != nil || !got.validFor(s.target, fixedClock()) || !got.baseline.validUntil.Equal(until) || !reflect.DeepEqual(got, expected) || iamCalls != 4 {
+			if fault == "none" || fault == "no secondary" {
+				if err != nil || !got.validFor(s.target, fixedClock()) || !got.baseline.validUntil.Equal(until) || !reflect.DeepEqual(got, expected) || iamCalls != 4 || inventoryCalls != 2 {
 					t.Fatal("missing preparation", err)
 				}
 				if got.validFor(s.target, until) || got.validFor(s.target, fixedClock().Add(-time.Second)) {
@@ -353,7 +380,16 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 					t.Fatal("mutation")
 				}
 			}
-			if fault == "none" && (inventories != 2 || parents != 6) {
+			if (fault == "inventory drift" || fault == "inventory denied" || fault == "inventory cancel") && inventoryCalls != 2 {
+				t.Fatal("late inventory fault not exercised", inventoryCalls)
+			}
+			if (fault == "canceled" || fault == "invalid deadline" || fault == "invalid target") && (iamCalls != 0 || projectCalls != 0 || inventoryCalls != 0) {
+				t.Fatal("invalid input dispatched native request")
+			}
+			if inventories != 0 {
+				t.Fatal("legacy inventory fallback")
+			}
+			if (fault == "none" || fault == "no secondary") && (inventoryCalls != 2 || parents != 6) {
 				t.Fatal("missing brackets", inventories, parents)
 			}
 		})

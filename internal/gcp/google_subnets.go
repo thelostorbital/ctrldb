@@ -95,6 +95,12 @@ func (r *googleIdentityReader) subnets(ctx context.Context, target googleIdentit
 					return nil, googleSubnetsFailure()
 				}
 				value := subnetWire{Name: item.GetName(), Region: item.GetRegion(), IPCIDRRange: item.GetIpCidrRange(), SelfLink: item.GetSelfLink()}
+				// A missing repeated field is an empty set, never JSON null.
+				// Preparation canonicalization accepts omitted/empty ranges
+				// but deliberately rejects null provider evidence.
+				value.SecondaryIPRanges = []struct {
+					IPCIDRRange string `json:"ipCidrRange"`
+				}{}
 				for _, secondary := range item.GetSecondaryIpRanges() {
 					if secondary == nil {
 						return nil, googleSubnetsFailure()

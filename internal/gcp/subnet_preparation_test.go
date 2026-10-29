@@ -61,6 +61,7 @@ func TestSubnetPreparationBracketsAndBinds(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = 30 * time.Second
+			c.reuseIdentities()
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}

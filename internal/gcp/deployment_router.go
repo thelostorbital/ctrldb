@@ -17,6 +17,10 @@ import (
 // delta also preserves the previously verified default and primary routes.
 func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context, until time.Time) ([]byte, error) {
 	p.stage = "network dependency custody"
+	if ctx == nil || ctx.Err() != nil {
+		return nil, errRouterInsert
+	}
+	ctx = withFreshReads(ctx)
 	c := p.owner.store.read
 	if len(p.routerParents.JSON()) == 0 || p.restore.submission.subnetID == "" {
 		return nil, errRouterInsert
@@ -24,6 +28,10 @@ func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context,
 	p.stage = "network dependency identity"
 	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: p.parent.target.Account, project: p.parent.target.Project, region: p.restore.submission.target.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
+		return nil, errRouterInsert
+	}
+	var restoreBody provisionedSubnetBody
+	if json.Unmarshal(p.restore.submission.target.Body, &restoreBody) != nil {
 		return nil, errRouterInsert
 	}
 	var rows []json.RawMessage
@@ -93,7 +101,7 @@ func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context,
 		}
 		rows = append(rows, network)
 		p.stage = "network dependency routes"
-		raw, err = c.run(ctx, "router original routes", submittedSubnetRouteArguments(common, p.restore.submission.target))
+		raw, err = c.readSubnetRoutes(ctx, common, restoreBody.Network)
 		if err != nil {
 			return nil, err
 		}

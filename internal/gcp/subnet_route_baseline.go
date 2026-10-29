@@ -33,11 +33,6 @@ func (b submittedSubnetRouteBaseline) validFor(s subnetSubmission) bool {
 	_, err := parseSubnetRouteBaseline(b.routes, s.target, b.observedAt)
 	return err == nil
 }
-func submittedSubnetRouteArguments(common commandContext, target sdkSubnetInsertTarget) []string {
-	var body provisionedSubnetBody
-	_ = json.Unmarshal(target.Body, &body)
-	return globalArguments(common, "compute", "routes", "list", "--filter=network=https://www.googleapis.com/compute/v1/"+body.Network, subnetRoutesFormat)
-}
 
 // Read twice between three numeric parent reads. The deadline starts before
 // discovery and does not extend on subsequent reads. Bind the observation to

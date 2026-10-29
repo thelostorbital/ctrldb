@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,15 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 		p := result.provider
 		p.routerParents = result.Network
 		c := owner.store.read
+		// Factory setup uses a direct helper, while local SDK discovery exposes
+		// read_test.go's stable dispatcher. Native identities require that actual
+		// discovered runtime and its version, not the direct helper shortcut.
+		runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
+		dispatcher, statErr := os.Stat(filepath.Join(state.SDK, "fake-python"))
+		if err != nil || statErr != nil || runtime.root != owner.store.runtime.root || runtime.pythonInfo == nil || !os.SameFile(runtime.pythonInfo, dispatcher) {
+			t.Fatal("fixture dispatcher discovery", err, statErr)
+		}
+		owner.store.runtime = runtime
 		raw, e := os.ReadFile(path)
 		if e != nil || json.Unmarshal(raw, state) != nil {
 			t.Fatal("fixture state")
@@ -36,6 +46,10 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 		if e != nil {
 			t.Fatal("network fixture")
 		}
+		routes, e := json.Marshal(state.Routes)
+		if e != nil {
+			t.Fatal("route fixture")
+		}
 		operation := bytes.Clone(p.parent.response)
 		baseline, e := p.routerDependenciesUncached(context.Background(), c.clock().Add(time.Minute))
 		if e != nil {
@@ -43,8 +57,12 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 		}
 		originalProof := bytes.Clone(p.parentProof)
 		parents := p.routerParents
-		for _, fault := range []string{"none", "late parent", "late attachment", "late operation", "first denied", "late denied", "network denied", "malformed", "canceled", "expired", "parent proof", "custody absent", "child operation denied", "late child operation", "late child denied", "child subnet denied", "late child subnet", "late subnet denied"} {
+		for _, fault := range []string{"none", "late parent", "late attachment", "late operation", "first denied", "late denied", "network denied", "malformed", "canceled", "expired", "parent proof", "custody absent", "child operation denied", "late child operation", "late child denied", "child subnet denied", "late child subnet", "late subnet denied", "first route denied", "late route drift", "late route denied", "late route cancel", "late route expiry", "late project"} {
 			t.Run(fault, func(t *testing.T) {
+				originalClock := c.clock
+				now := originalClock()
+				c.clock = func() time.Time { return now }
+				defer func() { c.clock = originalClock }()
 				p.parentProof = bytes.Clone(originalProof)
 				p.routerParents = parents
 				if fault == "parent proof" {
@@ -54,8 +72,14 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 					p.routerParents = control.DeploymentPrivateNetworkEvidence{}
 				}
 				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", p.parent.target.Account), identityProjectFixture, 200)
-				base, opCalls, netCalls, childCalls, subnetCalls := r.base, 0, 0, 0, 0
+				base, opCalls, netCalls, childCalls, subnetCalls, routeCalls := r.base, 0, 0, 0, 0, 0
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				until := c.clock().Add(time.Minute)
 				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "cloudresourcemanager.googleapis.com" && fault == "late project" && routeCalls == 2 {
+						return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
+					}
 					if req.URL.Host != "compute.googleapis.com" {
 						return base.RoundTrip(req)
 					}
@@ -64,6 +88,31 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 					}
 					body, status := "", 200
 					switch req.URL.Path {
+					case "/compute/v1/projects/example-project/global/routes":
+						routeCalls++
+						var bodyTarget provisionedSubnetBody
+						if json.Unmarshal(p.restore.submission.target.Body, &bodyTarget) != nil {
+							t.Fatal("target fixture")
+						}
+						if req.URL.Query().Get("fields") != googleSubnetRoutesProjection || req.URL.Query().Get("filter") != googleSubnetRoutesFilter(bodyTarget.Network) || req.URL.Query().Get("maxResults") != "500" {
+							t.Fatal("route scope")
+						}
+						body = `{"items":` + string(routes) + `}`
+						if fault == "first route denied" {
+							status = 403
+						}
+						if routeCalls == 2 {
+							switch fault {
+							case "late route drift":
+								body = strings.Replace(body, `"id":"`+p.restore.proof.route.IncarnationID+`"`, `"id":"99999"`, 1)
+							case "late route denied":
+								status = 403
+							case "late route cancel":
+								cancel()
+							case "late route expiry":
+								now = until
+							}
+						}
 					case "/compute/v1/projects/example-project/global/operations/" + p.parent.operationName:
 						opCalls++
 						body = string(operation)
@@ -145,12 +194,9 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 				})
 				c.googleIdentity = r
 				c.reuseIdentities()
-				until := c.clock().Add(time.Minute)
 				if fault == "expired" {
 					until = c.clock()
 				}
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
 				if fault == "canceled" {
 					cancel()
 				}
@@ -170,7 +216,7 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 					wantOp, wantNet = 1, 0
 				case "late operation", "late denied", "late child operation", "late child denied", "late child subnet", "late subnet denied":
 					wantNet = 1
-				case "network denied":
+				case "network denied", "first route denied":
 					wantOp, wantNet = 1, 1
 				}
 				if fault == "none" && childCalls != 4 {
@@ -184,6 +230,12 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 				}
 				if fault == "child subnet denied" && subnetCalls != 1 {
 					t.Fatal("subnet denial retried", subnetCalls)
+				}
+				if (fault == "none" || strings.HasPrefix(fault, "late route") || fault == "late project") && routeCalls != 2 {
+					t.Fatal("routes reused", routeCalls)
+				}
+				if fault == "first route denied" && routeCalls != 1 {
+					t.Fatal("route denial retried")
 				}
 				if opCalls != wantOp || netCalls != wantNet {
 					t.Fatal("parent cached or retried", opCalls, netCalls)

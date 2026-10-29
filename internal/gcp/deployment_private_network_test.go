@@ -74,7 +74,8 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 		at := state.now()
 		base := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/global/"
 		state.Network = map[string]any{"id": "2001", "name": body.Name, "selfLink": base + "networks/" + body.Name, "creationTimestamp": at, "description": body.Description, "autoCreateSubnetworks": false, "routingConfig": map[string]string{"routingMode": "REGIONAL"}, "mtu": 1460}
-		state.Routes = []map[string]any{{"id": "8001", "name": "default-route-example-parent", "selfLink": base + "routes/default-route-example-parent", "network": base + "networks/" + body.Name, "creationTimestamp": at, "destRange": "0.0.0.0/0", "nextHopGateway": base + "gateways/default-internet-gateway", "priority": 1000, "tags": []string{}}}
+		// The installed SDK omits empty repeated tags from projected route JSON.
+		state.Routes = []map[string]any{{"id": "8001", "name": "default-route-example-parent", "selfLink": base + "routes/default-route-example-parent", "network": base + "networks/" + body.Name, "creationTimestamp": at, "destRange": "0.0.0.0/0", "nextHopGateway": base + "gateways/default-internet-gateway", "priority": 1000}}
 		op := map[string]any{"kind": "compute#operation", "id": "9001", "name": "operation-example-network", "selfLink": base + "operations/operation-example-network", "targetId": "2001", "targetLink": base + "networks/" + body.Name, "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": at, "startTime": at, "endTime": at, "clientOperationId": target.RequestID, "progress": 100}
 		scriptResponse(t, state.SDK, "compute_operations_describe_operation-example-network", encode(op), 0)
 		project("compute_networks_describe_2001", submittedNetworkFields, state.Network)
@@ -114,7 +115,7 @@ func privateNetworkSDKReply(t *testing.T, state *storageFactorySDKState, program
 			attachments = []string{path, state.Subnet["selfLink"].(string)}
 		}
 		state.Network["subnetworks"] = attachments
-		state.Routes = append(state.Routes, map[string]any{"id": routeID, "name": "default-route-example-" + suffix, "selfLink": base + "global/routes/default-route-example-" + suffix, "network": state.Network["selfLink"], "creationTimestamp": at, "destRange": body.CIDR, "nextHopNetwork": state.Network["selfLink"], "priority": 0, "tags": []string{}})
+		state.Routes = append(state.Routes, map[string]any{"id": routeID, "name": "default-route-example-" + suffix, "selfLink": base + "global/routes/default-route-example-" + suffix, "network": state.Network["selfLink"], "creationTimestamp": at, "destRange": body.CIDR, "nextHopNetwork": state.Network["selfLink"], "priority": 0})
 		op := map[string]any{"kind": "compute#operation", "id": operationID, "name": opName, "selfLink": region + "/operations/" + opName, "targetId": id, "targetLink": path, "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": at, "startTime": at, "endTime": at, "clientOperationId": target.RequestID, "progress": 100, "region": region}
 		scriptResponse(t, state.SDK, "compute_operations_describe_"+opName, encode(op), 0)
 		scriptResponse(t, state.SDK, "compute_networks_subnets_describe_"+id, encode(subnet), 0)

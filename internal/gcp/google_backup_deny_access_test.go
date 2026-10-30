@@ -71,7 +71,7 @@ func equalGoogleDenyProof(a, b *backupWriterNoDeny) bool {
 
 func TestGoogleBackupDenyAccessConnected(t *testing.T) {
 	fastGoogleContextQuota(t)
-	for _, fault := range []string{"none", "missing policy", "duplicate policy", "wrong parent", "not deniable", "missing rule", "foreign policy", "unknown ancestor", "resource limit", "policy limit", "foreign members", "dr", "direct grant", "missing own policy", "credentials changed", "rule count", "wrong tuple", "policy UID", "policy etag", "condition false", "condition missing", "rule allows", "boundary unknown", "case alias", "duplicate key", "trailing", "oversize", "output limit", "403", "404", "503", "quota", "quota invalid delay", "canceled", "deadline", "runtime replaced", "identity", "wrong expectation"} {
+	for _, fault := range []string{"none", "missing policy", "duplicate policy", "wrong parent", "not deniable", "missing rule", "foreign policy", "unknown ancestor", "resource limit", "policy limit", "foreign members", "dr", "direct grant", "missing own policy", "credentials changed", "rule count", "wrong tuple", "policy UID", "policy etag", "condition false", "condition missing", "rule allows", "boundary unknown", "case alias", "tuple alias", "allow alias", "deny alias", "boundary alias", "explained policy alias", "selected UID alias", "rule alias", "permission alias", "condition alias", "explanation alias", "unknown rule field", "duplicate key", "trailing", "oversize", "output limit", "403", "404", "503", "quota", "quota invalid delay", "canceled", "deadline", "runtime replaced", "identity", "wrong expectation"} {
 		t.Run(fault, func(t *testing.T) {
 			class := BackupHome
 			if fault == "dr" {
@@ -134,6 +134,40 @@ func TestGoogleBackupDenyAccessConnected(t *testing.T) {
 				rule["denyAccessState"] = "DENY_ACCESS_STATE_NOT_DENIED"
 			case "boundary unknown":
 				data["pabPolicyExplanation"].(map[string]any)["principalAccessBoundaryAccessState"] = "PAB_ACCESS_STATE_UNKNOWN_INFO"
+			case "tuple alias":
+				tuple := data["accessTuple"].(map[string]any)
+				tuple["Principal"] = tuple["principal"]
+				delete(tuple, "principal")
+			case "allow alias":
+				data["allowPolicyExplanation"] = map[string]any{"AllowAccessState": "ALLOW_ACCESS_STATE_GRANTED"}
+			case "deny alias":
+				deny["DenyAccessState"] = deny["denyAccessState"]
+				delete(deny, "denyAccessState")
+			case "boundary alias":
+				data["pabPolicyExplanation"] = map[string]any{"PrincipalAccessBoundaryAccessState": "PAB_ACCESS_STATE_NOT_ENFORCED"}
+			case "explained policy alias":
+				explained["DenyAccessState"] = explained["denyAccessState"]
+				delete(explained, "denyAccessState")
+			case "selected UID alias":
+				policy["UID"] = policy["uid"]
+				delete(policy, "uid")
+			case "rule alias":
+				rule["DenyAccessState"] = rule["denyAccessState"]
+				delete(rule, "denyAccessState")
+			case "permission alias":
+				permission := rule["combinedDeniedPermission"].(map[string]any)
+				permission["PermissionMatchingState"] = permission["permissionMatchingState"]
+				delete(permission, "permissionMatchingState")
+			case "condition alias":
+				condition := rule["condition"].(map[string]any)
+				condition["Expression"] = condition["expression"]
+				delete(condition, "expression")
+			case "explanation alias":
+				explanation := rule["conditionExplanation"].(map[string]any)
+				explanation["EvaluationStates"] = explanation["evaluationStates"]
+				delete(explanation, "evaluationStates")
+			case "unknown rule field":
+				rule["unknown"] = true
 			case "case alias":
 				resource["FullResourceName"] = resource["fullResourceName"]
 				delete(resource, "fullResourceName")

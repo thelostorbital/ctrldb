@@ -203,7 +203,7 @@ func (client *ReadClient) ObserveBackupBucket(ctx context.Context, account strin
 	}
 	var result BackupBucketObservation
 	for i := 0; i < 2; i++ {
-		raw, err := client.run(ctx, "BackupBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+target.bucket, "--raw", "--format="+backupBucketProjection))
+		raw, err := client.readBackupBucketMetadata(ctx, common, target.bucket)
 		if err != nil {
 			return BackupBucketObservation{}, errBackupDeny
 		}

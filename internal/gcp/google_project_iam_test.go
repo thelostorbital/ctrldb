@@ -116,6 +116,25 @@ func TestGoogleProjectIAMRejectsIncompleteAndContradictoryDecisions(t *testing.T
 	}
 }
 
+func TestGoogleProjectIAMRejectsProviderFieldAliases(t *testing.T) {
+	good := googleProjectIAMResponse("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED")
+	for _, key := range strings.Fields("accessTuple principal fullResourceName permission overallAccessState allowPolicyExplanation allowAccessState denyPolicyExplanation denyAccessState pabPolicyExplanation principalAccessBoundaryAccessState") {
+		t.Run(key, func(t *testing.T) {
+			original := `"` + key + `":`
+			if strings.Count(good, original) != 1 {
+				t.Fatal("fixture does not contain exactly one target field")
+			}
+			alias := `"` + strings.ToUpper(key[:1]) + key[1:] + `":`
+			raw := strings.Replace(good, original, alias, 1)
+			r, calls := googleProjectIAMFixture(t, []string{raw}, nil)
+			got, err := r.projectIAM(context.Background(), projectIAMFixture(), "123456789")
+			if err == nil || len(got) != 0 || *calls != 1 {
+				t.Fatal("field alias accepted or retried", key)
+			}
+		})
+	}
+}
+
 func TestGoogleProjectIAMUsesSharedQuotaAndCancelsWait(t *testing.T) {
 	r, calls := googleProjectIAMFixture(t, []string{googleProjectIAMResponse("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED")}, nil)
 	sharedTroubleshooterPacer = &troubleshooterPacer{window: time.Hour, limit: 1}

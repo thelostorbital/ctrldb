@@ -117,6 +117,27 @@ func TestGoogleContextIAMRejectsIncompleteDriftAndErrors(t *testing.T) {
 	}
 }
 
+func TestGoogleContextIAMRejectsProviderFieldAliases(t *testing.T) {
+	fastGoogleContextQuota(t)
+	target := googleContextTarget()
+	good := googleContextProvider(t, target, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
+	for _, key := range strings.Fields("accessTuple principal fullResourceName permission conditionContext resource name service type overallAccessState allowPolicyExplanation allowAccessState denyPolicyExplanation denyAccessState pabPolicyExplanation principalAccessBoundaryAccessState") {
+		t.Run(key, func(t *testing.T) {
+			original := `"` + key + `":`
+			if strings.Count(good, original) != 1 {
+				t.Fatal("fixture does not contain exactly one target field")
+			}
+			alias := `"` + strings.ToUpper(key[:1]) + key[1:] + `":`
+			raw := strings.Replace(good, original, alias, 1)
+			r, calls := googleContextFixture(t, target, raw, 200)
+			got, err := r.contextIAM(context.Background(), target)
+			if err == nil || len(got) != 0 || calls.Load() != 1 {
+				t.Fatal("field alias accepted or retried", key)
+			}
+		})
+	}
+}
+
 func TestGoogleContextIAMRetryBudgetMatchesLegacy(t *testing.T) {
 	quota := func(values ...string) error {
 		h := make(http.Header)

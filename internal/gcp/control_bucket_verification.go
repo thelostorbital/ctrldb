@@ -5,7 +5,6 @@ package gcp
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 )
 
@@ -51,7 +50,7 @@ func (c *ReadClient) verifySubmittedControlBucket(ctx context.Context, s control
 	}
 	observations := make([][]byte, 0, 2)
 	for i := 0; i < 2; i++ {
-		raw, err := c.run(ctx, "CreatedControlBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+		raw, err := c.readCreatedControlBucketMetadata(ctx, common, profile.Name)
 		if err != nil || !fresh() {
 			return fail()
 		}

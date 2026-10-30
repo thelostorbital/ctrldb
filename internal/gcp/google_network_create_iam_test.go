@@ -18,7 +18,11 @@ import (
 
 func TestGoogleNetworkCreateIAMConnected(t *testing.T) {
 	fastGoogleContextQuota(t)
-	for _, fault := range []string{"none", "denied", "unknown", "second drift", "tuple", "missing boundary", "duplicate", "quota", "unavailable", "expired", "clock reversed", "canceled", "deadline", "identity", "final identity", "invalid"} {
+	faults := []string{"none", "denied", "unknown", "second drift", "tuple", "missing boundary", "duplicate", "quota", "unavailable", "expired", "clock reversed", "canceled", "deadline", "identity", "final identity", "invalid"}
+	for _, key := range strings.Fields("accessTuple principal fullResourceName permission conditionContext resource name service type overallAccessState allowPolicyExplanation allowAccessState denyPolicyExplanation denyAccessState pabPolicyExplanation principalAccessBoundaryAccessState") {
+		faults = append(faults, "alias "+key)
+	}
+	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
 			now := fixedClock()
 			target := networkCreateIAMTarget{"operator@example.com", "example-project", "test-network"}
@@ -63,6 +67,15 @@ func TestGoogleNetworkCreateIAMConnected(t *testing.T) {
 					pab = "PAB_ACCESS_STATE_NOT_ENFORCED"
 				}
 				raw := googleContextProvider(t, sdkIAMContextTarget{Probe: p}, overall, allow, deny, pab)
+				if strings.HasPrefix(fault, "alias ") {
+					key := strings.TrimPrefix(fault, "alias ")
+					original := `"` + key + `":`
+					if strings.Count(raw, original) != 1 {
+						t.Fatal("fixture does not contain exactly one target field")
+					}
+					alias := `"` + strings.ToUpper(key[:1]) + key[1:] + `":`
+					raw = strings.Replace(raw, original, alias, 1)
+				}
 				status := 200
 				switch fault {
 				case "tuple":
@@ -117,7 +130,7 @@ func TestGoogleNetworkCreateIAMConnected(t *testing.T) {
 			if (fault == "identity" || fault == "invalid") && calls != 0 {
 				t.Fatal("invalid target reached IAM")
 			}
-			if (fault == "quota" || fault == "unavailable") && calls != 1 {
+			if (fault == "quota" || fault == "unavailable" || strings.HasPrefix(fault, "alias ")) && calls != 1 {
 				t.Fatal("retried failed observation")
 			}
 		})

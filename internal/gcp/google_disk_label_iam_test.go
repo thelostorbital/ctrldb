@@ -18,7 +18,11 @@ import (
 
 func TestGoogleDiskLabelIAMConnected(t *testing.T) {
 	fastGoogleContextQuota(t)
-	for _, fault := range []string{"none", "denied", "unknown", "second drift", "tuple", "missing boundary", "duplicate", "quota", "unavailable", "expired", "clock reversed", "canceled", "deadline", "identity", "final identity", "invalid", "wrong zone", "wrong name", "wrong parent", "wrong permission", "oversize", "trailing", "forbidden", "absent", "redirect"} {
+	faults := []string{"none", "denied", "unknown", "second drift", "tuple", "missing boundary", "duplicate", "quota", "unavailable", "expired", "clock reversed", "canceled", "deadline", "identity", "final identity", "invalid", "wrong zone", "wrong name", "wrong parent", "wrong permission", "oversize", "trailing", "forbidden", "absent", "redirect"}
+	for _, key := range strings.Fields("accessTuple principal fullResourceName permission conditionContext resource name service type overallAccessState allowPolicyExplanation allowAccessState denyPolicyExplanation denyAccessState pabPolicyExplanation principalAccessBoundaryAccessState") {
+		faults = append(faults, "alias "+key)
+	}
+	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
 			now := fixedClock()
 			target := diskLabelIAMTarget{"operator@example.com", "example-project", "us-central1-a", "test-disk"}
@@ -63,6 +67,15 @@ func TestGoogleDiskLabelIAMConnected(t *testing.T) {
 					pab = "PAB_ACCESS_STATE_NOT_ENFORCED"
 				}
 				raw := googleContextProvider(t, sdkIAMContextTarget{Probe: p}, overall, allow, deny, pab)
+				if strings.HasPrefix(fault, "alias ") {
+					key := strings.TrimPrefix(fault, "alias ")
+					original := `"` + key + `":`
+					if strings.Count(raw, original) != 1 {
+						t.Fatal("fixture does not contain exactly one target field")
+					}
+					alias := `"` + strings.ToUpper(key[:1]) + key[1:] + `":`
+					raw = strings.Replace(raw, original, alias, 1)
+				}
 				status := 200
 				switch fault {
 				case "wrong zone":
@@ -135,7 +148,7 @@ func TestGoogleDiskLabelIAMConnected(t *testing.T) {
 			if (fault == "identity" || fault == "invalid") && calls != 0 {
 				t.Fatal("invalid target reached IAM")
 			}
-			if (fault == "quota" || fault == "unavailable") && calls != 1 {
+			if (fault == "quota" || fault == "unavailable" || strings.HasPrefix(fault, "alias ")) && calls != 1 {
 				t.Fatal("retried failed observation")
 			}
 		})
@@ -272,8 +285,25 @@ func TestGooglePlannedDiskPermissions(t *testing.T) {
 			user, _ := json.Marshal(map[string]any{"email": target.Account, "verified_email": true})
 			reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 			base := reader.base
-			projectCalls, labelCalls := 0, 0
+			projectCalls, labelCalls, diskCalls := 0, 0, 0
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "compute.googleapis.com" {
+					diskCalls++
+					q := req.URL.Query()
+					if projectCalls != 2 || labelCalls != 2 || diskCalls > 2 || req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/"+target.Project+"/aggregated/disks" || q.Get("fields") != googleDisksProjection || q.Get("includeAllScopes") != "true" || q.Get("maxResults") != "500" || q.Get("pageToken") != "" || q.Has("filter") || q.Has("returnPartialSuccess") {
+						t.Fatal("wrong final absence request or ordering")
+					}
+					response := `{}`
+					if fault == "appeared" {
+						location := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/zones/" + target.Zone
+						body, err := json.Marshal(map[string]any{"items": map[string]any{"zones/" + target.Zone: map[string]any{"disks": []map[string]string{{"name": target.Name, "zone": location, "selfLink": location + "/disks/" + target.Name}}}}})
+						if err != nil {
+							t.Fatal(err)
+						}
+						response = string(body)
+					}
+					return inheritedRoleHTTPResponse(req, response, 200), nil
+				}
 				if req.URL.Host != "policytroubleshooter.googleapis.com" {
 					return base.RoundTrip(req)
 				}
@@ -330,6 +360,16 @@ func TestGooglePlannedDiskPermissions(t *testing.T) {
 			c.googleIdentity = reader
 			before := len(commandLog(t, sdk))
 			proof, err := c.ObservePlannedDiskPermissions(ctx, plan, id, absence, source)
+			wantDiskCalls := 0
+			switch fault {
+			case "boot", "data":
+				wantDiskCalls = 2
+			case "appeared":
+				wantDiskCalls = 1
+			}
+			if diskCalls != wantDiskCalls {
+				t.Fatal("final absence skipped or dispatched after failed prerequisite", diskCalls, wantDiskCalls)
+			}
 			if fault == "boot" || fault == "data" {
 				if err != nil || !proof.FreshFor(plan, id, fixedClock()) || !bytes.Equal(expected, proof.JSON()) || projectCalls != 2 || labelCalls != 2 {
 					t.Fatal("valid permission proof refused", err)

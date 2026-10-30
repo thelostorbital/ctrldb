@@ -5,7 +5,6 @@ package gcp
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 )
 
@@ -64,7 +63,7 @@ func (c *ReadClient) verifyAuditBucketReadback(ctx context.Context, s auditBucke
 	}
 	observations := make([][]byte, 0, 2)
 	for i := 0; i < 2; i++ {
-		raw, err := c.run(ctx, "CreatedAuditBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+		raw, err := c.readCreatedAuditBucketMetadata(ctx, common, profile.Name)
 		if err != nil || !fresh() {
 			return fail()
 		}

@@ -165,3 +165,15 @@ func (c *ReadClient) readCreatedControlBucketMetadata(ctx context.Context, commo
 	defer cancel()
 	return c.googleIdentity.readBucketMetadata(bounded, googleIdentityTarget{common.account, common.project, common.projectNumber}, bucket, true)
 }
+
+func (c *ReadClient) readCreatedAuditBucketMetadata(ctx context.Context, common commandContext, bucket string) ([]byte, error) {
+	if c == nil || ctx == nil || ctx.Err() != nil || !storageBucketNamePattern.MatchString(bucket) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, errAuditBucketInsert
+	}
+	if c.googleIdentity == nil {
+		return c.run(ctx, "CreatedAuditBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+bucket, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+	}
+	bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+	defer cancel()
+	return c.googleIdentity.readBucketMetadata(bounded, googleIdentityTarget{common.account, common.project, common.projectNumber}, bucket, true)
+}

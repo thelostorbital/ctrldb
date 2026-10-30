@@ -12,6 +12,8 @@ import (
 // method context. Bind the operation here, outside authentication, while also
 // retaining the HTTP client's own request deadline. This is required for both
 // token refresh and page fetches to stop when the caller cancels.
+// The underlying adapters must consume and replace the network response body
+// before returning: this wrapper releases the merged context at RoundTrip return.
 type googleReadContextHTTP struct {
 	ctx  context.Context
 	base http.RoundTripper

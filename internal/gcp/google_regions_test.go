@@ -190,7 +190,7 @@ func TestGoogleRegionsInstalled(t *testing.T) {
 }
 
 func TestGoogleRegionsHTTPSCancellationAndRedirect(t *testing.T) {
-	for _, mode := range []string{"success", "redirect", "deadline"} {
+	for _, mode := range []string{"success", "streamed success", "redirect", "deadline", "body deadline"} {
 		t.Run(mode, func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -203,6 +203,16 @@ func TestGoogleRegionsHTTPSCancellationAndRedirect(t *testing.T) {
 				if mode == "redirect" {
 					w.Header().Set("Location", "https://other.invalid/sensitive")
 					w.WriteHeader(302)
+					return
+				}
+				if mode == "streamed success" || mode == "body deadline" {
+					_, _ = io.WriteString(w, `{"items":[`)
+					w.(http.Flusher).Flush()
+					if mode == "body deadline" {
+						<-req.Context().Done()
+						return
+					}
+					_, _ = io.WriteString(w, googleRegionItem("us-central1", "UP")+`]}`)
 					return
 				}
 				if mode == "deadline" {
@@ -230,7 +240,7 @@ func TestGoogleRegionsHTTPSCancellationAndRedirect(t *testing.T) {
 			defer cancel()
 			started := time.Now()
 			raw, err := reader.regions(ctx, googleIdentityTarget{Account: "operator@example.com", Project: "example-project"})
-			if mode == "success" {
+			if mode == "success" || mode == "streamed success" {
 				if err != nil || len(raw) == 0 {
 					t.Fatal("HTTPS region read failed", err)
 				}

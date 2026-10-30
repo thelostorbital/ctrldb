@@ -199,7 +199,7 @@ func TestGoogleControlDeletePermissionHTTPS(t *testing.T) {
 func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
 	fastGoogleContextQuota(t)
 	var legacy []byte
-	for _, mode := range []string{"legacy", "google", "missing permission"} {
+	for _, mode := range []string{"legacy", "google", "missing permission", "kind alias", "permissions alias"} {
 		t.Run(mode, func(t *testing.T) {
 			c, sdk, a, original, bucket := deploymentControlAccessFixture(t)
 			_, probes, err := deploymentControlTarget(a, original, fixedClock())
@@ -243,12 +243,18 @@ func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
 					if mode == "missing permission" {
 						raw = strings.Replace(raw, `["storage.objects.delete"]`, `[]`, 1)
 					}
+					switch mode {
+					case "kind alias":
+						raw = strings.Replace(raw, `"kind":`, `"Kind":`, 1)
+					case "permissions alias":
+						raw = strings.Replace(raw, `"permissions":`, `"Permissions":`, 1)
+					}
 					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 				})
 				c.googleIdentity = r
 			}
 			got, err := c.observeDeploymentControlAccess(context.Background(), a, original)
-			if (err == nil) != (mode != "missing permission") {
+			if (err == nil) != (mode == "legacy" || mode == "google") {
 				t.Fatal("caller admission changed", err)
 			}
 			if err == nil {

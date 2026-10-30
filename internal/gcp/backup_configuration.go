@@ -64,7 +64,7 @@ func (client *ReadClient) readBackupConfigurationBucket(ctx context.Context, com
 	if err != nil {
 		return result, err
 	}
-	raw, err := client.run(ctx, "BackupBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+target.bucket, "--raw", "--format="+backupBucketProjection))
+	raw, err := client.readBackupBucketMetadata(ctx, common, target.bucket)
 	if err != nil {
 		return result, errBackupDeny
 	}

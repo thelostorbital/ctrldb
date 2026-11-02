@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -107,7 +106,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 		return fail()
 	}
 	readBucket := func() ([]byte, error) {
-		raw, err := c.run(ctx, "DeploymentPolicyBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+		raw, err := c.readCreatedControlBucketMetadata(ctx, common, profile.Name)
 		if err != nil || !fresh() {
 			return nil, errDeploymentPolicy
 		}

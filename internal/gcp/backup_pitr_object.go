@@ -153,7 +153,7 @@ func (c *ReadClient) observeBackupPITRSelectedObject(ctx context.Context, accoun
 		return fail()
 	}
 	readBucket := func() (BackupBucketObservation, error) {
-		raw, e := c.run(ctx, "BackupPITRBucket", globalArguments(common, "storage", "buckets", "describe", "gs://"+bucket.Identity.Name, "--raw", "--format="+backupBucketProjection))
+		raw, e := c.readBackupBucketMetadata(ctx, common, bucket.Identity.Name)
 		if e != nil || !fresh() {
 			return BackupBucketObservation{}, errBackupDeny
 		}

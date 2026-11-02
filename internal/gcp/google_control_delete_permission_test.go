@@ -238,6 +238,12 @@ func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
 					if req.URL.Host != "storage.googleapis.com" {
 						return base.RoundTrip(req)
 					}
+					if req.URL.Path == "/storage/v1/b/"+original.Identity.Name {
+						if req.Method != "GET" || req.URL.Query().Get("fields") != bucketMetadataFields()+",labels" {
+							t.Fatal("unbound bucket read")
+						}
+						return inheritedRoleHTTPResponse(req, string(backupBucketJSON(t, bucket)), 200), nil
+					}
 					calls++
 					raw := googleDeletePermissionResponse
 					if mode == "missing permission" {

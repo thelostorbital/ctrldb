@@ -255,7 +255,7 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 		return fail()
 	}
 	readBucket := func() (string, error) {
-		raw, err := c.run(ctx, "DeploymentControlBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+		raw, err := c.readCreatedControlBucketMetadata(ctx, common, profile.Name)
 		if err != nil || !fresh() {
 			return "", storageError(StorageFailureIdentity, "deployment control bucket read")
 		}

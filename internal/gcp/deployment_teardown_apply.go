@@ -140,6 +140,9 @@ func approvedAt(a control.DeploymentApproval) time.Time {
 
 func (c *ReadClient) teardownReader(ctx context.Context, runtime sdkRuntime) func(teardownTarget) (teardownObservation, error) {
 	return func(t teardownTarget) (teardownObservation, error) {
+		if c.googleIdentity != nil && t.Kind == "compute-firewall" {
+			return c.readTeardownFirewall(ctx, runtime, t)
+		}
 		request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
 		out, err := c.boundary.runSDKTeardownRead(ctx, request, runtime, t)
 		var o teardownObservation

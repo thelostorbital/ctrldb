@@ -27,7 +27,7 @@ func TestGoogleAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.
 }
 func testAuditOwnerReadback(t *testing.T, native bool) {
 	t.Helper()
-	for _, fault := range []string{"none", "refreshed-access", "changed-refresh-guard", "expired-refresh", "original-expired-during-insert", "replacement", "disappeared", "metadata-change", "corrupt-media", "bucket-replacement", "guard-drift", "guard-missing", "identity-drift", "denied", "response-substitution", "content-substitution", "expired", "clock-regression", "access-after-dispatch", "missing-access", "missing-custody", "canceled", "bucket-forbidden", "bucket-absent", "bucket-quota", "bucket-unavailable", "labels-alias"} {
+	for _, fault := range []string{"none", "refreshed-access", "changed-refresh-guard", "expired-refresh", "original-expired-during-insert", "replacement", "disappeared", "metadata-change", "corrupt-media", "bucket-replacement", "guard-drift", "guard-missing", "identity-drift", "denied", "response-substitution", "content-substitution", "expired", "clock-regression", "access-after-dispatch", "missing-access", "missing-custody", "canceled", "bucket-forbidden", "bucket-absent", "bucket-quota", "bucket-unavailable", "labels-alias", "metadata-quota", "metadata-unavailable", "metadata-canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, a, bucket, _ := auditCreationRecordFixture(t)
 			guard := deletionGuardFixture(t)
@@ -52,15 +52,21 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			wire["timeCreated"] = dispatched.Add(500 * time.Millisecond).UTC().Format("2006-01-02T15:04:05.000000+00:00")
 			wire["crc32c_hash"] = wire["crc32c"]
 			delete(wire, "crc32c")
 			delete(wire, "contentType")
 			encode := func() string {
-				raw, err := json.Marshal([]map[string]any{wire})
-				if err != nil {
-					t.Fatal(err)
+				// Independent fixture for the SDK's ordered metadata projection.
+				parts := make([]string, 0, 7)
+				for _, key := range []string{"bucket", "name", "generation", "metageneration", "size", "crc32c_hash", "timeCreated"} {
+					value, err := json.Marshal(wire[key])
+					if err != nil {
+						t.Fatal(err)
+					}
+					parts = append(parts, strconv.Quote(key)+": "+string(value))
 				}
-				return string(raw)
+				return "[{" + strings.Join(parts, ", ") + "}]\n"
 			}
 			before, after := encode(), encode()
 			switch fault {
@@ -79,7 +85,7 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 			script := "#!/bin/sh\n" + lockFixtureIdentityScript(fault, guard)
 			script += "printf 'sdk-owner-metadata\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\n"
 			script += "if [ -e " + quote(marker) + " ]; then printf '%s' " + quote(after) + "; else printf x > " + quote(marker) + "; printf '%s' " + quote(before) + "; fi\n"
-			if fault == "denied" {
+			if fault == "denied" || strings.HasPrefix(fault, "metadata-") && fault != "metadata-change" {
 				script += "printf SYNTHETIC_SECRET >&2; exit 23\n"
 			}
 			if err := os.WriteFile(python, []byte(script), 0700); err != nil {
@@ -151,7 +157,7 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 			var baselineDescriptor control.ObjectDescriptor
 			var baselineProof []byte
 			var baselineUntil time.Time
-			bucketCalls, guardCalls := 0, 0
+			bucketCalls, guardCalls, metadataCalls := 0, 0, 0
 			if native {
 				if fault == "none" {
 					baselineDescriptor, baselineProof, baselineUntil, err = c.readSubmittedAuditOwner(ctx, runtime, a, bucket, originalAccess, access, object, content, response, dispatched, received)
@@ -175,13 +181,39 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 				base := reader.base
 				bracketStart := len(commandLog(t, sdk))
 				reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "storage.googleapis.com" && strings.Contains(req.URL.Path, "/o/") {
+						metadataCalls++
+						if metadataCalls > 2 || bucketCalls != 1 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+bucket.original.Identity.Name+"/o/"+object || req.URL.Query().Get("fields") != recordMetadataFields || len(req.URL.Query()) != 3 {
+							t.Fatal("unbound current object read")
+						}
+						calls := strings.Join(commandLog(t, sdk)[bracketStart:], "\n")
+						if strings.Count(calls, "storage cat ") != metadataCalls-1 {
+							t.Fatal("lost current-object/media bracket")
+						}
+						selected := before
+						if metadataCalls == 2 {
+							selected = after
+						}
+						raw, status := recordMetadataProviderFixture(t, []byte(selected))
+						switch fault {
+						case "denied":
+							status = 403
+						case "metadata-quota":
+							status = 429
+						case "metadata-unavailable":
+							status = 503
+						case "metadata-canceled":
+							cancel()
+						}
+						return inheritedRoleHTTPResponse(req, raw, status), nil
+					}
 					if req.URL.Host == "storage.googleapis.com" {
 						bucketCalls++
 						if bucketCalls > 2 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+bucket.original.Identity.Name || req.URL.Query().Get("fields") != bucketMetadataFields()+",labels" {
 							t.Fatal("unbound bucket read")
 						}
 						calls := strings.Join(commandLog(t, sdk)[bracketStart:], "\n")
-						objects := strings.Count(calls, "sdk-owner-metadata")
+						objects := metadataCalls
 						cats := strings.Count(calls, "storage cat ")
 						if bucketCalls == 1 && (objects != 0 || cats != 0) || bucketCalls == 2 && (objects != 2 || cats != 1) {
 							t.Fatal("lost metadata/media bracket", bucketCalls, objects, cats)
@@ -262,10 +294,10 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 				if native {
 					expectedLegacy = 0
 				}
-				if native && (bucketCalls != 2 || guardCalls != 2) {
+				if native && (bucketCalls != 2 || guardCalls != 2 || metadataCalls != 2) {
 					t.Fatal("native bracket missing")
 				}
-				if strings.Count(joined, "sdk-lock-identity") != expectedLegacy || strings.Count(joined, "sdk-owner-metadata") != 2 || strings.Count(joined, "storage buckets describe ") != expectedLegacy {
+				if strings.Count(joined, "sdk-lock-identity") != expectedLegacy || strings.Count(joined, "sdk-owner-metadata") != expectedLegacy || strings.Count(joined, "storage buckets describe ") != expectedLegacy {
 					t.Fatal("missing read brackets", joined)
 				}
 				cats := 0
@@ -286,8 +318,11 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 			}
 			if native {
 				joined := strings.Join(calls, "\n")
-				if strings.Contains(joined, "storage buckets describe ") || strings.Contains(joined, "sdk-lock-identity") {
-					t.Fatal("legacy bucket or guard fallback")
+				if strings.Contains(joined, "storage buckets describe ") || strings.Contains(joined, "sdk-lock-identity") || strings.Contains(joined, "sdk-owner-metadata") {
+					t.Fatal("legacy bucket, object or guard fallback")
+				}
+				if (fault == "denied" || fault == "metadata-quota" || fault == "metadata-unavailable" || fault == "metadata-canceled") && metadataCalls != 1 {
+					t.Fatal("failed metadata read replayed", metadataCalls)
 				}
 				if strings.HasPrefix(fault, "bucket-") && fault != "bucket-replacement" && bucketCalls != 1 {
 					t.Fatal("failed bucket read replayed")

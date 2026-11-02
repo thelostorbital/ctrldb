@@ -118,7 +118,7 @@ func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRun
 		if !fresh() {
 			return nil, errDeploymentAuditOwnerInsert
 		}
-		raw, observed, exists, err := c.readDeploymentLockMetadata(ctx, runtime, sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: object, Mode: "get"})
+		raw, observed, exists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: object, Mode: "get"}, common.projectNumber)
 		if err != nil || !fresh() || !exists || observed != descriptor {
 			return nil, errDeploymentAuditOwnerInsert
 		}

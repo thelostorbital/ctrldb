@@ -105,7 +105,7 @@ func (t *googleTeardownGlobalOperationHTTP) RoundTrip(req *http.Request) (*http.
 		t.absent = true
 		t.raw = json.RawMessage("null")
 	case http.StatusOK:
-		t.raw, err = googleTeardownGlobalOperationJSON(raw)
+		t.raw, err = googleTeardownOperationJSON(raw)
 		if err != nil {
 			return nil, errTeardown
 		}

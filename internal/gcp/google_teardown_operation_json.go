@@ -15,7 +15,7 @@ import (
 // Full operation observations are interpreted by the teardown domain, not
 // persisted as canonical provider JSON. In particular, null error is absent,
 // while an empty error object must survive so polling fails closed.
-func googleTeardownGlobalOperationJSON(raw []byte) ([]byte, error) {
+func googleTeardownOperationJSON(raw []byte) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if decodeVersionJSON(raw, &fields) != nil || fields == nil {
 		return nil, errTeardown

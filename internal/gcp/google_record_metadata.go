@@ -25,8 +25,8 @@ import (
 	storage "google.golang.org/api/storage/v1"
 )
 
-// Other record workflows still use the SDK metadata reader until their own
-// caller verification slices. Both paths share the unchanged domain parser.
+// The explicitly selected SDK mode still uses legacy metadata reads.
+// Native and legacy modes share the unchanged domain parser.
 func (c *ReadClient) readCurrentDeploymentLockMetadata(ctx context.Context, runtime sdkRuntime, target sdkRecordReadTarget, projectNumber string) ([]byte, control.ObjectDescriptor, bool, error) {
 	raw, err := c.readCurrentRecordMetadata(ctx, runtime, target, projectNumber)
 	if err != nil {

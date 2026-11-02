@@ -11,7 +11,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 // A current lock observation grants no acquisition, takeover or release. It is
@@ -28,18 +27,6 @@ type deploymentLockObservation struct {
 
 func (v deploymentLockObservation) freshFor(a control.DeploymentApproval, original control.BucketDescriptor, at time.Time) bool {
 	return a.ValidAt(at) && v.scope == a.Scope() && v.original == original && len(v.document) > 0 && !at.Before(v.observedAt) && at.Before(v.validUntil)
-}
-
-func (c *ReadClient) readDeploymentLockMetadata(ctx context.Context, runtime sdkRuntime, target sdkRecordReadTarget) ([]byte, control.ObjectDescriptor, bool, error) {
-	if c == nil || target.Mode != "get" || !target.valid() {
-		return nil, control.ObjectDescriptor{}, false, errDeploymentLockInsert
-	}
-	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 16 << 10, StderrLimitBytes: 1024}
-	result, err := c.boundary.runSDKRecordRead(ctx, request, runtime, target)
-	if err != nil || result.Stderr.String() != "" {
-		return nil, control.ObjectDescriptor{}, false, errDeploymentLockInsert
-	}
-	return parseDeploymentLockMetadata(result.Stdout, target)
 }
 
 func parseDeploymentLockMetadata(raw []byte, target sdkRecordReadTarget) ([]byte, control.ObjectDescriptor, bool, error) {

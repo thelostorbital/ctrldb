@@ -134,7 +134,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 	// all media reads to refuse changes across the policy/cost pair.
 	for i, name := range names {
 		target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: name, Mode: "get"}
-		before, descriptor, exists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
+		before, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, target, common.projectNumber)
 		if err != nil || !fresh() || (!exists && seeds == nil) || (exists && (descriptor.TimeCreated.Before(access.original.TimeCreated) || descriptor.TimeCreated.After(previous))) {
 			return fail()
 		}
@@ -166,7 +166,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 	for i := range records {
 		r := &records[i]
 		target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: r.Name, Mode: "get"}
-		after, descriptor, exists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
+		after, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, target, common.projectNumber)
 		if err != nil || !fresh() || exists != r.Exists || descriptor != r.Descriptor {
 			return fail()
 		}

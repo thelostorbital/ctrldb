@@ -1,6 +1,7 @@
 # Copyright 2026 CtrlBoard.dev
 # SPDX-License-Identifier: Apache-2.0
 """Offline disposable teardown deletions against the installed SDK; no credentials or network."""
+import base64
 import contextlib
 import importlib.util
 import json
@@ -128,6 +129,35 @@ class TeardownDeleteTest(unittest.TestCase):
                 for key, want in query.items():
                     self.assertEqual(got.get(key), want, (kind, key, got))
                 self.assertEqual(payload, body, kind)
+
+    def test_role_etag_preserves_observed_bytes(self):
+        for etag in ("+/8=", "-_8="):
+            for status in (200, 409, 412, 503):
+                with self.subTest(etag=etag, status=status):
+                    target = dict(BASE, kind="iam-role", name="projects/example-project/roles/fixtureRole", etag=etag)
+                    http = HTTP([(status, {} if status == 200 else dict(error=dict(code=status)))])
+                    with sdk(http):
+                        if status == 200:
+                            teardown.delete(ROOT, target)
+                        else:
+                            with self.assertRaises(Exception):
+                                teardown.delete(ROOT, target)
+                    self.assertEqual(len(http.calls), 1)
+                    uri, method, body = http.calls[0]
+                    self.assertEqual(method, "DELETE")
+                    self.assertEqual(urlparse(uri).path, "/v1/projects/example-project/roles/fixtureRole")
+                    self.assertIsNone(body)
+                    encoded = parse_qs(urlparse(uri).query)["etag"]
+                    self.assertEqual(len(encoded), 1)
+                    self.assertEqual(base64.b64decode(encoded[0], altchars=b"-_", validate=True), b"\xfb\xff")
+
+    def test_malformed_role_etag_dispatches_nothing(self):
+        for etag in ("-_8", "-_8=!", "-_ 8=", "%%%%"):
+            with self.subTest(etag=etag):
+                target = dict(BASE, kind="iam-role", name="projects/example-project/roles/fixtureRole", etag=etag)
+                with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(Exception):
+                    teardown.delete(ROOT, target)
+                get.assert_not_called()
 
     def test_missing_preconditions_dispatch_nothing(self):
         refused = [

@@ -108,7 +108,9 @@ def request_for(target, properties):
         properties.VALUES.api_endpoint_overrides.iam.Set("https://iam.googleapis.com/")
         if kind == "service-account":
             return "iam", "v1", ("projects_serviceAccounts", "Delete"), m.IamProjectsServiceAccountsDeleteRequest(name="projects/-/serviceAccounts/" + name), m
-        etag = base64.b64decode(target["etag"], validate=True)
+        # SDK observations encode bytes with the URL-safe alphabet. Preserve
+        # those exact bytes while retaining strict malformed-input rejection.
+        etag = base64.b64decode(target["etag"], altchars=b"-_", validate=True)
         return "iam", "v1", ("projects_roles", "Delete"), m.IamProjectsRolesDeleteRequest(name=name, etag=etag), m
     if kind == "project-binding":
         from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v1 import cloudresourcemanager_v1_messages as m

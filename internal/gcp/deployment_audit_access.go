@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -136,7 +135,7 @@ func (c *ReadClient) observeDeploymentAuditOwnerAccess(ctx context.Context, a co
 		return fail()
 	}
 	readBucket := func() ([]byte, error) {
-		raw, err := c.run(ctx, "DeploymentAuditOwnerBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+		raw, err := c.readCreatedAuditBucketMetadata(ctx, common, profile.Name)
 		if err != nil || !fresh() {
 			return nil, errDeploymentAuditOwnerInsert
 		}

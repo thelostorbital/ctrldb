@@ -32,13 +32,7 @@ func lockReadbackFixture(t *testing.T, mode string) (lockJournalFixture, *ReadCl
 	metadata["crc32c_hash"] = metadata["crc32c"]
 	delete(metadata, "crc32c")
 	delete(metadata, "contentType")
-	encode := func(v map[string]any) string {
-		raw, err := json.Marshal([]map[string]any{v})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
+	encode := func(v map[string]any) string { return sdkRecordMetadataFixtureJSON(t, v) }
 	before := encode(metadata)
 	switch mode {
 	case "replacement":
@@ -70,6 +64,11 @@ func lockReadbackFixture(t *testing.T, mode string) (lockJournalFixture, *ReadCl
 	}
 	if err := os.WriteFile(f.runtime.python, []byte(script), 0700); err != nil {
 		t.Fatal(err)
+	}
+	for suffix, raw := range map[string]string{".before": before, ".after": after} {
+		if err := os.WriteFile(f.runtime.python+suffix, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	pinned := objectURL(f.journal.target.Bucket, f.journal.target.Object) + "#124"
 	content := string(f.journal.target.Content)

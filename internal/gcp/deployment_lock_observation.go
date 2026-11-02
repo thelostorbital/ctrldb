@@ -31,24 +31,28 @@ func (v deploymentLockObservation) freshFor(a control.DeploymentApproval, origin
 }
 
 func (c *ReadClient) readDeploymentLockMetadata(ctx context.Context, runtime sdkRuntime, target sdkRecordReadTarget) ([]byte, control.ObjectDescriptor, bool, error) {
-	fail := func() ([]byte, control.ObjectDescriptor, bool, error) {
-		return nil, control.ObjectDescriptor{}, false, errDeploymentLockInsert
-	}
 	if c == nil || target.Mode != "get" || !target.valid() {
-		return fail()
+		return nil, control.ObjectDescriptor{}, false, errDeploymentLockInsert
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 16 << 10, StderrLimitBytes: 1024}
 	result, err := c.boundary.runSDKRecordRead(ctx, request, runtime, target)
 	if err != nil || result.Stderr.String() != "" {
-		return fail()
+		return nil, control.ObjectDescriptor{}, false, errDeploymentLockInsert
 	}
-	descriptor, exists, err := parseObjectDescriptor(result.Stdout, target.Bucket, target.Object)
+	return parseDeploymentLockMetadata(result.Stdout, target)
+}
+
+func parseDeploymentLockMetadata(raw []byte, target sdkRecordReadTarget) ([]byte, control.ObjectDescriptor, bool, error) {
+	fail := func() ([]byte, control.ObjectDescriptor, bool, error) {
+		return nil, control.ObjectDescriptor{}, false, errDeploymentLockInsert
+	}
+	descriptor, exists, err := parseObjectDescriptor(raw, target.Bucket, target.Object)
 	if err != nil {
 		return fail()
 	}
 	if exists {
 		var objects []map[string]json.RawMessage
-		if json.Unmarshal(result.Stdout, &objects) != nil || len(objects) != 1 || len(objects[0]) != 7 {
+		if json.Unmarshal(raw, &objects) != nil || len(objects) != 1 || len(objects[0]) != 7 {
 			return fail()
 		}
 		for _, key := range []string{"bucket", "name", "generation", "metageneration", "size", "crc32c_hash", "timeCreated"} {
@@ -57,11 +61,11 @@ func (c *ReadClient) readDeploymentLockMetadata(ctx context.Context, runtime sdk
 			}
 		}
 		var rows []objectWireV560
-		if descriptor.Size <= 0 || descriptor.Size > 32<<10 || decodeVersionJSON(result.Stdout, &rows) != nil || len(rows) != 1 || string(rows[0].Metageneration) != "1" || rows[0].Generation != strconv.FormatUint(uint64(descriptor.Generation), 10) {
+		if descriptor.Size <= 0 || descriptor.Size > 32<<10 || decodeVersionJSON(raw, &rows) != nil || len(rows) != 1 || string(rows[0].Metageneration) != "1" || rows[0].Generation != strconv.FormatUint(uint64(descriptor.Generation), 10) {
 			return fail()
 		}
 	}
-	return bytes.Clone(result.Stdout), descriptor, exists, nil
+	return bytes.Clone(raw), descriptor, exists, nil
 }
 
 func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess) (deploymentLockObservation, error) {
@@ -171,7 +175,7 @@ func (c *ReadClient) readDeploymentLockObject(ctx context.Context, runtime sdkRu
 		return fail()
 	}
 	target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: bucket, Object: name.String(), Mode: "get"}
-	before, descriptor, exists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
+	before, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, target, common.projectNumber)
 	if err != nil || !fresh() {
 		return fail()
 	}
@@ -195,7 +199,7 @@ func (c *ReadClient) readDeploymentLockObject(ctx context.Context, runtime sdkRu
 		}
 		handle = control.BootstrapLockHandleV2{Record: record, Bytes: bytes.Clone(content), SHA256: record.RecordSHA256, Descriptor: control.ProviderDescriptor(descriptor)}
 	}
-	after, second, stillExists, err := c.readDeploymentLockMetadata(ctx, runtime, target)
+	after, second, stillExists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, target, common.projectNumber)
 	if err != nil || !fresh() || stillExists != exists || second != descriptor {
 		return fail()
 	}

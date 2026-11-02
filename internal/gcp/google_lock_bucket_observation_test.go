@@ -21,17 +21,12 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
 			valid := mode == "absent" || mode == "released" || mode == "held-expired" || mode == "guard-valid"
-			script, err := os.ReadFile(runtime.python)
+			beforeMetadata, err := os.ReadFile(runtime.python + ".before")
 			if err != nil {
 				t.Fatal(err)
 			}
-			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-			marker := "if [ -e " + quote(runtime.python+".once") + " ]; then"
-			if !strings.Contains(string(script), marker) {
-				t.Fatal("missing fixture metadata boundary")
-			}
-			script = []byte(strings.Replace(string(script), marker, "printf 'sdk-lock-metadata\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\n"+marker, 1))
-			if err = os.WriteFile(runtime.python, script, 0700); err != nil {
+			afterMetadata, err := os.ReadFile(runtime.python + ".after")
+			if err != nil {
 				t.Fatal(err)
 			}
 			bucketKey := "storage_buckets_describe_gs:__" + access.original.Identity.Name
@@ -76,7 +71,7 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 			user, _ := json.Marshal(map[string]any{"email": a.Scope().Account, "verified_email": true})
 			reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 			base := reader.base
-			buckets, guards := 0, 0
+			buckets, guards, metadata := 0, 0, 0
 			start := len(commandLog(t, sdk))
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				response := func(body string, status int) (*http.Response, error) {
@@ -84,12 +79,36 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 				}
 				switch req.URL.Host {
 				case "storage.googleapis.com":
+					if strings.Contains(req.URL.Path, "/o/") {
+						metadata++
+						name, _ := control.LockObjectName(a.Scope().Environment)
+						if metadata > 2 || buckets != 1 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+access.original.Identity.Name+"/o/"+name.String() || req.URL.Query().Get("fields") != recordMetadataFields {
+							t.Fatal("unbound current object metadata")
+						}
+						cats := strings.Count(strings.Join(commandLog(t, sdk)[start:], "\n"), "storage cat ")
+						expectedCats := 0
+						if metadata == 2 && strings.TrimSpace(string(beforeMetadata)) != "[]" {
+							expectedCats = 1
+						}
+						if cats != expectedCats {
+							t.Fatal("lost generation-pinned media bracket")
+						}
+						selected := beforeMetadata
+						if metadata == 2 {
+							selected = afterMetadata
+						}
+						body, status := recordMetadataProviderFixture(t, selected)
+						if mode == "denied" {
+							status = 403
+						}
+						return response(body, status)
+					}
 					buckets++
 					if buckets > 2 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+access.original.Identity.Name || req.URL.Query().Get("fields") != bucketMetadataFields()+",labels" {
 						t.Fatal("unbound bucket request")
 					}
 					calls := strings.Join(commandLog(t, sdk)[start:], "\n")
-					metadata, cats := strings.Count(calls, "sdk-lock-metadata"), strings.Count(calls, "storage cat ")
+					cats := strings.Count(calls, "storage cat ")
 					expectedCats := 1
 					if mode == "absent" {
 						expectedCats = 0
@@ -142,7 +161,7 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 				c.clock = func() time.Time { return fixedClock().Add(-time.Second) }
 			case "expires-during-read":
 				c.clock = func() time.Time {
-					if strings.Contains(strings.Join(commandLog(t, sdk)[start:], "\n"), "sdk-lock-metadata") {
+					if metadata > 0 {
 						return access.validUntil
 					}
 					return fixedClock()
@@ -190,7 +209,7 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 					}
 					continue
 				}
-				if cmd != "sdk-lock-metadata" && cmd != "info --format=json(basic.python_location,basic.version,installation.sdk_root) --quiet --verbosity=error" {
+				if cmd != "info --format=json(basic.python_location,basic.version,installation.sdk_root) --quiet --verbosity=error" {
 					t.Fatal("legacy cloud API or mutation dispatched")
 				}
 			}

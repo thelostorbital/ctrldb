@@ -90,13 +90,7 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 	var sum [4]byte
 	binary.BigEndian.PutUint32(sum[:], descriptor.CRC32C)
 	metadata := map[string]any{"bucket": original.Identity.Name, "name": name.String(), "generation": "124", "metageneration": "1", "size": strconv.Itoa(len(content)), "crc32c_hash": base64.StdEncoding.EncodeToString(sum[:]), "timeCreated": now.Add(-time.Second).Format(time.RFC3339Nano)}
-	encode := func() string {
-		raw, err := json.Marshal([]map[string]any{metadata})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
+	encode := func() string { return sdkRecordMetadataFixtureJSON(t, metadata) }
 	switch mode {
 	case "metadata-alias":
 		metadata["Generation"] = metadata["generation"]
@@ -150,6 +144,11 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 	}
 	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 		t.Fatal(err)
+	}
+	for suffix, raw := range map[string]string{".before": before, ".after": after} {
+		if err := os.WriteFile(python+suffix, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	info, err := os.Stat(python)
 	if err != nil {

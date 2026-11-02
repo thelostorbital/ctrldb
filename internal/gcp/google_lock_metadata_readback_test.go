@@ -40,7 +40,7 @@ func TestGoogleLockMetadataReadback(t *testing.T) {
 			user, _ := json.Marshal(map[string]any{"email": f.journal.target.Account, "verified_email": true})
 			r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 			base := r.base
-			calls := 0
+			calls, mediaCalls := 0, 0
 			start := len(commandLog(t, sdk))
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "storage.googleapis.com" {
@@ -49,14 +49,26 @@ func TestGoogleLockMetadataReadback(t *testing.T) {
 					}
 					return base.RoundTrip(req)
 				}
+				if req.URL.Query().Get("alt") == "media" {
+					mediaCalls++
+					if calls != 1 || mediaCalls != 1 || req.URL.Query().Get("generation") != "124" || req.URL.Path != "/storage/v1/b/"+f.journal.target.Bucket+"/o/"+f.journal.target.Object {
+						t.Fatal("lost pinned media bracket")
+					}
+					content := string(f.journal.target.Content)
+					if mode == "media-corruption" {
+						content += " "
+					}
+					res := inheritedRoleHTTPResponse(req, content, 200)
+					res.ContentLength = int64(len(content))
+					return res, nil
+				}
 				calls++
 				target := f.journal.target
 				if calls > 2 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+target.Bucket+"/o/"+target.Object || req.URL.Query().Get("fields") != recordMetadataFields || len(req.URL.Query()) != 3 {
 					t.Fatal("unbound metadata readback")
 				}
-				cats := strings.Count(strings.Join(commandLog(t, sdk)[start:], "\n"), "storage cat ")
-				if cats != calls-1 {
-					t.Fatal("lost metadata/media bracket", calls, cats)
+				if mediaCalls != calls-1 {
+					t.Fatal("lost metadata/media bracket", calls, mediaCalls)
 				}
 				selected := before
 				if calls == 2 {
@@ -106,7 +118,7 @@ func TestGoogleLockMetadataReadback(t *testing.T) {
 			}
 			got, err := f.journal.verifyReadback(ctx, c)
 			if mode == "none" {
-				if err != nil || !bytes.Equal(got.Bytes, f.journal.target.Content) || got.Descriptor.Generation != 124 || calls != 2 {
+				if err != nil || !bytes.Equal(got.Bytes, f.journal.target.Content) || got.Descriptor.Generation != 124 || calls != 2 || mediaCalls != 1 {
 					t.Fatal("native readback changed", err, calls)
 				}
 				actual, e := os.ReadFile(f.journal.path("readback"))
@@ -140,12 +152,10 @@ func TestGoogleLockMetadataReadback(t *testing.T) {
 				if cmd == "info --format=json(basic.python_location,basic.version,installation.sdk_root) --quiet --verbosity=error" {
 					continue
 				}
-				if !strings.HasPrefix(cmd, "storage cat ") || !strings.Contains(cmd, "#124") {
-					t.Fatal("unexpected legacy API or mutation", cmd)
-				}
+				t.Fatal("unexpected legacy API or mutation", cmd)
 			}
-			priorCalls, priorCommands := calls, len(commandLog(t, sdk))
-			if _, err := f.journal.verifyReadback(context.Background(), c); err == nil || calls != priorCalls || len(commandLog(t, sdk)) != priorCommands {
+			priorCalls, priorMedia, priorCommands := calls, mediaCalls, len(commandLog(t, sdk))
+			if _, err := f.journal.verifyReadback(context.Background(), c); err == nil || calls != priorCalls || mediaCalls != priorMedia || len(commandLog(t, sdk)) != priorCommands {
 				t.Fatal("readback replay reached provider")
 			}
 		})

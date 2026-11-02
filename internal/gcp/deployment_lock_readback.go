@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strconv"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -68,8 +67,7 @@ func (j *deploymentLockWriteJournal) verifyReadback(ctx context.Context, c *Read
 	if err != nil {
 		return fail()
 	}
-	pinned := objectURL(target.Bucket, target.Object) + "#" + strconv.FormatUint(uint64(j.submitted.Generation), 10)
-	content, err := c.run(ctx, "DeploymentLockPinnedReadV1", globalArguments(common, "storage", "cat", pinned))
+	content, err := c.readDeploymentLockMedia(ctx, j.writeRuntime, googleLockMediaTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Bucket: target.Bucket, Object: target.Object, Generation: int64(j.submitted.Generation)})
 	if err != nil || !fresh() || !j.submitted.MatchesContent(content) || !bytes.Equal(content, target.Content) {
 		return fail()
 	}

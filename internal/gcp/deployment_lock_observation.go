@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -111,7 +110,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 		return fail()
 	}
 	readBucket := func() ([]byte, error) {
-		raw, err := c.run(ctx, "DeploymentLockBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+		raw, err := c.readCreatedControlBucketMetadata(ctx, common, profile.Name)
 		if err != nil || !fresh() {
 			return nil, errDeploymentLockInsert
 		}

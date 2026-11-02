@@ -17,7 +17,6 @@ import httplib2
 from googlecloudsdk.api_lib.util import apis
 from googlecloudsdk.core.credentials import creds_context_managers
 from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v1 import cloudresourcemanager_v1_client
-from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_client
 from googlecloudsdk.generated_clients.apis.compute.v1 import compute_v1_client
 from googlecloudsdk.generated_clients.apis.iam.v1 import iam_v1_client
 from googlecloudsdk.generated_clients.apis.monitoring.v3 import monitoring_v3_client
@@ -39,7 +38,6 @@ POLICY = dict(etag="BwX0", version=3, bindings=[dict(role="roles/viewer", member
 BASE = dict(account="operator@example.invalid", project="example-project")
 CLIENTS = {
     ("cloudresourcemanager", "v1"): cloudresourcemanager_v1_client.CloudresourcemanagerV1,
-    ("cloudresourcemanager", "v3"): cloudresourcemanager_v3_client.CloudresourcemanagerV3,
     ("compute", "v1"): compute_v1_client.ComputeV1,
     ("iam", "v1"): iam_v1_client.IamV1,
     ("monitoring", "v3"): monitoring_v3_client.MonitoringV3,
@@ -72,8 +70,6 @@ def sdk(http):
     assert made and all(c.num_retries == 0 for c in made)
 
 
-# Tag-binding names carry the URL-encoded parent exactly as gcloud
-# builds them (quote(parent, safe="")), so path expansion escapes %2F once more.
 # kind → (extra target fields, HTTP method, path suffix, required query, body or None)
 CASES = {
     "alert-channel": (dict(name="projects/example-project/notificationChannels/123"), "DELETE", "/v3/projects/example-project/notificationChannels/123", {"force": None}, None),
@@ -82,9 +78,6 @@ CASES = {
     "bucket": (dict(name="example-project-ctrldb-backup", metageneration="3"), "DELETE", "/storage/v1/b/example-project-ctrldb-backup", {"ifMetagenerationMatch": ["3"]}, None),
     "object": (dict(bucket="example-project-ctrldb-backup", name="staging/a b.json", generation="1700000000000001"), "DELETE", "/storage/v1/b/example-project-ctrldb-backup/o/staging%2Fa%20b.json", {"generation": ["1700000000000001"], "ifGenerationMatch": ["1700000000000001"]}, None),
     "secret": (dict(name="projects/123/secrets/ctrldb-staging-app-api", etag='"16a1b2"'), "DELETE", "/v1/projects/123/secrets/ctrldb-staging-app-api", {"etag": ['"16a1b2"']}, None),
-    "tag-binding": (dict(name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fb/tagValues/456", location="asia-south1"), "DELETE", "/v3/tagBindings/%252F%252Fstorage.googleapis.com%252Fprojects%252F_%252Fbuckets%252Fb/tagValues/456", {}, None),
-    "tag-key": (dict(name="tagKeys/111", etag="k1"), "DELETE", "/v3/tagKeys/111", {"etag": ["k1"]}, None),
-    "tag-value": (dict(name="tagValues/222", etag="v1"), "DELETE", "/v3/tagValues/222", {"etag": ["v1"]}, None),
     "compute-firewall": (dict(name="7001", requestId=RID), "DELETE", "/projects/example-project/global/firewalls/7001", {"requestId": [RID]}, None),
     "compute-network": (dict(name="7002", requestId=RID), "DELETE", "/projects/example-project/global/networks/7002", {"requestId": [RID]}, None),
     "compute-address": (dict(name="7003", requestId=RID, scope="asia-south1"), "DELETE", "/projects/example-project/regions/asia-south1/addresses/7003", {"requestId": [RID]}, None),
@@ -154,6 +147,18 @@ class TeardownDeleteTest(unittest.TestCase):
                 target = dict(BASE, kind="iam-role", name="projects/example-project/roles/fixtureRole", etag=etag)
                 with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(Exception):
                     teardown.delete(ROOT, target)
+                get.assert_not_called()
+
+    def test_retained_tags_dispatch_nothing(self):
+        targets = [
+            dict(kind="tag-key", name="tagKeys/111", etag="opaque"),
+            dict(kind="tag-value", name="tagValues/222", etag="opaque"),
+            dict(kind="tag-binding", name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fretained/tagValues/222", parent="//storage.googleapis.com/projects/_/buckets/retained", location="asia-south1"),
+        ]
+        for target in targets:
+            with self.subTest(kind=target["kind"]):
+                with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(Exception):
+                    teardown.delete(ROOT, dict(BASE, **target))
                 get.assert_not_called()
 
     def test_retained_deny_policy_dispatches_nothing(self):

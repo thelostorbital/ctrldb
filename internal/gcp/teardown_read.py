@@ -25,7 +25,7 @@ OPERATIONS = {
 }
 KINDS = tuple(COMPUTE) + (
     "compute-operation", "service-account", "iam-role", "project-policy", "secret",
-    "tag-binding", "tag-key", "tag-value", "bucket", "objects", "alert-policy", "alert-channel",
+    "bucket", "objects", "alert-policy", "alert-channel",
     "metric-descriptor", "transfer-job",
 )
 
@@ -62,8 +62,6 @@ def validate(target):
             raise ValueError("invalid operation scope")
     if scope and not target.get("scope"):
         raise ValueError("missing location")
-    if kind == "tag-binding" and (not target.get("location") or not str(target.get("parent", "")).startswith("//storage.googleapis.com/projects/_/buckets/")):
-        raise ValueError("missing location or parent")
 
 
 def observe(root, target):
@@ -119,29 +117,6 @@ def observe(root, target):
                 from googlecloudsdk.generated_clients.apis.secretmanager.v1 import secretmanager_v1_messages as m
                 properties.VALUES.api_endpoint_overrides.secrets.Set("https://secretmanager.googleapis.com/")
                 return found(client("secretmanager", "v1").projects_secrets.Get(m.SecretmanagerProjectsSecretsGetRequest(name=name)))
-            if kind in ("tag-binding", "tag-key", "tag-value"):
-                from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_messages as m
-                endpoint = "https://cloudresourcemanager.googleapis.com/"
-                if kind == "tag-binding":
-                    endpoint = "https://" + target["location"] + "-cloudresourcemanager.googleapis.com/"
-                properties.VALUES.api_endpoint_overrides.cloudresourcemanager.Set(endpoint)
-                c = client("cloudresourcemanager", "v3")
-                if kind == "tag-key":
-                    return found(c.tagKeys.Get(m.CloudresourcemanagerTagKeysGetRequest(name=name)))
-                if kind == "tag-value":
-                    return found(c.tagValues.Get(m.CloudresourcemanagerTagValuesGetRequest(name=name)))
-                # Bindings have no get; list the bindings of the one recorded parent.
-                rows, token = [], None
-                for _ in range(20):
-                    page = c.tagBindings.List(m.CloudresourcemanagerTagBindingsListRequest(parent=target["parent"], pageSize=300, pageToken=token))
-                    rows.extend(json.loads(encoding.MessageToJson(b)) for b in page.tagBindings)
-                    token = page.nextPageToken
-                    if not token:
-                        break
-                else:
-                    raise ValueError("unbounded tag bindings")
-                matches = [row for row in rows if row.get("name") == name]
-                return {"exists": bool(matches), "resource": matches[0] if matches else None}
             if kind in ("bucket", "objects"):
                 from googlecloudsdk.generated_clients.apis.storage.v1 import storage_v1_messages as m
                 properties.VALUES.api_endpoint_overrides.storage.Set("https://storage.googleapis.com/storage/v1/")

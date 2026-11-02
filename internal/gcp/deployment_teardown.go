@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -79,32 +78,12 @@ func teardownReadTarget(base teardownTarget, r provision.TeardownResource) (tear
 		t.Name = r.ID
 	case "project-binding":
 		t.Kind, t.Name = "project-policy", base.Project
-	case "tag-binding":
-		parent, err := teardownBindingParent(r.Name)
-		if err != nil {
-			return teardownTarget{}, err
-		}
-		t.Location, t.Parent = r.Location, parent
+
 	}
 	if !t.validRead() {
 		return teardownTarget{}, errTeardown
 	}
 	return t, nil
-}
-
-// teardownBindingParent recovers the bound resource from a binding name
-// tagBindings/<escaped parent>/tagValues/<id>.
-func teardownBindingParent(name string) (string, error) {
-	rest, ok := strings.CutPrefix(name, "tagBindings/")
-	escaped, _, found := strings.Cut(rest, "/tagValues/")
-	if !ok || !found {
-		return "", errTeardown
-	}
-	parent, err := url.PathUnescape(escaped)
-	if err != nil || !strings.HasPrefix(parent, "//storage.googleapis.com/projects/_/buckets/") {
-		return "", errTeardown
-	}
-	return parent, nil
 }
 
 // teardownCurrent reports whether the observed resource is the recorded
@@ -173,7 +152,7 @@ func teardownIdentify(r provision.TeardownResource, o teardownObservation) (tear
 		same = v.Name == r.Name
 	case "secret":
 		same = teardownSameSecret(v.Name, r.Name) && teardownSameTime(v.CreateTime, r.ID)
-	case "tag-key", "tag-value", "tag-binding", "alert-policy", "alert-channel":
+	case "alert-policy", "alert-channel":
 		same = v.Name == r.Name
 	case "metric-descriptor":
 		same = v.Type == r.ID
@@ -259,12 +238,10 @@ func teardownDeleteTarget(read teardownTarget, r provision.TeardownResource, c t
 		t.RequestID = id
 	case "project-policy":
 		t.Kind, t.Body = "project-binding", c.policy
-	case "secret", "iam-role", "tag-key", "tag-value":
+	case "secret", "iam-role":
 		t.Etag = c.etag
 	case "bucket":
 		t.Metageneration = c.metageneration
-	case "tag-binding":
-		t.Parent = ""
 	}
 	if !t.validDelete() {
 		return teardownTarget{}, errTeardown

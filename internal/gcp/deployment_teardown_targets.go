@@ -81,15 +81,13 @@ func (t teardownTarget) validRead() bool {
 			return teardownZonePattern.MatchString(t.Scope)
 		}
 		return false
-	case "tag-binding":
-		return teardownRegionPattern.MatchString(t.Location) && strings.HasPrefix(t.Parent, "//storage.googleapis.com/projects/_/buckets/")
 	case "service-account":
 		return iamUniqueIDPattern.MatchString(t.Name)
 	}
 	if _, compute := teardownComputeScope[t.Kind]; compute {
 		return teardownDecimalID.MatchString(t.Name) && t.scoped()
 	}
-	return slices.Contains([]string{"iam-role", "project-policy", "secret", "tag-key", "tag-value", "bucket", "objects", "alert-policy", "alert-channel", "metric-descriptor", "transfer-job"}, t.Kind) && t.ScopeKind == "" && t.Scope == ""
+	return slices.Contains([]string{"iam-role", "project-policy", "secret", "bucket", "objects", "alert-policy", "alert-channel", "metric-descriptor", "transfer-job"}, t.Kind) && t.ScopeKind == "" && t.Scope == ""
 }
 
 // validDelete admits one preconditioned deletion of a recorded resource.
@@ -104,14 +102,12 @@ func (t teardownTarget) validDelete() bool {
 		return false
 	}
 	switch t.Kind {
-	case "secret", "iam-role", "tag-key", "tag-value":
+	case "secret", "iam-role":
 		return teardownEtagPattern.MatchString(t.Etag) && len(t.Body) == 0
 	case "bucket":
 		return teardownDecimalID.MatchString(t.Metageneration) && len(t.Body) == 0
 	case "object":
 		return teardownDecimalID.MatchString(t.Generation) && t.Bucket != "" && len(t.Body) == 0
-	case "tag-binding":
-		return teardownRegionPattern.MatchString(t.Location) && len(t.Body) == 0
 	case "service-account":
 		return iamUniqueIDPattern.MatchString(t.Name) && len(t.Body) == 0
 	case "project-binding":

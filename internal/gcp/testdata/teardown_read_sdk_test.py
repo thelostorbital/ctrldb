@@ -16,7 +16,6 @@ import httplib2
 from googlecloudsdk.api_lib.util import apis
 from googlecloudsdk.core.credentials import creds_context_managers
 from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v1 import cloudresourcemanager_v1_client
-from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_client
 from googlecloudsdk.generated_clients.apis.compute.v1 import compute_v1_client
 from googlecloudsdk.generated_clients.apis.iam.v1 import iam_v1_client
 from googlecloudsdk.generated_clients.apis.monitoring.v3 import monitoring_v3_client
@@ -38,7 +37,6 @@ CLIENTS = {
     ("compute", "v1"): compute_v1_client.ComputeV1,
     ("iam", "v1"): iam_v1_client.IamV1,
     ("cloudresourcemanager", "v1"): cloudresourcemanager_v1_client.CloudresourcemanagerV1,
-    ("cloudresourcemanager", "v3"): cloudresourcemanager_v3_client.CloudresourcemanagerV3,
     ("monitoring", "v3"): monitoring_v3_client.MonitoringV3,
     ("secretmanager", "v1"): secretmanager_v1_client.SecretmanagerV1,
     ("storage", "v1"): storage_v1_client.StorageV1,
@@ -83,9 +81,6 @@ CASES = {
     "iam-role": (dict(name="projects/example-project/roles/ctrldbHostMetrics_x"), "GET", "/v1/projects/example-project/roles/ctrldbHostMetrics_x", dict(name="projects/example-project/roles/ctrldbHostMetrics_x", etag="BwX=")),
     "project-policy": (dict(name="example-project"), "POST", "/v1/projects/example-project:getIamPolicy", dict(etag="BwX=", version=3, bindings=[])),
     "secret": (dict(name="projects/123/secrets/s"), "GET", "/v1/projects/123/secrets/s", dict(name="projects/123/secrets/s", etag='"1"')),
-    "tag-binding": (dict(name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fb/tagValues/2", location="asia-south1", parent="//storage.googleapis.com/projects/_/buckets/b"), "GET", "/v3/tagBindings", dict(tagBindings=[dict(name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fb/tagValues/2", parent="//storage.googleapis.com/projects/_/buckets/b", tagValue="tagValues/2")])),
-    "tag-key": (dict(name="tagKeys/1"), "GET", "/v3/tagKeys/1", dict(name="tagKeys/1", etag="k")),
-    "tag-value": (dict(name="tagValues/2"), "GET", "/v3/tagValues/2", dict(name="tagValues/2", etag="v")),
     "bucket": (dict(name="example-backups"), "GET", "/storage/v1/b/example-backups", dict(name="example-backups", generation="1", metageneration="3")),
     "objects": (dict(name="example-backups"), "GET", "/storage/v1/b/example-backups/o", dict(items=[dict(name="a", generation="1", size="2")])),
     "alert-policy": (dict(name="projects/example-project/alertPolicies/1"), "GET", "/v3/projects/example-project/alertPolicies/1", dict(name="projects/example-project/alertPolicies/1")),
@@ -124,14 +119,24 @@ class TeardownReadTest(unittest.TestCase):
 
     def test_only_not_found_means_absent(self):
         for kind in CASES:
-            if kind in ("tag-binding", "objects"):
+            if kind == "objects":
                 continue
             out, _ = self.observe(kind, 404, None)
             self.assertEqual(out, {"exists": False, "resource": None}, kind)
             for status in (403, 409, 500, 503):
                 self.observe(kind, status, None)
-        out, _ = self.observe("tag-binding", 200, dict(tagBindings=[]))
-        self.assertFalse(out["exists"])
+
+    def test_retained_tags_dispatch_nothing(self):
+        targets = [
+            dict(kind="tag-key", name="tagKeys/111", etag="opaque"),
+            dict(kind="tag-value", name="tagValues/222", etag="opaque"),
+            dict(kind="tag-binding", name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fretained/tagValues/222", parent="//storage.googleapis.com/projects/_/buckets/retained", location="asia-south1"),
+        ]
+        for target in targets:
+            with self.subTest(kind=target["kind"]):
+                with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(Exception):
+                    read.observe(ROOT, dict(BASE, **target))
+                get.assert_not_called()
 
     def test_retained_deny_policy_dispatches_nothing(self):
         target = dict(BASE, kind="deny-policy", name="policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123/denypolicies/retained", etag='W/"opaque"')

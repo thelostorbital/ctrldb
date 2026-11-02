@@ -24,7 +24,7 @@ COMPUTE = {
 }
 KINDS = tuple(COMPUTE) + (
     "alert-channel", "alert-policy", "bucket", "iam-role", "metric-descriptor",
-    "object", "project-binding", "secret", "service-account", "tag-binding", "tag-key", "tag-value",
+    "object", "project-binding", "secret", "service-account",
     "transfer-job",
 )
 
@@ -73,18 +73,6 @@ def request_for(target, properties):
         from googlecloudsdk.generated_clients.apis.secretmanager.v1 import secretmanager_v1_messages as m
         properties.VALUES.api_endpoint_overrides.secrets.Set("https://secretmanager.googleapis.com/")
         return "secretmanager", "v1", ("projects_secrets", "Delete"), m.SecretmanagerProjectsSecretsDeleteRequest(name=name, etag=target["etag"]), m
-    if kind in ("tag-binding", "tag-key", "tag-value"):
-        from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_messages as m
-        endpoint = "https://cloudresourcemanager.googleapis.com/"
-        if kind == "tag-binding":
-            # Regional bucket bindings live behind the location-specific Tags endpoint.
-            endpoint = "https://" + target["location"] + "-cloudresourcemanager.googleapis.com/"
-        properties.VALUES.api_endpoint_overrides.cloudresourcemanager.Set(endpoint)
-        if kind == "tag-binding":
-            return "cloudresourcemanager", "v3", ("tagBindings", "Delete"), m.CloudresourcemanagerTagBindingsDeleteRequest(name=name), m
-        if kind == "tag-key":
-            return "cloudresourcemanager", "v3", ("tagKeys", "Delete"), m.CloudresourcemanagerTagKeysDeleteRequest(name=name, etag=target["etag"]), m
-        return "cloudresourcemanager", "v3", ("tagValues", "Delete"), m.CloudresourcemanagerTagValuesDeleteRequest(name=name, etag=target["etag"]), m
     if kind in COMPUTE:
         from googlecloudsdk.generated_clients.apis.compute.v1 import compute_v1_messages as m
         properties.VALUES.api_endpoint_overrides.compute.Set("https://compute.googleapis.com/compute/v1/")
@@ -129,7 +117,7 @@ def request_for(target, properties):
 def validate(target):
     if not isinstance(target, dict) or target.get("kind") not in KINDS or not target.get("name") or not target.get("project") or not target.get("account"):
         raise ValueError("invalid target")
-    if target["kind"] in ("secret", "iam-role", "tag-key", "tag-value") and not target.get("etag"):
+    if target["kind"] in ("secret", "iam-role") and not target.get("etag"):
         raise ValueError("missing etag")
     if target["kind"] in COMPUTE:
         if not str(target["name"]).isdigit() or len(str(target.get("requestId", ""))) != 36:
@@ -146,8 +134,6 @@ def validate(target):
         raise ValueError("missing metageneration")
     if target["kind"] == "object" and (not str(target.get("generation", "")).isdigit() or not target.get("bucket")):
         raise ValueError("missing generation")
-    if target["kind"] == "tag-binding" and not target.get("location"):
-        raise ValueError("missing location")
 
 
 def delete(root, target):

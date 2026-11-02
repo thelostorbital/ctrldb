@@ -197,7 +197,7 @@ func (j *deploymentPolicyWriteJournal) verifyReadback(ctx context.Context, c *Re
 		return fail()
 	}
 	readMetadata := func() ([]byte, error) {
-		raw, observed, exists, err := c.readDeploymentLockMetadata(ctx, j.writeRuntime, sdkRecordReadTarget{Account: target.Approval.Scope().Account, Project: target.Approval.Scope().Project, Bucket: target.Bucket, Object: target.Object, Mode: "get"})
+		raw, observed, exists, err := c.readCurrentDeploymentLockMetadata(ctx, j.writeRuntime, sdkRecordReadTarget{Account: target.Approval.Scope().Account, Project: target.Approval.Scope().Project, Bucket: target.Bucket, Object: target.Object, Mode: "get"}, common.projectNumber)
 		if err != nil || !fresh() || !exists || observed != *j.submitted {
 			return nil, errDeploymentPolicyInsert
 		}

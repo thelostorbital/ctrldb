@@ -143,6 +143,9 @@ func (c *ReadClient) teardownReader(ctx context.Context, runtime sdkRuntime) fun
 		if c.googleIdentity != nil && t.Kind == "compute-firewall" {
 			return c.readTeardownFirewall(ctx, runtime, t)
 		}
+		if c.googleIdentity != nil && t.Kind == "compute-disk" {
+			return c.readTeardownDisk(ctx, runtime, t)
+		}
 		request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
 		out, err := c.boundary.runSDKTeardownRead(ctx, request, runtime, t)
 		var o teardownObservation

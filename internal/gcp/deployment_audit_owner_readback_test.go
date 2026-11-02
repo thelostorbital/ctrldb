@@ -3,10 +3,12 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,7 +20,14 @@ import (
 )
 
 func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
-	for _, fault := range []string{"none", "refreshed-access", "changed-refresh-guard", "expired-refresh", "original-expired-during-insert", "replacement", "disappeared", "metadata-change", "corrupt-media", "bucket-replacement", "guard-drift", "guard-missing", "identity-drift", "denied", "response-substitution", "content-substitution", "expired", "clock-regression", "access-after-dispatch", "missing-access", "missing-custody", "canceled"} {
+	testAuditOwnerReadback(t, false)
+}
+func TestGoogleAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
+	testAuditOwnerReadback(t, true)
+}
+func testAuditOwnerReadback(t *testing.T, native bool) {
+	t.Helper()
+	for _, fault := range []string{"none", "refreshed-access", "changed-refresh-guard", "expired-refresh", "original-expired-during-insert", "replacement", "disappeared", "metadata-change", "corrupt-media", "bucket-replacement", "guard-drift", "guard-missing", "identity-drift", "denied", "response-substitution", "content-substitution", "expired", "clock-regression", "access-after-dispatch", "missing-access", "missing-custody", "canceled", "bucket-forbidden", "bucket-absent", "bucket-quota", "bucket-unavailable", "labels-alias"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, a, bucket, _ := auditCreationRecordFixture(t)
 			guard := deletionGuardFixture(t)
@@ -80,12 +89,18 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
+			runtime := sdkRuntime{version: "560.0.0", root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
 			bucketAfter := string(bucket.response)
 			if fault == "bucket-replacement" {
 				bucketAfter = strings.ReplaceAll(bucketAfter, "1234567890123456", "1234567890123457")
 			}
+			if fault == "labels-alias" {
+				bucketAfter = strings.Replace(bucketAfter, `"labels":`, `"Labels":`, 1)
+			}
 			scriptResponseSequence(t, sdk, "storage_buckets_describe_gs:__"+bucket.original.Identity.Name, string(bucket.response), bucketAfter)
+			if strings.HasPrefix(fault, "bucket-") && fault != "bucket-replacement" {
+				scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+bucket.original.Identity.Name+".1", "", 1)
+			}
 			pinned := objectURL(bucket.original.Identity.Name, object) + "#124"
 			media := string(content)
 			if fault == "corrupt-media" {
@@ -133,6 +148,83 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 			if fault == "canceled" {
 				cancel()
 			}
+			var baselineDescriptor control.ObjectDescriptor
+			var baselineProof []byte
+			var baselineUntil time.Time
+			bucketCalls, guardCalls := 0, 0
+			if native {
+				if fault == "none" {
+					baselineDescriptor, baselineProof, baselineUntil, err = c.readSubmittedAuditOwner(ctx, runtime, a, bucket, originalAccess, access, object, content, response, dispatched, received)
+					if err != nil {
+						t.Fatal("legacy baseline", err)
+					}
+					if err := os.Remove(marker); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// Native identity revalidates the discovered interpreter. Route that
+				// interpreter to this same synthetic metadata program.
+				sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
+				scriptResponse(t, sdk, "info", string(sdkInfo), 0)
+				runtime, err = discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
+				if err != nil {
+					t.Fatal("native fixture runtime", err)
+				}
+				user, _ := json.Marshal(map[string]any{"email": a.Scope().Account, "verified_email": true})
+				reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
+				base := reader.base
+				bracketStart := len(commandLog(t, sdk))
+				reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "storage.googleapis.com" {
+						bucketCalls++
+						if bucketCalls > 2 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+bucket.original.Identity.Name || req.URL.Query().Get("fields") != bucketMetadataFields()+",labels" {
+							t.Fatal("unbound bucket read")
+						}
+						calls := strings.Join(commandLog(t, sdk)[bracketStart:], "\n")
+						objects := strings.Count(calls, "sdk-owner-metadata")
+						cats := strings.Count(calls, "storage cat ")
+						if bucketCalls == 1 && (objects != 0 || cats != 0) || bucketCalls == 2 && (objects != 2 || cats != 1) {
+							t.Fatal("lost metadata/media bracket", bucketCalls, objects, cats)
+						}
+						raw := string(bucket.response)
+						if bucketCalls == 2 {
+							raw = bucketAfter
+						}
+						status := 200
+						switch fault {
+						case "bucket-forbidden":
+							status = 403
+						case "bucket-absent":
+							status = 404
+						case "bucket-quota":
+							status = 429
+						case "bucket-unavailable":
+							status = 503
+						}
+						return inheritedRoleHTTPResponse(req, raw, status), nil
+					}
+					if req.URL.Host == "iam.googleapis.com" {
+						guardCalls++
+						if guardCalls > 2 || req.Method != "GET" || req.URL.Path != "/v2/policies/cloudresourcemanager.googleapis.com%2Fprojects%2F"+guard.ProjectNumber+"/denypolicies/"+guard.PolicyID {
+							t.Fatal("unbound guard read")
+						}
+						raw := string(guard.Original)
+						status := 200
+						if fault == "guard-drift" && guardCalls == 2 {
+							raw = strings.Replace(raw, "original-policy-uid", "replacement-policy-uid", 1)
+						}
+						if fault == "guard-missing" {
+							status = 404
+						}
+						return inheritedRoleHTTPResponse(req, raw, status), nil
+					}
+					if fault == "identity-drift" && bucketCalls == 2 && req.URL.Host == "cloudresourcemanager.googleapis.com" {
+						return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
+					}
+					return base.RoundTrip(req)
+				})
+				c.googleIdentity = reader
+			}
 			count := len(commandLog(t, sdk))
 			var descriptor control.ObjectDescriptor
 			var proof []byte
@@ -146,6 +238,9 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 			if fault == "none" || fault == "refreshed-access" {
 				if err != nil || descriptor.Generation != 124 || !descriptor.MatchesContent(content) || !until.Equal(access.validUntil) {
 					t.Fatal("readback failed", err)
+				}
+				if native && fault == "none" && (descriptor != baselineDescriptor || !bytes.Equal(proof, baselineProof) || until != baselineUntil) {
+					t.Fatal("canonical readback proof changed")
 				}
 				var saved struct {
 					ResponseSHA256, ContentSHA256, GuardSHA256 string
@@ -163,7 +258,14 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 			calls := commandLog(t, sdk)[count:]
 			if fault == "none" || fault == "refreshed-access" {
 				joined := strings.Join(calls, "\n")
-				if strings.Count(joined, "sdk-lock-identity") != 2 || strings.Count(joined, "sdk-owner-metadata") != 2 || strings.Count(joined, "storage buckets describe ") != 2 {
+				expectedLegacy := 2
+				if native {
+					expectedLegacy = 0
+				}
+				if native && (bucketCalls != 2 || guardCalls != 2) {
+					t.Fatal("native bracket missing")
+				}
+				if strings.Count(joined, "sdk-lock-identity") != expectedLegacy || strings.Count(joined, "sdk-owner-metadata") != 2 || strings.Count(joined, "storage buckets describe ") != expectedLegacy {
 					t.Fatal("missing read brackets", joined)
 				}
 				cats := 0
@@ -181,6 +283,15 @@ func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
 			}
 			if (fault == "original-expired-during-insert" || fault == "changed-refresh-guard" || fault == "expired-refresh" || fault == "missing-custody" || fault == "missing-access" || fault == "access-after-dispatch" || fault == "content-substitution" || fault == "expired" || fault == "canceled") && len(calls) != 0 {
 				t.Fatal("invalid input dispatched")
+			}
+			if native {
+				joined := strings.Join(calls, "\n")
+				if strings.Contains(joined, "storage buckets describe ") || strings.Contains(joined, "sdk-lock-identity") {
+					t.Fatal("legacy bucket or guard fallback")
+				}
+				if strings.HasPrefix(fault, "bucket-") && fault != "bucket-replacement" && bucketCalls != 1 {
+					t.Fatal("failed bucket read replayed")
+				}
 			}
 			for _, line := range calls {
 				for _, verb := range []string{" create ", " update ", " delete ", " cp "} {

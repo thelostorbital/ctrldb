@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -101,7 +100,7 @@ func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRun
 		if !fresh() {
 			return nil, errDeploymentAuditOwnerInsert
 		}
-		raw, err := c.run(ctx, "DeploymentAuditOwnerReadbackBucketV1", globalArguments(common, "storage", "buckets", "describe", "gs://"+profile.Name, "--raw", "--format="+strings.TrimSuffix(backupBucketProjection, ")")+",labels)"))
+		raw, err := c.readCreatedAuditBucketMetadata(ctx, common, profile.Name)
 		if err != nil || !fresh() {
 			return nil, errDeploymentAuditOwnerInsert
 		}

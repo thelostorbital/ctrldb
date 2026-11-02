@@ -82,6 +82,19 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "storage.googleapis.com" {
+					if req.Method != "GET" || req.URL.Query().Get("fields") != bucketMetadataFields() {
+						t.Fatal("unbound bucket read")
+					}
+					switch req.URL.Path {
+					case "/storage/v1/b/" + hb.Identity.Name:
+						return inheritedRoleHTTPResponse(req, string(backupBucketJSON(t, hw)), 200), nil
+					case "/storage/v1/b/" + db.Identity.Name:
+						return inheritedRoleHTTPResponse(req, string(backupBucketJSON(t, dw)), 200), nil
+					default:
+						t.Fatal("foreign bucket")
+					}
+				}
 				raw, ok := records[req.URL.Path]
 				status := 200
 				if req.URL.Host == "iam.googleapis.com" {
@@ -157,7 +170,7 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 				t.Fatal("policy retried")
 			}
 			log := strings.Join(commandLog(t, sdk), "\n")
-			if strings.Count(log, "iam policies get ") != 2 {
+			if strings.Count(log, "iam policies get ") != 2 || strings.Count(log, "storage buckets describe ") != 2 {
 				t.Fatal("legacy policy fallback")
 			}
 			for _, verb := range []string{" create ", " update ", " delete ", " set-iam-policy "} {

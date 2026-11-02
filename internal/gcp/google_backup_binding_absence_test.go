@@ -51,6 +51,12 @@ func TestBackupBindingAbsencePreservesTargetAndFreshness(t *testing.T) {
 						r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 						base := r.base
 						r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+							if req.URL.Host == "storage.googleapis.com" && req.URL.Path == "/storage/v1/b/"+bucket.Identity.Name {
+								if req.Method != "GET" || req.URL.Query().Get("fields") != bucketMetadataFields() {
+									t.Fatal("unbound bucket read")
+								}
+								return inheritedRoleHTTPResponse(req, string(backupBucketJSON(t, wire)), 200), nil
+							}
 							if req.URL.Path != "/v3/tagBindings" {
 								return base.RoundTrip(req)
 							}
@@ -103,7 +109,7 @@ func TestBackupBindingAbsencePreservesTargetAndFreshness(t *testing.T) {
 						}
 					}
 					log := strings.Join(providerCommandLog(t, sdk), "\n")
-					if native && strings.Contains(log, "resource-manager tags bindings list") {
+					if native && (strings.Contains(log, "resource-manager tags bindings list") || strings.Contains(log, "storage buckets describe")) {
 						t.Fatal("legacy fallback")
 					}
 					for _, verb := range []string{" create ", " update ", " delete ", " set-iam-policy "} {

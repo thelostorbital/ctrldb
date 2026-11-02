@@ -393,7 +393,7 @@ func (p *approvedPrivateNetwork) readOriginalBackupBucketUncached(ctx context.Co
 	if !ok || err != nil {
 		return nil, errDeploymentBackupStorage
 	}
-	raw, err := p.owner.store.read.run(ctx, "original backup bucket", globalArguments(common, "storage", "buckets", "describe", "gs://"+original.Identity.Name, "--raw", "--format="+backupBucketProjection))
+	raw, err := p.owner.store.read.readBackupBucketMetadata(ctx, common, original.Identity.Name)
 	if err != nil {
 		return nil, err
 	}

@@ -140,6 +140,9 @@ func approvedAt(a control.DeploymentApproval) time.Time {
 
 func (c *ReadClient) teardownReader(ctx context.Context, runtime sdkRuntime) func(teardownTarget) (teardownObservation, error) {
 	return func(t teardownTarget) (teardownObservation, error) {
+		if c.googleIdentity != nil && t.Kind == "bucket" {
+			return c.readTeardownBucket(ctx, runtime, t)
+		}
 		if c.googleIdentity != nil && t.Kind == "secret" {
 			return c.readTeardownSecret(ctx, runtime, t)
 		}

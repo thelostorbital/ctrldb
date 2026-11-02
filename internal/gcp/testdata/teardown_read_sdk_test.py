@@ -19,7 +19,6 @@ from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v1 import cloudr
 from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_client
 from googlecloudsdk.generated_clients.apis.compute.v1 import compute_v1_client
 from googlecloudsdk.generated_clients.apis.iam.v1 import iam_v1_client
-from googlecloudsdk.generated_clients.apis.iam.v2 import iam_v2_client
 from googlecloudsdk.generated_clients.apis.monitoring.v3 import monitoring_v3_client
 from googlecloudsdk.generated_clients.apis.secretmanager.v1 import secretmanager_v1_client
 from googlecloudsdk.generated_clients.apis.storage.v1 import storage_v1_client
@@ -38,7 +37,6 @@ BASE = dict(account="operator@example.invalid", project="example-project")
 CLIENTS = {
     ("compute", "v1"): compute_v1_client.ComputeV1,
     ("iam", "v1"): iam_v1_client.IamV1,
-    ("iam", "v2"): iam_v2_client.IamV2,
     ("cloudresourcemanager", "v1"): cloudresourcemanager_v1_client.CloudresourcemanagerV1,
     ("cloudresourcemanager", "v3"): cloudresourcemanager_v3_client.CloudresourcemanagerV3,
     ("monitoring", "v3"): monitoring_v3_client.MonitoringV3,
@@ -85,7 +83,6 @@ CASES = {
     "iam-role": (dict(name="projects/example-project/roles/ctrldbHostMetrics_x"), "GET", "/v1/projects/example-project/roles/ctrldbHostMetrics_x", dict(name="projects/example-project/roles/ctrldbHostMetrics_x", etag="BwX=")),
     "project-policy": (dict(name="example-project"), "POST", "/v1/projects/example-project:getIamPolicy", dict(etag="BwX=", version=3, bindings=[])),
     "secret": (dict(name="projects/123/secrets/s"), "GET", "/v1/projects/123/secrets/s", dict(name="projects/123/secrets/s", etag='"1"')),
-    "deny-policy": (dict(name="policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123/denypolicies/d"), "GET", "/v2/policies/cloudresourcemanager.googleapis.com%252Fprojects%252F123/denypolicies/d", dict(name="policies/x/denypolicies/d", uid="u", etag="e")),
     "tag-binding": (dict(name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fb/tagValues/2", location="asia-south1", parent="//storage.googleapis.com/projects/_/buckets/b"), "GET", "/v3/tagBindings", dict(tagBindings=[dict(name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fb/tagValues/2", parent="//storage.googleapis.com/projects/_/buckets/b", tagValue="tagValues/2")])),
     "tag-key": (dict(name="tagKeys/1"), "GET", "/v3/tagKeys/1", dict(name="tagKeys/1", etag="k")),
     "tag-value": (dict(name="tagValues/2"), "GET", "/v3/tagValues/2", dict(name="tagValues/2", etag="v")),
@@ -135,6 +132,12 @@ class TeardownReadTest(unittest.TestCase):
                 self.observe(kind, status, None)
         out, _ = self.observe("tag-binding", 200, dict(tagBindings=[]))
         self.assertFalse(out["exists"])
+
+    def test_retained_deny_policy_dispatches_nothing(self):
+        target = dict(BASE, kind="deny-policy", name="policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123/denypolicies/retained", etag='W/"opaque"')
+        with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(Exception):
+            read.observe(ROOT, target)
+        get.assert_not_called()
 
     def test_invalid_targets_dispatch_nothing(self):
         for target in (dict(kind="compute-disk", name="1"), dict(kind="compute-operation", name="o", scopeKind="planet", scope="x"),

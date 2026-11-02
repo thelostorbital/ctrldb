@@ -134,7 +134,6 @@ func teardownIdentify(r provision.TeardownResource, o teardownObservation) (tear
 		Email          string            `json:"email"`
 		Deleted        bool              `json:"deleted"`
 		Etag           string            `json:"etag"`
-		UID            string            `json:"uid"`
 		CreateTime     string            `json:"createTime"`
 		Generation     json.Number       `json:"generation"`
 		Metageneration json.Number       `json:"metageneration"`
@@ -174,8 +173,6 @@ func teardownIdentify(r provision.TeardownResource, o teardownObservation) (tear
 		same = v.Name == r.Name
 	case "secret":
 		same = teardownSameSecret(v.Name, r.Name) && teardownSameTime(v.CreateTime, r.ID)
-	case "deny-policy":
-		same = v.UID == r.ID
 	case "tag-key", "tag-value", "tag-binding", "alert-policy", "alert-channel":
 		same = v.Name == r.Name
 	case "metric-descriptor":
@@ -262,7 +259,7 @@ func teardownDeleteTarget(read teardownTarget, r provision.TeardownResource, c t
 		t.RequestID = id
 	case "project-policy":
 		t.Kind, t.Body = "project-binding", c.policy
-	case "secret", "deny-policy", "iam-role", "tag-key", "tag-value":
+	case "secret", "iam-role", "tag-key", "tag-value":
 		t.Etag = c.etag
 	case "bucket":
 		t.Metageneration = c.metageneration

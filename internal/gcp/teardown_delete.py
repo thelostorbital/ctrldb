@@ -23,7 +23,7 @@ COMPUTE = {
     "compute-disk": ("disks", "ComputeDisksDeleteRequest", "disk", "zone"),
 }
 KINDS = tuple(COMPUTE) + (
-    "alert-channel", "alert-policy", "bucket", "deny-policy", "iam-role", "metric-descriptor",
+    "alert-channel", "alert-policy", "bucket", "iam-role", "metric-descriptor",
     "object", "project-binding", "secret", "service-account", "tag-binding", "tag-key", "tag-value",
     "transfer-job",
 )
@@ -73,10 +73,6 @@ def request_for(target, properties):
         from googlecloudsdk.generated_clients.apis.secretmanager.v1 import secretmanager_v1_messages as m
         properties.VALUES.api_endpoint_overrides.secrets.Set("https://secretmanager.googleapis.com/")
         return "secretmanager", "v1", ("projects_secrets", "Delete"), m.SecretmanagerProjectsSecretsDeleteRequest(name=name, etag=target["etag"]), m
-    if kind == "deny-policy":
-        from googlecloudsdk.generated_clients.apis.iam.v2 import iam_v2_messages as m
-        properties.VALUES.api_endpoint_overrides.iam.Set("https://iam.googleapis.com/")
-        return "iam", "v2", ("policies", "Delete"), m.IamPoliciesDeleteRequest(name=name, etag=target["etag"]), m
     if kind in ("tag-binding", "tag-key", "tag-value"):
         from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_messages as m
         endpoint = "https://cloudresourcemanager.googleapis.com/"
@@ -133,7 +129,7 @@ def request_for(target, properties):
 def validate(target):
     if not isinstance(target, dict) or target.get("kind") not in KINDS or not target.get("name") or not target.get("project") or not target.get("account"):
         raise ValueError("invalid target")
-    if target["kind"] in ("secret", "deny-policy", "iam-role", "tag-key", "tag-value") and not target.get("etag"):
+    if target["kind"] in ("secret", "iam-role", "tag-key", "tag-value") and not target.get("etag"):
         raise ValueError("missing etag")
     if target["kind"] in COMPUTE:
         if not str(target["name"]).isdigit() or len(str(target.get("requestId", ""))) != 36:

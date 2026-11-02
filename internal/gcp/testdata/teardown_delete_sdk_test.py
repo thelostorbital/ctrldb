@@ -20,7 +20,6 @@ from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v1 import cloudr
 from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_client
 from googlecloudsdk.generated_clients.apis.compute.v1 import compute_v1_client
 from googlecloudsdk.generated_clients.apis.iam.v1 import iam_v1_client
-from googlecloudsdk.generated_clients.apis.iam.v2 import iam_v2_client
 from googlecloudsdk.generated_clients.apis.monitoring.v3 import monitoring_v3_client
 from googlecloudsdk.generated_clients.apis.secretmanager.v1 import secretmanager_v1_client
 from googlecloudsdk.generated_clients.apis.storage.v1 import storage_v1_client
@@ -43,7 +42,6 @@ CLIENTS = {
     ("cloudresourcemanager", "v3"): cloudresourcemanager_v3_client.CloudresourcemanagerV3,
     ("compute", "v1"): compute_v1_client.ComputeV1,
     ("iam", "v1"): iam_v1_client.IamV1,
-    ("iam", "v2"): iam_v2_client.IamV2,
     ("monitoring", "v3"): monitoring_v3_client.MonitoringV3,
     ("secretmanager", "v1"): secretmanager_v1_client.SecretmanagerV1,
     ("storage", "v1"): storage_v1_client.StorageV1,
@@ -74,7 +72,7 @@ def sdk(http):
     assert made and all(c.num_retries == 0 for c in made)
 
 
-# Deny-policy and tag-binding names carry the URL-encoded parent exactly as gcloud
+# Tag-binding names carry the URL-encoded parent exactly as gcloud
 # builds them (quote(parent, safe="")), so path expansion escapes %2F once more.
 # kind → (extra target fields, HTTP method, path suffix, required query, body or None)
 CASES = {
@@ -84,7 +82,6 @@ CASES = {
     "bucket": (dict(name="example-project-ctrldb-backup", metageneration="3"), "DELETE", "/storage/v1/b/example-project-ctrldb-backup", {"ifMetagenerationMatch": ["3"]}, None),
     "object": (dict(bucket="example-project-ctrldb-backup", name="staging/a b.json", generation="1700000000000001"), "DELETE", "/storage/v1/b/example-project-ctrldb-backup/o/staging%2Fa%20b.json", {"generation": ["1700000000000001"], "ifGenerationMatch": ["1700000000000001"]}, None),
     "secret": (dict(name="projects/123/secrets/ctrldb-staging-app-api", etag='"16a1b2"'), "DELETE", "/v1/projects/123/secrets/ctrldb-staging-app-api", {"etag": ['"16a1b2"']}, None),
-    "deny-policy": (dict(name="policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123/denypolicies/ctrldb-backup", etag="W/\"abc\""), "DELETE", "/v2/policies/cloudresourcemanager.googleapis.com%252Fprojects%252F123/denypolicies/ctrldb-backup", {"etag": ['W/"abc"']}, None),
     "tag-binding": (dict(name="tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fb/tagValues/456", location="asia-south1"), "DELETE", "/v3/tagBindings/%252F%252Fstorage.googleapis.com%252Fprojects%252F_%252Fbuckets%252Fb/tagValues/456", {}, None),
     "tag-key": (dict(name="tagKeys/111", etag="k1"), "DELETE", "/v3/tagKeys/111", {"etag": ["k1"]}, None),
     "tag-value": (dict(name="tagValues/222", etag="v1"), "DELETE", "/v3/tagValues/222", {"etag": ["v1"]}, None),
@@ -158,6 +155,12 @@ class TeardownDeleteTest(unittest.TestCase):
                 with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(Exception):
                     teardown.delete(ROOT, target)
                 get.assert_not_called()
+
+    def test_retained_deny_policy_dispatches_nothing(self):
+        target = dict(BASE, kind="deny-policy", name="policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123/denypolicies/retained", etag='W/"opaque"')
+        with mock.patch.object(apis, "GetClientInstance") as get, self.assertRaises(Exception):
+            teardown.delete(ROOT, target)
+        get.assert_not_called()
 
     def test_missing_preconditions_dispatch_nothing(self):
         refused = [

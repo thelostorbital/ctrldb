@@ -89,7 +89,7 @@ func (t teardownTarget) validRead() bool {
 	if _, compute := teardownComputeScope[t.Kind]; compute {
 		return teardownDecimalID.MatchString(t.Name) && t.scoped()
 	}
-	return slices.Contains([]string{"iam-role", "project-policy", "secret", "deny-policy", "tag-key", "tag-value", "bucket", "objects", "alert-policy", "alert-channel", "metric-descriptor", "transfer-job"}, t.Kind) && t.ScopeKind == "" && t.Scope == ""
+	return slices.Contains([]string{"iam-role", "project-policy", "secret", "tag-key", "tag-value", "bucket", "objects", "alert-policy", "alert-channel", "metric-descriptor", "transfer-job"}, t.Kind) && t.ScopeKind == "" && t.Scope == ""
 }
 
 // validDelete admits one preconditioned deletion of a recorded resource.
@@ -104,7 +104,7 @@ func (t teardownTarget) validDelete() bool {
 		return false
 	}
 	switch t.Kind {
-	case "secret", "deny-policy", "iam-role", "tag-key", "tag-value":
+	case "secret", "iam-role", "tag-key", "tag-value":
 		return teardownEtagPattern.MatchString(t.Etag) && len(t.Body) == 0
 	case "bucket":
 		return teardownDecimalID.MatchString(t.Metageneration) && len(t.Body) == 0

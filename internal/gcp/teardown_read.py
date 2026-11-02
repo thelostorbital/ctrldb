@@ -24,7 +24,7 @@ OPERATIONS = {
     "zone": ("zoneOperations", "ComputeZoneOperationsGetRequest"),
 }
 KINDS = tuple(COMPUTE) + (
-    "compute-operation", "service-account", "iam-role", "project-policy", "secret", "deny-policy",
+    "compute-operation", "service-account", "iam-role", "project-policy", "secret",
     "tag-binding", "tag-key", "tag-value", "bucket", "objects", "alert-policy", "alert-channel",
     "metric-descriptor", "transfer-job",
 )
@@ -119,10 +119,6 @@ def observe(root, target):
                 from googlecloudsdk.generated_clients.apis.secretmanager.v1 import secretmanager_v1_messages as m
                 properties.VALUES.api_endpoint_overrides.secrets.Set("https://secretmanager.googleapis.com/")
                 return found(client("secretmanager", "v1").projects_secrets.Get(m.SecretmanagerProjectsSecretsGetRequest(name=name)))
-            if kind == "deny-policy":
-                from googlecloudsdk.generated_clients.apis.iam.v2 import iam_v2_messages as m
-                properties.VALUES.api_endpoint_overrides.iam.Set("https://iam.googleapis.com/")
-                return found(client("iam", "v2").policies.Get(m.IamPoliciesGetRequest(name=name)))
             if kind in ("tag-binding", "tag-key", "tag-value"):
                 from googlecloudsdk.generated_clients.apis.cloudresourcemanager.v3 import cloudresourcemanager_v3_messages as m
                 endpoint = "https://cloudresourcemanager.googleapis.com/"

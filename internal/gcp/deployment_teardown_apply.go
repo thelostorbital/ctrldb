@@ -140,6 +140,9 @@ func approvedAt(a control.DeploymentApproval) time.Time {
 
 func (c *ReadClient) teardownReader(ctx context.Context, runtime sdkRuntime) func(teardownTarget) (teardownObservation, error) {
 	return func(t teardownTarget) (teardownObservation, error) {
+		if c.googleIdentity != nil && t.Kind == "alert-channel" {
+			return c.readTeardownAlertChannel(ctx, runtime, t)
+		}
 		if c.googleIdentity != nil && t.Kind == "alert-policy" {
 			return c.readTeardownAlertPolicy(ctx, runtime, t)
 		}

@@ -13,13 +13,62 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
+// Build historical custody once, but load every case from its own files through
+// the production reader. A case that corrupts custody cannot affect another case.
+func rotationCollectionHistories(t *testing.T) func(*testing.T) (*ApplicationHistory, ed25519.PrivateKey) {
+	t.Helper()
+	directory, operation, _, key := applicationHistoryFixture(t)
+	entries, err := os.ReadDir(directory.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string][]byte, len(entries))
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			t.Fatal("unexpected nonregular history fixture entry", entry.Name())
+		}
+		raw, err := os.ReadFile(filepath.Join(directory.Path(), entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = raw
+	}
+	return func(t *testing.T) (*ApplicationHistory, ed25519.PrivateKey) {
+		t.Helper()
+		path, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		copy, err := control.NewStateDirectory(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, raw := range files {
+			if err := os.WriteFile(filepath.Join(path, name), raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		history, err := ReadApplicationHistory(copy, operation, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return history, append(ed25519.PrivateKey(nil), key...)
+	}
+}
+
 func TestApplicationRotationCollectUsesOnlyRetainedCurrentRecovery(t *testing.T) {
+	histories := rotationCollectionHistories(t)
 	for _, fault := range []string{"none", "lifecycle", "revalidate", "no-recovery", "malformed-recovery", "foreign-recovery", "early-recovery", "long-recovery", "refresh", "refresh-old-secret", "refresh-fresh-secret", "provider-bound", "project-before", "project-after", "reader-error", "foreign-bytes", "clock-backward", "expired-during-read", "history-drift", "cancel", "close", "byte-cap"} {
 		t.Run(fault, func(t *testing.T) {
-			f := rotationDraftFixture(t, func(r *hostoperation.ApplicationRotationReview) {
+			history, key := histories(t)
+			f := rotationDraftForHistory(t, history, key, func(r *hostoperation.ApplicationRotationReview) {
 				if fault == "lifecycle" {
 					rotationLifecycleReviewFixture(r)
 				}

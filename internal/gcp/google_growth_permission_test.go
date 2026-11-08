@@ -61,8 +61,26 @@ func TestGoogleGrowthPermissionPreservesAdmission(t *testing.T) {
 			base := r.base
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			calls := 0
+			calls, capacityCalls := 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "compute.googleapis.com" {
+					collection, id, fields := "disks", review.BootDisk.ID, hostDiskProjection+",sizeGb,type"
+					switch capacityCalls % 3 {
+					case 0:
+						collection, id, fields = "instances", review.Instance.ID, googleInstanceHostAttachment.fields()
+					case 2:
+						id = review.DataDisk.ID
+					}
+					capacityCalls++
+					if capacityCalls > 12 || req.Method != http.MethodGet || req.URL.Path != "/compute/v1/projects/"+review.Project+"/zones/"+review.Zone+"/"+collection+"/"+id || req.URL.Query().Get("fields") != fields || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != review.Project {
+						t.Fatal("capacity identity, projection or read order changed")
+					}
+					body, e := os.ReadFile(filepath.Join(sdk, "responses", "compute_"+collection+"_describe_"+id))
+					if e != nil {
+						t.Fatal(e)
+					}
+					return inheritedRoleHTTPResponse(req, string(body), http.StatusOK), nil
+				}
 				if req.URL.Host != "policytroubleshooter.googleapis.com" {
 					return base.RoundTrip(req)
 				}
@@ -70,7 +88,7 @@ func TestGoogleGrowthPermissionPreservesAdmission(t *testing.T) {
 				var input struct {
 					Tuple googleContextIAMTuple `json:"accessTuple"`
 				}
-				if req.Method != "POST" || json.NewDecoder(req.Body).Decode(&input) != nil || input.Tuple.Permission != "compute.disks.resize" || input.Tuple.Resource != target.Probe.FullResourceName || input.Tuple.Context.Resource.Name != resource || input.Tuple.Principal != target.Account {
+				if req.Method != "POST" || json.NewDecoder(req.Body).Decode(&input) != nil || input.Tuple.Permission != "compute.disks.resize" || input.Tuple.Resource != target.Probe.FullResourceName || input.Tuple.Context.Resource.Name != resource || input.Tuple.Principal != target.Account || capacityCalls != calls*6 {
 					t.Fatal("disk identity or permission changed")
 				}
 				raw, status := good, 200
@@ -151,14 +169,18 @@ func TestGoogleGrowthPermissionPreservesAdmission(t *testing.T) {
 				}
 				return
 			}
-			if strings.Contains(log, "sdk-context") || strings.Contains(log, " resize ") || strings.Contains(log, " delete ") {
+			if strings.Contains(log, "sdk-context") || strings.Contains(log, " resize ") || strings.Contains(log, " delete ") || strings.Contains(log, "compute instances describe") || strings.Contains(log, "compute disks describe") {
 				t.Fatal("legacy fallback or mutation")
 			}
 			if fault == "approval" && log != "" {
 				t.Fatal("unapproved request caused reads")
 			}
-			if fault == "none" && (strings.Count(log, "compute instances describe ") != 4 || strings.Count(log, "compute disks describe ") != 8) {
-				t.Fatal("capacity brackets changed", log)
+			wantCapacity := 12
+			if fault == "approval" {
+				wantCapacity = 0
+			}
+			if capacityCalls != wantCapacity {
+				t.Fatal("capacity brackets changed", capacityCalls, wantCapacity)
 			}
 		})
 	}

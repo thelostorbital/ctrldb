@@ -51,7 +51,7 @@ func TestGoogleSubnetCleanupRouteInventory(t *testing.T) {
 					return inheritedRoleHTTPResponse(req, `{}`, 200), nil
 				}
 				if req.URL.Path != "/compute/v1/projects/example-project/global/routes" || req.URL.Query().Get("fields") != googleRouteInventoryProjection || req.URL.Query().Get("maxResults") != "500" || req.URL.Query().Has("filter") {
-					t.Fatal("incomplete route inventory request")
+					t.Fatalf("incomplete route inventory request: %s?%s", req.URL.Path, req.URL.RawQuery)
 				}
 				routeReads++
 				body, status := `{}`, 200
@@ -76,7 +76,10 @@ func TestGoogleSubnetCleanupRouteInventory(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
+			transport, checkPreflight := googleCleanupPreflightFixture(t, claim, bootstrap.IntentSubnet, sdk, r.base)
+			r.base = transport
 			result, err := c.CompensateNetworkClaim(ctx, claim, target)
+			checkPreflight(true)
 			if fault == "none" {
 				if err != nil || !result.VerifiedAbsent {
 					t.Fatal("subnet route absence failed", err)
@@ -98,18 +101,18 @@ func TestGoogleSubnetCleanupRouteInventory(t *testing.T) {
 			for _, call := range commandLog(t, sdk) {
 				if strings.Contains(call, "compute routes list") {
 					legacyRoutes++
-					if !strings.Contains(call, "--filter=id=") {
-						t.Fatal("legacy absence fallback")
-					}
 				}
 			}
-			if legacyRoutes != 1 {
-				t.Fatal("original route custody checks changed", legacyRoutes)
+			if legacyRoutes != 0 {
+				t.Fatal("legacy route custody or absence fallback", legacyRoutes)
 			}
 			before, readErr := os.ReadFile(mutationCalls)
 			if readErr != nil || strings.Count(string(before), `"requestId":"`+mustCleanupRequestID(t, claim)+`"`) != 1 {
 				t.Fatal("delete dispatch changed", readErr)
 			}
+			// A replay can revalidate custody before the consumed dispatch claim
+			// rejects it. Supply fresh reads; the mutation log must stay identical.
+			r.base, _ = googleCleanupPreflightFixture(t, claim, bootstrap.IntentSubnet, sdk, r.base)
 			if _, retryErr := c.CompensateNetworkClaim(context.Background(), claim, target); retryErr == nil {
 				t.Fatal("consumed cleanup claim replayed")
 			}

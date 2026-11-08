@@ -103,7 +103,10 @@ func TestGoogleClaimedCleanupIdentity(t *testing.T) {
 						}
 						return inheritedRoleHTTPResponse(req, string(operation), 200), nil
 					})
+					transport, checkPreflight := googleCleanupPreflightFixture(t, claim, kind, sdk, selected.googleIdentity.base)
+					selected.googleIdentity.base = transport
 					result, err := selected.CompensateNetworkClaim(context.Background(), claim, target)
+					checkPreflight(fault == "none")
 					if fault == "none" {
 						if err != nil || !result.VerifiedAbsent || result.Deletion == nil || result.SubmissionRef.Descriptor.Generation == 0 || result.ResultRef.Descriptor.Generation == 0 || operations != 1 || counts[2] < 2 {
 							t.Fatal("Go identity cleanup failed", err, operations, *counts)

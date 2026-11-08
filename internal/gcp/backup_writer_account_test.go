@@ -147,8 +147,23 @@ func TestGoogleBackupWriterAccountStopsBeforeUnsafeKeys(t *testing.T) {
 				return inheritedRoleHTTPResponse(req, string(raw), code), nil
 			}))
 			c.googleIdentity = native.googleIdentity
+			metadata, err := os.ReadFile(filepath.Join(sdk, "responses", "storage_buckets_describe_gs:__"+request.HomeBucket.Identity.Name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			base, bucketCalls := c.googleIdentity.base, 0
+			c.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "storage.googleapis.com" {
+					return base.RoundTrip(req)
+				}
+				bucketCalls++
+				if req.Method != http.MethodGet || req.URL.Path != "/storage/v1/b/"+request.HomeBucket.Identity.Name || req.URL.Query().Get("fields") != bucketMetadataFields() || req.Header.Get("X-Goog-User-Project") != "example-project" || calls != 0 || keyCalls != 0 || bucketCalls != 1 {
+					t.Fatal("bucket metadata scope or writer ordering changed")
+				}
+				return inheritedRoleHTTPResponse(req, string(metadata), http.StatusOK), nil
+			})
 			got, e := c.readBackupConfigurationBucket(context.Background(), commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}, request.Home, request.HomeBucket, request.HomePolicyUID, c.clock().UTC())
-			if e == nil || got != (backupConfigurationBucket{}) || calls != 1 {
+			if e == nil || got != (backupConfigurationBucket{}) || calls != 1 || bucketCalls != 1 {
 				log, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
 				t.Fatal("unsafe writer admitted", e, calls, string(log))
 			}
@@ -161,7 +176,7 @@ func TestGoogleBackupWriterAccountStopsBeforeUnsafeKeys(t *testing.T) {
 			if fault == "user key" || fault == "key failure" {
 				wantKeys = 1
 			}
-			if keyCalls != wantKeys || strings.Contains(log, "iam service-accounts keys list") || strings.Contains(log, "iam service-accounts describe") || strings.Contains(log, " set-iam-policy ") {
+			if keyCalls != wantKeys || strings.Contains(log, "storage buckets describe") || strings.Contains(log, "iam service-accounts keys list") || strings.Contains(log, "iam service-accounts describe") || strings.Contains(log, " set-iam-policy ") {
 				t.Fatal("metadata/key order or mutation changed")
 			}
 		})

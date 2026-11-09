@@ -37,10 +37,14 @@ func TestOriginalVMMaintenanceDraftFixesOriginalIdentityBeforeObservations(t *te
 	final.review.ServiceEvidenceSHA256 = backupHash([]byte("ledger"))
 	final.review.ResourceObservationSHA256 = backupHash([]byte("resources"))
 	final.digest, err = final.review.SHA256()
-	if err != nil || !final.current(now) {
+	if err != nil || final.current(now) {
+		t.Fatal("changed draft retained validated history authority", err)
+	}
+	validated, err := readOriginalVMMaintenanceHistory(b.source.directory, growthSourceJSON(t, final.review), now)
+	if err != nil || !validated.current(now) {
 		t.Fatal("final review fixture", err)
 	}
-	derived, ok := final.observationDraft(now)
+	derived, ok := validated.observationDraft(now)
 	if !ok || derived.digest != h.digest || !bytes.Equal(growthSourceJSON(t, derived.review), growthSourceJSON(t, h.review)) {
 		t.Fatal("final review changed fields other than observation hashes")
 	}

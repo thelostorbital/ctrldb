@@ -94,7 +94,7 @@ func observeGrowthPricingShape(ctx context.Context, source *diskGrowthSource, cl
 	if err != nil || after != common || !current() {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil || !current() {
 		return fail()
 	}

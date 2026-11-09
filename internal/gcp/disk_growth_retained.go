@@ -137,14 +137,14 @@ func observeGrowthRetained(ctx context.Context, source *diskGrowthSource, target
 		return fail()
 	}
 	until, last := started.Add(ttl), started
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}
 	digest := backupHash(files)
 	current := func() bool {
 		now := clock().UTC()
-		files, err := json.Marshal(source.files)
+		files, err := source.recordsJSON()
 		ok := err == nil && ctx.Err() == nil && !now.Before(last) && now.Before(until) && source.unchanged() && backupHash(files) == digest
 		last = now
 		return ok
@@ -225,7 +225,7 @@ func (v diskGrowthRetained) coveredBy(source *diskGrowthSource, u growthMonthlyW
 	if source == nil || !source.unchanged() || !iamValidUTC(now) || now.Before(v.observedAt) || !now.Before(v.validUntil) || len(v.document) == 0 || len(v.buckets) != 4 || len(u.Storage) != 4 {
 		return false
 	}
-	raw, err := json.Marshal(source.files)
+	raw, err := source.recordsJSON()
 	if err != nil || backupHash(raw) != v.sourceSHA {
 		return false
 	}

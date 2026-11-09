@@ -44,7 +44,7 @@ func growthArchiveInputs(source *diskGrowthSource, usage pricing.RegionalArchive
 	if err != nil || profile.Project != source.inputs.Project {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}

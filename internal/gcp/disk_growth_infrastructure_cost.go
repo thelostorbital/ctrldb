@@ -35,7 +35,7 @@ func priceDiskGrowthInfrastructure(source *diskGrowthSource, shape diskGrowthPri
 	if now.Before(month) || !now.Before(end) || !iamValidUTC(shape.ObservedAt) || now.Before(shape.ObservedAt) || !now.Before(shape.ValidUntil) || !catalog.FreshAt(now) || catalog.request != (PricingCatalogRequest{Account: source.inputs.Account, Project: source.inputs.Project, Region: source.inputs.Region, Service: pricing.ComputeCatalogService}) || catalog.projectNumber != source.number {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil || shape.SourceSHA256 != backupHash(files) {
 		return fail()
 	}

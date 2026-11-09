@@ -59,7 +59,7 @@ func growthServiceInputs(source *diskGrowthSource, u growthServiceUsage, month, 
 	if _, _, err := u.Monitoring.BaseQuantity(pricing.MonitoringMetricVolume); err != nil {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}

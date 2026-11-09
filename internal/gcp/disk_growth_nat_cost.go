@@ -37,5 +37,11 @@ func growthMonthlyNATCovered(source *diskGrowthSource, monthly diskGrowthMonthly
 		return false
 	}
 	wire, workload, ok := growthMonthlyWorkloadFromCost(source, monthly, now)
-	return ok && monthly.nat.sourceSHA == monthly.sourceSHA && monthly.nat.coveredBy(source, workload.Network.NAT.ExternalIPs, now) && !monthly.validUntil.After(monthly.nat.validUntil) && bytes.Equal(wire.NATInventory, monthly.nat.JSON())
+	return ok && monthly.natCovered(source, wire, workload, now)
+}
+
+// wire and workload are validated together for monthly by
+// growthMonthlyWorkloadFromCost in the same call, as in retainedCovered.
+func (monthly diskGrowthMonthlyCost) natCovered(source *diskGrowthSource, wire diskGrowthMonthlyWire, workload growthMonthlyWorkload, now time.Time) bool {
+	return monthly.nat != nil && monthly.nat.sourceSHA == monthly.sourceSHA && monthly.nat.coveredBy(source, workload.Network.NAT.ExternalIPs, now) && !monthly.validUntil.After(monthly.nat.validUntil) && bytes.Equal(wire.NATInventory, monthly.nat.JSON())
 }

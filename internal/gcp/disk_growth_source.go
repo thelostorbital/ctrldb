@@ -28,21 +28,22 @@ var growthOperationPattern = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
 // mutation authority. Execution must separately validate recovery, costs,
 // permissions, prior growth, and the current numeric resource incarnations.
 type diskGrowthSource struct {
-	directory    control.StateDirectory
-	files        map[string][]byte
-	approval     control.DeploymentApproval
-	plan         provision.Plan
-	inputs       provision.HostBootstrapInputs
-	number       string
-	acquisition  string
-	completion   DeploymentCompletion
-	host         HostDiskTarget
-	boot, data   HostDiskCapacity
-	volume       hosttransport.VolumeRequest
-	receipt      hosttransport.VolumeReceipt
-	volumeHash   string
-	instance     instanceSubmission
-	diskEvidence map[string][]byte
+	directory     control.StateDirectory
+	files         map[string][]byte
+	sealedRecords *diskGrowthRecordsSeal
+	approval      control.DeploymentApproval
+	plan          provision.Plan
+	inputs        provision.HostBootstrapInputs
+	number        string
+	acquisition   string
+	completion    DeploymentCompletion
+	host          HostDiskTarget
+	boot, data    HostDiskCapacity
+	volume        hosttransport.VolumeRequest
+	receipt       hosttransport.VolumeReceipt
+	volumeHash    string
+	instance      instanceSubmission
+	diskEvidence  map[string][]byte
 }
 
 // read stores the exact original bytes, with canonical closed-schema decoding.

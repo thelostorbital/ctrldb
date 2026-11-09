@@ -163,7 +163,7 @@ func observeGrowthProtection(ctx context.Context, source *diskGrowthSource, cloc
 	if !current() {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil || !current() {
 		return fail()
 	}

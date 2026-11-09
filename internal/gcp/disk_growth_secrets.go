@@ -43,7 +43,7 @@ func observeGrowthSecrets(ctx context.Context, source *diskGrowthSource, clock f
 		return fail()
 	}
 	until, last := started.Add(ttl), started
-	raw, err := json.Marshal(source.files)
+	raw, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}
@@ -52,7 +52,7 @@ func observeGrowthSecrets(ctx context.Context, source *diskGrowthSource, clock f
 	defer cancel()
 	current := func() bool {
 		now := clock().UTC()
-		raw, err := json.Marshal(source.files)
+		raw, err := source.recordsJSON()
 		ok := err == nil && ctx.Err() == nil && !now.Before(last) && now.Before(until) && source.unchanged() && backupHash(raw) == digest
 		last = now
 		return ok
@@ -129,7 +129,7 @@ func (v diskGrowthSecrets) coveredBy(source *diskGrowthSource, replicas int64, n
 	if source == nil || !source.unchanged() || !iamValidUTC(now) || now.Before(v.observedAt) || !now.Before(v.validUntil) || len(v.document) == 0 || len(v.inventories) < 6 || replicas < v.billableReplicas {
 		return false
 	}
-	raw, err := json.Marshal(source.files)
+	raw, err := source.recordsJSON()
 	if err != nil || backupHash(raw) != v.sourceSHA {
 		return false
 	}

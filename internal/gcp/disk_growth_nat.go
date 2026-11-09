@@ -40,7 +40,7 @@ func observeGrowthNAT(ctx context.Context, source *diskGrowthSource, clock func(
 		return fail()
 	}
 	until, last := started.Add(ttl), started
-	raw, err := json.Marshal(source.files)
+	raw, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}
@@ -49,7 +49,7 @@ func observeGrowthNAT(ctx context.Context, source *diskGrowthSource, clock func(
 	defer cancel()
 	current := func() bool {
 		now := clock().UTC()
-		raw, err := json.Marshal(source.files)
+		raw, err := source.recordsJSON()
 		ok := err == nil && ctx.Err() == nil && !now.Before(last) && now.Before(until) && source.unchanged() && backupHash(raw) == digest
 		last = now
 		return ok
@@ -125,6 +125,6 @@ func (v diskGrowthNAT) coveredBy(source *diskGrowthSource, externalIPs int64, no
 	if source == nil || !source.unchanged() || !iamValidUTC(now) || now.Before(v.observedAt) || !now.Before(v.validUntil) || len(v.document) == 0 || externalIPs < 1 || externalIPs < v.externalIPs {
 		return false
 	}
-	raw, err := json.Marshal(source.files)
+	raw, err := source.recordsJSON()
 	return err == nil && backupHash(raw) == v.sourceSHA
 }

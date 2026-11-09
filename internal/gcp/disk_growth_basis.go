@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -62,11 +61,14 @@ func readDiskGrowthBasis(directory control.StateDirectory, applyOperation, recov
 		return fail()
 	}
 	stage = "historical record integrity"
-	files, err := json.Marshal(source.files)
+	if source.sealRecords() != nil || recovery.records.sealRecords() != nil {
+		return fail()
+	}
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}
-	records, err := json.Marshal(recovery.records.files)
+	records, err := recovery.records.recordsJSON()
 	if err != nil {
 		return fail()
 	}
@@ -81,10 +83,10 @@ func (b *diskGrowthBasis) current(now time.Time) bool {
 	if b == nil || b.source == nil || b.boot.grant == nil || b.boot.storage.SHA256() == "" || b.recovery == nil || b.recovery.records == nil || !iamValidUTC(now) || now.Before(b.source.completion.CompletedAt) || now.Before(b.recovery.verifiedAt) || !now.Before(b.recovery.validUntil) || !b.source.unchanged() || !b.recovery.records.unchanged() {
 		return false
 	}
-	source, err := json.Marshal(b.source.files)
+	source, err := b.source.recordsJSON()
 	if err != nil || backupHash(source) != b.sourceSHA {
 		return false
 	}
-	recovery, err := json.Marshal(b.recovery.records.files)
+	recovery, err := b.recovery.records.recordsJSON()
 	return err == nil && backupHash(recovery) == b.recoveryRecordsSHA
 }

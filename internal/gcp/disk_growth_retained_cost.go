@@ -54,5 +54,12 @@ func growthMonthlyRetainedCovered(source *diskGrowthSource, monthly diskGrowthMo
 		return false
 	}
 	wire, workload, ok := growthMonthlyWorkloadFromCost(source, monthly, now)
-	return ok && monthly.retained.sourceSHA == monthly.sourceSHA && monthly.retained.coveredBy(source, workload, now) && !monthly.validUntil.After(monthly.retained.validUntil) && bytes.Equal(wire.RetainedStorage, monthly.retained.JSON())
+	return ok && monthly.retainedCovered(source, wire, workload, now)
+}
+
+// The wire and workload must come from growthMonthlyWorkloadFromCost for this
+// monthly value in the same validation call. Inventory checks still re-read
+// the original source records and enforce their own coverage and time bounds.
+func (monthly diskGrowthMonthlyCost) retainedCovered(source *diskGrowthSource, wire diskGrowthMonthlyWire, workload growthMonthlyWorkload, now time.Time) bool {
+	return monthly.retained != nil && monthly.retained.sourceSHA == monthly.sourceSHA && monthly.retained.coveredBy(source, workload, now) && !monthly.validUntil.After(monthly.retained.validUntil) && bytes.Equal(wire.RetainedStorage, monthly.retained.JSON())
 }

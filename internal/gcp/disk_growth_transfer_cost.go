@@ -57,7 +57,7 @@ func growthTransferInputs(source *diskGrowthSource, usage growthTransferUsage, m
 	if err != nil || forecast.Region() != source.inputs.Region {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}

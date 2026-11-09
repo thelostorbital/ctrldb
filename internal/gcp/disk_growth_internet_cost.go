@@ -33,7 +33,7 @@ func growthInternetInputs(source *diskGrowthSource, outboundBytes int64, month, 
 	if err != nil || region != source.inputs.Region {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}

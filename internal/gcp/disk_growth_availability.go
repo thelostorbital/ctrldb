@@ -215,7 +215,7 @@ func observeGrowthAvailability(ctx context.Context, source *diskGrowthSource, r 
 	if err != nil || !sameGrowthRecord(route, second) || !current() {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}

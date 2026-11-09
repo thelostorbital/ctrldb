@@ -38,7 +38,7 @@ func prepareDiskGrowthCostReview(source *diskGrowthSource, monthly diskGrowthMon
 	if now.Before(monthly.month) || !now.Before(end) || monthly.seconds != int64(end.Sub(monthly.month)/time.Second) || monthly.currentGiB != currentGiB || monthly.newGiB != newGiB || currentGiB < source.data.SizeGiB || newGiB <= currentGiB || newGiB > 65536 {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil || monthly.sourceSHA != backupHash(files) || len(monthly.document) == 0 || monthly.documentSHA != backupHash(monthly.document) || !json.Valid(monthly.incrementDocument) {
 		return fail()
 	}

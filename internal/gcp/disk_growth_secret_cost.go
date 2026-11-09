@@ -38,5 +38,11 @@ func growthMonthlySecretsCovered(source *diskGrowthSource, monthly diskGrowthMon
 		return false
 	}
 	wire, workload, ok := growthMonthlyWorkloadFromCost(source, monthly, now)
-	return ok && monthly.secrets.sourceSHA == monthly.sourceSHA && monthly.secrets.coveredBy(source, workload.Services.Protection.ActiveVersionReplicas, now) && !monthly.validUntil.After(monthly.secrets.validUntil) && bytes.Equal(wire.SecretInventory, monthly.secrets.JSON())
+	return ok && monthly.secretsCovered(source, wire, workload, now)
+}
+
+// wire and workload are validated together for monthly by
+// growthMonthlyWorkloadFromCost in the same call, as in retainedCovered.
+func (monthly diskGrowthMonthlyCost) secretsCovered(source *diskGrowthSource, wire diskGrowthMonthlyWire, workload growthMonthlyWorkload, now time.Time) bool {
+	return monthly.secrets != nil && monthly.secrets.sourceSHA == monthly.sourceSHA && monthly.secrets.coveredBy(source, workload.Services.Protection.ActiveVersionReplicas, now) && !monthly.validUntil.After(monthly.secrets.validUntil) && bytes.Equal(wire.SecretInventory, monthly.secrets.JSON())
 }

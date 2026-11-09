@@ -84,16 +84,20 @@ func (v originalVMMaintenanceCost) current(b *diskGrowthBasis, now time.Time) bo
 func prepareOriginalVMMaintenanceCost(b *diskGrowthBasis, monthly diskGrowthMonthlyCost, now time.Time) (originalVMMaintenanceCost, error) {
 	fail := func() (originalVMMaintenanceCost, error) { return originalVMMaintenanceCost{}, errVMMaintenanceCost }
 	if b == nil || !b.current(now) || !iamValidUTC(now) || b.source.data.SizeGiB >= 65536 ||
-		!growthMonthlyRetainedCovered(b.source, monthly, now) || !growthMonthlySecretsCovered(b.source, monthly, now) ||
-		!growthMonthlyNATCovered(b.source, monthly, now) || monthly.sourceSHA != b.sourceSHA ||
+		monthly.sourceSHA != b.sourceSHA ||
 		monthly.currentGiB != b.source.data.SizeGiB || monthly.newGiB != monthly.currentGiB+1 ||
 		!iamValidUTC(monthly.observedAt) || now.Before(monthly.observedAt) || now.Sub(monthly.observedAt) > 5*time.Minute ||
 		!now.Before(monthly.validUntil) || monthly.baselineMicros < 0 || monthly.incrementMicros <= 0 ||
 		monthly.baselineMicros > math.MaxInt64-monthly.incrementMicros || monthly.totalMicros != monthly.baselineMicros+monthly.incrementMicros {
 		return fail()
 	}
-	wire, _, ok := growthMonthlyWorkloadFromCost(b.source, monthly, now)
-	if !ok || wire.Schema != "DiskGrowthMonthlyCostV1" || wire.CompleteWorkloadCoverage ||
+	// All three inventories cover the same immutable priced workload. Decode
+	// and validate it once; each inventory still performs its own fresh source,
+	// observed coverage, receipt binding and lifetime checks.
+	wire, workload, ok := growthMonthlyWorkloadFromCost(b.source, monthly, now)
+	if !ok || !monthly.retainedCovered(b.source, wire, workload, now) ||
+		!monthly.secretsCovered(b.source, wire, workload, now) || !monthly.natCovered(b.source, wire, workload, now) ||
+		wire.Schema != "DiskGrowthMonthlyCostV1" || wire.CompleteWorkloadCoverage ||
 		wire.SourceSHA256 != b.sourceSHA || wire.CurrentDataGiB != monthly.currentGiB || wire.NewDataGiB != monthly.newGiB ||
 		wire.BaselineMicros != monthly.baselineMicros || wire.IncrementMicros != monthly.incrementMicros ||
 		wire.TotalMicros != monthly.totalMicros || len(wire.Components) != 11 {

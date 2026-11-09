@@ -72,7 +72,7 @@ func growthNetworkInputs(source *diskGrowthSource, u growthNetworkUsage, month, 
 			basis.requests = append(basis.requests, request)
 		}
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}

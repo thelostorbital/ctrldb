@@ -32,7 +32,7 @@ func growthCopyInputs(source *diskGrowthSource, transferredBytes int64, month, n
 	if err != nil || home.Project != source.inputs.Project {
 		return fail()
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}

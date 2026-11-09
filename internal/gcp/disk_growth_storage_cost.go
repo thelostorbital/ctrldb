@@ -58,7 +58,7 @@ func growthStorageInputs(source *diskGrowthSource, usage map[string]pricing.Regi
 			basis.requests = append(basis.requests, r)
 		}
 	}
-	files, err := json.Marshal(source.files)
+	files, err := source.recordsJSON()
 	if err != nil {
 		return fail()
 	}

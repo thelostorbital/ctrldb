@@ -54,13 +54,54 @@ func TestOriginalVMMaintenanceCostKeepsAllModeledChargesExceptOriginalCompute(t 
 	if got.RetainedJSON()[0] != '{' {
 		t.Fatal("forecast alias")
 	}
-	for _, fault := range []string{"no inventory", "foreign source", "old capacity", "synthetic increment", "receipt hash", "subtotal", "wrong compute", "reallocated compute", "stale", "expired"} {
+	for _, fault := range []string{"no inventory", "no secrets", "no NAT", "retained binding", "secret binding", "NAT binding", "retained expiry", "secret expiry", "NAT expiry", "workload drift", "foreign source", "old capacity", "synthetic increment", "receipt hash", "subtotal", "wrong compute", "reallocated compute", "stale", "expired"} {
 		t.Run(fault, func(t *testing.T) {
 			candidate := monthly
 			at := now
 			switch fault {
 			case "no inventory":
 				candidate.retained = nil
+			case "no secrets":
+				candidate.secrets = nil
+			case "no NAT":
+				candidate.nat = nil
+			case "retained expiry":
+				inventory := *candidate.retained
+				inventory.validUntil = now
+				candidate.retained = &inventory
+			case "secret expiry":
+				inventory := *candidate.secrets
+				inventory.validUntil = now
+				candidate.secrets = &inventory
+			case "NAT expiry":
+				inventory := *candidate.nat
+				inventory.validUntil = now
+				candidate.nat = &inventory
+			case "retained binding", "secret binding", "NAT binding", "workload drift":
+				var wire diskGrowthMonthlyWire
+				if err := json.Unmarshal(candidate.document, &wire); err != nil {
+					t.Fatal(err)
+				}
+				switch fault {
+				case "retained binding":
+					wire.RetainedStorage = json.RawMessage(`{}`)
+				case "secret binding":
+					wire.SecretInventory = json.RawMessage(`{}`)
+				case "NAT binding":
+					wire.NATInventory = json.RawMessage(`{}`)
+				case "workload drift":
+					var workload map[string]json.RawMessage
+					if err := json.Unmarshal(wire.Workload, &workload); err != nil {
+						t.Fatal(err)
+					}
+					workload["SourceSHA256"] = json.RawMessage(`"foreign"`)
+					wire.Workload, _ = json.Marshal(workload)
+				}
+				candidate.document, err = json.Marshal(wire)
+				if err != nil {
+					t.Fatal(err)
+				}
+				candidate.documentSHA = backupHash(candidate.document)
 			case "foreign source":
 				candidate.sourceSHA = backupHash([]byte("other source"))
 			case "old capacity":

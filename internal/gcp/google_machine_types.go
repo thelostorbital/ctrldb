@@ -41,7 +41,20 @@ func (c *ReadClient) googleMachineTypes(ctx context.Context, common commandConte
 	}{target, common.zone}, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
 		defer cancel()
+		tracing, started := providerTraceEnabled(), time.Now()
 		raw, err := c.googleIdentity.machineTypes(bounded, target, common.zone)
+		if tracing {
+			// Keep the existing logical command identity in forensic records only.
+			// The supported client above dispatches typed API requests, never argv.
+			result, traceErr := runner.Result{Stdout: raw}, err
+			if err != nil {
+				result.ExitCode = 1
+				if bounded.Err() != nil {
+					traceErr = bounded.Err()
+				}
+			}
+			traceProvider(globalArguments(common, "compute", "machine-types", "list", "--zones="+common.zone, "--format=json(name,zone,guestCpus,memoryMb,isSharedCpu,deprecated.state,selfLink)"), "", "google-client", started, result, traceErr)
+		}
 		return runner.Result{Stdout: raw}, err
 	})
 	return result.Stdout, err
@@ -77,7 +90,7 @@ func (r *googleIdentityReader) machineTypes(ctx context.Context, target googleId
 	if err != nil {
 		return nil, googleMachineTypesFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	// No filter, partial-success opt-in, default retry, or new timeout. Every
 	// page belongs to the same verified project and caller-bounded operation.
 	pages := client.List(ctx, &computepb.ListMachineTypesRequest{Project: identity.Project, Zone: zone}, gax.WithRetry(func() gax.Retryer { return nil }))

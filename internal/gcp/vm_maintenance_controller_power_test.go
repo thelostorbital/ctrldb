@@ -60,6 +60,9 @@ func prepareStoppedPowerFixture(f maintenanceSessionFixture, s *maintenanceContr
 		return err
 	}
 	pitr := maintenanceRecoveryPITRFixture(s)
+	if s.history.review.ValidUntil.Before(pitr.ValidUntil) {
+		pitr.ValidUntil = s.history.review.ValidUntil
+	}
 	if err := s.recordPITRBytes(pitr, s.requestUntil); err != nil {
 		return err
 	}
@@ -71,6 +74,9 @@ func prepareStoppedPowerFixture(f maintenanceSessionFixture, s *maintenanceContr
 	}
 	now = f.clock()
 	boundary := vmmaintenance.ProviderBoundary{Schema: "OriginalVMMaintenanceProviderBoundaryV1", HistorySHA256: s.history.digest, ApprovalSHA256: s.approval.Scope().EnvelopeSHA256, RecoverySHA256: s.history.review.RecoverySHA256, RecoveryRouteSHA256: hash, RecoveryProtectionSHA256: hash, ComputeSHA256: hash, CostComparisonSHA256: hash, ObservedAt: now, CompletedAt: now, ValidUntil: now.Add(30 * time.Second)}
+	if s.history.review.ValidUntil.Before(boundary.ValidUntil) {
+		boundary.ValidUntil = s.history.review.ValidUntil
+	}
 	if err := s.recordProviderBoundary(boundary, s.requestUntil); err != nil {
 		return err
 	}

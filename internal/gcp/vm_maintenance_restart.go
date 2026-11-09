@@ -195,7 +195,9 @@ func (s *maintenanceControllerSession) restartDeadline() time.Time {
 	if !s.current() {
 		return time.Time{}
 	}
-	bounds := []time.Time{s.until, s.requestUntil}
+	// The restart may later use a fresh recovery credential, but commands on
+	// the preparation stream cannot outlive its original credential.
+	bounds := []time.Time{s.until, s.requestUntil, s.preparationUntil}
 	// Initial host admission authorizes entering the fence. Once acknowledged,
 	// the live owner/request and fresh per-stage proofs govern preparation.
 	if !s.fenceAcknowledged {
@@ -213,8 +215,10 @@ func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.Dep
 		s.mu.Unlock()
 		return s.refuseReceiptCommand()
 	}
-	needed := s.requestUntil.Sub(s.last) < 45*time.Second
-	bounds := []time.Time{s.until, s.requestUntil}
+	// A request already at the approval limit cannot gain time from refresh.
+	// Retain it while current; every command still enforces the same expiry.
+	needed := s.requestUntil.Sub(s.last) < 45*time.Second && s.requestUntil.Before(s.approval.ValidUntil())
+	bounds := []time.Time{s.until, s.requestUntil, s.preparationUntil}
 	if !s.fenceAcknowledged {
 		bounds = append(bounds, s.admissionUntil)
 	}
@@ -282,7 +286,9 @@ func (s *maintenanceResumeController) refreshRestartIfNeeded(owner *control.Depl
 		s.mu.Unlock()
 		return s.refuse()
 	}
-	needed := s.requestUntil.Sub(s.last) < 45*time.Second
+	// Refresh cannot extend the approval. A capped live request remains usable
+	// until its existing deadline, which current and every exchange enforce.
+	needed := s.requestUntil.Sub(s.last) < 45*time.Second && s.requestUntil.Before(s.parent.approval.ValidUntil())
 	until := maintenanceEarliestDeadline(s.last, s.until, s.requestUntil)
 	s.mu.Unlock()
 	if !needed {

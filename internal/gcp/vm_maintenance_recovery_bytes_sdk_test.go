@@ -123,8 +123,9 @@ func installMaintenanceRecoveryBytesSDK(t *testing.T, c *ReadClient, h *original
 }
 
 func TestMaintenanceRecoveryBridgeAndHomeDRBytesThroughSDK(t *testing.T) {
-	for _, fault := range []string{"none", "corrupt DR", "byte budget"} {
-		t.Run(fault, func(t *testing.T) {
+	for _, name := range []string{"none", "corrupt DR", "byte budget", "retained none", "retained corrupt DR", "retained byte budget"} {
+		t.Run(name, func(t *testing.T) {
+			fault := strings.TrimPrefix(name, "retained ")
 			f := newMaintenanceRecoveryBytesSDKFixture(t)
 			c, h, input := f.client, f.history, f.input
 			verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, input.Bridge.Size)
@@ -147,10 +148,15 @@ func TestMaintenanceRecoveryBridgeAndHomeDRBytesThroughSDK(t *testing.T) {
 			if fault == "byte budget" {
 				limit--
 			}
-			route, err := c.VerifyClaimedOriginalVMMaintenanceRouteBytes(context.Background(), OriginalVMMaintenanceClaimedRouteOptions{
-				Directory: h.basis.source.directory, ReviewJSON: growthSourceJSON(t, h.review), Account: h.review.Account,
-				Project: h.review.Project, Input: input, ByteReceipt: pitr,
-			}, limit)
+			var route OriginalVMMaintenanceRouteBytes
+			if strings.HasPrefix(name, "retained ") {
+				route, err = c.verifyOriginalVMMaintenanceRouteBytes(context.Background(), h, input, pitr, limit)
+			} else {
+				route, err = c.VerifyClaimedOriginalVMMaintenanceRouteBytes(context.Background(), OriginalVMMaintenanceClaimedRouteOptions{
+					Directory: h.basis.source.directory, ReviewJSON: growthSourceJSON(t, h.review), Account: h.review.Account,
+					Project: h.review.Project, Input: input, ByteReceipt: pitr,
+				}, limit)
+			}
 			if fault == "none" {
 				pitrRaw, _ := json.Marshal(pitr)
 				if err != nil || !route.Matches(h.digest, input.SHA256(), backupHash(pitrRaw), c.clock().UTC()) ||
@@ -175,6 +181,75 @@ func TestMaintenanceRecoveryBridgeAndHomeDRBytesThroughSDK(t *testing.T) {
 			}
 			if fault != "corrupt DR" && strings.Count(string(log), "storage cat ") != wantDownloads {
 				t.Fatal("incorrect generation-pinned download count", strings.Count(string(log), "storage cat "), wantDownloads)
+			}
+		})
+	}
+}
+
+func TestRetainedMaintenanceRouteBytesRejectsChangedHistoryBeforeProviderRead(t *testing.T) {
+	f := newMaintenanceRecoveryBytesSDKFixture(t)
+	c, h := f.client, f.history
+	verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, f.input.Bridge.Size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := verifier.VerifyPITRBytes(context.Background(), f.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readFile := func(path string) []byte {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	providerBefore := readFile(f.path)
+	logPath := filepath.Join(f.sdk, "commands.log")
+	commandsBefore := readFile(logPath)
+	for _, fault := range []string{"nil", "unsealed", "changed review", "source drift", "recovery drift", "expired", "canceled", "wrong receipt"} {
+		t.Run(fault, func(t *testing.T) {
+			copy := *h
+			candidate, proof := &copy, receipt
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			clock := c.clock
+			t.Cleanup(func() { c.clock = clock })
+			switch fault {
+			case "nil":
+				candidate = nil
+			case "unsealed":
+				copy.validatedReview = [32]byte{}
+			case "changed review":
+				copy.review.Project = "other-project"
+			case "source drift", "recovery drift":
+				name := "deployment-host-volume-" + h.review.ApplyOperationID + ".receipt.json"
+				if fault == "recovery drift" {
+					name = "deployment-operation-" + h.review.RecoveryOperationID + ".deployment-terminal-result.json"
+				}
+				path := filepath.Join(h.basis.source.directory.Path(), name)
+				original := readFile(path)
+				t.Cleanup(func() {
+					if err := os.WriteFile(path, original, 0600); err != nil {
+						t.Error(err)
+					}
+				})
+				if err := os.WriteFile(path, []byte(`{}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "expired":
+				c.clock = func() time.Time { return h.review.ValidUntil }
+			case "canceled":
+				cancel()
+			case "wrong receipt":
+				proof.InputSHA256 = strings.Repeat("f", 64)
+			}
+			if result, err := c.verifyOriginalVMMaintenanceRouteBytes(ctx, candidate, f.input, proof, f.payloadBytes); err == nil || result != (OriginalVMMaintenanceRouteBytes{}) {
+				t.Fatal("invalid retained input yielded a route proof")
+			}
+			if !bytes.Equal(providerBefore, readFile(f.path)) || !bytes.Equal(commandsBefore, readFile(logPath)) {
+				t.Fatal("invalid retained input dispatched provider work")
 			}
 		})
 	}

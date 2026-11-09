@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -87,8 +88,91 @@ func TestOriginalVMMaintenanceHistoryBindsCreationAndRehearsedRecovery(t *testin
 	if err != nil || !history.current(now) || history.current(review.ValidUntil) || history.digest != backupHash(raw) {
 		t.Fatal("original maintenance history rejected or outlived approval", err)
 	}
+	for _, invalidTime := range []time.Time{time.Time{}, review.CreatedAt.Add(-time.Nanosecond), review.ValidUntil, now.In(time.FixedZone("zero-offset", 0)), now.In(time.FixedZone("other", 3600))} {
+		if history.current(invalidTime) {
+			t.Fatal("invalid time admitted current maintenance history", invalidTime)
+		}
+	}
 	if history.basis.source.approval.ValidAt(now) || history.basis.recovery.records.approval.ValidAt(now) {
 		t.Fatal("expired historical approval renewed")
+	}
+	// Enumerate the actual schema so a newly added field cannot silently escape
+	// the retained review's typed equality check.
+	for i := 0; i < reflect.TypeOf(history.review).NumField(); i++ {
+		changed := *history
+		field := reflect.ValueOf(&changed.review).Elem().Field(i)
+		switch field.Kind() {
+		case reflect.String:
+			field.SetString(field.String() + "changed")
+		case reflect.Bool:
+			field.SetBool(!field.Bool())
+		case reflect.Int64:
+			field.SetInt(field.Int() + 1)
+		case reflect.Slice:
+			field.SetBytes(append(bytes.Clone(field.Bytes()), '\n'))
+		case reflect.Struct:
+			if field.Type() == reflect.TypeOf(time.Time{}) {
+				field.Set(reflect.ValueOf(field.Interface().(time.Time).Add(time.Nanosecond)))
+			} else {
+				first := field.Field(0)
+				if first.Kind() != reflect.String {
+					t.Fatal("review schema needs a new tamper fixture")
+				}
+				first.SetString(first.String() + "changed")
+			}
+		default:
+			t.Fatal("review schema needs a new tamper fixture")
+		}
+		if changed.current(now) {
+			t.Fatal("changed review field retained authority", reflect.TypeOf(changed.review).Field(i).Name)
+		}
+	}
+	unsealed := *history
+	unsealed.validatedReview = [32]byte{}
+	if unsealed.current(now) {
+		t.Fatal("unvalidated history acquired authority")
+	}
+	changedMemory := *history
+	changedMemory.review.Action = "invalid"
+	changedMemory.digest = backupHash(growthSourceJSON(t, changedMemory.review))
+	if changedMemory.current(now) {
+		t.Fatal("recomputed digest bypassed validated history seal")
+	}
+	draft, ok := history.observationDraft(now)
+	if !ok || !draft.current(now) || draft.digest == history.digest {
+		t.Fatal("validated observation draft lost its own seal")
+	}
+	for _, field := range []func(*provision.VMMaintenanceReview) *time.Time{
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.ApplyApprovedAt },
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.Instance.CreatedAt },
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.BootDisk.CreatedAt },
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.DataDisk.CreatedAt },
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.Cost.Month },
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.Cost.ObservedAt },
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.Cost.ValidUntil },
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.CreatedAt },
+		func(r *provision.VMMaintenanceReview) *time.Time { return &r.ValidUntil },
+	} {
+		changed := *history
+		at := field(&changed.review)
+		*at = at.In(time.FixedZone("zero-offset", 0))
+		if !bytes.Equal(growthSourceJSON(t, changed.review), raw) {
+			t.Fatal("timestamp fixture changed JSON")
+		}
+		if changed.current(now) {
+			t.Fatal("equivalent JSON hid non-UTC review timestamp")
+		}
+	}
+	changedPlan := *history
+	changedPlan.review.ApplyPlan = append(bytes.Clone(changedPlan.review.ApplyPlan), '\n')
+	if !bytes.Equal(growthSourceJSON(t, changedPlan.review), raw) {
+		t.Fatal("plan whitespace fixture changed enclosing JSON")
+	}
+	if changedPlan.current(now) {
+		t.Fatal("JSON normalization hid changed plan bytes")
+	}
+	if !history.current(now) {
+		t.Fatal("review snapshot shared mutable plan bytes")
 	}
 	history.review.EnrollmentSHA256 = strings.Repeat("f", 64)
 	if history.current(now) {

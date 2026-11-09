@@ -167,18 +167,14 @@ func (s *maintenanceControllerSession) verifyRecoveryForStop(c *ReadClient, runn
 	if err = s.recordPITRBytes(pitr, until); err != nil {
 		return err
 	}
-	route, err := c.VerifyClaimedOriginalVMMaintenanceRouteBytes(s.ctx, OriginalVMMaintenanceClaimedRouteOptions{
-		Directory: h.basis.source.directory, ReviewJSON: s.approval.PlanJSON(), Account: h.review.Account, Project: h.review.Project, Input: input, ByteReceipt: pitr,
-	}, maxBytes-input.Bridge.Size)
+	route, err := c.verifyOriginalVMMaintenanceRouteBytes(s.ctx, h, input, pitr, maxBytes-input.Bridge.Size)
 	if err != nil {
 		return s.refuseReceiptCommand()
 	}
 	if err = s.recordRouteBytes(route, until); err != nil {
 		return err
 	}
-	boundary, err := c.InspectOriginalVMMaintenanceProviderBoundary(s.ctx, OriginalVMMaintenanceProviderBoundaryOptions{
-		Directory: h.basis.source.directory, Approval: s.approval, RunningForecastJSON: running, RetainedForecastJSON: retained,
-	})
+	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(s.ctx, h, s.approval, running, retained)
 	if err != nil {
 		return s.refuseReceiptCommand()
 	}

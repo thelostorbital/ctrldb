@@ -103,7 +103,18 @@ func (c *ReadClient) InspectOriginalVMMaintenanceProviderBoundary(ctx context.Co
 	if err != nil {
 		return vmmaintenance.ProviderBoundary{}, errVMMaintenanceAdmission
 	}
-	return observeOriginalVMMaintenanceProviderBoundary(ctx, h, o.Approval, o.RunningForecastJSON, o.RetainedForecastJSON, c.clock, c.evidenceTTL,
+	return c.inspectOriginalVMMaintenanceProviderBoundary(ctx, h, o.Approval, o.RunningForecastJSON, o.RetainedForecastJSON)
+}
+
+// Owned recovery already retains the validated original history. The observer
+// checks its seal, current journal bytes and approval before fresh provider reads
+// and throughout the observation; it does not reuse a previous provider result.
+func (c *ReadClient) inspectOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *originalVMMaintenanceHistory,
+	approval control.DeploymentApproval, running, retained []byte) (vmmaintenance.ProviderBoundary, error) {
+	if c == nil || c.boundary == nil || c.clock == nil {
+		return vmmaintenance.ProviderBoundary{}, errVMMaintenanceAdmission
+	}
+	return observeOriginalVMMaintenanceProviderBoundary(ctx, h, approval, running, retained, c.clock, c.evidenceTTL,
 		vmMaintenanceAdmissionReads{cost: func(ctx context.Context, h *originalVMMaintenanceHistory, workload growthMonthlyWorkload, month time.Time) (originalVMMaintenanceCost, error) {
 			return c.readOriginalVMMaintenanceCost(ctx, h.basis, workload, month)
 		}, recovery: c.readOriginalVMMaintenanceRecovery, compute: c.readOriginalVMMaintenanceCompute})

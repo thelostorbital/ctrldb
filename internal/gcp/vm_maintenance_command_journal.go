@@ -41,6 +41,7 @@ type maintenanceControllerSession struct {
 	public                                    ed25519.PublicKey
 	clock                                     func() time.Time
 	until, requestUntil, admissionUntil, last time.Time
+	preparationUntil                          time.Time
 	failed, finished                          bool
 	fenceAcknowledged                         bool
 	paused                                    *hostmongo.PBMPITRMaintenanceState

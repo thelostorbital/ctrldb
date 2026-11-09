@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
@@ -139,21 +140,40 @@ func (c *ReadClient) VerifyClaimedOriginalVMMaintenanceRouteBytes(ctx context.Co
 		!o.ByteReceipt.Matches(o.Input, started) {
 		return fail()
 	}
-	first, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, o.Input, o.ByteReceipt)
+	return c.verifyOriginalVMMaintenanceRouteBytes(ctx, h, o.Input, o.ByteReceipt, maxBytes)
+}
+
+// Owned maintenance retains its validated history. Every route observation still
+// checks that history against current journal bytes and time bounds; no provider
+// inventory or generation-pinned download is reused from an earlier observation.
+func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, h *originalVMMaintenanceHistory,
+	input hostoperation.PITRVerificationInput, receipt hostoperation.PITRByteVerification, maxBytes int64) (OriginalVMMaintenanceRouteBytes, error) {
+	fail := func() (OriginalVMMaintenanceRouteBytes, error) {
+		return OriginalVMMaintenanceRouteBytes{}, errVMMaintenanceCurrentBytes
+	}
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > 5*time.Minute ||
+		ctx == nil || ctx.Err() != nil || h == nil || maxBytes <= 0 || maxBytes > 1<<40 {
+		return fail()
+	}
+	started := c.clock().UTC()
+	if !h.current(started) || !receipt.Matches(input, started) {
+		return fail()
+	}
+	first, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt)
 	if err != nil || len(first.pairs) == 0 {
 		return fail()
 	}
-	proof, err := verifyCurrentMaintenanceRouteBytes(ctx, first, o.Account, o.Project, maxBytes, c.clock,
+	proof, err := verifyCurrentMaintenanceRouteBytes(ctx, first, h.review.Account, h.review.Project, maxBytes, c.clock,
 		func(ctx context.Context, target backupObjectReadTarget) (backupObjectDigest, error) {
 			return c.boundary.hashBackupObject(ctx, target, c.commandTimeout)
 		})
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}
-	second, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, o.Input, o.ByteReceipt)
+	second, err := c.readOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt)
 	now := c.clock().UTC()
 	if err != nil || ctx.Err() != nil || !now.Before(proof.ValidUntil) || !h.current(now) ||
-		!o.ByteReceipt.Matches(o.Input, now) || first.HistorySHA256 != second.HistorySHA256 ||
+		!receipt.Matches(input, now) || first.HistorySHA256 != second.HistorySHA256 ||
 		first.InputSHA256 != second.InputSHA256 || first.ByteReceiptSHA256 != second.ByteReceiptSHA256 ||
 		first.HomeSHA256 != second.HomeSHA256 || first.End != second.End || !slices.Equal(first.pairs, second.pairs) ||
 		second.ObservedAt.Before(proof.CompletedAt) || now.Before(second.ObservedAt) || !now.Before(second.ValidUntil) {

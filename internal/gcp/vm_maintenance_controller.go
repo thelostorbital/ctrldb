@@ -112,7 +112,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 			if err != nil || sessionCtx.Err() != nil || now.Before(started) || !now.Before(admission.ValidUntil) || !h.current(now) || !maintenanceJournalUnchanged(journal) || journal.write("challenge", challenge) != nil {
 				return errVMMaintenanceSession
 			}
-			session = &maintenanceControllerSession{preparationCredential: reads.credential, owner: owner, history: h, request: parsed, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, public: public, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, last: now}
+			session = &maintenanceControllerSession{preparationCredential: reads.credential, owner: owner, history: h, request: parsed, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, public: public, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, preparationUntil: access.ExpiresAt, last: now}
 			if reads.credential != nil {
 				if !reads.credential.admits(h, approval, access, clock().UTC()) || journal.write("credential-admission", struct{ Schema, JournalSHA256 string }{"VMMaintenanceCredentialEvidenceV1", reads.credential.digest}) != nil {
 					return errVMMaintenanceSession

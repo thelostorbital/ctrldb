@@ -42,10 +42,10 @@ func logMaintenanceRestartSDKJournal(t *testing.T, directory, prefix string) {
 		}
 		raw, err := os.ReadFile(filepath.Join(directory, name))
 		var record struct {
-			Schema, Kind                       string
-			Succeeded, TransportSucceeded      *bool
-			IntendedAt, RecordedAt, ValidUntil time.Time
-			Admission, SignedCommand           []byte
+			Schema, Kind                            string
+			Succeeded, TransportSucceeded           *bool
+			IntendedAt, RecordedAt, ValidUntil      time.Time
+			Admission, SignedCommand, SignedRequest []byte
 		}
 		if err != nil || json.Unmarshal(raw, &record) != nil {
 			t.Log("unreadable maintenance record:", name, err)
@@ -54,9 +54,15 @@ func logMaintenanceRestartSDKJournal(t *testing.T, directory, prefix string) {
 		var admission struct{ ValidUntil time.Time }
 		var envelope hostoperation.MaintenanceCommandEnvelope
 		var command hostoperation.MaintenanceCommand
+		var requestEnvelope hostoperation.MaintenanceEnvelope
+		var request hostoperation.MaintenanceRequest
+		var lock struct{ HeartbeatAt, LeaseUntil *time.Time }
 		_ = json.Unmarshal(record.Admission, &admission)
 		if json.Unmarshal(record.SignedCommand, &envelope) == nil {
 			_ = json.Unmarshal(envelope.Command, &command)
+		}
+		if json.Unmarshal(record.SignedRequest, &requestEnvelope) == nil && json.Unmarshal(requestEnvelope.Request, &request) == nil {
+			_ = json.Unmarshal(request.Lock, &lock)
 		}
 		succeeded := "unknown"
 		if record.Succeeded != nil {
@@ -65,6 +71,9 @@ func logMaintenanceRestartSDKJournal(t *testing.T, directory, prefix string) {
 		t.Logf("maintenance record %s: schema=%s command=%s succeeded=%s intended=%s recorded=%s deadline=%s admissionDeadline=%s commandDeadline=%s",
 			strings.TrimPrefix(name, prefix), record.Schema, command.Kind, succeeded, record.IntendedAt, record.RecordedAt,
 			record.ValidUntil, admission.ValidUntil, command.ValidUntil)
+		if !request.IssuedAt.IsZero() {
+			t.Logf("maintenance request bounds: issued=%s deadline=%s heartbeat=%v lease=%v", request.IssuedAt, request.ValidUntil, lock.HeartbeatAt, lock.LeaseUntil)
+		}
 	}
 }
 

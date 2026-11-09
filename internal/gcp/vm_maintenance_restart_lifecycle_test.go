@@ -33,7 +33,7 @@ func maintenanceSDKDiagnosticClock(t *testing.T) func() time.Time {
 	return func() time.Time {
 		now := time.Now()
 		_, file, line, _ := runtime.Caller(1)
-		if !strings.HasPrefix(filepath.Base(file), "vm_maintenance") {
+		if !strings.HasPrefix(filepath.Base(file), "vm_maintenance") && filepath.Base(file) != "deployment_vm_maintenance_request.go" {
 			return now
 		}
 		mu.Lock()

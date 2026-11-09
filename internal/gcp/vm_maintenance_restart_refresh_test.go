@@ -1,0 +1,152 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+)
+
+func TestRestartRecoveryRetainsLiveRequestAtApprovalDeadline(t *testing.T) {
+	f := newMaintenanceSessionFixture(t, "restart")
+	_ = f.manager.Stop(context.Background())
+	review := f.h.review
+	review.OperationID = "op-0000000000001304"
+	review.ValidUntil = f.clock().Add(40 * time.Second)
+	h, err := readOriginalVMMaintenanceHistory(f.h.basis.source.directory, growthSourceJSON(t, review), f.clock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h = h
+	f.approval, f.manager, f.owner = maintenanceSessionOwner(t, h, f.clock)
+	var received atomic.Int32
+	var reached, expiredRejected bool
+	var failure string
+	stage := "preparation"
+	_, err = duringStoppedPowerFixture(t, context.Background(), f, true, func(parent *maintenanceControllerSession) error {
+		stage = "power"
+		power := maintenanceResumePowerIO(f)
+		for index, action := range []string{"stop", "start"} {
+			id := []string{"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"}[index]
+			if err := parent.changePower(action, id, parent.providerBoundary.ValidUntil, power); err != nil {
+				return err
+			}
+		}
+		stage = "recovery admission"
+		respond := maintenanceRecoveryReceiptPeer(f, parent, "none")
+		return parent.duringRecovery(f.owner, f.access, func(ctx context.Context, public ed25519.PublicKey, signed []byte,
+			work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+			return duringOriginalVMMaintenanceResumeSession(ctx, f.h, f.access, public, signed, f.clock,
+				f.reads(func(context.Context) (net.Conn, error) {
+					return maintenanceRecoveryBeginSSH(t, f, "none", &received, respond), nil
+				}), work)
+		}, func(child *maintenanceResumeController) error {
+			stage = "recovery work"
+			if !child.requestUntil.Equal(f.approval.ValidUntil()) || child.requestUntil.Sub(f.clock()) >= 45*time.Second {
+				failure = "fixture did not reach the approval-capped refresh window"
+				return errVMMaintenanceSession
+			}
+			if err := child.begin(child.restartDeadline()); err != nil {
+				return err
+			}
+			before := child.request.SHA256()
+			if err := child.refreshRestartIfNeeded(f.owner); err != nil {
+				failure = "live approval-capped request was rejected by refresh coordinator"
+				return err
+			}
+			if child.request.SHA256() != before || len(child.refreshDigests) != 0 || !child.requestUntil.Equal(f.approval.ValidUntil()) {
+				failure = "capped request was replaced or extended"
+				return errVMMaintenanceSession
+			}
+			if err := child.startEngine(child.restartDeadline()); err != nil {
+				return err
+			}
+			reached = child.engine != nil
+			child.requestUntil = f.clock()
+			expiredRejected = child.refreshRestartIfNeeded(f.owner) != nil && child.startEngine(child.restartDeadline()) != nil
+			return errors.New("checkpoint before service recovery")
+		})
+	})
+	if err == nil || failure != "" || !reached || !expiredRejected || received.Load() != 2 {
+		t.Fatal("approval-capped recovery did not preserve its live request and expiry", err, reached, expiredRejected, received.Load(), stage, failure)
+	}
+}
+
+func TestRestartPreparationRefreshRespectsApprovalLimit(t *testing.T) {
+	base := newMaintenanceSessionFixture(t, "restart")
+	_ = base.manager.Stop(context.Background())
+	for index, capped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("capped=%t", capped), func(t *testing.T) {
+			f := base
+			review := f.h.review
+			review.OperationID = fmt.Sprintf("op-%016x", 1404+index)
+			if capped {
+				review.ValidUntil = f.clock().Add(40 * time.Second)
+			}
+			h, err := readOriginalVMMaintenanceHistory(f.h.basis.source.directory, growthSourceJSON(t, review), f.clock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.h = h
+			f.approval, f.manager, f.owner = maintenanceSessionOwner(t, h, f.clock)
+			var received atomic.Int32
+			var paused, expiredRejected bool
+			var failure string
+			reads := maintenanceControllerReads{
+				admission: func(context.Context) ([]byte, error) {
+					return json.Marshal(struct {
+						Schema, ApprovalSHA256, ReviewSHA256, ServiceEvidenceSHA256 string
+						ValidUntil                                                  time.Time
+					}{"OriginalVMMaintenanceAdmissionV1", f.approval.Scope().EnvelopeSHA256, f.h.digest, f.h.review.ServiceEvidenceSHA256, f.clock().Add(time.Minute)})
+				},
+				during: func(ctx context.Context, public ed25519.PublicKey, signed []byte, work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+					return duringOriginalVMMaintenanceSession(ctx, f.h, f.access, public, signed, f.clock,
+						f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }), work)
+				},
+			}
+			_, err = duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, f.access, f.clock, reads,
+				func(s *maintenanceControllerSession) error {
+					if err := s.begin(s.restartDeadline()); err != nil {
+						return err
+					}
+					before, beforeUntil := s.request.SHA256(), s.requestUntil
+					remaining := s.requestUntil.Sub(f.clock())
+					if remaining <= 0 || (remaining < 45*time.Second) != capped {
+						failure = "fixture did not enter expected refresh window"
+						return errVMMaintenanceSession
+					}
+					if err := s.refreshRestartIfNeeded(f.owner); err != nil {
+						failure = "refresh coordinator rejected live request"
+						return err
+					}
+					if s.request.SHA256() != before || !s.requestUntil.Equal(beforeUntil) || (capped && !s.requestUntil.Equal(f.approval.ValidUntil())) {
+						failure = "request changed without a useful refresh"
+						return errVMMaintenanceSession
+					}
+					if _, err := s.pausePITR(s.restartDeadline()); err != nil {
+						return err
+					}
+					paused = true
+					s.clock = func() time.Time { return f.approval.ValidUntil() }
+					expiredRejected = s.refreshRestartIfNeeded(f.owner) != nil
+					if _, err := s.pausePITR(s.restartDeadline()); err == nil {
+						expiredRejected = false
+					}
+					return errors.New("checkpoint before provider effects")
+				})
+			want := int32(2)
+			if err == nil || failure != "" || !paused || !expiredRejected || received.Load() != want {
+				t.Fatal("preparation refresh did not preserve approval and expiry", err, paused, expiredRejected, received.Load(), failure)
+			}
+		})
+	}
+}

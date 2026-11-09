@@ -132,16 +132,11 @@ func (s *maintenanceResumeController) readRecoveryEvidence(c *ReadClient, input 
 	if err != nil || !s.current() {
 		return fail()
 	}
-	route, err := c.VerifyClaimedOriginalVMMaintenanceRouteBytes(ctx, OriginalVMMaintenanceClaimedRouteOptions{
-		Directory: h.basis.source.directory, ReviewJSON: p.approval.PlanJSON(), Account: h.review.Account,
-		Project: h.review.Project, Input: input, ByteReceipt: pitr,
-	}, maxBytes-input.Bridge.Size)
+	route, err := c.verifyOriginalVMMaintenanceRouteBytes(ctx, h, input, pitr, maxBytes-input.Bridge.Size)
 	if err != nil || !s.current() {
 		return fail()
 	}
-	boundary, err := c.InspectOriginalVMMaintenanceProviderBoundary(ctx, OriginalVMMaintenanceProviderBoundaryOptions{
-		Directory: h.basis.source.directory, Approval: p.approval, RunningForecastJSON: running, RetainedForecastJSON: retained,
-	})
+	boundary, err := c.inspectOriginalVMMaintenanceProviderBoundary(ctx, h, p.approval, running, retained)
 	if err != nil || !s.current() {
 		return fail()
 	}

@@ -10,6 +10,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -118,7 +120,7 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 		!report.ValidUntil.Equal(until) || !clock().Before(until) || strings.Join(calls, ",") != "cost,recovery,compute,host" {
 		t.Fatal("complete fresh read-only admission missing", err, calls)
 	}
-	for _, fault := range []string{"canceled", "price", "cost ceiling", "recovery", "cancel during recovery", "compute", "host", "ledger", "stale approval"} {
+	for _, fault := range []string{"canceled", "price", "cost ceiling", "recovery", "cancel during recovery", "compute", "host", "ledger", "stale approval", "unsealed history", "changed history", "source drift", "recovery drift"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -127,6 +129,32 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 			var stages []string
 			candidate := reads(&stages)
 			switch fault {
+			case "unsealed history", "changed history":
+				copy := *h
+				candidateHistory = &copy
+				if fault == "unsealed history" {
+					copy.validatedReview = [32]byte{}
+				} else {
+					copy.review.ServiceEvidenceSHA256 = strings.Repeat("f", 64)
+				}
+			case "source drift", "recovery drift":
+				name := "deployment-host-volume-" + review.ApplyOperationID + ".receipt.json"
+				if fault == "recovery drift" {
+					name = "deployment-operation-" + review.RecoveryOperationID + ".deployment-terminal-result.json"
+				}
+				path := filepath.Join(s.directory.Path(), name)
+				original, readErr := os.ReadFile(path)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				t.Cleanup(func() {
+					if err := os.WriteFile(path, original, 0600); err != nil {
+						t.Error(err)
+					}
+				})
+				if err := os.WriteFile(path, []byte(`{}`), 0600); err != nil {
+					t.Fatal(err)
+				}
 			case "canceled":
 				cancel()
 			case "price":
@@ -187,6 +215,13 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 				}
 			case "stale approval":
 				candidateClock = func() time.Time { return approval.ValidUntil() }
+			}
+			if fault == "unsealed history" || fault == "changed history" || fault == "source drift" || fault == "recovery drift" {
+				client, sdk := testReadClient(t, "valid", 30*time.Second)
+				client.clock = candidateClock
+				if result, err := client.inspectOriginalVMMaintenanceProviderBoundary(ctx, candidateHistory, candidateApproval, cost.RunningJSON(), cost.RetainedJSON()); err == nil || result != (vmmaintenance.ProviderBoundary{}) || len(commandLog(t, sdk)) != 0 {
+					t.Fatal("invalid retained history dispatched provider reads", fault)
+				}
 			}
 			if raw, _, err := observeOriginalVMMaintenanceAdmission(ctx, candidateHistory, candidateApproval, cost.RunningJSON(), cost.RetainedJSON(), candidateClock, 5*time.Minute, candidate); err == nil || raw != nil {
 				t.Fatal("unsafe preflight admitted", fault)

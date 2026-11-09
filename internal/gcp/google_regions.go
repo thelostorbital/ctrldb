@@ -36,7 +36,20 @@ func (c *ReadClient) googleRegions(ctx context.Context, common commandContext) (
 	result, err := c.reusedReadFor(ctx, "google-regions", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
 		defer cancel()
+		tracing, started := providerTraceEnabled(), time.Now()
 		raw, err := c.googleIdentity.regions(bounded, target)
+		if tracing {
+			// Keep the existing logical command identity in forensic records only.
+			// The supported client above dispatches typed API requests, never argv.
+			result, traceErr := runner.Result{Stdout: raw}, err
+			if err != nil {
+				result.ExitCode = 1
+				if bounded.Err() != nil {
+					traceErr = bounded.Err()
+				}
+			}
+			traceProvider(globalArguments(common, "compute", "regions", "list", "--format=json(name,status,deprecated.state,selfLink)"), "", "google-client", started, result, traceErr)
+		}
 		return runner.Result{Stdout: raw}, err
 	})
 	return result.Stdout, err

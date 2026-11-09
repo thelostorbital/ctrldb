@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,7 +17,7 @@ import (
 )
 
 // providerTrace is an operator-enabled forensic record of provider calls: one
-// JSON line per call with its command shape, path (worker or process), timing,
+// JSON line per call with its command shape, transport path, timing,
 // exit status, failure kind and redacted diagnostics. It never grants
 // authority or changes a call's outcome, and a trace write failure is ignored.
 // Output bytes are kept only for compute CLI reads and the subnet permission
@@ -105,7 +106,8 @@ var providerTraceFailures = map[processFailureKind]string{
 	processFailureStdoutLimit: "stdout-limit", processFailureStderrLimit: "stderr-limit",
 }
 
-// traceProvider appends one record; path is "worker" or "process".
+// traceProvider appends one logical transport record. Native adapters retain
+// command identity as forensic metadata; it is never dispatched as argv.
 func traceProvider(arguments []string, mutation, path string, startedAt time.Time, result runner.Result, err error) {
 	account, command, keepStdout := providerTraceCommand(arguments)
 	scrub := func(text string) string {
@@ -118,8 +120,15 @@ func traceProvider(arguments []string, mutation, path string, startedAt time.Tim
 	record := providerTraceRecord{StartedAt: startedAt.UTC(), Milliseconds: time.Since(startedAt).Milliseconds(), Path: path, Mutation: mutation,
 		Command: command, ExitCode: result.ExitCode, StdoutSHA256: hex.EncodeToString(sum[:]), StdoutBytes: len(result.Stdout)}
 	var failure *processFailure
+	var readFailure *ReadError
 	if errors.As(err, &failure) {
 		record.Failure = providerTraceFailures[failure.kind]
+	} else if errors.Is(err, context.Canceled) {
+		record.Failure = "canceled"
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		record.Failure = "timeout"
+	} else if errors.As(err, &readFailure) {
+		record.Failure = string(readFailure.Kind())
 	} else if err != nil {
 		record.Failure = "other"
 	}

@@ -118,6 +118,20 @@ func TestPITRByteVerificationKeepsOwnershipRefreshingAndJoins(t *testing.T) {
 			a := &byteExchangeAuthority{protectionExchangeAuthority: base, verifier: verifier, fault: fault}
 			peerDone := make(chan struct{})
 			go func() { defer close(peerDone); protectionPeer(server, c, "observations", commands, 20*time.Second) }()
+			// Escrow and storage protection are multi-step exchanges; drain every
+			// command so the peer never blocks on this test's unused log.
+			drained := make(chan struct{})
+			go func() {
+				defer close(drained)
+				for {
+					select {
+					case <-commands:
+					case <-peerDone:
+						return
+					}
+				}
+			}()
+			defer func() { <-drained }()
 			out := AdmissionExchangeOutcome{continuity: c}
 			if out.MaintainOwnershipWithPITRBytes(ctx, a, verifier) == nil {
 				t.Fatal("claimed terminal protection")

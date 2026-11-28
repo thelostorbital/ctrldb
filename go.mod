@@ -11,6 +11,7 @@ require (
 	cloud.google.com/go/secretmanager v1.23.0
 	cloud.google.com/go/serviceusage v1.16.0
 	cloud.google.com/go/storage v1.69.0
+	cloud.google.com/go/storagetransfer v1.20.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/googleapis/gax-go/v2 v2.26.2

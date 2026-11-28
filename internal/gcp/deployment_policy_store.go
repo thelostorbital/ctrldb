@@ -155,7 +155,7 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 		now := l.read.clock().UTC()
 		return callCtx.Err() == nil && !now.Before(at) && now.Before(until) && access.freshFor(l.approval, l.original, now)
 	}
-	after, err := l.read.readDeploymentLockObject(callCtx, l.runtime, l.approval, access, commandContext{account: scope.Account, project: scope.Project}, l.original.Identity.Name, fresh)
+	after, err := l.read.readDeploymentLockObject(callCtx, l.runtime, l.approval, access, commandContext{account: scope.Account, project: scope.Project, projectNumber: access.projectNumber}, l.original.Identity.Name, fresh)
 	if err != nil || callCtx.Err() != nil || !s.alive() || !after.exists || after.handle.Descriptor != owned.Descriptor || !bytes.Equal(after.handle.Bytes, owned.Bytes) {
 		return fail()
 	}

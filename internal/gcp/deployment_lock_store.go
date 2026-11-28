@@ -295,7 +295,7 @@ func (s *deploymentLockStore) refreshCustody() {
 		now := s.read.clock().UTC()
 		return ctx.Err() == nil && !now.Before(at) && now.Before(accessUntil) && access.freshFor(s.approval, s.original, now)
 	}
-	object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, access, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
+	object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, access, commandContext{account: scope.Account, project: scope.Project, projectNumber: access.projectNumber}, s.original.Identity.Name, fresh)
 	if err != nil {
 		reason = "lock read"
 		return
@@ -534,7 +534,7 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 			now := s.read.clock().UTC()
 			return postCtx.Err() == nil && !now.Before(checked) && now.Before(until) && access.freshFor(s.approval, s.original, now)
 		}
-		object, err := s.read.readDeploymentLockObject(postCtx, s.runtime, s.approval, access, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
+		object, err := s.read.readDeploymentLockObject(postCtx, s.runtime, s.approval, access, commandContext{account: scope.Account, project: scope.Project, projectNumber: access.projectNumber}, s.original.Identity.Name, fresh)
 		postErr = err
 		document, _ := json.Marshal(struct {
 			Schema        string
@@ -650,7 +650,7 @@ func (s *deploymentLockStore) observeOwned(ctx context.Context) (document []byte
 			now := s.read.clock().UTC()
 			return ctx.Err() == nil && !now.Before(at) && now.Before(s.custodyUntil) && s.ownedAccess.freshFor(s.approval, s.original, now)
 		}
-		object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, s.ownedAccess, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
+		object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, s.ownedAccess, commandContext{account: scope.Account, project: scope.Project, projectNumber: s.ownedAccess.projectNumber}, s.original.Identity.Name, fresh)
 		if err != nil {
 			s.failed = true
 			return nil, deploymentControlAccess{}, nil, time.Time{}, control.BootstrapLockHandleV2{}, false, errDeploymentLockInsert
@@ -684,7 +684,7 @@ func (s *deploymentLockStore) observeReusing(ctx context.Context, next *control.
 		now := s.read.clock().UTC()
 		return ctx.Err() == nil && !now.Before(at) && now.Before(s.custodyUntil) && s.ownedAccess.freshFor(s.approval, s.original, now)
 	}
-	object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, s.ownedAccess, commandContext{account: scope.Account, project: scope.Project}, s.original.Identity.Name, fresh)
+	object, err := s.read.readDeploymentLockObject(ctx, s.runtime, s.approval, s.ownedAccess, commandContext{account: scope.Account, project: scope.Project, projectNumber: s.ownedAccess.projectNumber}, s.original.Identity.Name, fresh)
 	finished := s.read.clock().UTC()
 	if err != nil || finished.Before(at) || !finished.Before(s.custodyUntil) {
 		s.failed = true

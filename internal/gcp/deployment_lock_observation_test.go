@@ -206,7 +206,7 @@ func TestCurrentDeploymentLockDistinguishesAbsentReleasedAndExpiredHeld(t *testi
 }
 
 func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
-	for _, mode := range []string{"appeared", "disappeared", "replaced", "bucket-replaced", "bucket-settings", "foreign-project", "expired-access", "foreign-environment", "metadata-alias", "metadata-null", "future-object", "object-before-bucket", "corrupt", "denied", "rollback", "expires-during-read", "canceled", "missing-approval", "missing-access", "identity-drift"} {
+	for _, mode := range []string{"appeared", "disappeared", "replaced", "bucket-replaced", "bucket-settings", "foreign-project", "expired-access", "foreign-environment", "metadata-alias", "metadata-null", "future-object", "object-before-bucket", "corrupt", "denied", "rollback", "expires-during-read", "canceled", "missing-approval", "missing-access", "identity-drift", "access-project-mismatch"} {
 		t.Run(mode, func(t *testing.T) {
 			c, runtime, a, access, _ := currentDeploymentLockFixture(t, mode)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -229,6 +229,10 @@ func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
 				a = control.DeploymentApproval{}
 			case "missing-access":
 				access = deploymentControlAccess{}
+			case "access-project-mismatch":
+				// Access evidence verified for another project number cannot
+				// authorize lock reads bound to the current identity.
+				access.projectNumber = "987654321"
 			}
 			result, err := c.observeDeploymentLock(ctx, runtime, a, access)
 			if err == nil || result.exists || len(result.document) != 0 || len(result.handle.Bytes) != 0 {
@@ -331,5 +335,32 @@ func TestCurrentDeploymentLockPreservesGuardBinding(t *testing.T) {
 				t.Fatal("invalid binding reached provider")
 			}
 		})
+	}
+}
+
+// Every lock-object read is bound to the project number verified by its
+// control access evidence. A caller context without that number, or with a
+// different one, is refused before any provider read.
+func TestDeploymentLockObjectRequiresAccessProjectNumber(t *testing.T) {
+	for _, number := range []string{"", "987654321"} {
+		t.Run("number="+number, func(t *testing.T) {
+			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, "released")
+			before := len(commandLog(t, sdk))
+			scope := a.Scope()
+			common := commandContext{account: scope.Account, project: scope.Project, projectNumber: number}
+			object, err := c.readDeploymentLockObject(context.Background(), runtime, a, access, common, access.original.Identity.Name, func() bool { return true })
+			if err == nil || object.exists || len(object.handle.Bytes) != 0 {
+				t.Fatal("lock read accepted without the verified project number", err)
+			}
+			if after := len(commandLog(t, sdk)); after != before {
+				t.Fatal("provider read dispatched before project binding", after-before)
+			}
+		})
+	}
+	c, runtime, a, access, _ := currentDeploymentLockFixture(t, "released")
+	scope := a.Scope()
+	common := commandContext{account: scope.Account, project: scope.Project, projectNumber: access.projectNumber}
+	if _, err := c.readDeploymentLockObject(context.Background(), runtime, a, access, common, access.original.Identity.Name, func() bool { return true }); err != nil {
+		t.Fatal("verified project number refused", err)
 	}
 }

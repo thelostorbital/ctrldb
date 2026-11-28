@@ -157,6 +157,11 @@ type deploymentLockObject struct {
 // The full observation brackets it with identity and bucket reads.
 func (c *ReadClient) readDeploymentLockObject(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess, common commandContext, bucket string, fresh func() bool) (deploymentLockObject, error) {
 	fail := func() (deploymentLockObject, error) { return deploymentLockObject{}, errDeploymentLockInsert }
+	// Every read is bound to the project number verified by the same control
+	// access evidence; the native metadata reader requires it.
+	if common.projectNumber == "" || common.projectNumber != access.projectNumber {
+		return fail()
+	}
 	name, err := control.LockObjectName(a.Scope().Environment)
 	if err != nil {
 		return fail()

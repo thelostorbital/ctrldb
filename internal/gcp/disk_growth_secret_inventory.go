@@ -84,7 +84,9 @@ func parseGrowthSecretInventory(secret, versions []byte, identity EscrowSinkIden
 			}
 			slices.SortFunc(r.Replication.UserManaged.Replicas, func(a, b struct {
 				Location string `json:"location"`
-			}) int { return strings.Compare(a.Location, b.Location) })
+			}) int {
+				return strings.Compare(a.Location, b.Location)
+			})
 		}
 		if r.State != "DESTROYED" {
 			count := int64(len(want))

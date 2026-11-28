@@ -158,7 +158,9 @@ func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer d
 			served <- servePublicApplyHost(listener, server, state.Installation, guest, peer)
 		}()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	// Test hang guard only; the apply's own leases and evidence windows are
+	// unchanged. Race builds scale it (raceSlowdown).
+	ctx, cancel := context.WithTimeout(context.Background(), raceSlowdown*12*time.Minute)
 	defer cancel()
 	result, applyErr := f.Client.ApplyApprovedDeployment(ctx, f.Options)
 	if applyErr != nil {

@@ -290,6 +290,13 @@ func compositeApplyMask(value any, mask compositeMask) any {
 	switch v := value.(type) {
 	case map[string]any:
 		out := map[string]any{}
+		// A "*" segment selects every key of a map, as in items/*(...).
+		if sub, ok := mask["*"]; ok {
+			for k, field := range v {
+				out[k] = compositeApplyMask(field, sub)
+			}
+			return out
+		}
 		for k, sub := range mask {
 			if field, ok := v[k]; ok {
 				out[k] = compositeApplyMask(field, sub)

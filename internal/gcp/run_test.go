@@ -41,6 +41,12 @@ func runTestClock() time.Time { return runTestNow }
 // argv from CLOUDSDK_CONFIG/responses. A sibling ".exit" file sets the exit
 // status. Tests in this package prepare those files; read scenarios never do.
 func scriptedHelperResponse(args []string) (string, int, bool) {
+	return scriptedHelperResponseIn(os.Getenv("CLOUDSDK_CONFIG"), args)
+}
+
+// scriptedHelperResponseIn serves the same responses for an explicit SDK
+// config, so in-process provider fakes share them without process state.
+func scriptedHelperResponseIn(config string, args []string) (string, int, bool) {
 	plain := make([]string, 0, len(args))
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "--") {
@@ -48,7 +54,7 @@ func scriptedHelperResponse(args []string) (string, int, bool) {
 		}
 		plain = append(plain, strings.ReplaceAll(arg, "/", "_"))
 	}
-	base := filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "responses", strings.Join(plain, "_"))
+	base := filepath.Join(config, "responses", strings.Join(plain, "_"))
 	// A response installed for one exact --parent value distinguishes listings
 	// that share positional arguments, such as tag bindings of two buckets.
 	for _, arg := range args {

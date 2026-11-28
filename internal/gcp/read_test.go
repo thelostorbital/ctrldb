@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,6 +50,7 @@ func TestMain(m *testing.M) {
 
 func TestReadClientObservesCompleteDeterministicHarnessPreflight(t *testing.T) {
 	client, sdkConfig := testReadClient(t, "valid", 5*time.Second)
+	emulation := attachGcloudEmulation(t, client, sdkConfig)
 	request := validHarnessReadRequest(t)
 	first, err := client.ObserveHarness(context.Background(), request)
 	if err != nil {
@@ -119,15 +121,18 @@ func TestReadClientObservesCompleteDeterministicHarnessPreflight(t *testing.T) {
 		t.Fatalf("CIDROverlaps() = %v, %v", overlap, err)
 	}
 
-	commands, err := os.ReadFile(filepath.Join(sdkConfig, "commands.log"))
-	if err != nil {
-		t.Fatalf("read command log: %v", err)
+	// Every provider request is a read through the official clients, and the
+	// field masks keep the nested arrays the parser needs to detect public
+	// ingress, NAT collisions and secondary-range overlap.
+	masks := ""
+	for _, sent := range emulation.sent() {
+		if sent.Method != http.MethodGet {
+			t.Fatalf("harness preflight sent %s %s", sent.Method, sent.URL.Path)
+		}
+		masks += sent.URL.Query().Get("fields") + "\n"
 	}
-	assertReadOnlyCommands(t, string(commands), request)
-	// Nested provider arrays must survive projection before the parser can
-	// detect public ingress, NAT collisions or secondary-range overlap.
-	for _, field := range []string{"secondaryIpRanges[].ipCidrRange", "nats[].name", "allowed[].IPProtocol", "allowed[].ports"} {
-		if !strings.Contains(string(commands), field) {
+	for _, field := range []string{"secondaryIpRanges(ipCidrRange)", "nats(name)", "allowed(IPProtocol,ports)"} {
+		if !strings.Contains(masks, field) {
 			t.Fatalf("inventory projection omits array traversal for %s", field)
 		}
 	}
@@ -521,15 +526,21 @@ func wrapScriptedSDKInfo(output string) string {
 }
 
 func readHelperResponse(args []string) (string, string, int) {
-	scenario := filepath.Base(os.Getenv("CLOUDSDK_CONFIG"))
+	return readHelperResponseIn(os.Getenv("CLOUDSDK_CONFIG"), args)
+}
+
+// readHelperResponseIn is the fixture gcloud for an explicit SDK config. The
+// scenario is the config directory name; each call is logged like a process.
+func readHelperResponseIn(config string, args []string) (string, string, int) {
+	scenario := filepath.Base(config)
 	stderr := ""
-	logPath := filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "commands.log")
+	logPath := filepath.Join(config, "commands.log")
 	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err == nil {
 		_, _ = fmt.Fprintln(log, strings.Join(args, " "))
 		_ = log.Close()
 	}
-	if output, exitCode, ok := scriptedHelperResponse(args); ok {
+	if output, exitCode, ok := scriptedHelperResponseIn(config, args); ok {
 		if scenario == "pitr-byte-diagnostics" {
 			stderr = "SYNTHETIC_PRIVATE_DIAGNOSTIC"
 		}
@@ -544,7 +555,7 @@ func readHelperResponse(args []string) (string, string, int) {
 	key := commandKey(args)
 	if scenario == "pitr-byte-stall" && len(args) >= 2 && args[0] == "storage" && args[1] == "cat" {
 		_, _ = io.WriteString(os.Stdout, "x")
-		_ = os.WriteFile(filepath.Join(os.Getenv("CLOUDSDK_CONFIG"), "byte-stream-started"), []byte("started"), 0600)
+		_ = os.WriteFile(filepath.Join(config, "byte-stream-started"), []byte("started"), 0600)
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}

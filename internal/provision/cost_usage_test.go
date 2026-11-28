@@ -4,7 +4,9 @@
 package provision
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -13,6 +15,92 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 )
+
+func TestPlanInfrastructureShapeProjectionPreservesPlanBoundaries(t *testing.T) {
+	r, seed := costUsageFixture(t, "e2-standard-2", false)
+	compiled, err := Compile(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := Parse(compiled.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, plan := range []Plan{compiled, imported} {
+		for _, seconds := range []int64{60, 3600, 31 * 24 * 3600} {
+			want, err := plan.InfrastructureUsage(r.Inventory, seconds, r.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := plan.InfrastructureUsageForShape(seed.MachineTypes[0], seconds, r.Now)
+			if err != nil || !slices.Equal(got, want) {
+				t.Fatal("shape projection changed reviewed quantities", got, want, err)
+			}
+			got[2].Usage.Capacity = 0
+			again, err := plan.InfrastructureUsageForShape(seed.MachineTypes[0], seconds, r.Now)
+			if err != nil || !slices.Equal(again, want) {
+				t.Fatal("returned projection changed the plan", err)
+			}
+		}
+	}
+	review, err := compiled.Review(r.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"before", "expired", "zero time", "short interval", "changed shape", "unsealed plan", "changed plan", "missing disks"} {
+		t.Run(fault, func(t *testing.T) {
+			plan, machine, seconds, at := compiled, seed.MachineTypes[0], int64(60), r.Now
+			switch fault {
+			case "before":
+				at = at.Add(-time.Nanosecond)
+			case "expired":
+				at = review.ExpiresAt
+			case "zero time":
+				at = time.Time{}
+			case "short interval":
+				seconds = 59
+			case "changed shape":
+				machine.MemoryMiB++
+			case "unsealed plan":
+				plan = Plan{encoded: compiled.JSON()}
+			case "changed plan":
+				plan.encoded = bytes.Clone(plan.encoded)
+				plan.encoded[0] = '!'
+			case "missing disks":
+				withoutImage := r
+				withoutImage.BootImage = nil
+				plan, err = Compile(withoutImage)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := plan.InfrastructureUsageForShape(machine, seconds, at); err == nil || len(got) != 0 {
+				t.Fatal("invalid projection returned quantities", fault, got, err)
+			}
+		})
+	}
+	// The shape-only projection relies on Compile/Parse binding these fields to
+	// the manifest. Rehashing a foreign shape or project cannot create that seal.
+	for _, fault := range []string{"machine", "zone", "project"} {
+		t.Run("import/"+fault, func(t *testing.T) {
+			var wire planWire
+			if err := json.Unmarshal(compiled.JSON(), &wire); err != nil {
+				t.Fatal(err)
+			}
+			switch fault {
+			case "machine":
+				wire.PricingShape.Name = "e2-standard-4"
+			case "zone":
+				wire.PricingShape.Zone = "us-central1-b"
+			case "project":
+				wire.Project = "other-project"
+			}
+			if _, err := Parse(rehashReview(t, wire)); err == nil {
+				t.Fatal("rehashed foreign projection accepted")
+			}
+		})
+	}
+}
 
 func costUsageFixture(t *testing.T, name string, shared bool) (Request, observation.Seed) {
 	t.Helper()

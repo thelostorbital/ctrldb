@@ -282,6 +282,10 @@ type DeploymentNetworkCreationEvidence struct{ document []byte }
 func (e DeploymentNetworkCreationEvidence) JSON() []byte { return bytes.Clone(e.document) }
 
 func (s *deploymentNetworkStep) creationEvidence(owner *DeploymentOwnership) (DeploymentNetworkCreationEvidence, error) {
+	return newDeploymentCustodyRead().network(s, owner)
+}
+
+func (s *deploymentNetworkStep) custodyEvidence(owner *DeploymentOwnership) (DeploymentNetworkCreationEvidence, error) {
 	if s == nil {
 		return DeploymentNetworkCreationEvidence{}, invalidBootstrapRecord("network creation unavailable")
 	}

@@ -175,20 +175,24 @@ func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent Deploym
 	return &deploymentNetworkResourceStep{diskPrior: disk, diskJSON: disk.JSON(), owner: owner, parent: parent, prior: prior, priorJSON: bytes.Clone(priorJSON), schema: schema, parentEvidence: parentEvidence, parentJSON: bytes.Clone(parentJSON), scope: scope, request: request, provider: provider, directory: directory, identity: identity, clock: clock, records: map[string]deploymentAdmissionFile{}}, nil
 }
 func (s *deploymentNetworkResourceStep) checkDirectory() error {
+	return s.checkDirectoryRead(newDeploymentCustodyRead())
+}
+
+func (s *deploymentNetworkResourceStep) checkDirectoryRead(read *deploymentCustodyRead) error {
 	if s.diskPrior.step != nil {
-		current := s.diskPrior.JSON()
+		current := read.disk(s.diskPrior.step)
 		if len(current) == 0 || !bytes.Equal(current, s.diskJSON) {
 			return invalidBootstrapRecord("original VM disk custody changed")
 		}
 	}
 
 	if s.prior != nil {
-		prior := s.prior.JSON()
+		prior := read.resource(s.prior)
 		if len(prior) == 0 || !bytes.Equal(prior, s.priorJSON) {
 			return invalidBootstrapRecord("original resource custody changed")
 		}
 	}
-	parent := s.parent.JSON()
+	parent := read.privateNetwork(s.parent)
 	if s.parent.owner != s.owner || len(parent) == 0 || !bytes.Equal(parent, s.parentJSON) {
 		return invalidBootstrapRecord("original network custody changed")
 	}
@@ -454,12 +458,16 @@ type DeploymentRouterEvidence struct {
 
 func (e DeploymentRouterEvidence) JSON() []byte { return e.step.JSON() }
 func (s *deploymentNetworkResourceStep) JSON() []byte {
+	return newDeploymentCustodyRead().resource(s)
+}
+
+func (s *deploymentNetworkResourceStep) custodyJSON(read *deploymentCustodyRead) []byte {
 	if s == nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.consumed || len(s.records) != 4 || s.checkDirectory() != nil {
+	if !s.consumed || len(s.records) != 4 || s.checkDirectoryRead(read) != nil {
 		return nil
 	}
 	records := make([]json.RawMessage, 0, 4)

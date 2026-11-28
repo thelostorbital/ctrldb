@@ -79,10 +79,14 @@ func detachDiskRequest(r provision.DiskCreationRequest) provision.DiskCreationRe
 	return r
 }
 func (s *deploymentDiskStep) checkDirectory() error {
+	return s.checkDirectoryRead(newDeploymentCustodyRead())
+}
+
+func (s *deploymentDiskStep) checkDirectoryRead(read *deploymentCustodyRead) error {
 	if s.firewall != nil {
-		prior := s.firewall.JSON()
+		prior := read.resource(s.firewall)
 		if s.prior != nil {
-			prior = s.prior.JSON()
+			prior = read.disk(s.prior)
 		}
 		if len(prior) == 0 || !bytes.Equal(prior, s.predecessorJSON) {
 			return invalidBootstrapRecord("original disk predecessor changed")
@@ -338,12 +342,16 @@ type DeploymentDiskEvidence struct{ step *deploymentDiskStep }
 
 func (e DeploymentDiskEvidence) JSON() []byte { return e.step.JSON() }
 func (s *deploymentDiskStep) JSON() []byte {
+	return newDeploymentCustodyRead().disk(s)
+}
+
+func (s *deploymentDiskStep) custodyJSON(read *deploymentCustodyRead) []byte {
 	if s == nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.completed || len(s.records) != 4 || s.checkDirectory() != nil {
+	if !s.completed || len(s.records) != 4 || s.checkDirectoryRead(read) != nil {
 		return nil
 	}
 	records := make([]json.RawMessage, 0, 4)

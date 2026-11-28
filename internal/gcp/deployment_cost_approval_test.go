@@ -40,6 +40,45 @@ func TestDeploymentCostApprovalRequiresCurrentOriginalPrices(t *testing.T) {
 	}
 }
 
+func TestDeploymentCostApprovalImportedConsentKeepsFreshnessBoundaries(t *testing.T) {
+	p, parts, _, at := deploymentCostPartsFixture(t, 2592000)
+	raw, err := parts.Review(p, 2592000, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := p.Review(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256(raw)
+	original, err := control.PrepareDeploymentCostApproval(p, "op-1111111111111111", r.Account, r.Project, r.DocumentSHA256, raw, hex.EncodeToString(h[:]), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := control.ParseDeploymentApproval(original.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := parts.ReviewApproval(original, 2592000, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exposed := imported.PlanJSON()
+	exposed[0] = '!'
+	got, err := parts.ReviewApproval(imported, 2592000, at)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatal("imported approval changed exact cost review", err)
+	}
+	for _, when := range []time.Time{time.Time{}, at.Add(-time.Nanosecond), imported.ValidUntil()} {
+		if got, err := parts.ReviewApproval(imported, 2592000, when); err == nil || len(got) != 0 {
+			t.Fatal("earlier successful review extended consent", when, err)
+		}
+	}
+	if got, err := (DeploymentCostComponents{}).ReviewApproval(imported, 2592000, at); err == nil || len(got) != 0 {
+		t.Fatal("imported consent minted current prices")
+	}
+}
+
 func TestDeploymentCostComparisonRejectsChangedAssumptionsAndHigherTotal(t *testing.T) {
 	p, parts, _, at := deploymentCostPartsFixture(t)
 	raw, err := parts.Review(p, 3600, at)

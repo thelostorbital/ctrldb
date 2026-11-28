@@ -166,7 +166,10 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 		refreshDuration := time.Since(refreshStarted)
 		previous, until = proof.ObservedAt, proof.ValidUntil
 		stage = "protection-or-activation-dispatch"
-		if c.dispatchNextProtection(ctx, authority, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
+		if dispatchErr := c.dispatchNextProtection(ctx, authority, until); dispatchErr != nil {
+			return ownershipFailureDiagnostic{OwnershipFailureStage(dispatchErr)}
+		}
+		if c.dispatchActivation(ctx, authority, until) != nil {
 			return errControllerOwnership
 		}
 		work.start(ctx, c.backupState)
@@ -217,7 +220,11 @@ func (out AdmissionExchangeOutcome) maintainOwnership(parent context.Context, au
 					return nil
 				}
 				stage = "protection-or-activation-dispatch"
-				if c.dispatchNextProtection(ctx, authority, until) != nil || c.dispatchActivation(ctx, authority, until) != nil {
+				if dispatchErr := c.dispatchNextProtection(ctx, authority, until); dispatchErr != nil {
+					timer.Stop()
+					return ownershipFailureDiagnostic{OwnershipFailureStage(dispatchErr)}
+				}
+				if c.dispatchActivation(ctx, authority, until) != nil {
 					timer.Stop()
 					return errControllerOwnership
 				}

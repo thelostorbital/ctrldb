@@ -65,7 +65,7 @@ func (p Plan) InfrastructureUsage(inventory observation.ProvisioningInventory, s
 	if wire.PricingShape != nil && machine != *wire.PricingShape {
 		return nil, rejected("cost projection machine shape differs from reviewed plan")
 	}
-	return p.infrastructureUsage(c, machine, seconds, at)
+	return infrastructureUsage(c.Project(), c.Zone(), machine, wire.DiskRequests, seconds)
 }
 
 // InfrastructureUsageForShape reprices a reviewed capacity projection against
@@ -77,40 +77,45 @@ func (p Plan) InfrastructureUsageForShape(machine observation.MachineType, secon
 	if err != nil || review.Validity != "current" || seconds < 60 || json.Unmarshal(p.encoded, &wire) != nil || wire.PricingShape == nil || machine != *wire.PricingShape {
 		return nil, rejected("cost refresh requires the exact reviewed machine shape")
 	}
-	document, err := config.DecodeManifest(wire.Manifest)
-	if err != nil {
-		return nil, err
-	}
-	c, err := config.ProvisioningConfigurationFromManifest(document)
-	if err != nil {
-		return nil, err
-	}
-	matches := pricedE2Machine.FindStringSubmatch(c.MachineType())
-	if len(matches) != 3 || machine.Name != c.MachineType() || machine.Zone != c.Zone() || machine.Deprecated || machine.SharedCPU || machine.MemoryMiB <= 0 {
+	// Compile and Parse bind PricingShape to the manifest's exact machine and
+	// zone, and Project to its project. Review above checks those same sealed
+	// bytes and the current window. Re-decoding the immutable manifest here
+	// provides no new observation; keep the pricing-specific checks below.
+	matches := pricedE2Machine.FindStringSubmatch(machine.Name)
+	if len(matches) != 3 || machine.Deprecated || machine.SharedCPU || machine.MemoryMiB <= 0 {
 		return nil, rejected("machine has no supported component pricing mapping")
 	}
 	cpus, _ := strconv.ParseInt(matches[2], 10, 64)
 	if machine.GuestCPUs != cpus {
 		return nil, rejected("machine pricing shape changed")
 	}
-	return p.infrastructureUsage(c, machine, seconds, at)
+	return infrastructureUsage(wire.Project, machine.Zone, machine, wire.DiskRequests, seconds)
 }
 
-func (p Plan) infrastructureUsage(c config.ProvisioningConfiguration, machine observation.MachineType, seconds int64, at time.Time) ([]PlannedInfrastructureUsage, error) {
+// Both callers checked the current sealed plan and decoded these requests in
+// this call. Reuse that decoding, not a prior call's validity or provider data.
+func infrastructureUsage(project, zone string, machine observation.MachineType, disks []DiskCreationRequest, seconds int64) ([]PlannedInfrastructureUsage, error) {
 	result := []PlannedInfrastructureUsage{
 		{"instance", pricing.InfrastructureUsage{Product: pricing.E2Core, Capacity: machine.GuestCPUs, CapacityUnit: "vCPU", Seconds: seconds}},
 		{"instance", pricing.InfrastructureUsage{Product: pricing.E2Memory, Capacity: machine.MemoryMiB, CapacityUnit: "MiB", Seconds: seconds}},
 	}
 	for _, id := range []string{"boot-disk", "data-disk"} {
-		disk, err := p.DiskRequest(id, at)
-		if err != nil {
-			return nil, err
+		var disk DiskCreationRequest
+		found := false
+		for _, request := range disks {
+			if request.ResourceID == id {
+				disk, found = request, true
+				break
+			}
+		}
+		if !found {
+			return nil, rejected("disk review missing")
 		}
 		var body diskInsertBody
-		if json.Unmarshal(disk.Body, &body) != nil || disk.Project != c.Project() || disk.Zone != c.Zone() {
+		if json.Unmarshal(disk.Body, &body) != nil || disk.Project != project || disk.Zone != zone {
 			return nil, rejected("cost projection disk scope")
 		}
-		prefix := "projects/" + c.Project() + "/zones/" + c.Zone() + "/diskTypes/"
+		prefix := "projects/" + project + "/zones/" + zone + "/diskTypes/"
 		if !strings.HasPrefix(body.Type, prefix) {
 			return nil, rejected("cost projection disk type scope")
 		}

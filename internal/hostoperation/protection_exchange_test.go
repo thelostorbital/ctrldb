@@ -451,8 +451,17 @@ func TestProtectionCommandsAreSerializedWhileOwnershipContinues(t *testing.T) {
 			// start from its durably recorded result unless testing its absence.
 			c.pitrRecorded = fault == "activation" || fault == "activation-failed" || fault == "activation-unbooted"
 			out := AdmissionExchangeOutcome{continuity: c}
-			if err := out.MaintainOwnership(ctx, a); (err == nil) != (fault == "activation") {
+			err := out.MaintainOwnership(ctx, a)
+			if (err == nil) != (fault == "activation") {
 				t.Fatal("completion reported without exactly one verified activation", err)
+			}
+			wantStage := map[string]string{
+				"signature": "protection-command", "wrong-config": "protection-command",
+				"expired": "protection-command", "intent-denied": "protection-intent",
+				"storage-legacy": "protection-command", "storage-out-of-order": "protection-command",
+			}[fault]
+			if wantStage != "" && (OwnershipFailureStage(err) != wantStage || !errors.Is(err, errControllerOwnership) || err.Error() != errControllerOwnership.Error()) {
+				t.Fatal("protection diagnostic lost at ownership boundary", OwnershipFailureStage(err), err)
 			}
 			<-done
 			close(commands)

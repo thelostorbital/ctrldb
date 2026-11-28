@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
-	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 // ReviewApproval compares original current provider results with an approved
@@ -20,7 +19,10 @@ func (parts DeploymentCostComponents) ReviewApproval(a control.DeploymentApprova
 	if !a.ValidAt(at) || a.CostReviewSHA256() == "" {
 		return fail()
 	}
-	p, err := provision.Parse(a.PlanJSON())
+	// Approval construction/import already validated this exact plan. The
+	// accessor checks its sealed consent binding; current approval and provider
+	// prices are still checked here on every review.
+	p, err := a.ReviewedPlan()
 	if err != nil {
 		return fail()
 	}

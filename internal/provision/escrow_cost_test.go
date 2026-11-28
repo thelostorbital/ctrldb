@@ -3,6 +3,8 @@
 package provision
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -29,6 +31,20 @@ func TestInitialDeploymentReplicaFloorIncludesApplicationSecrets(t *testing.T) {
 		}
 		if n, err := plan.InitialEscrowVersionReplicas(request.Now); err != nil || n != 4*regions {
 			t.Fatal("recovery-only API changed", n, err)
+		}
+		imported, err := Parse(plan.JSON())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := imported.InitialEscrowVersionReplicas(request.Now); err != nil || n != 4*regions {
+			t.Fatal("imported recovery replica count changed", n, err)
+		}
+		review, err := imported.Review(request.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := imported.InitialEscrowVersionReplicas(review.ExpiresAt); err == nil {
+			t.Fatal("prior successful projection extended imported plan")
 		}
 		for _, at := range []time.Time{{}, request.Now.Add(-time.Second), request.Now.Add(24 * time.Hour)} {
 			if _, err := plan.InitialDeploymentVersionReplicas(at); err == nil {
@@ -64,7 +80,7 @@ func TestInitialEscrowReplicaFloorRequiresCurrentReviewedSinks(t *testing.T) {
 			t.Fatal("noncurrent floor accepted")
 		}
 	}
-	for _, fault := range []string{"missing", "hash", "content"} {
+	for _, fault := range []string{"missing", "hash", "content", "secret-count", "replica-count"} {
 		var wire planWire
 		if json.Unmarshal(plan.JSON(), &wire) != nil {
 			t.Fatal("fixture")
@@ -76,6 +92,22 @@ func TestInitialEscrowReplicaFloorRequiresCurrentReviewedSinks(t *testing.T) {
 			wire.EscrowSHA256 = "invalid"
 		case "content":
 			wire.Escrow = json.RawMessage(`{}`)
+		case "secret-count", "replica-count":
+			var escrow map[string]json.RawMessage
+			if json.Unmarshal(wire.Escrow, &escrow) != nil {
+				t.Fatal("escrow fixture")
+			}
+			if fault == "secret-count" {
+				escrow["secrets"] = json.RawMessage(`[]`)
+			} else {
+				escrow["replicationRegions"] = json.RawMessage(`["us-central1","us-east1"]`)
+			}
+			wire.Escrow, err = json.Marshal(escrow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(wire.Escrow)
+			wire.EscrowSHA256 = hex.EncodeToString(digest[:])
 		}
 		raw, err := json.Marshal(wire)
 		if err != nil {
@@ -83,6 +115,14 @@ func TestInitialEscrowReplicaFloorRequiresCurrentReviewedSinks(t *testing.T) {
 		}
 		if _, err := (Plan{encoded: raw}).InitialEscrowVersionReplicas(request.Now); err == nil {
 			t.Fatal("tampered escrow cost accepted", fault)
+		}
+		changed := plan
+		changed.encoded = raw
+		if _, err := changed.InitialEscrowVersionReplicas(request.Now); err == nil {
+			t.Fatal("original seal accepted changed escrow", fault)
+		}
+		if _, err := Parse(rehashReview(t, wire)); err == nil {
+			t.Fatal("rehashing changed escrow bypassed manifest binding", fault)
 		}
 	}
 	request, _ = requestFixture(t)

@@ -161,6 +161,18 @@ func runPublicApplyHostFixture(t *testing.T, f deploymentApplySDKFixture, peer d
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	result, applyErr := f.Client.ApplyApprovedDeployment(ctx, f.Options)
+	if applyErr != nil {
+		// Report only existing fixed-stage diagnostics, never journal payloads.
+		t.Logf("apply ownership failure stage=%q parent=%v", hostoperation.OwnershipFailureStage(applyErr), ctx.Err())
+		journal := &deploymentWriteJournalFiles{directory: f.Options.Directory, prefix: "deployment-host-session-" + f.Options.Approval.Scope().OperationID}
+		var outcome struct {
+			Schema   string
+			Progress control.DeploymentHostSessionProgress
+		}
+		if raw, err := os.ReadFile(journal.path("outcome")); err == nil && json.Unmarshal(raw, &outcome) == nil && outcome.Schema == "DeploymentHostSessionOutcomeV1" {
+			t.Logf("apply session progress: %+v", outcome.Progress)
+		}
+	}
 	_ = listener.Close()
 	if served == nil {
 		t.Fatal("apply stopped before SSH", reached, applyErr)

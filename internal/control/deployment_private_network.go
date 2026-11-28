@@ -37,13 +37,13 @@ type DeploymentPrivateNetworkEvidence struct {
 	restore *deploymentSubnetStep
 }
 
-func (s *deploymentSubnetStep) creationJSON() []byte {
+func (s *deploymentSubnetStep) custodyJSON(read *deploymentCustodyRead) []byte {
 	if s == nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.consumed || s.checkDirectory() != nil || len(s.records) != 4 {
+	if !s.consumed || s.checkDirectoryRead(read) != nil || len(s.records) != 4 {
 		return nil
 	}
 	parts := make([]json.RawMessage, 0, 4)
@@ -67,11 +67,15 @@ func (s *deploymentSubnetStep) creationJSON() []byte {
 }
 
 func (e DeploymentPrivateNetworkEvidence) JSON() []byte {
+	return newDeploymentCustodyRead().privateNetwork(e)
+}
+
+func (e DeploymentPrivateNetworkEvidence) custodyJSON(read *deploymentCustodyRead) []byte {
 	if e.owner == nil || e.network == nil || e.subnet == nil || e.restore == nil {
 		return nil
 	}
-	parent, err := e.network.creationEvidence(e.owner)
-	primary, restore := e.subnet.creationJSON(), e.restore.creationJSON()
+	parent, err := read.network(e.network, e.owner)
+	primary, restore := read.subnet(e.subnet), read.subnet(e.restore)
 	if err != nil || len(primary) == 0 || len(restore) == 0 {
 		return nil
 	}

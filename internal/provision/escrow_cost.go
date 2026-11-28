@@ -4,12 +4,12 @@
 package provision
 
 import (
-	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"time"
 
-	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/host"
 )
 
@@ -27,19 +27,18 @@ func (p Plan) InitialEscrowVersionReplicas(at time.Time) (int64, error) {
 	if json.Unmarshal(p.encoded, &wire) != nil || len(wire.Escrow) == 0 {
 		return 0, rejected("escrow cost configuration unavailable")
 	}
-	doc, err := config.DecodeManifest(wire.Manifest)
-	if err != nil {
-		return 0, err
+	// Compile and Parse render this escrow from the validated manifest and
+	// bind its exact bytes into the sealed plan. Review above checks that seal
+	// and the current window; counting replicas needs no new manifest render.
+	var escrow struct {
+		Secrets            []host.EscrowSecret `json:"secrets"`
+		ReplicationRegions []string            `json:"replicationRegions"`
 	}
-	c, err := config.ProvisioningConfigurationFromManifest(doc)
-	if err != nil {
-		return 0, err
-	}
-	escrow, err := host.RenderProvisionedEscrow(c)
-	if err != nil || escrow.SHA256() != wire.EscrowSHA256 || !bytes.Equal(escrow.JSON(), wire.Escrow) {
+	digest := sha256.Sum256(wire.Escrow)
+	if json.Unmarshal(wire.Escrow, &escrow) != nil || hex.EncodeToString(digest[:]) != wire.EscrowSHA256 {
 		return 0, rejected("escrow cost differs from reviewed configuration")
 	}
-	secrets, regions := int64(len(escrow.Secrets())), int64(len(escrow.ReplicationRegions()))
+	secrets, regions := int64(len(escrow.Secrets)), int64(len(escrow.ReplicationRegions))
 	if secrets == 0 || regions == 0 || secrets > math.MaxInt64/regions {
 		return 0, rejected("escrow cost replica count unavailable")
 	}

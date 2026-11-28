@@ -53,7 +53,13 @@ type protectionResultEvent struct {
 
 // Called only by the single protocol writer, after the current ownership proof
 // is acknowledged. A host operation may remain in flight across many refreshes.
-func (c *controllerContinuity) dispatchNextProtection(parent context.Context, authority OwnershipExchangeAuthority, until time.Time) error {
+func (c *controllerContinuity) dispatchNextProtection(parent context.Context, authority OwnershipExchangeAuthority, until time.Time) (err error) {
+	stage := "protection-state"
+	defer func() {
+		if err != nil {
+			err = protectionDispatchFailure{stage}
+		}
+	}()
 	a, ok := authority.(ControllerProtectionAuthority)
 	kinds := c.kinds()
 	if !ok || !c.protectionReady || c.protectionPending != "" || c.protectionCompleted == len(kinds) {
@@ -65,8 +71,14 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 	kind := kinds[c.protectionCompleted]
 	ctx, cancel := context.WithDeadline(parent, until)
 	defer cancel()
+	defer func() {
+		if err != nil && ctx.Err() != nil {
+			stage = ownershipCancellationStage(ctx, stage)
+		}
+	}()
 	stop := context.AfterFunc(ctx, func() { _ = c.stream.Close() })
 	defer stop()
+	stage = "protection-issue"
 	document, signature, err := a.IssueProtection(ctx, kind)
 	if errors.Is(err, ErrProtectionPending) && len(document) == 0 && len(signature) == 0 && ctx.Err() == nil {
 		return nil
@@ -75,12 +87,19 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 		return errControllerChannel
 	}
 	document, signature = bytes.Clone(document), bytes.Clone(signature)
+	stage = "protection-command"
 	if c.verifyProtectionCommand(kind, document, signature, time.Now().UTC()) != nil {
 		return errControllerChannel
 	}
-	if a.BeforeProtection(ctx, kind, bytes.Clone(document), bytes.Clone(signature)) != nil || ctx.Err() != nil || c.verifyProtectionCommand(kind, document, signature, time.Now().UTC()) != nil {
+	stage = "protection-intent"
+	if a.BeforeProtection(ctx, kind, bytes.Clone(document), bytes.Clone(signature)) != nil || ctx.Err() != nil {
 		return errControllerChannel
 	}
+	stage = "protection-dispatch-command"
+	if c.verifyProtectionCommand(kind, document, signature, time.Now().UTC()) != nil {
+		return errControllerChannel
+	}
+	stage = "protection-permit"
 	switch kind {
 	case "escrow":
 		c.protectionEscrow, err = VerifyEscrowStepPermit(c.key, document, signature, time.Now().UTC())
@@ -98,10 +117,12 @@ func (c *controllerContinuity) dispatchNextProtection(parent context.Context, au
 	if err != nil {
 		return errControllerChannel
 	}
+	stage = "protection-write"
 	c.protectionPending = kind // Any partial write is uncertain; never dispatch again.
 	if writeSignedControllerFrame(c.stream, kind, document, signature) != nil || ctx.Err() != nil {
 		return errControllerChannel
 	}
+	stage = "protection-completion"
 	if !stop() || ctx.Err() != nil {
 		return errControllerChannel
 	}

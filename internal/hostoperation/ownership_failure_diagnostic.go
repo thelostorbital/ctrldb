@@ -38,5 +38,16 @@ func OwnershipFailureStage(err error) string {
 	if errors.As(err, &failure) {
 		return failure.stage
 	}
+	var dispatch protectionDispatchFailure
+	if errors.As(err, &dispatch) {
+		return dispatch.stage
+	}
 	return ""
 }
+
+// Keep the channel error contract at the dispatch boundary. Only a fixed local
+// stage crosses into the ownership diagnostic; authority error text is dropped.
+type protectionDispatchFailure struct{ stage string }
+
+func (e protectionDispatchFailure) Error() string { return errControllerChannel.Error() }
+func (e protectionDispatchFailure) Unwrap() error { return errControllerChannel }

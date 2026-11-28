@@ -90,22 +90,33 @@ func compareInstalledFile(ctx context.Context, root *os.Root, name string, expec
 	if err != nil || !os.SameFile(before, opened) || !hostfs.OwnedByCurrentUser(file) {
 		return errInstalledDrift
 	}
-	for offset := 0; offset < len(expected); {
-		chunk := buffer[:min(len(buffer), len(expected)-offset)]
-		if ctx.Err() != nil {
+	// Two complete passes inside one stat bracket. Modification times can be
+	// coarser than a write (a Linux kernel tick), so an in-place rewrite of
+	// bytes already compared may leave size and mtime unchanged; the second
+	// pass re-reads every byte after any change made during the first.
+	for pass := 0; pass < 2; pass++ {
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return errInstalledDrift
 		}
-		n, err := io.ReadFull(file, chunk)
-		if err != nil || n != len(chunk) || !bytes.Equal(chunk, expected[offset:offset+n]) {
+		for offset := 0; offset < len(expected); {
+			chunk := buffer[:min(len(buffer), len(expected)-offset)]
+			if ctx.Err() != nil {
+				return errInstalledDrift
+			}
+			n, err := io.ReadFull(file, chunk)
+			if err != nil || n != len(chunk) || !bytes.Equal(chunk, expected[offset:offset+n]) {
+				return errInstalledDrift
+			}
+			offset += n
+		}
+		// Exact EOF rejects growth, including growth after the initial size check.
+		if n, readErr := file.Read(buffer[:1]); n != 0 || readErr != io.EOF {
 			return errInstalledDrift
 		}
-		offset += n
 	}
-	// Exact EOF rejects growth, including growth after the initial size check.
-	n, readErr := file.Read(buffer[:1])
 	after, statErr := root.Lstat(name)
 	openedAfter, openedErr := file.Stat()
-	if ctx.Err() != nil || n != 0 || readErr != io.EOF || statErr != nil || openedErr != nil || !os.SameFile(before, after) || !os.SameFile(before, openedAfter) || !after.Mode().IsRegular() || !exactPermissions(after.Mode(), mode) || after.Size() != int64(len(expected)) || !before.ModTime().Equal(after.ModTime()) || !exactPermissions(openedAfter.Mode(), mode) || openedAfter.Size() != int64(len(expected)) || !before.ModTime().Equal(openedAfter.ModTime()) || !hostfs.OwnedByCurrentUser(file) {
+	if ctx.Err() != nil || statErr != nil || openedErr != nil || !os.SameFile(before, after) || !os.SameFile(before, openedAfter) || !after.Mode().IsRegular() || !exactPermissions(after.Mode(), mode) || after.Size() != int64(len(expected)) || !before.ModTime().Equal(after.ModTime()) || !exactPermissions(openedAfter.Mode(), mode) || openedAfter.Size() != int64(len(expected)) || !before.ModTime().Equal(openedAfter.ModTime()) || !hostfs.OwnedByCurrentUser(file) {
 		return errInstalledDrift
 	}
 	return nil

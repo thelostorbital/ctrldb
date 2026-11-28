@@ -1,0 +1,342 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// compositeGoogleFake is an in-process Google API provider for composite
+// workflow tests that run through the production ADC boundary. It serves the
+// same synthetic provider state file as the storage-factory SDK fixture, under
+// the same lock, so operations that are still SDK-backed and operations that
+// already use official Go clients observe one consistent provider.
+//
+// It never falls back: a request without a handler is recorded and answered
+// with HTTP 501, which production adapters treat as a provider failure.
+type compositeGoogleFake struct {
+	t       *testing.T
+	path    string
+	account string
+	project string
+	number  string
+	guardID string
+
+	mu        sync.Mutex
+	handlers  []compositeGoogleRoute
+	unhandled []string
+	calls     map[string]int
+	queries   []string
+}
+
+// compositeFakes finds a composite's fake from its provider state path, so
+// scenario checks can confirm which provider requests production sent.
+var compositeFakes sync.Map
+
+// compositeRequested reports whether production sent method+path (a
+// regular expression over host+path) with a query satisfying accept.
+func compositeRequested(path, method, pattern string, accept func(query string) bool) bool {
+	value, ok := compositeFakes.Load(path)
+	if !ok {
+		return false
+	}
+	f := value.(*compositeGoogleFake)
+	re := regexp.MustCompile("^" + pattern + "$")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, q := range f.queries {
+		request, query, _ := strings.Cut(q, "?")
+		m, target, _ := strings.Cut(request, " ")
+		if m == method && re.MatchString(target) && accept(query) {
+			return true
+		}
+	}
+	return false
+}
+
+type compositeGoogleRoute struct {
+	method string
+	host   *regexp.Regexp
+	path   *regexp.Regexp
+	serve  func(f *compositeGoogleFake, r *http.Request, match []string, state *storageFactorySDKState) (status int, body any, persist bool)
+}
+
+func newCompositeGoogleFake(t *testing.T, path, account, project, number string) *compositeGoogleFake {
+	t.Helper()
+	return &compositeGoogleFake{t: t, path: path, account: account, project: project, number: number, calls: map[string]int{}}
+}
+
+func (f *compositeGoogleFake) route(method, host, pattern string, serve func(*compositeGoogleFake, *http.Request, []string, *storageFactorySDKState) (int, any, bool)) {
+	// host is a pattern too, for location-specific endpoints.
+	f.handlers = append(f.handlers, compositeGoogleRoute{method, regexp.MustCompile("^" + strings.ReplaceAll(host, ".", `\.`) + "$"), regexp.MustCompile("^" + pattern + "$"), serve})
+}
+
+// reader returns an identity reader whose only network is this fake.
+func (f *compositeGoogleFake) reader(t *testing.T) *googleIdentityReader {
+	t.Helper()
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	t.Setenv("GOOGLE_CLOUD_QUOTA_PROJECT", "")
+	filename := filepath.Join(t.TempDir(), "adc.json")
+	adc := strings.Replace(identityADCFixture, `"example-project"`, `"`+f.project+`"`, 1)
+	if err := os.WriteFile(filename, []byte(adc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return &googleIdentityReader{filename: filename, base: f, closeIdle: func() {}}
+}
+
+func compositeJSON(status int, body any) *http.Response {
+	raw, _ := json.Marshal(body)
+	if s, ok := body.(string); ok {
+		raw = []byte(s)
+	}
+	if r, ok := body.(json.RawMessage); ok {
+		raw = r
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}, "Content-Length": []string{strconv.Itoa(len(raw))}}, ContentLength: int64(len(raw)), Body: io.NopCloser(strings.NewReader(string(raw)))}
+}
+
+func compositeGoogleError(status int, reason string) map[string]any {
+	return map[string]any{"error": map[string]any{"code": status, "message": reason, "status": http.StatusText(status)}}
+}
+
+// compositeMedia is an object download: raw bytes plus the generation
+// header Cloud Storage sends with media.
+type compositeMedia struct {
+	data       []byte
+	generation string
+}
+
+func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error) {
+	respond := func(status int, body any) (*http.Response, error) {
+		if media, ok := body.(compositeMedia); ok {
+			response := &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/octet-stream"}, "Content-Length": []string{strconv.Itoa(len(media.data))}, "X-Goog-Generation": []string{media.generation}}, ContentLength: int64(len(media.data)), Body: io.NopCloser(strings.NewReader(string(media.data))), Request: r}
+			return response, nil
+		}
+		response := compositeJSON(status, body)
+		response.Request = r
+		return response, nil
+	}
+	// The handshake is fixed: token refresh, verified user, project identity.
+	switch r.URL.Host {
+	case "oauth2.googleapis.com":
+		if r.Method == http.MethodPost && r.URL.Path == "/token" {
+			return respond(200, `{"access_token":"fictional-access","token_type":"Bearer","expires_in":3600}`)
+		}
+	case "www.googleapis.com":
+		if r.URL.Path == "/oauth2/v2/userinfo" && r.Header.Get("X-Goog-User-Project") == "" {
+			return respond(200, map[string]any{"email": f.account, "verified_email": true})
+		}
+	}
+	if r.Header.Get("Authorization") != "Bearer fictional-access" {
+		return respond(401, compositeGoogleError(401, "missing credentials"))
+	}
+	if r.URL.Host == "cloudresourcemanager.googleapis.com" && r.Method == http.MethodGet && r.URL.Path == "/v1/projects/"+f.project {
+		return respond(200, map[string]any{"projectId": f.project, "projectNumber": f.number, "lifecycleState": "ACTIVE"})
+	}
+	path := r.URL.Path
+	key := r.Method + " " + r.URL.Host + path
+	for _, h := range f.handlers {
+		if h.method != r.Method || !h.host.MatchString(r.URL.Host) {
+			continue
+		}
+		match := h.path.FindStringSubmatch(path)
+		if match == nil {
+			continue
+		}
+		unlock, err := lockStorageFactoryState(f.path)
+		if err != nil {
+			return respond(503, compositeGoogleError(503, "provider state busy"))
+		}
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil {
+			unlock()
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		status, body, persist := h.serve(f, r, match, &state)
+		if _, media := body.(compositeMedia); status == 200 && !media {
+			body = compositeProject(body, r.URL.Query().Get("fields"))
+		}
+		if persist {
+			raw, err = json.Marshal(state)
+			if err != nil || os.WriteFile(f.path, raw, 0600) != nil {
+				unlock()
+				return respond(500, compositeGoogleError(500, "provider state unwritable"))
+			}
+		}
+		unlock()
+		f.mu.Lock()
+		f.calls[key]++
+		f.queries = append(f.queries, key+"?"+r.URL.RawQuery)
+		f.mu.Unlock()
+		if os.Getenv("CTRLDB_COMPOSITE_FAKE_LOG") != "" {
+			f.t.Logf("composite fake: %s?%s -> %d", key, r.URL.RawQuery, status)
+		}
+		return respond(status, body)
+	}
+	f.mu.Lock()
+	f.unhandled = append(f.unhandled, key+"?"+r.URL.RawQuery)
+	f.mu.Unlock()
+	return respond(501, compositeGoogleError(501, "composite fake has no handler"))
+}
+
+// requireHandled fails the test when production sent a request this fake does
+// not model, listing each request shape once.
+func (f *compositeGoogleFake) requireHandled(t *testing.T) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.unhandled) > 0 {
+		seen := map[string]bool{}
+		var list []string
+		for _, u := range f.unhandled {
+			if !seen[u] {
+				seen[u] = true
+				list = append(list, u)
+			}
+		}
+		t.Errorf("composite fake received %d unmodelled request shapes:\n%s", len(list), strings.Join(list, "\n"))
+	}
+}
+
+// compositeProject applies a partial-response field mask the way Google APIs
+// do: only requested fields are returned. Nested masks such as
+// items(name,id) are applied recursively, to objects and to arrays of objects.
+func compositeProject(body any, mask string) any {
+	if mask == "" {
+		return body
+	}
+	var value any
+	switch b := body.(type) {
+	case string:
+		if json.Unmarshal([]byte(b), &value) != nil {
+			return body
+		}
+	default:
+		raw, err := json.Marshal(body)
+		if err != nil || json.Unmarshal(raw, &value) != nil {
+			return body
+		}
+	}
+	return compositeApplyMask(value, compositeParseMask(mask))
+}
+
+type compositeMask map[string]compositeMask
+
+func compositeParseMask(mask string) compositeMask {
+	out := compositeMask{}
+	depth, start := 0, 0
+	add := func(part string) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return
+		}
+		name, rest, nested := strings.Cut(part, "(")
+		var sub compositeMask
+		if nested {
+			sub = compositeParseMask(strings.TrimSuffix(rest, ")"))
+		}
+		// a/b paths select a nested field.
+		segments := strings.Split(name, "/")
+		node := out
+		for i, segment := range segments {
+			if i == len(segments)-1 {
+				if existing, ok := node[segment]; ok && existing != nil && sub != nil {
+					for k, v := range sub {
+						existing[k] = v
+					}
+				} else if !ok || sub == nil {
+					node[segment] = sub
+				}
+				break
+			}
+			if node[segment] == nil {
+				node[segment] = compositeMask{}
+			}
+			node = node[segment]
+		}
+	}
+	for i, c := range mask {
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				add(mask[start:i])
+				start = i + 1
+			}
+		}
+	}
+	add(mask[start:])
+	return out
+}
+
+func compositeApplyMask(value any, mask compositeMask) any {
+	if mask == nil {
+		return value
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, sub := range mask {
+			if field, ok := v[k]; ok {
+				out[k] = compositeApplyMask(field, sub)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i := range v {
+			out[i] = compositeApplyMask(v[i], mask)
+		}
+		return out
+	}
+	return value
+}
+
+// gcsTimestamp spells a fixture storage time as an RFC 3339 UTC timestamp with
+// at most six fractional digits, which every storage reader accepts (Cloud
+// Storage itself returns milliseconds). Microseconds keep the ordering of
+// fixture events that a slowed provider clock places microseconds apart.
+func gcsTimestamp(t time.Time) string {
+	return t.UTC().Truncate(time.Microsecond).Format("2006-01-02T15:04:05.000000Z")
+}
+
+// attachCompositeGoogle selects the production ADC boundary for a composite
+// fixture client. Troubleshooter pacing is disabled as in the SDK fixture,
+// which strips the quota prelude; pacing has its own tests.
+func attachCompositeGoogle(t *testing.T, c *ReadClient, path, account, project string) *compositeGoogleFake {
+	t.Helper()
+	fake := newCompositeGoogleFake(t, path, account, project, "123456789")
+	registerCompositeGoogleRoutes(fake)
+	// The deletion guard's identity is fixed when the composite starts; its
+	// current content always comes from the shared provider state.
+	if raw, err := os.ReadFile(path); err == nil {
+		var state storageFactorySDKState
+		var guard struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &state) == nil && json.Unmarshal(state.Guard, &guard) == nil {
+			fake.guardID = guard.Name[strings.LastIndex(guard.Name, "/")+1:]
+		}
+	}
+	compositeFakes.Store(path, fake)
+	t.Cleanup(func() { compositeFakes.Delete(path); fake.requireHandled(t) })
+	c.googleIdentity = fake.reader(t)
+	saved := sharedTroubleshooterPacer
+	sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: 1 << 20}
+	t.Cleanup(func() { sharedTroubleshooterPacer = saved })
+	return fake
+}

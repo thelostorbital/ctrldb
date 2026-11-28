@@ -104,7 +104,7 @@ func TestDeploymentRepricingRequiresNewPricesAndFreshExactShape(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(sdk, "responses"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	scriptResponse(t, sdk, "compute_machine-types_list", `[{"name":"e2-standard-2","zone":"projects/example-project/zones/us-central1-a","guestCpus":2,"memoryMb":8192,"isSharedCpu":false,"selfLink":"projects/example-project/zones/us-central1-a/machineTypes/e2-standard-2"}]`, 0)
+	scriptResponse(t, sdk, "compute_machine-types_list", `[{"name":"e2-standard-2","zone":"us-central1-a","guestCpus":2,"memoryMb":8192,"isSharedCpu":false,"selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/machineTypes/e2-standard-2"}]`, 0)
 	shape, err := c.observeDeploymentPricingShape(context.Background(), p, old.Infrastructure, now.Add(time.Minute))
 	if err != nil {
 		t.Fatal("current shape", err)
@@ -180,7 +180,7 @@ func TestDeploymentPriceRefreshGateThroughSDK(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			scriptResponse(t, sdk, "compute_machine-types_list", `[{"name":"e2-standard-2","zone":"projects/example-project/zones/us-central1-a","guestCpus":2,"memoryMb":8192,"isSharedCpu":false,"selfLink":"projects/example-project/zones/us-central1-a/machineTypes/e2-standard-2"}]`, 0)
+			scriptResponse(t, sdk, "compute_machine-types_list", `[{"name":"e2-standard-2","zone":"us-central1-a","guestCpus":2,"memoryMb":8192,"isSharedCpu":false,"selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/machineTypes/e2-standard-2"}]`, 0)
 			state := storageFactorySDKState{PricingPages: refreshedCostPages(t, parts), Fault: fault}
 			if fault == "higher-price" || fault == "lower-price" {
 				for service, raw := range state.PricingPages {

@@ -122,6 +122,11 @@ func verifyRouterFactory(t *testing.T, owner *approvedDeploymentOwnership, state
 				}
 			}
 		}
+		// Production reads the NAT inventory through the Compute client; the
+		// unprojected response is the full inventory.
+		if !seenNAT && compositeRequested(path, "GET", `compute\.googleapis\.com/compute/v1/projects/[a-z0-9-]+/regions/[a-z0-9-]+/routers/[0-9]+/getNatIpInfo`, func(query string) bool { return !strings.Contains(query, "fields=") }) {
+			seenNAT = true
+		}
 		if !seenNAT {
 			t.Fatal("NAT inventory not read")
 		}

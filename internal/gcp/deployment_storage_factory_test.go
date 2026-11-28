@@ -273,7 +273,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			if json.Unmarshal(state.Buckets[body.Name], &bucket) != nil {
 				exit(95)
 			}
-			now := state.now().Format(time.RFC3339Nano)
+			now := gcsTimestamp(state.now())
 			bucket["timeCreated"], bucket["updated"] = now, now
 			bucket["softDeletePolicy"].(map[string]any)["effectiveTime"] = now
 			state.Buckets[body.Name], _ = json.Marshal(bucket)
@@ -445,7 +445,7 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 		if state.RealClock || !state.WallStart.IsZero() {
 			created = state.now()
 		}
-		metadata := map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": generation, "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": created.Format(time.RFC3339Nano), "contentType": "application/json"}
+		metadata := map[string]any{"bucket": request.Bucket, "name": request.Object, "generation": generation, "metageneration": "1", "size": strconv.Itoa(len(request.Content)), "crc32c": checksum.CRC, "timeCreated": gcsTimestamp(created), "contentType": "application/json"}
 		if isLock {
 			growthControllerRetainLock(t, &state, metadata)
 			state.Lock = metadata
@@ -573,7 +573,7 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 			scriptResponse(t, sdk, "compute_addresses_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_disks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_instances_list", "[]", 0)
-			scriptResponse(t, sdk, "compute_machine-types_list", `[{"name":"e2-standard-2","zone":"projects/example-project/zones/us-central1-a","guestCpus":2,"memoryMb":8192,"isSharedCpu":false,"selfLink":"projects/example-project/zones/us-central1-a/machineTypes/e2-standard-2"}]`, 0)
+			scriptResponse(t, sdk, "compute_machine-types_list", `[{"name":"e2-standard-2","zone":"us-central1-a","guestCpus":2,"memoryMb":8192,"isSharedCpu":false,"selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/machineTypes/e2-standard-2"}]`, 0)
 			scriptResponse(t, sdk, "compute_operations_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_list", "[]", 0)
 			scriptResponse(t, sdk, "compute_networks_subnets_list", "[]", 0)
@@ -597,8 +597,8 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 				}
 				names = append(names, body.Name)
 				wire["name"], wire["labels"], wire["generation"], wire["metageneration"] = body.Name, body.Labels, strconv.Itoa(123456789+i), "1"
-				wire["timeCreated"], wire["updated"] = at.Format(time.RFC3339Nano), at.Format(time.RFC3339Nano)
-				wire["softDeletePolicy"] = map[string]any{"retentionDurationSeconds": body.SoftDeletePolicy.RetentionDurationSeconds, "effectiveTime": at.Format(time.RFC3339Nano)}
+				wire["timeCreated"], wire["updated"] = gcsTimestamp(at), gcsTimestamp(at)
+				wire["softDeletePolicy"] = map[string]any{"retentionDurationSeconds": body.SoftDeletePolicy.RetentionDurationSeconds, "effectiveTime": gcsTimestamp(at)}
 				state.Buckets[body.Name] = marshalAuditCustody(t, wire)
 				scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+body.Name, string(state.Buckets[body.Name]), 0)
 			}
@@ -610,6 +610,9 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 				t.Fatal("state")
 			}
 			runtime := installStorageFactorySDK(t, c, sdk, path)
+			// Production always selects explicit ADC: migrated operations use
+			// their Go clients against the same synthetic provider state.
+			attachCompositeGoogle(t, c, path, a.Scope().Account, a.Scope().Project)
 			local, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -1009,9 +1012,14 @@ func installStorageFactorySDK(t *testing.T, c *ReadClient, sdk, path string) sdk
 	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	info, _ := os.Stat(python)
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	scriptResponse(t, sdk, "info", string(marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})), 0)
+	root := filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))
+	scriptResponse(t, sdk, "info", string(marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": root}})), 0)
+	// Obtain the runtime through the same discovery production uses, so later
+	// rediscovery (identity snapshots) observes the identical interpreter.
+	runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
+	if err != nil || runtime.root != root || runtime.version != "586.0.0" {
+		t.Fatal("storage factory SDK runtime discovery", err)
+	}
 	return runtime
 }
 

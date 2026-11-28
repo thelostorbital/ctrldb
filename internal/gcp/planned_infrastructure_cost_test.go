@@ -59,7 +59,7 @@ func plannedCostFixtureWithExecutor(t *testing.T, withMetadata bool, executor *p
 	seed := observation.Seed{Account: request.Account, Project: cfg.Project(), Region: cfg.Region(), Zone: cfg.Zone(), GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy, ObservedAt: fixedClock(), ValidUntil: fixedClock().Add(5 * time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
 		Regions:      []observation.Region{{Name: cfg.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("regions/" + cfg.Region())}},
 		Zones:        []observation.Zone{{Name: cfg.Zone(), Region: cfg.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("zones/" + cfg.Zone())}},
-		MachineTypes: []observation.MachineType{{Name: cfg.MachineType(), Zone: cfg.Zone(), GuestCPUs: 2, MemoryMiB: 8192, ProviderID: provider("zones/" + cfg.Zone() + "/machineTypes/" + cfg.MachineType())}}}
+		MachineTypes: []observation.MachineType{{Name: cfg.MachineType(), Zone: cfg.Zone(), GuestCPUs: 2, MemoryMiB: 8192, ProviderID: "https://www.googleapis.com/compute/v1/projects/" + cfg.Project() + "/zones/" + cfg.Zone() + "/machineTypes/" + cfg.MachineType()}}}
 	for _, name := range observation.ProvisioningInventoryAPIs() {
 		seed.APIs = append(seed.APIs, observation.APIService{Name: name, State: observation.APIEnabled})
 	}

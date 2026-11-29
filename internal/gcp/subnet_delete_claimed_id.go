@@ -78,7 +78,13 @@ func (client *NetworkClient) deleteClaimedSubnetByID(ctx context.Context, item c
 	target := sdkSubnetDeleteIDTarget{Account: expected.command.account, Project: expected.command.project,
 		Region: expected.command.region, SubnetID: proof.IncarnationID, SubnetName: expected.resource.Name, RequestID: requestID}
 	dispatchedAt := client.clock().UTC()
-	raw, transportErr := boundary.deleteProvisionedSubnetByID(ctx, runtime, target)
+	var raw []byte
+	var transportErr error
+	if client.googleIdentity != nil {
+		raw, transportErr = client.googleIdentity.deleteSubnetByID(ctx, target)
+	} else {
+		raw, transportErr = boundary.deleteProvisionedSubnetByID(ctx, runtime, target)
+	}
 	receivedAt := client.clock().UTC()
 	submission, parseErr := parseSubnetDeletionSubmission(raw, target, dispatchedAt, receivedAt)
 	evidence := control.NetworkCleanupSubmission{DispatchedAt: dispatchedAt, ReceivedAt: receivedAt,

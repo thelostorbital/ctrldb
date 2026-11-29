@@ -74,7 +74,13 @@ func TestGoogleClaimedCleanupIdentity(t *testing.T) {
 						t.Fatal(err)
 					}
 					base, operations := selected.googleIdentity.base, 0
+					// The numeric delete itself uses the official client; the
+					// emulation answers it from the fixture's delete program.
+					deletes := &gcloudEmulation{t: t, config: sdk}
 					selected.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+						if req.URL.Host == "compute.googleapis.com" && req.Method == http.MethodDelete {
+							return deletes.RoundTrip(req)
+						}
 						if req.URL.Host != "compute.googleapis.com" {
 							return base.RoundTrip(req)
 						}

@@ -472,6 +472,49 @@ func (e *gcloudEmulation) serviceUsage(r *http.Request) (int, any, bool) {
 	return 0, nil, false
 }
 
+var (
+	networkDeletePath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/global/networks/([0-9]+)$`)
+	subnetDeletePath  = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/regions/([a-z0-9-]+)/subnetworks/([0-9]+)$`)
+)
+
+// numericDelete serves a numeric-ID network or subnet delete from the
+// fixture's legacy delete program with the closed-target fields the API
+// request carries (the subnet name is not part of the request). A failed
+// program is an unknown outcome (503). ok is false for other paths.
+func (e *gcloudEmulation) numericDelete(r *http.Request) (int, any, bool) {
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	requestID := r.URL.Query().Get("requestId")
+	var program string
+	var target []byte
+	var line string
+	if m := networkDeletePath.FindStringSubmatch(r.URL.EscapedPath()); m != nil {
+		program = networkDeleteIDProgram
+		target, _ = json.Marshal(sdkNetworkDeleteIDTarget{Account: account, Project: m[1], NetworkID: m[2], RequestID: requestID})
+		line = "compute networks delete " + m[2] + " --project=" + m[1]
+	} else if m := subnetDeletePath.FindStringSubmatch(r.URL.EscapedPath()); m != nil {
+		program = subnetDeleteIDProgram
+		target, _ = json.Marshal(sdkSubnetDeleteIDTarget{Account: account, Project: m[1], Region: m[2], SubnetID: m[3], RequestID: requestID})
+		line = "compute networks subnets delete " + m[3] + " --region=" + m[2] + " --project=" + m[1]
+	} else {
+		return 0, nil, false
+	}
+	if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString(line + " --account=" + account + "\n")
+		_ = f.Close()
+	}
+	out, ok, err := e.runFixtureProgram(r, program, target)
+	if !ok || err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	return 200, json.RawMessage(out), true
+}
+
 var diskResizePath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/zones/([a-z0-9-]+)/disks/([0-9]+)/resize$`)
 
 // diskResize serves a numeric-ID disk resize from the fixture's legacy resize
@@ -1065,6 +1108,11 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if m := diskResizePath.FindStringSubmatch(r.URL.EscapedPath()); m != nil && r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost {
 		return respond(e.diskResize(r, m[1], m[2], m[3]))
+	}
+	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodDelete {
+		if status, body, ok := e.numericDelete(r); ok {
+			return respond(status, body)
+		}
 	}
 	// Only the record reader's projection was served by the record-read program.
 	if m := objectMediaPath.FindStringSubmatch(r.URL.Path); m != nil && r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") != "media" && r.URL.Query().Get("fields") == recordMetadataFields {

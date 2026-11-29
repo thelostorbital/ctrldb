@@ -179,9 +179,9 @@ func (c *ReadClient) readRetentionStorage(ctx context.Context, runtime sdkRuntim
 		return retentionStorage{}, errRetention
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: 3 * time.Minute, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	result, err := c.boundary.runSDKRetentionStorage(ctx, request, runtime, target)
-	if err != nil || result.Stderr.String() != "" {
+	stdout, err := c.readRetentionStorageRaw(ctx, request, runtime, target)
+	if err != nil {
 		return retentionStorage{}, errRetention
 	}
-	return parseRetentionStorage(result.Stdout, target, c.clock().UTC())
+	return parseRetentionStorage(stdout, target, c.clock().UTC())
 }

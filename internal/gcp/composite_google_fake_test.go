@@ -242,6 +242,15 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 			return respond(status, body)
 		}
 	}
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("generation") == "" && strings.HasPrefix(r.URL.Path, "/storage/v1/b/") {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err == nil && json.Unmarshal(raw, &state) == nil && state.SDK != "" {
+			if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).storageInventoryRead(r, state.GrowthReadReplies); ok {
+				return respond(status, body)
+			}
+		}
+	}
 	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("generation") != "" && strings.HasPrefix(r.URL.Path, "/storage/v1/b/") && strings.Contains(r.URL.Path, "/o/") {
 		var state storageFactorySDKState
 		raw, err := os.ReadFile(f.path)

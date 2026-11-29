@@ -100,9 +100,9 @@ func (c *ReadClient) readGrowthStorage(ctx context.Context, runtime sdkRuntime, 
 		return growthStorageSnapshot{}, errGrowthAvailability
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: 3 * time.Minute, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	result, err := c.boundary.runSDKGrowthStorage(ctx, request, runtime, target)
-	if err != nil || result.Stderr.String() != "" {
+	stdout, err := c.readGrowthStorageRaw(ctx, request, runtime, target)
+	if err != nil {
 		return growthStorageSnapshot{}, errGrowthAvailability
 	}
-	return parseGrowthStorage(result.Stdout, target, c.clock().UTC())
+	return parseGrowthStorage(stdout, target, c.clock().UTC())
 }

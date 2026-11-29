@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -1380,6 +1381,13 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	if status, body, ok := e.monitoringInsert(r); ok {
 		return respond(status, body)
 	}
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("generation") == "" {
+		if state, ok := e.fixtureState(); ok {
+			if status, body, ok := e.storageInventoryRead(r, state.GrowthReadReplies); ok {
+				return respond(status, body)
+			}
+		}
+	}
 	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("generation") != "" {
 		if state, ok := e.fixtureState(); ok {
 			if status, body, ok := e.restoreObjectRead(r, state.GrowthReadReplies); ok {
@@ -2311,4 +2319,104 @@ func (e *gcloudEmulation) fixtureState() (storageFactorySDKState, bool) {
 	}
 	raw, err := os.ReadFile(string(path))
 	return state, err == nil && json.Unmarshal(raw, &state) == nil
+}
+
+// storageInventoryRead serves the official-client reads behind the growth
+// recovery listing and the retention inventory from the fixture's legacy
+// programs. The reply scripted for the bucket (and prefix) is found first;
+// the first listing request runs the program once with that closed target
+// (so read counts keep their meaning) and the other requests are rebuilt from
+// the same reply as the provider documents they summarize.
+func (e *gcloudEmulation) storageInventoryRead(r *http.Request, replies map[string]json.RawMessage) (int, any, bool) {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/storage/v1/b/")
+	if !ok {
+		return 0, nil, false
+	}
+	bucket, objectsPath := rest, false
+	if b, tail, cut := strings.Cut(rest, "/"); cut {
+		if tail != "o" {
+			return 0, nil, false
+		}
+		bucket, objectsPath = b, true
+	}
+	q := r.URL.Query()
+	growth := q.Get("fields") == growthBucketFields || q.Get("fields") == growthObjectFields
+	if !growth && q.Get("fields") != "" {
+		return 0, nil, false
+	}
+	var growthReply growthStorageSnapshot
+	var retentionReply retentionStorage
+	found := false
+	for _, raw := range replies {
+		if growth && json.Unmarshal(raw, &growthReply) == nil && growthReply.Schema == "GrowthRecoveryStorageV1" && growthReply.Bucket == bucket && (!objectsPath || growthReply.Prefix == q.Get("prefix")) {
+			found = true
+			break
+		}
+		if !growth && json.Unmarshal(raw, &retentionReply) == nil && retentionReply.Schema == "RetentionStorageV1" && retentionReply.Bucket == bucket {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return 0, nil, false
+	}
+	run := func(program string, target any, out any) bool {
+		encoded, _ := json.Marshal(target)
+		raw, ok, err := e.runFixtureProgram(r, program, encoded)
+		return ok && err == nil && json.Unmarshal(raw, out) == nil
+	}
+	if growth {
+		b := growthReply.BucketState
+		if !objectsPath {
+			return 200, map[string]any{"name": b.Name, "projectNumber": b.ProjectNumber, "generation": b.Generation, "metageneration": b.Metageneration, "timeCreated": b.CreatedAt}, true
+		}
+		if q.Get("versions") != "false" || q.Get("softDeleted") != "false" || q.Get("maxResults") != "1000" {
+			return 400, compositeGoogleError(400, "unreviewed growth listing"), true
+		}
+		var reply growthStorageSnapshot
+		if !run(sdkGrowthStorageProgram, growthReply.growthStorageTarget, &reply) {
+			return 503, compositeGoogleError(503, "fixture provider failure"), true
+		}
+		items := []any{}
+		for _, o := range reply.Objects {
+			items = append(items, map[string]any{"bucket": o.Bucket, "name": o.Name, "size": o.Size, "crc32c": o.CRC32C, "generation": o.Generation, "timeCreated": o.TimeCreated.Format(time.RFC3339Nano)})
+		}
+		return 200, map[string]any{"items": items}, true
+	}
+	b := retentionReply.BucketState
+	if !objectsPath {
+		raw := map[string]any{"name": b.Name, "generation": b.Generation, "projectNumber": b.ProjectNumber, "metageneration": b.Metageneration, "timeCreated": b.CreatedAt, "location": strings.ToUpper(b.Location), "storageClass": b.StorageClass, "versioning": map[string]any{"enabled": b.Versioning}, "softDeletePolicy": map[string]any{"retentionDurationSeconds": b.SoftDeleteSeconds}}
+		if b.RetentionPolicy != (retentionBucketPolicy{}) {
+			raw["retentionPolicy"] = b.RetentionPolicy
+		}
+		if b.ObjectRetentionEnabled {
+			raw["objectRetention"] = map[string]any{"mode": "Enabled"}
+		}
+		return 200, raw, true
+	}
+	soft := q.Get("softDeleted") == "true"
+	reply := retentionReply
+	if !soft {
+		// The live and noncurrent listing is the counted program read.
+		if !run(sdkRetentionStorageProgram, retentionReply.retentionStorageTarget, &reply) {
+			return 503, compositeGoogleError(503, "fixture provider failure"), true
+		}
+	}
+	items := []any{}
+	for _, o := range reply.Objects {
+		if (o.SoftDeleteTime != "") != soft {
+			continue
+		}
+		item := map[string]any{"bucket": bucket, "name": o.Name, "size": o.Size, "crc32c": o.CRC32C, "generation": o.Generation, "metageneration": o.Metageneration, "timeCreated": o.TimeCreated, "storageClass": o.StorageClass, "temporaryHold": o.TemporaryHold, "eventBasedHold": o.EventBasedHold}
+		for key, value := range map[string]string{"timeDeleted": o.TimeDeleted, "softDeleteTime": o.SoftDeleteTime, "hardDeleteTime": o.HardDeleteTime, "retentionExpirationTime": o.RetentionExpirationTime} {
+			if value != "" {
+				item[key] = value
+			}
+		}
+		if o.Retention != (retentionObjectPolicy{}) {
+			item["retention"] = o.Retention
+		}
+		items = append(items, item)
+	}
+	return 200, map[string]any{"kind": "storage#objects", "items": items}, true
 }

@@ -252,3 +252,17 @@ func (r *googleIdentityReader) insertAddress(ctx context.Context, target sdkAddr
 			return err
 		})
 }
+
+// insertDisk dispatches the reviewed disk insert once (request ID, no retry).
+func (r *googleIdentityReader) insertDisk(ctx context.Context, target sdkDiskInsertTarget) ([]byte, error) {
+	var disk compute.Disk
+	if !target.valid() || decodeReviewedBody(target.Body, &disk) != nil {
+		return nil, errGoogleComputeDelete
+	}
+	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
+		"/compute/v1/projects/"+target.Project+"/zones/"+target.Zone+"/disks", "DiskInsertFailureV1",
+		func(api *compute.Service) error {
+			_, err := api.Disks.Insert(target.Project, target.Zone, &disk).RequestId(target.RequestID).Context(ctx).Do()
+			return err
+		})
+}

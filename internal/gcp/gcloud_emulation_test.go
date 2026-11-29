@@ -591,6 +591,25 @@ func (e *gcloudEmulation) addressInsertNamed(r *http.Request, names map[string]s
 	return e.runInsertProgram(r, addressInsertProgram, target, "compute addresses create "+body.Name+" --region="+m[2]+" --account="+account+" --project="+m[1])
 }
 
+var diskInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/zones/([a-z0-9-]+)/disks$`)
+
+// diskInsert serves a disk insert from the fixture's legacy program with the
+// body in its canonical reviewed form. ok is false for other requests.
+func (e *gcloudEmulation) diskInsert(r *http.Request) (int, any, bool) {
+	m := diskInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "compute.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body provisionedDiskBody
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid disk"), true
+	}
+	canonical, _ := json.Marshal(body)
+	account := e.emulationAccount()
+	target, _ := json.Marshal(sdkDiskInsertTarget{Account: account, Project: m[1], Zone: m[2], RequestID: r.URL.Query().Get("requestId"), Body: canonical})
+	return e.runInsertProgram(r, diskInsertProgram, target, "compute disks create "+body.Name+" --zone="+m[2]+" --account="+account+" --project="+m[1])
+}
+
 var networkInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/global/networks$`)
 
 // networkInsert serves a network insert from the fixture's legacy insert
@@ -1325,6 +1344,9 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 		return respond(status, body)
 	}
 	if status, body, ok := e.subnetInsertNamed(r, ""); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.diskInsert(r); ok {
 		return respond(status, body)
 	}
 	if status, body, ok := e.routerInsertNamed(r, nil); ok {

@@ -81,7 +81,7 @@ func (r *googleIdentityReader) Read(ctx context.Context, target googleIdentityTa
 // exactly the credential object whose principal and project were verified.
 // Reloading ADC between verification and dispatch could select another user.
 func (r *googleIdentityReader) identityCredentials(ctx context.Context, target googleIdentityTarget) (*auth.Credentials, error) {
-	if r == nil || r.base == nil || r.closeIdle == nil || ctx == nil || ctx.Err() != nil {
+	if r == nil || r.base == nil || r.closeIdle == nil || !validGoogleRequestContext(ctx) {
 		return nil, googleIdentityFailure(ReadFailureInvalid)
 	}
 	if !iamHumanAccountPattern.MatchString(target.Account) || !runProjectPattern.MatchString(target.Project) ||
@@ -98,6 +98,9 @@ func (r *googleIdentityReader) identityCredentials(ctx context.Context, target g
 func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target googleIdentityTarget, creds *auth.Credentials) (googleProjectIdentity, error) {
 	fail := func(kind ReadFailureKind) (googleProjectIdentity, error) {
 		return googleProjectIdentity{}, googleIdentityFailure(kind)
+	}
+	if !validGoogleRequestContext(ctx) {
+		return fail(ReadFailureInvalid)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	makeClient := func(kind string) (*http.Client, error) {

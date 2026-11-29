@@ -67,6 +67,28 @@ func compositeRequested(path, method, pattern string, accept func(query string) 
 	return false
 }
 
+// compositeRequestCount counts the requests production sent for method+path
+// (a regular expression over host+path).
+func compositeRequestCount(path, method, pattern string) int {
+	value, ok := compositeFakes.Load(path)
+	if !ok {
+		return 0
+	}
+	f := value.(*compositeGoogleFake)
+	re := regexp.MustCompile("^" + pattern + "$")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, q := range f.queries {
+		request, _, _ := strings.Cut(q, "?")
+		m, target, _ := strings.Cut(request, " ")
+		if m == method && re.MatchString(target) {
+			count++
+		}
+	}
+	return count
+}
+
 type compositeGoogleRoute struct {
 	method string
 	host   *regexp.Regexp

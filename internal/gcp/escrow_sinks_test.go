@@ -76,6 +76,7 @@ func TestEscrowSinksReadTwiceAndRejectPartialEvidence(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			request, desired := escrowMetadataFixture(t)
 			client, sdk := testReadClient(t, "valid", 30*time.Second)
+			client.reuseIdentities()
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}

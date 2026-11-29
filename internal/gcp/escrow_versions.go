@@ -126,7 +126,7 @@ func (client *ReadClient) observeEscrowVersions(ctx context.Context, account str
 				return EscrowVersionObservation{}, errEscrowVersions
 			}
 			name := strings.TrimPrefix(target.Name, "projects/"+common.project+"/secrets/")
-			raw, err := client.run(ctx, "EscrowSecretVersions", globalArguments(common, "secrets", "versions", "list", name, "--format="+escrowVersionsProjection))
+			raw, err := client.readEscrowVersions(ctx, common, name)
 			if err != nil {
 				return EscrowVersionObservation{}, err
 			}

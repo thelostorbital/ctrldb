@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,6 +101,12 @@ func publishApplyEscrowVersions(sdk string, desired host.EscrowConfiguration, re
 func TestApplyApprovedDeploymentEscrowReadbackRefusalThroughSDK(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Format(time.RFC3339Nano))
 	runApprovedStorageFactoryWithApply(t, deploymentHostArtifacts(t), []string{"network-instance-access-install-volume-enroll"}, func(t *testing.T, f deploymentApplySDKFixture) {
+		// Escrow version listings: Go requests to the composite provider plus
+		// any legacy projected listings in the SDK command log.
+		versionReads := func() int {
+			log, _ := os.ReadFile(filepath.Join(f.State.SDK, "commands.log"))
+			return strings.Count(string(log), "--format="+escrowVersionsProjection) + compositeRequestCount(f.Path, http.MethodGet, `secretmanager\.googleapis\.com/v1/projects/[^/]+/secrets/[^/]+/versions`)
+		}
 		peer := func(conn net.Conn, server *ssh.ServerConfig, enrollment hostoperation.SessionEnrollmentInput) error {
 			// Let the controller observe the disabled version and retry the
 			// read once, then disconnect. No later host step may be issued.
@@ -120,8 +127,7 @@ func TestApplyApprovedDeploymentEscrowReadbackRefusalThroughSDK(t *testing.T) {
 						_ = conn.Close()
 						return
 					case <-ticker.C:
-						log, _ := os.ReadFile(filepath.Join(f.State.SDK, "commands.log"))
-						if strings.Count(string(log), "--format="+escrowVersionsProjection) >= 2 {
+						if versionReads() >= 2 {
 							readbackRefused.Store(true)
 							_ = conn.Close()
 							return
@@ -157,9 +163,8 @@ func TestApplyApprovedDeploymentEscrowReadbackRefusalThroughSDK(t *testing.T) {
 		if _, err := os.Stat(journal.path("escrow-versions")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("disabled version recorded verified", err)
 		}
-		commands, err := os.ReadFile(filepath.Join(f.State.SDK, "commands.log"))
-		if err != nil || strings.Count(string(commands), "--format="+escrowVersionsProjection) < 2 {
-			t.Fatal("independent escrow metadata read missing", err)
+		if versionReads() < 2 {
+			t.Fatal("independent escrow metadata read missing")
 		}
 	})
 }

@@ -72,7 +72,7 @@ func TestGoogleEscrowIAMRoleBracketsAndFreshness(t *testing.T) {
 					}
 				}
 				install(true)
-				calls := 0
+				calls, policyCalls := 0, 0
 				if transport == "google" {
 					user := strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid")
 					if fault == "identity" {
@@ -81,6 +81,23 @@ func TestGoogleEscrowIAMRoleBracketsAndFreshness(t *testing.T) {
 					identity, _ := identityReaderFixture(t, user, identityProjectFixture, 200)
 					base := identity.base
 					identity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+						if req.URL.Host == "secretmanager.googleapis.com" {
+							policyCalls++
+							matched := false
+							for _, target := range desired.Secrets() {
+								if req.URL.Path == "/v1/"+target.Name+":getIamPolicy" {
+									matched = true
+								}
+							}
+							if !matched || req.Method != "GET" || req.URL.Query().Get("options.requestedPolicyVersion") != "3" || policyCalls > 8 {
+								t.Fatal("wrong secret policy scope or retry")
+							}
+							raw := string(escrowTestJSON(t, escrowPolicyFixture(IAMCustomRoleName("example-project", desired.RoleID()), desired.WriterServiceAccount())))
+							if fault == "policy drift" && policyCalls > 4 {
+								raw = strings.ReplaceAll(raw, "c3ludGhldGlj", "Y2hhbmdlZA==")
+							}
+							return inheritedRoleHTTPResponse(req, raw, 200), nil
+						}
 						if req.URL.Host != "iam.googleapis.com" {
 							return base.RoundTrip(req)
 						}
@@ -118,14 +135,14 @@ func TestGoogleEscrowIAMRoleBracketsAndFreshness(t *testing.T) {
 					t.Fatal("unsafe IAM evidence accepted", fault)
 				}
 				delta := strings.Join(commandLog(t, sdk)[before:], "\n")
-				if transport == "google" && strings.Contains(delta, "iam roles describe") {
-					t.Fatal("legacy role fallback")
+				if transport == "google" && (strings.Contains(delta, "iam roles describe") || strings.Contains(delta, "secrets get-iam-policy")) {
+					t.Fatal("legacy role or policy fallback")
 				}
-				if fault == "none" && (strings.Count(delta, "secrets get-iam-policy ") != 8 || (transport == "google" && calls != 3) || (transport == "legacy" && strings.Count(delta, "iam roles describe ") != 3)) {
+				if fault == "none" && ((transport == "google" && (calls != 3 || policyCalls != 8)) || (transport == "legacy" && (strings.Count(delta, "iam roles describe ") != 3 || strings.Count(delta, "secrets get-iam-policy ") != 8))) {
 					t.Fatal("cached role/policy evidence escaped bracket")
 				}
-				if (fault == "canceled" || fault == "expired sinks" || fault == "identity") && calls != 0 {
-					t.Fatal("invalid input reached role provider")
+				if (fault == "canceled" || fault == "expired sinks" || fault == "identity") && (calls != 0 || policyCalls != 0) {
+					t.Fatal("invalid input reached role or policy provider")
 				}
 			})
 		}

@@ -75,7 +75,7 @@ func (client *ReadClient) ObserveEscrowSinks(ctx context.Context, account string
 			return EscrowSinkObservation{}, errEscrowSinks
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
+	ctx, cancel := context.WithTimeout(withFreshReads(ctx), client.evidenceTTL)
 	defer cancel()
 	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project()})
 	if err != nil {
@@ -88,7 +88,7 @@ func (client *ReadClient) ObserveEscrowSinks(ctx context.Context, account string
 				return EscrowSinkObservation{}, errEscrowSinks
 			}
 			name := strings.TrimPrefix(target.Name, "projects/"+c.Project()+"/secrets/")
-			raw, err := client.run(ctx, "EscrowSecretSink", globalArguments(common, "secrets", "describe", name, "--format=json"))
+			raw, err := client.readEscrowSecretMetadata(ctx, common, name)
 			if err != nil {
 				return EscrowSinkObservation{}, err
 			}

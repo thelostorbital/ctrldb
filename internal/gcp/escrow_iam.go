@@ -72,7 +72,7 @@ func (client *ReadClient) ObserveEscrowResourceIAM(ctx context.Context, account 
 				return EscrowResourceIAMObservation{}, errEscrowIAM
 			}
 			name := strings.TrimPrefix(target.Name, "projects/"+c.Project()+"/secrets/")
-			raw, err := client.run(ctx, "EscrowSecretIAM", globalArguments(common, "secrets", "get-iam-policy", name, "--format=json"))
+			raw, err := client.readEscrowSecretPolicy(ctx, common, name)
 			if err != nil {
 				return EscrowResourceIAMObservation{}, err
 			}

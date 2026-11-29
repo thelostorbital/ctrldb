@@ -349,7 +349,14 @@ func (p *approvedPrivateNetwork) InsertSubnet(ctx context.Context, r provision.N
 	}
 	p.stage = "subnet insert"
 	p.phase = "subnet-sent"
-	raw, err = p.owner.store.read.boundary.insertProvisionedSubnet(ctx, p.owner.store.runtime, p.subnetTarget)
+	if read := p.owner.store.read; read.googleIdentity != nil {
+		raw, err = read.googleIdentity.insertSubnet(ctx, p.subnetTarget)
+		if err != nil {
+			err = errSubnetInsert
+		}
+	} else {
+		raw, err = read.boundary.insertProvisionedSubnet(ctx, p.owner.store.runtime, p.subnetTarget)
+	}
 	p.subnetReply = bytes.Clone(raw)
 	return raw, err
 }

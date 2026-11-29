@@ -472,6 +472,125 @@ func (e *gcloudEmulation) serviceUsage(r *http.Request) (int, any, bool) {
 	return 0, nil, false
 }
 
+var subnetInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/regions/([a-z0-9-]+)/subnetworks$`)
+
+// subnetInsertNamed serves a subnet insert from the fixture's legacy program,
+// rebuilding the closed target: numeric parent ID from the request's network
+// link, the reviewed parent name link restored (when known) and the body in
+// its canonical reviewed form. ok is false for other requests.
+func (e *gcloudEmulation) subnetInsertNamed(r *http.Request, networkName string) (int, any, bool) {
+	m := subnetInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "compute.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body provisionedSubnetBody
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid subnet"), true
+	}
+	networkID := body.Network[strings.LastIndex(body.Network, "/")+1:]
+	if networkName != "" {
+		body.Network = "projects/" + m[1] + "/global/networks/" + networkName
+	}
+	canonical, _ := json.Marshal(body)
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	target, _ := json.Marshal(sdkSubnetInsertTarget{Account: account, Project: m[1], Region: m[2], RequestID: r.URL.Query().Get("requestId"), NetworkID: networkID, Body: canonical})
+	if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString("compute networks subnets create " + body.Name + " --region=" + m[2] + " --account=" + account + " --project=" + m[1] + "\n")
+		_ = f.Close()
+	}
+	out, ok, err := e.runFixtureProgram(r, subnetInsertProgram, target)
+	if !ok || err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	return 200, json.RawMessage(out), true
+}
+
+var (
+	routerInsertPath  = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/regions/([a-z0-9-]+)/routers$`)
+	addressInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/regions/([a-z0-9-]+)/addresses$`)
+)
+
+// emulationAccount is the fixture's selected account.
+func (e *gcloudEmulation) emulationAccount() string {
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			return rows[0].Account
+		}
+	}
+	return ""
+}
+
+// runInsertProgram logs and runs one legacy insert program for an emulated
+// insert; a failed program is an unknown outcome (503).
+func (e *gcloudEmulation) runInsertProgram(r *http.Request, program string, target []byte, line string) (int, any, bool) {
+	if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString(line + "\n")
+		_ = f.Close()
+	}
+	out, ok, err := e.runFixtureProgram(r, program, target)
+	if !ok || err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	return 200, json.RawMessage(out), true
+}
+
+// routerInsertNamed rebuilds the closed router target: numeric network and
+// NAT subnet IDs from the request links, their reviewed name links restored
+// from names (numeric ID to resource name), body in canonical reviewed form.
+func (e *gcloudEmulation) routerInsertNamed(r *http.Request, names map[string]string) (int, any, bool) {
+	m := routerInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "compute.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body provisionedRouterBody
+	if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.NATs) != 1 {
+		return 400, compositeGoogleError(400, "invalid router"), true
+	}
+	networkID := body.Network[strings.LastIndex(body.Network, "/")+1:]
+	if name := names[networkID]; name != "" {
+		body.Network = "projects/" + m[1] + "/global/networks/" + name
+	}
+	var subnetIDs []string
+	for i, subnet := range body.NATs[0].Subnets {
+		id := subnet.Name[strings.LastIndex(subnet.Name, "/")+1:]
+		subnetIDs = append(subnetIDs, id)
+		if name := names[id]; name != "" {
+			body.NATs[0].Subnets[i].Name = "projects/" + m[1] + "/regions/" + m[2] + "/subnetworks/" + name
+		}
+	}
+	canonical, _ := json.Marshal(body)
+	account := e.emulationAccount()
+	target, _ := json.Marshal(sdkRouterInsertTarget{Account: account, Project: m[1], Region: m[2], RequestID: r.URL.Query().Get("requestId"), NetworkID: networkID, SubnetIDs: subnetIDs, Body: canonical})
+	return e.runInsertProgram(r, routerInsertProgram, target, "compute routers create "+body.Name+" --region="+m[2]+" --account="+account+" --project="+m[1])
+}
+
+// addressInsertNamed rebuilds the closed address target the same way.
+func (e *gcloudEmulation) addressInsertNamed(r *http.Request, names map[string]string) (int, any, bool) {
+	m := addressInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "compute.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body provisionedAddressBody
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid address"), true
+	}
+	subnetID := body.Subnetwork[strings.LastIndex(body.Subnetwork, "/")+1:]
+	if name := names[subnetID]; name != "" {
+		body.Subnetwork = "projects/" + m[1] + "/regions/" + m[2] + "/subnetworks/" + name
+	}
+	canonical, _ := json.Marshal(body)
+	account := e.emulationAccount()
+	target, _ := json.Marshal(sdkAddressInsertTarget{Account: account, Project: m[1], Region: m[2], RequestID: r.URL.Query().Get("requestId"), SubnetID: subnetID, Body: canonical})
+	return e.runInsertProgram(r, addressInsertProgram, target, "compute addresses create "+body.Name+" --region="+m[2]+" --account="+account+" --project="+m[1])
+}
+
 var networkInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/global/networks$`)
 
 // networkInsert serves a network insert from the fixture's legacy insert
@@ -1203,6 +1322,15 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 		return respond(status, body)
 	}
 	if status, body, ok := e.networkInsert(r); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.subnetInsertNamed(r, ""); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.routerInsertNamed(r, nil); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.addressInsertNamed(r, nil); ok {
 		return respond(status, body)
 	}
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodDelete {

@@ -201,3 +201,54 @@ func (r *googleIdentityReader) computeInsert(ctx context.Context, identity googl
 	}
 	return bytes.Clone(transport.raw), nil
 }
+
+// insertSubnet dispatches the reviewed subnet insert once, attached to its
+// parent network by numeric ID as the legacy program did.
+func (r *googleIdentityReader) insertSubnet(ctx context.Context, target sdkSubnetInsertTarget) ([]byte, error) {
+	var subnet compute.Subnetwork
+	if !target.valid() || decodeReviewedBody(target.Body, &subnet) != nil {
+		return nil, errGoogleComputeDelete
+	}
+	subnet.Network = "projects/" + target.Project + "/global/networks/" + target.NetworkID
+	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
+		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/subnetworks", "SubnetInsertFailureV1",
+		func(api *compute.Service) error {
+			_, err := api.Subnetworks.Insert(target.Project, target.Region, &subnet).RequestId(target.RequestID).Context(ctx).Do()
+			return err
+		})
+}
+
+// insertRouter dispatches the reviewed router insert once, attached to its
+// network and NAT subnets by numeric ID as the legacy program did.
+func (r *googleIdentityReader) insertRouter(ctx context.Context, target sdkRouterInsertTarget) ([]byte, error) {
+	var router compute.Router
+	if !target.valid() || decodeReviewedBody(target.Body, &router) != nil || len(router.Nats) != 1 || len(router.Nats[0].Subnetworks) != len(target.SubnetIDs) {
+		return nil, errGoogleComputeDelete
+	}
+	router.Network = "projects/" + target.Project + "/global/networks/" + target.NetworkID
+	for i, subnet := range router.Nats[0].Subnetworks {
+		subnet.Name = "projects/" + target.Project + "/regions/" + target.Region + "/subnetworks/" + target.SubnetIDs[i]
+	}
+	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
+		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/routers", "RouterInsertFailureV1",
+		func(api *compute.Service) error {
+			_, err := api.Routers.Insert(target.Project, target.Region, &router).RequestId(target.RequestID).Context(ctx).Do()
+			return err
+		})
+}
+
+// insertAddress dispatches the reviewed internal address insert once,
+// attached to its subnet by numeric ID as the legacy program did.
+func (r *googleIdentityReader) insertAddress(ctx context.Context, target sdkAddressInsertTarget) ([]byte, error) {
+	var address compute.Address
+	if !target.valid() || decodeReviewedBody(target.Body, &address) != nil {
+		return nil, errGoogleComputeDelete
+	}
+	address.Subnetwork = "projects/" + target.Project + "/regions/" + target.Region + "/subnetworks/" + target.SubnetID
+	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
+		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/addresses", "AddressInsertFailureV1",
+		func(api *compute.Service) error {
+			_, err := api.Addresses.Insert(target.Project, target.Region, &address).RequestId(target.RequestID).Context(ctx).Do()
+			return err
+		})
+}

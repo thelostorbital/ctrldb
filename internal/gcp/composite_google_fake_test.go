@@ -5,9 +5,11 @@ package gcp
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -162,6 +164,49 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 		f.calls[r.Method+" "+r.URL.Host+"/upload/storage/v1/b/{bucket}/o"]++
 		f.mu.Unlock()
 		return respond((&gcloudEmulation{t: f.t, config: state.SDK}).objectUpload(r))
+	}
+	// Router and address inserts run the SDK fixture's own insert programs;
+	// the numeric links are mapped back to the reviewed resource names.
+	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/routers") || strings.HasSuffix(r.URL.Path, "/addresses")) {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		names := map[string]string{}
+		for _, resource := range []map[string]any{state.Network, state.Subnet, state.RestoreSubnet} {
+			if resource != nil {
+				if name, _ := resource["name"].(string); name != "" {
+					names[fmt.Sprint(resource["id"])] = name
+				}
+			}
+		}
+		e := &gcloudEmulation{t: f.t, config: state.SDK}
+		status, body, ok := e.routerInsertNamed(r, names)
+		if !ok {
+			status, body, ok = e.addressInsertNamed(r, names)
+		}
+		if ok {
+			f.mu.Lock()
+			f.calls["POST compute.googleapis.com/regions/"+path.Base(r.URL.Path)]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
+	// Subnet inserts run the SDK fixture's own insert program on the same state.
+	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/subnetworks") {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		name, _ := state.Network["name"].(string)
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).subnetInsertNamed(r, name); ok {
+			f.mu.Lock()
+			f.calls["POST compute.googleapis.com/regions/subnetworks"]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
 	}
 	// Network inserts run the SDK fixture's own insert program on the same state.
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/global/networks") {

@@ -239,7 +239,11 @@ func (p *approvedPrivateNetwork) InsertHostMetrics(ctx context.Context, r provis
 		}
 	}
 	p.phase, p.stage = r.ResourceID+"-sent", r.ResourceID+" single dispatch"
-	raw, err = p.owner.store.read.boundary.insertHostAccess(ctx, p.owner.store.runtime, s.target)
+	if c := p.owner.store.read; c.googleIdentity != nil {
+		raw, err = c.googleIdentity.insertHostAccess(ctx, s.target)
+	} else {
+		raw, err = c.boundary.insertHostAccess(ctx, p.owner.store.runtime, s.target)
+	}
 	s.response = bytes.Clone(raw)
 	return raw, err
 }

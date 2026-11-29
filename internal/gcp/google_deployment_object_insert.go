@@ -98,7 +98,9 @@ var errGoogleDeploymentObjectCredentials = errors.New("deployment object write c
 // for the fixed field projection, or the closed failure diagnostic with an
 // error when the outcome is unknown. It never retries; the caller journals
 // intent before and the returned bytes after.
-func (r *googleIdentityReader) insertDeploymentObject(ctx context.Context, data []byte) ([]byte, error) {
+// mutation is the dependency-check kind the legacy transport noted for this
+// object (lock, or control for policy seeds and the audit owner).
+func (r *googleIdentityReader) insertDeploymentObject(ctx context.Context, data []byte, mutation string) ([]byte, error) {
 	w, err := parseDeploymentObjectWrite(data)
 	if err != nil || ctx == nil || ctx.Err() != nil {
 		return nil, errDeploymentLockInsert
@@ -130,6 +132,7 @@ func (r *googleIdentityReader) insertDeploymentObject(ctx context.Context, data 
 		IfGenerationMatch(int64(w.ExpectedGeneration)).
 		Media(bytes.NewReader(w.Content), googleapi.ContentType("application/json"), googleapi.ChunkSize(0)).
 		Fields(googleapi.Field(deploymentObjectWriteFields)).Context(ctx)
+	noteProviderMutation(mutation)
 	_, err = call.Do()
 	if raw := transport.response(); err == nil && len(raw) > 0 {
 		return raw, nil
@@ -220,7 +223,7 @@ func (c *ReadClient) insertDeploymentLock(ctx context.Context, runtime sdkRuntim
 	if err != nil {
 		return nil, errDeploymentLockInsert
 	}
-	return c.googleIdentity.insertDeploymentObject(ctx, data)
+	return c.googleIdentity.insertDeploymentObject(ctx, data, "lock")
 }
 
 func (c *ReadClient) insertDeploymentPolicy(ctx context.Context, runtime sdkRuntime, target sdkDeploymentPolicyInsertTarget, at time.Time) ([]byte, error) {
@@ -234,7 +237,7 @@ func (c *ReadClient) insertDeploymentPolicy(ctx context.Context, runtime sdkRunt
 	if err != nil {
 		return nil, errDeploymentPolicyInsert
 	}
-	raw, err := c.googleIdentity.insertDeploymentObject(ctx, data)
+	raw, err := c.googleIdentity.insertDeploymentObject(ctx, data, "control")
 	if err != nil {
 		return raw, errDeploymentPolicyInsert
 	}
@@ -252,7 +255,7 @@ func (c *ReadClient) insertDeploymentAuditOwner(ctx context.Context, runtime sdk
 	if err != nil {
 		return nil, errDeploymentAuditOwnerInsert
 	}
-	raw, err := c.googleIdentity.insertDeploymentObject(ctx, data)
+	raw, err := c.googleIdentity.insertDeploymentObject(ctx, data, "control")
 	if err != nil {
 		return raw, errDeploymentAuditOwnerInsert
 	}

@@ -544,7 +544,14 @@ func (p *approvedPrivateNetwork) InsertEscrow(ctx context.Context, r provision.R
 		return nil, errDeploymentEscrow
 	}
 	p.phase, p.stage = r.ResourceID+"-sent", r.ResourceID+" single dispatch"
-	raw, err = p.owner.store.read.boundary.insertEscrow(ctx, p.owner.store.runtime, s.target)
+	if c := p.owner.store.read; c.googleIdentity != nil {
+		raw, err = c.googleIdentity.insertEscrow(ctx, s.target)
+		if err != nil {
+			err = errDeploymentEscrow
+		}
+	} else {
+		raw, err = c.boundary.insertEscrow(ctx, p.owner.store.runtime, s.target)
+	}
 	s.response = bytes.Clone(raw)
 	return raw, err
 }

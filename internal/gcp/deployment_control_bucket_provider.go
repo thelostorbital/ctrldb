@@ -138,7 +138,13 @@ func (p *deploymentControlBucketProvider) InsertControlBucket(ctx context.Contex
 	}
 	call, cancel := context.WithTimeout(ctx, until.Sub(p.dispatched))
 	defer cancel()
-	response, err := p.election.read.boundary.insertProvisionedControlBucket(call, p.election.runtime, p.target)
+	var response []byte
+	var err error
+	if c := p.election.read; c.googleIdentity != nil {
+		response, err = c.googleIdentity.insertReviewedBucket(call, p.target, "2592000", "ControlBucketInsertFailureV1")
+	} else {
+		response, err = c.boundary.insertProvisionedControlBucket(call, p.election.runtime, p.target)
+	}
 	p.response = bytes.Clone(response)
 	p.received = p.election.read.clock().UTC()
 	if err != nil || call.Err() != nil || p.received.Before(p.dispatched) || !p.received.Before(until) || !p.fresh(call) || p.last.Before(p.received) || len(response) == 0 || len(response) > 64<<10 {

@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
 // gcloudEmulation serves official Google API requests from the fixture gcloud
@@ -1355,6 +1357,24 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	if status, body, ok := e.addressInsertNamed(r, nil); ok {
 		return respond(status, body)
 	}
+	if status, body, ok := e.instanceInsertNamed(r, nil); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.identityInsert(r); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.reviewedBucketInsert(r); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.backupStorageInsert(r, ""); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.escrowInsert(r); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.hostAccessBinding(r); ok {
+		return respond(status, body)
+	}
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodDelete {
 		if status, body, ok := e.numericDelete(r); ok {
 			return respond(status, body)
@@ -1688,4 +1708,374 @@ func zonalSettings(output []byte) (any, error) {
 // (readiness row G1.10); their "google" siblings cover the production path.
 func legacyTransport(c *ReadClient) {
 	c.googleIdentity = nil
+}
+
+// reviewedInstanceBody mirrors the closed reviewed VM body
+// (provision.instanceInsertBody) so the emulation can restore its canonical
+// form, which the legacy program and fixture validate byte for byte.
+type reviewedInstanceBody struct {
+	Name               string            `json:"name"`
+	MachineType        string            `json:"machineType"`
+	CanIPForward       bool              `json:"canIpForward"`
+	DeletionProtection bool              `json:"deletionProtection"`
+	Labels             map[string]string `json:"labels"`
+	Tags               struct {
+		Items []string `json:"items"`
+	} `json:"tags"`
+	Disks []struct {
+		Source     string `json:"source"`
+		DeviceName string `json:"deviceName"`
+		Boot       bool   `json:"boot"`
+		AutoDelete bool   `json:"autoDelete"`
+		Type       string `json:"type"`
+		Mode       string `json:"mode"`
+		Interface  string `json:"interface"`
+	} `json:"disks"`
+	NetworkInterfaces []struct {
+		Network       string            `json:"network"`
+		Subnetwork    string            `json:"subnetwork"`
+		NetworkIP     string            `json:"networkIP"`
+		StackType     string            `json:"stackType"`
+		AccessConfigs []json.RawMessage `json:"accessConfigs"`
+	} `json:"networkInterfaces"`
+	Metadata struct {
+		Items []struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		} `json:"items"`
+	} `json:"metadata"`
+	ServiceAccounts []struct {
+		Email  string   `json:"email"`
+		Scopes []string `json:"scopes"`
+	} `json:"serviceAccounts"`
+	Scheduling struct {
+		AutomaticRestart  bool   `json:"automaticRestart"`
+		OnHostMaintenance string `json:"onHostMaintenance"`
+		Preemptible       bool   `json:"preemptible"`
+		ProvisioningModel string `json:"provisioningModel"`
+	} `json:"scheduling"`
+	ShieldedInstanceConfig struct {
+		SecureBoot bool `json:"enableSecureBoot"`
+		VTPM       bool `json:"enableVtpm"`
+		Integrity  bool `json:"enableIntegrityMonitoring"`
+	} `json:"shieldedInstanceConfig"`
+	ReservationAffinity struct {
+		ConsumeReservationType string `json:"consumeReservationType"`
+	} `json:"reservationAffinity"`
+}
+
+var instanceInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/zones/([a-z0-9-]+)/instances$`)
+
+// instanceInsertNamed rebuilds the closed VM target: numeric disk, network
+// and subnet IDs from the request links (when the links are numeric), their
+// reviewed name links restored from names, body in canonical reviewed form.
+func (e *gcloudEmulation) instanceInsertNamed(r *http.Request, names map[string]string) (int, any, bool) {
+	m := instanceInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "compute.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body reviewedInstanceBody
+	if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Disks) != 2 || len(body.NetworkInterfaces) != 1 {
+		return 400, compositeGoogleError(400, "invalid instance"), true
+	}
+	last := func(link string) string { return link[strings.LastIndex(link, "/")+1:] }
+	restore := func(link string) (string, string) {
+		id := last(link)
+		if !validNetworkID(id) {
+			return link, ""
+		}
+		if name := names[id]; name != "" {
+			return link[:strings.LastIndex(link, "/")+1] + name, id
+		}
+		return link, id
+	}
+	nic := &body.NetworkInterfaces[0]
+	var target sdkInstanceInsertTarget
+	body.Disks[0].Source, target.BootDiskID = restore(body.Disks[0].Source)
+	body.Disks[1].Source, target.DataDiskID = restore(body.Disks[1].Source)
+	nic.Network, target.NetworkID = restore(nic.Network)
+	nic.Subnetwork, target.SubnetID = restore(nic.Subnetwork)
+	if nic.AccessConfigs == nil {
+		nic.AccessConfigs = []json.RawMessage{}
+	}
+	target.Body, _ = json.Marshal(body)
+	target.Account, target.Project, target.Zone, target.RequestID = e.emulationAccount(), m[1], m[2], r.URL.Query().Get("requestId")
+	raw, _ := json.Marshal(target)
+	return e.runInsertProgram(r, instanceInsertProgram, raw, "compute instances create "+body.Name+" --zone="+m[2]+" --account="+target.Account+" --project="+m[1])
+}
+
+var identityInsertPath = regexp.MustCompile(`^/v1/projects/([a-z0-9-]+)/serviceAccounts$`)
+
+// identityInsert serves a keyless service-account create from the fixture's
+// legacy program. The API carries no request ID and the program never sent
+// one, so the closed target gets a fixed placeholder; the resource ID comes
+// from the reviewed display name.
+func (e *gcloudEmulation) identityInsert(r *http.Request) (int, any, bool) {
+	m := identityInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "iam.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body provisionedIdentityBody
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid identity"), true
+	}
+	canonical, _ := json.Marshal(body)
+	account := e.emulationAccount()
+	target, _ := json.Marshal(sdkIdentityInsertTarget{Account: account, Project: m[1], ResourceID: strings.TrimPrefix(body.ServiceAccount.DisplayName, "CtrlDB "), RequestID: "00000000-0000-4000-8000-000000000000", Body: canonical})
+	return e.runInsertProgram(r, identityInsertProgram, target, "iam service-accounts create "+body.AccountID+" --account="+account+" --project="+m[1])
+}
+
+// reviewedBucketInsert serves a control or audit bucket insert from the
+// fixture's legacy program with the body in its canonical reviewed form.
+func (e *gcloudEmulation) reviewedBucketInsert(r *http.Request) (int, any, bool) {
+	query := r.URL.Query()
+	if r.URL.Host != "storage.googleapis.com" || r.Method != http.MethodPost || r.URL.EscapedPath() != "/storage/v1/b" || query.Get("fields") != reviewedBucketInsertFields {
+		return 0, nil, false
+	}
+	if query.Get("enableObjectRetention") != "false" {
+		return 400, compositeGoogleError(400, "unreviewed bucket insert"), true
+	}
+	var body provisionedControlBucketBody
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid bucket"), true
+	}
+	canonical, _ := json.Marshal(body)
+	account := e.emulationAccount()
+	target, _ := json.Marshal(sdkControlBucketInsertTarget{Account: account, Project: query.Get("project"), Body: canonical})
+	return e.runInsertProgram(r, controlBucketInsertProgram, target, "storage buckets create gs://"+body.Name+" --account="+account+" --project="+query.Get("project"))
+}
+
+// backupStorageRoute reports whether r addresses one of the protected
+// backup storage mutations (decided before the body is read).
+func backupStorageRoute(r *http.Request) bool {
+	path := r.URL.EscapedPath()
+	switch r.Method {
+	case http.MethodPost:
+		return r.URL.Host == "cloudresourcemanager.googleapis.com" && (path == "/v3/tagKeys" || path == "/v3/tagValues") ||
+			backupTagBindingHost.MatchString(r.URL.Host) && path == "/v3/tagBindings" ||
+			r.URL.Host == "storage.googleapis.com" && path == "/storage/v1/b" && r.URL.Query().Get("fields") == backupBucketInsertFields ||
+			r.URL.Host == "iam.googleapis.com" && strings.HasPrefix(r.URL.Path, "/v2/policies/") && strings.HasSuffix(r.URL.Path, "/denypolicies")
+	case http.MethodPut:
+		return r.URL.Host == "storage.googleapis.com" && strings.HasPrefix(path, "/storage/v1/b/") && strings.HasSuffix(path, "/iam")
+	}
+	return false
+}
+
+var backupTagBindingHost = regexp.MustCompile(`^([a-z]+(?:-[a-z]+)+[0-9]+)-cloudresourcemanager\.googleapis\.com$`)
+
+// backupStorageInsert serves one protected backup storage mutation from the
+// fixture's legacy program. The closed target is rebuilt from the request:
+// the kind from the addressed collection and the reviewed body (the DR tag
+// value is drTagValue), the binding location from the regional host, the
+// deny parent from the path. The legacy program never sent a request ID, so
+// the target gets a fixed placeholder. ok is false for other requests.
+func (e *gcloudEmulation) backupStorageInsert(r *http.Request, drTagValue string) (int, any, bool) {
+	if r.Method != http.MethodPost && r.Method != http.MethodPut {
+		return 0, nil, false
+	}
+	query := r.URL.Query()
+	path := r.URL.EscapedPath()
+	if !backupStorageRoute(r) {
+		return 0, nil, false
+	}
+	target := sdkBackupStorageTarget{Project: r.Header.Get("X-Goog-User-Project"), RequestID: "00000000-0000-4000-8000-000000000000"}
+	raw, err := io.ReadAll(r.Body)
+	var body map[string]any
+	if err != nil || json.Unmarshal(raw, &body) != nil {
+		return 400, compositeGoogleError(400, "invalid backup storage body"), true
+	}
+	switch {
+	case r.Method == http.MethodPost && r.URL.Host == "cloudresourcemanager.googleapis.com" && path == "/v3/tagKeys":
+		target.Kind = "backup-tag-key"
+	case r.Method == http.MethodPost && r.URL.Host == "cloudresourcemanager.googleapis.com" && path == "/v3/tagValues":
+		target.Kind = "backup-tag-home"
+		if body["shortName"] == "permanent-dr" {
+			target.Kind = "backup-tag-dr"
+		}
+	case r.Method == http.MethodPost && backupTagBindingHost.MatchString(r.URL.Host) && path == "/v3/tagBindings":
+		target.Kind, target.Location = "backup-tag-binding", backupTagBindingHost.FindStringSubmatch(r.URL.Host)[1]
+		if drTagValue != "" && body["tagValue"] == drTagValue {
+			target.Kind = "dr-backup-tag-binding"
+		}
+	case r.URL.Host == "storage.googleapis.com" && path == "/storage/v1/b" && query.Get("enableObjectRetention") == "false":
+		target.Kind, target.Project = "backup", query.Get("project")
+		if body["lifecycle"] != nil {
+			target.Kind = "dr-backup"
+		}
+	case r.Method == http.MethodPut && r.URL.Host == "storage.googleapis.com" && strings.HasPrefix(path, "/storage/v1/b/") && strings.HasSuffix(path, "/iam"):
+		target.Kind, target.Bucket = "backup-iam", strings.TrimSuffix(strings.TrimPrefix(path, "/storage/v1/b/"), "/iam")
+		// The DR bucket's writer is the transfer identity, which also holds
+		// the legacy bucket reader role.
+		members := map[string]string{}
+		bindings, _ := body["bindings"].([]any)
+		for _, binding := range bindings {
+			b, _ := binding.(map[string]any)
+			role, _ := b["role"].(string)
+			if list, _ := b["members"].([]any); len(list) == 1 {
+				members[role], _ = list[0].(string)
+			}
+		}
+		if members["roles/storage.objectUser"] != "" && members["roles/storage.objectUser"] == members["roles/storage.legacyBucketReader"] {
+			target.Kind = "dr-backup-iam"
+		}
+	case r.Method == http.MethodPost && r.URL.Host == "iam.googleapis.com" && strings.HasPrefix(r.URL.Path, "/v2/policies/") && strings.HasSuffix(r.URL.Path, "/denypolicies"):
+		target.Kind, target.Parent, target.PolicyID = "backup-deny", strings.TrimPrefix(r.URL.Path, "/v2/"), query.Get("policyId")
+		if strings.HasSuffix(target.PolicyID, "-backup-dr") {
+			target.Kind = "dr-backup-deny"
+		}
+	default:
+		return 400, compositeGoogleError(400, "unreviewed backup storage request"), true
+	}
+	target.Account = e.emulationAccount()
+	var compact bytes.Buffer
+	if json.Compact(&compact, raw) != nil {
+		return 400, compositeGoogleError(400, "invalid backup storage body"), true
+	}
+	target.Body = compact.Bytes()
+	encoded, _ := json.Marshal(target)
+	return e.runInsertProgram(r, backupStorageInsertProgram, encoded, "backup storage "+target.Kind+" --account="+target.Account+" --project="+target.Project)
+}
+
+var (
+	escrowRolePath    = regexp.MustCompile(`^/v1/projects/([a-z0-9-]+)/roles$`)
+	escrowSecretsPath = regexp.MustCompile(`^/v1/projects/([a-z0-9-]+)/secrets$`)
+	escrowPolicyPath  = regexp.MustCompile(`^/v1/(projects/([a-z0-9-]+)/secrets/([A-Za-z0-9_-]+)):setIamPolicy$`)
+)
+
+// escrowStepKind maps a reviewed secret ID back to its step name
+// (ctrldb-<env>-escrow-<key>, ctrldb-<env>-mongodb-ca, ctrldb-<env>-app-<name>).
+func escrowStepKind(secretID string) string {
+	switch {
+	case strings.Contains(secretID, "-escrow-"):
+		return "escrow-" + secretID[strings.LastIndex(secretID, "-escrow-")+len("-escrow-"):]
+	case strings.HasSuffix(secretID, "-mongodb-ca"):
+		return "access-ca"
+	case strings.Contains(secretID, "-app-"):
+		return "access-" + secretID[strings.LastIndex(secretID, "-app-")+len("-app-"):]
+	}
+	return ""
+}
+
+// escrowInsert serves one escrow or application-access mutation from the
+// fixture's legacy program, rebuilding the closed target from the request
+// (canonical reviewed body; kind from the secret ID). The legacy program
+// never sent a request ID, so the target gets a fixed placeholder.
+func (e *gcloudEmulation) escrowInsert(r *http.Request) (int, any, bool) {
+	if r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	path := r.URL.EscapedPath()
+	target := sdkEscrowTarget{RequestID: "00000000-0000-4000-8000-000000000000"}
+	switch {
+	case r.URL.Host == "iam.googleapis.com" && escrowRolePath.MatchString(path):
+		var body provision.HostReadRoleBody
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			return 400, compositeGoogleError(400, "invalid role"), true
+		}
+		target.Kind, target.Project = "escrow-writer", escrowRolePath.FindStringSubmatch(path)[1]
+		target.Body, _ = json.Marshal(body)
+		if kind := hostAccessRoleKind(body.RoleID); kind != "" {
+			host := sdkHostAccessTarget{Account: e.emulationAccount(), Project: target.Project, Kind: kind, RequestID: target.RequestID, Body: target.Body}
+			encoded, _ := json.Marshal(host)
+			return e.runInsertProgram(r, hostAccessInsertProgram, encoded, "host access "+kind+" --account="+host.Account+" --project="+host.Project)
+		}
+	case r.URL.Host == "secretmanager.googleapis.com" && escrowSecretsPath.MatchString(path):
+		var body provision.EscrowSecretBody
+		if json.NewDecoder(r.Body).Decode(&body.Secret) != nil {
+			return 400, compositeGoogleError(400, "invalid secret"), true
+		}
+		body.SecretID = r.URL.Query().Get("secretId")
+		target.Kind, target.Project = escrowStepKind(body.SecretID), escrowSecretsPath.FindStringSubmatch(path)[1]
+		target.Body, _ = json.Marshal(body)
+	case r.URL.Host == "secretmanager.googleapis.com" && escrowPolicyPath.MatchString(path):
+		m := escrowPolicyPath.FindStringSubmatch(path)
+		var request struct {
+			Policy     json.RawMessage `json:"policy"`
+			UpdateMask string          `json:"updateMask"`
+		}
+		if json.NewDecoder(r.Body).Decode(&request) != nil || request.UpdateMask != "bindings,etag" {
+			return 400, compositeGoogleError(400, "invalid secret policy"), true
+		}
+		policy, err := iamParsePolicy(request.Policy)
+		if err != nil {
+			return 400, compositeGoogleError(400, "invalid secret policy"), true
+		}
+		target.Kind, target.Project, target.Secret = escrowStepKind(m[3])+"-binding", m[2], m[1]
+		target.Body, _ = iamRenderPolicyDocument(policy)
+	default:
+		return 0, nil, false
+	}
+	target.Account = e.emulationAccount()
+	encoded, _ := json.Marshal(target)
+	return e.runInsertProgram(r, escrowInsertProgram, encoded, "escrow "+target.Kind+" --account="+target.Account+" --project="+target.Project)
+}
+
+// hostAccessRoleKind names the host access step a reviewed role ID belongs to.
+func hostAccessRoleKind(roleID string) string {
+	switch {
+	case strings.HasPrefix(roleID, "ctrldbHostRead_"):
+		return "host-read-role"
+	case strings.HasPrefix(roleID, "ctrldbHostMetrics_"):
+		return "host-metrics-role"
+	}
+	return ""
+}
+
+var hostAccessPolicyPath = regexp.MustCompile(`^/v1/projects/([a-z0-9-]+):setIamPolicy$`)
+
+// hostAccessBinding serves the project policy write that carries a host read
+// or metrics binding from the fixture's legacy program. The closed target is
+// rebuilt from the request: the added binding is the host role's binding
+// (metrics when present, since it follows the read grant), and the prior
+// policy is the written policy without it, under the same etag.
+func (e *gcloudEmulation) hostAccessBinding(r *http.Request) (int, any, bool) {
+	m := hostAccessPolicyPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "cloudresourcemanager.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var request struct {
+		Policy     json.RawMessage `json:"policy"`
+		UpdateMask string          `json:"updateMask"`
+	}
+	if json.NewDecoder(r.Body).Decode(&request) != nil || request.UpdateMask != "bindings,etag,version" {
+		return 400, compositeGoogleError(400, "invalid project policy write"), true
+	}
+	var wire struct {
+		Bindings []json.RawMessage `json:"bindings"`
+		Etag     string            `json:"etag"`
+		Version  int               `json:"version"`
+	}
+	policy, err := iamParsePolicy(request.Policy)
+	if err != nil || json.Unmarshal(request.Policy, &wire) != nil {
+		return 400, compositeGoogleError(400, "invalid project policy"), true
+	}
+	target := sdkHostAccessTarget{Account: e.emulationAccount(), Project: m[1], RequestID: "00000000-0000-4000-8000-000000000000"}
+	target.Body, _ = iamRenderPolicyDocument(policy)
+	added := -1
+	for _, kind := range []struct{ marker, name string }{{"/roles/ctrldbHostMetrics_", "host-metrics-binding"}, {"/roles/ctrldbHostRead_", "host-read-binding"}} {
+		for i, raw := range wire.Bindings {
+			var b struct {
+				Role string `json:"role"`
+			}
+			if json.Unmarshal(raw, &b) == nil && strings.Contains(b.Role, kind.marker) && added < 0 {
+				added, target.Kind = i, kind.name
+			}
+		}
+	}
+	if added < 0 {
+		return 400, compositeGoogleError(400, "no host binding"), true
+	}
+	if target.Kind == "host-metrics-binding" {
+		var b provision.HostMetricsBindingBody
+		_ = json.Unmarshal(wire.Bindings[added], &b)
+		target.Binding, _ = json.Marshal(b)
+	} else {
+		var b provision.HostReadBindingBody
+		_ = json.Unmarshal(wire.Bindings[added], &b)
+		target.Binding, _ = json.Marshal(b)
+	}
+	prior := map[string]any{"etag": wire.Etag, "version": wire.Version, "bindings": append(append([]json.RawMessage{}, wire.Bindings[:added]...), wire.Bindings[added+1:]...)}
+	target.PriorPolicy, _ = json.Marshal(prior)
+	encoded, _ := json.Marshal(target)
+	return e.runInsertProgram(r, hostAccessInsertProgram, encoded, "host access "+target.Kind+" --account="+target.Account+" --project="+target.Project)
 }

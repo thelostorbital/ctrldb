@@ -991,7 +991,11 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 				}
 				if fault == "uncertain-control" {
 					var response interface{ OriginalResponse() []byte }
-					if !errors.As(err, &response) || !bytes.Equal(response.OriginalResponse(), state.Buckets[names[1]]) {
+					// The provider created the bucket and then failed; the
+					// official client receives only the failure, so the
+					// preserved evidence is the closed unknown-outcome record.
+					uncertain := `{"category":"http","httpStatus":503,"outcome":"unknown","schema":"ControlBucketInsertFailureV1"}`
+					if !errors.As(err, &response) || string(response.OriginalResponse()) != uncertain || !state.Created[names[1]] {
 						t.Fatal("uncertain response lost", err)
 					}
 				}

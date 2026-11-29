@@ -43,7 +43,7 @@ func (r *googleIdentityReader) resizeDiskByID(ctx context.Context, target sdkDis
 	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
 		return providerWriteFailure(ctx, errGoogleDeploymentObjectCredentials, "DiskResizeFailureV1"), errGoogleDiskResize
 	}
-	transport := &googleSingleDispatchHTTP{base: r.base, method: http.MethodPost, host: "compute.googleapis.com",
+	transport := &googleSingleDispatchHTTP{base: r.base, method: http.MethodPost, host: "compute.googleapis.com", mutation: "all",
 		path: "/compute/v1/projects/" + target.Project + "/zones/" + target.Zone + "/disks/" + target.DiskID + "/resize"}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hc, err := httptransport.NewClient(&httptransport.Options{Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}), Headers: http.Header{"X-Goog-User-Project": []string{target.Project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport})

@@ -27,8 +27,11 @@ type googleSingleDispatchHTTP struct {
 	base         http.RoundTripper
 	method, host string
 	path         string
-	used         atomic.Bool
-	raw          []byte
+	// mutation is the dependency-check kind this write invalidates (the label
+	// the legacy process transport noted); empty for reads.
+	mutation string
+	used     atomic.Bool
+	raw      []byte
 }
 
 func (t *googleSingleDispatchHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -36,6 +39,9 @@ func (t *googleSingleDispatchHTTP) RoundTrip(req *http.Request) (*http.Response,
 	if req == nil || req.URL == nil || req.Method != t.method || req.URL.Scheme != "https" || req.URL.Host != t.host || req.URL.User != nil || req.URL.Fragment != "" ||
 		req.URL.EscapedPath() != t.path || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || t.used.Swap(true) {
 		return nil, invalid
+	}
+	if t.mutation != "" {
+		noteProviderMutation(t.mutation)
 	}
 	res, err := t.base.RoundTrip(req)
 	if err != nil || res == nil || res.Body == nil {
@@ -164,7 +170,7 @@ func (r *googleIdentityReader) enableServices(ctx context.Context, target servic
 		return nil, errDeploymentServices
 	}
 	parent := "projects/" + target.ProjectNumber
-	transport := &googleSingleDispatchHTTP{method: http.MethodPost, host: "serviceusage.googleapis.com", path: "/v1/" + parent + "/services:batchEnable"}
+	transport := &googleSingleDispatchHTTP{method: http.MethodPost, host: "serviceusage.googleapis.com", path: "/v1/" + parent + "/services:batchEnable", mutation: "services"}
 	defer r.closeIdle()
 	api, err := r.serviceUsageAPI(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project, ProjectNumber: target.ProjectNumber}, transport)
 	if err != nil {

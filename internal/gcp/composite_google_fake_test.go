@@ -165,6 +165,83 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 		f.mu.Unlock()
 		return respond((&gcloudEmulation{t: f.t, config: state.SDK}).objectUpload(r))
 	}
+	// Protected backup storage mutations run the SDK fixture's own program;
+	// the DR tag value is the one the fixture created for backup-tag-dr.
+	if backupStorageRoute(r) {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		var dr struct {
+			Response struct {
+				Name string `json:"name"`
+			} `json:"response"`
+		}
+		_ = json.Unmarshal(state.Backup["backup-tag-dr"], &dr)
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).backupStorageInsert(r, dr.Response.Name); ok {
+			f.mu.Lock()
+			f.calls[r.Method+" "+r.URL.Host+" backup storage"]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
+	// Escrow and application-access mutations run the SDK fixture's program.
+	if r.Method == http.MethodPost && (r.URL.Host == "iam.googleapis.com" && escrowRolePath.MatchString(r.URL.EscapedPath()) || r.URL.Host == "secretmanager.googleapis.com" && (escrowSecretsPath.MatchString(r.URL.EscapedPath()) || escrowPolicyPath.MatchString(r.URL.EscapedPath()))) {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).escrowInsert(r); ok {
+			f.mu.Lock()
+			f.calls["POST "+r.URL.Host+" escrow"]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
+	// Host access project policy writes run the SDK fixture's own program.
+	if r.Method == http.MethodPost && r.URL.Host == "cloudresourcemanager.googleapis.com" && hostAccessPolicyPath.MatchString(r.URL.EscapedPath()) {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).hostAccessBinding(r); ok {
+			f.mu.Lock()
+			f.calls["POST cloudresourcemanager.googleapis.com host access"]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
+	// Control and audit bucket inserts run the SDK fixture's own program.
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodPost && r.URL.Path == "/storage/v1/b" {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).reviewedBucketInsert(r); ok {
+			f.mu.Lock()
+			f.calls["POST storage.googleapis.com/storage/v1/b"]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
+	// Service-account creates run the SDK fixture's own insert program.
+	if r.URL.Host == "iam.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/serviceAccounts") {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).identityInsert(r); ok {
+			f.mu.Lock()
+			f.calls["POST iam.googleapis.com/serviceAccounts"]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
 	// Disk inserts run the SDK fixture's own insert program on the same state.
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/disks") {
 		var state storageFactorySDKState
@@ -181,14 +258,18 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 	}
 	// Router and address inserts run the SDK fixture's own insert programs;
 	// the numeric links are mapped back to the reviewed resource names.
-	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/routers") || strings.HasSuffix(r.URL.Path, "/addresses")) {
+	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/routers") || strings.HasSuffix(r.URL.Path, "/addresses") || strings.HasSuffix(r.URL.Path, "/instances")) {
 		var state storageFactorySDKState
 		raw, err := os.ReadFile(f.path)
 		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
 			return respond(500, compositeGoogleError(500, "provider state unreadable"))
 		}
 		names := map[string]string{}
-		for _, resource := range []map[string]any{state.Network, state.Subnet, state.RestoreSubnet} {
+		resources := []map[string]any{state.Network, state.Subnet, state.RestoreSubnet}
+		for _, disk := range state.Disks {
+			resources = append(resources, disk)
+		}
+		for _, resource := range resources {
 			if resource != nil {
 				if name, _ := resource["name"].(string); name != "" {
 					names[fmt.Sprint(resource["id"])] = name
@@ -200,9 +281,14 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 		if !ok {
 			status, body, ok = e.addressInsertNamed(r, names)
 		}
+		scope := "regions"
+		if !ok {
+			status, body, ok = e.instanceInsertNamed(r, names)
+			scope = "zones"
+		}
 		if ok {
 			f.mu.Lock()
-			f.calls["POST compute.googleapis.com/regions/"+path.Base(r.URL.Path)]++
+			f.calls["POST compute.googleapis.com/"+scope+"/"+path.Base(r.URL.Path)]++
 			f.mu.Unlock()
 			return respond(status, body)
 		}

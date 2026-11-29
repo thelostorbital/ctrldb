@@ -416,7 +416,14 @@ func (p *approvedPrivateNetwork) InsertBackupStorage(ctx context.Context, r prov
 		return nil, errDeploymentBackupStorage
 	}
 	p.phase, p.stage = r.ResourceID+"-sent", r.ResourceID+" single dispatch"
-	raw, err = p.owner.store.read.boundary.insertBackupStorage(ctx, p.owner.store.runtime, s.target)
+	if c := p.owner.store.read; c.googleIdentity != nil {
+		raw, err = c.googleIdentity.insertBackupStorage(ctx, s.target)
+		if err != nil {
+			err = errDeploymentBackupStorage
+		}
+	} else {
+		raw, err = c.boundary.insertBackupStorage(ctx, p.owner.store.runtime, s.target)
+	}
 	s.response = bytes.Clone(raw)
 	return raw, err
 }

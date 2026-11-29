@@ -27,6 +27,25 @@ var errGoogleComputeDelete = errors.New("numeric deletion outcome unknown; prese
 // closed target), with the caller's request ID and no retry. It returns the
 // raw operation, or the closed failure diagnostic when the outcome is unknown.
 func (r *googleIdentityReader) computeDeleteByID(ctx context.Context, identity googleIdentityTarget, path, schema string, call func(*compute.Service) error) ([]byte, error) {
+	return r.computeDispatch(ctx, identity, http.MethodDelete, path, schema, "all", call)
+}
+
+// computeDispatch runs one Compute write through singleDispatchWrite.
+func (r *googleIdentityReader) computeDispatch(ctx context.Context, identity googleIdentityTarget, method, path, schema, mutation string, call func(*compute.Service) error) ([]byte, error) {
+	return r.singleDispatchWrite(ctx, identity, method, "compute.googleapis.com", path, schema, mutation, func(hc *http.Client, logger *slog.Logger) error {
+		api, err := compute.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://compute.googleapis.com/compute/v1/"), option.WithLogger(logger))
+		if err != nil {
+			return err
+		}
+		return call(api)
+	})
+}
+
+// singleDispatchWrite confirms the selected identity, then gives call an HTTP
+// client whose only transport admits exactly one method/host/path request (no
+// retry, no redirect, 20-second timeout). It returns the raw 200 response, or
+// the closed failure diagnostic for schema when the outcome is unknown.
+func (r *googleIdentityReader) singleDispatchWrite(ctx context.Context, identity googleIdentityTarget, method, host, path, schema, mutation string, call func(*http.Client, *slog.Logger) error) ([]byte, error) {
 	creds, err := r.identityCredentials(ctx, identity)
 	if err != nil {
 		return nil, errGoogleComputeDelete
@@ -35,7 +54,7 @@ func (r *googleIdentityReader) computeDeleteByID(ctx context.Context, identity g
 	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
 		return providerWriteFailure(ctx, errGoogleDeploymentObjectCredentials, schema), errGoogleComputeDelete
 	}
-	transport := &googleSingleDispatchHTTP{base: r.base, method: http.MethodDelete, host: "compute.googleapis.com", path: path}
+	transport := &googleSingleDispatchHTTP{base: r.base, method: method, host: host, path: path, mutation: mutation}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hc, err := httptransport.NewClient(&httptransport.Options{Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}), Headers: http.Header{"X-Goog-User-Project": []string{identity.Project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport})
 	if err != nil {
@@ -43,11 +62,7 @@ func (r *googleIdentityReader) computeDeleteByID(ctx context.Context, identity g
 	}
 	hc.Timeout = 20 * time.Second
 	hc.CheckRedirect = noGoogleIdentityRedirect
-	api, err := compute.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://compute.googleapis.com/compute/v1/"), option.WithLogger(logger))
-	if err != nil {
-		return nil, errGoogleComputeDelete
-	}
-	if err = call(api); err != nil || len(transport.raw) == 0 {
+	if err = call(hc, logger); err != nil || len(transport.raw) == 0 {
 		if err == nil {
 			err = errGoogleComputeDelete
 		}
@@ -99,7 +114,7 @@ func (r *googleIdentityReader) insertFirewall(ctx context.Context, account, proj
 	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
 		return providerWriteFailure(ctx, errGoogleDeploymentObjectCredentials, schema), errGoogleComputeDelete
 	}
-	transport := &googleSingleDispatchHTTP{base: r.base, method: http.MethodPost, host: "compute.googleapis.com", path: "/compute/v1/projects/" + project + "/global/firewalls"}
+	transport := &googleSingleDispatchHTTP{base: r.base, method: http.MethodPost, host: "compute.googleapis.com", path: "/compute/v1/projects/" + project + "/global/firewalls", mutation: "firewall"}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hc, err := httptransport.NewClient(&httptransport.Options{Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}), Headers: http.Header{"X-Goog-User-Project": []string{project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport})
 	if err != nil {
@@ -120,15 +135,40 @@ func (r *googleIdentityReader) insertFirewall(ctx context.Context, account, proj
 	return bytes.Clone(transport.raw), nil
 }
 
-// forceSendPresent marks every top-level field present in the reviewed body
-// for explicit sending, so a reviewed false or zero (for example
-// autoCreateSubnetworks=false) reaches the API instead of being omitted.
+// forceSendPresent marks every field present in the reviewed body, at every
+// nesting level, for explicit sending, so a reviewed false, zero or empty list
+// (for example autoCreateSubnetworks=false, a disk's autoDelete=false or a
+// NIC's accessConfigs=[]) reaches the API instead of being omitted.
 func forceSendPresent(target any, body json.RawMessage) error {
+	return forceSendValue(reflect.ValueOf(target).Elem(), body)
+}
+
+func forceSendValue(v reflect.Value, body json.RawMessage) error {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if v.IsNil() {
+			return nil
+		}
+		return forceSendValue(v.Elem(), body)
+	case reflect.Slice:
+		var items []json.RawMessage
+		if err := json.Unmarshal(body, &items); err != nil || len(items) != v.Len() {
+			return errGoogleComputeDelete
+		}
+		for i := range items {
+			if err := forceSendValue(v.Index(i), items[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	case reflect.Struct:
+	default:
+		return nil
+	}
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(body, &keys); err != nil {
-		return err
+		return errGoogleComputeDelete
 	}
-	v := reflect.ValueOf(target).Elem()
 	field := v.FieldByName("ForceSendFields")
 	if !field.IsValid() {
 		return errGoogleComputeDelete
@@ -136,8 +176,13 @@ func forceSendPresent(target any, body json.RawMessage) error {
 	var names []string
 	for i := 0; i < v.NumField(); i++ {
 		tag := strings.Split(v.Type().Field(i).Tag.Get("json"), ",")[0]
-		if _, ok := keys[tag]; ok && tag != "" {
-			names = append(names, v.Type().Field(i).Name)
+		raw, ok := keys[tag]
+		if !ok || tag == "" || tag == "-" {
+			continue
+		}
+		names = append(names, v.Type().Field(i).Name)
+		if err := forceSendValue(v.Field(i), raw); err != nil {
+			return err
 		}
 	}
 	field.Set(reflect.ValueOf(names))
@@ -163,7 +208,7 @@ func (r *googleIdentityReader) insertNetwork(ctx context.Context, target sdkNetw
 		return nil, errGoogleComputeDelete
 	}
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
-		"/compute/v1/projects/"+target.Project+"/global/networks", "NetworkInsertFailureV1",
+		"/compute/v1/projects/"+target.Project+"/global/networks", "NetworkInsertFailureV1", "network",
 		func(api *compute.Service) error {
 			_, err := api.Networks.Insert(target.Project, &network).RequestId(target.RequestID).Context(ctx).Do()
 			return err
@@ -172,34 +217,8 @@ func (r *googleIdentityReader) insertNetwork(ctx context.Context, target sdkNetw
 
 // computeInsert dispatches one Compute insert through a single-dispatch POST
 // transport and returns the raw operation or a closed failure diagnostic.
-func (r *googleIdentityReader) computeInsert(ctx context.Context, identity googleIdentityTarget, path, schema string, call func(*compute.Service) error) ([]byte, error) {
-	creds, err := r.identityCredentials(ctx, identity)
-	if err != nil {
-		return nil, errGoogleComputeDelete
-	}
-	defer r.closeIdle()
-	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
-		return providerWriteFailure(ctx, errGoogleDeploymentObjectCredentials, schema), errGoogleComputeDelete
-	}
-	transport := &googleSingleDispatchHTTP{base: r.base, method: http.MethodPost, host: "compute.googleapis.com", path: path}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	hc, err := httptransport.NewClient(&httptransport.Options{Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}), Headers: http.Header{"X-Goog-User-Project": []string{identity.Project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport})
-	if err != nil {
-		return nil, errGoogleComputeDelete
-	}
-	hc.Timeout = 20 * time.Second
-	hc.CheckRedirect = noGoogleIdentityRedirect
-	api, err := compute.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://compute.googleapis.com/compute/v1/"), option.WithLogger(logger))
-	if err != nil {
-		return nil, errGoogleComputeDelete
-	}
-	if err = call(api); err != nil || len(transport.raw) == 0 {
-		if err == nil {
-			err = errGoogleComputeDelete
-		}
-		return providerWriteFailure(ctx, err, schema), errGoogleComputeDelete
-	}
-	return bytes.Clone(transport.raw), nil
+func (r *googleIdentityReader) computeInsert(ctx context.Context, identity googleIdentityTarget, path, schema, mutation string, call func(*compute.Service) error) ([]byte, error) {
+	return r.computeDispatch(ctx, identity, http.MethodPost, path, schema, mutation, call)
 }
 
 // insertSubnet dispatches the reviewed subnet insert once, attached to its
@@ -211,7 +230,7 @@ func (r *googleIdentityReader) insertSubnet(ctx context.Context, target sdkSubne
 	}
 	subnet.Network = "projects/" + target.Project + "/global/networks/" + target.NetworkID
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
-		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/subnetworks", "SubnetInsertFailureV1",
+		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/subnetworks", "SubnetInsertFailureV1", "network",
 		func(api *compute.Service) error {
 			_, err := api.Subnetworks.Insert(target.Project, target.Region, &subnet).RequestId(target.RequestID).Context(ctx).Do()
 			return err
@@ -230,7 +249,7 @@ func (r *googleIdentityReader) insertRouter(ctx context.Context, target sdkRoute
 		subnet.Name = "projects/" + target.Project + "/regions/" + target.Region + "/subnetworks/" + target.SubnetIDs[i]
 	}
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
-		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/routers", "RouterInsertFailureV1",
+		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/routers", "RouterInsertFailureV1", "router",
 		func(api *compute.Service) error {
 			_, err := api.Routers.Insert(target.Project, target.Region, &router).RequestId(target.RequestID).Context(ctx).Do()
 			return err
@@ -246,7 +265,7 @@ func (r *googleIdentityReader) insertAddress(ctx context.Context, target sdkAddr
 	}
 	address.Subnetwork = "projects/" + target.Project + "/regions/" + target.Region + "/subnetworks/" + target.SubnetID
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
-		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/addresses", "AddressInsertFailureV1",
+		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/addresses", "AddressInsertFailureV1", "address",
 		func(api *compute.Service) error {
 			_, err := api.Addresses.Insert(target.Project, target.Region, &address).RequestId(target.RequestID).Context(ctx).Do()
 			return err
@@ -260,9 +279,34 @@ func (r *googleIdentityReader) insertDisk(ctx context.Context, target sdkDiskIns
 		return nil, errGoogleComputeDelete
 	}
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
-		"/compute/v1/projects/"+target.Project+"/zones/"+target.Zone+"/disks", "DiskInsertFailureV1",
+		"/compute/v1/projects/"+target.Project+"/zones/"+target.Zone+"/disks", "DiskInsertFailureV1", "disk",
 		func(api *compute.Service) error {
 			_, err := api.Disks.Insert(target.Project, target.Zone, &disk).RequestId(target.RequestID).Context(ctx).Do()
+			return err
+		})
+}
+
+// insertInstance dispatches the reviewed VM insert once (request ID, no
+// retry). When the caller supplies numeric incarnations, the disks, network
+// and subnet are attached by numeric ID exactly as the legacy program did.
+func (r *googleIdentityReader) insertInstance(ctx context.Context, target sdkInstanceInsertTarget) ([]byte, error) {
+	var instance compute.Instance
+	if !target.valid() || decodeReviewedBody(target.Body, &instance) != nil || len(instance.Disks) != 2 || len(instance.NetworkInterfaces) != 1 {
+		return nil, errGoogleComputeDelete
+	}
+	if target.NetworkID != "" {
+		base := "projects/" + target.Project
+		zone := base + "/zones/" + target.Zone
+		region := base + "/regions/" + target.Zone[:strings.LastIndexByte(target.Zone, '-')]
+		instance.Disks[0].Source = zone + "/disks/" + target.BootDiskID
+		instance.Disks[1].Source = zone + "/disks/" + target.DataDiskID
+		instance.NetworkInterfaces[0].Network = base + "/global/networks/" + target.NetworkID
+		instance.NetworkInterfaces[0].Subnetwork = region + "/subnetworks/" + target.SubnetID
+	}
+	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
+		"/compute/v1/projects/"+target.Project+"/zones/"+target.Zone+"/instances", "InstanceInsertFailureV1", "instance",
+		func(api *compute.Service) error {
+			_, err := api.Instances.Insert(target.Project, target.Zone, &instance).RequestId(target.RequestID).Context(ctx).Do()
 			return err
 		})
 }

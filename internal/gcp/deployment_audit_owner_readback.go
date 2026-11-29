@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"strconv"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -128,8 +127,8 @@ func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRun
 	if err != nil {
 		return fail()
 	}
-	pinned := objectURL(profile.Name, object) + "#" + strconv.FormatUint(uint64(descriptor.Generation), 10)
-	media, err := c.run(ctx, "DeploymentAuditOwnerPinnedReadV1", globalArguments(common, "storage", "cat", pinned))
+	// Pinned to the submitted generation; official client under ADC.
+	media, err := c.readDeploymentLockMedia(ctx, runtime, googleLockMediaTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Bucket: profile.Name, Object: object, Generation: int64(descriptor.Generation)})
 	if err != nil || !fresh() || !descriptor.MatchesContent(media) || !bytes.Equal(content, media) {
 		return fail()
 	}

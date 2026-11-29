@@ -931,7 +931,8 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/upload/storage/v1/b/") {
 		return respond(e.objectUpload(r))
 	}
-	if m := objectMediaPath.FindStringSubmatch(r.URL.Path); m != nil && r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") != "media" {
+	// Only the record reader's projection was served by the record-read program.
+	if m := objectMediaPath.FindStringSubmatch(r.URL.Path); m != nil && r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") != "media" && r.URL.Query().Get("fields") == recordMetadataFields {
 		if status, body, ok := e.recordMetadata(r, m[1], m[2]); ok {
 			return respond(status, body)
 		}
@@ -957,7 +958,18 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") == "media" {
 		if m := objectMediaPath.FindStringSubmatch(r.URL.Path); m != nil {
 			generation := r.URL.Query().Get("generation")
-			stdout, _, exit := readHelperResponseLogged(e.config, []string{"storage", "cat", "gs://" + m[1] + "/" + m[2] + "#" + generation}, true)
+			args := []string{"storage", "cat", "gs://" + m[1] + "/" + m[2] + "#" + generation}
+			// Record the request scope as every other emulated call does.
+			if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+				var rows []struct{ Account string }
+				if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+					args = append(args, "--account="+rows[0].Account)
+				}
+			}
+			if project := r.Header.Get("X-Goog-User-Project"); project != "" {
+				args = append(args, "--project="+project)
+			}
+			stdout, _, exit := readHelperResponseLogged(e.config, args, true)
 			if exit != 0 {
 				return respond(404, compositeGoogleError(404, "object generation not found"))
 			}

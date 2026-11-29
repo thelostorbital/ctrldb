@@ -180,7 +180,14 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 				reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 				base := reader.base
 				bracketStart := len(commandLog(t, sdk))
+				// The pinned media read uses the official client; the emulation
+				// answers it from the scripted fixture and logs it as storage cat.
+				media := &gcloudEmulation{t: t, config: sdk}
+				media.register()
 				reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "storage.googleapis.com" && req.URL.Query().Get("alt") == "media" {
+						return media.RoundTrip(req)
+					}
 					if req.URL.Host == "storage.googleapis.com" && strings.Contains(req.URL.Path, "/o/") {
 						metadataCalls++
 						if metadataCalls > 2 || bucketCalls != 1 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+bucket.original.Identity.Name+"/o/"+object || req.URL.Query().Get("fields") != recordMetadataFields || len(req.URL.Query()) != 3 {

@@ -50,8 +50,20 @@ func controlMediaObject(object string) bool {
 	return (err1 == nil && approved.String() == object) || (err2 == nil && ceiling.String() == object)
 }
 
+// auditOwnerMediaObject accepts exactly the deployment audit owner name,
+// operations/<env>/<operation>/deployment/owner.json; the environment and
+// operation ID are validated by the control package's operation naming.
+func auditOwnerMediaObject(object string) bool {
+	parts := strings.Split(object, "/")
+	if len(parts) != 5 || parts[0] != "operations" || parts[3] != "deployment" || parts[4] != "owner.json" {
+		return false
+	}
+	_, err := control.BootstrapOwnerObjectName(parts[1], parts[2], 1)
+	return err == nil
+}
+
 func (t googleLockMediaTarget) valid() bool {
-	return controlMediaObject(t.Object) && storageBucketNamePattern.MatchString(t.Bucket) && t.Generation > 0 &&
+	return (controlMediaObject(t.Object) || auditOwnerMediaObject(t.Object)) && storageBucketNamePattern.MatchString(t.Bucket) && t.Generation > 0 &&
 		accountPattern.MatchString(t.Identity.Account) && runProjectPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber)
 }
 

@@ -74,10 +74,20 @@ func (c *ReadClient) observeMonitoringChannels(ctx context.Context, target monit
 	if err != nil || common.projectNumber != target.ProjectNumber {
 		return fail()
 	}
-	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 2 << 20, StderrLimitBytes: readStderrLimit}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return fail()
+	read := func() ([]byte, error) { return c.googleIdentity.monitoringChannels(ctx, target) }
+	if c.googleIdentity == nil {
+		request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 2 << 20, StderrLimitBytes: readStderrLimit}
+		runtime, err := c.sdkRuntime(ctx)
+		if err != nil {
+			return fail()
+		}
+		read = func() ([]byte, error) {
+			result, err := c.boundary.runSDKMonitoringChannels(ctx, request, runtime, target)
+			if err != nil || result.Stderr.String() != "" {
+				return nil, errInvalidJSON
+			}
+			return result.Stdout, nil
+		}
 	}
 	previous := started
 	var first []byte
@@ -88,17 +98,17 @@ func (c *ReadClient) observeMonitoringChannels(ctx context.Context, target monit
 			return fail()
 		}
 		previous = at
-		result, err := c.boundary.runSDKMonitoringChannels(ctx, request, runtime, target)
-		if err != nil || result.Stderr.String() != "" {
+		stdout, err := read()
+		if err != nil {
 			return fail()
 		}
-		channels, err = parseMonitoringChannels(result.Stdout, target)
+		channels, err = parseMonitoringChannels(stdout, target)
 		if err != nil {
 			return fail()
 		}
 		if i == 0 {
-			first = bytes.Clone(result.Stdout)
-		} else if !bytes.Equal(first, result.Stdout) {
+			first = bytes.Clone(stdout)
+		} else if !bytes.Equal(first, stdout) {
 			return fail()
 		}
 	}

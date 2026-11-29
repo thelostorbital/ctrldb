@@ -146,21 +146,21 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 		return v, errDeploymentVerify
 	}
 	published := monitoringPublishedTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber, VM: records.monitoring.VM}
-	out, err := c.boundary.runSDKMonitoringPublished(ctx, request(256<<10), runtime, published)
-	if err != nil || out.Stderr.String() != "" {
+	raw, err := c.readMonitoringPublished(ctx, request(256<<10), runtime, published)
+	if err != nil {
 		return v, errDeploymentVerify
 	}
-	seen, err := parseMonitoringPublished(out.Stdout, published)
+	seen, err := parseMonitoringPublished(raw, published)
 	if err != nil {
 		return v, errDeploymentVerify
 	}
 	v.Heartbeat = heartbeatCheck(seen.heartbeat, records.completedAt, c.clock().UTC())
 	policies := monitoringPoliciesTarget{Account: scope.Account, Project: scope.Project, ProjectNumber: common.projectNumber, Environment: records.configuration.Environment()}
-	out, err = c.boundary.runSDKMonitoringPolicies(ctx, request(2<<20), runtime, policies)
-	if err != nil || out.Stderr.String() != "" {
+	raw, err = c.readMonitoringPolicies(ctx, request(2<<20), runtime, policies)
+	if err != nil {
 		return v, errDeploymentVerify
 	}
-	listed, err := parseManagedPolicies(out.Stdout, policies)
+	listed, err := parseManagedPolicies(raw, policies)
 	if err != nil {
 		return v, errDeploymentVerify
 	}

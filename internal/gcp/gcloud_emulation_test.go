@@ -2121,3 +2121,51 @@ func (e *gcloudEmulation) monitoringInsert(r *http.Request) (int, any, bool) {
 	target, _ := json.Marshal(sdkMonitoringInsertTarget{Account: account, Project: m[1], Kind: kind, RequestID: "00000000-0000-4000-8000-000000000000", Body: body.Bytes()})
 	return e.runInsertProgram(r, monitoringInsertProgram, target, "monitoring "+kind+" --account="+account+" --project="+m[1])
 }
+
+var monitoringReadPath = regexp.MustCompile(`^/v3/projects/([a-z0-9-]+)/(notificationChannels|alertPolicies|metricDescriptors|timeSeries)$`)
+
+// monitoringRead serves one Monitoring list from the fixture's legacy read
+// program (called with the closed target it used) as a single API page.
+func (e *gcloudEmulation) monitoringRead(r *http.Request, project, collection, number, environment, vm string) (int, any) {
+	account := e.emulationAccount()
+	var program string
+	var target any
+	switch collection {
+	case "notificationChannels":
+		program, target = sdkMonitoringChannelsProgram, monitoringChannelsTarget{Account: account, Project: project, ProjectNumber: number}
+	case "alertPolicies":
+		if r.URL.Query().Get("filter") != `user_labels.managed_by = "ctrldb" AND user_labels.environment = "`+environment+`"` {
+			return 400, compositeGoogleError(400, "unreviewed policy filter")
+		}
+		program, target = sdkMonitoringPoliciesProgram, monitoringPoliciesTarget{Account: account, Project: project, ProjectNumber: number, Environment: environment}
+	default:
+		program, target = sdkMonitoringPublishedProgram, monitoringPublishedTarget{Account: account, Project: project, ProjectNumber: number, VM: vm}
+	}
+	encoded, _ := json.Marshal(target)
+	out, ok, err := e.runFixtureProgram(r, program, encoded)
+	var reply struct {
+		Channels    []json.RawMessage `json:"channels"`
+		Policies    []json.RawMessage `json:"policies"`
+		Descriptors []map[string]any  `json:"descriptors"`
+		Heartbeat   *string           `json:"heartbeat"`
+	}
+	if !ok || err != nil || json.Unmarshal(out, &reply) != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure")
+	}
+	switch collection {
+	case "notificationChannels":
+		return 200, map[string]any{"notificationChannels": reply.Channels}
+	case "alertPolicies":
+		return 200, map[string]any{"alertPolicies": reply.Policies}
+	case "metricDescriptors":
+		for _, d := range reply.Descriptors {
+			kind, _ := d["type"].(string)
+			d["name"] = "projects/" + project + "/metricDescriptors/" + kind
+		}
+		return 200, map[string]any{"metricDescriptors": reply.Descriptors}
+	}
+	if reply.Heartbeat == nil {
+		return 200, map[string]any{}
+	}
+	return 200, map[string]any{"timeSeries": []any{map[string]any{"points": []any{map[string]any{"interval": map[string]any{"endTime": *reply.Heartbeat}}}}}}
+}

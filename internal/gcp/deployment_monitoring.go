@@ -478,11 +478,11 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 		stage: func(stage string) { p.stage = stage },
 		published: func() (monitoringPublication, error) {
 			request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 256 << 10, StderrLimitBytes: readStderrLimit}
-			out, err := c.boundary.runSDKMonitoringPublished(ctx, request, p.owner.store.runtime, publishedTarget)
-			if err != nil || out.Stderr.String() != "" {
+			out, err := c.readMonitoringPublished(ctx, request, p.owner.store.runtime, publishedTarget)
+			if err != nil {
 				return monitoringPublication{}, errDeploymentMonitoring
 			}
-			return parseMonitoringPublished(out.Stdout, publishedTarget)
+			return parseMonitoringPublished(out, publishedTarget)
 		},
 		channels: func() ([]monitoringChannel, error) {
 			inventory, err := c.observeMonitoringChannels(ctx, channelTarget)
@@ -490,11 +490,11 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 		},
 		policies: func() ([]map[string]any, error) {
 			request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 2 << 20, StderrLimitBytes: readStderrLimit}
-			out, err := c.boundary.runSDKMonitoringPolicies(ctx, request, p.owner.store.runtime, policyTarget)
-			if err != nil || out.Stderr.String() != "" {
+			out, err := c.readMonitoringPolicies(ctx, request, p.owner.store.runtime, policyTarget)
+			if err != nil {
 				return nil, errDeploymentMonitoring
 			}
-			return parseManagedPolicies(out.Stdout, policyTarget)
+			return parseManagedPolicies(out, policyTarget)
 		},
 		insert: insert,
 	}

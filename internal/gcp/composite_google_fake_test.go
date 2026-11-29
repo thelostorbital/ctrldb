@@ -242,6 +242,18 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 			return respond(status, body)
 		}
 	}
+	if m := monitoringReadPath.FindStringSubmatch(r.URL.EscapedPath()); m != nil && r.URL.Host == "monitoring.googleapis.com" && r.Method == http.MethodGet {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" || state.Completion == nil {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		f.mu.Lock()
+		f.calls["GET monitoring.googleapis.com/"+m[2]]++
+		f.mu.Unlock()
+		vm := fmt.Sprint(state.Instance["name"]) + ":" + fmt.Sprint(state.Instance["id"])
+		return respond((&gcloudEmulation{t: f.t, config: state.SDK}).monitoringRead(r, m[1], m[2], state.Completion.ProjectNumber, state.Completion.Environment, vm))
+	}
 	if r.URL.Host == "monitoring.googleapis.com" && r.Method == http.MethodPost && monitoringInsertPath.MatchString(r.URL.EscapedPath()) {
 		var state storageFactorySDKState
 		raw, err := os.ReadFile(f.path)

@@ -242,6 +242,19 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 			return respond(status, body)
 		}
 	}
+	if r.URL.Host == "monitoring.googleapis.com" && r.Method == http.MethodPost && monitoringInsertPath.MatchString(r.URL.EscapedPath()) {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).monitoringInsert(r); ok {
+			f.mu.Lock()
+			f.calls["POST monitoring.googleapis.com/"+r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
 	// Disk inserts run the SDK fixture's own insert program on the same state.
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/disks") {
 		var state storageFactorySDKState

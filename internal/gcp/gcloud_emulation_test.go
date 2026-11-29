@@ -22,6 +22,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -1375,6 +1376,9 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	if status, body, ok := e.hostAccessBinding(r); ok {
 		return respond(status, body)
 	}
+	if status, body, ok := e.monitoringInsert(r); ok {
+		return respond(status, body)
+	}
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodDelete {
 		if status, body, ok := e.numericDelete(r); ok {
 			return respond(status, body)
@@ -2078,4 +2082,42 @@ func (e *gcloudEmulation) hostAccessBinding(r *http.Request) (int, any, bool) {
 	target.PriorPolicy, _ = json.Marshal(prior)
 	encoded, _ := json.Marshal(target)
 	return e.runInsertProgram(r, hostAccessInsertProgram, encoded, "host access "+target.Kind+" --account="+target.Account+" --project="+target.Project)
+}
+
+var monitoringInsertPath = regexp.MustCompile(`^/v3/projects/([a-z0-9-]+)/(notificationChannels|metricDescriptors|alertPolicies)$`)
+
+// monitoringInsert serves a reviewed channel, host metric descriptor or alert
+// policy create from the fixture's legacy program. A descriptor is restored
+// to its exact reviewed create body; channels and policies pass as sent.
+func (e *gcloudEmulation) monitoringInsert(r *http.Request) (int, any, bool) {
+	m := monitoringInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "monitoring.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var raw json.RawMessage
+	if json.NewDecoder(r.Body).Decode(&raw) != nil {
+		return 400, compositeGoogleError(400, "invalid monitoring body"), true
+	}
+	kind := map[string]string{"notificationChannels": "alert-channel", "metricDescriptors": "metric-descriptor", "alertPolicies": "alert-policy"}[m[2]]
+	var body bytes.Buffer
+	if json.Compact(&body, raw) != nil {
+		return 400, compositeGoogleError(400, "invalid monitoring body"), true
+	}
+	if kind == "metric-descriptor" {
+		var sent any
+		_ = json.Unmarshal(raw, &sent)
+		body.Reset()
+		for _, d := range hostoperation.MetricDescriptors() {
+			var reviewed any
+			if json.Unmarshal(metricDescriptorBody(d), &reviewed) == nil && reflect.DeepEqual(reviewed, sent) {
+				body.Write(metricDescriptorBody(d))
+			}
+		}
+		if body.Len() == 0 {
+			return 400, compositeGoogleError(400, "unreviewed metric descriptor"), true
+		}
+	}
+	account := e.emulationAccount()
+	target, _ := json.Marshal(sdkMonitoringInsertTarget{Account: account, Project: m[1], Kind: kind, RequestID: "00000000-0000-4000-8000-000000000000", Body: body.Bytes()})
+	return e.runInsertProgram(r, monitoringInsertProgram, target, "monitoring "+kind+" --account="+account+" --project="+m[1])
 }

@@ -442,7 +442,12 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 			return nil, errDeploymentMonitoring
 		}
 		p.stage = "monitoring " + name + " single dispatch"
-		raw, err := c.boundary.insertMonitoring(ctx, p.owner.store.runtime, target)
+		var raw []byte
+		if c.googleIdentity != nil {
+			raw, err = c.googleIdentity.insertMonitoring(ctx, target)
+		} else {
+			raw, err = c.boundary.insertMonitoring(ctx, p.owner.store.runtime, target)
+		}
 		// The returned bytes are recorded before parsing, even when uncertain.
 		if recordErr := g.journal.write("monitoring-"+name+"-result", struct {
 			Response  json.RawMessage

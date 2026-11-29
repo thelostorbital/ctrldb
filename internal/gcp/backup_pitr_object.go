@@ -167,7 +167,7 @@ func (c *ReadClient) observeBackupPITRSelectedObject(ctx context.Context, accoun
 	}
 	var result BackupPITRObjectObservation
 	for i := 0; i < 2; i++ {
-		raw, e := c.run(ctx, "BackupPITRObject", globalArguments(common, "storage", "objects", "describe", objectURL(bucket.Identity.Name, name), "--raw", "--format="+backupPITRObjectProjection))
+		raw, e := c.readBackupPITRObjectMetadata(ctx, common, bucket.Identity.Name, name)
 		if e != nil || !fresh() {
 			return fail()
 		}

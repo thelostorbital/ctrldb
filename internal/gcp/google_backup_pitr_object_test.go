@@ -51,9 +51,16 @@ func TestGoogleBackupPITRBucketMetadata(t *testing.T) {
 			reader, _ := identityReaderFixture(t, `{"email":"operator@example.invalid","verified_email":true}`, identityProjectFixture, 200)
 			base := reader.base
 			calls := 0
+			// Object metadata reads go to the official client too; serve them
+			// from the scripted fixture through the emulation (logged as before).
+			objects := &gcloudEmulation{t: t, config: sdk}
+			objects.register()
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				response := func(body []byte, status int) (*http.Response, error) {
 					return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body)), Request: req}, nil
+				}
+				if req.URL.Host == "storage.googleapis.com" && strings.HasPrefix(req.URL.Path, "/storage/v1/b/"+bucket.Identity.Name+"/o/") {
+					return objects.RoundTrip(req)
 				}
 				if req.URL.Host == "storage.googleapis.com" && req.URL.Path == "/storage/v1/b/"+bucket.Identity.Name {
 					calls++

@@ -18,7 +18,9 @@ import (
 )
 
 func TestBackupPITRObjectMetadataRefusesDrift(t *testing.T) {
-	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "unknown", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "stale", "bytes window", "bytes window foreign", "bytes window budget", "bytes window corrupt", "bytes window short", "bytes window oversized", "bytes window replaced", "bytes window stale", "bytes window expired", "bytes window rollback", "bytes window long"} {
+	// A field outside the requested mask cannot come from the API (the service
+	// applies the mask), so the legacy "unknown" output mode has no equivalent.
+	for _, fault := range []string{"valid", "missing", "generation", "size", "checksum", "encoding", "deleted", "null", "bucket drift", "foreign bridge", "permission", "canceled", "bytes valid", "bytes corrupt", "bytes short", "bytes replaced", "bytes budget", "bytes adapter", "bytes adapter foreign", "bytes adapter budget", "bytes adapter long", "bytes adapter expired", "bytes adapter rollback", "bytes adapter stale", "bytes adapter long replaced", "bytes adapter late expiry", "stale", "bytes window", "bytes window foreign", "bytes window budget", "bytes window corrupt", "bytes window short", "bytes window oversized", "bytes window replaced", "bytes window stale", "bytes window expired", "bytes window rollback", "bytes window long"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)
 			c.evidenceTTL = time.Minute

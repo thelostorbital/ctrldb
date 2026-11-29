@@ -316,7 +316,7 @@ func (c *ReadClient) issueVMMaintenanceCredential(ctx context.Context, j *vmMain
 		},
 		pin: c.ObserveBootstrapHostKey,
 		sign: func(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
-			return c.boundary.signOSLoginCertificate(ctx, runtime, target)
+			return c.signOSLoginCertificate(ctx, runtime, target)
 		},
 	})
 }

@@ -238,7 +238,7 @@ func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix strin
 	if !s.journal.unchanged() || !s.env.stageCurrent(ctx) {
 		return errDeploymentHostInstallation
 	}
-	certificate, signErr := c.boundary.signOSLoginCertificate(ctx, runtime, target)
+	certificate, signErr := c.signOSLoginCertificate(ctx, runtime, target)
 	if err = s.journal.write(prefix+"sign-result", struct {
 		Schema            string
 		Succeeded         bool

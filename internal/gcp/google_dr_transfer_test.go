@@ -24,7 +24,7 @@ func drTransferReaderFixture(t *testing.T, replies []drReply) (*googleIdentityRe
 	base, requests, bodies, pending := reader.base, []*http.Request{}, []string{}, append([]drReply(nil), replies...)
 	reader.base = identityRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Host {
-		case "storagetransfer.googleapis.com", "iam.googleapis.com", "storage.googleapis.com":
+		case "storagetransfer.googleapis.com", "iam.googleapis.com", "storage.googleapis.com", "oslogin.googleapis.com", "compute.googleapis.com":
 		default:
 			return base.RoundTrip(r)
 		}

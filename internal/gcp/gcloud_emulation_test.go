@@ -1381,6 +1381,15 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	if status, body, ok := e.monitoringInsert(r); ok {
 		return respond(status, body)
 	}
+	if status, body, ok := e.osloginSign(r); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.instancePower(r); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.bucketNameInventory(r); ok {
+		return respond(status, body)
+	}
 	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("generation") == "" {
 		if state, ok := e.fixtureState(); ok {
 			if status, body, ok := e.storageInventoryRead(r, state.GrowthReadReplies); ok {
@@ -2419,4 +2428,83 @@ func (e *gcloudEmulation) storageInventoryRead(r *http.Request, replies map[stri
 		items = append(items, item)
 	}
 	return 200, map[string]any{"kind": "storage#objects", "items": items}, true
+}
+
+var (
+	osloginSignPath     = regexp.MustCompile(`^/v1beta/projects/([a-z0-9-]+)/locations/([a-z0-9-]+):signSshPublicKey$`)
+	osloginInstancePath = regexp.MustCompile(`^projects/([a-z0-9-]+)/zones/([a-z0-9-]+)/instances/([0-9]+)$`)
+)
+
+// osloginSign serves one OS Login certificate request from the fixture's
+// legacy program, called with the closed target it took. A program failure
+// (including its uncertain issuance faults) is a provider failure.
+func (e *gcloudEmulation) osloginSign(r *http.Request) (int, any, bool) {
+	m := osloginSignPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "oslogin.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body struct {
+		SSHPublicKey    string `json:"sshPublicKey"`
+		ServiceAccount  string `json:"serviceAccount"`
+		ComputeInstance string `json:"computeInstance"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid certificate request"), true
+	}
+	instance := osloginInstancePath.FindStringSubmatch(body.ComputeInstance)
+	if instance == nil || instance[1] != m[1] {
+		return 400, compositeGoogleError(400, "invalid certificate instance"), true
+	}
+	account := e.emulationAccount()
+	target, _ := json.Marshal(osloginCertificateTarget{Account: account, Project: m[1], Region: m[2], Zone: instance[2], InstanceID: instance[3], ServiceAccount: body.ServiceAccount, PublicKey: body.SSHPublicKey})
+	return e.runInsertProgram(r, osloginCertificateProgram, target, "oslogin sign-ssh-public-key --account="+account+" --project="+m[1])
+}
+
+var instancePowerPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/zones/([a-z0-9-]+)/instances/([0-9]+)/(stop|start)$`)
+
+// instancePower serves a numeric VM stop or start from the fixture's legacy
+// program with the closed target it took.
+func (e *gcloudEmulation) instancePower(r *http.Request) (int, any, bool) {
+	m := instancePowerPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "compute.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	account := e.emulationAccount()
+	target, _ := json.Marshal(sdkInstancePowerIDTarget{Account: account, Project: m[1], Zone: m[2], InstanceID: m[3], RequestID: r.URL.Query().Get("requestId"), Action: m[4]})
+	return e.runInsertProgram(r, instancePowerIDProgram, target, "compute instances "+m[4]+" "+m[3]+" --zone="+m[2]+" --account="+account+" --project="+m[1])
+}
+
+// bucketNameInventory serves one page of the live or soft-deleted bucket
+// listing behind a bucket-name absence check from the fixture's legacy
+// program (which observes both listings at once).
+func (e *gcloudEmulation) bucketNameInventory(r *http.Request) (int, any, bool) {
+	q := r.URL.Query()
+	if r.URL.Host != "storage.googleapis.com" || r.Method != http.MethodGet || r.URL.EscapedPath() != "/storage/v1/b" || q.Get("fields") != bucketNameInventoryFields {
+		return 0, nil, false
+	}
+	if q.Get("returnPartialSuccess") != "false" || q.Get("maxResults") != "100" || q.Get("prefix") == "" {
+		return 400, compositeGoogleError(400, "unreviewed bucket listing"), true
+	}
+	// The fixture echoes the target; the project number is not read here so
+	// scripted identity sequences keep their meaning.
+	target, _ := json.Marshal(bucketNameInventoryTarget{Account: e.emulationAccount(), Project: q.Get("project"), ProjectNumber: "0", Name: q.Get("prefix")})
+	out, ok, err := e.runFixtureProgram(r, sdkBucketNameInventoryProgram, target)
+	var reply struct {
+		Schema      string `json:"schema"`
+		Live        []any  `json:"live"`
+		SoftDeleted []any  `json:"softDeleted"`
+	}
+	if !ok || err != nil || json.Unmarshal(out, &reply) != nil || reply.Schema != "BucketNameInventoryV1" || reply.Live == nil || reply.SoftDeleted == nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	items := reply.Live
+	if q.Get("softDeleted") == "true" {
+		items = reply.SoftDeleted
+	}
+	if len(items) == 0 {
+		return 200, map[string]any{}, true
+	}
+	return 200, map[string]any{"items": items}, true
 }

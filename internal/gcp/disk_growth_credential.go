@@ -258,7 +258,7 @@ func (c *ReadClient) issueDiskGrowthCredential(ctx context.Context, j *diskGrowt
 		},
 		pin: c.ObserveBootstrapHostKey,
 		sign: func(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
-			return c.boundary.signOSLoginCertificate(ctx, runtime, target)
+			return c.signOSLoginCertificate(ctx, runtime, target)
 		},
 	})
 }

@@ -260,6 +260,42 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 			}
 		}
 	}
+	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && instancePowerPath.MatchString(r.URL.EscapedPath()) {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err == nil && json.Unmarshal(raw, &state) == nil && state.SDK != "" {
+			if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).instancePower(r); ok {
+				f.mu.Lock()
+				f.calls["POST compute.googleapis.com/instances/"+path.Base(r.URL.Path)]++
+				f.mu.Unlock()
+				return respond(status, body)
+			}
+		}
+	}
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Path == "/storage/v1/b" && r.URL.Query().Get("fields") == bucketNameInventoryFields {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err == nil && json.Unmarshal(raw, &state) == nil && state.SDK != "" {
+			if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).bucketNameInventory(r); ok {
+				f.mu.Lock()
+				f.calls["GET storage.googleapis.com/storage/v1/b name inventory"]++
+				f.mu.Unlock()
+				return respond(status, body)
+			}
+		}
+	}
+	if r.URL.Host == "oslogin.googleapis.com" && r.Method == http.MethodPost {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err == nil && json.Unmarshal(raw, &state) == nil && state.SDK != "" {
+			if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).osloginSign(r); ok {
+				f.mu.Lock()
+				f.calls["POST oslogin.googleapis.com signSshPublicKey"]++
+				f.mu.Unlock()
+				return respond(status, body)
+			}
+		}
+	}
 	if drTransferRoute(r) {
 		var state storageFactorySDKState
 		raw, err := os.ReadFile(f.path)

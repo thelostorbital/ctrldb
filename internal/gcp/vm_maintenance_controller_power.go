@@ -148,7 +148,7 @@ func (s *maintenanceControllerSession) changeOriginalPower(c *ReadClient, action
 		},
 		before: c.observeOriginalInstancePowerPrecondition,
 		dispatch: func(ctx context.Context, target sdkInstancePowerIDTarget) ([]byte, error) {
-			return c.boundary.changeOriginalInstancePowerByID(ctx, runtime, target)
+			return c.changeOriginalInstancePowerByID(ctx, runtime, target)
 		},
 		after: func(ctx context.Context, submission instancePowerSubmission, expected instancePowerExpectation, number string, until time.Time) (instancePowerReadback, error) {
 			return c.observeOriginalInstancePower(ctx, submission, expected, number, until, time.Second)

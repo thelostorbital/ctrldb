@@ -255,7 +255,7 @@ func (c *ReadClient) issueHostInspectionCredential(ctx context.Context, j *hostI
 		},
 		pin: c.ObserveBootstrapHostKey,
 		sign: func(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
-			return c.boundary.signOSLoginCertificate(ctx, runtime, target)
+			return c.signOSLoginCertificate(ctx, runtime, target)
 		},
 	})
 }

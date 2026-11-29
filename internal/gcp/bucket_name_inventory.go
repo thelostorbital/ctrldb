@@ -83,11 +83,11 @@ func (c *ReadClient) observeBucketNameAbsence(ctx context.Context, target bucket
 			return fail()
 		}
 		previous = at
-		result, err := c.boundary.runSDKBucketNameInventory(ctx, request, runtime, target)
-		if err != nil || result.Stderr.String() != "" || parseBucketNameAbsence(result.Stdout, target) != nil {
+		stdout, err := c.readBucketNameInventory(ctx, request, runtime, target)
+		if err != nil || parseBucketNameAbsence(stdout, target) != nil {
 			return fail()
 		}
-		document = bytes.Clone(result.Stdout)
+		document = bytes.Clone(stdout)
 	}
 	final, _, err := c.readIdentity(ctx, common)
 	ended := c.clock().UTC()

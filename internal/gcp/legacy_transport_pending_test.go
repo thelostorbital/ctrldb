@@ -102,9 +102,7 @@ var legacyTransportPendingTests = map[string]bool{
 	"TestGoogleSubmittedDiskReadback":                                          true,
 	"TestGoogleSubmittedInstanceReadback":                                      true,
 	"TestGoogleSubnetPreparationBracketsAndBinds":                              true,
-	"TestHostBackupIdentityBindsOriginalSAAndScope":                            true,
 	"TestHostBackupIdentityRejectsScopeAndSAReplacement":                       true,
-	"TestHostDiskCapacityDoesNotBroadenAttachmentProjection":                   true,
 	"TestHostInspectionPreparationThroughSDK":                                  true,
 	"TestInheritedRoleConnectedReadUsesGlobalScope":                            true,
 	"TestInstanceReadbackBindsPrivateProtectedVM":                              true,
@@ -112,9 +110,6 @@ var legacyTransportPendingTests = map[string]bool{
 	"TestLatestStableSDKCompletesProvisioningInventory":                        true,
 	"TestMaintenancePowerCycleThroughSDK":                                      true,
 	"TestNumericInstancePowerReadbackRefusesDriftAndAmbiguousMetadata":         true,
-	"TestObserveHostDiskCapacityBindsWholeObservation":                         true,
-	"TestObserveHostDiskCapacityRefusesDriftAndAmbiguity":                      true,
-	"TestObserveHostDisksBindsIncarnationsAndGuestNames":                       true,
 	"TestObserveOSLoginProfileUsesReadOnlyProjection":                          true,
 	"TestOriginalVMMaintenanceAcquiresOriginalStorageThroughSDK":               true,
 	"TestOriginalVMMaintenanceApprovedCostThroughSDK":                          true,
@@ -133,7 +128,6 @@ var legacyTransportPendingTests = map[string]bool{
 	"TestPlannedInfrastructureCostExplainsInventoryRejectionBeforePricing":     true,
 	"TestPlannedNetworkPermissions":                                            true,
 	"TestPricingCatalogBatchSharesOneIdentityBracket":                          true,
-	"TestProjectBootMetadataReadsKeysOnlyAndBindsDistinctComputeID":            true,
 	"TestProvisionedDiskReadback":                                              true,
 	"TestPublicBootSourceCombinesExactImageAndDestinationPolicy":               true,
 	"TestPublicOriginalRestartCompletesThroughSDK":                             true,
@@ -147,7 +141,6 @@ var legacyTransportPendingTests = map[string]bool{
 	"TestSubmittedNetworkReadbackBindsOriginalIdentity":                        true,
 	"TestSubnetPermissionsReadRequiresStableCompleteEvidence":                  true,
 	"TestSubnetRouteBaselineBracketsOriginalParent":                            true,
-	"TestTrustedImagePolicyBindsScopeAndRereadsEffectivePolicy":                true,
 }
 
 func legacyTransportPending(name string) bool {

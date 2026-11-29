@@ -83,8 +83,18 @@ func TestDiskInsertionReadbackRetainsOriginalOperation(t *testing.T) {
 				}
 			}
 			log := providerCommandLog(t, sdk)
-			if fault == "none" && len(log) != 12 {
-				t.Fatal("missing bracketing reads", log)
+			if fault == "none" {
+				// The original operation brackets two reads of the disk.
+				reads := providerReads(t, sdk)
+				want := []string{"compute operations describe", "compute disks describe", "compute disks describe", "compute operations describe"}
+				if len(reads) != len(want) {
+					t.Fatal("missing bracketing reads", reads)
+				}
+				for i, prefix := range want {
+					if !strings.HasPrefix(reads[i], prefix) {
+						t.Fatal("missing bracketing reads", reads)
+					}
+				}
 			}
 			if fault == "canceled" && len(log) != 0 {
 				t.Fatal("canceled read dispatched")

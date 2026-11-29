@@ -68,15 +68,15 @@ func TestObserveHostDisksBindsIncarnationsAndGuestNames(t *testing.T) {
 	if b.MatchesHost(request, fixedClock()) {
 		t.Fatal("retargeted host admitted")
 	}
-	log := providerCommandLog(t, sdk)
-	if len(log) != 10 {
-		t.Fatal("missing repeated provider observations", log)
+	reads := providerReads(t, sdk)
+	if len(reads) != 6 {
+		t.Fatal("missing repeated provider observations", reads)
 	}
-	for _, line := range log[4:] {
+	for _, line := range reads {
 		if !strings.Contains(line, " describe ") || !strings.Contains(line, "--zone=us-central1-a") || !strings.Contains(line, "--account=operator@example.invalid") || !strings.Contains(line, "--project=example-project") {
 			t.Fatal("unbound read", line)
 		}
-		if strings.Contains(line, "instances describe") && !strings.Contains(line, "disks[].source,disks[].deviceName,disks[].index,disks[].boot,disks[].autoDelete,disks[].interface,disks[].mode,disks[].type") {
+		if strings.Contains(line, "instances describe") && !strings.Contains(line, "disks(source,deviceName,index,boot,autoDelete,interface,mode,type)") {
 			t.Fatal("disk array projection lost", line)
 		}
 		if strings.Contains(line, "describe example-") || strings.Contains(line, " delete ") {

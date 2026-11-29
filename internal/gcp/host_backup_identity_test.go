@@ -54,18 +54,18 @@ func TestHostBackupIdentityBindsOriginalSAAndScope(t *testing.T) {
 	if proof.MatchesHost(request, foreign, fixedClock()) || (HostBackupIdentity{}).MatchesHost(request, writer, fixedClock()) {
 		t.Fatal("foreign identity evidence accepted")
 	}
-	log := providerCommandLog(t, sdk)
-	if len(log) != 8 {
-		t.Fatal("missing repeated reads", log)
+	reads := providerReads(t, sdk)
+	if len(reads) != 4 {
+		t.Fatal("missing repeated reads", reads)
 	}
-	for _, cmd := range log[4:] {
+	for _, cmd := range reads {
 		if !strings.Contains(cmd, "--account="+target.Account) || !strings.Contains(cmd, "--project="+target.Project) {
 			t.Fatal("ambient identity used", cmd)
 		}
 		if strings.Contains(cmd, "iam service-accounts describe") && !strings.Contains(cmd, "describe "+writer.UniqueID+" ") {
 			t.Fatal("SA read used replaceable email", cmd)
 		}
-		if strings.Contains(cmd, "compute instances describe") && (!strings.Contains(cmd, "describe 1001 ") || !strings.Contains(cmd, "serviceAccounts[].email,serviceAccounts[].scopes")) {
+		if strings.Contains(cmd, "compute instances describe") && (!strings.Contains(cmd, "describe 1001 ") || !strings.Contains(cmd, "serviceAccounts(email,scopes)")) {
 			t.Fatal("instance identity or projection changed", cmd)
 		}
 	}

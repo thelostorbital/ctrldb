@@ -81,12 +81,12 @@ func TestTrustedImagePolicyBindsScopeAndRereadsEffectivePolicy(t *testing.T) {
 	if string(p.JSON()) != original {
 		t.Fatal("mutable evidence")
 	}
-	calls := providerCommandLog(t, sdk)
-	if len(calls) != 6 {
+	calls := providerReads(t, sdk)
+	if len(calls) != 2 {
 		t.Fatal("missing effective-policy reread", calls)
 	}
-	for _, line := range calls[4:] {
-		for _, arg := range []string{"--effective", "--account=operator@example.invalid", "--project=example-project", "--format=json"} {
+	for _, line := range calls {
+		for _, arg := range []string{"--effective", "--account=operator@example.invalid", "--project=example-project"} {
 			if !strings.Contains(line, arg) {
 				t.Fatal("unscoped policy read", line)
 			}

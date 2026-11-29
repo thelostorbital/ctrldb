@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -861,6 +862,11 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 			// Malformed fixture output reaches the client as malformed JSON.
 			return respond(200, stdout)
 		}
+		if rawDeviates([]byte(stdout)) {
+			// A duplicate key would vanish in re-encoding; the provider
+			// fault reaches the client byte for byte.
+			return respond(200, stdout)
+		}
 		return respond(200, compositeProject(body, r.URL.Query().Get("fields")))
 	}
 	e.mu.Lock()
@@ -960,6 +966,59 @@ func fixtureInterpreter(t *testing.T, config string) string {
 		t.Fatal("fixture interpreter unavailable", err)
 	}
 	return info.Basic.PythonLocation
+}
+
+// rawDeviates reports JSON output with a duplicate object key at any depth, a
+// provider fault that re-encoding would hide. (Fields beyond a request's mask
+// are ordinary fixture supersets; the projection trims them as the API does.)
+func rawDeviates(output []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(output))
+	var keys []map[string]bool
+	var expectKey []bool
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{':
+				keys, expectKey = append(keys, map[string]bool{}), append(expectKey, true)
+				continue
+			case '[':
+				keys, expectKey = append(keys, nil), append(expectKey, false)
+				continue
+			default:
+				keys, expectKey = keys[:len(keys)-1], expectKey[:len(expectKey)-1]
+			}
+		} else if name, ok := tok.(string); ok {
+			if n := len(keys); n > 0 && keys[n-1] != nil && expectKey[n-1] {
+				if keys[n-1][name] {
+					return true
+				}
+				keys[n-1][name], expectKey[n-1] = true, false
+				continue
+			}
+		}
+		// A value completed: the enclosing object expects its next key.
+		if n := len(keys); n > 0 && keys[n-1] != nil {
+			expectKey[n-1] = true
+		}
+	}
+}
+
+// providerReads is the provider command log without identity reads. The
+// legacy transport read identity once as a fixed prefix; the official clients
+// confirm identity before each call, so tests count only resource reads.
+func providerReads(t *testing.T, sdk string) []string {
+	t.Helper()
+	var reads []string
+	for _, line := range providerCommandLog(t, sdk) {
+		if !strings.HasPrefix(line, "auth list") && !strings.HasPrefix(line, "projects describe ") {
+			reads = append(reads, line)
+		}
+	}
+	return reads
 }
 
 // sameOperation reports whether got is the recorded operation want: the

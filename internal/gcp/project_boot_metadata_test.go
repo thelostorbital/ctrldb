@@ -32,12 +32,12 @@ func TestProjectBootMetadataReadsKeysOnlyAndBindsDistinctComputeID(t *testing.T)
 	if !p.FreshFor("operator@example.invalid", "example-project", fixedClock()) || p.FreshFor("operator@example.invalid", "foreign-project", fixedClock()) || p.FreshFor("operator@example.invalid", "example-project", fixedClock().Add(bootMetadataEvidenceLifetime)) {
 		t.Fatal("unbound metadata evidence")
 	}
-	calls := providerCommandLog(t, sdk)
-	if len(calls) != 6 {
+	calls := providerReads(t, sdk)
+	if len(calls) != 2 {
 		t.Fatal("missing repeated metadata reads", calls)
 	}
-	for _, line := range calls[4:] {
-		if !strings.Contains(line, projectBootProjection) || strings.Contains(line, "items.value") || !strings.Contains(line, "--project=example-project") || !strings.Contains(line, "--account=operator@example.invalid") {
+	for _, line := range calls {
+		if !strings.Contains(line, "--format=json("+googleProjectBootFields+")") || strings.Contains(line, "value") || !strings.Contains(line, "--project=example-project") || !strings.Contains(line, "--account=operator@example.invalid") {
 			t.Fatal("unsafe metadata projection", line)
 		}
 	}

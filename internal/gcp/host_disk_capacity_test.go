@@ -45,11 +45,11 @@ func TestObserveHostDiskCapacityBindsWholeObservation(t *testing.T) {
 	if b.Matches(changed, boot, data, fixedClock()) || b.Matches(target, HostDiskCapacity{21, boot.Type}, data, fixedClock()) || b.Matches(target, boot, HostDiskCapacity{101, data.Type}, fixedClock()) || b.Matches(target, boot, HostDiskCapacity{data.SizeGiB, "pd-standard"}, fixedClock()) || (HostDiskCapacityBinding{}).Matches(target, boot, data, fixedClock()) {
 		t.Fatal("changed or empty proof admitted")
 	}
-	log := providerCommandLog(t, sdk)
-	if len(log) != 10 {
-		t.Fatal("missing repeated reads", log)
+	reads := providerReads(t, sdk)
+	if len(reads) != 6 {
+		t.Fatal("missing repeated reads", reads)
 	}
-	for _, line := range log[4:] {
+	for _, line := range reads {
 		if !strings.Contains(line, " describe ") || strings.Contains(line, "describe example-") || !strings.Contains(line, "--account=operator@example.invalid") || !strings.Contains(line, "--project=example-project") || !strings.Contains(line, "--zone=us-central1-a") {
 			t.Fatal("unbound or mutating call", line)
 		}
@@ -60,7 +60,9 @@ func TestObserveHostDiskCapacityBindsWholeObservation(t *testing.T) {
 }
 
 func TestObserveHostDiskCapacityRefusesDriftAndAmbiguity(t *testing.T) {
-	faults := []string{"boot resized", "data resized", "type changed", "replacement", "detached", "numeric size", "zero", "leading zero", "overflow", "too large", "missing size", "null size", "missing type", "foreign type project", "foreign type zone", "unsupported type", "duplicate", "case", "unknown", "trailing", "provider failure", "expired", "backward clock"}
+	// A field outside the requested mask cannot come from the API (the
+	// service applies the mask); duplicate keys still reach the reader raw.
+	faults := []string{"boot resized", "data resized", "type changed", "replacement", "detached", "numeric size", "zero", "leading zero", "overflow", "too large", "missing size", "null size", "missing type", "foreign type project", "foreign type zone", "unsupported type", "duplicate", "case", "trailing", "provider failure", "expired", "backward clock"}
 	for _, fault := range faults {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, target, boot, data := hostCapacityFixture(t)
@@ -131,7 +133,7 @@ func TestObserveHostDiskCapacityRefusesDriftAndAmbiguity(t *testing.T) {
 			if strings.Contains(err.Error(), "SYNTHETIC_SECRET_VALUE") {
 				t.Fatal("provider output leaked")
 			}
-			for _, line := range providerCommandLog(t, sdk)[4:] {
+			for _, line := range providerReads(t, sdk) {
 				if !strings.Contains(line, " describe ") {
 					t.Fatal("mutation on refusal", line)
 				}
@@ -152,8 +154,22 @@ func TestHostDiskCapacityRequiresExplicitValidTarget(t *testing.T) {
 }
 
 func TestHostDiskCapacityDoesNotBroadenAttachmentProjection(t *testing.T) {
-	c, _, target, _, _ := hostCapacityFixture(t)
-	if _, err := c.ObserveHostDisks(context.Background(), target); err == nil {
-		t.Fatal("unrequested provider fields accepted")
+	c, sdk, target, _, _ := hostCapacityFixture(t)
+	if _, err := c.ObserveHostDisks(context.Background(), target); err != nil {
+		t.Fatal("attachment observation refused", err)
+	}
+	// The service applies the request's field mask, so the attachment read
+	// must not ask for capacity fields at all.
+	disks := 0
+	for _, line := range providerReads(t, sdk) {
+		if strings.Contains(line, "disks describe") {
+			disks++
+			if strings.Contains(line, "sizeGb") || strings.Contains(line, "type") {
+				t.Fatal("attachment projection broadened to capacity", line)
+			}
+		}
+	}
+	if disks == 0 {
+		t.Fatal("attachment disks not read")
 	}
 }

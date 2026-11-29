@@ -29,13 +29,13 @@ var errGoogleMonitoringRead = errors.New("monitoring inventory unavailable")
 // keeps the raw body of the last successful page. The readers project those
 // raw pages exactly as the legacy programs projected the apitools JSON.
 type googleMonitoringReadHTTP struct {
-	base http.RoundTripper
-	path string
-	raw  []byte
+	base       http.RoundTripper
+	host, path string
+	raw        []byte
 }
 
 func (t *googleMonitoringReadHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req == nil || req.URL == nil || req.Method != http.MethodGet || req.URL.Scheme != "https" || req.URL.Host != "monitoring.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" ||
+	if req == nil || req.URL == nil || req.Method != http.MethodGet || req.URL.Scheme != "https" || req.URL.Host != t.host || req.URL.User != nil || req.URL.Fragment != "" ||
 		req.URL.EscapedPath() != t.path || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil {
 		return nil, errGoogleMonitoringRead
 	}
@@ -59,9 +59,9 @@ func (t *googleMonitoringReadHTTP) RoundTrip(req *http.Request) (*http.Response,
 	return res, nil
 }
 
-// monitoringAPI confirms the selected identity and returns a Monitoring client
-// whose only transport is the read guard for one collection path.
-func (r *googleIdentityReader) monitoringAPI(ctx context.Context, identity googleIdentityTarget, transport *googleMonitoringReadHTTP) (*monitoring.Service, func(), error) {
+// readGuardClient confirms the selected identity and returns an HTTP client
+// whose only transport is the given GET guard (20-second timeout, no redirect).
+func (r *googleIdentityReader) readGuardClient(ctx context.Context, identity googleIdentityTarget, transport *googleMonitoringReadHTTP) (*http.Client, *slog.Logger, error) {
 	creds, err := r.identityCredentials(ctx, identity)
 	if err != nil {
 		return nil, nil, errGoogleMonitoringRead
@@ -79,6 +79,16 @@ func (r *googleIdentityReader) monitoringAPI(ctx context.Context, identity googl
 	hc.Transport = googleReadContextHTTP{ctx: ctx, base: hc.Transport}
 	hc.Timeout = 20 * time.Second
 	hc.CheckRedirect = noGoogleIdentityRedirect
+	return hc, logger, nil
+}
+
+// monitoringAPI returns a Monitoring client behind the read guard for one
+// collection path.
+func (r *googleIdentityReader) monitoringAPI(ctx context.Context, identity googleIdentityTarget, transport *googleMonitoringReadHTTP) (*monitoring.Service, func(), error) {
+	hc, logger, err := r.readGuardClient(ctx, identity, transport)
+	if err != nil {
+		return nil, nil, err
+	}
 	api, err := monitoring.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://monitoring.googleapis.com/"), option.WithLogger(logger))
 	if err != nil {
 		r.closeIdle()
@@ -115,7 +125,7 @@ func monitoringEncode(value any) ([]byte, error) {
 // monitoringPages lists one collection page by page (bounded, no repeated
 // token). Each page may carry only the allowed top-level keys.
 func (r *googleIdentityReader) monitoringPages(ctx context.Context, identity googleIdentityTarget, collection string, maxPages int, allowed []string, list func(api *monitoring.Service, token string) error, each func(map[string]json.RawMessage) error) error {
-	transport := &googleMonitoringReadHTTP{base: r.base, path: "/v3/projects/" + identity.Project + "/" + collection}
+	transport := &googleMonitoringReadHTTP{base: r.base, host: "monitoring.googleapis.com", path: "/v3/projects/" + identity.Project + "/" + collection}
 	api, done, err := r.monitoringAPI(ctx, identity, transport)
 	if err != nil {
 		return err
@@ -357,7 +367,7 @@ func (r *googleIdentityReader) monitoringPublished(ctx context.Context, t monito
 	}
 	var heartbeat any
 	if slices.ContainsFunc(descriptors, func(d map[string]any) bool { return d["type"] == prefix+"heartbeat" }) {
-		transport := &googleMonitoringReadHTTP{base: r.base, path: "/v3/" + parent + "/timeSeries"}
+		transport := &googleMonitoringReadHTTP{base: r.base, host: "monitoring.googleapis.com", path: "/v3/" + parent + "/timeSeries"}
 		api, done, err := r.monitoringAPI(ctx, identity, transport)
 		if err != nil {
 			return nil, err

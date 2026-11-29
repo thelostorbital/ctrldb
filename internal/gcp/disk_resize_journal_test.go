@@ -132,6 +132,9 @@ func resizeJournalFixture(t *testing.T) (*ReadClient, sdkRuntime, *diskResizeJou
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The official client path reaches the same program through the emulation.
+	sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))}})
+	scriptResponse(t, sdk, "info", string(sdkInfo), 0)
 	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
 	return c, runtime, j, owner, gate, calls, sdk
 }

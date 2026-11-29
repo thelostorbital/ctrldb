@@ -60,6 +60,12 @@ func parseDeploymentObjectWrite(data []byte) (deploymentObjectWrite, error) {
 // deploymentObjectWriteFailure is the closed diagnostic recorded when the
 // outcome is unknown. Provider error text is never included.
 func deploymentObjectWriteFailure(ctx context.Context, err error) []byte {
+	return providerWriteFailure(ctx, err, "DeploymentObjectWriteFailureV1")
+}
+
+// providerWriteFailure is the closed diagnostic for a mutation whose outcome
+// is unknown: category, HTTP status and schema, never provider error text.
+func providerWriteFailure(ctx context.Context, err error, schema string) []byte {
 	category, status := "unknown", 0
 	var apiErr *googleapi.Error
 	var netErr net.Error
@@ -81,7 +87,7 @@ func deploymentObjectWriteFailure(ctx context.Context, err error) []byte {
 		HTTPStatus int    `json:"httpStatus"`
 		Outcome    string `json:"outcome"`
 		Schema     string `json:"schema"`
-	}{category, status, "unknown", "DeploymentObjectWriteFailureV1"})
+	}{category, status, "unknown", schema})
 	return raw
 }
 

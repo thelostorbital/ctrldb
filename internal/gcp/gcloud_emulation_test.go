@@ -472,6 +472,42 @@ func (e *gcloudEmulation) serviceUsage(r *http.Request) (int, any, bool) {
 	return 0, nil, false
 }
 
+var diskResizePath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/zones/([a-z0-9-]+)/disks/([0-9]+)/resize$`)
+
+// diskResize serves a numeric-ID disk resize from the fixture's legacy resize
+// program with the closed target fields the API request carries (the disk
+// name and old size are not part of the API request and stay empty). A failed
+// program is an unknown outcome (503).
+func (e *gcloudEmulation) diskResize(r *http.Request, project, zone, disk string) (int, any) {
+	var body struct {
+		SizeGb string `json:"sizeGb"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid resize")
+	}
+	size, err := strconv.ParseInt(body.SizeGb, 10, 64)
+	if err != nil {
+		return 400, compositeGoogleError(400, "invalid size")
+	}
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	target, _ := json.Marshal(sdkDiskResizeTarget{Account: account, Project: project, Zone: zone, DiskID: disk, RequestID: r.URL.Query().Get("requestId"), NewSizeGiB: size})
+	if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString("compute disks resize " + disk + " --zone=" + zone + " --size=" + body.SizeGb + " --account=" + account + " --project=" + project + "\n")
+		_ = f.Close()
+	}
+	out, ok, err := e.runFixtureProgram(r, diskResizeProgram, target)
+	if !ok || err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure")
+	}
+	return 200, json.RawMessage(out)
+}
+
 // objectUpload serves a multipart object insert from the fixture's legacy
 // upload program, called with the closed target the legacy transport built
 // (account, project, bucket, object, expectedGeneration, content, crc32c), so
@@ -1026,6 +1062,9 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if status, body, ok := e.serviceUsage(r); ok {
 		return respond(status, body)
+	}
+	if m := diskResizePath.FindStringSubmatch(r.URL.EscapedPath()); m != nil && r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost {
+		return respond(e.diskResize(r, m[1], m[2], m[3]))
 	}
 	// Only the record reader's projection was served by the record-read program.
 	if m := objectMediaPath.FindStringSubmatch(r.URL.Path); m != nil && r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") != "media" && r.URL.Query().Get("fields") == recordMetadataFields {

@@ -159,7 +159,7 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, runtime 
 		}
 		dispatched = beforeCall
 		dispatchCtx, cancel := context.WithTimeout(callCtx, dispatchUntil.Sub(dispatched))
-		response, transportErr := c.boundary.resizeDiskByID(dispatchCtx, runtime, j.target)
+		response, transportErr := c.resizeDiskByID(dispatchCtx, runtime, j.target)
 		ended := dispatchCtx.Err() != nil
 		cancel()
 		raw = bytes.Clone(response)

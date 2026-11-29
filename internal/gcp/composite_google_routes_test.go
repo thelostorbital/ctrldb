@@ -254,6 +254,18 @@ func compositeObject(state *storageFactorySDKState, bucket, name string) map[str
 // content of the requested generation that the SDK fixture retained.
 func compositeObjectGet(_ *compositeGoogleFake, r *http.Request, match []string, state *storageFactorySDKState) (int, any, bool) {
 	metadata := compositeObject(state, match[1], match[2])
+	if metadata == nil && r.URL.Query().Get("alt") != "media" {
+		// Objects the fixture publishes only as a describe response (PITR
+		// oplog chunks) are served from that same response, as before.
+		key := "storage_objects_describe_" + strings.ReplaceAll(objectURL(match[1], match[2]), "/", "_")
+		raw, status := compositeScriptedFields(state, key, r.URL.Query().Get("fields"))
+		if status == http.StatusOK {
+			return 200, raw, false
+		}
+		if status != http.StatusNotFound {
+			return status, compositeGoogleError(status, "object read failed"), false
+		}
+	}
 	if metadata == nil {
 		return 404, compositeGoogleError(404, "object not found"), false
 	}

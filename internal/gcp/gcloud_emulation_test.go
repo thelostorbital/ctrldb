@@ -472,6 +472,40 @@ func (e *gcloudEmulation) serviceUsage(r *http.Request) (int, any, bool) {
 	return 0, nil, false
 }
 
+var networkInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/global/networks$`)
+
+// networkInsert serves a network insert from the fixture's legacy insert
+// program, rebuilding the closed target with the body in its reviewed
+// canonical form. ok is false for other requests.
+func (e *gcloudEmulation) networkInsert(r *http.Request) (int, any, bool) {
+	m := networkInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "compute.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body provisionedNetworkBody
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid network"), true
+	}
+	canonical, _ := json.Marshal(body)
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	target, _ := json.Marshal(sdkNetworkInsertTarget{Account: account, Project: m[1], RequestID: r.URL.Query().Get("requestId"), Body: canonical})
+	if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString("compute networks create " + body.Name + " --account=" + account + " --project=" + m[1] + "\n")
+		_ = f.Close()
+	}
+	out, ok, err := e.runFixtureProgram(r, networkInsertProgram, target)
+	if !ok || err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	return 200, json.RawMessage(out), true
+}
+
 var firewallInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/global/firewalls$`)
 
 // firewallInsert serves a firewall insert from the fixture's legacy insert
@@ -1166,6 +1200,9 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 		return respond(e.diskResize(r, m[1], m[2], m[3]))
 	}
 	if status, body, ok := e.firewallInsert(r); ok {
+		return respond(status, body)
+	}
+	if status, body, ok := e.networkInsert(r); ok {
 		return respond(status, body)
 	}
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodDelete {

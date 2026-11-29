@@ -10,6 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/auth"
@@ -84,9 +86,7 @@ func (r *googleIdentityReader) deleteSubnetByID(ctx context.Context, target sdkS
 // sent once with the caller's request ID. Unchanged response parsing applies.
 func (r *googleIdentityReader) insertFirewall(ctx context.Context, account, project, requestID, networkID string, body json.RawMessage, schema string) ([]byte, error) {
 	var firewall compute.Firewall
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&firewall) != nil || decoder.More() {
+	if decodeReviewedBody(body, &firewall) != nil {
 		return nil, errGoogleComputeDelete
 	}
 	firewall.Network = "projects/" + project + "/global/networks/" + networkID
@@ -112,6 +112,88 @@ func (r *googleIdentityReader) insertFirewall(ctx context.Context, account, proj
 		return nil, errGoogleComputeDelete
 	}
 	if _, err = api.Firewalls.Insert(project, &firewall).RequestId(requestID).Context(ctx).Do(); err != nil || len(transport.raw) == 0 {
+		if err == nil {
+			err = errGoogleComputeDelete
+		}
+		return providerWriteFailure(ctx, err, schema), errGoogleComputeDelete
+	}
+	return bytes.Clone(transport.raw), nil
+}
+
+// forceSendPresent marks every top-level field present in the reviewed body
+// for explicit sending, so a reviewed false or zero (for example
+// autoCreateSubnetworks=false) reaches the API instead of being omitted.
+func forceSendPresent(target any, body json.RawMessage) error {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(body, &keys); err != nil {
+		return err
+	}
+	v := reflect.ValueOf(target).Elem()
+	field := v.FieldByName("ForceSendFields")
+	if !field.IsValid() {
+		return errGoogleComputeDelete
+	}
+	var names []string
+	for i := 0; i < v.NumField(); i++ {
+		tag := strings.Split(v.Type().Field(i).Tag.Get("json"), ",")[0]
+		if _, ok := keys[tag]; ok && tag != "" {
+			names = append(names, v.Type().Field(i).Name)
+		}
+	}
+	field.Set(reflect.ValueOf(names))
+	return nil
+}
+
+// decodeReviewedBody decodes a closed reviewed body strictly (unknown fields
+// refused) and forces every present field to be sent.
+func decodeReviewedBody(body json.RawMessage, target any) error {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil || decoder.More() {
+		return errGoogleComputeDelete
+	}
+	return forceSendPresent(target, body)
+}
+
+// insertNetwork dispatches the reviewed network insert once (request ID, no
+// retry); the raw operation feeds the unchanged verification.
+func (r *googleIdentityReader) insertNetwork(ctx context.Context, target sdkNetworkInsertTarget) ([]byte, error) {
+	var network compute.Network
+	if !target.valid() || decodeReviewedBody(target.Body, &network) != nil {
+		return nil, errGoogleComputeDelete
+	}
+	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
+		"/compute/v1/projects/"+target.Project+"/global/networks", "NetworkInsertFailureV1",
+		func(api *compute.Service) error {
+			_, err := api.Networks.Insert(target.Project, &network).RequestId(target.RequestID).Context(ctx).Do()
+			return err
+		})
+}
+
+// computeInsert dispatches one Compute insert through a single-dispatch POST
+// transport and returns the raw operation or a closed failure diagnostic.
+func (r *googleIdentityReader) computeInsert(ctx context.Context, identity googleIdentityTarget, path, schema string, call func(*compute.Service) error) ([]byte, error) {
+	creds, err := r.identityCredentials(ctx, identity)
+	if err != nil {
+		return nil, errGoogleComputeDelete
+	}
+	defer r.closeIdle()
+	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
+		return providerWriteFailure(ctx, errGoogleDeploymentObjectCredentials, schema), errGoogleComputeDelete
+	}
+	transport := &googleSingleDispatchHTTP{base: r.base, method: http.MethodPost, host: "compute.googleapis.com", path: path}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	hc, err := httptransport.NewClient(&httptransport.Options{Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}), Headers: http.Header{"X-Goog-User-Project": []string{identity.Project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport})
+	if err != nil {
+		return nil, errGoogleComputeDelete
+	}
+	hc.Timeout = 20 * time.Second
+	hc.CheckRedirect = noGoogleIdentityRedirect
+	api, err := compute.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://compute.googleapis.com/compute/v1/"), option.WithLogger(logger))
+	if err != nil {
+		return nil, errGoogleComputeDelete
+	}
+	if err = call(api); err != nil || len(transport.raw) == 0 {
 		if err == nil {
 			err = errGoogleComputeDelete
 		}

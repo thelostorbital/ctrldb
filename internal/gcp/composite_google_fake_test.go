@@ -163,6 +163,20 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 		f.mu.Unlock()
 		return respond((&gcloudEmulation{t: f.t, config: state.SDK}).objectUpload(r))
 	}
+	// Network inserts run the SDK fixture's own insert program on the same state.
+	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/global/networks") {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).networkInsert(r); ok {
+			f.mu.Lock()
+			f.calls["POST compute.googleapis.com/global/networks"]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
 	// Firewall inserts run the SDK fixture's own insert program on the same state.
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/global/firewalls") {
 		var state storageFactorySDKState

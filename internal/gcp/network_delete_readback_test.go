@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -43,11 +42,12 @@ func TestNumericNetworkDeleteReadbackRequiresTwoCompleteInventories(t *testing.T
 	scriptResponseSequence(t, sdk, "compute_networks_list", "[]", "[]")
 	scriptResponseSequence(t, sdk, "compute_routes_list", "[]", "[]")
 	got, err := client.observeOriginalNetworkDeletion(context.Background(), submission, "123456789", "ctrldb-example-network", "7001", "default-route-example", until, time.Millisecond)
-	if err != nil || !bytes.Equal(got.operation, done) || got.observedAt.IsZero() {
+	if err != nil || !sameOperation(got.operation, done) || got.observedAt.IsZero() {
 		t.Fatal("original delete and absence not established", err)
 	}
 	for i := range 2 {
-		if string(got.networkInventory[i]) != "[]" || string(got.routeInventory[i]) != "[]" {
+		// Encoders may end the canonical inventory with a newline.
+		if strings.TrimSpace(string(got.networkInventory[i])) != "[]" || strings.TrimSpace(string(got.routeInventory[i])) != "[]" {
 			t.Fatal("a complete independent inventory was omitted")
 		}
 	}
@@ -113,7 +113,7 @@ func TestNumericNetworkDeleteReadbackRefusesPresenceAndAmbiguity(t *testing.T) {
 			if err == nil || !got.observedAt.IsZero() || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
 				t.Fatal("ambiguous cleanup accepted or leaked provider text", fault)
 			}
-			if fault != "invalid route ID" && fault != "canceled" && !bytes.Equal(got.operation, done) {
+			if fault != "invalid route ID" && fault != "canceled" && !sameOperation(got.operation, done) {
 				t.Fatal("completed original operation lost on inventory failure")
 			}
 			if (fault == "invalid route ID" || fault == "canceled") && len(commandLog(t, sdk)) != 0 {

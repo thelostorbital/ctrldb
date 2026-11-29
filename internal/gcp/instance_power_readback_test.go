@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -78,7 +77,7 @@ func TestNumericInstancePowerReadbackBindsStateAndOriginalDisks(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			c, sdk, submission, expected, _, _, _ := powerReadbackFixture(t, action)
 			got, err := c.observeOriginalInstancePower(context.Background(), submission, expected, "123456789", fixedClock().Add(20*time.Second), time.Millisecond)
-			if err != nil || !got.current(expected, action, fixedClock()) || !bytes.Equal(got.operation, submission.response) {
+			if err != nil || !got.current(expected, action, fixedClock()) || !sameOperation(got.operation, submission.response) {
 				t.Fatal("power readback incomplete", err)
 			}
 			if got.current(expected, action, got.validUntil) || got.current(expected, action, got.observedAt.Add(-time.Nanosecond)) {

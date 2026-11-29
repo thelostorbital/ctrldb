@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -99,6 +100,20 @@ func gcloudItems(field string) func([]byte) (any, error) {
 			return map[string]any{}, nil
 		}
 		return map[string]any{field: items}, nil
+	}
+}
+
+// aggregatedArgv records an aggregated list's per-item field mask
+// (items/*(<collection>(fields),...)) as the gcloud projection the legacy list
+// command carried.
+func aggregatedArgv(collection string, args []string) func([]string, *http.Request) []string {
+	pattern := regexp.MustCompile(`items/\*\(` + collection + `\(([^()]*(?:\([^()]*\)[^()]*)*)\)`)
+	return func(_ []string, r *http.Request) []string {
+		out := append([]string(nil), args...)
+		if m := pattern.FindStringSubmatch(r.URL.Query().Get("fields")); m != nil {
+			out = append(out, "--format=json("+m[1]+")")
+		}
+		return out
 	}
 }
 
@@ -661,7 +676,11 @@ func (e *gcloudEmulation) register() {
 		return []string{"compute", "instances", "get-serial-port-output", m[3], "--zone=" + m[2], "--port=" + r.URL.Query().Get("port"), "--start=" + r.URL.Query().Get("start")}
 	}, gcloudObject)
 	e.route(http.MethodGet, "compute.googleapis.com", compute+`/global/routes`, func(_ []string, r *http.Request) []string {
-		return []string{"compute", "routes", "list", "--filter=" + r.URL.Query().Get("filter")}
+		args := []string{"compute", "routes", "list"}
+		if filter := r.URL.Query().Get("filter"); filter != "" {
+			args = append(args, "--filter="+filter)
+		}
+		return args
 	}, gcloudItems("items"))
 	e.route(http.MethodGet, "compute.googleapis.com", compute+`/regions/([a-z0-9-]+)/operations`, func(m []string, r *http.Request) []string {
 		return []string{"compute", "operations", "list", "--regions=" + m[2], "--filter=" + r.URL.Query().Get("filter")}
@@ -691,7 +710,7 @@ func (e *gcloudEmulation) register() {
 		"instances": {"compute", "instances", "list"}, "disks": {"compute", "disks", "list"},
 		"addresses": {"compute", "addresses", "list"}, "resourcePolicies": {"compute", "resource-policies", "list"},
 	} {
-		e.route(http.MethodGet, "compute.googleapis.com", compute+`/aggregated/`+collection, fixedArgv(args...), gcloudAggregated(collection))
+		e.route(http.MethodGet, "compute.googleapis.com", compute+`/aggregated/`+collection, aggregatedArgv(collection, args), gcloudAggregated(collection))
 	}
 	for collection, args := range map[string][]string{
 		"networks": {"compute", "networks", "list"}, "firewalls": {"compute", "firewall-rules", "list"},
@@ -941,6 +960,28 @@ func fixtureInterpreter(t *testing.T, config string) string {
 		t.Fatal("fixture interpreter unavailable", err)
 	}
 	return info.Basic.PythonLocation
+}
+
+// sameOperation reports whether got is the recorded operation want: the
+// official client keeps the API bytes for its projection (field set and order
+// differ from the fixture text), so every field it kept must equal the
+// recorded value and the identifying fields must be present.
+func sameOperation(got, want []byte) bool {
+	var g, w map[string]any
+	if json.Unmarshal(got, &g) != nil || json.Unmarshal(want, &w) != nil || len(g) == 0 {
+		return false
+	}
+	for _, key := range []string{"id", "name", "status", "targetId"} {
+		if _, ok := g[key]; !ok && w[key] != nil {
+			return false
+		}
+	}
+	for key, value := range g {
+		if !reflect.DeepEqual(value, w[key]) {
+			return false
+		}
+	}
+	return true
 }
 
 // requireBracketedReads checks the provider calls of one observation: exactly

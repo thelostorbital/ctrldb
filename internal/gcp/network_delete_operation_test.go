@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -37,7 +36,7 @@ func TestNumericNetworkDeleteWaitBindsOnlyOriginalOperation(t *testing.T) {
 	client.clock = func() time.Time { return received.Add(3 * time.Second) }
 	scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example", string(raw), string(done))
 	got, err := client.waitOriginalNetworkDeletionOperation(context.Background(), submission, "123456789", received.Add(20*time.Second), time.Millisecond)
-	if err != nil || !bytes.Equal(got, done) {
+	if err != nil || !sameOperation(got, done) {
 		t.Fatal("original DELETE did not reach verified DONE", err)
 	}
 	opReads := 0

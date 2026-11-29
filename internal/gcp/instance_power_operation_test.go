@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -63,7 +62,7 @@ func TestNumericInstancePowerWaitBindsOriginalStopAndStart(t *testing.T) {
 			client.clock = func() time.Time { return received.Add(3 * time.Second) }
 			scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example", string(pending), string(completed))
 			got, err := client.waitOriginalInstancePowerOperation(context.Background(), submission, "123456789", received.Add(20*time.Second), time.Millisecond)
-			if err != nil || !bytes.Equal(got, completed) {
+			if err != nil || !sameOperation(got, completed) {
 				t.Fatal("original VM power operation not verified DONE", err)
 			}
 			if reads := powerWaitOperationReads(t, sdk); reads != 2 {

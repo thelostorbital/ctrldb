@@ -156,6 +156,11 @@ func (p *approvedPrivateNetwork) enableDeploymentServices(ctx context.Context) (
 	services := provision.DeploymentServices()
 	read := func(t serviceUsageReadTarget) ([]byte, error) {
 		request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: readStderrLimit}
+		if c.googleIdentity != nil {
+			bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+			defer cancel()
+			return c.googleIdentity.serviceUsageObservation(bounded, t)
+		}
 		out, err := c.boundary.runSDKServiceUsage(ctx, request, p.owner.store.runtime, t)
 		if err != nil || out.Stderr.String() != "" {
 			return nil, errDeploymentServices
@@ -237,7 +242,12 @@ func (p *approvedPrivateNetwork) dispatchServiceEnable(ctx context.Context, comm
 		return errDeploymentServices
 	}
 	p.stage = "deployment API single dispatch"
-	raw, err := c.boundary.enableServices(ctx, p.owner.store.runtime, target)
+	var raw []byte
+	if c.googleIdentity != nil {
+		raw, err = c.googleIdentity.enableServices(ctx, target)
+	} else {
+		raw, err = c.boundary.enableServices(ctx, p.owner.store.runtime, target)
+	}
 	if recordErr := g.journal.write("deployment-apis-result", struct {
 		Response  json.RawMessage
 		Succeeded bool

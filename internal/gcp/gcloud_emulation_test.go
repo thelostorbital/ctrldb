@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -377,6 +378,98 @@ func (e *gcloudEmulation) recordMetadata(r *http.Request, bucket, object string)
 	}
 	status, body := lockMetadata(string(out))
 	return status, compositeProject(body, r.URL.Query().Get("fields")), true
+}
+
+// serviceUsage serves Service Usage batch get, batch enable and operation
+// reads from the fixture's legacy programs on the same state, converting the
+// legacy ServiceUsageV1 record to the API shapes. ok is false for other paths.
+func (e *gcloudEmulation) serviceUsage(r *http.Request) (int, any, bool) {
+	if r.URL.Host != "serviceusage.googleapis.com" {
+		return 0, nil, false
+	}
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	project := r.Header.Get("X-Goog-User-Project")
+	log := func(line string) {
+		if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.WriteString(line + " --account=" + account + " --project=" + project + "\n")
+			_ = f.Close()
+		}
+	}
+	path := r.URL.EscapedPath()
+	var number string
+	switch {
+	case r.Method == http.MethodPost && strings.HasSuffix(path, "/services:batchEnable") && strings.HasPrefix(path, "/v1/projects/"):
+		number = strings.TrimSuffix(strings.TrimPrefix(path, "/v1/projects/"), "/services:batchEnable")
+		var body struct {
+			ServiceIDs []string `json:"serviceIds"`
+		}
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			return 400, compositeGoogleError(400, "invalid batch enable"), true
+		}
+		// The API request has no request ID; the legacy closed target did.
+		target, _ := json.Marshal(serviceUsageEnableTarget{Account: account, Project: project, ProjectNumber: number, RequestID: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", Services: body.ServiceIDs})
+		log("services enable " + strings.Join(body.ServiceIDs, " "))
+		out, ok, err := e.runFixtureProgram(r, serviceUsageEnableProgram, target)
+		if !ok || err != nil {
+			return 503, compositeGoogleError(503, "fixture provider failure"), true
+		}
+		return 200, json.RawMessage(out), true
+	case r.Method == http.MethodGet && strings.HasSuffix(path, "/services:batchGet") && strings.HasPrefix(path, "/v1/projects/"):
+		number = strings.TrimSuffix(strings.TrimPrefix(path, "/v1/projects/"), "/services:batchGet")
+		var services []string
+		for _, name := range r.URL.Query()["names"] {
+			services = append(services, name[strings.LastIndex(name, "/")+1:])
+		}
+		slices.Sort(services)
+		target, _ := json.Marshal(serviceUsageReadTarget{Account: account, Project: project, ProjectNumber: number, Services: services})
+		log("services batch-get " + strings.Join(services, " "))
+		out, ok, err := e.runFixtureProgram(r, sdkServiceUsageReadProgram, target)
+		var reply struct {
+			States map[string]string `json:"states"`
+		}
+		if !ok || err != nil || json.Unmarshal(out, &reply) != nil {
+			return 503, compositeGoogleError(503, "fixture provider failure"), true
+		}
+		items := []map[string]string{}
+		for _, service := range services {
+			items = append(items, map[string]string{"name": "projects/" + number + "/services/" + service, "state": reply.States[service]})
+		}
+		return 200, map[string]any{"services": items}, true
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/operations/"):
+		operation := strings.TrimPrefix(path, "/v1/")
+		target, _ := json.Marshal(serviceUsageReadTarget{Account: account, Project: project, ProjectNumber: "0", Operation: operation})
+		// The operation read carries no project number in its path; the
+		// legacy target's number comes from the identity this test scripted.
+		if raw, _, code := readHelperResponseLogged(e.config, []string{"projects", "describe", project}, false); code == 0 {
+			var p struct {
+				ProjectNumber string `json:"projectNumber"`
+			}
+			if json.Unmarshal([]byte(raw), &p) == nil && p.ProjectNumber != "" {
+				target, _ = json.Marshal(serviceUsageReadTarget{Account: account, Project: project, ProjectNumber: p.ProjectNumber, Operation: operation})
+			}
+		}
+		log("services operations describe " + operation)
+		out, ok, err := e.runFixtureProgram(r, sdkServiceUsageReadProgram, target)
+		var reply struct {
+			Done   bool `json:"done"`
+			Failed bool `json:"failed"`
+		}
+		if !ok || err != nil || json.Unmarshal(out, &reply) != nil {
+			return 503, compositeGoogleError(503, "fixture provider failure"), true
+		}
+		op := map[string]any{"name": operation, "done": reply.Done}
+		if reply.Failed {
+			op["error"] = map[string]any{"code": 9, "message": "fixture operation failed"}
+		}
+		return 200, op, true
+	}
+	return 0, nil, false
 }
 
 // objectUpload serves a multipart object insert from the fixture's legacy
@@ -930,6 +1023,9 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/upload/storage/v1/b/") {
 		return respond(e.objectUpload(r))
+	}
+	if status, body, ok := e.serviceUsage(r); ok {
+		return respond(status, body)
 	}
 	// Only the record reader's projection was served by the record-read program.
 	if m := objectMediaPath.FindStringSubmatch(r.URL.Path); m != nil && r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") != "media" && r.URL.Query().Get("fields") == recordMetadataFields {

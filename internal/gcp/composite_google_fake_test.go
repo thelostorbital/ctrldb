@@ -150,6 +150,19 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 	if r.URL.Host == "cloudresourcemanager.googleapis.com" && r.Method == http.MethodGet && r.URL.Path == "/v1/projects/"+f.project {
 		return respond(200, map[string]any{"projectId": f.project, "projectNumber": f.number, "lifecycleState": "ACTIVE"})
 	}
+	// Object uploads run the SDK fixture's own insert program on the same
+	// state (it takes the state lock itself), exactly as the legacy upload did.
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/upload/storage/v1/b/") {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		f.mu.Lock()
+		f.calls[r.Method+" "+r.URL.Host+"/upload/storage/v1/b/{bucket}/o"]++
+		f.mu.Unlock()
+		return respond((&gcloudEmulation{t: f.t, config: state.SDK}).objectUpload(r))
+	}
 	path := r.URL.Path
 	key := r.Method + " " + r.URL.Host + path
 	for _, h := range f.handlers {

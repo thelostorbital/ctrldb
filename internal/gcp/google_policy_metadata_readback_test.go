@@ -42,7 +42,14 @@ func TestGooglePolicyMetadataReadback(t *testing.T) {
 			base := r.base
 			calls := 0
 			start := len(commandLog(t, sdk))
+			// The pinned media read uses the official client; the emulation
+			// answers it from the scripted fixture and logs it as storage cat.
+			media := &gcloudEmulation{t: t, config: sdk}
+			media.register()
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "storage.googleapis.com" && req.URL.Query().Get("alt") == "media" {
+					return media.RoundTrip(req)
+				}
 				if req.URL.Host != "storage.googleapis.com" {
 					if mode == "project-change" && calls == 2 && req.URL.Host == "cloudresourcemanager.googleapis.com" {
 						return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil

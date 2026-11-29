@@ -97,8 +97,8 @@ func TestPlannedNetworkAbsence(t *testing.T) {
 			if (fault == "expired" || fault == "zero plan" || fault == "canceled") && len(calls) != 0 {
 				t.Fatal("invalid input dispatched")
 			}
-			if fault == "none" && len(calls) != 10 {
-				t.Fatal("missing repeated reads", calls)
+			if fault == "none" {
+				requireBracketedReads(t, calls, "compute networks list", 2, true)
 			}
 			for _, call := range calls {
 				if strings.Contains(call, " create ") || strings.Contains(call, " delete ") || strings.Contains(call, " update ") {

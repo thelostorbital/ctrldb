@@ -50,9 +50,6 @@ type gcloudEmulationRoute struct {
 	// API response body.
 	argv func(match []string, r *http.Request) []string
 	wrap func(output []byte) (any, error)
-	// identity reads (userinfo, project) are the ADC handshake, not a gcloud
-	// command of the legacy transport; they stay out of the command log.
-	identity bool
 }
 
 // attachGcloudEmulation selects the production ADC boundary for a unit-test
@@ -94,6 +91,10 @@ func gcloudItems(field string) func([]byte) (any, error) {
 		if err := json.Unmarshal(output, &items); err != nil {
 			return nil, err
 		}
+		if items == nil {
+			// gcloud printing null is not an empty list; pass it on malformed.
+			return nil, errors.New("null list output")
+		}
 		if len(items) == 0 {
 			return map[string]any{}, nil
 		}
@@ -108,6 +109,9 @@ func gcloudAggregated(collection string) func([]byte) (any, error) {
 		var items []map[string]any
 		if err := json.Unmarshal(output, &items); err != nil {
 			return nil, err
+		}
+		if items == nil {
+			return nil, errors.New("null list output")
 		}
 		scopes := map[string]map[string]any{}
 		for _, item := range items {
@@ -241,6 +245,38 @@ func registerWriterExplanations(t *testing.T, config string, explanations map[IA
 	t.Helper()
 	writerExplanations.Store(config, explanations)
 	t.Cleanup(func() { writerExplanations.Delete(config) })
+}
+
+// selectContextDecision returns the program's decision for one tuple. Programs
+// answer either one decision or several named ones (for example a subnet's
+// create and parent checks); a multi-decision answer is matched by permission
+// and condition resource.
+func selectContextDecision(out []byte, permission, resource string) ([]byte, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(out, &fields) != nil {
+		return out, true
+	}
+	if _, single := fields["decision"]; single {
+		return out, true
+	}
+	for _, raw := range fields {
+		var wire struct {
+			Decision struct {
+				Tuple struct {
+					Permission string `json:"permission"`
+				} `json:"accessTuple"`
+			} `json:"decision"`
+			Context struct {
+				Resource struct {
+					Name string `json:"name"`
+				} `json:"resource"`
+			} `json:"conditionContext"`
+		}
+		if json.Unmarshal(raw, &wire) == nil && wire.Decision.Tuple.Permission == permission && wire.Context.Resource.Name == resource {
+			return raw, true
+		}
+	}
+	return nil, false
 }
 
 // contextDecisionResponse converts a legacy contextual decision (decision plus
@@ -482,7 +518,9 @@ func (e *gcloudEmulation) troubleshoot(r *http.Request) (int, any) {
 			if err != nil {
 				return 503, compositeGoogleError(503, "fixture provider failure")
 			}
-			return 200, contextDecisionResponse(string(out))
+			if selected, ok := selectContextDecision(out, tuple.Permission, c.Name); ok {
+				return 200, contextDecisionResponse(string(selected))
+			}
 		}
 	}
 	e.mu.Lock()
@@ -616,7 +654,6 @@ func (e *gcloudEmulation) register() {
 	e.route(http.MethodGet, "cloudresourcemanager.googleapis.com", `/v1/projects/([a-z0-9-]+)`, func(m []string, _ *http.Request) []string {
 		return []string{"projects", "describe", m[1]}
 	}, gcloudObject)
-	e.routes[0].identity, e.routes[1].identity = true, true
 	e.route(http.MethodGet, "compute.googleapis.com", compute+`/zones/([a-z0-9-]+)/instanceSettings`, func(m []string, r *http.Request) []string {
 		return withFormat(r, "compute", "project-zonal-metadata", "describe", "--zone="+m[2])
 	}, zonalSettings)
@@ -779,23 +816,21 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 			continue
 		}
 		args := route.argv(match, r)
-		if !route.identity {
-			// The legacy transport bound every command to the selected
-			// account and project; record the equivalent request scope.
-			if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
-				var rows []struct{ Account string }
-				if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
-					args = append(args, "--account="+rows[0].Account)
-				}
-			}
-			if project := projectInPath.FindStringSubmatch(r.URL.Path); project != nil {
-				args = append(args, "--project="+project[1])
-			} else if project := r.URL.Query().Get("projectId"); project != "" {
-				// Storage Transfer names the project as a query parameter.
-				args = append(args, "--project="+project)
+		// Every emulated request is a provider call: record it with the account
+		// and project scope the legacy transport bound to each command.
+		if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+			var rows []struct{ Account string }
+			if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+				args = append(args, "--account="+rows[0].Account)
 			}
 		}
-		stdout, _, exit := readHelperResponseLogged(e.config, args, !route.identity)
+		if project := projectInPath.FindStringSubmatch(r.URL.Path); project != nil {
+			args = append(args, "--project="+project[1])
+		} else if project := r.URL.Query().Get("projectId"); project != "" {
+			// Storage Transfer names the project as a query parameter.
+			args = append(args, "--project="+project)
+		}
+		stdout, _, exit := readHelperResponseLogged(e.config, args, true)
 		if os.Getenv("CTRLDB_EMULATION_LOG") != "" {
 			e.t.Logf("gcloud emulation: %s %s%s -> %v exit=%d out=%.200s", r.Method, r.URL.Host, r.URL.Path, args, exit, stdout)
 		}
@@ -906,6 +941,26 @@ func fixtureInterpreter(t *testing.T, config string) string {
 		t.Fatal("fixture interpreter unavailable", err)
 	}
 	return info.Basic.PythonLocation
+}
+
+// requireBracketedReads checks the provider calls of one observation: exactly
+// reads calls of the inventory command after an identity read and, when
+// closing, before a final project identity read. Per-call
+// credential checks between them depend on the transport and are not counted.
+func requireBracketedReads(t *testing.T, calls []string, inventory string, reads int, closing bool) {
+	t.Helper()
+	n := 0
+	for _, call := range calls {
+		if strings.Contains(call, inventory) {
+			n++
+		}
+	}
+	identity := func(call string) bool {
+		return strings.HasPrefix(call, "info ") || strings.HasPrefix(call, "auth list") || strings.HasPrefix(call, "projects describe ")
+	}
+	if n != reads || len(calls) < 2 || !identity(calls[0]) || (closing && !strings.HasPrefix(calls[len(calls)-1], "projects describe ")) {
+		t.Fatal("missing repeated reads", calls)
+	}
 }
 
 func fileExists(path string) bool {

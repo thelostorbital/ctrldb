@@ -80,8 +80,8 @@ func TestPlannedDiskAbsence(t *testing.T) {
 			if (fault == "expired" || fault == "zero plan" || fault == "canceled") && len(calls) != 0 {
 				t.Fatal("invalid input dispatched")
 			}
-			if fault == "none" && len(calls) != 6 {
-				t.Fatal("missing repeated reads", calls)
+			if fault == "none" {
+				requireBracketedReads(t, calls, "disks list", 2, false)
 			}
 			for _, call := range calls {
 				if strings.Contains(call, "disks list") && (strings.Contains(call, "--filter") || strings.Contains(call, "--limit") || !strings.Contains(call, "--project=example-project") || !strings.Contains(call, "--account=operator@example.invalid")) {

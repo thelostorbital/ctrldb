@@ -472,6 +472,62 @@ func (e *gcloudEmulation) serviceUsage(r *http.Request) (int, any, bool) {
 	return 0, nil, false
 }
 
+var firewallInsertPath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/global/firewalls$`)
+
+// firewallInsert serves a firewall insert from the fixture's legacy insert
+// program with the closed target it took: the numeric network ID comes from
+// the body's network link (which the legacy program set itself) and the rest
+// of the body is passed through. ok is false for other requests.
+func (e *gcloudEmulation) firewallInsert(r *http.Request) (int, any, bool) {
+	return e.firewallInsertNamed(r, "")
+}
+
+// firewallInsertNamed rebuilds the closed legacy body: the network link the
+// legacy program replaced with the numeric ID is restored to the network name
+// path (when the caller knows the name), and the body is re-encoded in the
+// canonical form of its reviewed type, which the closed targets require.
+func (e *gcloudEmulation) firewallInsertNamed(r *http.Request, networkName string) (int, any, bool) {
+	m := firewallInsertPath.FindStringSubmatch(r.URL.EscapedPath())
+	if m == nil || r.URL.Host != "compute.googleapis.com" || r.Method != http.MethodPost {
+		return 0, nil, false
+	}
+	var body map[string]json.RawMessage
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		return 400, compositeGoogleError(400, "invalid firewall"), true
+	}
+	var network string
+	_ = json.Unmarshal(body["network"], &network)
+	networkID := network[strings.LastIndex(network, "/")+1:]
+	if networkName != "" {
+		body["network"], _ = json.Marshal("projects/" + m[1] + "/global/networks/" + networkName)
+	}
+	rest, _ := json.Marshal(body)
+	var canonical any = &provisionedFirewallBody{}
+	if _, application := body["sourceServiceAccounts"]; application {
+		canonical = &applicationFirewallBody{}
+	}
+	if json.Unmarshal(rest, canonical) == nil {
+		rest, _ = json.Marshal(canonical)
+	}
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	target, _ := json.Marshal(sdkFirewallInsertTarget{Account: account, Project: m[1], RequestID: r.URL.Query().Get("requestId"), NetworkID: networkID, Body: rest})
+	if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = f.WriteString("compute firewall-rules create --network=" + networkID + " --account=" + account + " --project=" + m[1] + "\n")
+		_ = f.Close()
+	}
+	out, ok, err := e.runFixtureProgram(r, firewallInsertProgram, target)
+	if !ok || err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	return 200, json.RawMessage(out), true
+}
+
 var (
 	networkDeletePath = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/global/networks/([0-9]+)$`)
 	subnetDeletePath  = regexp.MustCompile(`^/compute/v1/projects/([a-z0-9-]+)/regions/([a-z0-9-]+)/subnetworks/([0-9]+)$`)
@@ -1108,6 +1164,9 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if m := diskResizePath.FindStringSubmatch(r.URL.EscapedPath()); m != nil && r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost {
 		return respond(e.diskResize(r, m[1], m[2], m[3]))
+	}
+	if status, body, ok := e.firewallInsert(r); ok {
+		return respond(status, body)
 	}
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodDelete {
 		if status, body, ok := e.numericDelete(r); ok {

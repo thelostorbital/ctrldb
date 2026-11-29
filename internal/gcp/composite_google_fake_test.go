@@ -163,6 +163,21 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 		f.mu.Unlock()
 		return respond((&gcloudEmulation{t: f.t, config: state.SDK}).objectUpload(r))
 	}
+	// Firewall inserts run the SDK fixture's own insert program on the same state.
+	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/global/firewalls") {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {
+			return respond(500, compositeGoogleError(500, "provider state unreadable"))
+		}
+		name, _ := state.Network["name"].(string)
+		if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).firewallInsertNamed(r, name); ok {
+			f.mu.Lock()
+			f.calls["POST compute.googleapis.com/global/firewalls"]++
+			f.mu.Unlock()
+			return respond(status, body)
+		}
+	}
 	// Service Usage batch get/enable and operations run the SDK fixture's own
 	// programs on the same state (enabled services, events, faults).
 	if r.URL.Host == "serviceusage.googleapis.com" && !(r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/services")) {

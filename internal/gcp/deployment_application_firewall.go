@@ -155,7 +155,15 @@ func (r *approvedDeploymentPrerequisites) createApplicationFirewall(ctx context.
 				return nil, errApplicationFirewall
 			}
 			p.stage = "application firewall single dispatch"
-			raw, err := c.boundary.insertApplicationFirewall(ctx, p.owner.store.runtime, target)
+			var raw []byte
+			if c.googleIdentity != nil {
+				raw, err = c.googleIdentity.insertFirewall(ctx, target.Account, target.Project, target.RequestID, target.NetworkID, target.Body, "ApplicationFirewallInsertFailureV1")
+				if err != nil {
+					err = errApplicationFirewall
+				}
+			} else {
+				raw, err = c.boundary.insertApplicationFirewall(ctx, p.owner.store.runtime, target)
+			}
 			if recordErr := g.journal.write("application-firewall-result", struct {
 				Response  json.RawMessage
 				Succeeded bool

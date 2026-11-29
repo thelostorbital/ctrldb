@@ -33,7 +33,13 @@ func TestGoogleSubnetCleanupRouteInventory(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			base, routeReads, operations := r.base, 0, 0
+			// The numeric delete uses the official client; the emulation answers
+			// it from the fixture's delete program (which records the mutation).
+			deletes := &gcloudEmulation{t: t, config: sdk}
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "compute.googleapis.com" && req.Method == http.MethodDelete {
+					return deletes.RoundTrip(req)
+				}
 				if req.URL.Host == "cloudresourcemanager.googleapis.com" && fault == "late project" && routeReads == 1 {
 					return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
 				}

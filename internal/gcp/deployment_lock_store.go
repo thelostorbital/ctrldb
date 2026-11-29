@@ -507,7 +507,7 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 	}{"DeploymentLockAdmissionV1", s.approval.JSON(), observation.document, admission, until}) != nil {
 		return fail()
 	}
-	response, _, err := journal.execute(ctx, s.read.boundary, s.runtime, s.read.clock)
+	response, _, err := journal.execute(ctx, s.read, s.runtime, s.read.clock)
 	if err != nil {
 		s.failed = true
 		return control.BootstrapLockHandleV2{}, &deploymentLockWriteFailure{response: bytes.Clone(response)}

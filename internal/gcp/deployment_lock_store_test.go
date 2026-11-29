@@ -349,9 +349,11 @@ func TestDeploymentLockStorePreservesAmbiguousResponseAndNeverRedispatches(t *te
 	if err == nil || handle.Descriptor.Generation != 0 || !errors.As(err, &failure) {
 		t.Fatal("ambiguous result lost", err)
 	}
+	// Over HTTP an ambiguous write is a failed exchange (here 503 after the
+	// fixture's write): the original evidence is the closed failure diagnostic.
 	original := failure.OriginalResponse()
-	if !json.Valid(original) || !bytes.Contains(original, []byte(`"generation":"125"`)) || strings.Contains(err.Error(), "125") {
-		t.Fatal("response unavailable or leaked")
+	if !json.Valid(original) || !bytes.Contains(original, []byte(`"schema":"DeploymentObjectWriteFailureV1"`)) || !bytes.Contains(original, []byte(`"outcome":"unknown"`)) || strings.Contains(err.Error(), "125") {
+		t.Fatal("response unavailable or leaked", string(original))
 	}
 	original[0] = '!'
 	if !json.Valid(failure.OriginalResponse()) {

@@ -147,7 +147,7 @@ func (j *deploymentWriteJournalFiles) write(kind string, value any) error {
 // returned byte BEFORE parsing or testing time/context/transport success. On
 // persistence failure, raw bytes are still returned for the caller to preserve.
 // A submission result proves no readback, ownership, renewal or safe release.
-func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *processBoundary, runtime sdkRuntime, clock func() time.Time) ([]byte, control.ObjectDescriptor, error) {
+func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport deploymentObjectTransport, runtime sdkRuntime, clock func() time.Time) ([]byte, control.ObjectDescriptor, error) {
 	fail := func(raw []byte) ([]byte, control.ObjectDescriptor, error) {
 		return bytes.Clone(raw), control.ObjectDescriptor{}, errDeploymentLockInsert
 	}
@@ -160,7 +160,8 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *proc
 		return fail(nil)
 	}
 	j.consumed = true
-	if ctx == nil || ctx.Err() != nil || clock == nil || !runtime.matches(boundary) {
+	// The legacy transport checks its pinned runtime; the official client needs none.
+	if ctx == nil || ctx.Err() != nil || clock == nil || transport == nil {
 		return fail(nil)
 	}
 	dispatched := clock().UTC()
@@ -182,7 +183,7 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *proc
 		dispatchUntil = j.until
 	}
 	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(dispatched))
-	raw, transportErr := boundary.insertDeploymentLock(callCtx, runtime, j.target)
+	raw, transportErr := transport.insertDeploymentLock(callCtx, runtime, j.target)
 	canceled := callCtx.Err() != nil
 	cancel()
 	received := clock().UTC()
@@ -221,6 +222,6 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, boundary *proc
 	}
 	j.submitted = &descriptor
 	j.submittedAt = finished
-	j.writeBoundary, j.writeRuntime = boundary, runtime
+	j.writeBoundary, j.writeRuntime = transportBoundary(transport), runtime
 	return bytes.Clone(raw), descriptor, nil
 }

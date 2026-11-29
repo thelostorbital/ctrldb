@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -227,15 +229,15 @@ func TestDeploymentPolicyStorePreservesAmbiguousWritesWithoutRetry(t *testing.T)
 				return
 			}
 			var evidence interface{ OriginalResponse() []byte }
-			if err == nil || d.Generation != 0 || !errors.As(err, &evidence) || string(evidence.OriginalResponse()) != f.responses[0] {
-				t.Fatal("ambiguous evidence lost", err)
+			if err == nil || d.Generation != 0 || !errors.As(err, &evidence) || !policyEvidenceMatches(mode, evidence.OriginalResponse(), f.responses[0]) {
+				t.Fatal("ambiguous evidence lost", err, string(evidence.OriginalResponse()))
 			}
 			if fmt.Sprintf("%#v", err) != errDeploymentPolicyInsert.Error() {
 				t.Fatal("debug evidence leak")
 			}
 			copied := evidence.OriginalResponse()
 			copied[0] = '!'
-			if string(evidence.OriginalResponse()) != f.responses[0] {
+			if !policyEvidenceMatches(mode, evidence.OriginalResponse(), f.responses[0]) {
 				t.Fatal("mutable error evidence")
 			}
 			if _, err := f.store.Create(context.Background(), seed.Name, seed.Content); err == nil {
@@ -348,6 +350,16 @@ func TestDeploymentPolicyStoreAllowsOwnershipObservationDuringPolicyReads(t *tes
 				}
 			}
 			defer func() { processTrace = previous }()
+			// The official client reads back through the API, not a process.
+			previousHook := emulationRequestHook
+			emulationRequestHook = func(r *http.Request) {
+				if r.Method == http.MethodGet && strings.Contains(r.URL.Path, seed.Name.String()) {
+					if _, err := os.Stat(f.marker); err == nil {
+						once.Do(func() { close(entered); <-release })
+					}
+				}
+			}
+			defer func() { emulationRequestHook = previousHook }()
 			result := make(chan error, 1)
 			go func() { _, err := f.store.Create(context.Background(), seed.Name, seed.Content); result <- err }()
 			select {
@@ -408,6 +420,16 @@ func TestDeploymentPolicyReadbackDoesNotBlockOwnershipAndPreservesDispatchedWrit
 				}
 			}
 			defer func() { processTrace = previous }()
+			// The official client reads back through the API, not a process.
+			previousHook := emulationRequestHook
+			emulationRequestHook = func(r *http.Request) {
+				if r.Method == http.MethodGet && strings.Contains(r.URL.Path, seed.Name.String()) {
+					if _, err := os.Stat(f.marker); err == nil {
+						once.Do(func() { close(entered); <-release })
+					}
+				}
+			}
+			defer func() { emulationRequestHook = previousHook }()
 			result := make(chan error, 1)
 			go func() { _, err := f.store.Create(context.Background(), seed.Name, seed.Content); result <- err }()
 			select {
@@ -490,4 +512,15 @@ func chainFixtureInterpreter(t *testing.T, config string, programs []string, scr
 	info["basic"].(map[string]any)["python_location"] = path
 	updated, _ := json.Marshal(info)
 	scriptResponse(t, config, "info", string(updated), 0)
+}
+
+// policyEvidenceMatches checks the preserved original response. A failed
+// exchange (ambiguous) preserves the closed failure diagnostic; a successful
+// upload preserves the provider response, which the transport may re-encode.
+func policyEvidenceMatches(mode string, got []byte, fixture string) bool {
+	if mode == "ambiguous" {
+		return json.Valid(got) && bytes.Contains(got, []byte(`"schema":"DeploymentObjectWriteFailureV1"`)) && bytes.Contains(got, []byte(`"outcome":"unknown"`))
+	}
+	var g, w any
+	return json.Unmarshal(got, &g) == nil && json.Unmarshal([]byte(fixture), &w) == nil && reflect.DeepEqual(g, w)
 }

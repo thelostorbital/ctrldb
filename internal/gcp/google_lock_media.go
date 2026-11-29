@@ -33,10 +33,25 @@ type googleLockMediaTarget struct {
 	Generation     int64
 }
 
+// Pinned media reads cover the control objects this client creates: the
+// environment lock and the two approved initial policy seeds.
+func controlMediaObject(object string) bool {
+	env := strings.TrimSuffix(strings.TrimPrefix(object, "locks/"), ".json")
+	if name, err := control.LockObjectName(env); err == nil && name.String() == object {
+		return true
+	}
+	rest, ok := strings.CutPrefix(object, "policy/")
+	env, _, ok2 := strings.Cut(rest, "/")
+	if !ok || !ok2 {
+		return false
+	}
+	approved, err1 := control.ApprovedPolicyObjectName(env)
+	ceiling, err2 := control.CostCeilingObjectName(env)
+	return (err1 == nil && approved.String() == object) || (err2 == nil && ceiling.String() == object)
+}
+
 func (t googleLockMediaTarget) valid() bool {
-	env := strings.TrimSuffix(strings.TrimPrefix(t.Object, "locks/"), ".json")
-	name, err := control.LockObjectName(env)
-	return err == nil && name.String() == t.Object && storageBucketNamePattern.MatchString(t.Bucket) && t.Generation > 0 &&
+	return controlMediaObject(t.Object) && storageBucketNamePattern.MatchString(t.Bucket) && t.Generation > 0 &&
 		accountPattern.MatchString(t.Identity.Account) && runProjectPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber)
 }
 

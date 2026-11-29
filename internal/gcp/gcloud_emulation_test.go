@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -116,6 +118,26 @@ func aggregatedArgv(collection string, args []string) func([]string, *http.Reque
 		}
 		return out
 	}
+}
+
+// emulatedStatus lets a wrapper answer with a non-200 API status.
+type emulatedStatus struct {
+	code int
+	body any
+}
+
+// gcloudObjectRows accepts an object, or the legacy object read's row array
+// (storage objects list <object>): no rows is absence, one row is the object.
+func gcloudObjectRows(output []byte) (any, error) {
+	if trimmed := bytes.TrimSpace(output); len(trimmed) > 0 && trimmed[0] == '[' {
+		var rows []json.RawMessage
+		if err := json.Unmarshal(trimmed, &rows); err != nil || len(rows) > 1 {
+			return nil, errors.New("ambiguous object rows")
+		}
+		status, body := lockMetadata(string(trimmed))
+		return emulatedStatus{status, body}, nil
+	}
+	return gcloudObject(output)
 }
 
 // gcloudAggregated groups a gcloud list into an aggregatedList response keyed
@@ -322,6 +344,107 @@ func contextDecisionResponse(response string) any {
 		}
 	}
 	return out
+}
+
+// recordMetadata answers an object metadata read from the fixture's legacy
+// record-read program (mode get), which reflects the fixture's own writes. ok
+// is false when no program is installed or it does not recognise the call
+// (exit 9); the scripted describe responses then apply.
+func (e *gcloudEmulation) recordMetadata(r *http.Request, bucket, object string) (int, any, bool) {
+	name, err := url.PathUnescape(object)
+	if err != nil {
+		return 0, nil, false
+	}
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	target, _ := json.Marshal(sdkRecordReadTarget{Account: account, Project: r.Header.Get("X-Goog-User-Project"), Bucket: bucket, Object: name, Mode: "get"})
+	out, ok, err := e.runFixtureProgram(r, sdkRecordReadProgram, target)
+	var exit *exec.ExitError
+	if !ok || (errors.As(err, &exit) && exit.ExitCode() == 9) {
+		return 0, nil, false
+	}
+	if log, logErr := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); logErr == nil {
+		_, _ = log.WriteString("storage objects describe gs://" + bucket + "/" + name + " --account=" + account + "\n")
+		_ = log.Close()
+	}
+	if err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	status, body := lockMetadata(string(out))
+	return status, compositeProject(body, r.URL.Query().Get("fields")), true
+}
+
+// objectUpload serves a multipart object insert from the fixture's legacy
+// upload program, called with the closed target the legacy transport built
+// (account, project, bucket, object, expectedGeneration, content, crc32c), so
+// fixture state, counters and ambiguous-write faults keep their meaning. A
+// failed program is an unknown outcome (503).
+func (e *gcloudEmulation) objectUpload(r *http.Request) (int, any) {
+	bucket := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/upload/storage/v1/b/"), "/o")
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/related" || r.URL.Query().Get("uploadType") != "multipart" {
+		return 400, compositeGoogleError(400, "unsupported upload")
+	}
+	reader := multipart.NewReader(r.Body, params["boundary"])
+	var metadata struct {
+		Name        string `json:"name"`
+		ContentType string `json:"contentType"`
+		CRC32C      string `json:"crc32c"`
+	}
+	var content []byte
+	for i := 0; i < 2; i++ {
+		part, err := reader.NextPart()
+		if err != nil {
+			return 400, compositeGoogleError(400, "incomplete upload")
+		}
+		raw, err := io.ReadAll(part)
+		if err != nil {
+			return 400, compositeGoogleError(400, "incomplete upload")
+		}
+		if i == 0 && json.Unmarshal(raw, &metadata) != nil {
+			return 400, compositeGoogleError(400, "invalid metadata")
+		}
+		if i == 1 {
+			content = raw
+		}
+	}
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	expected, err := strconv.ParseUint(r.URL.Query().Get("ifGenerationMatch"), 10, 64)
+	if err != nil {
+		return 400, compositeGoogleError(400, "missing precondition")
+	}
+	target, _ := json.Marshal(struct {
+		Account            string `json:"account"`
+		Project            string `json:"project"`
+		Bucket             string `json:"bucket"`
+		Object             string `json:"object"`
+		ExpectedGeneration uint64 `json:"expectedGeneration"`
+		Content            []byte `json:"content"`
+		CRC32C             string `json:"crc32c"`
+	}{account, r.Header.Get("X-Goog-User-Project"), bucket, metadata.Name, expected, content, metadata.CRC32C})
+	if log, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		_, _ = log.WriteString("storage objects insert gs://" + bucket + "/" + metadata.Name + " --if-generation-match=" + strconv.FormatUint(expected, 10) + "\n")
+		_ = log.Close()
+	}
+	out, ok, err := e.runFixtureProgram(r, deploymentLockInsertProgram, target)
+	if os.Getenv("CTRLDB_EMULATION_LOG") != "" {
+		e.t.Logf("gcloud emulation: upload %s/%s gen=%d -> err=%v out=%.200s", bucket, metadata.Name, expected, err, out)
+	}
+	if !ok || err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure")
+	}
+	return 200, json.RawMessage(out)
 }
 
 var billingSKUPath = regexp.MustCompile(`^/v1/services/([A-Z0-9-]+)/skus$`)
@@ -610,7 +733,7 @@ func (e *gcloudEmulation) register() {
 	}, gcloudObject)
 	e.route(http.MethodGet, "storage.googleapis.com", `/storage/v1/b/([a-z0-9._-]+)/o/(.+)`, func(m []string, r *http.Request) []string {
 		return withFormat(r, "storage", "objects", "describe", "gs://"+m[1]+"/"+m[2])
-	}, gcloudObject)
+	}, gcloudObjectRows)
 	e.route(http.MethodGet, "secretmanager.googleapis.com", `/v1/projects/([a-z0-9-]+)/secrets/([A-Za-z0-9_-]+)`, func(m []string, r *http.Request) []string {
 		return withFormat(r, "secrets", "describe", m[2])
 	}, gcloudObject)
@@ -775,7 +898,14 @@ func (e *gcloudEmulation) register() {
 	})
 }
 
+// emulationRequestHook observes each emulated API request before it is
+// answered, as processTrace observes legacy processes (tests may block in it).
+var emulationRequestHook func(*http.Request)
+
 func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
+	if hook := emulationRequestHook; hook != nil {
+		hook(r)
+	}
 	respond := func(status int, body any) (*http.Response, error) {
 		response := compositeJSON(status, body)
 		response.Request = r
@@ -795,6 +925,14 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 			if status == 200 {
 				body = compositeProject(body, r.URL.Query().Get("fields"))
 			}
+			return respond(status, body)
+		}
+	}
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/upload/storage/v1/b/") {
+		return respond(e.objectUpload(r))
+	}
+	if m := objectMediaPath.FindStringSubmatch(r.URL.Path); m != nil && r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") != "media" {
+		if status, body, ok := e.recordMetadata(r, m[1], m[2]); ok {
 			return respond(status, body)
 		}
 	}
@@ -861,6 +999,12 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 		if err != nil {
 			// Malformed fixture output reaches the client as malformed JSON.
 			return respond(200, stdout)
+		}
+		if status, ok := body.(emulatedStatus); ok {
+			if status.code != http.StatusOK {
+				return respond(status.code, status.body)
+			}
+			body = status.body
 		}
 		if rawDeviates([]byte(stdout)) {
 			// A duplicate key would vanish in re-encoding; the provider

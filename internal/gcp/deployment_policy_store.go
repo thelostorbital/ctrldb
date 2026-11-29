@@ -295,7 +295,7 @@ func (s *deploymentPolicyStore) Create(ctx context.Context, name control.Control
 		return fail()
 	}
 	dispatched = true
-	response, _, err = journal.execute(ctx, l.read.boundary, l.runtime, l.read.clock)
+	response, _, err = journal.execute(ctx, l.read, l.runtime, l.read.clock)
 	if err != nil {
 		return fail()
 	}

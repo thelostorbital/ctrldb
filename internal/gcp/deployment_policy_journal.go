@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"strconv"
 	"sync"
 	"time"
 
@@ -79,7 +78,7 @@ func prepareDeploymentPolicyWriteJournal(directory control.StateDirectory, targe
 // Capture the bounded transport response before interpreting success, including
 // cancellation and expired authorization. Return those bytes even when the
 // private filesystem cannot preserve them. No retry or compensation is offered.
-func (j *deploymentPolicyWriteJournal) execute(ctx context.Context, boundary *processBoundary, runtime sdkRuntime, clock func() time.Time) ([]byte, control.ObjectDescriptor, error) {
+func (j *deploymentPolicyWriteJournal) execute(ctx context.Context, transport deploymentObjectTransport, runtime sdkRuntime, clock func() time.Time) ([]byte, control.ObjectDescriptor, error) {
 	fail := func(raw []byte) ([]byte, control.ObjectDescriptor, error) {
 		return bytes.Clone(raw), control.ObjectDescriptor{}, errDeploymentPolicyInsert
 	}
@@ -92,7 +91,8 @@ func (j *deploymentPolicyWriteJournal) execute(ctx context.Context, boundary *pr
 		return fail(nil)
 	}
 	j.consumed = true
-	if ctx == nil || ctx.Err() != nil || clock == nil || !runtime.matches(boundary) {
+	// The legacy transport checks its pinned runtime; the official client needs none.
+	if ctx == nil || ctx.Err() != nil || clock == nil || transport == nil {
 		return fail(nil)
 	}
 	dispatched := clock().UTC()
@@ -114,7 +114,7 @@ func (j *deploymentPolicyWriteJournal) execute(ctx context.Context, boundary *pr
 		dispatchUntil = j.until
 	}
 	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(dispatched))
-	raw, transportErr := boundary.insertDeploymentPolicy(callCtx, runtime, j.target, dispatched)
+	raw, transportErr := transport.insertDeploymentPolicy(callCtx, runtime, j.target, dispatched)
 	canceled := callCtx.Err() != nil
 	cancel()
 	received := clock().UTC()
@@ -149,7 +149,7 @@ func (j *deploymentPolicyWriteJournal) execute(ctx context.Context, boundary *pr
 		return fail(raw)
 	}
 	j.submitted, j.submittedAt = &descriptor, finished
-	j.writeBoundary, j.writeRuntime = boundary, runtime
+	j.writeBoundary, j.writeRuntime = transportBoundary(transport), runtime
 	return bytes.Clone(raw), descriptor, nil
 }
 
@@ -207,8 +207,8 @@ func (j *deploymentPolicyWriteJournal) verifyReadback(ctx context.Context, c *Re
 	if err != nil {
 		return fail()
 	}
-	pinned := objectURL(target.Bucket, target.Object) + "#" + strconv.FormatUint(uint64(j.submitted.Generation), 10)
-	content, err := c.run(ctx, "DeploymentPolicyPinnedReadV1", globalArguments(common, "storage", "cat", pinned))
+	// Pinned to the submitted generation; official client under ADC.
+	content, err := c.readDeploymentLockMedia(ctx, j.writeRuntime, googleLockMediaTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Bucket: target.Bucket, Object: target.Object, Generation: int64(j.submitted.Generation)})
 	if err != nil || !fresh() || !j.submitted.MatchesContent(content) || !bytes.Equal(content, target.Content) {
 		return fail()
 	}

@@ -4,6 +4,7 @@ package gcp
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -1379,6 +1380,16 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	if status, body, ok := e.monitoringInsert(r); ok {
 		return respond(status, body)
 	}
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("generation") != "" {
+		if state, ok := e.fixtureState(); ok {
+			if status, body, ok := e.restoreObjectRead(r, state.GrowthReadReplies); ok {
+				if media, isMedia := body.(compositeMedia); isMedia {
+					return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/octet-stream"}}, ContentLength: int64(len(media.data)), Body: io.NopCloser(bytes.NewReader(media.data)), Request: r}, nil
+				}
+				return respond(status, body)
+			}
+		}
+	}
 	if r.URL.Host == "compute.googleapis.com" && r.Method == http.MethodDelete {
 		if status, body, ok := e.numericDelete(r); ok {
 			return respond(status, body)
@@ -2168,4 +2179,136 @@ func (e *gcloudEmulation) monitoringRead(r *http.Request, project, collection, n
 		return 200, map[string]any{}
 	}
 	return 200, map[string]any{"timeSeries": []any{map[string]any{"points": []any{map[string]any{"interval": map[string]any{"endTime": *reply.Heartbeat}}}}}}
+}
+
+var (
+	drTransferJobPath    = regexp.MustCompile(`^/v1/(transferJobs/ctrldb-[a-z0-9-]+-dr-[0-9a-f]{12})$`)
+	drTransferPolicyPath = regexp.MustCompile(`^/v1/projects/([a-z0-9-]+)/serviceAccounts/([0-9]+):(getIamPolicy|setIamPolicy)$`)
+)
+
+// drTransferRoute reports whether r may be one of the DR transfer requests
+// (decided before any body is read).
+func drTransferRoute(r *http.Request) bool {
+	path := r.URL.EscapedPath()
+	switch r.URL.Host {
+	case "storagetransfer.googleapis.com":
+		return r.Method == http.MethodGet && (strings.HasPrefix(path, "/v1/googleServiceAccounts/") || drTransferJobPath.MatchString(path)) || r.Method == http.MethodPost && path == "/v1/transferJobs"
+	case "iam.googleapis.com":
+		return r.Method == http.MethodPost && drTransferPolicyPath.MatchString(path)
+	}
+	return false
+}
+
+// drTransfer serves the DR transfer agent, job and transfer-identity policy
+// reads and the delegation and job writes from the fixture's legacy programs,
+// called with the closed targets they took.
+func (e *gcloudEmulation) drTransfer(r *http.Request, project, number, transferID string) (int, any, bool) {
+	account := e.emulationAccount()
+	path := r.URL.EscapedPath()
+	read := func(target drTransferReadTarget, key string) (int, any, bool) {
+		encoded, _ := json.Marshal(target)
+		out, ok, err := e.runFixtureProgram(r, sdkStorageTransferReadProgram, encoded)
+		var reply map[string]json.RawMessage
+		if !ok || err != nil || json.Unmarshal(out, &reply) != nil {
+			return 503, compositeGoogleError(503, "fixture provider failure"), true
+		}
+		if string(reply[key]) == "null" {
+			return 404, compositeGoogleError(404, "not found"), true
+		}
+		return 200, reply[key], true
+	}
+	write := func(target drTransferWriteTarget) (int, any, bool) {
+		raw, err := io.ReadAll(r.Body)
+		var body bytes.Buffer
+		if err != nil || json.Compact(&body, raw) != nil {
+			return 400, compositeGoogleError(400, "invalid DR write"), true
+		}
+		if target.Kind == "job" {
+			// Restore the reviewed create body exactly as it was rendered.
+			var job drTransferJob
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.DisallowUnknownFields()
+			if decoder.Decode(&job) != nil {
+				return 400, compositeGoogleError(400, "unreviewed DR job"), true
+			}
+			canonical, _ := json.Marshal(job)
+			body.Reset()
+			body.Write(canonical)
+		}
+		target.Account, target.Project, target.RequestID, target.Body = account, project, "00000000-0000-4000-8000-000000000000", body.Bytes()
+		encoded, _ := json.Marshal(target)
+		return e.runInsertProgram(r, storageTransferWriteProgram, encoded, "transfer "+target.Kind+" --account="+account+" --project="+project)
+	}
+	base := drTransferReadTarget{Account: account, Project: project, ProjectNumber: number}
+	switch {
+	case r.Method == http.MethodGet && path == "/v1/googleServiceAccounts/"+project:
+		base.Kind = "agent"
+		return read(base, "agent")
+	case r.Method == http.MethodGet && drTransferJobPath.MatchString(path) && r.URL.Query().Get("projectId") == project:
+		base.Kind, base.Name = "job", drTransferJobPath.FindStringSubmatch(path)[1]
+		return read(base, "job")
+	case r.Method == http.MethodPost && path == "/v1/transferJobs":
+		return write(drTransferWriteTarget{Kind: "job"})
+	}
+	m := drTransferPolicyPath.FindStringSubmatch(path)
+	if m == nil || m[1] != project || m[2] != transferID {
+		return 0, nil, false
+	}
+	if m[3] == "setIamPolicy" {
+		return write(drTransferWriteTarget{Kind: "delegation", Name: transferID})
+	}
+	if r.URL.Query().Get("options.requestedPolicyVersion") != "3" {
+		return 400, compositeGoogleError(400, "unreviewed policy read"), true
+	}
+	base.Kind, base.Name = "identity-policy", transferID
+	return read(base, "policy")
+}
+
+// restoreObjectRead serves an exact-generation restore object read from the
+// fixture's restore program: the metadata request runs the program once with
+// the closed target it was scripted for (found by bucket, name and
+// generation); the media request returns that reply's content.
+func (e *gcloudEmulation) restoreObjectRead(r *http.Request, replies map[string]json.RawMessage) (int, any, bool) {
+	bucket, name, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/storage/v1/b/"), "/o/")
+	if !ok {
+		return 0, nil, false
+	}
+	generation := r.URL.Query().Get("generation")
+	var found *restoreStorageReply
+	for _, raw := range replies {
+		var reply restoreStorageReply
+		if json.Unmarshal(raw, &reply) == nil && reply.Schema == "RestoreStorageV1" && reply.Kind == "object" && reply.Bucket == bucket && reply.Name == name && reply.Generation == generation {
+			found = &reply
+			break
+		}
+	}
+	if found == nil {
+		return 0, nil, false
+	}
+	if r.URL.Query().Get("alt") == "media" {
+		data, err := base64.StdEncoding.DecodeString(found.Content)
+		if err != nil {
+			return 500, compositeGoogleError(500, "fixture content"), true
+		}
+		return 200, compositeMedia{data: data, generation: generation}, true
+	}
+	encoded, _ := json.Marshal(found.restoreStorageTarget)
+	out, ok, err := e.runFixtureProgram(r, sdkRestoreStorageProgram, encoded)
+	var reply restoreStorageReply
+	if !ok || err != nil || json.Unmarshal(out, &reply) != nil || reply.Object == nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	return 200, reply.Object, true
+}
+
+// fixtureState reads the storage factory state the fixture's legacy programs
+// share, when the test installed them.
+func (e *gcloudEmulation) fixtureState() (storageFactorySDKState, bool) {
+	var state storageFactorySDKState
+	path, err := os.ReadFile(filepath.Join(e.config, "storage-factory-state"))
+	if err != nil {
+		return state, false
+	}
+	raw, err := os.ReadFile(string(path))
+	return state, err == nil && json.Unmarshal(raw, &state) == nil
 }

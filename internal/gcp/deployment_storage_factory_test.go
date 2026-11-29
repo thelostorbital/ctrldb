@@ -1016,6 +1016,10 @@ func installStorageFactorySDK(t *testing.T, c *ReadClient, sdk, path string) sdk
 	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+	// Official-client reads served by the emulation find the same state.
+	if err := os.WriteFile(filepath.Join(sdk, "storage-factory-state"), []byte(path), 0600); err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))
 	scriptResponse(t, sdk, "info", string(marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": root}})), 0)
 	// Obtain the runtime through the same discovery production uses, so later

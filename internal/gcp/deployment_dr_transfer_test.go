@@ -255,3 +255,33 @@ func TestDRTransferScheduleAndTargetsAreClosed(t *testing.T) {
 		t.Fatal("traversing prefix accepted")
 	}
 }
+
+// After the DR copy, the transfer identity's readback must accept exactly the
+// reviewed delegation; before it, and on any other identity, none.
+func TestTransferIdentityAcceptsOnlyTheReviewedDelegation(t *testing.T) {
+	transfer, host := provisionedIdentityWire{UniqueID: "1111111111111"}, provisionedIdentityWire{UniqueID: "2222222222222"}
+	agent := "serviceAccount:project-123456789@storage-transfer-service.iam.gserviceaccount.com"
+	p := &approvedPrivateNetwork{identities: map[string]provisionedIdentityWire{"transfer-identity": transfer, "host-identity": host}}
+	delegation := []iamBindingWire{{Role: "roles/iam.serviceAccountTokenCreator", Members: []string{agent}}}
+	if !p.identityBindingsReviewed(transfer, nil) || p.identityBindingsReviewed(transfer, delegation) {
+		t.Fatal("delegation accepted before the DR copy")
+	}
+	p.drDelegation = agent
+	if !p.identityBindingsReviewed(transfer, delegation) || !p.identityBindingsReviewed(transfer, nil) {
+		t.Fatal("reviewed delegation refused")
+	}
+	for name, bindings := range map[string][]iamBindingWire{
+		"other role":   {{Role: "roles/owner", Members: []string{agent}}},
+		"other member": {{Role: "roles/iam.serviceAccountTokenCreator", Members: []string{"user:x@example.com"}}},
+		"extra member": {{Role: "roles/iam.serviceAccountTokenCreator", Members: []string{agent, "user:x@example.com"}}},
+		"conditional":  {{Role: "roles/iam.serviceAccountTokenCreator", Members: []string{agent}, Condition: &iamConditionWire{Expression: "true"}}},
+		"two bindings": append(append([]iamBindingWire{}, delegation...), iamBindingWire{Role: "roles/viewer", Members: []string{agent}}),
+	} {
+		if p.identityBindingsReviewed(transfer, bindings) {
+			t.Fatal("accepted", name)
+		}
+	}
+	if p.identityBindingsReviewed(host, delegation) {
+		t.Fatal("delegation accepted on the host identity")
+	}
+}

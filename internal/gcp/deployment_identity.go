@@ -80,7 +80,7 @@ func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Con
 		}
 		policy, err := c.readDeploymentIdentityPolicy(ctx, common, original.UniqueID, p.until)
 		var wire iamPolicyWire
-		if err != nil || decodeNetworkProviderJSON(policy, &wire) != nil || !backupAuditExactJSON(policy, "bindings etag version") || len(wire.Bindings) != 0 || !iamEtagPattern.MatchString(wire.Etag) || (wire.Version != 0 && wire.Version != 1 && wire.Version != 3) {
+		if err != nil || decodeNetworkProviderJSON(policy, &wire) != nil || !backupAuditExactJSON(policy, "bindings etag version role members") || !p.identityBindingsReviewed(original, wire.Bindings) || !iamEtagPattern.MatchString(wire.Etag) || (wire.Version != 0 && wire.Version != 1 && wire.Version != 3) {
 			return nil, errIdentityInsert
 		}
 		current, _ := json.Marshal(struct {
@@ -294,4 +294,20 @@ func (c *ReadClient) deploymentIdentityAbsent(ctx context.Context, common comman
 		seenNames[v.Email], seenIDs[v.UniqueID] = true, true
 	}
 	return nil
+}
+
+// identityBindingsReviewed accepts no direct bindings, except that once the
+// DR copy exists the transfer identity carries exactly its reviewed
+// delegation: the project's Storage Transfer agent as token creator, with no
+// condition. Any other binding is foreign.
+func (p *approvedPrivateNetwork) identityBindingsReviewed(original provisionedIdentityWire, bindings []iamBindingWire) bool {
+	if len(bindings) == 0 {
+		return true
+	}
+	transfer, ok := p.identities["transfer-identity"]
+	if !ok || p.drDelegation == "" || original.UniqueID != transfer.UniqueID || len(bindings) != 1 {
+		return false
+	}
+	b := bindings[0]
+	return b.Role == "roles/iam.serviceAccountTokenCreator" && b.Condition == nil && len(b.Members) == 1 && b.Members[0] == p.drDelegation
 }

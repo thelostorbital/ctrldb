@@ -18,21 +18,24 @@ import (
 // policy generations. Serialized receipts cannot reconstruct this provider.
 type approvedPrivateNetwork struct {
 	// checks reuses recent verified dependency observations.
-	checks                                dependencyChecks
-	hostInstaller                         *deploymentHostInstaller
-	hostVolume                            *deploymentHostVolume
-	hostEnrollment                        *deploymentHostEnrollment
-	hostRuntime                           *deploymentHostRuntime
-	escrow                                *deploymentEscrowStage
-	hostSession                           *deploymentHostSession
-	backup                                *deploymentBackupStage
-	hostAccess                            *deploymentHostAccessStage
-	hostMetrics                           *deploymentHostAccessStage
-	metricsPolicyVerified                 bool
-	closing                               bool
-	monitoringStarted                     bool
-	servicesStarted, servicesVerified     bool
-	drStarted                             bool
+	checks                            dependencyChecks
+	hostInstaller                     *deploymentHostInstaller
+	hostVolume                        *deploymentHostVolume
+	hostEnrollment                    *deploymentHostEnrollment
+	hostRuntime                       *deploymentHostRuntime
+	escrow                            *deploymentEscrowStage
+	hostSession                       *deploymentHostSession
+	backup                            *deploymentBackupStage
+	hostAccess                        *deploymentHostAccessStage
+	hostMetrics                       *deploymentHostAccessStage
+	metricsPolicyVerified             bool
+	closing                           bool
+	monitoringStarted                 bool
+	servicesStarted, servicesVerified bool
+	drStarted                         bool
+	// drDelegation is the transfer agent member delegated on the transfer
+	// identity once the DR copy is created; later identity readbacks expect it.
+	drDelegation                          string
 	applicationFirewallStarted            bool
 	hostVM                                control.DeploymentInstanceEvidence
 	instanceStarted                       bool

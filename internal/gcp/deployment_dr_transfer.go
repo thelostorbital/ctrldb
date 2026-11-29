@@ -346,11 +346,11 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			t.Account, t.Project, t.ProjectNumber = scope.Account, scope.Project, common.projectNumber
 			request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 4 << 20, StderrLimitBytes: readStderrLimit}
-			out, err := c.boundary.runSDKStorageTransferRead(ctx, request, p.owner.store.runtime, t)
-			if err != nil || out.Stderr.String() != "" {
+			out, err := c.readDRTransfer(ctx, request, p.owner.store.runtime, t)
+			if err != nil {
 				return nil, errDeploymentDRTransfer
 			}
-			return parseDRTransferRead(out.Stdout, t)
+			return parseDRTransferRead(out, t)
 		},
 		mutate: func(kind, name, resource string, body []byte) ([]byte, error) {
 			id, err := newMonitoringRequestID()
@@ -372,7 +372,7 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 				return nil, errDeploymentDRTransfer
 			}
 			p.stage = name + " single dispatch"
-			raw, err := c.boundary.mutateStorageTransfer(ctx, p.owner.store.runtime, target)
+			raw, err := c.mutateDRTransfer(ctx, p.owner.store.runtime, target)
 			if recordErr := g.journal.write(name+"-result", struct {
 				Response  json.RawMessage
 				Succeeded bool
@@ -386,6 +386,7 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 	if err != nil {
 		return result, err
 	}
+	p.drDelegation = "serviceAccount:" + result.Agent
 	if g.journal.write("dr-transfer-created", result) != nil || !p.current(ctx) {
 		return result, errDeploymentDRTransfer
 	}

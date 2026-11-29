@@ -242,6 +242,27 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 			return respond(status, body)
 		}
 	}
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("generation") != "" && strings.HasPrefix(r.URL.Path, "/storage/v1/b/") && strings.Contains(r.URL.Path, "/o/") {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err == nil && json.Unmarshal(raw, &state) == nil && state.SDK != "" {
+			if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).restoreObjectRead(r, state.GrowthReadReplies); ok {
+				return respond(status, body)
+			}
+		}
+	}
+	if drTransferRoute(r) {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(f.path)
+		if err == nil && json.Unmarshal(raw, &state) == nil && state.SDK != "" && state.Completion != nil {
+			if status, body, ok := (&gcloudEmulation{t: f.t, config: state.SDK}).drTransfer(r, state.Completion.Project, state.Completion.ProjectNumber, state.Identities["transfer-identity"].UniqueID); ok {
+				f.mu.Lock()
+				f.calls[r.Method+" "+r.URL.Host+" DR transfer"]++
+				f.mu.Unlock()
+				return respond(status, body)
+			}
+		}
+	}
 	if m := monitoringReadPath.FindStringSubmatch(r.URL.EscapedPath()); m != nil && r.URL.Host == "monitoring.googleapis.com" && r.Method == http.MethodGet {
 		var state storageFactorySDKState
 		raw, err := os.ReadFile(f.path)

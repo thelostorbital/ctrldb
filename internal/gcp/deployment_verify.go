@@ -135,11 +135,11 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 		stage: func(string) {},
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			t.Account, t.Project, t.ProjectNumber = scope.Account, scope.Project, common.projectNumber
-			out, err := c.boundary.runSDKStorageTransferRead(ctx, request(4<<20), runtime, t)
-			if err != nil || out.Stderr.String() != "" {
+			out, err := c.readDRTransfer(ctx, request(4<<20), runtime, t)
+			if err != nil {
 				return nil, errDeploymentVerify
 			}
-			return parseDRTransferRead(out.Stdout, t)
+			return parseDRTransferRead(out, t)
 		},
 	}
 	if v.DRCopy, err = checkDRCopy(ops, settings, records.dr); err != nil {

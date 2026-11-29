@@ -46,7 +46,8 @@ var (
 	ancestryKinds = []string{"network", "router", "address", "identity", "instance"}
 	firewallKinds = []string{"network", "router", "address", "identity", "firewall", "instance"}
 	diskKinds     = []string{"network", "router", "address", "identity", "firewall", "disk", "instance"}
-	identityKinds = []string{"identity", "iam"}
+	// The DR delegation changes the transfer identity's own allow policy.
+	identityKinds = []string{"identity", "iam", "transfer"}
 	storageKinds  = []string{"backup", "iam", "control", "transfer"}
 	escrowKinds   = []string{"escrow", "iam", "identity"}
 	policyKinds   = []string{"control"}

@@ -46,6 +46,12 @@ func (r *googleIdentityReader) computeDispatch(ctx context.Context, identity goo
 // retry, no redirect, 20-second timeout). It returns the raw 200 response, or
 // the closed failure diagnostic for schema when the outcome is unknown.
 func (r *googleIdentityReader) singleDispatchWrite(ctx context.Context, identity googleIdentityTarget, method, host, path, schema, mutation string, call func(*http.Client, *slog.Logger) error) ([]byte, error) {
+	return r.singleDispatchGuarded(ctx, identity, &googleSingleDispatchHTTP{base: r.base, method: method, host: host, path: path, mutation: mutation}, schema, call)
+}
+
+// singleDispatchGuarded is singleDispatchWrite with a caller-built guard (for
+// paths compared unescaped, such as object names).
+func (r *googleIdentityReader) singleDispatchGuarded(ctx context.Context, identity googleIdentityTarget, transport *googleSingleDispatchHTTP, schema string, call func(*http.Client, *slog.Logger) error) ([]byte, error) {
 	creds, err := r.identityCredentials(ctx, identity)
 	if err != nil {
 		return nil, errGoogleComputeDelete
@@ -54,7 +60,6 @@ func (r *googleIdentityReader) singleDispatchWrite(ctx context.Context, identity
 	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
 		return providerWriteFailure(ctx, errGoogleDeploymentObjectCredentials, schema), errGoogleComputeDelete
 	}
-	transport := &googleSingleDispatchHTTP{base: r.base, method: method, host: host, path: path, mutation: mutation}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	hc, err := httptransport.NewClient(&httptransport.Options{Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}), Headers: http.Header{"X-Goog-User-Project": []string{identity.Project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport})
 	if err != nil {

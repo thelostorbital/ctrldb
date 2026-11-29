@@ -31,12 +31,20 @@ var errGoogleMonitoringRead = errors.New("monitoring inventory unavailable")
 type googleMonitoringReadHTTP struct {
 	base       http.RoundTripper
 	host, path string
-	raw        []byte
+	// method is GET unless the read is a POST (an IAM policy read).
+	method string
+	// decoded compares the unescaped path (object names travel escaped).
+	decoded bool
+	raw     []byte
 }
 
 func (t *googleMonitoringReadHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req == nil || req.URL == nil || req.Method != http.MethodGet || req.URL.Scheme != "https" || req.URL.Host != t.host || req.URL.User != nil || req.URL.Fragment != "" ||
-		req.URL.EscapedPath() != t.path || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil {
+	method := t.method
+	if method == "" {
+		method = http.MethodGet
+	}
+	if req == nil || req.URL == nil || req.Method != method || req.URL.Scheme != "https" || req.URL.Host != t.host || req.URL.User != nil || req.URL.Fragment != "" ||
+		(!t.decoded && req.URL.EscapedPath() != t.path) || (t.decoded && req.URL.Path != t.path) || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil {
 		return nil, errGoogleMonitoringRead
 	}
 	t.raw = nil

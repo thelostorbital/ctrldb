@@ -30,14 +30,16 @@ type googleSingleDispatchHTTP struct {
 	// mutation is the dependency-check kind this write invalidates (the label
 	// the legacy process transport noted); empty for reads.
 	mutation string
-	used     atomic.Bool
-	raw      []byte
+	// decoded compares the unescaped path (object names travel escaped).
+	decoded bool
+	used    atomic.Bool
+	raw     []byte
 }
 
 func (t *googleSingleDispatchHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
 	invalid := errors.New("google single-dispatch transport rejected")
 	if req == nil || req.URL == nil || req.Method != t.method || req.URL.Scheme != "https" || req.URL.Host != t.host || req.URL.User != nil || req.URL.Fragment != "" ||
-		req.URL.EscapedPath() != t.path || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || t.used.Swap(true) {
+		(!t.decoded && req.URL.EscapedPath() != t.path) || (t.decoded && req.URL.Path != t.path) || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || t.used.Swap(true) {
 		return nil, invalid
 	}
 	if t.mutation != "" {

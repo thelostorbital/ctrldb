@@ -22,6 +22,7 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 	for _, fault := range []string{"none", "home replacement", "dr replacement", "home denied", "dr denied", "missing rules", "bucket replacement", "IAM drift", "tag class", "missing binding", "expired", "canceled", "missing custody"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
+			legacyTransport(c)
 			if os.Mkdir(filepath.Join(sdk, "responses"), 0700) != nil {
 				t.Fatal("setup")
 			}
@@ -30,7 +31,7 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 			home, hb, hw := backupBucketFixture(t, BackupHome)
 			dr, db, dw := backupBucketFixture(t, BackupDR)
 			home.ProjectNumber, dr.ProjectNumber = "123456789", "123456789"
-			p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, backup: &deploymentBackupStage{configuration: home.Configuration, number: home.ProjectNumber, tagKey: home.TagKeyID, tagValues: map[string]string{BackupHome: home.TagValueID, BackupDR: dr.TagValueID}, buckets: map[string]control.BucketDescriptor{BackupHome: hb, BackupDR: db}, iam: map[string]string{BackupHome: "fictional-etag", BackupDR: "fictional-etag"}, deny: map[string]string{BackupHome: "synthetic-home-policy", BackupDR: "synthetic-dr-policy"}}, identities: map[string]provisionedIdentityWire{"host-identity": {IAMServiceAccountObservation: home.Writer}, "transfer-identity": {IAMServiceAccountObservation: dr.Writer}}}
+			p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, backup: &deploymentBackupStage{configuration: home.Configuration, number: home.ProjectNumber, tagKey: home.TagKeyID, tagValues: map[string]string{BackupHome: home.TagValueID, BackupDR: dr.TagValueID}, buckets: map[string]control.BucketDescriptor{BackupHome: hb, BackupDR: db}, iam: map[string]string{BackupHome: "CAE=", BackupDR: "CAE="}, deny: map[string]string{BackupHome: "synthetic-home-policy", BackupDR: "synthetic-dr-policy"}}, identities: map[string]provisionedIdentityWire{"host-identity": {IAMServiceAccountObservation: home.Writer}, "transfer-identity": {IAMServiceAccountObservation: dr.Writer}}}
 			session := &deploymentHostSession{access: &deploymentHostInstaller{p: p, inputs: provision.HostBootstrapInputs{Account: "operator@example.com", Project: "example-project", Zone: home.Configuration.Zone()}}}
 			records := map[string]string{}
 			bindings := map[string]any{}
@@ -148,7 +149,7 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 				scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+hb.Identity.Name, string(backupBucketJSON(t, hw)), 0)
 			case "IAM drift":
 				wire := backupIAMFixture(home)
-				wire["etag"] = "changed-etag"
+				wire["etag"] = "CAI="
 				scriptResponse(t, sdk, "storage_buckets_get-iam-policy_gs:__"+hb.Identity.Name, string(backupBucketJSON(t, wire)), 0)
 			case "missing custody":
 				delete(p.backup.deny, BackupDR)

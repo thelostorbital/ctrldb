@@ -214,8 +214,15 @@ func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Du
 		scriptResponse(t, sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(content), 0)
 	}
 	script += "*) exit 88;;\nesac\nelif [ \"$4\" = " + quote(sdkRecordReadProgram) + " ]; then cat " + quote(metadataPath) + "\nelse exit 89\nfi\n"
-	if err := os.WriteFile(runtime.python, []byte(script), 0700); err != nil {
+	if err := os.WriteFile(fixtureInterpreter(t, sdk), []byte(script), 0700); err != nil {
 		t.Fatal(err)
+	}
+	// The official clients read the same provider metadata and guard.
+	if value, ok := lockFixtures.Load(sdk); ok {
+		provider := value.(*lockFixtureProvider)
+		provider.mu.Lock()
+		provider.metadataFile, provider.guard, provider.mode = metadataPath, access.guard.Original, "guard-valid"
+		provider.mu.Unlock()
 	}
 	return deploymentStoreFixture{store, gate, records, &now, marker, sdk, metadataPath}
 }
@@ -328,12 +335,13 @@ func TestDeploymentLockStoreAdmissionAndReleaseFailuresDoNotWrite(t *testing.T) 
 
 func TestDeploymentLockStorePreservesAmbiguousResponseAndNeverRedispatches(t *testing.T) {
 	f := newDeploymentStoreFixture(t, false)
-	script, err := os.ReadFile(f.store.runtime.python)
+	interpreter := fixtureInterpreter(t, f.sdk)
+	script, err := os.ReadFile(interpreter)
 	if err != nil {
 		t.Fatal(err)
 	}
 	script = []byte(strings.ReplaceAll(string(script), ";;\n", "\nexit 23;;\n"))
-	if err := os.WriteFile(f.store.runtime.python, script, 0700); err != nil {
+	if err := os.WriteFile(interpreter, script, 0700); err != nil {
 		t.Fatal(err)
 	}
 	handle, err := f.store.CompareAndSwap(context.Background(), 124, f.records[0])
@@ -550,7 +558,7 @@ func TestDeploymentLockStoreRefusesGuardDriftAfterWrite(t *testing.T) {
 	f.gate.access.guardSHA256 = backupHash(canonical)
 	// The provider changes the guard after accepting the upload. Preserve that
 	// upload's response, but never report acquisition or retry the mutation.
-	path := f.store.runtime.python
+	path := fixtureInterpreter(t, f.sdk)
 	script, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -567,9 +575,12 @@ func TestDeploymentLockStoreRefusesGuardDriftAfterWrite(t *testing.T) {
 	if err := os.WriteFile(path, []byte(updated), 0700); err != nil {
 		t.Fatal(err)
 	}
-	f.store.runtime.pythonInfo, err = os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
+	if value, ok := lockFixtures.Load(f.sdk); ok {
+		provider := value.(*lockFixtureProvider)
+		provider.mu.Lock()
+		provider.guard = guard.Original
+		provider.guardMarker, provider.changedGuard = f.marker, json.RawMessage(strings.ReplaceAll(string(guard.Original), "original-policy-uid", "replacement-policy-uid"))
+		provider.mu.Unlock()
 	}
 	got, err := f.store.CreateHeld(context.Background(), f.records[0])
 	var failure *deploymentLockWriteFailure

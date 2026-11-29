@@ -168,6 +168,13 @@ func TestMaintenanceStorageRefusesUnprovenOriginalCustodyBeforeSDK(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
+			var state storageFactorySDKState
+			if json.Unmarshal(before, &state) != nil {
+				t.Fatal("provider fixture")
+			}
+			// Fixture setup discovers the SDK runtime; only calls made by the
+			// rejected open matter here.
+			setup := len(commandLog(t, state.SDK))
 			if storage, err := openReleasedDeploymentStorage(c, approval, b.source.directory); err == nil || storage != nil {
 				t.Fatal("unproven original storage admitted")
 			}
@@ -175,8 +182,7 @@ func TestMaintenanceStorageRefusesUnprovenOriginalCustodyBeforeSDK(t *testing.T)
 			if err != nil || !bytes.Equal(before, after) {
 				t.Fatal("rejected storage changed synthetic provider", err)
 			}
-			var state storageFactorySDKState
-			if json.Unmarshal(after, &state) != nil || len(commandLog(t, state.SDK)) != 0 {
+			if json.Unmarshal(after, &state) != nil || len(commandLog(t, state.SDK)) != setup {
 				t.Fatal("rejected storage reached SDK")
 			}
 		})

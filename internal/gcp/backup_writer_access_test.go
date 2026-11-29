@@ -270,7 +270,7 @@ func TestBackupWriterNoDenyRetainsKnownUnrelatedPolicies(t *testing.T) {
 	}
 }
 
-func installBackupWriterAccessSDK(t *testing.T, python string, rows []backupAccessSDKFixture, fault string) {
+func installBackupWriterAccessSDK(t *testing.T, sdk, python string, rows []backupAccessSDKFixture, fault string) {
 	t.Helper()
 	data, err := os.ReadFile(python)
 	if err != nil {
@@ -278,6 +278,8 @@ func installBackupWriterAccessSDK(t *testing.T, python string, rows []backupAcce
 	}
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	cases := ""
+	// The same explanations answer the official Troubleshooter client.
+	explanations := map[IAMProbe]writerExplanation{}
 	for _, class := range []string{BackupHome, BackupDR} {
 		target, _, _, raw, _ := backupWriterFixture(t, class)
 		found := false
@@ -308,8 +310,13 @@ func installBackupWriterAccessSDK(t *testing.T, python string, rows []backupAcce
 		if fault == "writer SDK unavailable" {
 			action = "exit 23"
 		}
+		explanations[target.Probe] = writerExplanation{status: 200, body: googleBackupDenyProvider(t, raw)}
+		if fault == "writer SDK unavailable" {
+			explanations[target.Probe] = writerExplanation{status: 503}
+		}
 		cases += quote(string(query)) + ") " + action + ";;\n"
 	}
+	registerWriterExplanations(t, sdk, explanations)
 	script := strings.Replace(string(data), "*) exit 9;;", cases+"*) exit 9;;", 1)
 	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 		t.Fatal(err)

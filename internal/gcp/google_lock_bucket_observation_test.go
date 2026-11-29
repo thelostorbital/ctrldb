@@ -20,12 +20,15 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 	for _, mode := range []string{"absent", "released", "held-expired", "appeared", "disappeared", "replaced", "bucket-replaced", "bucket-settings", "foreign-project", "expired-access", "foreign-environment", "metadata-alias", "metadata-null", "future-object", "object-before-bucket", "corrupt", "denied", "rollback", "expires-during-read", "canceled", "missing-approval", "missing-access", "identity-drift", "legacy-held", "legacy-released", "guard-valid", "guard-denied", "guard-missing", "guard-drift", "guard-unbound", "guard-tampered", "labels-drift", "labels-alias", "bucket-forbidden", "bucket-absent", "bucket-quota", "bucket-unavailable"} {
 		t.Run(mode, func(t *testing.T) {
 			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			// Runtime discovery selects the config's dispatcher; the lock fixture
+			// keeps its state beside its own interpreter.
+			python := fixtureInterpreter(t, sdk)
 			valid := mode == "absent" || mode == "released" || mode == "held-expired" || mode == "guard-valid"
-			beforeMetadata, err := os.ReadFile(runtime.python + ".before")
+			beforeMetadata, err := os.ReadFile(python + ".before")
 			if err != nil {
 				t.Fatal(err)
 			}
-			afterMetadata, err := os.ReadFile(runtime.python + ".after")
+			afterMetadata, err := os.ReadFile(python + ".after")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,11 +61,11 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 				if err != nil {
 					t.Fatal("legacy baseline", err)
 				}
-				if err = os.Remove(runtime.python + ".once"); err != nil {
+				if err = os.Remove(python + ".once"); err != nil {
 					t.Fatal(err)
 				}
 			}
-			sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": runtime.python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
+			sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
 			scriptResponse(t, sdk, "info", string(sdkInfo), 0)
 			runtime, err = discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
 			if err != nil {

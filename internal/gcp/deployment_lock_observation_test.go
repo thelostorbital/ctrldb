@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -154,7 +155,14 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
+	_ = info
+	runtime := discoverFixtureRuntime(t, c, sdk, python)
+	// The official clients observe the same scripted provider behaviour.
+	provider := &lockFixtureProvider{bucket: original.Identity.Name, object: name.String(), before: before, after: after, denied: mode == "denied", mode: mode}
+	if strings.HasPrefix(mode, "guard-") {
+		provider.guard = access.guard.Original
+	}
+	registerLockFixture(t, sdk, provider)
 	pinned := objectURL(original.Identity.Name, name.String()) + "#124"
 	if mode == "corrupt" {
 		content = append(content, ' ')
@@ -180,20 +188,17 @@ func TestCurrentDeploymentLockDistinguishesAbsentReleasedAndExpiredHeld(t *testi
 			if mode == "released" && result.handle.Record.State != control.LockStateReleased {
 				t.Fatal("released state lost")
 			}
-			cats, identities := 0, 0
+			cats := 0
+			if !identityBracketsObjectReads(t, c) {
+				t.Fatal("lock read not bracketed by fresh identity observations")
+			}
 			for _, line := range commandLog(t, sdk) {
-				if line == "sdk-lock-identity" {
-					identities++
-				}
 				if strings.HasPrefix(line, "storage cat ") {
 					cats++
 					if !strings.Contains(line, "#124") {
 						t.Fatal("unpinned read")
 					}
 				}
-			}
-			if identities != 2 {
-				t.Fatal("expected two fresh identity snapshots", identities)
 			}
 			if (mode == "absent" && cats != 0) || (mode != "absent" && cats != 1) {
 				t.Fatal("media read count", cats)
@@ -280,7 +285,7 @@ func lockFixtureIdentityScript(mode string, guards ...deploymentDeletionGuardReq
 		}{json.RawMessage(raw), guards[0].Original})
 		raw = string(encoded)
 	}
-	script := "if [ \"$4\" = " + quote(sdkIdentitySnapshotProgram) + " ]; then\nprintf 'sdk-lock-identity\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\n"
+	script := sdkIdentityFixtureMarker + "\nif [ \"$4\" = " + quote(sdkIdentitySnapshotProgram) + " ]; then\nprintf 'sdk-lock-identity\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\n"
 	if mode == "guard-denied" {
 		script += "exit 23\n"
 	}
@@ -289,6 +294,10 @@ func lockFixtureIdentityScript(mode string, guards ...deploymentDeletionGuardReq
 	}
 	if mode == "identity-drift" {
 		script += "if [ -e \"$CLOUDSDK_CONFIG/identity-once\" ]; then printf '%s' " + quote(strings.ReplaceAll(raw, "123456789", "987654321")) + "; exit 0; fi\nprintf x > \"$CLOUDSDK_CONFIG/identity-once\"\n"
+	}
+	// Only a snapshot that requests the guard receives the guard-bound form.
+	if len(guards) == 1 && mode != "guard-missing" {
+		script += "case \"$6\" in *'\"guard\"'*) ;; *) printf '%s' " + quote(identitySnapshotFixture) + "; exit 0;; esac\n"
 	}
 	return script + "printf '%s' " + quote(raw) + "; exit 0; fi\n"
 }
@@ -303,7 +312,8 @@ func TestCurrentDeploymentLockPreservesGuardBinding(t *testing.T) {
 			case "guard-tampered":
 				access.guard.Original = []byte(strings.ReplaceAll(string(access.guard.Original), "YWJj", "ZGVm"))
 			}
-			before := len(commandLog(t, sdk))
+			_ = sdk
+			sentBefore := len(c.googleIdentity.base.(*gcloudEmulation).sent())
 			got, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
 			if (err == nil) != (mode == "guard-valid") {
 				t.Fatal("guard result", err)
@@ -316,22 +326,20 @@ func TestCurrentDeploymentLockPreservesGuardBinding(t *testing.T) {
 			} else if len(got.document) != 0 || got.exists || len(got.handle.Bytes) != 0 {
 				t.Fatal("partial readback escaped")
 			}
-			calls := commandLog(t, sdk)[before:]
-			identities := 0
-			for _, call := range calls {
-				if call == "sdk-lock-identity" {
-					identities++
+			sent := c.googleIdentity.base.(*gcloudEmulation).sent()[sentBefore:]
+			guardReads := 0
+			for _, request := range sent {
+				if request.Method != http.MethodGet {
+					t.Fatal("observation mutated", request.Method, request.URL.Path)
 				}
-				for _, verb := range []string{" create ", " update ", " delete "} {
-					if strings.Contains(call, verb) {
-						t.Fatal("observation mutated")
-					}
+				if strings.Contains(request.URL.Path, "/denypolicies/") {
+					guardReads++
 				}
 			}
-			if (mode == "guard-valid" || mode == "guard-drift") && identities != 2 {
-				t.Fatal("missing guard bracket", identities)
+			if (mode == "guard-valid" || mode == "guard-drift") && guardReads < 2 {
+				t.Fatal("missing guard bracket", guardReads)
 			}
-			if (mode == "guard-unbound" || mode == "guard-tampered") && len(calls) != 0 {
+			if (mode == "guard-unbound" || mode == "guard-tampered") && len(sent) != 0 {
 				t.Fatal("invalid binding reached provider")
 			}
 		})
@@ -363,4 +371,27 @@ func TestDeploymentLockObjectRequiresAccessProjectNumber(t *testing.T) {
 	if _, err := c.readDeploymentLockObject(context.Background(), runtime, a, access, common, access.original.Identity.Name, func() bool { return true }); err != nil {
 		t.Fatal("verified project number refused", err)
 	}
+}
+
+// identityBracketsObjectReads reports whether a fresh project identity read
+// precedes the first and follows the last lock-object read.
+func identityBracketsObjectReads(t *testing.T, c *ReadClient) bool {
+	t.Helper()
+	sent := c.googleIdentity.base.(*gcloudEmulation).sent()
+	firstObject, lastObject, firstIdentity, lastIdentity := -1, -1, -1, -1
+	for i, request := range sent {
+		if request.URL.Host == "storage.googleapis.com" && strings.Contains(request.URL.Path, "/o/") {
+			if firstObject < 0 {
+				firstObject = i
+			}
+			lastObject = i
+		}
+		if request.URL.Host == "cloudresourcemanager.googleapis.com" && request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/v1/projects/") {
+			if firstIdentity < 0 {
+				firstIdentity = i
+			}
+			lastIdentity = i
+		}
+	}
+	return firstObject >= 0 && firstIdentity >= 0 && firstIdentity < firstObject && lastIdentity > lastObject
 }

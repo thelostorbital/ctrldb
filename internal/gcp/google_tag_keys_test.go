@@ -158,6 +158,7 @@ func TestBackupTagKeyCallersRefreshAndPreserveReceipt(t *testing.T) {
 	for _, native := range []bool{false, true} {
 		t.Run(map[bool]string{false: "legacy", true: "google"}[native], func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
+			legacyTransport(c)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}

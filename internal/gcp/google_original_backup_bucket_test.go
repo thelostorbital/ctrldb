@@ -20,6 +20,7 @@ func TestGoogleOriginalBackupBucket(t *testing.T) {
 		for _, fault := range []string{"none", "replacement", "project", "location", "unsafe retention", "alias", "absent", "denied", "quota", "unavailable", "canceled", "missing custody"} {
 			t.Run(class+"/"+fault, func(t *testing.T) {
 				c, sdk := testReadClient(t, "valid", 5*time.Second)
+				legacyTransport(c)
 				if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 					t.Fatal(err)
 				}

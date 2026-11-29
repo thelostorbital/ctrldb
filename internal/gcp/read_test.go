@@ -49,8 +49,8 @@ func TestMain(m *testing.M) {
 }
 
 func TestReadClientObservesCompleteDeterministicHarnessPreflight(t *testing.T) {
-	client, sdkConfig := testReadClient(t, "valid", 5*time.Second)
-	emulation := attachGcloudEmulation(t, client, sdkConfig)
+	client, _ := testReadClient(t, "valid", 5*time.Second)
+	emulation := client.googleIdentity.base.(*gcloudEmulation)
 	request := validHarnessReadRequest(t)
 	first, err := client.ObserveHarness(context.Background(), request)
 	if err != nil {
@@ -281,6 +281,12 @@ func testReadClient(t *testing.T, scenario string, timeout time.Duration) (*Read
 	})
 	if err != nil {
 		t.Fatalf("NewReadClient() error = %v", err)
+	}
+	// Production always selects explicit ADC; serve its official API requests
+	// from this fixture gcloud config. Tests still being converted keep the
+	// legacy transport until their fixtures answer the official clients.
+	if !legacyTransportPending(t.Name()) {
+		attachGcloudEmulation(t, client, sdkConfig)
 	}
 	return client, sdkConfig
 }
@@ -532,12 +538,19 @@ func readHelperResponse(args []string) (string, string, int) {
 // readHelperResponseIn is the fixture gcloud for an explicit SDK config. The
 // scenario is the config directory name; each call is logged like a process.
 func readHelperResponseIn(config string, args []string) (string, string, int) {
+	return readHelperResponseLogged(config, args, true)
+}
+
+// readHelperResponseLogged optionally leaves the command log untouched, for
+// emulated reads that have no gcloud equivalent in the legacy transport.
+func readHelperResponseLogged(config string, args []string, record bool) (string, string, int) {
 	scenario := filepath.Base(config)
 	stderr := ""
 	logPath := filepath.Join(config, "commands.log")
-	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err == nil {
+	if log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); record && err == nil {
 		_, _ = fmt.Fprintln(log, strings.Join(args, " "))
+		_ = log.Close()
+	} else if err == nil {
 		_ = log.Close()
 	}
 	if output, exitCode, ok := scriptedHelperResponseIn(config, args); ok {

@@ -215,6 +215,7 @@ func TestGoogleBackupDenyHTTPSCancellationAndRedirect(t *testing.T) {
 
 func TestGoogleBackupDenyCallerNeverFallsBack(t *testing.T) {
 	c, sdk := testReadClient(t, "valid", 5*time.Second)
+	legacyTransport(c)
 	if os.Mkdir(filepath.Join(sdk, "responses"), 0700) != nil {
 		t.Fatal("setup")
 	}

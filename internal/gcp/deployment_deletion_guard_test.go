@@ -5,6 +5,7 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,14 +101,19 @@ func TestDeploymentDeletionGuardReadbackRefusesDrift(t *testing.T) {
 			if err != nil && (len(got.original) != 0 || !got.observedAt.IsZero() || !got.validUntil.IsZero()) {
 				t.Fatal("partial evidence escaped")
 			}
-			log := strings.Join(commandLog(t, sdk), "\n")
-			for _, verb := range []string{" create ", " update ", " delete ", " set-iam-policy "} {
-				if strings.Contains(log, verb) {
-					t.Fatal("read mutated policy")
+			// Read-only, and the guard is read twice at the exact project
+			// attachment point through the selected credentials.
+			guardReads := 0
+			for _, request := range c.googleIdentity.base.(*gcloudEmulation).sent() {
+				if request.Method != http.MethodGet {
+					t.Fatal("read mutated policy", request.Method, request.URL.Path)
+				}
+				if strings.HasPrefix(request.URL.Path, "/v2/policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/") {
+					guardReads++
 				}
 			}
-			if fault == "none" && (strings.Count(log, "iam policies get ") != 2 || !strings.Contains(log, "--attachment-point=cloudresourcemanager.googleapis.com/projects/123456789") || !strings.Contains(log, "--account=operator@example.invalid") || !strings.Contains(log, "--project=example-project") || !got.observedAt.Equal(fixedClock())) {
-				t.Fatal("identity bracket missing")
+			if fault == "none" && (guardReads != 2 || !got.observedAt.Equal(fixedClock())) {
+				t.Fatal("identity bracket missing", guardReads)
 			}
 		})
 	}

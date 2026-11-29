@@ -19,7 +19,8 @@ func backupIAMFixture(r BackupDenyRequest) map[string]any {
 	if r.Class == BackupHome {
 		readers = append(readers, transfer)
 	}
-	return map[string]any{"etag": "fictional-etag", "bindings": []any{
+	// Cloud Storage policy etags are base64, as the service returns them.
+	return map[string]any{"etag": "CAE=", "bindings": []any{
 		map[string]any{"role": "roles/storage.objectUser", "members": []any{"serviceAccount:" + r.Writer.Email}},
 		map[string]any{"role": "roles/storage.objectViewer", "members": readers},
 		map[string]any{"role": "roles/storage.legacyBucketReader", "members": []any{transfer}},
@@ -31,7 +32,7 @@ func TestBackupIAMExactWritersAndViewers(t *testing.T) {
 		r := backupDenyFixture(t, class)
 		w := backupIAMFixture(r)
 		etag, hash, err := compareBackupIAM(backupBucketJSON(t, w), r)
-		if err != nil || etag != "fictional-etag" || hash == "" {
+		if err != nil || etag != "CAE=" || hash == "" {
 			t.Fatal("valid IAM refused", class, err)
 		}
 		bindings := w["bindings"].([]any)
@@ -127,7 +128,7 @@ func TestBackupIAMReadBracketsBucketAndPolicy(t *testing.T) {
 			first := string(backupBucketJSON(t, policy))
 			key = "storage_buckets_get-iam-policy_gs:__" + original.Identity.Name
 			if fault == "policy drift" {
-				policy["etag"] = "changed-etag"
+				policy["etag"] = "CAI="
 				scriptResponseSequence(t, sdk, key, first, string(backupBucketJSON(t, policy)))
 			} else {
 				exitCode := 0

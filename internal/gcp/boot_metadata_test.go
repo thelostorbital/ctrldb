@@ -88,14 +88,23 @@ func TestBootMetadataRepeatsBothScopesAndRefusesDrift(t *testing.T) {
 			if p.FreshFor("operator@example.invalid", "example-project", "us-central1-b", fixedClock()) || p.FreshFor("operator@example.invalid", "example-project", "us-central1-a", fixedClock().Add(bootMetadataEvidenceLifetime)) {
 				t.Fatal("unbound evidence")
 			}
-			calls := providerCommandLog(t, sdk)
-			if len(calls) != 10 {
-				t.Fatal("both complete scopes not repeated", calls)
-			}
-			for _, line := range calls[4:] {
-				if strings.Contains(line, "project-zonal-metadata") && (!strings.Contains(line, "--zone=us-central1-a") || !strings.Contains(line, "metadata.items.list(show=keys)") && !strings.Contains(line, "metadata.items.len()")) {
-					t.Fatal("unscoped or value-bearing zonal projection", line)
+			// Both complete scopes are read twice: the project metadata and the
+			// zonal settings (keys, then count). The zonal read is bound to the
+			// exact zone and minimal mask; the adapter discards item values.
+			projectReads, zonalReads := 0, 0
+			for _, request := range c.googleIdentity.base.(*gcloudEmulation).sent() {
+				switch path := request.URL.Path; {
+				case path == "/compute/v1/projects/example-project":
+					projectReads++
+				case strings.HasSuffix(path, "/instanceSettings"):
+					zonalReads++
+					if path != "/compute/v1/projects/example-project/zones/us-central1-a/instanceSettings" || request.URL.Query().Get("fields") != googleZonalBootFields {
+						t.Fatal("unscoped zonal read", path, request.URL.Query().Get("fields"))
+					}
 				}
+			}
+			if projectReads != 2 || zonalReads != 4 {
+				t.Fatal("both complete scopes not repeated", projectReads, zonalReads)
 			}
 		})
 	}

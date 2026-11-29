@@ -205,6 +205,7 @@ func TestBackupWriterAccountRefreshesOriginalIdentity(t *testing.T) {
 			} else {
 				var sdk string
 				c, sdk = testReadClient(t, "valid", 30*time.Second)
+				legacyTransport(c)
 				if e := os.Mkdir(filepath.Join(sdk, "responses"), 0700); e != nil {
 					t.Fatal(e)
 				}

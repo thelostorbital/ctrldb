@@ -112,6 +112,8 @@ func TestBackupDenyReadUsesPinnedIdentityAndRejectsWriterDrift(t *testing.T) {
 
 func backupTagResponses(t *testing.T, sdk string, r BackupDenyRequest, fault string) {
 	t.Helper()
+	// The project the tags belong to has the request's project number.
+	scriptResponse(t, sdk, "projects_describe_"+r.Configuration.Project(), `{"projectId":"`+r.Configuration.Project()+`","projectNumber":"`+r.ProjectNumber+`","lifecycleState":"ACTIVE"}`, 0)
 	target, err := backupTarget(r)
 	if err != nil {
 		t.Fatal(err)

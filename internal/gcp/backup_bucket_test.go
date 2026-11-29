@@ -148,7 +148,9 @@ func TestBackupBucketReadBracketsOriginalGeneration(t *testing.T) {
 					t.Fatal("observer mutated cloud")
 				}
 			}
-			if fault == "none" && (strings.Count(text, "storage buckets describe ") != 2 || !strings.Contains(text, "--raw") || got.ObservedAt != now) {
+			// Both bracket reads are raw JSON API metadata with the exact projection.
+			bracket := "storage buckets describe gs://" + original.Identity.Name + " --format=" + backupBucketProjection
+			if fault == "none" && (strings.Count(text, "storage buckets describe ") != 2 || strings.Count(text, bracket) != 2 || got.ObservedAt != now) {
 				t.Fatal("missing raw metadata bracket")
 			}
 		})

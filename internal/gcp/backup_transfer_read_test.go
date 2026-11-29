@@ -65,7 +65,7 @@ func TestBackupTransferConnectedObservation(t *testing.T) {
 			case "storage drift":
 				policy := backupIAMFixture(r.Home)
 				a := string(backupBucketJSON(t, policy))
-				policy["etag"] = "changed-etag"
+				policy["etag"] = "CAI="
 				b := string(backupBucketJSON(t, policy))
 				scriptResponseSequence(t, sdk, "storage_buckets_get-iam-policy_gs:__"+r.HomeBucket.Identity.Name, a, a, b, b)
 			case "expired":

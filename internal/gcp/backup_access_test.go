@@ -53,7 +53,9 @@ func TestBackupAccessRequiresExplicitDeny(t *testing.T) {
 }
 
 func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
-	for _, fault := range []string{"none", "unknown tag evaluation", "unknown allow membership", "unknown writer tag evaluation", "writer tag drift", "writer hidden deny", "writer SDK warning", "writer SDK unavailable", "unknown grant membership", "unknown no-grant membership", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
+	// Provider stderr ("SDK warning") exists only at the legacy process
+	// boundary, covered by its process tests until that branch is deleted.
+	for _, fault := range []string{"none", "unknown tag evaluation", "unknown allow membership", "unknown writer tag evaluation", "writer tag drift", "writer hidden deny", "writer SDK unavailable", "unknown grant membership", "unknown no-grant membership", "only missing allow", "unknown boundary", "missing boundary", "wrong context", "other writer deletion granted"} {
 		t.Run(fault, func(t *testing.T) {
 			client, sdk := testReadClient(t, "valid", 5*time.Second)
 			client.evidenceTTL = 5 * time.Minute
@@ -119,7 +121,7 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 			}
 			python := installBackupAccessSDK(t, client, sdk, responses)
 			installBackupDenyAccessSDK(t, python, r, responses)
-			installBackupWriterAccessSDK(t, python, responses, fault)
+			installBackupWriterAccessSDK(t, sdk, python, responses, fault)
 			var bindings []string
 			for i := 0; i < 4; i++ {
 				for _, request := range []BackupDenyRequest{r.Home, r.DR} {
@@ -201,9 +203,9 @@ func TestBackupAccessMatrixAndConnectedRead(t *testing.T) {
 				}
 			}
 			// All 56 tuples remain represented, but the 38 positive universal
-			// denials use original policy/tag evidence. Only 18 IAM probes plus
-			// the two configuration identity snapshots reach the interpreter.
-			reads := 20
+			// denials use original policy/tag evidence. Only 18 IAM probes reach
+			// the Troubleshooter; identity snapshots are separate API reads.
+			reads := 18
 			if fault == "unknown writer tag evaluation" {
 				reads += 2
 			}

@@ -35,6 +35,8 @@ func auditAdmissionFixture(t *testing.T, fault string) (*ReadClient, string, con
 		absence = strings.Replace(absence, `"softDeleted":[]`, `"softDeleted":[{}]`, 1)
 	}
 	body := "#!/bin/sh\ncase \"$4\" in *BucketNameInventoryV1*) printf '%s' '" + absence + "'; exit 0;; esac\ncase \"$6\" in\n"
+	decisions := map[string]string{}
+	defer registerProjectIAMDecisions(t, sdk, decisions)
 	for _, permission := range []string{"storage.buckets.create", "storage.buckets.list", "serviceusage.services.use"} {
 		raw := projectIAMResult("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED")
 		if fault == permission {
@@ -47,6 +49,7 @@ func auditAdmissionFixture(t *testing.T, fault string) (*ReadClient, string, con
 			raw = projectIAMResult("UNKNOWN_CONDITIONAL", "UNKNOWN_CONDITIONAL", "NOT_DENIED", "ALLOWED")
 		}
 		raw = strings.Replace(raw, "compute.networks.create", permission, 1)
+		decisions[permission] = raw
 		body += "*" + permission + "*) printf '%s' '" + raw + "';;\n"
 	}
 	body += "*) exit 9;; esac\n"

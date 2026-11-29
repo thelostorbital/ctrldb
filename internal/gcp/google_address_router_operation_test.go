@@ -67,9 +67,9 @@ func TestGoogleAddressRouterOperationCustody(t *testing.T) {
 					body, status := string(operation), 200
 					switch fault {
 					case "id":
-						body = strings.Replace(body, `"id":"`+p.routerSubmission.operationID+`"`, `"id":"99999"`, 1)
+						body = replacedOperationField(t, body, "id", p.routerSubmission.operationID)
 					case "target":
-						body = strings.Replace(body, `"targetId":"`+p.routerSubmission.routerID+`"`, `"targetId":"99999"`, 1)
+						body = replacedOperationField(t, body, "targetId", p.routerSubmission.routerID)
 					case "region":
 						body = strings.ReplaceAll(body, "us-central1", "us-east1")
 					case "unknown":
@@ -118,4 +118,20 @@ func TestGoogleAddressRouterOperationCustody(t *testing.T) {
 			t.Fatal("observation mutated provider")
 		}
 	})
+}
+
+// replacedOperationField substitutes one recorded identifier regardless of the
+// recorded JSON layout, failing the test if the field does not hold it.
+func replacedOperationField(t *testing.T, body, field, want string) string {
+	t.Helper()
+	var op map[string]any
+	if json.Unmarshal([]byte(body), &op) != nil || op[field] != want {
+		t.Fatal("operation fixture lacks", field)
+	}
+	op[field] = "99999"
+	raw, err := json.Marshal(op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

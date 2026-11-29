@@ -4,11 +4,15 @@ package gcp
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +50,9 @@ type gcloudEmulationRoute struct {
 	// API response body.
 	argv func(match []string, r *http.Request) []string
 	wrap func(output []byte) (any, error)
+	// identity reads (userinfo, project) are the ADC handshake, not a gcloud
+	// command of the legacy transport; they stay out of the command log.
+	identity bool
 }
 
 // attachGcloudEmulation selects the production ADC boundary for a unit-test
@@ -62,11 +69,18 @@ func attachGcloudEmulation(t *testing.T, c *ReadClient, config string) *gcloudEm
 	}
 	c.googleIdentity = &googleIdentityReader{filename: filename, base: e, closeIdle: func() {}}
 	t.Cleanup(func() { e.requireHandled(t) })
+	// The emulated Troubleshooter has no quota. The shared pacer would carry
+	// grants across tests in this binary and queue past per-call test limits;
+	// its own behaviour is covered by the quota tests. Emulated tests are never
+	// parallel (t.Setenv above), so the swap is not shared with a running test.
+	saved := sharedTroubleshooterPacer
+	sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: 1 << 20}
+	t.Cleanup(func() { sharedTroubleshooterPacer = saved })
 	return e
 }
 
 func (e *gcloudEmulation) route(method, host, path string, argv func([]string, *http.Request) []string, wrap func([]byte) (any, error)) {
-	e.routes = append(e.routes, gcloudEmulationRoute{method, regexp.MustCompile("^" + strings.ReplaceAll(host, ".", `\.`) + "$"), regexp.MustCompile("^" + path + "$"), argv, wrap})
+	e.routes = append(e.routes, gcloudEmulationRoute{method: method, host: regexp.MustCompile("^" + strings.ReplaceAll(host, ".", `\.`) + "$"), path: regexp.MustCompile("^" + path + "$"), argv: argv, wrap: wrap})
 }
 
 func fixedArgv(args ...string) func([]string, *http.Request) []string {
@@ -120,8 +134,478 @@ func gcloudObject(output []byte) (any, error) {
 	return object, nil
 }
 
+var objectMediaPath = regexp.MustCompile(`^/storage/v1/b/([a-z0-9._-]+)/o/(.+)$`)
+
+var projectInPath = regexp.MustCompile(`/projects/([a-z][a-z0-9-]{4,28}[a-z0-9])(/|:|$)`)
+
+// lockFixtureProvider is the provider behaviour a lock-observation fixture
+// scripted for the legacy programs: the lock object's metadata before and
+// after its pinned read (SDK record rows), a denied read, identity drift and
+// the deletion guard. The emulation serves the same behaviour.
+type lockFixtureProvider struct {
+	bucket, object string
+	before, after  string
+	denied         bool
+	mode           string
+	guard          json.RawMessage
+	// metadataFile, when set, holds the current SDK record rows that the
+	// fixture's write program updates; reads follow it instead of before/after.
+	metadataFile string
+	// guardMarker, when it exists, switches the served guard to changedGuard
+	// (a provider that changes the guard after accepting an upload).
+	guardMarker  string
+	changedGuard json.RawMessage
+
+	mu            sync.Mutex
+	metadataReads int
+	projectReads  int
+	guardReads    int
+}
+
+var lockFixtures sync.Map
+
+func registerLockFixture(t *testing.T, config string, p *lockFixtureProvider) {
+	t.Helper()
+	lockFixtures.Store(config, p)
+	t.Cleanup(func() { lockFixtures.Delete(config) })
+}
+
+func (e *gcloudEmulation) lockFixture() *lockFixtureProvider {
+	value, _ := lockFixtures.Load(e.config)
+	p, _ := value.(*lockFixtureProvider)
+	return p
+}
+
+// lockMetadata converts one SDK record row array to a JSON API object, or
+// reports absence for an empty array.
+func lockMetadata(rows string) (int, any) {
+	var parsed []map[string]any
+	if json.Unmarshal([]byte(rows), &parsed) != nil {
+		return 200, rows
+	}
+	if len(parsed) == 0 {
+		return 404, compositeGoogleError(404, "object not found")
+	}
+	object := parsed[0]
+	if crc, ok := object["crc32c_hash"]; ok {
+		object["crc32c"] = crc
+		delete(object, "crc32c_hash")
+	}
+	if created, ok := object["timeCreated"].(string); ok && strings.HasSuffix(created, "+00:00") {
+		object["timeCreated"] = strings.TrimSuffix(created, "+00:00") + "Z"
+	}
+	return 200, object
+}
+
+// projectIAMDecisions holds, per SDK config, the project-level decisions a
+// test scripted for the legacy project IAM program, keyed by permission.
+var projectIAMDecisions sync.Map
+
+func registerProjectIAMDecisions(t *testing.T, config string, decisions map[string]string) {
+	t.Helper()
+	projectIAMDecisions.Store(config, decisions)
+	t.Cleanup(func() { projectIAMDecisions.Delete(config) })
+}
+
+// projectDecision converts a canonical project IAM decision to the
+// Troubleshooter response for the requested tuple.
+func projectDecision(raw string, principal, resource string) any {
+	var d struct {
+		Tuple                          map[string]string `json:"accessTuple"`
+		Overall, Allow, Deny, Boundary string
+	}
+	if json.Unmarshal([]byte(raw), &d) != nil {
+		return raw
+	}
+	tuple := map[string]string{}
+	for k, v := range d.Tuple {
+		tuple[k] = v
+	}
+	tuple["principal"], tuple["fullResourceName"] = principal, resource
+	return map[string]any{"accessTuple": tuple, "overallAccessState": d.Overall,
+		"allowPolicyExplanation": map[string]string{"allowAccessState": d.Allow},
+		"denyPolicyExplanation":  map[string]string{"denyAccessState": d.Deny},
+		"pabPolicyExplanation":   map[string]string{"principalAccessBoundaryAccessState": d.Boundary}}
+}
+
+// writerExplanations holds, per SDK config, the detailed deny explanations a
+// test scripted for the legacy writer no-deny program, keyed by probe.
+var writerExplanations sync.Map
+
+type writerExplanation struct {
+	status int
+	body   any
+}
+
+func registerWriterExplanations(t *testing.T, config string, explanations map[IAMProbe]writerExplanation) {
+	t.Helper()
+	writerExplanations.Store(config, explanations)
+	t.Cleanup(func() { writerExplanations.Delete(config) })
+}
+
+// contextDecisionResponse converts a legacy contextual decision (decision plus
+// conditionContext) to the Troubleshooter response for the same tuple.
+func contextDecisionResponse(response string) any {
+	var recorded map[string]json.RawMessage
+	if json.Unmarshal([]byte(response), &recorded) != nil {
+		return response
+	}
+	var decision map[string]json.RawMessage
+	_ = json.Unmarshal(recorded["decision"], &decision)
+	var accessTuple map[string]any
+	_ = json.Unmarshal(decision["accessTuple"], &accessTuple)
+	if accessTuple != nil && recorded["conditionContext"] != nil {
+		accessTuple["conditionContext"] = recorded["conditionContext"]
+	}
+	out := map[string]any{"accessTuple": accessTuple}
+	for field, wrap := range map[string][2]string{"overall": {"overallAccessState", ""}, "allow": {"allowPolicyExplanation", "allowAccessState"}, "deny": {"denyPolicyExplanation", "denyAccessState"}, "boundary": {"pabPolicyExplanation", "principalAccessBoundaryAccessState"}} {
+		value, ok := decision[field]
+		if !ok {
+			continue
+		}
+		if wrap[1] == "" {
+			out[wrap[0]] = value
+		} else {
+			out[wrap[0]] = map[string]json.RawMessage{wrap[1]: value}
+		}
+	}
+	return out
+}
+
+var billingSKUPath = regexp.MustCompile(`^/v1/services/([A-Z0-9-]+)/skus$`)
+
+// runFixtureProgram runs the fixture interpreter named by the config's gcloud
+// info with the legacy program arguments. ok is false when no interpreter is
+// configured; a non-zero exit or any stderr is a provider failure.
+func (e *gcloudEmulation) runFixtureProgram(r *http.Request, program string, target []byte) ([]byte, bool, error) {
+	raw, err := os.ReadFile(filepath.Join(e.config, "responses", "info"))
+	var info struct {
+		Basic struct {
+			PythonLocation string `json:"python_location"`
+		} `json:"basic"`
+		Installation struct {
+			SDKRoot string `json:"sdk_root"`
+		} `json:"installation"`
+	}
+	if err != nil || json.Unmarshal(raw, &info) != nil || info.Basic.PythonLocation == "" {
+		return nil, false, nil
+	}
+	command := exec.CommandContext(r.Context(), info.Basic.PythonLocation, "-I", "-S", "-c", program, info.Installation.SDKRoot, string(target))
+	command.Env = []string{"CLOUDSDK_CONFIG=" + e.config, "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8"}
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	out, err := command.Output()
+	if err == nil && stderr.Len() != 0 {
+		err = errors.New("fixture program wrote to stderr")
+	}
+	return out, true, err
+}
+
+// pricingPage serves one Cloud Billing SKU page from the fixture's catalog
+// program, called exactly as the legacy reader called it (closed target with
+// account, project, service and page token), so fixture pages, counters and
+// faults keep their meaning. A failed or hung program is a provider failure.
+func (e *gcloudEmulation) pricingPage(r *http.Request, service string) (int, any) {
+	account := ""
+	if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+		var rows []struct{ Account string }
+		if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+			account = rows[0].Account
+		}
+	}
+	target, err := json.Marshal(sdkPricingCatalogTarget{Account: account, Project: r.Header.Get("X-Goog-User-Project"), Service: "services/" + service, PageToken: r.URL.Query().Get("pageToken")})
+	out, ok, runErr := e.runFixtureProgram(r, sdkPricingCatalogProgram, target)
+	if os.Getenv("CTRLDB_EMULATION_LOG") != "" {
+		e.t.Logf("gcloud emulation: pricing %s token=%q -> err=%v out=%.200s", service, r.URL.Query().Get("pageToken"), runErr, out)
+	}
+	if err != nil || !ok || runErr != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure")
+	}
+	return 200, json.RawMessage(out)
+}
+
+// replicationDecisions holds, per SDK config, the ordered decisions a test
+// scripted for the legacy replication permission program, one per call.
+var replicationDecisions sync.Map
+
+type replicationDecisionSequence struct {
+	mu        sync.Mutex
+	responses map[string][]string
+	calls     map[string]int
+}
+
+func replicationDecisionKey(principal, permission, resource string) string {
+	return principal + "\x00" + permission + "\x00" + resource
+}
+
+// registerReplicationDecisions serves the replication fixture's sequences
+// (keyed by the legacy program's JSON target) from the emulated Troubleshooter.
+func registerReplicationDecisions(t *testing.T, config string, responses map[string][]string) {
+	t.Helper()
+	seq := &replicationDecisionSequence{responses: map[string][]string{}, calls: map[string]int{}}
+	for raw, values := range responses {
+		var target sdkReplicationIAMTarget
+		if json.Unmarshal([]byte(raw), &target) != nil {
+			t.Fatal("replication fixture target")
+		}
+		seq.responses[replicationDecisionKey(target.Principal, target.Permission, target.Resource)] = values
+	}
+	replicationDecisions.Store(config, seq)
+	t.Cleanup(func() { replicationDecisions.Delete(config) })
+}
+
+// next returns the recorded decision for this call, as the legacy program's
+// per-target counter did; a call beyond the script is a provider failure.
+func (s *replicationDecisionSequence) next(principal, permission, resource string) (string, bool, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := replicationDecisionKey(principal, permission, resource)
+	values, ok := s.responses[key]
+	if !ok {
+		return "", false, false
+	}
+	n := s.calls[key]
+	s.calls[key] = n + 1
+	if n >= len(values) {
+		return "", true, false
+	}
+	return values[n], true, true
+}
+
+// recordedDecision converts a canonical decision to the Troubleshooter
+// response, keeping the recorded tuple so tuple faults reach the reader.
+func recordedDecision(raw string) any {
+	var d struct {
+		Tuple                          map[string]string `json:"accessTuple"`
+		Overall, Allow, Deny, Boundary string
+	}
+	if json.Unmarshal([]byte(raw), &d) != nil {
+		return raw
+	}
+	out := map[string]any{"accessTuple": d.Tuple, "overallAccessState": d.Overall,
+		"allowPolicyExplanation": map[string]string{"allowAccessState": d.Allow},
+		"denyPolicyExplanation":  map[string]string{"denyAccessState": d.Deny}}
+	if d.Boundary != "" {
+		out["pabPolicyExplanation"] = map[string]string{"principalAccessBoundaryAccessState": d.Boundary}
+	}
+	return out
+}
+
+// iamContextRows holds, per SDK config, the contextual IAM decisions a test
+// scripted for the legacy program; the emulated Troubleshooter serves them.
+var iamContextRows sync.Map
+
+func registerIAMContextRows(t *testing.T, config string, rows []backupAccessSDKFixture) {
+	t.Helper()
+	iamContextRows.Store(config, append([]backupAccessSDKFixture(nil), rows...))
+	t.Cleanup(func() { iamContextRows.Delete(config) })
+}
+
+// troubleshoot answers one access tuple from the registered decision with the
+// same principal, resource, permission and condition resource.
+func (e *gcloudEmulation) troubleshoot(r *http.Request) (int, any) {
+	raw, err := io.ReadAll(r.Body)
+	var input struct {
+		AccessTuple struct {
+			Principal        string `json:"principal"`
+			FullResourceName string `json:"fullResourceName"`
+			Permission       string `json:"permission"`
+			ConditionContext *struct {
+				Resource struct{ Name, Service, Type string } `json:"resource"`
+			} `json:"conditionContext,omitempty"`
+		} `json:"accessTuple"`
+	}
+	if err != nil || json.Unmarshal(raw, &input) != nil {
+		return 400, compositeGoogleError(400, "invalid troubleshoot request")
+	}
+	tuple := input.AccessTuple
+	if value, ok := writerExplanations.Load(e.config); ok && tuple.ConditionContext != nil && r.URL.Query().Get("fields") == googleBackupDenyAccessProjection {
+		for probe, explanation := range value.(map[IAMProbe]writerExplanation) {
+			c := tuple.ConditionContext.Resource
+			if probe.Principal != tuple.Principal || probe.FullResourceName != tuple.FullResourceName || probe.Permission != tuple.Permission || probe.ResourceName != c.Name || probe.ResourceService != c.Service || probe.ResourceType != c.Type {
+				continue
+			}
+			// The legacy writer program shared the context interpreter's log.
+			if log, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				_, _ = log.WriteString("sdk-context\n")
+				_ = log.Close()
+			}
+			if explanation.status != 200 {
+				return explanation.status, compositeGoogleError(explanation.status, "fixture provider failure")
+			}
+			return 200, explanation.body
+		}
+	}
+	if value, ok := replicationDecisions.Load(e.config); ok && tuple.ConditionContext == nil {
+		if raw, known, ok := value.(*replicationDecisionSequence).next(tuple.Principal, tuple.Permission, tuple.FullResourceName); known {
+			// The legacy interpreter logs each program call.
+			if log, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				_, _ = log.WriteString("sdk-replication-iam\n")
+				_ = log.Close()
+			}
+			if !ok {
+				return 503, compositeGoogleError(503, "fixture provider failure")
+			}
+			return 200, recordedDecision(raw)
+		}
+	}
+	if tuple.ConditionContext == nil {
+		if value, ok := projectIAMDecisions.Load(e.config); ok {
+			if raw, ok := value.(map[string]string)[tuple.Permission]; ok {
+				return 200, projectDecision(raw, tuple.Principal, tuple.FullResourceName)
+			}
+		}
+	}
+	value, _ := iamContextRows.Load(e.config)
+	rows, _ := value.([]backupAccessSDKFixture)
+	for _, row := range rows {
+		p := row.Target.Probe
+		if p.Principal != tuple.Principal || p.FullResourceName != tuple.FullResourceName || p.Permission != tuple.Permission {
+			continue
+		}
+		if tuple.ConditionContext != nil && (p.ResourceName != tuple.ConditionContext.Resource.Name || p.ResourceService != tuple.ConditionContext.Resource.Service || p.ResourceType != tuple.ConditionContext.Resource.Type) {
+			continue
+		}
+		// The legacy interpreter logs each program call.
+		if log, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = log.WriteString("sdk-context\n")
+			_ = log.Close()
+		}
+		return 200, contextDecisionResponse(row.Response)
+	}
+	// Fixtures that answer every contextual check from one program (rather than
+	// exact registered rows) are called as the legacy context program was.
+	if tuple.ConditionContext != nil {
+		c := tuple.ConditionContext.Resource
+		target, _ := json.Marshal(sdkIAMContextTarget{Account: tuple.Principal, Probe: IAMProbe{Principal: tuple.Principal, Permission: tuple.Permission, FullResourceName: tuple.FullResourceName, ResourceName: c.Name, ResourceService: c.Service, ResourceType: c.Type}})
+		if out, ok, err := e.runFixtureProgram(r, sdkIAMContextProgram, target); ok {
+			if err != nil {
+				return 503, compositeGoogleError(503, "fixture provider failure")
+			}
+			return 200, contextDecisionResponse(string(out))
+		}
+	}
+	e.mu.Lock()
+	e.unhandled = append(e.unhandled, "troubleshoot without registered decision: "+tuple.Principal+" "+tuple.Permission+" "+tuple.FullResourceName)
+	e.mu.Unlock()
+	return 501, compositeGoogleError(501, "no registered decision")
+}
+
+// withFormat adds the request's field mask as the gcloud projection, so a
+// response scripted for that exact projection is selected as before.
+func withFormat(r *http.Request, args ...string) []string {
+	if fields := r.URL.Query().Get("fields"); fields != "" {
+		args = append(args, "--format=json("+fields+")")
+	}
+	return args
+}
+
+// computeDescribe maps a Compute collection to its gcloud describe group.
+var computeDescribe = map[string][]string{
+	"instances": {"compute", "instances"}, "disks": {"compute", "disks"}, "addresses": {"compute", "addresses"},
+	"operations": {"compute", "operations"}, "firewalls": {"compute", "firewall-rules"}, "networks": {"compute", "networks"},
+	"subnetworks": {"compute", "networks", "subnets"}, "routers": {"compute", "routers"}, "images": {"compute", "images"},
+}
+
 func (e *gcloudEmulation) register() {
 	const compute = `/compute/v1/projects/([a-z0-9-]+)`
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/global/images/family/([a-z0-9-]+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "compute", "images", "describe-from-family", m[2], "--project="+m[1])
+	}, gcloudObject)
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/(global|regions/[a-z0-9-]+|zones/[a-z0-9-]+)/([A-Za-z]+)/([A-Za-z0-9._-]+)`, func(m []string, r *http.Request) []string {
+		group, ok := computeDescribe[m[3]]
+		if !ok {
+			return []string{"unknown", m[3]}
+		}
+		args := append(append([]string{}, group...), "describe", m[4])
+		switch scope := m[2]; {
+		case strings.HasPrefix(scope, "zones/"):
+			args = append(args, "--zone="+strings.TrimPrefix(scope, "zones/"))
+		case strings.HasPrefix(scope, "regions/"):
+			args = append(args, "--region="+strings.TrimPrefix(scope, "regions/"))
+		default:
+			args = append(args, "--global")
+		}
+		return withFormat(r, args...)
+	}, gcloudObject)
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/global/operations`, func(_ []string, r *http.Request) []string {
+		return []string{"compute", "operations", "list", "--filter=" + r.URL.Query().Get("filter")}
+	}, gcloudItems("items"))
+	e.route(http.MethodGet, "compute.googleapis.com", compute, func(_ []string, r *http.Request) []string {
+		return withFormat(r, "compute", "project-info", "describe")
+	}, gcloudObject)
+	e.route(http.MethodGet, "iam.googleapis.com", `/v1/projects/([a-z0-9-]+|-)/serviceAccounts/([^/:]+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "iam", "service-accounts", "describe", m[2])
+	}, gcloudObject)
+	e.route(http.MethodGet, "iam.googleapis.com", `/v1/projects/([a-z0-9-]+)/roles/([A-Za-z0-9_.]+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "iam", "roles", "describe", m[2])
+	}, gcloudObject)
+	e.route(http.MethodGet, "iam.googleapis.com", `/v1/roles/([A-Za-z0-9_.]+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "iam", "roles", "describe", "roles/"+m[1])
+	}, gcloudObject)
+	e.route(http.MethodGet, "iam.googleapis.com", `/v2/policies/([^/]+)/denypolicies/([a-z0-9-]+)`, func(m []string, r *http.Request) []string {
+		// The attachment point arrives URL-encoded in one path segment.
+		attachment, err := url.PathUnescape(m[1])
+		if err != nil {
+			attachment = m[1]
+		}
+		return withFormat(r, "iam", "policies", "get", m[2], "--attachment-point="+attachment, "--kind=denypolicies")
+	}, gcloudObject)
+	e.route(http.MethodGet, "storage.googleapis.com", `/storage/v1/b/([a-z0-9._-]+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "storage", "buckets", "describe", "gs://"+m[1])
+	}, gcloudObject)
+	e.route(http.MethodGet, "storage.googleapis.com", `/storage/v1/b/([a-z0-9._-]+)/o/(.+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "storage", "objects", "describe", "gs://"+m[1]+"/"+m[2])
+	}, gcloudObject)
+	e.route(http.MethodGet, "secretmanager.googleapis.com", `/v1/projects/([a-z0-9-]+)/secrets/([A-Za-z0-9_-]+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "secrets", "describe", m[2])
+	}, gcloudObject)
+	e.route(http.MethodGet, "secretmanager.googleapis.com", `/v1/projects/([a-z0-9-]+)/secrets/([A-Za-z0-9_-]+)/versions`, func(m []string, _ *http.Request) []string {
+		return []string{"secrets", "versions", "list", m[2]}
+	}, gcloudItems("versions"))
+	e.route(http.MethodPost, "cloudresourcemanager.googleapis.com", `/v1/projects/([a-z0-9-]+):getIamPolicy`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "projects", "get-iam-policy", m[1])
+	}, gcloudObject)
+	e.route(http.MethodPost, "cloudresourcemanager.googleapis.com", `/v1/projects/([a-z0-9-]+):getAncestry`, func(m []string, _ *http.Request) []string {
+		return []string{"projects", "get-ancestors", m[1]}
+	}, func(output []byte) (any, error) {
+		var rows []struct{ ID, Type string }
+		if err := json.Unmarshal(output, &rows); err != nil {
+			return nil, err
+		}
+		ancestors := []any{}
+		for _, row := range rows {
+			ancestors = append(ancestors, map[string]any{"resourceId": map[string]any{"type": row.Type, "id": row.ID}})
+		}
+		return map[string]any{"ancestor": ancestors}, nil
+	})
+	e.route(http.MethodPost, "cloudresourcemanager.googleapis.com", `/v1/projects/([a-z0-9-]+):getEffectiveOrgPolicy`, func(_ []string, r *http.Request) []string {
+		var input struct{ Constraint string }
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &input)
+		return []string{"resource-manager", "org-policies", "describe", strings.TrimPrefix(input.Constraint, "constraints/"), "--effective"}
+	}, gcloudObject)
+	e.route(http.MethodGet, "cloudresourcemanager.googleapis.com", `/v3/tagKeys/([0-9]+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "resource-manager", "tags", "keys", "describe", "tagKeys/"+m[1])
+	}, gcloudObject)
+	e.route(http.MethodGet, "storagetransfer.googleapis.com", `/v1/transferJobs/([A-Za-z0-9._-]+)`, func(m []string, _ *http.Request) []string {
+		return []string{"transfer", "jobs", "describe", "transferJobs/" + m[1], "--format=json"}
+	}, gcloudObject)
+	// Tag bindings are listed on the regional endpoint of the bound resource.
+	e.route(http.MethodGet, "([a-z0-9-]+)-cloudresourcemanager.googleapis.com", `/v3/tagBindings`, func(_ []string, r *http.Request) []string {
+		location, _, _ := strings.Cut(r.URL.Host, "-cloudresourcemanager.")
+		return []string{"resource-manager", "tags", "bindings", "list", "--parent=" + r.URL.Query().Get("parent"), "--location=" + location, "--format=json"}
+	}, gcloudItems("tagBindings"))
+	e.route(http.MethodGet, "cloudresourcemanager.googleapis.com", `/v3/tagValues/([0-9]+)`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "resource-manager", "tags", "values", "describe", "tagValues/"+m[1])
+	}, gcloudObject)
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/zones/([a-z0-9-]+)/operations`, func(m []string, r *http.Request) []string {
+		return []string{"compute", "operations", "list", "--zones=" + m[2], "--filter=" + r.URL.Query().Get("filter")}
+	}, gcloudItems("items"))
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/regions/([a-z0-9-]+)/routers/([A-Za-z0-9._-]+)/getNatIpInfo`, func(m []string, _ *http.Request) []string {
+		return []string{"compute", "routers", "get-nat-ip-info", m[3], "--region=" + m[2]}
+	}, gcloudObject)
+	e.route(http.MethodGet, "oslogin.googleapis.com", `/v1/users/([^/]+)/loginProfile`, fixedArgv("compute", "os-login", "describe-profile"), gcloudObject)
 	e.route(http.MethodGet, "www.googleapis.com", `/oauth2/v2/userinfo`, fixedArgv("auth", "list"), func(output []byte) (any, error) {
 		var accounts []struct{ Account string }
 		if err := json.Unmarshal(output, &accounts); err != nil || len(accounts) == 0 {
@@ -129,7 +613,37 @@ func (e *gcloudEmulation) register() {
 		}
 		return map[string]any{"email": accounts[0].Account, "verified_email": true}, nil
 	})
-	e.route(http.MethodGet, "cloudresourcemanager.googleapis.com", `/v1/projects/([a-z0-9-]+)`, fixedArgv("projects", "describe"), gcloudObject)
+	e.route(http.MethodGet, "cloudresourcemanager.googleapis.com", `/v1/projects/([a-z0-9-]+)`, func(m []string, _ *http.Request) []string {
+		return []string{"projects", "describe", m[1]}
+	}, gcloudObject)
+	e.routes[0].identity, e.routes[1].identity = true, true
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/zones/([a-z0-9-]+)/instanceSettings`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "compute", "project-zonal-metadata", "describe", "--zone="+m[2])
+	}, zonalSettings)
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/zones/([a-z0-9-]+)/instances/([A-Za-z0-9._-]+)/serialPort`, func(m []string, r *http.Request) []string {
+		return []string{"compute", "instances", "get-serial-port-output", m[3], "--zone=" + m[2], "--port=" + r.URL.Query().Get("port"), "--start=" + r.URL.Query().Get("start")}
+	}, gcloudObject)
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/global/routes`, func(_ []string, r *http.Request) []string {
+		return []string{"compute", "routes", "list", "--filter=" + r.URL.Query().Get("filter")}
+	}, gcloudItems("items"))
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/regions/([a-z0-9-]+)/operations`, func(m []string, r *http.Request) []string {
+		return []string{"compute", "operations", "list", "--regions=" + m[2], "--filter=" + r.URL.Query().Get("filter")}
+	}, gcloudItems("items"))
+	e.route(http.MethodGet, "iam.googleapis.com", `/v1/projects/([a-z0-9-]+|-)/serviceAccounts/([^/:]+)/keys`, func(m []string, _ *http.Request) []string {
+		return []string{"iam", "service-accounts", "keys", "list", "--iam-account=" + m[2], "--managed-by=user"}
+	}, gcloudItems("keys"))
+	e.route(http.MethodGet, "secretmanager.googleapis.com", `/v1/projects/([a-z0-9-]+)/secrets/([A-Za-z0-9_-]+):getIamPolicy`, func(m []string, _ *http.Request) []string {
+		return []string{"secrets", "get-iam-policy", m[2]}
+	}, gcloudObject)
+	e.route(http.MethodPost, "cloudresourcemanager.googleapis.com", `/v2/folders/([0-9]+):getIamPolicy`, func(m []string, _ *http.Request) []string {
+		return []string{"resource-manager", "folders", "get-iam-policy", m[1]}
+	}, gcloudObject)
+	e.route(http.MethodPost, "cloudresourcemanager.googleapis.com", `/v1/organizations/([0-9]+):getIamPolicy`, func(m []string, _ *http.Request) []string {
+		return []string{"organizations", "get-iam-policy", m[1]}
+	}, gcloudObject)
+	e.route(http.MethodGet, "storage.googleapis.com", `/storage/v1/b/([a-z0-9._-]+)/iam`, func(m []string, _ *http.Request) []string {
+		return []string{"storage", "buckets", "get-iam-policy", "gs://" + m[1]}
+	}, gcloudObject)
 	e.route(http.MethodGet, "compute.googleapis.com", compute+`/regions`, fixedArgv("compute", "regions", "list"), gcloudItems("items"))
 	e.route(http.MethodGet, "compute.googleapis.com", compute+`/zones`, fixedArgv("compute", "zones", "list"), gcloudItems("items"))
 	e.route(http.MethodGet, "compute.googleapis.com", compute+`/zones/([a-z0-9-]+)/machineTypes`, func(m []string, _ *http.Request) []string {
@@ -149,6 +663,14 @@ func (e *gcloudEmulation) register() {
 		e.route(http.MethodGet, "compute.googleapis.com", compute+`/global/`+collection, fixedArgv(args...), gcloudItems("items"))
 	}
 	e.route(http.MethodGet, "iam.googleapis.com", `/v1/projects/([a-z0-9-]+)/serviceAccounts`, fixedArgv("iam", "service-accounts", "list"), gcloudItems("accounts"))
+	// Service-account allow policies: the transfer delegation reads by unique
+	// ID with the full policy; other readers name the account by email.
+	e.route(http.MethodPost, "iam.googleapis.com", `/v1/projects/([a-z0-9-]+|-)/serviceAccounts/([^/:]+):getIamPolicy`, func(m []string, _ *http.Request) []string {
+		if iamUniqueIDPattern.MatchString(m[2]) {
+			return []string{"iam", "service-accounts", "get-iam-policy", m[2], "--format=json"}
+		}
+		return []string{"iam", "service-accounts", "get-iam-policy", m[2], iamPolicyFields}
+	}, gcloudObject)
 	e.route(http.MethodGet, "iam.googleapis.com", `/v1/projects/([a-z0-9-]+)/roles`, fixedArgv("iam", "roles", "list"), gcloudItems("roles"))
 	e.route(http.MethodGet, "storage.googleapis.com", `/storage/v1/b`, fixedArgv("storage", "buckets", "list"), func(output []byte) (any, error) {
 		// gcloud storage prints int64 fields as numbers; the JSON API sends
@@ -174,6 +696,10 @@ func (e *gcloudEmulation) register() {
 	e.route(http.MethodGet, "secretmanager.googleapis.com", `/v1/projects/([a-z0-9-]+)/secrets`, fixedArgv("secrets", "list"), gcloudItems("secrets"))
 	e.route(http.MethodGet, "[a-z0-9-]+-run.googleapis.com", `/apis/run.googleapis.com/v1/namespaces/([a-z0-9-]+)/jobs`, fixedArgv("run", "jobs", "list"), gcloudItems("items"))
 	e.route(http.MethodGet, "cloudscheduler.googleapis.com", `/v1/projects/([a-z0-9-]+)/locations/([a-z0-9-]+)/jobs`, fixedArgv("scheduler", "jobs", "list"), gcloudItems("jobs"))
+	e.route(http.MethodGet, "cloudscheduler.googleapis.com", `/v1/projects/([a-z0-9-]+)/locations`, fixedArgv("scheduler", "locations", "list", "--format=json(locationId)"), gcloudItems("locations"))
+	e.route(http.MethodGet, "cloudscheduler.googleapis.com", `/v1/projects/([a-z0-9-]+)/locations/([a-z0-9-]+)/jobs/([A-Za-z0-9_-]+)`, func(m []string, _ *http.Request) []string {
+		return []string{"scheduler", "jobs", "describe", m[3], "--location=" + m[2], "--format=" + backupSchedulerProjection}
+	}, gcloudObject)
 	e.route(http.MethodGet, "serviceusage.googleapis.com", `/v1/projects/([0-9a-z-]+)/services`, fixedArgv("services", "list"), func(output []byte) (any, error) {
 		var rows []map[string]any
 		if err := json.Unmarshal(output, &rows); err != nil {
@@ -207,6 +733,43 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	e.mu.Lock()
 	e.requests = append(e.requests, r.Clone(r.Context()))
 	e.mu.Unlock()
+	if p := e.lockFixture(); p != nil {
+		if status, body, ok := p.serve(r); ok {
+			if status == 200 {
+				body = compositeProject(body, r.URL.Query().Get("fields"))
+			}
+			return respond(status, body)
+		}
+	}
+	if r.URL.Host == "cloudbilling.googleapis.com" && r.Method == http.MethodGet {
+		if m := billingSKUPath.FindStringSubmatch(r.URL.Path); m != nil {
+			return respond(e.pricingPage(r, m[1]))
+		}
+	}
+	if r.URL.Host == "policytroubleshooter.googleapis.com" && r.Method == http.MethodPost && r.URL.Path == "/v3beta/iam:troubleshoot" {
+		status, body := e.troubleshoot(r)
+		if status == 200 {
+			body = compositeProject(body, r.URL.Query().Get("fields"))
+		}
+		if os.Getenv("CTRLDB_EMULATION_LOG") != "" {
+			out, _ := json.Marshal(body)
+			e.t.Logf("gcloud emulation: troubleshoot fields=%s -> %d %.400s", r.URL.Query().Get("fields"), status, out)
+		}
+		return respond(status, body)
+	}
+	// Object downloads are the legacy pinned `storage cat`; its output is the
+	// raw object content, served with Cloud Storage's media headers.
+	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") == "media" {
+		if m := objectMediaPath.FindStringSubmatch(r.URL.Path); m != nil {
+			generation := r.URL.Query().Get("generation")
+			stdout, _, exit := readHelperResponseLogged(e.config, []string{"storage", "cat", "gs://" + m[1] + "/" + m[2] + "#" + generation}, true)
+			if exit != 0 {
+				return respond(404, compositeGoogleError(404, "object generation not found"))
+			}
+			response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/octet-stream"}, "Content-Length": []string{strconv.Itoa(len(stdout))}, "X-Goog-Generation": []string{generation}}, ContentLength: int64(len(stdout)), Body: io.NopCloser(strings.NewReader(stdout)), Request: r}
+			return response, nil
+		}
+	}
 	for _, route := range e.routes {
 		if route.method != r.Method || !route.host.MatchString(r.URL.Host) {
 			continue
@@ -215,7 +778,27 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 		if match == nil {
 			continue
 		}
-		stdout, _, exit := readHelperResponseIn(e.config, route.argv(match, r))
+		args := route.argv(match, r)
+		if !route.identity {
+			// The legacy transport bound every command to the selected
+			// account and project; record the equivalent request scope.
+			if accounts, _, code := readHelperResponseLogged(e.config, []string{"auth", "list"}, false); code == 0 {
+				var rows []struct{ Account string }
+				if json.Unmarshal([]byte(accounts), &rows) == nil && len(rows) > 0 {
+					args = append(args, "--account="+rows[0].Account)
+				}
+			}
+			if project := projectInPath.FindStringSubmatch(r.URL.Path); project != nil {
+				args = append(args, "--project="+project[1])
+			} else if project := r.URL.Query().Get("projectId"); project != "" {
+				// Storage Transfer names the project as a query parameter.
+				args = append(args, "--project="+project)
+			}
+		}
+		stdout, _, exit := readHelperResponseLogged(e.config, args, !route.identity)
+		if os.Getenv("CTRLDB_EMULATION_LOG") != "" {
+			e.t.Logf("gcloud emulation: %s %s%s -> %v exit=%d out=%.200s", r.Method, r.URL.Host, r.URL.Path, args, exit, stdout)
+		}
 		if exit != 0 {
 			return respond(503, compositeGoogleError(503, "fixture provider failure"))
 		}
@@ -239,4 +822,130 @@ func (e *gcloudEmulation) requireHandled(t *testing.T) {
 	if len(e.unhandled) > 0 {
 		t.Errorf("gcloud emulation received %d untranslated requests:\n%s", len(e.unhandled), strings.Join(e.unhandled, "\n"))
 	}
+}
+
+// serve answers the requests the lock fixture scripted; ok is false for any
+// other request.
+func (p *lockFixtureProvider) serve(r *http.Request) (int, any, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case r.URL.Host == "storage.googleapis.com" && r.URL.Path == "/storage/v1/b/"+p.bucket+"/o/"+p.object && r.URL.Query().Get("alt") != "media":
+		p.metadataReads++
+		if p.denied {
+			return 403, compositeGoogleError(403, "denied"), true
+		}
+		rows := p.before
+		if p.metadataReads > 1 {
+			rows = p.after
+		}
+		if p.metadataFile != "" {
+			raw, err := os.ReadFile(p.metadataFile)
+			if err != nil {
+				return 503, compositeGoogleError(503, "fixture metadata unavailable"), true
+			}
+			rows = string(raw)
+		}
+		status, body := lockMetadata(rows)
+		return status, body, true
+	case r.URL.Host == "cloudresourcemanager.googleapis.com" && strings.HasPrefix(r.URL.Path, "/v1/projects/") && r.Method == http.MethodGet && p.mode == "identity-drift":
+		p.projectReads++
+		number := "123456789"
+		if p.projectReads > 1 {
+			number = "987654321"
+		}
+		return 200, map[string]any{"projectId": strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "projectNumber": number, "lifecycleState": "ACTIVE"}, true
+	case r.URL.Host == "iam.googleapis.com" && strings.Contains(r.URL.Path, "/denypolicies/") && p.guard != nil:
+		p.guardReads++
+		switch {
+		case p.mode == "guard-denied":
+			return 403, compositeGoogleError(403, "denied"), true
+		case p.mode == "guard-missing":
+			return 404, compositeGoogleError(404, "deny policy not found"), true
+		case p.guardMarker != "" && fileExists(p.guardMarker):
+			return 200, p.changedGuard, true
+		case p.mode == "guard-drift" && p.guardReads > 1:
+			return 200, json.RawMessage(strings.ReplaceAll(string(p.guard), "original-policy-uid", "replacement-policy-uid")), true
+		}
+		return 200, p.guard, true
+	}
+	return 0, nil, false
+}
+
+// discoverFixtureRuntime publishes a fixture interpreter through `gcloud info`
+// (with the SDK version identitySnapshotFixture reports)
+// and obtains the runtime by the same discovery production uses, so later
+// rediscovery (identity snapshots) observes the identical interpreter.
+func discoverFixtureRuntime(t *testing.T, c *ReadClient, config, python string) sdkRuntime {
+	t.Helper()
+	root := filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))
+	info, err := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptResponse(t, config, "info", string(info), 0)
+	runtime, err := discoverSDKRuntime(t.Context(), c.boundary, c.identitySnapshotRequest())
+	if err != nil || runtime.root != root {
+		t.Fatal("fixture SDK runtime discovery", err)
+	}
+	return runtime
+}
+
+// fixtureInterpreter is the interpreter the fixture's scripted `gcloud info`
+// names. The discovered runtime's python is the stable dispatcher that
+// forwards to it, so fixtures replacing program behaviour write here.
+func fixtureInterpreter(t *testing.T, config string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(config, "responses", "info"))
+	var info struct {
+		Basic struct {
+			PythonLocation string `json:"python_location"`
+		} `json:"basic"`
+	}
+	if err != nil || json.Unmarshal(raw, &info) != nil || !filepath.IsAbs(info.Basic.PythonLocation) {
+		t.Fatal("fixture interpreter unavailable", err)
+	}
+	return info.Basic.PythonLocation
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// zonalSettings converts gcloud's projected zonal metadata (item keys joined
+// by commas, or an item count) to the API's key/value item map.
+func zonalSettings(output []byte) (any, error) {
+	var settings map[string]any
+	if err := json.Unmarshal(output, &settings); err != nil {
+		return nil, err
+	}
+	metadata, ok := settings["metadata"].(map[string]any)
+	if !ok {
+		return settings, nil
+	}
+	items := map[string]string{}
+	switch v := metadata["items"].(type) {
+	case string:
+		for _, key := range strings.Split(v, ",") {
+			if key != "" {
+				items[key] = ""
+			}
+		}
+	case float64:
+		for i := 0; i < int(v); i++ {
+			items["item-"+strconv.Itoa(i)] = ""
+		}
+	default:
+		return settings, nil
+	}
+	metadata["items"] = items
+	return settings, nil
+}
+
+// legacyTransport keeps a subtest on the explicit legacy SDK branch, which the
+// subtest exists to test. Such subtests are deleted together with that branch
+// (readiness row G1.10); their "google" siblings cover the production path.
+func legacyTransport(c *ReadClient) {
+	c.googleIdentity = nil
 }

@@ -19,6 +19,9 @@ func TestGoogleBackupDenyWriterPreservesBrackets(t *testing.T) {
 		for _, fault := range []string{"none", "replacement", "late replacement", "late etag", "disabled", "forbidden", "absent", "user key", "late key", "key failure", "late key failure"} {
 			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
 				c, sdk := testReadClient(t, "valid", 5*time.Second)
+				if !native {
+					legacyTransport(c)
+				}
 				if e := os.Mkdir(filepath.Join(sdk, "responses"), 0700); e != nil {
 					t.Fatal(e)
 				}

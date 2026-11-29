@@ -181,6 +181,7 @@ func TestGoogleReplicationIAMMatrixHashAndFreshness(t *testing.T) {
 				t.Fatal(err)
 			}
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
+			legacyTransport(c)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}

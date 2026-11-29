@@ -35,6 +35,8 @@ func backupAccessSDKRow(t *testing.T, common commandContext, probe IAMProbe, raw
 // target. Unknown tuples fail instead of returning a generic permission grant.
 func installBackupAccessSDK(t *testing.T, c *ReadClient, sdk string, rows []backupAccessSDKFixture, guards ...deploymentDeletionGuardRequest) string {
 	t.Helper()
+	// The same decisions answer the official Troubleshooter client.
+	registerIAMContextRows(t, sdk, rows)
 	python := filepath.Join(t.TempDir(), "python")
 	script := "#!/bin/sh\n[ \"$1\" = '-I' ] || exit 9\n[ \"$2\" = '-S' ] || exit 9\n[ \"$3\" = '-c' ] || exit 9\nprintf 'sdk-context\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\ncase \"$6\" in\n"
 	seen := map[string]bool{}

@@ -133,13 +133,25 @@ func TestObserveBootstrapHostKeyBindsOriginalVMAndRepeatedContents(t *testing.T)
 			if v.FreshFor(altered, fixedClock()) {
 				t.Fatal("foreign binding")
 			}
-			log, err := os.ReadFile(filepath.Join(sdk, "commands.log"))
-			if err != nil {
-				t.Fatal(err)
+			// The original VM is read three times by numeric ID, never by name,
+			// and its serial port 4 is read twice from the start.
+			describes, serialReads := 0, 0
+			for _, request := range client.googleIdentity.base.(*gcloudEmulation).sent() {
+				path := request.URL.Path
+				switch {
+				case strings.HasSuffix(path, "/instances/"+target.InstanceID):
+					describes++
+				case strings.HasSuffix(path, "/instances/"+target.InstanceID+"/serialPort"):
+					serialReads++
+					if request.URL.Query().Get("port") != "4" || request.URL.Query().Get("start") != "0" {
+						t.Fatal("wrong serial port window", request.URL.RawQuery)
+					}
+				case strings.HasSuffix(path, "/instances/"+target.Name):
+					t.Fatal("instance read by name")
+				}
 			}
-			text := string(log)
-			if strings.Count(text, "compute instances describe "+target.InstanceID) != 3 || strings.Count(text, "compute instances get-serial-port-output "+target.InstanceID) != 2 || strings.Count(text, "--port=4 --start=0 --format=json(contents,start,next)") != 2 || strings.Contains(text, "describe "+target.Name) {
-				t.Fatal("wrong observation sequence", text)
+			if describes != 3 || serialReads != 2 {
+				t.Fatal("wrong observation sequence", describes, serialReads)
 			}
 		})
 	}

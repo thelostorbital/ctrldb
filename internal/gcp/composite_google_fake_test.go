@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -101,6 +102,12 @@ func compositeJSON(status int, body any) *http.Response {
 	}
 	if r, ok := body.(json.RawMessage); ok {
 		raw = r
+	}
+	// Google APIs answer the clients' prettyPrint=false with compact JSON;
+	// fixture files are indented. Malformed bodies pass through unchanged.
+	var compact bytes.Buffer
+	if json.Compact(&compact, raw) == nil {
+		raw = compact.Bytes()
 	}
 	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}, "Content-Length": []string{strconv.Itoa(len(raw))}}, ContentLength: int64(len(raw)), Body: io.NopCloser(strings.NewReader(string(raw)))}
 }

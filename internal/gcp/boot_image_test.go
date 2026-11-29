@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,14 +40,20 @@ func TestBootImagePinsNumericIdentityAndDetectsFamilyDrift(t *testing.T) {
 	if string(original) != string(pin.JSON()) {
 		t.Fatal("mutable image pin")
 	}
-	log := providerCommandLog(t, sdk)
-	if len(log) != 7 {
-		t.Fatal("missing image rereads", log)
-	}
-	for _, line := range log[4:] {
-		if !strings.Contains(line, "--project=example-images") || !strings.Contains(line, "--account=operator@example.invalid") {
-			t.Fatal("unbound image read", line)
+	// One family read and the numeric rereads, all scoped to the image project
+	// through the selected credentials.
+	images := 0
+	for _, request := range c.googleIdentity.base.(*gcloudEmulation).sent() {
+		if !strings.Contains(request.URL.Path, "/global/images/") {
+			continue
 		}
+		images++
+		if request.Method != http.MethodGet || !strings.HasPrefix(request.URL.Path, "/compute/v1/projects/example-images/") || request.Header.Get("Authorization") == "" {
+			t.Fatal("unbound image read", request.Method, request.URL.Path)
+		}
+	}
+	if images != 3 {
+		t.Fatal("missing image rereads", images)
 	}
 	scriptResponseSequence(t, sdk, "compute_images_describe-from-family_example-family", bootImageFixture, strings.Replace(bootImageFixture, `"id":"12345"`, `"id":"12346"`, 1))
 	if _, err := c.ObserveBootImage(context.Background(), r); err == nil {

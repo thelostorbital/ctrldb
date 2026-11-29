@@ -174,9 +174,13 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 		return nil, err
 	}
 	processRequest := runner.Request{Executable: client.executable, Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := client.sdkRuntime(ctx)
-	if err != nil {
-		return nil, catalogReadError(ReadFailureProcess)
+	// Official-client pages need no gcloud or Python runtime.
+	var runtime sdkRuntime
+	if client.googleIdentity == nil {
+		runtime, err = client.sdkRuntime(ctx)
+		if err != nil {
+			return nil, catalogReadError(ReadFailureProcess)
+		}
 	}
 	parsed := make(map[PricingCatalogRequest]pricing.Catalog, len(requests))
 	var last time.Time

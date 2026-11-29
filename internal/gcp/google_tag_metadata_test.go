@@ -225,6 +225,7 @@ func TestGoogleTagMetadataConnectedCanonicalHomeAndDR(t *testing.T) {
 	for _, class := range []string{BackupHome, BackupDR} {
 		t.Run(class, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
+			legacyTransport(c)
 			if os.Mkdir(filepath.Join(sdk, "responses"), 0700) != nil {
 				t.Fatal("fixture setup")
 			}

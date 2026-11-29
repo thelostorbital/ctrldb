@@ -140,7 +140,7 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 			if fault == "late-metadata-denied" {
 				script += "if [ \"$n\" = 2 ]; then exit 23; fi\n"
 			}
-			if err := os.WriteFile(runtime.python, []byte(script), 0700); err != nil {
+			if err := os.WriteFile(fixtureInterpreter(t, sdk), []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
 

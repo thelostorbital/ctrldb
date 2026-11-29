@@ -99,6 +99,8 @@ func TestReplicationIAMClosedTargetsAndCompleteDecisions(t *testing.T) {
 
 func installReplicationIAMSDK(t *testing.T, c *ReadClient, sdk string, responses map[string][]string) string {
 	t.Helper()
+	// The same sequences answer the official Troubleshooter client.
+	registerReplicationDecisions(t, sdk, responses)
 	python := filepath.Join(t.TempDir(), "python")
 	script := "#!/bin/sh\n[ \"$1\" = '-I' ] || exit 9\n[ \"$2\" = '-S' ] || exit 9\n[ \"$3\" = '-c' ] || exit 9\nprintf 'sdk-replication-iam\\n' >> \"$CLOUDSDK_CONFIG/commands.log\"\ncase \"$6\" in\n"
 	keys := make([]string, 0, len(responses))
@@ -153,7 +155,9 @@ func TestReplicationIAMBridgePinsRuntimeAndRejectsCancellation(t *testing.T) {
 func TestReplicationIAMReaderRefusesProviderFailure(t *testing.T) {
 	for _, fault := range []string{"warning", "failure", "timeout"} {
 		t.Run(fault, func(t *testing.T) {
-			c, sdk := testReadClient(t, "valid", time.Second)
+			// Runtime discovery launches the fixture gcloud, which alone can take
+			// about a second; the hung program below still outlasts this limit.
+			c, sdk := testReadClient(t, "valid", 2*time.Second)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}

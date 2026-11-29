@@ -119,9 +119,7 @@ func newPolicyStoreFixture(t *testing.T, mode string) policyStoreFixture {
 		script += "if [ \"$6\" = " + quote(string(raw)) + " ]; then cat " + quote(paths[i]) + "; exit 0; fi\n"
 	}
 	script += "fi\nexit 89\n"
-	if err := os.WriteFile(f.store.runtime.python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	chainFixtureInterpreter(t, f.sdk, []string{sdkIdentitySnapshotProgram, deploymentLockInsertProgram, sdkRecordReadProgram}, script)
 	return fixture
 }
 
@@ -465,4 +463,31 @@ func TestDeploymentPolicyReadbackDoesNotBlockOwnershipAndPreservesDispatchedWrit
 			}
 		})
 	}
+}
+
+// chainFixtureInterpreter installs a fixture script as the SDK interpreter that
+// answers the listed programs and forwards every other program to the
+// interpreter installed before it, as one production runtime would.
+func chainFixtureInterpreter(t *testing.T, config string, programs []string, script string) {
+	t.Helper()
+	previous := fixtureInterpreter(t, config)
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
+	cases := make([]string, 0, len(programs))
+	for _, program := range programs {
+		cases = append(cases, quote(program))
+	}
+	body := strings.TrimPrefix(script, "#!/bin/sh\n")
+	chained := "#!/bin/sh\n" + sdkIdentityFixtureMarker + "\ncase \"$4\" in\n" + strings.Join(cases, "|") + ") ;;\n*) exec " + quote(previous) + " \"$@\";;\nesac\n" + body
+	path := filepath.Join(t.TempDir(), "python")
+	if err := os.WriteFile(path, []byte(chained), 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(config, "responses", "info"))
+	var info map[string]any
+	if err != nil || json.Unmarshal(raw, &info) != nil {
+		t.Fatal("fixture info", err)
+	}
+	info["basic"].(map[string]any)["python_location"] = path
+	updated, _ := json.Marshal(info)
+	scriptResponse(t, config, "info", string(updated), 0)
 }

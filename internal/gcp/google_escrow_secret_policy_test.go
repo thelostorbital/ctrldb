@@ -76,6 +76,22 @@ func TestGoogleEscrowSecretPolicySDKCompatibility(t *testing.T) {
 			t.Fatal("ambiguous policy accepted")
 		}
 	}
+	// A new secret's policy before its first grant: etag only, as the service
+	// returns it. The escrow grant's prior-policy read depends on this.
+	for _, input := range []string{`{"etag":"ACAB"}`, `{"etag":"ACAB","version":1}`} {
+		got, err := googleEscrowSecretPolicyJSON([]byte(input))
+		if err != nil {
+			t.Fatal("unbound policy rejected", input, err)
+		}
+		if empty, err := parseEmptySecretPolicy(got); err != nil || empty.Etag != "ACAB" {
+			t.Fatal("unbound policy changed", string(got), err)
+		}
+	}
+	for _, input := range []string{`{"etag":"ACAB","version":2}`, `{"etag":"ACAB","bindings":[]}`, `{"etag":""}`, `{"version":1}`} {
+		if got, err := googleEscrowSecretPolicyJSON([]byte(input)); err == nil || len(got) != 0 {
+			t.Fatal("malformed unbound policy accepted", input)
+		}
+	}
 }
 
 func TestGoogleEscrowSecretPolicyAdapter(t *testing.T) {

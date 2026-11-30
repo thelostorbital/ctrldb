@@ -73,7 +73,7 @@ func (client *ReadClient) readBackupConfigurationBucket(ctx context.Context, com
 		return backupConfigurationBucket{}, err
 	}
 	result.Bucket.ObservedAt = started
-	raw, err = client.run(ctx, "BackupBucketIAM", globalArguments(common, "storage", "buckets", "get-iam-policy", "gs://"+target.bucket, "--format=json"))
+	raw, err = client.readBackupBucketPolicy(ctx, common, target.bucket)
 	if err != nil {
 		return backupConfigurationBucket{}, errBackupDeny
 	}

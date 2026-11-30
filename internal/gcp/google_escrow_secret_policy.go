@@ -131,7 +131,11 @@ func googleEscrowSecretPolicyJSON(raw []byte) ([]byte, error) {
 	}
 	policy, err := iamParsePolicy(raw)
 	if err != nil {
-		return nil, errEscrowIAM
+		// An unbound secret's policy carries only its etag (version absent or
+		// 1), as Secret Manager returns it before the first grant.
+		if policy, err = parseEmptySecretPolicy(raw); err != nil {
+			return nil, errEscrowIAM
+		}
 	}
 	etag, err := base64.URLEncoding.DecodeString(policy.Etag)
 	if err != nil {

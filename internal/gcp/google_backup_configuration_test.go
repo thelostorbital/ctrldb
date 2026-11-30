@@ -92,6 +92,11 @@ func TestGoogleBackupConfigurationMetadata(t *testing.T) {
 						}
 						return response(raw, status)
 					}
+					if req.URL.Host == "storage.googleapis.com" && req.URL.Path == "/storage/v1/b/"+bucket+"/iam" {
+						// The scripted policy, including any drift sequence, as the SDK served it.
+						raw, status := compositeScriptedStatus(&storageFactorySDKState{SDK: sdk}, "storage_buckets_get-iam-policy_gs:__"+bucket)
+						return response(raw, status)
+					}
 					if req.URL.Host == "iam.googleapis.com" && req.URL.Path == "/v1/projects/example-project/serviceAccounts/"+desired.Writer.Email {
 						writerCalls[desired.Writer.Email]++
 						writer := desired.Writer

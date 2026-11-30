@@ -455,7 +455,7 @@ func (p *approvedPrivateNetwork) readOriginalEscrowSecretUncached(ctx context.Co
 		return nil, errDeploymentEscrow
 	}
 	id := strings.TrimPrefix(sink.Name, "projects/"+common.project+"/secrets/")
-	raw, err := p.owner.store.read.run(ctx, "original escrow secret", globalArguments(common, "secrets", "describe", id, "--format=json"))
+	raw, err := p.owner.store.read.readEscrowSecretMetadata(ctx, common, id)
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +496,7 @@ func (p *approvedPrivateNetwork) prepareEscrowBinding(ctx context.Context, commo
 	if _, err := p.readOriginalEscrowSecret(ctx, common, key); err != nil {
 		return err
 	}
-	raw, err := p.owner.store.read.run(ctx, "escrow secret prior policy", globalArguments(common, "secrets", "get-iam-policy", strings.TrimPrefix(target.Secret, "projects/"+common.project+"/secrets/"), "--format=json"))
+	raw, err := p.owner.store.read.readEscrowSecretPolicy(ctx, common, strings.TrimPrefix(target.Secret, "projects/"+common.project+"/secrets/"))
 	if err != nil {
 		return err
 	}
@@ -675,7 +675,7 @@ func (p *approvedPrivateNetwork) verifyEscrowBinding(ctx context.Context, common
 		if _, err := p.readOriginalEscrowSecret(ctx, common, key); err != nil {
 			return canonical, err
 		}
-		raw, err := p.owner.store.read.run(ctx, "escrow grant readback", globalArguments(common, "secrets", "get-iam-policy", id, "--format=json"))
+		raw, err := p.owner.store.read.readEscrowSecretPolicy(ctx, common, id)
 		if err != nil {
 			return canonical, err
 		}

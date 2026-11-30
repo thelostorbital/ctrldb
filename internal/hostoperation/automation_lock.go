@@ -9,7 +9,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"hash/crc32"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -93,8 +92,7 @@ func readHostLockSnapshot(ctx context.Context, target hostlock.Target, resources
 	if err != nil {
 		return fail()
 	}
-	query := url.Values{"alt": {"media"}, "generation": {before.Generation.String()}, "ifGenerationMatch": {before.Generation.String()}, "ifMetagenerationMatch": {before.Metageneration.String()}}
-	raw, err := automationStorageGET(ctx, api, token, objectPath, query, 64<<10)
+	raw, err := googleHostLockMedia(ctx, api, token, objectPath, target, before.Generation.String(), before.Metageneration.String())
 	if err != nil || int64(len(raw)) != beforeSize(before) {
 		return fail()
 	}
@@ -136,35 +134,10 @@ func readAutomationBucket(ctx context.Context, api *http.Client, token escrowTok
 }
 
 func readAutomationLockObject(ctx context.Context, api *http.Client, token escrowToken, path string, target hostlock.Target) (automationLockObject, error) {
-	raw, err := automationStorageGET(ctx, api, token, path, url.Values{"fields": {automationLockFields}}, 16<<10)
+	raw, err := googleHostLockObject(ctx, api, token, path, target)
 	var wire automationLockObject
 	if err != nil || !escrowDecode(raw, &wire, "bucket name generation metageneration size crc32c timeCreated") || wire.Bucket != target.Bucket || wire.Name != target.ObjectName() || !validBootNumber(wire.Generation.String()) || !validBootNumber(wire.Metageneration.String()) || beforeSize(wire) == 0 || wire.Created.Location() != time.UTC || wire.Created.Before(target.BucketCreatedAt) || wire.Created.After(time.Now().UTC()) {
 		return automationLockObject{}, hostlock.ErrUnavailable
 	}
 	return wire, nil
-}
-
-func automationStorageGET(ctx context.Context, client *http.Client, token escrowToken, path string, query url.Values, limit int64) ([]byte, error) {
-	if ctx.Err() != nil || !time.Now().UTC().Add(30*time.Second).Before(token.expires) {
-		return nil, hostlock.ErrUnavailable
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://storage.googleapis.com/storage/v1/"+path+"?"+query.Encode(), nil)
-	if err != nil {
-		return nil, hostlock.ErrUnavailable
-	}
-	request.Header.Set("Authorization", "Bearer "+token.value)
-	request.Header.Set("Cache-Control", "no-cache")
-	response, err := client.Do(request)
-	if err != nil {
-		return nil, hostlock.ErrUnavailable
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Encoding") != "" {
-		return nil, hostlock.ErrUnavailable
-	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil || int64(len(raw)) > limit || response.Body.Close() != nil || ctx.Err() != nil {
-		return nil, hostlock.ErrUnavailable
-	}
-	return raw, nil
 }

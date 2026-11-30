@@ -9,9 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -137,30 +135,6 @@ func observeBootResources(ctx context.Context, expected BootResourceIdentity, me
 const bootInstanceFields = "id,name,zone,status,disks(boot,index,interface,type,mode,deviceName,source),serviceAccounts(email,scopes)"
 const bootDiskFields = "id,name,zone,status,users"
 
-func bootResourceGET(ctx context.Context, client *http.Client, token escrowToken, path, fields string, target any, keys string) error {
-	if ctx.Err() != nil || !time.Now().UTC().Add(30*time.Second).Before(token.expires) {
-		return errBootIdentity
-	}
-	endpoint := "https://compute.googleapis.com/compute/v1/" + path + "?" + url.Values{"fields": []string{fields}}.Encode()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return errBootIdentity
-	}
-	request.Header.Set("Authorization", "Bearer "+token.value)
-	response, err := client.Do(request)
-	if err != nil {
-		return errBootIdentity
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Encoding") != "" {
-		return errBootIdentity
-	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, (32<<10)+1))
-	if err != nil || len(raw) > 32<<10 || response.Body.Close() != nil || ctx.Err() != nil || !escrowDecode(raw, target, keys) {
-		return errBootIdentity
-	}
-	return nil
-}
 func readBootInstance(ctx context.Context, client *http.Client, token escrowToken, expected BootResourceIdentity) error {
 	var wire struct {
 		ID     string `json:"id"`
@@ -208,7 +182,7 @@ func readBootDisk(ctx context.Context, client *http.Client, token escrowToken, e
 		Status string   `json:"status"`
 		Users  []string `json:"users"`
 	}
-	if bootResourceGET(ctx, client, token, expected.zonePath()+"/disks/"+disk.Name, bootDiskFields, &wire, "id name zone status users") != nil {
+	if googleBootDisk(ctx, client, token, expected, disk, &wire) != nil {
 		return errBootIdentity
 	}
 	if wire.ID != disk.ID || wire.Name != disk.Name || wire.Zone != expected.selfLink("") || wire.Status != "READY" || !slices.Equal(wire.Users, []string{expected.selfLink("/instances/" + expected.InstanceName)}) {

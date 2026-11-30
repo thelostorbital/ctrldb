@@ -33,7 +33,7 @@ func googleBootInstance(ctx context.Context, client *http.Client, token escrowTo
 	if base.Timeout <= 0 || base.Timeout > 30*time.Second {
 		base.Timeout = 30 * time.Second
 	}
-	transport := &googleBootInstanceHTTP{client: &base, ctx: ctx, token: token, path: "/compute/v1/" + expected.zonePath() + "/instances/" + expected.InstanceName, target: target}
+	transport := &googleBootInstanceHTTP{client: &base, ctx: ctx, token: token, path: "/compute/v1/" + expected.zonePath() + "/instances/" + expected.InstanceName, fields: bootInstanceFields, keys: bootInstanceKeys, target: target}
 	httpClient := &http.Client{Transport: transport, Timeout: base.Timeout, CheckRedirect: base.CheckRedirect}
 	reader, err := compute.NewInstancesRESTClient(ctx, option.WithHTTPClient(httpClient), option.WithEndpoint("https://compute.googleapis.com"), option.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
 	if err != nil {
@@ -47,11 +47,44 @@ func googleBootInstance(ctx context.Context, client *http.Client, token escrowTo
 	return nil
 }
 
+const bootDiskKeys = "id name zone status users"
+
+// googleBootDisk reads one attached disk's projection through the official
+// Compute client with the same single-request transport as the instance read.
+func googleBootDisk(ctx context.Context, client *http.Client, token escrowToken, expected BootResourceIdentity, disk BootDiskIdentity, target any) error {
+	if ctx == nil || ctx.Err() != nil || client == nil || client.Transport == nil || !expected.valid() || disk.Name == "" || token.value == "" || !time.Now().UTC().Add(30*time.Second).Before(token.expires) {
+		return errBootIdentity
+	}
+	if disk != expected.BootDisk && disk != expected.DataDisk {
+		return errBootIdentity
+	}
+	base := *client
+	base.Jar = nil
+	base.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if base.Timeout <= 0 || base.Timeout > 30*time.Second {
+		base.Timeout = 30 * time.Second
+	}
+	transport := &googleBootInstanceHTTP{client: &base, ctx: ctx, token: token, path: "/compute/v1/" + expected.zonePath() + "/disks/" + disk.Name, fields: bootDiskFields, keys: bootDiskKeys, target: target}
+	httpClient := &http.Client{Transport: transport, Timeout: base.Timeout, CheckRedirect: base.CheckRedirect}
+	reader, err := compute.NewDisksRESTClient(ctx, option.WithHTTPClient(httpClient), option.WithEndpoint("https://compute.googleapis.com"), option.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+	if err != nil {
+		return errBootIdentity
+	}
+	defer func() { _ = reader.Close() }()
+	_, err = reader.Get(ctx, &computepb.GetDiskRequest{Project: expected.Project, Zone: expected.Zone, Disk: disk.Name}, gax.WithRetry(func() gax.Retryer { return nil }))
+	if err != nil || !transport.validated || ctx.Err() != nil {
+		return errBootIdentity
+	}
+	return nil
+}
+
 type googleBootInstanceHTTP struct {
 	client    *http.Client
 	ctx       context.Context
 	token     escrowToken
 	path      string
+	fields    string
+	keys      string
 	target    any
 	sent      bool
 	validated bool
@@ -73,7 +106,7 @@ func (t *googleBootInstanceHTTP) RoundTrip(request *http.Request) (*http.Respons
 	}
 	t.sent = true
 	projected := request.Clone(request.Context())
-	projected.URL.RawQuery = url.Values{"fields": []string{bootInstanceFields}}.Encode()
+	projected.URL.RawQuery = url.Values{"fields": []string{t.fields}}.Encode()
 	// Match the former direct reader: only the attached account credential is
 	// forwarded. Context metadata cannot add cookies, overrides or credentials.
 	projected.Header = http.Header{"Authorization": []string{"Bearer " + t.token.value}}
@@ -89,7 +122,7 @@ func (t *googleBootInstanceHTTP) RoundTrip(request *http.Request) (*http.Respons
 		return nil, errBootIdentity
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, (32<<10)+1))
-	if err != nil || len(raw) > 32<<10 || response.Body.Close() != nil || t.ctx.Err() != nil || !escrowDecode(raw, t.target, bootInstanceKeys) {
+	if err != nil || len(raw) > 32<<10 || response.Body.Close() != nil || t.ctx.Err() != nil || !escrowDecode(raw, t.target, t.keys) {
 		return nil, errBootIdentity
 	}
 	t.validated = true

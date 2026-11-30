@@ -47,11 +47,17 @@ type WipeRuntimeStoreTarget struct {
 // WipeRuntimeStore is a capability-limited GCS adapter. It has no overwrite,
 // compare-and-swap, delete, audit-bucket, or caller-selected prefix method.
 type WipeRuntimeStore struct {
-	client      *StorageClient
-	account     string
-	project     string
-	bucket      string
-	environment string
+	client *StorageClient
+	// google, when set, replaces the SDK client before dispatch (see
+	// google_wipe_store.go); the two are never both used.
+	google        *googleIdentityReader
+	timeout       time.Duration
+	projectNumber string
+	clock         func() time.Time
+	account       string
+	project       string
+	bucket        string
+	environment   string
 }
 
 func NewWipeRuntimeStore(client *StorageClient, target WipeRuntimeStoreTarget) (*WipeRuntimeStore, error) {
@@ -63,7 +69,7 @@ func NewWipeRuntimeStore(client *StorageClient, target WipeRuntimeStoreTarget) (
 		return nil, storageError(StorageFailureInvalid, "wipe store environment")
 	}
 	return &WipeRuntimeStore{
-		client: client, account: target.Account, project: target.Project,
+		client: client, clock: client.clock, account: target.Account, project: target.Project,
 		bucket: target.ControlBucket, environment: target.Environment,
 	}, nil
 }
@@ -103,7 +109,7 @@ func (store *WipeRuntimeStore) LoadLifetimeRecords(ctx context.Context, validUnt
 		if err != nil || document.ProjectID != store.project || document.RunID != runID {
 			return nil, storageError(StorageFailureSchema, "wipe lifetime record")
 		}
-		observedAt := store.client.clock().UTC()
+		observedAt := store.clock().UTC()
 		if observedAt.IsZero() || !observedAt.Before(validUntil) {
 			return nil, storageError(StorageFailureUnauthorized, "wipe lifetime freshness")
 		}
@@ -331,12 +337,21 @@ func deletionObjectName(record cleanup.DeletionRecordV1) string {
 }
 
 func (store *WipeRuntimeStore) list(ctx context.Context, prefix string) ([]string, error) {
-	result, err := store.run(ctx, "wipe objects list", store.arguments("storage", "objects", "list", bucketURL(store.bucket),
-		"--filter=name~^"+prefix, "--format="+objectNameProjection))
-	if err != nil {
-		return nil, err
+	var names []string
+	var err error
+	if store.google != nil {
+		names, err = store.googleList(ctx, prefix)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		result, runErr := store.run(ctx, "wipe objects list", store.arguments("storage", "objects", "list", bucketURL(store.bucket),
+			"--filter=name~^"+prefix, "--format="+objectNameProjection))
+		if runErr != nil {
+			return nil, runErr
+		}
+		names, err = parseAuditObjectNames(result.Stdout)
 	}
-	names, err := parseAuditObjectNames(result.Stdout)
 	if err != nil || len(names) > maxWipeStoreObjects {
 		return nil, storageError(StorageFailureSchema, "wipe object listing")
 	}
@@ -353,24 +368,42 @@ func (store *WipeRuntimeStore) read(ctx context.Context, name string) ([]byte, c
 	if !store.allowedReadName(name) {
 		return nil, control.ObjectDescriptor{}, storageError(StorageFailureUnauthorized, "wipe object read")
 	}
-	result, err := store.run(ctx, "wipe object describe", store.arguments("storage", "objects", "list", objectURL(store.bucket, name),
-		"--format="+objectDescribeProjection))
-	if err != nil {
-		return nil, control.ObjectDescriptor{}, err
+	var described []byte
+	if store.google != nil {
+		raw, err := store.googleDescribe(ctx, name)
+		if err != nil {
+			return nil, control.ObjectDescriptor{}, err
+		}
+		described = raw
+	} else {
+		result, err := store.run(ctx, "wipe object describe", store.arguments("storage", "objects", "list", objectURL(store.bucket, name),
+			"--format="+objectDescribeProjection))
+		if err != nil {
+			return nil, control.ObjectDescriptor{}, err
+		}
+		described = result.Stdout
 	}
-	descriptor, exists, err := parseObjectDescriptor(result.Stdout, store.bucket, name)
+	descriptor, exists, err := parseObjectDescriptor(described, store.bucket, name)
 	if err != nil || !exists {
 		if err != nil {
 			return nil, control.ObjectDescriptor{}, err
 		}
 		return nil, control.ObjectDescriptor{}, control.ErrObjectNotFound
 	}
-	pinned := objectURL(store.bucket, name) + "#" + strconv.FormatUint(uint64(descriptor.Generation), 10)
-	contentResult, err := store.run(ctx, "wipe object read", store.arguments("storage", "cat", pinned))
-	if err != nil {
-		return nil, control.ObjectDescriptor{}, err
+	var content []byte
+	if store.google != nil {
+		content, err = store.googleMedia(ctx, name, int64(descriptor.Generation))
+		if err != nil {
+			return nil, control.ObjectDescriptor{}, err
+		}
+	} else {
+		pinned := objectURL(store.bucket, name) + "#" + strconv.FormatUint(uint64(descriptor.Generation), 10)
+		contentResult, err := store.run(ctx, "wipe object read", store.arguments("storage", "cat", pinned))
+		if err != nil {
+			return nil, control.ObjectDescriptor{}, err
+		}
+		content = append([]byte(nil), contentResult.Stdout...)
 	}
-	content := append([]byte(nil), contentResult.Stdout...)
 	if !descriptor.MatchesContent(content) {
 		return nil, control.ObjectDescriptor{}, storageError(StorageFailureSchema, "wipe object checksum")
 	}
@@ -380,6 +413,16 @@ func (store *WipeRuntimeStore) read(ctx context.Context, name string) ([]byte, c
 func (store *WipeRuntimeStore) create(ctx context.Context, name string, content []byte) error {
 	if !strings.HasPrefix(name, wipeRecordsPrefix) || len(content) == 0 || len(content) > storageStdoutLimit {
 		return storageError(StorageFailureUnauthorized, "wipe object create")
+	}
+	if store.google != nil {
+		if err := store.googleCreate(ctx, name, content); err != nil {
+			return err
+		}
+		read, _, err := store.read(ctx, name)
+		if err != nil || !bytes.Equal(read, content) {
+			return storageError(StorageFailureSchema, "wipe object create verification")
+		}
+		return nil
 	}
 	return store.withWorkFile(content, func(path string) error {
 		_, err := store.run(ctx, "wipe object create", store.arguments("storage", "cp", path, objectURL(store.bucket, name),
@@ -405,7 +448,7 @@ func (store *WipeRuntimeStore) arguments(values ...string) []string {
 }
 
 func (store *WipeRuntimeStore) run(ctx context.Context, source string, arguments []string) (runner.Result, error) {
-	if ctx == nil {
+	if ctx == nil || store.google != nil || store.client == nil {
 		return runner.Result{}, storageError(StorageFailureInvalid, source)
 	}
 	client := store.client

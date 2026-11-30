@@ -105,26 +105,44 @@ func (r *googleIdentityReader) insertDeploymentObject(ctx context.Context, data 
 	if err != nil || ctx == nil || ctx.Err() != nil {
 		return nil, errDeploymentLockInsert
 	}
+	raw, err := r.insertObjectWrite(ctx, w, mutation)
+	switch {
+	case err == nil:
+		return raw, nil
+	case errors.Is(err, errGoogleObjectInsertSetup):
+		// Nothing was dispatched and no outcome needs recording.
+		return nil, errDeploymentLockInsert
+	default:
+		return deploymentObjectWriteFailure(ctx, err), errDeploymentLockInsert
+	}
+}
+
+var errGoogleObjectInsertSetup = errors.New("object insert client unavailable")
+
+// insertObjectWrite sends one conditional upload of an already validated
+// write and returns the projected response, or the provider error unchanged
+// so a caller can classify a failed precondition.
+func (r *googleIdentityReader) insertObjectWrite(ctx context.Context, w deploymentObjectWrite, mutation string) ([]byte, error) {
 	target := googleIdentityTarget{Account: w.Account, Project: w.Project}
 	creds, err := r.identityCredentials(ctx, target)
 	if err != nil {
-		return deploymentObjectWriteFailure(ctx, errGoogleDeploymentObjectCredentials), errDeploymentLockInsert
+		return nil, errGoogleDeploymentObjectCredentials
 	}
 	defer r.closeIdle()
 	if _, err := r.readWithCredentials(ctx, target, creds); err != nil {
-		return deploymentObjectWriteFailure(ctx, errGoogleDeploymentObjectCredentials), errDeploymentLockInsert
+		return nil, errGoogleDeploymentObjectCredentials
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	transport := &googleDeploymentObjectHTTP{base: r.base, write: w}
 	hc, err := httptransport.NewClient(&httptransport.Options{Credentials: auth.NewCredentials(&auth.CredentialsOptions{TokenProvider: creds.TokenProvider}), Headers: http.Header{"X-Goog-User-Project": []string{w.Project}}, DisableTelemetry: true, UniverseDomain: "googleapis.com", Logger: logger, BaseRoundTripper: transport})
 	if err != nil {
-		return nil, errDeploymentLockInsert
+		return nil, errGoogleObjectInsertSetup
 	}
 	hc.Timeout = 20 * time.Second
 	hc.CheckRedirect = noGoogleIdentityRedirect
 	api, err := storage.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://storage.googleapis.com/storage/v1/"), option.WithLogger(logger))
 	if err != nil {
-		return nil, errDeploymentLockInsert
+		return nil, errGoogleObjectInsertSetup
 	}
 	// ChunkSize(0) selects one multipart request; without WithRetry the
 	// generated client sends it once, and the transport refuses any redispatch.
@@ -140,7 +158,7 @@ func (r *googleIdentityReader) insertDeploymentObject(ctx context.Context, data 
 	if err == nil {
 		err = errDeploymentLockInsert
 	}
-	return deploymentObjectWriteFailure(ctx, err), errDeploymentLockInsert
+	return nil, err
 }
 
 // googleDeploymentObjectHTTP admits exactly one multipart upload of the closed

@@ -42,6 +42,9 @@ type googleIdentityReader struct {
 	mu        sync.Mutex
 	digest    [sha256.Size]byte
 	creds     *auth.Credentials
+	// metadata, when set, replaces the ADC file with the workload's attached
+	// service account (see google_identity_metadata.go).
+	metadata *googleMetadataIdentity
 }
 
 type googleIdentityTarget struct {
@@ -102,6 +105,9 @@ func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target g
 	if !validGoogleRequestContext(ctx) {
 		return fail(ReadFailureInvalid)
 	}
+	if r.metadata != nil {
+		return r.metadata.identity(ctx, target)
+	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	makeClient := func(kind string) (*http.Client, error) {
 		headers := http.Header{}
@@ -158,6 +164,9 @@ func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target g
 func noGoogleIdentityRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 func (r *googleIdentityReader) credentials(target googleIdentityTarget) (*auth.Credentials, error) {
+	if r.metadata != nil {
+		return r.metadata.credentials()
+	}
 	// Explicit file/target selection must not silently compete with ambient ADC
 	// or a quota override. Neither metadata credentials nor another file is tried.
 	if !filepath.IsAbs(r.filename) || os.Getenv("GOOGLE_APPLICATION_CREDENTIALS") != "" || os.Getenv("GOOGLE_CLOUD_QUOTA_PROJECT") != "" {

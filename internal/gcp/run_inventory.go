@@ -87,6 +87,13 @@ func (client *RunClient) ObserveWipeInventory(ctx context.Context) (cleanup.Inve
 	if _, offset := observedAt.Zone(); offset != 0 {
 		return cleanup.Inventory{}, runError(RunFailureInvalid, "inventory clock")
 	}
+	if client.googleIdentity != nil {
+		payload, err := client.googleWipeInventory(ctx)
+		if err != nil {
+			return cleanup.Inventory{}, err
+		}
+		return client.buildInventory(payload, observedAt)
+	}
 	payload := wipeInventoryPayload{Project: client.project}
 	if err := client.list(ctx, schemaWipeInstances, wipeInstancesFormat, []string{"compute", "instances", "list"}, &payload.Instances); err != nil {
 		return cleanup.Inventory{}, err

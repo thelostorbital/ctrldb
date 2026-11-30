@@ -117,20 +117,25 @@ func runMutationError(err error, fallbackKind RunFailureKind, fallbackSource str
 // RunClientOptions mirrors ReadClientOptions. The adapter is pinned to one
 // account and one project at construction; no operation may name another.
 type RunClientOptions struct {
-	GcloudPath     string
-	SearchPath     string
-	Home           string
-	CloudSDKConfig string
-	Locale         string
-	Account        string
-	Project        string
-	CommandTimeout time.Duration
-	Clock          func() time.Time
+	// GoogleMetadataIdentity selects official Go clients acting as the
+	// workload's attached service account (the Cloud Run wipe job). It
+	// requires no gcloud executable; SDK-only operations are refused.
+	GoogleMetadataIdentity bool
+	GcloudPath             string
+	SearchPath             string
+	Home                   string
+	CloudSDKConfig         string
+	Locale                 string
+	Account                string
+	Project                string
+	CommandTimeout         time.Duration
+	Clock                  func() time.Time
 }
 
 // RunClient exposes typed T7 operations and a blocked wipe deletion boundary.
 // It has no generic command method or name-only wipe deletion capability.
 type RunClient struct {
+	googleIdentity *googleIdentityReader
 	boundary       runner.Runner
 	executable     string
 	environment    []runner.EnvironmentVariable
@@ -146,11 +151,21 @@ func NewRunClient(options RunClientOptions) (*RunClient, error) {
 	if options.CommandTimeout <= 0 || options.CommandTimeout > runCommandTimeout || options.Clock == nil {
 		return nil, runError(RunFailureInvalid, "client options")
 	}
-	if options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
+	if !options.GoogleMetadataIdentity && options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
 		return nil, runError(RunFailureInvalid, "client options")
 	}
 	if !accountPattern.MatchString(options.Account) || !runProjectPattern.MatchString(options.Project) {
 		return nil, runError(RunFailureInvalid, "client identity")
+	}
+	if options.GoogleMetadataIdentity {
+		if options.GcloudPath != "" {
+			return nil, runError(RunFailureInvalid, "client options")
+		}
+		return &RunClient{
+			googleIdentity: newGoogleMetadataIdentityReader(),
+			account:        options.Account, project: options.Project,
+			commandTimeout: options.CommandTimeout, clock: options.Clock,
+		}, nil
 	}
 	environment := []runner.EnvironmentVariable{
 		{Name: "PATH", Value: options.SearchPath},
@@ -295,6 +310,10 @@ func (client *RunClient) revalidateAuthorization(authorization RunMutationAuthor
 
 func (client *RunClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {
 	if client == nil || ctx == nil {
+		return nil, runError(RunFailureInvalid, source)
+	}
+	// Selected Go credentials never reach the SDK, not even on failure.
+	if client.googleIdentity != nil || client.boundary == nil {
 		return nil, runError(RunFailureInvalid, source)
 	}
 	result, err := client.boundary.Run(ctx, runner.Request{

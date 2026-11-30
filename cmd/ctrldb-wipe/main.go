@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command ctrldb-wipe is the minimal WF-TEST-01 step T7 runtime executed by
-// the Cloud Run job. It observes the configured project's inventory through
+// the Cloud Run job. It acts as the job's attached service account through
+// the metadata server and official Go clients; the image has no Google Cloud
+// CLI. It observes the configured project's inventory through
 // the typed Run adapter, plans with the cleanup selector, records every
 // decision, and passes sealed selections to a deletion boundary which currently
 // refuses all provider deletes. Empty first-run verification remains possible;
@@ -30,11 +32,6 @@ const (
 	exitRefused   = 3
 	exitExecution = 4
 	runTimeout    = 170 * time.Second
-
-	runtimeGcloudPath = "/usr/bin/gcloud"
-	runtimeSearchPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	runtimeHome       = "/var/ctrldb-wipe"
-	runtimeSDKConfig  = "/var/ctrldb-wipe/gcloud"
 )
 
 type options struct {
@@ -56,7 +53,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	set.SetOutput(stderr)
 	set.StringVar(&value.mode, "mode", "", "cleanup mode; must be test-wipe")
 	set.StringVar(&value.project, "project", "", "explicit GCP project the wipe is pinned to")
-	set.StringVar(&value.account, "account", "", "explicit service account gcloud must act as")
+	set.StringVar(&value.account, "account", "", "explicit service account the job must be attached to")
 	set.StringVar(&value.environment, "environment", "", "explicit disposable harness environment")
 	set.StringVar(&value.controlBucket, "control-bucket", "", "explicit control bucket containing typed wipe state")
 	set.Int64Var(&value.maxLifetime, "max-lifetime-seconds", 0, "age in whole seconds at which an owned run resource is expired")
@@ -90,22 +87,13 @@ func run(args []string, stdout, stderr io.Writer, clock func() time.Time) int {
 	}
 	utcClock := func() time.Time { return clock().UTC() }
 	client, err := gcp.NewRunClient(gcp.RunClientOptions{
-		GcloudPath: runtimeGcloudPath, SearchPath: runtimeSearchPath, Home: runtimeHome, CloudSDKConfig: runtimeSDKConfig,
-		Locale: "C.UTF-8", Account: value.account, Project: value.project, CommandTimeout: 2 * time.Minute, Clock: utcClock,
+		GoogleMetadataIdentity: true, Account: value.account, Project: value.project, CommandTimeout: 2 * time.Minute, Clock: utcClock,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe:", err)
 		return exitUsage
 	}
-	storageClient, err := gcp.NewStorageClient(gcp.StorageClientOptions{
-		GcloudPath: runtimeGcloudPath, SearchPath: runtimeSearchPath, Home: runtimeHome, CloudSDKConfig: runtimeSDKConfig,
-		Locale: "C.UTF-8", CommandTimeout: 2 * time.Minute, WorkDirectory: runtimeHome, Clock: utcClock,
-	})
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "ctrldb-wipe:", err)
-		return exitUsage
-	}
-	store, err := gcp.NewWipeRuntimeStore(storageClient, gcp.WipeRuntimeStoreTarget{
+	store, err := client.WipeRuntimeStore(gcp.WipeRuntimeStoreTarget{
 		Account: value.account, Project: value.project, ControlBucket: value.controlBucket, Environment: value.environment,
 	})
 	if err != nil {

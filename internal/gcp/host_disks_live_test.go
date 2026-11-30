@@ -26,6 +26,10 @@ func TestLiveHostDiskBinding(t *testing.T) {
 	if err != nil || len(raw) > 16384 || decodeNetworkProviderJSON(raw, &target) != nil {
 		t.Fatal("explicit private host disk target unavailable")
 	}
+	credentials := os.Getenv("CTRLDB_TEST_GOOGLE_ADC")
+	if credentials == "" {
+		t.Fatal("explicit Go credentials required")
+	}
 	executable := os.Getenv("CTRLDB_VERIFY_SDK_PATH")
 	home, err := os.UserHomeDir()
 	if err != nil || executable == "" {
@@ -35,7 +39,7 @@ func TestLiveHostDiskBinding(t *testing.T) {
 	if sdk == "" {
 		sdk = filepath.Join(home, ".config", "gcloud")
 	}
-	c, err := NewReadClient(ReadClientOptions{GcloudPath: executable, SearchPath: filepath.Dir(executable) + string(os.PathListSeparator) + os.Getenv("PATH"), Home: home, CloudSDKConfig: sdk, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, EvidenceTTL: time.Minute, Clock: time.Now})
+	c, err := NewReadClient(ReadClientOptions{GoogleCredentialsFile: credentials, GcloudPath: executable, SearchPath: filepath.Dir(executable) + string(os.PathListSeparator) + os.Getenv("PATH"), Home: home, CloudSDKConfig: sdk, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, EvidenceTTL: time.Minute, Clock: time.Now})
 	if err != nil {
 		t.Fatal("read client unavailable", err)
 	}

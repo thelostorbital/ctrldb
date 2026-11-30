@@ -43,12 +43,12 @@ deletion.
 ## Optional live verification
 
 `TestLiveHostDiskBinding` is skipped unless `CTRLDB_LIVE_HOST_DISK_TARGET`
-names a
-private JSON file encoding `HostDiskTarget`, and `CTRLDB_VERIFY_SDK_PATH`
-names the explicit gcloud executable. Supply independently discovered
-original identities
-and an explicitly selected account and project. Never commit this target
-file.
+names a private JSON file encoding `HostDiskTarget`. When it runs, set
+`CTRLDB_TEST_GOOGLE_ADC` to the absolute path of the ADC file the official
+clients read through, and `CTRLDB_VERIFY_SDK_PATH` to the explicit gcloud
+executable the read client still requires. Supply independently discovered
+original identities and an explicitly selected account and project. Never
+commit this target file or include credentials.
 
 The probe repeats the production read path, then verifies that a
 contradictory

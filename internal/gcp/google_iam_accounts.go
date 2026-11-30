@@ -6,7 +6,7 @@ import "context"
 
 func (client *IAMClient) readAccountList(ctx context.Context, common commandContext) ([]byte, error) {
 	if client.googleIdentity == nil {
-		return client.run(ctx, iamCommand{schemaServiceAccounts, globalArguments(common, "iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)")}, true)
+		return client.run(ctx, iamCommand{schemaServiceAccounts, globalArguments(common, "iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)"), nil}, true)
 	}
 	if ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return nil, iamError(IAMFailureInvalid, schemaServiceAccounts)

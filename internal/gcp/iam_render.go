@@ -42,15 +42,18 @@ var errIAMRender = errors.New("iam render rejected")
 type iamCommand struct {
 	schema    string
 	arguments []string
+	// write is the typed mutation for the official client; nil for reads.
+	write *iamGoogleWrite
 }
 
 func iamServiceAccountDescribeArguments(ctx commandContext, email string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountDescribe, globalArguments(ctx, "iam", "service-accounts", "describe", email, iamServiceAccountFields)}
+	return iamCommand{iamSchemaServiceAccountDescribe, globalArguments(ctx, "iam", "service-accounts", "describe", email, iamServiceAccountFields), nil}
 }
 
 func iamServiceAccountCreateArguments(ctx commandContext, accountID, displayName, description string) iamCommand {
 	return iamCommand{iamSchemaServiceAccountCreate, globalArguments(ctx, "iam", "service-accounts", "create", accountID,
-		"--display-name="+displayName, "--description="+description, iamServiceAccountFields)}
+		"--display-name="+displayName, "--description="+description, iamServiceAccountFields),
+		&iamGoogleWrite{kind: iamWriteAccountCreate, common: ctx, accountID: accountID, displayName: displayName, description: description}}
 }
 
 // A numeric ID is the provider-enforced incarnation selector. An email can
@@ -59,54 +62,60 @@ func iamServiceAccountDeleteArguments(ctx commandContext, uniqueID string) (iamC
 	if !iamUniqueIDPattern.MatchString(uniqueID) {
 		return iamCommand{}, errIAMRender
 	}
-	return iamCommand{iamSchemaServiceAccountDelete, globalArguments(ctx, "iam", "service-accounts", "delete", uniqueID, "--format=json")}, nil
+	return iamCommand{iamSchemaServiceAccountDelete, globalArguments(ctx, "iam", "service-accounts", "delete", uniqueID, "--format=json"),
+		&iamGoogleWrite{kind: iamWriteAccountDelete, common: ctx, uniqueID: uniqueID}}, nil
 }
 
 func iamServiceAccountKeysArguments(ctx commandContext, email string) iamCommand {
 	return iamCommand{iamSchemaServiceAccountKeys, globalArguments(ctx, "iam", "service-accounts", "keys", "list",
-		"--iam-account="+email, "--managed-by=user", iamKeyFields)}
+		"--iam-account="+email, "--managed-by=user", iamKeyFields), nil}
 }
 
 func iamServiceAccountPolicyGetArguments(ctx commandContext, email string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountPolicyGet, globalArguments(ctx, "iam", "service-accounts", "get-iam-policy", email, iamPolicyFields)}
+	return iamCommand{iamSchemaServiceAccountPolicyGet, globalArguments(ctx, "iam", "service-accounts", "get-iam-policy", email, iamPolicyFields), nil}
 }
 
 func iamServiceAccountPolicySetArguments(ctx commandContext, email, policyPath string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountPolicySet, globalArguments(ctx, "iam", "service-accounts", "set-iam-policy", email, policyPath, iamPolicyFields)}
+	return iamCommand{iamSchemaServiceAccountPolicySet, globalArguments(ctx, "iam", "service-accounts", "set-iam-policy", email, policyPath, iamPolicyFields),
+		&iamGoogleWrite{kind: iamWriteAccountPolicy, common: ctx, email: email}}
 }
 
 func iamRoleDescribeArguments(ctx commandContext, roleID string) iamCommand {
-	return iamCommand{iamSchemaRoleDescribe, globalArguments(ctx, "iam", "roles", "describe", roleID, iamRoleFields)}
+	return iamCommand{iamSchemaRoleDescribe, globalArguments(ctx, "iam", "roles", "describe", roleID, iamRoleFields), nil}
 }
 
 func iamRoleCreateArguments(ctx commandContext, roleID, rolePath string) iamCommand {
-	return iamCommand{iamSchemaRoleCreate, globalArguments(ctx, "iam", "roles", "create", roleID, "--file="+rolePath, iamRoleFields)}
+	return iamCommand{iamSchemaRoleCreate, globalArguments(ctx, "iam", "roles", "create", roleID, "--file="+rolePath, iamRoleFields),
+		&iamGoogleWrite{kind: iamWriteRoleCreate, common: ctx, roleID: roleID}}
 }
 
 func iamRoleUpdateArguments(ctx commandContext, roleID, rolePath string) iamCommand {
-	return iamCommand{iamSchemaRoleUpdate, globalArguments(ctx, "iam", "roles", "update", roleID, "--file="+rolePath, iamRoleFields)}
+	return iamCommand{iamSchemaRoleUpdate, globalArguments(ctx, "iam", "roles", "update", roleID, "--file="+rolePath, iamRoleFields),
+		&iamGoogleWrite{kind: iamWriteRoleUpdate, common: ctx, roleID: roleID}}
 }
 
 func iamRoleDeleteArguments(ctx commandContext, roleID, etag string) iamCommand {
-	return iamCommand{iamSchemaRoleDelete, globalArguments(ctx, "iam", "roles", "delete", roleID, "--etag="+etag, iamRoleFields)}
+	return iamCommand{iamSchemaRoleDelete, globalArguments(ctx, "iam", "roles", "delete", roleID, "--etag="+etag, iamRoleFields),
+		&iamGoogleWrite{kind: iamWriteRoleDelete, common: ctx, roleID: roleID, etag: etag}}
 }
 
 func iamProjectPolicyGetArguments(ctx commandContext) iamCommand {
-	return iamCommand{iamSchemaProjectPolicyGet, globalArguments(ctx, "projects", "get-iam-policy", ctx.project, iamPolicyFields)}
+	return iamCommand{iamSchemaProjectPolicyGet, globalArguments(ctx, "projects", "get-iam-policy", ctx.project, iamPolicyFields), nil}
 }
 
 func iamProjectPolicySetArguments(ctx commandContext, policyPath string) iamCommand {
-	return iamCommand{iamSchemaProjectPolicySet, globalArguments(ctx, "projects", "set-iam-policy", ctx.project, policyPath, iamPolicyFields)}
+	return iamCommand{iamSchemaProjectPolicySet, globalArguments(ctx, "projects", "set-iam-policy", ctx.project, policyPath, iamPolicyFields),
+		&iamGoogleWrite{kind: iamWriteProjectPolicy, common: ctx}}
 }
 
 func iamSubnetworkPolicyGetArguments(ctx commandContext, subnet, region string) iamCommand {
 	return iamCommand{iamSchemaSubnetworkPolicyGet, globalArguments(ctx, "compute", "networks", "subnets", "get-iam-policy", subnet,
-		"--region="+region, iamPolicyFields)}
+		"--region="+region, iamPolicyFields), nil}
 }
 
 func iamSubnetworkPolicySetArguments(ctx commandContext, subnet, region, policyPath string) iamCommand {
 	return iamCommand{iamSchemaSubnetworkPolicySet, globalArguments(ctx, "compute", "networks", "subnets", "set-iam-policy", subnet, policyPath,
-		"--region="+region, iamPolicyFields)}
+		"--region="+region, iamPolicyFields), &iamGoogleWrite{kind: iamWriteSubnetPolicy, common: ctx, subnet: subnet, region: region}}
 }
 
 // iamRoleDocument is the exact --file payload for roles create/update. The

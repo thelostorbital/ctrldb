@@ -98,7 +98,7 @@ func (t sdkIAMContextTarget) valid() bool {
 func iamContextArguments(common commandContext, probe IAMProbe) iamCommand {
 	return iamCommand{iamContextSchema, globalArguments(common, "policy-intelligence", "troubleshoot-policy", "iam", probe.FullResourceName,
 		"--principal-email="+probe.Principal, "--permission="+probe.Permission, "--resource-name="+probe.ResourceName,
-		"--resource-type="+probe.ResourceType, "--resource-service="+probe.ResourceService, iamContextFields)}
+		"--resource-type="+probe.ResourceType, "--resource-service="+probe.ResourceService, iamContextFields), nil}
 }
 
 func isSDKIAMContext(args []string) bool {

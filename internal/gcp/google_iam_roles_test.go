@@ -42,7 +42,7 @@ func TestGoogleIAMRolesPreservesApplyRollbackRecords(t *testing.T) {
 			connectGoogleIAMRole(t, c, sim)
 			base := c.googleIdentity.base
 			c.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Host == "iam.googleapis.com" && strings.HasSuffix(req.URL.Path, "/roles") {
+				if req.Method == http.MethodGet && req.URL.Host == "iam.googleapis.com" && strings.HasSuffix(req.URL.Path, "/roles") {
 					lists++
 				}
 				return base.RoundTrip(req)

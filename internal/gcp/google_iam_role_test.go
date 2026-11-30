@@ -117,6 +117,9 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 	r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 	base := r.base
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if raw, status, handled := googleIAMSimulatedWrite(t, client, sim, req); handled {
+			return inheritedRoleHTTPResponse(req, raw, status), nil
+		}
 		if req.URL.Host == "cloudresourcemanager.googleapis.com" && strings.HasSuffix(req.URL.Path, ":getIamPolicy") {
 			raw, _ := io.ReadAll(req.Body)
 			var input googleProjectPolicyRequest

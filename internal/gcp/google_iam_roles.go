@@ -6,7 +6,7 @@ import "context"
 
 func (client *IAMClient) readRoleList(ctx context.Context, common commandContext) ([]byte, error) {
 	if client.googleIdentity == nil {
-		return client.run(ctx, iamCommand{schemaRoles, globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,deleted)")}, true)
+		return client.run(ctx, iamCommand{schemaRoles, globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,deleted)"), nil}, true)
 	}
 	if ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return nil, iamError(IAMFailureInvalid, schemaRoles)

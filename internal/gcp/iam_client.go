@@ -865,6 +865,9 @@ func (client *IAMClient) mutateRole(ctx context.Context, command commandContext,
 	}
 	defer cleanup()
 	rendered := render(command, definition.ID, path)
+	if rendered.write != nil {
+		rendered.write.document = document
+	}
 	if err := authorize(); err != nil {
 		return IAMRoleObservation{}, err
 	}
@@ -932,6 +935,9 @@ func (client *IAMClient) setPolicy(ctx context.Context, command commandContext, 
 	}
 	defer cleanup()
 	rendered := set(path)
+	if rendered.write != nil {
+		rendered.write.document = document
+	}
 	if err := authorize(); err != nil {
 		return iamPolicy{}, err
 	}
@@ -1418,7 +1424,9 @@ func (client *IAMClient) restoreRole(ctx context.Context, command commandContext
 	if err := authorize(); err != nil {
 		return err
 	}
-	if _, runErr := client.run(ctx, iamRoleUpdateArguments(command, prior.ID, path), false); runErr != nil {
+	update := iamRoleUpdateArguments(command, prior.ID, path)
+	update.write.document = document
+	if _, runErr := client.run(ctx, update, false); runErr != nil {
 		return runErr
 	}
 	observed, err := client.describeRole(ctx, command, prior.ID)
@@ -1487,6 +1495,16 @@ func (client *IAMClient) writeDocument(name string, content []byte) (string, fun
 // commands must produce no diagnostics; mutation commands may print status
 // text, which is discarded.
 func (client *IAMClient) run(ctx context.Context, command iamCommand, strictStderr bool) ([]byte, error) {
+	// Select the transport before dispatch. With a configured Google identity
+	// reads use their own official-client readers and every mutation has a
+	// typed official-client form, so nothing here may reach the SDK command;
+	// there is no fallback after a native failure.
+	if client.googleIdentity != nil {
+		if command.write == nil {
+			return nil, iamError(IAMFailureInvalid, command.schema)
+		}
+		return client.runGoogleWrite(ctx, command)
+	}
 	result, err := client.runner.Run(ctx, runner.Request{
 		Executable: client.executable, Arguments: append([]string(nil), command.arguments...),
 		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),

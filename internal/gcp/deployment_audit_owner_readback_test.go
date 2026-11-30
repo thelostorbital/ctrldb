@@ -243,7 +243,6 @@ func TestGoogleAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.
 			var descriptor control.ObjectDescriptor
 			var proof []byte
 			var until time.Time
-			var err error
 			if fault == "missing-custody" {
 				target := sdkDeploymentAuditOwnerInsertTarget{Approval: a, Bucket: bucket.original.Identity.Name, Object: object, Content: content}
 				descriptor, proof, until, err = c.verifyCreatedAuditOwnerReadback(ctx, target, access, response, dispatched, received)

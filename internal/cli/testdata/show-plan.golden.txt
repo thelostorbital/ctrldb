@@ -157,10 +157,10 @@ created 2026-09-07T12:30:00Z · expires 2026-09-07T13:30:00Z · generated 2026-0
 
 8. Immutable hashes
    PlanV1 bc48933be30ea25293a0f31e8c69716e63993c2ae988c74e52fccf09bf926616
-   document 72836804fd689491519ebc2b05eb6e52e96a398a680cfea8b58683fe08e98ba9
-   envelope binding a3eb4edd2c982e12a8cb633b140ddec11fb44e723c57c7006224595e38c21a0c
+   document 748ea3c3fe3ab13f0550182bd406a4674829a8a83a8de3dbce2ea3c598315ac7
+   envelope binding 6673b34adc1fef4268be5dd51269a14e3e3d3b28bf7f82171bc6514e25ee0ed3
    manifest 4336ee96d2a098c7c783e82fbff9a49c64cf2746a348014c3f27aaf07845857a
-   observation ae3364d9296cc32900b216e9261c7e0ddc3ef9818f8bcbd42a104be8229aec60 · permissions 68ebddade23353b6cfd0290f1fe43d81d38ccbcad4f0f9bd0e3ec9823ea74935
+   observation 66691c8bf7326bacc943c61e852dd6aef2892d5f5b025c6ba0740bdac7cc95da · permissions 68ebddade23353b6cfd0290f1fe43d81d38ccbcad4f0f9bd0e3ec9823ea74935
    image us-central1-docker.pkg.dev/example-project/ctrldb/ctrldb-wipe@sha256:2222222222222222222222222222222222222222222222222222222222222222
    bootstrap envelope: absent (approval blocked)
 

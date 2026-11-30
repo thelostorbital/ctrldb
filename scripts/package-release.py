@@ -4,6 +4,7 @@
 """Build a local, reproducible release bundle. Never sign or publish remotely."""
 
 import argparse
+import base64
 import gzip
 import hashlib
 import io
@@ -21,6 +22,10 @@ import tempfile
 TARGETS = ("darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64")
 ROOT = Path(__file__).resolve().parent.parent
 PRIVATE_ROOTS = frozenset((".codex", ".agents", "dist"))
+MODULE = "github.com/thelostorbital/ctrldb"
+# DER SubjectPublicKeyInfo prefix of an uncompressed P-256 (prime256v1) public key.
+P256_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d03010703420004")
+HOST_COMMANDS = ("ctrldb-agent", "ctrldb-run", "ctrldb-bootstrap")
 
 
 def command(argv, cwd=ROOT, env=None):
@@ -91,6 +96,29 @@ def module_sbom(raw, version, toolchain, source_sha):
 
 
 
+def release_public_key(data):
+    """Return the exact bytes of one PEM P-256 public key, the form the host installer trusts."""
+    match = re.fullmatch(rb"-----BEGIN PUBLIC KEY-----\n((?:[A-Za-z0-9+/=]{1,76}\n){1,4})-----END PUBLIC KEY-----\n", data)
+    if not match:
+        raise ValueError("release public key must be exactly one PEM PUBLIC KEY block")
+    der = base64.b64decode(match.group(1).replace(b"\n", b""), validate=True)
+    if len(der) != 91 or not der.startswith(P256_SPKI_PREFIX):
+        raise ValueError("release public key must be an uncompressed P-256 key")
+    return data
+
+
+def linker_flags(version, live_apply=False, release_key=None):
+    """-ldflags for the CLI (live_apply) or the host commands (release_key); Go ignores unknown -X names."""
+    flags = ["-buildid="]
+    if live_apply:
+        flags.append("-X " + MODULE + "/internal/cli.liveApply=enabled")
+    if release_key is not None:
+        # Every host command refuses to run unless both are stamped at link time.
+        flags += ["-X main.releaseKeyBase64=" + base64.b64encode(release_public_key(release_key)).decode(),
+                  "-X main.releaseVersion=" + version]
+    return "-ldflags=" + " ".join(flags)
+
+
 def host_release_entries(version, binaries, scripts):
     """Prepare the exact unsigned HostReleaseV1 payload; never invent trust."""
     if not re.fullmatch(r"0\.[1-9][0-9]?\.([1-9]|10)(-dev)?", version):
@@ -121,11 +149,23 @@ def main():
     parser.add_argument("--version", required=True, help="exact version reported by the source binary")
     parser.add_argument("--output", required=True, type=Path, help="new output directory; existing paths are refused")
     parser.add_argument("--development", action="store_true", help="allow an explicitly -dev build; never a release candidate")
+    parser.add_argument("--live-apply", action="store_true", help="stamp the separately approved live-apply authorization into the CLI")
+    parser.add_argument("--release-public-key", type=Path, help="PEM P-256 release public key embedded in the host commands")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-dev)?", args.version):
         parser.error("version must be numeric major.minor.patch with optional -dev")
     if args.development != args.version.endswith("-dev"):
         parser.error("development bundles require both --development and a -dev version")
+    if not args.development and not (args.live_apply and args.release_public_key):
+        parser.error("release candidates require --live-apply and --release-public-key")
+    release_key = None
+    if args.release_public_key:
+        try:
+            release_key = release_public_key(args.release_public_key.read_bytes())
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    cli_flags = linker_flags(args.version, live_apply=args.live_apply)
+    host_flags = linker_flags(args.version, release_key=release_key)
     output = args.output.resolve()
     if output.exists():
         parser.error("output already exists; choose a new directory")
@@ -167,24 +207,24 @@ def main():
             path.chmod(mode)
         command(["go", "mod", "verify"], cwd=tree, env=environment)
         sbom = module_sbom(command(["go", "list", "-m", "-json", "all"], cwd=tree, env=environment), args.version, actual_go, source_sha)
-        version = json.loads(command(["go", "run", "./cmd/ctrldb", "version", "--json"], cwd=tree, env=environment))
+        version = json.loads(command(["go", "run", cli_flags, "./cmd/ctrldb", "version", "--json"], cwd=tree, env=environment))
         if version.get("schema") != "VersionV1" or version.get("version") != args.version:
             parser.error("requested version does not match the source binary")
-        if not args.development and version.get("liveApply") is not True:
-            parser.error("live apply is disabled; this source cannot be packaged as a release candidate")
+        if version.get("liveApply") is not args.live_apply:
+            parser.error("the source binary's live-apply state does not match --live-apply")
         for target in TARGETS:
             goos, goarch = target.split("/")
             binary = Path(temporary) / ("ctrldb-" + goos + "-" + goarch)
-            command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", str(binary), "./cmd/ctrldb"],
+            command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", cli_flags, "-o", str(binary), "./cmd/ctrldb"],
                     cwd=tree, env=dict(environment, GOOS=goos, GOARCH=goarch))
             members = [("ctrldb", binary.read_bytes(), 0o755)]
             for name in ("LICENSE", "README.md", "docs/commands.md", "docs/distribution.md", "docs/incident-recovery.md"):
                 members.append((name, (tree / name).read_bytes(), 0o644))
             artifacts[f"ctrldb_{args.version}_{goos}_{goarch}.tar.gz"] = archive(members, epoch)
         host_binaries = {}
-        for name in ("ctrldb-agent", "ctrldb-run", "ctrldb-bootstrap"):
+        for name in HOST_COMMANDS:
             binary = Path(temporary) / name
-            command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", str(binary), "./cmd/" + name],
+            command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", host_flags, "-o", str(binary), "./cmd/" + name],
                     cwd=tree, env=dict(environment, GOOS="linux", GOARCH="amd64"))
             if name == "ctrldb-bootstrap":
                 artifacts[f"ctrldb-bootstrap_{args.version}_linux_amd64"] = binary.read_bytes()
@@ -202,9 +242,14 @@ def main():
                 "sourceIncludesUntracked": False,
                 "hostRelease": {"platform": "linux/amd64", "classification": "unsigned-host-payload",
                                 "manifestSHA256": hashlib.sha256(next(data for name, data, _ in host_entries if name == "release-manifest.json")).hexdigest(),
-                                "signatureIncluded": False, "installable": False},
+                                "signatureIncluded": False, "installable": False,
+                                "releaseKeyEmbedded": release_key is not None,
+                                "releaseKeySHA256": hashlib.sha256(release_key).hexdigest() if release_key else None},
+                "liveApply": args.live_apply,
                 "goVersion": actual_go, "pythonVersion": sys.version.split()[0], "zlibVersion": zlib.ZLIB_VERSION, "sourceDateEpoch": epoch, "targets": list(TARGETS),
                 "buildFlags": ["-p=1", "-trimpath", "-buildvcs=false", "-ldflags=-buildid="],
+                "linkerVariables": {"ctrldb": [MODULE + "/internal/cli.liveApply"] if args.live_apply else [],
+                                    "host": ["main.releaseKeyBase64", "main.releaseVersion"] if release_key else []},
                 "cgoEnabled": False, "signatures": "not-created", "provenance": "local-build-metadata-only",
                 "publication": "not-authorized-by-this-tool", "liveAcceptance": "not-established-by-packaging"}
     artifacts["build-manifest.json"] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()

@@ -32,10 +32,21 @@ trimmed source paths, and no embedded local VCS paths. It includes:
 The host payload deliberately contains no signature or trusted public key and
 cannot be installed as produced. The installer requires a P-256 signature over
 the exact manifest, supplied separately as `release-manifest.sig`, and an
-independently trusted release public key. Signing, signer identity verification,
-and the final signed archive remain separate release steps. Never treat a key
-included alongside a payload as proof of its origin. The host release supports
-only `linux/amd64`; the four operator CLI targets do not expand host support.
+independently trusted release public key. Never treat a key included alongside
+a payload as proof of its origin. The host release supports only `linux/amd64`;
+the four operator CLI targets do not expand host support.
+
+`ctrldb-agent`, `ctrldb-run` and `ctrldb-bootstrap` refuse to run unless the
+release public key and version were embedded when they were built. Pass the
+PEM P-256 release public key with `--release-public-key PATH`; the packager
+embeds those exact bytes and the requested version, and records the key's
+SHA-256 in `build-manifest.json`. Without it, the host commands are built
+unconfigured and only useful for size and build checks. The release key must
+therefore exist before the build that is later signed.
+
+Default CLI builds refuse live cloud mutations. `--live-apply` stamps the
+separately approved live-apply authorization into the four CLI binaries; the
+packager checks that the built CLI reports the same state.
 
 Development bundles are marked `development-only`. They expose only the commands
 implemented in that source revision. They are not v0.1.1 release candidates.
@@ -194,9 +205,9 @@ Replacing the binary does not roll back anything in Google Cloud:
 
 Without `--development`, packaging requires a clean committed source tree, an
 exact match between the requested version and the binary's reported version,
-and enabled live apply. The captured source must match that commit. Those
-checks deliberately reject the current development implementation as a release
-candidate.
+`--live-apply` and `--release-public-key`. The captured source must match that
+commit. Those checks deliberately reject the current development
+implementation (version `0.1.1-dev`) as a release candidate.
 
 A successful candidate build is still unsigned and unpublished. A public release
 also requires completed acceptance checks, authenticated signatures, independently

@@ -77,5 +77,65 @@ class HostReleaseTest(unittest.TestCase):
                     PACKAGE.host_release_entries(version, host, catalog)
 
 
+P256_KEY = (b"-----BEGIN PUBLIC KEY-----\n"
+            b"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaC1+WP4Uw9miiCD2NIcdzBSKoxKF\n"
+            b"XbicOYW3IdEtaqHmBw/DLBUdxMOBnD4gBobjmzkhiaLFxVfKKyI4J4aa2g==\n"
+            b"-----END PUBLIC KEY-----\n")
+OTHER_P256_KEY = (b"-----BEGIN PUBLIC KEY-----\n"
+                  b"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEynLP8wM+tBZZUY0Lje6zfBCJxZXr\n"
+                  b"vQ3gjjjd++32l3MetCvqeMW7BVjS2EgKsMH0Pyaeun8wCXQodxKl5Ae5KA==\n"
+                  b"-----END PUBLIC KEY-----\n")
+P384_KEY = (b"-----BEGIN PUBLIC KEY-----\n"
+            b"MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEgqOet7VorM7OEpqkc6VXIXrBjCW5jIDQ\n"
+            b"QvbqqRx8xxbIOZy6jLZjSfCCLjHOdaIsSFaoQcsqUVZH/3ElrL3clQs1hXlCOaMy\n"
+            b"eQw43rmRV2jA8+aZAq15dN0wgyf4LMNw\n"
+            b"-----END PUBLIC KEY-----\n")
+
+
+class LinkTimeTrustTest(unittest.TestCase):
+    def test_release_key_must_be_one_p256_public_key(self):
+        self.assertEqual(PACKAGE.release_public_key(P256_KEY), P256_KEY)
+        for bad in (P384_KEY, P256_KEY.replace(b"\n", b"\r\n"), P256_KEY + P256_KEY, P256_KEY + b"extra\n",
+                    P256_KEY.replace(b"PUBLIC KEY", b"EC PRIVATE KEY"), b"", P256_KEY.replace(b"MFkw", b"MFk!")):
+            with self.subTest(bad=bad[:40]), self.assertRaises(ValueError):
+                PACKAGE.release_public_key(bad)
+
+    def test_linker_flags_stamp_only_what_was_requested(self):
+        self.assertEqual(PACKAGE.linker_flags("0.1.1"), "-ldflags=-buildid=")
+        self.assertEqual(PACKAGE.linker_flags("0.1.1", live_apply=True),
+                         "-ldflags=-buildid= -X github.com/thelostorbital/ctrldb/internal/cli.liveApply=enabled")
+        host = PACKAGE.linker_flags("0.1.1", release_key=P256_KEY).removeprefix("-ldflags=").split(" ")
+        self.assertEqual(host[0], "-buildid=")
+        self.assertEqual(host[1:3], ["-X", "main.releaseKeyBase64=" + base64.b64encode(P256_KEY).decode()])
+        self.assertEqual(host[3:], ["-X", "main.releaseVersion=0.1.1"])
+        with self.assertRaises(ValueError):
+            PACKAGE.linker_flags("0.1.1", release_key=P384_KEY)
+
+    def test_stamped_names_exist_in_the_commands(self):
+        # Go silently ignores -X for a missing variable, which would ship an unusable build.
+        root = SCRIPT.parent.parent
+        self.assertIn("module " + PACKAGE.MODULE + "\n", (root / "go.mod").read_text())
+        self.assertIn("\nvar liveApply string\n", (root / "internal/cli/provisioning_apply.go").read_text())
+        for name in PACKAGE.HOST_COMMANDS:
+            source = (root / "cmd" / name / "main.go").read_text()
+            self.assertIn("\npackage main\n", source)
+            self.assertIn("\nvar releaseKeyBase64 string\n", source)
+            self.assertIn("\nvar releaseVersion string\n", source)
+
+    def test_release_candidate_requires_live_apply_and_key_before_any_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key = Path(directory) / "release.pem"
+            key.write_bytes(P256_KEY)
+            cases = [["--version", "0.1.1"], ["--version", "0.1.1", "--live-apply"],
+                     ["--version", "0.1.1", "--release-public-key", str(key)],
+                     ["--version", "0.1.1-dev", "--development", "--release-public-key", str(Path(directory) / "missing.pem")]]
+            for arguments in cases:
+                argv = ["package-release.py", *arguments, "--output", str(Path(directory) / "out")]
+                with self.subTest(arguments=arguments), patch.object(PACKAGE, "command", side_effect=AssertionError("built")), \
+                        patch("sys.argv", argv), patch("sys.stderr"), self.assertRaises(SystemExit) as exit:
+                    PACKAGE.main()
+                self.assertEqual(exit.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -60,7 +60,13 @@ func (fake *wipeLifecycleRunFake) RoundTrip(req *http.Request) (*http.Response, 
 		if !fake.jobPresent {
 			return reply(404, `{"error":{"code":404}}`)
 		}
-		return reply(200, jobJSON(fake.jobSpec.ImageDigest, fake.jobSpec.Args, 1, 1))
+		// The job as the API holds it: the fixed document of jobSpec, ready.
+		created, err := runJobExpectedCreate(runTestProject, fake.jobSpec, "0123456789ab")
+		if err != nil {
+			return nil, err
+		}
+		raw, _ := json.Marshal(runAPIJobDocument(fake.t, created))
+		return reply(200, string(raw))
 	case "us-central1-run.googleapis.com POST " + runAPIJobs:
 		record("run jobs create")
 		fake.jobPresent = true

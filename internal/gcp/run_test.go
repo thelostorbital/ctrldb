@@ -7,11 +7,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -327,6 +331,148 @@ func absentSchedulerObservation() SchedulerJobObservation {
 const schedulerOAuth = `"oauthToken":{"serviceAccountEmail":"` + runTestSA + `","scope":"https://www.googleapis.com/auth/cloud-platform"}`
 const schedulerV2URI = "https://run.googleapis.com/v2/projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe:run"
 
+// apiJob is a projected job fixture (jobJSON) as the Cloud Run v1 API sends
+// it: the int64 task timeout as a decimal string, and a Ready condition.
+func apiJob(projected string) string {
+	document := strings.Replace(projected, `"timeoutSeconds":180`, `"timeoutSeconds":"180"`, 1)
+	return strings.Replace(document, `"status":{`, `"status":{"conditions":[{"type":"Ready","status":"True"}],`, 1)
+}
+
+var runProviderUID = regexp.MustCompile(`"uid":"([^"]*)"`)
+
+// runProvider is the Cloud Run v1 job and Cloud Scheduler v1 provider behind
+// the Run client's official clients. It holds each provider document as the
+// API sends it ("" is absent) and records every request as the operation it
+// performs. A write stores the scripted after-write document when one is set,
+// else the written document as the provider completes it; a nonzero
+// writeStatus answers the write with that status after applying it (an
+// ambiguous provider outcome).
+type runProvider struct {
+	t                   *testing.T
+	mu                  sync.Mutex
+	job, jobAfterWrite  string
+	scheduler           string
+	schedulerAfterWrite string
+	writeStatus         int
+	calls               []string
+	bodies              [][]byte
+}
+
+func (p *runProvider) RoundTrip(req *http.Request) (*http.Response, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	reply := func(status int, body string) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	}
+	var body []byte
+	if req.Body != nil {
+		body, _ = io.ReadAll(req.Body)
+	}
+	write := func(stored string) (*http.Response, error) {
+		p.bodies = append(p.bodies, body)
+		if p.writeStatus != 0 {
+			return reply(p.writeStatus, `{"error":{"code":500,"message":"provider diagnostic"}}`)
+		}
+		return reply(200, stored)
+	}
+	schedulerName := schedulerAPI[4:] + "/" + runTestSched
+	switch req.URL.Host + " " + req.Method + " " + req.URL.Path {
+	case "us-central1-run.googleapis.com GET " + runAPIJobs:
+		p.calls = append(p.calls, "run jobs list")
+		if p.job == "" {
+			return reply(200, `{}`)
+		}
+		uid := runTestJobUID
+		if match := runProviderUID.FindStringSubmatch(p.job); match != nil {
+			uid = match[1]
+		}
+		return reply(200, `{"items":[{"metadata":{"name":"`+runTestJob+`","uid":"`+uid+`"}}]}`)
+	case "us-central1-run.googleapis.com GET " + runAPIJob:
+		p.calls = append(p.calls, "run jobs describe")
+		if p.job == "" {
+			return reply(404, `{"error":{"code":404}}`)
+		}
+		return reply(200, p.job)
+	case "us-central1-run.googleapis.com POST " + runAPIJobs, "us-central1-run.googleapis.com PUT " + runAPIJob:
+		if req.Method == http.MethodPost {
+			p.calls = append(p.calls, "run jobs create")
+		} else {
+			p.calls = append(p.calls, "run jobs replace")
+		}
+		p.job = p.jobAfterWrite
+		if p.job == "" {
+			raw, _ := json.Marshal(runAPIJobDocument(p.t, body))
+			p.job = string(raw)
+		}
+		return write(p.job)
+	case "cloudscheduler.googleapis.com GET " + schedulerAPI:
+		p.calls = append(p.calls, "scheduler jobs list")
+		if p.scheduler == "" {
+			return reply(200, `{}`)
+		}
+		return reply(200, `{"jobs":[{"name":"`+schedulerName+`"}]}`)
+	case "cloudscheduler.googleapis.com GET " + schedulerAPI + "/" + runTestSched:
+		p.calls = append(p.calls, "scheduler jobs describe")
+		if p.scheduler == "" {
+			return reply(404, `{"error":{"code":404}}`)
+		}
+		return reply(200, p.scheduler)
+	case "cloudscheduler.googleapis.com POST " + schedulerAPI:
+		p.calls = append(p.calls, "scheduler jobs create")
+		p.scheduler = p.schedulerAfterWrite
+		if p.scheduler == "" {
+			var created map[string]any
+			_ = json.Unmarshal(body, &created)
+			created["state"], created["userUpdateTime"] = "ENABLED", "2026-09-09T20:00:00Z"
+			if retry, ok := created["retryConfig"].(map[string]any); ok {
+				delete(retry, "retryCount") // the provider omits the zero count
+				retry["maxDoublings"] = 5
+			}
+			raw, _ := json.Marshal(created)
+			p.scheduler = string(raw)
+		}
+		return write(p.scheduler)
+	}
+	p.calls = append(p.calls, req.Method+" "+req.URL.Path)
+	p.t.Errorf("unexpected provider request %s %s", req.Method, req.URL)
+	return nil, errors.New("unbound")
+}
+
+// scriptedRunClient is a Run client whose official clients reach provider
+// through the ADC identity fixture.
+func scriptedRunClient(t *testing.T, provider *runProvider) *RunClient {
+	return scriptedRunClientWithClock(t, provider, runTestClock)
+}
+
+func scriptedRunClientWithClock(t *testing.T, provider *runProvider, clock func() time.Time) *RunClient {
+	t.Helper()
+	provider.t = t
+	saved := runBootstrapPollInterval
+	runBootstrapPollInterval = time.Millisecond
+	t.Cleanup(func() { runBootstrapPollInterval = saved })
+	client, _ := testRunClientWithClock(t, clock)
+	r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", runTestAccount), identityProjectFixture, 200)
+	base := r.base
+	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "us-central1-run.googleapis.com" || req.URL.Host == "cloudscheduler.googleapis.com" {
+			return provider.RoundTrip(req)
+		}
+		return base.RoundTrip(req)
+	})
+	client.googleIdentity = r
+	return client
+}
+
+// requireNoCalls fails the test if the provider saw any request.
+func (p *runProvider) requireNoCalls(t *testing.T, what string) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.calls) != 0 {
+		t.Fatalf("%s reached the provider: %v", what, p.calls)
+	}
+}
+
 func TestNewRunClientRejectsIncompleteIdentity(t *testing.T) {
 	base := RunClientOptions{GoogleCredentialsFile: filepath.Join(t.TempDir(), "adc.json"),
 		Account: runTestAccount, Project: runTestProject, CommandTimeout: time.Second, Clock: runTestClock}
@@ -347,32 +493,41 @@ func TestNewRunClientRejectsIncompleteIdentity(t *testing.T) {
 }
 
 func TestRunJobCreateRendersFixedForegroundArgvAndVerifies(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
+	provider := &runProvider{}
+	client := scriptedRunClient(t, provider)
 	spec := validJobSpec()
-	scriptResponseSequence(t, sdkConfig, "run_jobs_list", `[]`, jobIdentityJSON(runTestJobUID))
-	scriptResponse(t, sdkConfig, "run_jobs_create_ctrldb-test-wipe", `{}`, 0)
-	scriptResponse(t, sdkConfig, "run_jobs_describe_ctrldb-test-wipe", jobJSON(runTestImage, spec.Args, 1, 1), 0)
 	observed, err := client.CreateJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], absentJobObservation(), spec)
 	if err != nil || !observed.Matches || observed.ImageDigest != runTestImage {
 		t.Fatalf("CreateJob() = %+v, %v", observed, err)
 	}
-	commands := commandLog(t, sdkConfig)
-	list := "run jobs list --region=us-central1 --filter=metadata.name=ctrldb-test-wipe --account=" + runTestAccount + " --project=" + runTestProject +
-		" --quiet --verbosity=error --format=" + runJobIdentityFormat
-	want := "run jobs create ctrldb-test-wipe --region=us-central1 --image=" + runTestImage + " --service-account=" + runTestSA +
-		" --command=/ctrldb-wipe --args=--mode=test-wipe,--project=example-project,--max-lifetime=6h --tasks=1 --parallelism=1 --max-retries=0 --task-timeout=180s --cpu=1 --memory=512Mi" +
-		" --account=" + runTestAccount + " --project=" + runTestProject + " --quiet --verbosity=error --format=" + runJobFormat
-	describe := "run jobs describe ctrldb-test-wipe --region=us-central1 --account=" + runTestAccount + " --project=" + runTestProject +
-		" --quiet --verbosity=error --format=" + runJobFormat
-	if !slices.Equal(commands, []string{list, want, list, describe}) {
-		t.Fatalf("argv = %q\nwant %q", commands, []string{list, want, list, describe})
+	// Fresh absence, one foreground create waited to readiness, then the
+	// independent verification read. The job is never executed.
+	want := []string{"run jobs list", "run jobs create", "run jobs describe", "run jobs list", "run jobs describe"}
+	if !slices.Equal(provider.calls, want) {
+		t.Fatalf("calls = %q\nwant %q", provider.calls, want)
 	}
-	for _, forbidden := range []string{"--execute-now", "--wait", "--async", ":latest"} {
-		for _, command := range commands {
-			if strings.Contains(command, forbidden) {
-				t.Fatalf("argv must not contain %q", forbidden)
-			}
-		}
+	// The one write is the fixed job: the digest image, the fixed command and
+	// arguments, one task without parallelism or retries, the explicit task
+	// timeout, limits and service account.
+	var sent struct {
+		Spec struct {
+			Template struct {
+				Metadata struct {
+					Labels map[string]string `json:"labels"`
+				} `json:"metadata"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if len(provider.bodies) != 1 || json.Unmarshal(provider.bodies[0], &sent) != nil {
+		t.Fatalf("create bodies = %q", provider.bodies)
+	}
+	nonce := sent.Spec.Template.Metadata.Labels[runJobNonceLabel]
+	expected, err := runJobExpectedCreate(runTestProject, spec, nonce)
+	if err != nil || !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(nonce) || !sameIAMWriteJSON(provider.bodies[0], expected) {
+		t.Fatalf("create body = %s\nwant %s", provider.bodies[0], expected)
+	}
+	if strings.Contains(string(provider.bodies[0]), ":latest") {
+		t.Fatal("create body names a floating tag")
 	}
 }
 
@@ -389,43 +544,50 @@ func TestRunJobVerificationFailsOnDriftOrIncompleteReconciliation(t *testing.T) 
 		"different cpu":       strings.Replace(base, `"cpu":"1"`, `"cpu":"2"`, 1),
 		"different memory":    strings.Replace(base, `"memory":"512Mi"`, `"memory":"1Gi"`, 1),
 	} {
-		client, sdkConfig := testRunClient(t)
-		scriptResponseSequence(t, sdkConfig, "run_jobs_list", jobIdentityJSON(runTestJobUID), jobIdentityJSON(runTestJobUID))
-		scriptResponseSequence(t, sdkConfig, "run_jobs_describe_ctrldb-test-wipe", base, response)
-		scriptResponse(t, sdkConfig, "run_jobs_update_ctrldb-test-wipe", `{}`, 0)
+		provider := &runProvider{job: apiJob(base), jobAfterWrite: apiJob(response)}
+		client := scriptedRunClient(t, provider)
 		before := parsedJobObservation(t, client, spec, base)
 		_, err := client.UpdateJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], before, spec)
 		var failure *RunError
 		if !errors.As(err, &failure) || failure.Kind() != RunFailureVerification || failure.Mutation() != domain.MutationOccurred {
 			t.Fatalf("%s: UpdateJob() error = %v", name, err)
 		}
+		if !slices.Contains(provider.calls, "run jobs replace") {
+			t.Fatalf("%s: update was not written: %v", name, provider.calls)
+		}
 	}
-	client, sdkConfig := testRunClient(t)
-	scriptResponse(t, sdkConfig, "run_jobs_list", jobIdentityJSON(runTestJobUID), 0)
-	scriptResponse(t, sdkConfig, "run_jobs_describe_ctrldb-test-wipe", `{"metadata":{"name":"ctrldb-test-wipe","generation":1},"unexpected":true}`, 0)
+	provider := &runProvider{job: `{"metadata":{"name":"ctrldb-test-wipe","generation":1},"unexpected":true}`}
+	client := scriptedRunClient(t, provider)
 	if _, err := client.DescribeJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], spec); err == nil {
 		t.Fatal("unknown provider field must fail closed")
 	}
 }
 
 func TestRunProviderDocumentsRejectCaseFoldedDuplicateFields(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
 	spec := validJobSpec()
 	response := strings.Replace(jobJSON(runTestImage, spec.Args, 1, 1), `"name":"ctrldb-test-wipe"`, `"name":"ctrldb-test-wipe","Name":"ctrldb-test-other"`, 1)
-	scriptResponse(t, sdkConfig, "run_jobs_list", jobIdentityJSON(runTestJobUID), 0)
-	scriptResponse(t, sdkConfig, "run_jobs_describe_ctrldb-test-wipe", response, 0)
+	client := scriptedRunClient(t, &runProvider{job: apiJob(response)})
+	// The generated decoder would read the folded key and the projection the
+	// exact one; the transport refuses the document before either.
 	var failure *RunError
-	if _, err := client.DescribeJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], spec); !errors.As(err, &failure) || failure.Kind() != RunFailureSchema {
+	if _, err := client.DescribeJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], spec); !errors.As(err, &failure) ||
+		failure.Kind() != RunFailureProcess || failure.Mutation() != domain.MutationNotOccurred {
 		t.Fatalf("folded duplicate error = %v", err)
+	}
+	if _, err := client.parseJob([]byte(response), spec, schemaRunJobDescribe); !errors.As(err, &failure) || failure.Kind() != RunFailureSchema {
+		t.Fatalf("folded duplicate parse error = %v", err)
 	}
 }
 
 func TestRunJobDescribeReportsAbsenceWithoutGuessing(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
-	scriptResponse(t, sdkConfig, "run_jobs_list", `[]`, 0)
+	provider := &runProvider{}
+	client := scriptedRunClient(t, provider)
 	observed, err := client.DescribeJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], validJobSpec())
 	if err != nil || observed.Present || !observed.Sealed() {
 		t.Fatalf("DescribeJob() = %+v, %v", observed, err)
+	}
+	if !slices.Equal(provider.calls, []string{"run jobs list"}) {
+		t.Fatalf("absence was not taken from the exhaustive list: %v", provider.calls)
 	}
 }
 
@@ -455,55 +617,48 @@ func TestRunJobMutationRequiresSealedFreshIncarnation(t *testing.T) {
 	baseJSON := jobJSON(runTestImage, spec.Args, 1, 1)
 
 	t.Run("tampered observation", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
+		provider := &runProvider{job: apiJob(baseJSON)}
+		client := scriptedRunClient(t, provider)
 		before := parsedJobObservation(t, client, spec, baseJSON)
 		before.ProviderID = "replacement"
 		var failure *RunError
 		if _, err := client.UpdateJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], before, spec); !errors.As(err, &failure) || failure.Kind() != RunFailureUnsealed {
 			t.Fatalf("tampered observation error = %v", err)
 		}
-		if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-			t.Fatalf("tampered observation ran a process: %v", commands)
-		}
+		provider.requireNoCalls(t, "tampered observation")
 	})
 
 	t.Run("tampered match result", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
+		provider := &runProvider{job: apiJob(baseJSON)}
+		client := scriptedRunClient(t, provider)
 		before := parsedJobObservation(t, client, spec, baseJSON)
 		before.Matches = !before.Matches
 		var failure *RunError
 		if _, err := client.UpdateJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], before, spec); !errors.As(err, &failure) || failure.Kind() != RunFailureUnsealed {
 			t.Fatalf("tampered match result error = %v", err)
 		}
-		if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-			t.Fatalf("tampered match result ran a process: %v", commands)
-		}
+		provider.requireNoCalls(t, "tampered match result")
 	})
 
 	t.Run("drift before update", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
-		before := parsedJobObservation(t, client, spec, baseJSON)
 		drifted := strings.Replace(baseJSON, `"memory":"512Mi"`, `"memory":"1Gi"`, 1)
-		scriptResponse(t, sdkConfig, "run_jobs_list", jobIdentityJSON(runTestJobUID), 0)
-		scriptResponse(t, sdkConfig, "run_jobs_describe_ctrldb-test-wipe", drifted, 0)
+		provider := &runProvider{job: apiJob(drifted)}
+		client := scriptedRunClient(t, provider)
+		before := parsedJobObservation(t, client, spec, baseJSON)
 		var failure *RunError
 		if _, err := client.UpdateJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], before, spec); !errors.As(err, &failure) || failure.Kind() != RunFailureDrift {
 			t.Fatalf("drift error = %v", err)
 		}
-		for _, command := range commandLog(t, sdkConfig) {
-			if strings.Contains(command, " jobs update ") {
-				t.Fatalf("drifted job was updated: %v", commandLog(t, sdkConfig))
-			}
+		if !slices.Equal(provider.calls, []string{"run jobs list", "run jobs describe"}) {
+			t.Fatalf("drifted job was updated: %v", provider.calls)
 		}
 	})
 
 	t.Run("replacement after update", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
-		before := parsedJobObservation(t, client, spec, baseJSON)
 		replacementUID := "99999999-9999-4999-8999-999999999999"
-		scriptResponseSequence(t, sdkConfig, "run_jobs_list", jobIdentityJSON(runTestJobUID), jobIdentityJSON(replacementUID))
-		scriptResponseSequence(t, sdkConfig, "run_jobs_describe_ctrldb-test-wipe", baseJSON, jobJSONWithUID(replacementUID, runTestImage, spec.Args, 2, 2))
-		scriptResponse(t, sdkConfig, "run_jobs_update_ctrldb-test-wipe", `{}`, 0)
+		provider := &runProvider{job: apiJob(baseJSON), jobAfterWrite: apiJob(jobJSONWithUID(replacementUID, runTestImage, spec.Args, 2, 2))}
+		client := scriptedRunClient(t, provider)
+		before := parsedJobObservation(t, client, spec, baseJSON)
 		var failure *RunError
 		if _, err := client.UpdateJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], before, spec); !errors.As(err, &failure) || failure.Kind() != RunFailureVerification || failure.Mutation() != domain.MutationOccurred {
 			t.Fatalf("replacement error = %v", err)
@@ -513,19 +668,22 @@ func TestRunJobMutationRequiresSealedFreshIncarnation(t *testing.T) {
 
 func TestRunJobAmbiguousMutationNeverClaimsOwnership(t *testing.T) {
 	spec := validJobSpec()
-	client, sdkConfig := testRunClient(t)
-	scriptResponseSequence(t, sdkConfig, "run_jobs_list", `[]`, jobIdentityJSON(runTestJobUID))
-	scriptResponse(t, sdkConfig, "run_jobs_create_ctrldb-test-wipe", "provider diagnostic", 1)
-	scriptResponse(t, sdkConfig, "run_jobs_describe_ctrldb-test-wipe", jobJSON(runTestImage, spec.Args, 1, 1), 0)
+	// The provider creates the job but answers the create with an error.
+	provider := &runProvider{writeStatus: http.StatusInternalServerError}
+	client := scriptedRunClient(t, provider)
 	observed, err := client.CreateJob(context.Background(), validAuthorization(), validIntent(), desiredResources()[0], absentJobObservation(), spec)
 	var failure *RunError
 	if !errors.As(err, &failure) || failure.Kind() != RunFailureProcess || failure.Mutation() != domain.MutationUnknown || !observed.Present || !observed.Matches {
 		t.Fatalf("ambiguous create = %+v, %v", observed, err)
 	}
+	if strings.Count(strings.Join(provider.calls, "\n"), "run jobs create") != 1 {
+		t.Fatalf("ambiguous create was retried: %v", provider.calls)
+	}
 }
 
 func TestRunJobSpecRejectsFloatingTagsAndInvalidNames(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
+	provider := &runProvider{}
+	client := scriptedRunClient(t, provider)
 	tests := map[string]struct {
 		mutate func(*RunJobSpec)
 		kind   RunFailureKind
@@ -562,13 +720,12 @@ func TestRunJobSpecRejectsFloatingTagsAndInvalidNames(t *testing.T) {
 			t.Fatalf("%s: CreateJob() error = %v, want %s", name, err, test.kind)
 		}
 	}
-	if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-		t.Fatalf("no process may run for a rejected spec: %v", commands)
-	}
+	provider.requireNoCalls(t, "a rejected spec")
 }
 
 func TestRunAuthorizationFailsClosedBeforeAnyProcess(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
+	provider := &runProvider{}
+	client := scriptedRunClient(t, provider)
 	tests := map[string]func(*RunMutationAuthorization, *bootstrap.StepIntent, []bootstrap.DesiredResource){
 		"missing plan hash": func(a *RunMutationAuthorization, _ *bootstrap.StepIntent, _ []bootstrap.DesiredResource) {
 			a.PlanDocumentSHA256 = ""
@@ -634,9 +791,7 @@ func TestRunAuthorizationFailsClosedBeforeAnyProcess(t *testing.T) {
 			t.Fatalf("%s: CreateJob() error = %v", name, err)
 		}
 	}
-	if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-		t.Fatalf("no process may run without authorization: %v", commands)
-	}
+	provider.requireNoCalls(t, "an unauthorized mutation")
 }
 
 func TestRunMutationRechecksTrustedClockImmediatelyBeforeProcess(t *testing.T) {
@@ -648,48 +803,46 @@ func TestRunMutationRechecksTrustedClockImmediatelyBeforeProcess(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			values := []time.Time{base.Now, final}
 			index := 0
-			client, sdkConfig := testRunClientWithClock(t, func() time.Time {
+			provider := &runProvider{}
+			client := scriptedRunClientWithClock(t, provider, func() time.Time {
 				value := values[index]
 				if index < len(values)-1 {
 					index++
 				}
 				return value
 			})
-			scriptResponse(t, sdkConfig, "run_jobs_list", `[]`, 0)
 			_, err := client.CreateJob(context.Background(), base, validIntent(), desiredResources()[0], absentJobObservation(), validJobSpec())
 			var failure *RunError
 			if !errors.As(err, &failure) || failure.Kind() != RunFailureUnauthorized {
 				t.Fatalf("CreateJob() error = %v", err)
 			}
-			if commands := commandLog(t, sdkConfig); len(commands) != 1 || !strings.Contains(commands[0], "run jobs list") {
-				t.Fatalf("stale authorization must not run a mutation: %v", commands)
+			if !slices.Equal(provider.calls, []string{"run jobs list"}) {
+				t.Fatalf("stale authorization must not run a mutation: %v", provider.calls)
 			}
 		})
 	}
 }
 
 func TestSchedulerCreateUsesOAuthAgainstExactRunJobsV2Endpoint(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
-	scriptResponseSequence(t, sdkConfig, "scheduler_jobs_list", `[]`, schedulerIdentityJSON())
-	scriptResponse(t, sdkConfig, "scheduler_jobs_create_http_ctrldb-test-wipe-schedule", `{}`, 0)
-	scriptResponse(t, sdkConfig, "scheduler_jobs_describe_ctrldb-test-wipe-schedule", schedulerJSON(schedulerV2URI, schedulerOAuth), 0)
+	provider := &runProvider{}
+	client := scriptedRunClient(t, provider)
 	observed, err := client.CreateSchedulerJob(context.Background(), validAuthorization(), validIntent(), desiredResources(), absentSchedulerObservation(), validSchedulerSpec())
 	if err != nil || !observed.Matches || observed.URI != schedulerV2URI || observed.OAuthAccount != runTestSA {
 		t.Fatalf("CreateSchedulerJob() = %+v, %v", observed, err)
 	}
-	commands := commandLog(t, sdkConfig)
-	list := "scheduler jobs list --location=us-central1 --filter=name=projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe-schedule --account=" +
-		runTestAccount + " --project=" + runTestProject + " --quiet --verbosity=error --format=" + schedulerIdentityFormat
-	want := "scheduler jobs create http ctrldb-test-wipe-schedule --location=us-central1 --schedule=0 20 * * * --time-zone=UTC --attempt-deadline=300s --max-retry-attempts=0 --uri=" +
-		schedulerV2URI + " --http-method=post --oauth-service-account-email=" + runTestSA + " --oauth-token-scope=" + CloudPlatformOAuthScope +
-		" --account=" + runTestAccount + " --project=" + runTestProject + " --quiet --verbosity=error --format=" + schedulerFormat
-	describe := "scheduler jobs describe ctrldb-test-wipe-schedule --location=us-central1 --account=" + runTestAccount + " --project=" + runTestProject +
-		" --quiet --verbosity=error --format=" + schedulerFormat
-	if !slices.Equal(commands, []string{list, want, list, describe}) {
-		t.Fatalf("argv = %q\nwant %q", commands, []string{list, want, list, describe})
+	want := []string{"scheduler jobs list", "scheduler jobs create", "scheduler jobs list", "scheduler jobs describe"}
+	if !slices.Equal(provider.calls, want) {
+		t.Fatalf("calls = %q\nwant %q", provider.calls, want)
 	}
-	if strings.Contains(commands[0], "oidc") || strings.Contains(commands[0], "/v1/") {
-		t.Fatalf("argv must not use OIDC or a v1 endpoint: %s", commands[0])
+	// The one write is the fixed trigger: an OAuth token for the wipe account
+	// against the exact Run Jobs v2 endpoint, no retries.
+	created := `{"name":"projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe-schedule","schedule":"0 20 * * *","timeZone":"UTC","attemptDeadline":"300s","retryConfig":{"retryCount":0},"httpTarget":{"uri":"` +
+		schedulerV2URI + `","httpMethod":"POST",` + schedulerOAuth + `}}`
+	if len(provider.bodies) != 1 || !sameIAMWriteJSON(provider.bodies[0], []byte(created)) {
+		t.Fatalf("create body = %q\nwant %s", provider.bodies, created)
+	}
+	if strings.Contains(string(provider.bodies[0]), "oidc") || strings.Contains(string(provider.bodies[0]), "/v1/") {
+		t.Fatalf("create must not use OIDC or a v1 endpoint: %s", provider.bodies[0])
 	}
 }
 
@@ -698,7 +851,9 @@ func TestSchedulerVerificationRejectsOIDCWrongEndpointOrForeignIdentity(t *testi
 		response string
 		kind     RunFailureKind
 	}{
-		"oidc token":         {schedulerJSON(schedulerV2URI, `"oidcToken":{"serviceAccountEmail":"`+runTestSA+`"}`), RunFailureSchema},
+		// The scheduler projection reads only the OAuth token, so an
+		// OIDC-authenticated trigger has no OAuth account and cannot verify.
+		"oidc token":         {schedulerJSON(schedulerV2URI, `"oidcToken":{"serviceAccountEmail":"`+runTestSA+`"}`), RunFailureVerification},
 		"v1 endpoint":        {schedulerJSON("https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/example-project/jobs/ctrldb-test-wipe:run", schedulerOAuth), RunFailureVerification},
 		"other region":       {schedulerJSON("https://run.googleapis.com/v2/projects/example-project/locations/us-east1/jobs/ctrldb-test-wipe:run", schedulerOAuth), RunFailureVerification},
 		"other project":      {schedulerJSON("https://run.googleapis.com/v2/projects/foreign-project-42/locations/us-central1/jobs/ctrldb-test-wipe:run", schedulerOAuth), RunFailureVerification},
@@ -709,17 +864,15 @@ func TestSchedulerVerificationRejectsOIDCWrongEndpointOrForeignIdentity(t *testi
 		"unknown state":      {strings.Replace(schedulerJSON(schedulerV2URI, schedulerOAuth), `"ENABLED"`, `"RUNNING"`, 1), RunFailureSchema},
 	}
 	for name, test := range tests {
-		client, sdkConfig := testRunClient(t)
-		scriptResponseSequence(t, sdkConfig, "scheduler_jobs_list", `[]`, schedulerIdentityJSON())
-		scriptResponse(t, sdkConfig, "scheduler_jobs_create_http_ctrldb-test-wipe-schedule", `{}`, 0)
-		scriptResponse(t, sdkConfig, "scheduler_jobs_describe_ctrldb-test-wipe-schedule", test.response, 0)
+		client := scriptedRunClient(t, &runProvider{schedulerAfterWrite: test.response})
 		_, err := client.CreateSchedulerJob(context.Background(), validAuthorization(), validIntent(), desiredResources(), absentSchedulerObservation(), validSchedulerSpec())
 		var failure *RunError
 		if !errors.As(err, &failure) || failure.Kind() != test.kind || failure.Mutation() != domain.MutationOccurred {
 			t.Fatalf("%s: CreateSchedulerJob() error = %v, want %s", name, err, test.kind)
 		}
 	}
-	client, sdkConfig := testRunClient(t)
+	provider := &runProvider{}
+	client := scriptedRunClient(t, provider)
 	spec := validSchedulerSpec()
 	spec.ServiceAccount = "ctrldb-test-wipe@foreign-project-42.iam.gserviceaccount.com"
 	_, err := client.CreateSchedulerJob(context.Background(), validAuthorization(), validIntent(), desiredResources(), absentSchedulerObservation(), spec)
@@ -732,64 +885,59 @@ func TestSchedulerVerificationRejectsOIDCWrongEndpointOrForeignIdentity(t *testi
 	if _, err := client.DescribeSchedulerJob(context.Background(), validAuthorization(), validIntent(), resources, validSchedulerSpec()); !errors.As(err, &failure) || failure.Kind() != RunFailureUnauthorized {
 		t.Fatalf("parent mismatch error = %v", err)
 	}
-	if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-		t.Fatalf("no process may run for a rejected scheduler spec: %v", commands)
-	}
+	provider.requireNoCalls(t, "a rejected scheduler spec")
 }
 
 func TestSchedulerCreateRequiresSealedFreshAbsence(t *testing.T) {
 	spec := validSchedulerSpec()
 
 	t.Run("tampered observation", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
+		provider := &runProvider{}
+		client := scriptedRunClient(t, provider)
 		before := absentSchedulerObservation()
 		before.Name = "other"
 		var failure *RunError
 		if _, err := client.CreateSchedulerJob(context.Background(), validAuthorization(), validIntent(), desiredResources(), before, spec); !errors.As(err, &failure) || failure.Kind() != RunFailureUnsealed {
 			t.Fatalf("tampered observation error = %v", err)
 		}
-		if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-			t.Fatalf("tampered observation ran a process: %v", commands)
-		}
+		provider.requireNoCalls(t, "tampered observation")
 	})
 
 	t.Run("tampered match result", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
+		provider := &runProvider{}
+		client := scriptedRunClient(t, provider)
 		before := absentSchedulerObservation()
 		before.Matches = !before.Matches
 		var failure *RunError
 		if _, err := client.CreateSchedulerJob(context.Background(), validAuthorization(), validIntent(), desiredResources(), before, spec); !errors.As(err, &failure) || failure.Kind() != RunFailureUnsealed {
 			t.Fatalf("tampered match result error = %v", err)
 		}
-		if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-			t.Fatalf("tampered match result ran a process: %v", commands)
-		}
+		provider.requireNoCalls(t, "tampered match result")
 	})
 
 	t.Run("preexisting job", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
-		scriptResponse(t, sdkConfig, "scheduler_jobs_list", schedulerIdentityJSON(), 0)
-		scriptResponse(t, sdkConfig, "scheduler_jobs_describe_ctrldb-test-wipe-schedule", schedulerJSON(schedulerV2URI, schedulerOAuth), 0)
+		provider := &runProvider{scheduler: schedulerJSON(schedulerV2URI, schedulerOAuth)}
+		client := scriptedRunClient(t, provider)
 		var failure *RunError
 		if _, err := client.CreateSchedulerJob(context.Background(), validAuthorization(), validIntent(), desiredResources(), absentSchedulerObservation(), spec); !errors.As(err, &failure) || failure.Kind() != RunFailureDrift {
 			t.Fatalf("preexisting job error = %v", err)
 		}
-		for _, command := range commandLog(t, sdkConfig) {
-			if strings.Contains(command, " jobs create ") {
-				t.Fatalf("preexisting scheduler was mutated: %v", commandLog(t, sdkConfig))
-			}
+		if !slices.Equal(provider.calls, []string{"scheduler jobs list", "scheduler jobs describe"}) {
+			t.Fatalf("preexisting scheduler was mutated: %v", provider.calls)
 		}
 	})
 
 	t.Run("ambiguous create", func(t *testing.T) {
-		client, sdkConfig := testRunClient(t)
-		scriptResponseSequence(t, sdkConfig, "scheduler_jobs_list", `[]`, schedulerIdentityJSON())
-		scriptResponse(t, sdkConfig, "scheduler_jobs_create_http_ctrldb-test-wipe-schedule", "provider diagnostic", 1)
-		scriptResponse(t, sdkConfig, "scheduler_jobs_describe_ctrldb-test-wipe-schedule", schedulerJSON(schedulerV2URI, schedulerOAuth), 0)
+		// The provider creates the trigger but answers the create with an error.
+		provider := &runProvider{writeStatus: http.StatusInternalServerError}
+		client := scriptedRunClient(t, provider)
 		observed, err := client.CreateSchedulerJob(context.Background(), validAuthorization(), validIntent(), desiredResources(), absentSchedulerObservation(), spec)
 		var failure *RunError
 		if !errors.As(err, &failure) || failure.Kind() != RunFailureProcess || failure.Mutation() != domain.MutationUnknown || !observed.Present || !observed.Matches {
 			t.Fatalf("ambiguous create = %+v, %v", observed, err)
+		}
+		if strings.Count(strings.Join(provider.calls, "\n"), "scheduler jobs create") != 1 {
+			t.Fatalf("ambiguous create was retried: %v", provider.calls)
 		}
 	})
 }
@@ -848,7 +996,8 @@ func wipeSelection(t *testing.T, project string) cleanup.Selection {
 }
 
 func TestWipeDeleterRefusesSealedDeletionsWithoutAnyProcess(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
+	cloud := &wipeComputeFake{t: t, pages: map[string]map[string]string{}}
+	client := wipeGoClient(t, cloud, newWipeMetadataFake())
 	selection := wipeSelection(t, runTestProject)
 	if len(selection.Deletions) != 4 {
 		t.Fatal("fixture must cover instances, zonal and regional disks, and firewalls")
@@ -862,13 +1011,14 @@ func TestWipeDeleterRefusesSealedDeletionsWithoutAnyProcess(t *testing.T) {
 			t.Fatalf("sealed deletion must be blocked: %v", err)
 		}
 	}
-	if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-		t.Fatalf("blocked deletion invoked provider: %v", commands)
+	if cloud.calls != 0 {
+		t.Fatalf("blocked deletion invoked provider: %d requests", cloud.calls)
 	}
 }
 
 func TestWipeDeleterStillRejectsUnsealedAndForeignRequests(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
+	cloud := &wipeComputeFake{t: t, pages: map[string]map[string]string{}}
+	client := wipeGoClient(t, cloud, newWipeMetadataFake())
 	deleter := client.WipeDeleter()
 	selection := wipeSelection(t, runTestProject)
 	var failure *RunError
@@ -893,8 +1043,8 @@ func TestWipeDeleterStillRejectsUnsealedAndForeignRequests(t *testing.T) {
 	if err := deleter.Delete(missingContext, selection.Deletions[0]); !errors.As(err, &failure) || failure.Kind() != RunFailureInvalid {
 		t.Fatalf("nil context error = %v", err)
 	}
-	if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-		t.Fatalf("rejected deletion invoked provider: %v", commands)
+	if cloud.calls != 0 {
+		t.Fatalf("rejected deletion invoked provider: %d requests", cloud.calls)
 	}
 }
 
@@ -903,16 +1053,6 @@ const (
 	wipeDisksJSON     = `[{"name":"ctrldb-test-run-0a1b-node","id":"2001","zone":"https://compute.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a","creationTimestamp":"2026-09-09T05:00:00.000-07:00","labels":{"managed-by":"ctrldb","environment":"disposable","purpose":"test","run-id":"run-0a1b"},"users":["https://compute.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/instances/ctrldb-test-run-0a1b-node"]}]`
 	wipeFirewallsJSON = `[{"name":"ctrldb-test-iap-ssh","id":"3001","creationTimestamp":"2026-09-01T00:00:00.000Z","description":"ctrldb:permanent"},{"name":"default-allow-internal","id":"3002","creationTimestamp":"2024-01-01T00:00:00.000Z"}]`
 )
-
-func scriptInventory(t *testing.T, sdkConfig string) {
-	t.Helper()
-	scriptResponse(t, sdkConfig, "compute_instances_list", wipeInstancesJSON, 0)
-	scriptResponse(t, sdkConfig, "compute_disks_list", wipeDisksJSON, 0)
-	scriptResponse(t, sdkConfig, "compute_firewall-rules_list", wipeFirewallsJSON, 0)
-	scriptResponse(t, sdkConfig, "compute_snapshots_list", `[{"name":"prod-nightly-1"}]`, 0)
-	scriptResponse(t, sdkConfig, "compute_addresses_list", `[]`, 0)
-	scriptResponse(t, sdkConfig, "compute_resource-policies_list", `[]`, 0)
-}
 
 func reversedJSONArray(t *testing.T, value string) string {
 	t.Helper()
@@ -929,14 +1069,17 @@ func reversedJSONArray(t *testing.T, value string) string {
 }
 
 func TestObserveWipeInventoryIsExhaustiveTypedAndDeterministic(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
-	scriptInventory(t, sdkConfig)
+	base := "/compute/v1/projects/" + runTestProject
+	pages := wipeComputePages()
+	cloud := &wipeComputeFake{t: t, pages: pages}
+	client := wipeGoClient(t, cloud, newWipeMetadataFake())
 	first, err := client.ObserveWipeInventory(context.Background())
 	if err != nil {
 		t.Fatalf("ObserveWipeInventory() error = %v", err)
 	}
-	scriptResponse(t, sdkConfig, "compute_instances_list", reversedJSONArray(t, wipeInstancesJSON), 0)
-	scriptResponse(t, sdkConfig, "compute_firewall-rules_list", reversedJSONArray(t, wipeFirewallsJSON), 0)
+	// The same resources listed in another order give the same revision.
+	pages[base+"/aggregated/instances"] = map[string]string{"": wipeAggregated("instances", reversedJSONArray(t, wipeInstancesJSON), "")}
+	pages[base+"/global/firewalls"] = map[string]string{"": `{"items":` + reversedJSONArray(t, wipeFirewallsJSON) + `}`}
 	second, err := client.ObserveWipeInventory(context.Background())
 	if err != nil || first.Revision != second.Revision {
 		t.Fatalf("inventory revision changed: %v", err)
@@ -959,17 +1102,18 @@ func TestObserveWipeInventoryIsExhaustiveTypedAndDeterministic(t *testing.T) {
 	if first.ValidUntil.Sub(first.ObservedAt) != cleanup.MaxInventoryLifetime {
 		t.Fatalf("window = %v..%v", first.ObservedAt, first.ValidUntil)
 	}
-	for _, command := range commandLog(t, sdkConfig) {
-		if !strings.Contains(command, " list ") || !strings.Contains(command, "--account="+runTestAccount) || !strings.Contains(command, "--project="+runTestProject) {
-			t.Fatalf("inventory command is not an explicit read-only list: %s", command)
-		}
+	// Every page of all six listings, read only (the fake admits only GETs
+	// under the wipe identity): seven requests, then six.
+	if cloud.calls != 13 {
+		t.Fatalf("inventory requests = %d", cloud.calls)
 	}
 }
 
 func TestObserveWipeInventoryFailsWholeInventoryOnAnyMissingOrUnsupportedSource(t *testing.T) {
-	client, sdkConfig := testRunClient(t)
-	scriptInventory(t, sdkConfig)
-	scriptResponse(t, sdkConfig, "compute_snapshots_list", `[{"name":"ctrldb-test-run-0a1b-snap"}]`, 0)
+	base := "/compute/v1/projects/" + runTestProject
+	pages := wipeComputePages()
+	pages[base+"/global/snapshots"][""] = strings.ReplaceAll(pages[base+"/global/snapshots"][""], "prod-nightly-1", "ctrldb-test-run-0a1b-snap")
+	client := wipeGoClient(t, &wipeComputeFake{t: t, pages: pages}, newWipeMetadataFake())
 	inventory, err := client.ObserveWipeInventory(context.Background())
 	if err != nil || len(inventory.Unsupported) != 1 {
 		t.Fatalf("unsupported snapshot must be surfaced: %+v, %v", inventory.Unsupported, err)
@@ -978,34 +1122,35 @@ func TestObserveWipeInventoryFailsWholeInventoryOnAnyMissingOrUnsupportedSource(
 		t.Fatalf("selector must refuse an inventory with an unsupported test resource: %v", err)
 	}
 
-	for name, mutate := range map[string]func(){
-		"missing disks page": func() { scriptResponse(t, sdkConfig, "compute_disks_list", "", 1) },
-		"malformed":          func() { scriptResponse(t, sdkConfig, "compute_disks_list", `[{"name":`, 0) },
-		"unknown field": func() {
-			scriptResponse(t, sdkConfig, "compute_disks_list", `[{"name":"d","zone":"z","creationTimestamp":"2026-09-09T05:00:00.000Z","labels":{},"users":[],"sizeGb":"10"}]`, 0)
+	zone := "https://compute.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a"
+	for name, mutate := range map[string]func(map[string]map[string]string){
+		"missing disks page": func(p map[string]map[string]string) { p[base+"/aggregated/disks"][""] = "status:503" },
+		"malformed": func(p map[string]map[string]string) {
+			p[base+"/aggregated/disks"][""] = `{"items":{"zones/us-central1-a":{"disks":[{"name":`
 		},
-		"cross-project zone": func() {
-			scriptResponse(t, sdkConfig, "compute_disks_list", `[{"name":"d","zone":"https://compute.googleapis.com/compute/v1/projects/foreign-project-42/zones/us-central1-a","creationTimestamp":"2026-09-09T05:00:00.000Z","labels":{},"users":[]}]`, 0)
+		"unknown field": func(p map[string]map[string]string) {
+			p[base+"/aggregated/disks"][""] = wipeAggregated("disks", `[{"name":"d","zone":"`+zone+`","creationTimestamp":"2026-09-09T05:00:00.000Z","labels":{},"users":[],"sizeGb":"10"}]`, "")
 		},
-		"bad timestamp": func() {
-			scriptResponse(t, sdkConfig, "compute_disks_list", `[{"name":"d","zone":"https://compute.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a","creationTimestamp":"yesterday","labels":{},"users":[]}]`, 0)
+		"cross-project zone": func(p map[string]map[string]string) {
+			p[base+"/aggregated/disks"][""] = wipeAggregated("disks", `[{"name":"d","zone":"https://compute.googleapis.com/compute/v1/projects/foreign-project-42/zones/us-central1-a","creationTimestamp":"2026-09-09T05:00:00.000Z","labels":{},"users":[]}]`, "")
 		},
-		"foreign attached disk": func() {
-			foreign := strings.Replace(wipeInstancesJSON,
+		"bad timestamp": func(p map[string]map[string]string) {
+			p[base+"/aggregated/disks"][""] = wipeAggregated("disks", `[{"name":"d","zone":"`+zone+`","creationTimestamp":"yesterday","labels":{},"users":[]}]`, "")
+		},
+		"foreign attached disk": func(p map[string]map[string]string) {
+			p[base+"/aggregated/instances"][""] = strings.Replace(p[base+"/aggregated/instances"][""],
 				"projects/example-project/zones/us-central1-a/disks/ctrldb-test-run-0a1b-node",
 				"projects/foreign-project-42/zones/us-central1-a/disks/ctrldb-test-run-0a1b-node", 1)
-			scriptResponse(t, sdkConfig, "compute_instances_list", foreign, 0)
 		},
-		"foreign disk user": func() {
-			foreign := strings.Replace(wipeDisksJSON,
+		"foreign disk user": func(p map[string]map[string]string) {
+			p[base+"/aggregated/disks"][""] = wipeAggregated("disks", strings.Replace(wipeDisksJSON,
 				"projects/example-project/zones/us-central1-a/instances/ctrldb-test-run-0a1b-node",
-				"projects/foreign-project-42/zones/us-central1-a/instances/ctrldb-test-run-0a1b-node", 1)
-			scriptResponse(t, sdkConfig, "compute_disks_list", foreign, 0)
+				"projects/foreign-project-42/zones/us-central1-a/instances/ctrldb-test-run-0a1b-node", 1), "")
 		},
 	} {
-		client, sdkConfig = testRunClient(t)
-		scriptInventory(t, sdkConfig)
-		mutate()
+		pages := wipeComputePages()
+		mutate(pages)
+		client := wipeGoClient(t, &wipeComputeFake{t: t, pages: pages}, newWipeMetadataFake())
 		if _, err := client.ObserveWipeInventory(context.Background()); !errors.Is(err, ErrRunRejected) {
 			t.Fatalf("%s: ObserveWipeInventory() error = %v", name, err)
 		}
@@ -1013,14 +1158,14 @@ func TestObserveWipeInventoryFailsWholeInventoryOnAnyMissingOrUnsupportedSource(
 }
 
 func TestObserveWipeInventoryRejectsNonUTCClockBeforeAnyRead(t *testing.T) {
-	client, sdkConfig := testRunClientWithClock(t, func() time.Time {
-		return runTestNow.In(time.FixedZone("non-utc", 3600))
-	})
+	cloud := &wipeComputeFake{t: t, pages: wipeComputePages()}
+	client := wipeGoClient(t, cloud, newWipeMetadataFake())
+	client.clock = func() time.Time { return runTestNow.In(time.FixedZone("non-utc", 3600)) }
 	var failure *RunError
 	if _, err := client.ObserveWipeInventory(context.Background()); !errors.As(err, &failure) || failure.Kind() != RunFailureInvalid {
 		t.Fatalf("ObserveWipeInventory() error = %v", err)
 	}
-	if commands := commandLog(t, sdkConfig); len(commands) != 0 {
-		t.Fatalf("invalid clock ran inventory commands: %v", commands)
+	if cloud.calls != 0 {
+		t.Fatalf("invalid clock ran inventory reads: %d", cloud.calls)
 	}
 }

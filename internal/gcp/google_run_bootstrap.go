@@ -219,6 +219,14 @@ func (t *googleRunGuardHTTP) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	t.status = res.StatusCode
 	if res.StatusCode == http.StatusOK {
+		// The generated decoder matches keys case-insensitively and the
+		// projection keeps exact keys, so a document with a case-folded
+		// duplicate key would be read two ways. Refuse it before either.
+		inspect := json.NewDecoder(bytes.NewReader(raw))
+		inspect.UseNumber()
+		if inspectFoldedNetworkJSON(inspect) != nil {
+			return nil, errGoogleRunBootstrap
+		}
 		t.raw = bytes.Clone(raw)
 	}
 	res.Body = io.NopCloser(bytes.NewReader(raw))

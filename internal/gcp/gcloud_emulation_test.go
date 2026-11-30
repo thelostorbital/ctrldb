@@ -1292,6 +1292,14 @@ func (e *gcloudEmulation) register() {
 	})
 	e.route(http.MethodGet, "secretmanager.googleapis.com", `/v1/projects/([a-z0-9-]+)/secrets`, fixedArgv("secrets", "list"), gcloudItems("secrets"))
 	e.route(http.MethodGet, "[a-z0-9-]+-run.googleapis.com", `/apis/run.googleapis.com/v1/namespaces/([a-z0-9-]+)/jobs`, fixedArgv("run", "jobs", "list"), gcloudItems("items"))
+	// The executions of one job (bootstrap activity): the regional host names
+	// the region and the label selector names the job, as the legacy
+	// `run jobs executions list --region --job` did.
+	e.route(http.MethodGet, "[a-z0-9-]+-run.googleapis.com", `/apis/run.googleapis.com/v1/namespaces/([a-z0-9-]+)/executions`, func(m []string, r *http.Request) []string {
+		region, _, _ := strings.Cut(r.URL.Host, "-run.")
+		job := strings.TrimPrefix(r.URL.Query().Get("labelSelector"), "run.googleapis.com/job = ")
+		return []string{"run", "jobs", "executions", "list", "--region=" + region, "--job=" + job, "--project=" + m[1]}
+	}, gcloudItems("items"))
 	e.route(http.MethodGet, "cloudscheduler.googleapis.com", `/v1/projects/([a-z0-9-]+)/locations/([a-z0-9-]+)/jobs`, fixedArgv("scheduler", "jobs", "list"), gcloudItems("jobs"))
 	e.route(http.MethodGet, "cloudscheduler.googleapis.com", `/v1/projects/([a-z0-9-]+)/locations`, fixedArgv("scheduler", "locations", "list", "--format=json(locationId)"), gcloudItems("locations"))
 	e.route(http.MethodGet, "cloudscheduler.googleapis.com", `/v1/projects/([a-z0-9-]+)/locations/([a-z0-9-]+)/jobs/([A-Za-z0-9_-]+)`, func(m []string, _ *http.Request) []string {

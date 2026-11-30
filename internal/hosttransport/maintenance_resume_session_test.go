@@ -42,7 +42,7 @@ func TestMaintenanceResumeSSHCompletesPendingSequence(t *testing.T) {
 			if err != nil || challenge.Schema != "HostMaintenanceResumeChallengeV1" {
 				t.Fatal("wrong challenge", err)
 			}
-			if command := <-peer.command; !strings.HasPrefix(command, "/usr/bin/python3 -I -c ") ||
+			if command := <-peer.command; !strings.Contains(command, "/ctrldb-agent control-read --target ") ||
 				!strings.HasSuffix(command, "/ctrldb-agent run-maintenance-resume-session --stack "+access.Stack+" --session-key-sha256 "+access.SessionKeySHA256) {
 				t.Fatal("wrong recovery SSH command")
 			}

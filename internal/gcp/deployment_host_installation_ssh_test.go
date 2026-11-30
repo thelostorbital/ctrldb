@@ -8,7 +8,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -408,21 +407,22 @@ func serveHostInstallation(raw net.Conn, cfg *ssh.ServerConfig, f *deploymentHos
 	args := strings.Fields(command.Command)
 	var response any
 	if pass == 0 {
-		if len(args) < 8 || len(payload) < 8 || binary.BigEndian.Uint64(payload[:8]) != uint64(len(f.Executable)) || !bytes.Equal(payload[8:], append(bytes.Clone(f.Executable), f.Archive...)) {
+		// The fixed loader reads exactly the executable; the archive follows.
+		loader := slices.Index(args, "ctrldb-bootstrap-loader")
+		if loader < 0 || loader+2 >= len(args) || args[loader+1] != strconv.Itoa(len(f.Executable)) || !bytes.Equal(payload, append(bytes.Clone(f.Executable), f.Archive...)) {
 			return errors.New("wrong transferred payload")
 		}
-		values := args[len(args)-8:]
-		expiry, err := time.Parse(time.RFC3339, values[4])
-		if err != nil || values[0] != f.Review.BootstrapSHA256 || values[1] != f.Review.BundleSHA256 {
+		expiry, err := time.Parse(time.RFC3339, fixtureFlag(args, "--expires-at"))
+		if err != nil || args[loader+2] != f.Review.BootstrapSHA256 || fixtureFlag(args, "--approved-digest") != f.Review.BundleSHA256 {
 			return errors.New("wrong installer arguments")
 		}
-		*receipt = hosttransport.BootstrapReceipt{Schema: "BootstrapResultV1", State: "installed", Operation: values[3], Stack: values[2], Digest: values[1], Created: true, ActivationPossible: true, Activated: true, RecordedAt: time.Now().UTC(), ExpiresAt: expiry}
+		*receipt = hosttransport.BootstrapReceipt{Schema: "BootstrapResultV1", State: "installed", Operation: fixtureFlag(args, "--operation-id"), Stack: fixtureFlag(args, "--stack-name"), Digest: fixtureFlag(args, "--approved-digest"), Created: true, ActivationPossible: true, Activated: true, RecordedAt: time.Now().UTC(), ExpiresAt: expiry}
 		response = *receipt
 	} else {
-		if len(args) < 6 || len(payload) != 0 {
+		if len(args) < 6 || len(payload) != 0 || !strings.Contains(command.Command, "/ctrldb-agent verify-installation --stack ") {
 			return errors.New("unexpected verification input")
 		}
-		values := args[len(args)-6:]
+		values := []string{fixtureFlag(args, "--bundle-sha256"), fixtureFlag(args, "--key-sha256"), fixtureFlag(args, "--signature-sha256"), fixtureFlag(args, "--result-sha256"), fixtureFlag(args, "--operation-id"), filepath.Base(fixtureFlag(args, "--stack"))}
 		saved, _ := json.Marshal(receipt)
 		want := []string{f.Review.BundleSHA256, f.Review.ReleaseKeySHA256, f.Review.SignatureSHA256, backupHash(saved), receipt.Operation, receipt.Stack}
 		if !slices.Equal(values, want) {
@@ -444,18 +444,26 @@ func serveHostInstallation(raw net.Conn, cfg *ssh.ServerConfig, f *deploymentHos
 var errFixtureControlRead = errors.New("fixture denied exact control-object read")
 
 // The provider fixture verifies the exact production preflight and its custody
-// target before it simulates any host command. Python behavior is tested with
-// the embedded script separately; this fixture never claims a real GCS read.
+// target before it simulates any host command. The host-side Go check is
+// tested in hostoperation; this fixture never claims a real GCS read. After
+// installation the installed agent runs the check as a command prefix; before
+// installation the pinned ctrldb-bootstrap receives it as its final flag.
 func fixtureControlRead(command string, permissions *ssh.Permissions) (string, error) {
-	program, err := os.ReadFile("../hosttransport/control_read.py")
-	if err != nil {
-		return "", err
+	var encoded, suffix string
+	var ok bool
+	if strings.HasPrefix(command, "/usr/bin/sudo -n -- /bin/sh -c '") {
+		cut := strings.LastIndex(command, " --control-read ")
+		if cut < 0 || strings.Contains(command[cut+len(" --control-read "):], " ") {
+			return "", errors.New("missing exact control preflight")
+		}
+		encoded, suffix, ok = command[cut+len(" --control-read "):], command[:cut], true
+	} else {
+		agent, rest, found := strings.Cut(command, " control-read --target ")
+		if !found || !strings.HasPrefix(agent, "/usr/bin/sudo -n -- /opt/") || !strings.HasSuffix(agent, "/ctrldb-agent") || strings.Contains(agent, " && ") {
+			return "", errors.New("missing exact control preflight")
+		}
+		encoded, suffix, ok = strings.Cut(rest, " && ")
 	}
-	prefix := `/usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(program) + `"))' `
-	if !strings.HasPrefix(command, prefix) {
-		return "", errors.New("missing exact control preflight")
-	}
-	encoded, suffix, ok := strings.Cut(strings.TrimPrefix(command, prefix), " && ")
 	raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
 	var target hosttransport.ControlReadTarget
 	if !ok || suffix == "" || err != nil || json.Unmarshal(raw, &target) != nil || !target.Valid() {
@@ -474,4 +482,18 @@ func fixtureControlRead(command string, permissions *ssh.Permissions) (string, e
 		}
 	}
 	return suffix, nil
+}
+
+// fixtureFlag returns the value after the only occurrence of name.
+func fixtureFlag(fields []string, name string) string {
+	value := ""
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == name {
+			if value != "" {
+				return ""
+			}
+			value = fields[i+1]
+		}
+	}
+	return value
 }

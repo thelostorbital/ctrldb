@@ -6,7 +6,6 @@ package hosttransport
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ func TestObserveGuestIdentity(t *testing.T) {
 	for _, mode := range []string{"zonal", "global", "project", "zone", "id", "instance", "address", "hostname", "duplicate", "overflow", "exit", "expired", "host-key"} {
 		t.Run(mode, func(t *testing.T) {
 			reply := func(command string) ([]byte, uint32) {
-				expected := `/usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(guestIdentityProgram) + `"))'`
+				expected := "/usr/bin/sudo -n -- /opt/ctrldb-test/.release-" + strings.Repeat("a", 64) + "/ctrldb-agent guest-identity"
 				if command != expected {
 					t.Error("unexpected identity command")
 				}

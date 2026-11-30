@@ -12,7 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/binary"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -20,6 +20,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -182,8 +183,7 @@ func bootstrapSSH(t *testing.T, digest string, mode string, reply ...func(string
 		}
 		if strings.HasPrefix(mode, "verify-") {
 			args := strings.Fields(command.Command)
-			values := args[len(args)-6:]
-			result := BootstrapVerification{"HostInstallationVerificationV1", values[0], values[1], values[2], values[3], 3, strings.Repeat("e", 64)}
+			result := BootstrapVerification{"HostInstallationVerificationV1", commandFlag(args, "--bundle-sha256"), commandFlag(args, "--key-sha256"), commandFlag(args, "--signature-sha256"), commandFlag(args, "--result-sha256"), 3, strings.Repeat("e", 64)}
 			if mode == "verify-wrong-hash" {
 				result.ResultSHA256 = strings.Repeat("f", 64)
 			}
@@ -271,11 +271,12 @@ func TestBootstrapTransfersVerifiedBytesAndRecordsExactOutcome(t *testing.T) {
 		t.Fatal("bootstrap failed", err, outcome, journal)
 	}
 	got := <-payload
-	if binary.BigEndian.Uint64(got[:8]) != uint64(len(program)) || !bytes.Equal(got[8:8+len(program)], program) || !bytes.Equal(got[8+len(program):], archive) {
+	if !bytes.Equal(got, append(bytes.Clone(program), archive...)) {
 		t.Fatal("upload framing differs")
 	}
 	command := <-commands
-	if !strings.HasPrefix(command, "/usr/bin/sudo -n -- /usr/bin/python3 -I -c '") || !strings.HasSuffix(command, " example-project us-central1-a 12345") || journal.intent.ReceiverSHA256 != bootstrapDigest(bootstrapReceiver) || journal.intent.ArchiveSHA256 != bootstrapDigest(archive) {
+	want := "/usr/bin/sudo -n -- /bin/sh -c '" + bootstrapLoader + "' ctrldb-bootstrap-loader " + strconv.Itoa(len(program)) + " " + r.BootstrapSHA256 + " install --approved-digest " + digest + " --stack-name ctrldb-test --operation-id " + r.OperationID + " --expires-at " + r.SSH.ExpiresAt.Format(time.RFC3339) + " --project example-project --zone us-central1-a --instance-id 12345"
+	if command != want || journal.intent.ReceiverSHA256 != bootstrapDigest([]byte(bootstrapLoader)) || journal.intent.ArchiveSHA256 != bootstrapDigest(archive) {
 		t.Fatal("unbound dispatch")
 	}
 }
@@ -497,5 +498,93 @@ func TestBootstrapRefusalRequiresCanonicalExactScope(t *testing.T) {
 				t.Fatal("unproven refusal admitted")
 			}
 		})
+	}
+}
+
+// commandFlag returns the value after the only occurrence of name.
+func commandFlag(fields []string, name string) string {
+	value := ""
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == name {
+			if value != "" {
+				return ""
+			}
+			value = fields[i+1]
+		}
+	}
+	return value
+}
+
+// Before installation no agent exists: the reviewed control-object read is
+// carried to the pinned ctrldb-bootstrap, never as an installed-agent prefix.
+func TestBootstrapCarriesControlReadToPinnedInstaller(t *testing.T) {
+	for _, mode := range []string{"ok", "foreign-project", "foreign-zone", "foreign-instance"} {
+		t.Run(mode, func(t *testing.T) {
+			program, archive, key, digest := bootstrapPayload(t)
+			conn, r, _, commands := bootstrapSSH(t, digest, "ok")
+			r.BootstrapSHA256 = bootstrapDigest(program)
+			target := controlTarget()
+			target.Control.Project, target.InstanceID, target.Zone = r.Project, r.InstanceID, r.Zone
+			target.ServiceAccount = "example-host@" + r.Project + ".iam.gserviceaccount.com"
+			switch mode {
+			case "foreign-project":
+				target.Control.Project = "other-project"
+				target.ServiceAccount = "example-host@other-project.iam.gserviceaccount.com"
+			case "foreign-zone":
+				target.Zone = "us-central1-b"
+			case "foreign-instance":
+				target.InstanceID = "54321"
+			}
+			r.SSH.ControlRead = &target
+			journal := &bootstrapJournal{}
+			_, err := InstallBootstrap(context.Background(), conn, r, program, archive, key, journal)
+			if mode != "ok" {
+				if err == nil || journal.before != 0 {
+					t.Fatal("foreign control target admitted")
+				}
+				select {
+				case <-commands:
+					t.Fatal("foreign control target dispatched")
+				default:
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			command := <-commands
+			encoded, _ := json.Marshal(target)
+			if !strings.HasPrefix(command, "/usr/bin/sudo -n -- /bin/sh -c '") || strings.Contains(command, "ctrldb-agent") || !strings.HasSuffix(command, " --instance-id 12345 --control-read "+base64.StdEncoding.EncodeToString(encoded)) {
+				t.Fatal("control-object read not bound to the pinned installer")
+			}
+		})
+	}
+}
+
+// The loader is a fixed, reviewable program: quoted verbatim, absolute tool
+// paths, the upload unlinked before the digest check, and execution only of
+// the checked descriptor after the check.
+func TestBootstrapLoaderIsFixedAndChecksBeforeExecution(t *testing.T) {
+	if strings.Contains(bootstrapLoader, "'") || strings.Contains(bootstrapLoader, "python") {
+		t.Fatal("loader cannot be quoted verbatim or names an interpreter")
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(bootstrapLoader, "\n"), "\n") {
+		for _, word := range strings.Fields(line) {
+			if strings.HasPrefix(word, "/") && !strings.HasPrefix(word, "/usr/bin/") && !strings.HasPrefix(word, "/tmp/ctrldb-bootstrap.") && word != "/proc/self/fd/3" {
+				t.Fatal("loader uses an unexpected absolute path", word)
+			}
+		}
+	}
+	order := []string{"set -eu\n", "umask 077\n", "/usr/bin/head -c \"$1\"", "exec 3<\"$d/x\"", "/usr/bin/rm -rf -- \"$d\"\n", "/usr/bin/sha256sum <&3)\" = \"$2  -\" ]", "shift 2\n", "exec /proc/self/fd/3 \"$@\"\n"}
+	at := 0
+	for _, step := range order {
+		next := strings.Index(bootstrapLoader[at:], step)
+		if next < 0 {
+			t.Fatal("loader step missing or out of order", step)
+		}
+		at += next + len(step)
+	}
+	if bootstrapLoader[at:] != "" || strings.Count(bootstrapLoader, "exec ") != 2 {
+		t.Fatal("loader executes anything else")
 	}
 }

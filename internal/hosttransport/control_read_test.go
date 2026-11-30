@@ -67,7 +67,7 @@ func TestControlReadBindsCommandToExactTarget(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("missing command")
 	}
-	prefix := `/usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(controlReadProgram) + `"))' `
+	prefix := "/usr/bin/sudo -n -- " + request.Stack + "/.release-" + request.ReleaseSHA256 + "/ctrldb-agent control-read --target "
 	if !strings.HasPrefix(command, prefix) {
 		t.Fatal("missing fixed preflight")
 	}
@@ -78,7 +78,8 @@ func TestControlReadBindsCommandToExactTarget(t *testing.T) {
 		t.Fatal("preflight target or command changed")
 	}
 	target.Control.BucketGeneration = "54321"
-	changed, err := controlReadCommand(target, suffix)
+	request.ControlRead = &target
+	changed, err := controlReadCommand(request, suffix)
 	if err != nil || changed == command {
 		t.Fatal("replacement target kept command identity")
 	}

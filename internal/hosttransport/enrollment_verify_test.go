@@ -93,7 +93,8 @@ func TestEnrollmentReadbackRequiresExactIndependentEvidence(t *testing.T) {
 				t.Fatal("readback uploaded input")
 			}
 			command := <-commands
-			if !strings.Contains(command, "/usr/bin/python3 -I") || !strings.HasSuffix(command, " ctrldb-test "+r.SSH.SessionKeySHA256+" "+receipt.InputSHA256+" "+bootstrapDigest(result)) {
+			want := "/usr/bin/sudo -n -- " + r.SSH.Stack + "/.release-" + r.SSH.ReleaseSHA256 + "/ctrldb-agent verify-enrollment --stack " + r.SSH.Stack + " --session-key-sha256 " + r.SSH.SessionKeySHA256 + " --input-sha256 " + receipt.InputSHA256 + " --result-sha256 " + bootstrapDigest(result)
+			if command != want {
 				t.Fatal("unscoped command")
 			}
 		})

@@ -147,7 +147,7 @@ func TestMaintenanceAdmissionTransportUsesFixedCommandAndChecksOriginalReply(t *
 			}
 			command := <-commands
 			expected := "/ctrldb-agent inspect-maintenance-admission --stack " + access.SSH.Stack + " --session-key-sha256 " + pin
-			if !strings.HasSuffix(command, expected) || !strings.HasPrefix(command, "/usr/bin/python3 -I -c ") {
+			if !strings.HasSuffix(command, expected) || !strings.Contains(command, "/ctrldb-agent control-read --target ") {
 				// The permission preamble is base64 encoded; suffix is fixed.
 				t.Fatal("unexpected remote command")
 			}

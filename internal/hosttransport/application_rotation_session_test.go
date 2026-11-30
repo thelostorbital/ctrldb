@@ -301,7 +301,7 @@ func TestApplicationRotationSSHSessionCompletesBoundSequenceAndSignedFinish(t *t
 				t.Fatal(err)
 			}
 			expected := "/ctrldb-agent run-application-rotation-session --stack " + access.Stack + " --session-key-sha256 " + access.SessionKeySHA256
-			if command := <-peer.command; !strings.HasSuffix(command, expected) || !strings.HasPrefix(command, "/usr/bin/python3 -I -c ") {
+			if command := <-peer.command; !strings.HasSuffix(command, expected) || !strings.Contains(command, "/ctrldb-agent control-read --target ") {
 				t.Fatal("wrong rotation SSH command")
 			}
 			for _, kind := range []string{"begin", "recovery", "controller-evidence", "revalidate", "finish"} {

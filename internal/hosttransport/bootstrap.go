@@ -7,9 +7,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	_ "embed"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,14 +15,41 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
-//go:embed bootstrap.py
-var bootstrapReceiver []byte
+// bootstrapLoader is the fixed pre-installation receiver. A stock image has no
+// CtrlDB program before installation, so this POSIX sh loader (dash and GNU
+// coreutils, absolute paths, no interpolation) only moves the pinned
+// ctrldb-bootstrap executable from stdin into a private, already unlinked
+// file, checks its SHA-256, and executes it with the remaining arguments. The
+// archive stays on stdin for the executable. All guest identity, control-object
+// and expiry checks run in that Go executable before it reads the archive. The
+// loader digest is recorded as BootstrapReview.ReceiverSHA256. It contains no
+// single quote, so the dispatch can quote it verbatim.
+const bootstrapLoader = `set -eu
+umask 077
+case $1 in ""|0*|*[!0-9]*) exit 1;; esac
+case $2 in *[!0-9a-f]*) exit 1;; esac
+[ ${#1} -le 9 ] && [ ${#2} -eq 64 ] && [ "$1" -ge 64 ] && [ "$1" -le 134217728 ] || exit 1
+d=$(/usr/bin/mktemp -d /tmp/ctrldb-bootstrap.XXXXXXXXXX)
+trap "/usr/bin/rm -rf -- \"\$d\"" EXIT
+trap "exit 1" HUP INT TERM
+/usr/bin/timeout -s KILL 1800 /usr/bin/head -c "$1" >"$d/x"
+[ "$(/usr/bin/stat -c %s -- "$d/x")" = "$1" ]
+/usr/bin/chmod 0500 -- "$d/x"
+exec 3<"$d/x"
+/usr/bin/rm -rf -- "$d"
+trap - EXIT HUP INT TERM
+[ "$(/usr/bin/sha256sum <&3)" = "$2  -" ]
+shift 2
+exec /proc/self/fd/3 "$@"
+`
 
 var errBootstrap = errors.New("host bootstrap refused or incomplete; preserve intent and investigate before retry")
 var bootstrapOperation = regexp.MustCompile(`^op-[0-9a-f]{16}$`)
@@ -147,24 +171,27 @@ func InstallBootstrap(ctx context.Context, conn net.Conn, r BootstrapRequest, ex
 	if !validBootstrapSSH(r.SSH, now) {
 		return outcome, errBootstrap
 	}
-	review := BootstrapReview{"HostBootstrapDispatchV1", r.OperationID, r.Project, r.Zone, r.InstanceID, r.SSH.Stack, r.BootstrapSHA256, r.SSH.ReleaseSHA256, bootstrapDigest(archive), bootstrapDigest(bootstrapReceiver), r.SSH.ExpiresAt}
+	command, access, err := bootstrapCommand(r, len(executable))
+	if err != nil {
+		return outcome, errBootstrap
+	}
+	review := BootstrapReview{"HostBootstrapDispatchV1", r.OperationID, r.Project, r.Zone, r.InstanceID, r.SSH.Stack, r.BootstrapSHA256, r.SSH.ReleaseSHA256, bootstrapDigest(archive), bootstrapDigest([]byte(bootstrapLoader)), r.SSH.ExpiresAt}
 	ctx, cancel := context.WithDeadline(ctx, r.SSH.ExpiresAt)
 	defer cancel()
 	if ctx.Err() != nil || recorder.BeforeBootstrap(ctx, review) != nil || ctx.Err() != nil {
 		return outcome, errBootstrap
 	}
-	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(bootstrapReceiver) + `"))' ` + r.BootstrapSHA256 + " " + r.SSH.ReleaseSHA256 + " " + filepath.Base(r.SSH.Stack) + " " + r.OperationID + " " + r.SSH.ExpiresAt.Format(time.RFC3339) + " " + r.Project + " " + r.Zone + " " + r.InstanceID
 	outcome.DispatchAttempted = true
-	session, err := openCommand(ctx, conn, r.SSH, command)
+	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return outcome, errors.Join(errBootstrap, err)
 	}
 	defer func() { _ = session.Close() }()
 	sent := make(chan error, 1)
 	go func() {
-		var size [8]byte
-		binary.BigEndian.PutUint64(size[:], uint64(len(executable)))
-		_, sendErr := io.Copy(session, io.MultiReader(bytes.NewReader(size[:]), bytes.NewReader(executable), bytes.NewReader(archive)))
+		// The loader reads exactly len(executable) bytes; the archive stays on
+		// stdin for the pinned executable's bounded, signature-verified reader.
+		_, sendErr := io.Copy(session, io.MultiReader(bytes.NewReader(executable), bytes.NewReader(archive)))
 		if closeErr := session.input.Close(); sendErr == nil {
 			sendErr = closeErr
 		}
@@ -221,4 +248,28 @@ func parseBootstrapRefusal(raw []byte, r BootstrapRequest, started, observed tim
 		return nil
 	}
 	return &v
+}
+
+// bootstrapCommand builds the single fixed installation dispatch. Every
+// argument is pattern-validated or canonical base64 and contains no shell
+// metacharacter. Before installation no CtrlDB agent exists, so the reviewed
+// control-object read is performed by the pinned ctrldb-bootstrap itself
+// rather than by an installed-agent prefix; the returned access therefore
+// carries no ControlRead.
+func bootstrapCommand(r BootstrapRequest, executableSize int) (string, Request, error) {
+	args := []string{"install", "--approved-digest", r.SSH.ReleaseSHA256, "--stack-name", filepath.Base(r.SSH.Stack), "--operation-id", r.OperationID, "--expires-at", r.SSH.ExpiresAt.Format(time.RFC3339), "--project", r.Project, "--zone", r.Zone, "--instance-id", r.InstanceID}
+	access := r.SSH
+	if access.ControlRead != nil {
+		target := *access.ControlRead
+		encoded, err := hostoperation.EncodeControlReadTarget(target)
+		if err != nil || target.Control.Project != r.Project || target.Zone != r.Zone || target.InstanceID != r.InstanceID {
+			return "", Request{}, errBootstrap
+		}
+		args = append(args, "--control-read", encoded)
+		access.ControlRead = nil
+	}
+	if executableSize < 64 || executableSize > 128<<20 || !digestPattern.MatchString(r.BootstrapSHA256) {
+		return "", Request{}, errBootstrap
+	}
+	return "/usr/bin/sudo -n -- /bin/sh -c '" + bootstrapLoader + "' ctrldb-bootstrap-loader " + strconv.Itoa(executableSize) + " " + r.BootstrapSHA256 + " " + strings.Join(args, " "), access, nil
 }

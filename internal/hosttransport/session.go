@@ -73,7 +73,7 @@ func openCommand(parent context.Context, conn net.Conn, r Request, command strin
 	}
 	if r.ControlRead != nil {
 		var err error
-		command, err = controlReadCommand(*r.ControlRead, command)
+		command, err = controlReadCommand(r, command)
 		if err != nil {
 			return nil, err
 		}

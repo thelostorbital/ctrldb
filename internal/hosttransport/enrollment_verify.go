@@ -6,29 +6,17 @@ package hosttransport
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
-	"path/filepath"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
-//go:embed enrollment_verify.py
-var enrollmentVerifier []byte
-
 // EnrollmentVerification is a read-only observation, not initialization
 // admission, original VM custody, release verification or quiescence evidence.
-type EnrollmentVerification struct {
-	Schema           string
-	SessionKeySHA256 string
-	InputSHA256      string
-	Intent           []byte
-	Result           []byte
-}
+type EnrollmentVerification = hostoperation.EnrollmentVerification
 
 // VerifyControllerEnrollment owns a fresh pinned SSH connection to the original
 // VM. Caller must independently preserve VM custody and continuous ownership.
@@ -64,7 +52,7 @@ func VerifyControllerEnrollment(ctx context.Context, conn net.Conn, r Enrollment
 	defer cancel()
 	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
-	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(enrollmentVerifier) + `"))' ` + filepath.Base(r.SSH.Stack) + " " + r.SSH.SessionKeySHA256 + " " + bootstrapDigest(enrollment.RunnerInput) + " " + bootstrapDigest(result)
+	command := "/usr/bin/sudo -n -- " + installedAgent(r.SSH) + " verify-enrollment --stack " + r.SSH.Stack + " --session-key-sha256 " + r.SSH.SessionKeySHA256 + " --input-sha256 " + bootstrapDigest(enrollment.RunnerInput) + " --result-sha256 " + bootstrapDigest(result)
 	session, err := openCommand(ctx, conn, r.SSH, command)
 	if err != nil {
 		return fail()

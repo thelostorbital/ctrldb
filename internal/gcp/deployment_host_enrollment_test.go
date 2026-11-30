@@ -278,7 +278,7 @@ func serveHostEnrollment(raw net.Conn, config *ssh.ServerConfig, pass int, uncer
 	var response []byte
 	switch pass {
 	case 0:
-		if len(data) != 0 || !strings.HasPrefix(command.Command, "/usr/bin/python3 -I -c ") {
+		if len(data) != 0 || !strings.HasPrefix(command.Command, "/usr/bin/sudo -n -- /opt/") || !strings.HasSuffix(command.Command, "/ctrldb-agent guest-identity") {
 			return errors.New("guest query")
 		}
 		response, _ = json.Marshal(guest)
@@ -305,7 +305,7 @@ func serveHostEnrollment(raw net.Conn, config *ssh.ServerConfig, pass int, uncer
 		intent := *receipt
 		intent.Schema = "HostSessionEnrollmentIntentV1"
 		encoded, _ := json.Marshal(intent)
-		if len(data) != 0 || !strings.HasSuffix(command.Command, " "+backupHash(payload.PublicKey)+" "+backupHash(payload.RunnerInput)+" "+backupHash(result)) {
+		if len(data) != 0 || !strings.HasSuffix(command.Command, "/ctrldb-agent verify-enrollment --stack "+inputStack(payload.RunnerInput)+" --session-key-sha256 "+backupHash(payload.PublicKey)+" --input-sha256 "+backupHash(payload.RunnerInput)+" --result-sha256 "+backupHash(result)) {
 			return errors.New("enrollment verification command")
 		}
 		response, _ = json.Marshal(hosttransport.EnrollmentVerification{Schema: "HostEnrollmentVerificationV1", SessionKeySHA256: backupHash(payload.PublicKey), InputSHA256: backupHash(payload.RunnerInput), Intent: encoded, Result: result})

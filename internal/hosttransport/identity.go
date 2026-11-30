@@ -6,8 +6,6 @@ package hosttransport
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,20 +13,12 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
-//go:embed identity.py
-var guestIdentityProgram []byte
-
-type GuestIdentity struct {
-	Schema         string `json:"schema"`
-	Project        string `json:"project"`
-	Zone           string `json:"zone"`
-	InstanceID     string `json:"instanceId"`
-	Instance       string `json:"instance"`
-	PrivateAddress string `json:"privateAddress"`
-	Hostname       string `json:"hostname"`
-}
+// GuestIdentity is the original guest's own metadata view; see hostoperation.
+type GuestIdentity = hostoperation.GuestIdentity
 
 // ObserveGuestIdentity owns conn and reads metadata over freshly pinned SSH.
 // Expected values must come from original provider custody. This read grants
@@ -51,8 +41,10 @@ func ObserveGuestIdentity(ctx context.Context, conn net.Conn, r BootstrapRequest
 	ctx, stop := context.WithTimeout(ctx, 25*time.Second)
 	defer stop()
 	access := r.SSH
-	access.SessionKeySHA256 = bootstrapDigest(guestIdentityProgram)
-	command := `/usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(guestIdentityProgram) + `"))'`
+	// The installed agent is pinned by the release digest in its path; the
+	// shared key-pin field carries the exact command digest.
+	command := "/usr/bin/sudo -n -- " + installedAgent(access) + " guest-identity"
+	access.SessionKeySHA256 = bootstrapDigest([]byte(command))
 	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return fail()

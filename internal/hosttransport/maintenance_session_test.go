@@ -284,7 +284,7 @@ func TestMaintenanceSSHSessionCompletesBoundSequenceAndSignedFinish(t *testing.T
 				t.Fatal(err)
 			}
 			expected := "/ctrldb-agent run-maintenance-session --stack " + access.Stack + " --session-key-sha256 " + access.SessionKeySHA256
-			if command := <-peer.command; !strings.HasSuffix(command, expected) || !strings.HasPrefix(command, "/usr/bin/python3 -I -c ") {
+			if command := <-peer.command; !strings.HasSuffix(command, expected) || !strings.Contains(command, "/ctrldb-agent control-read --target ") {
 				t.Fatal("wrong maintenance SSH command")
 			}
 			for _, kind := range []string{"begin", "pause-pitr", "drain-pitr", "bridge-pitr", "pitr-bytes", "route-bytes", "provider-boundary", "stop-services", "stop-engine", "finish"} {

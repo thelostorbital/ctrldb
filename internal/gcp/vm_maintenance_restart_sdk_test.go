@@ -111,7 +111,7 @@ func serveMaintenanceSDKHost(t *testing.T, raw net.Conn, cfg *ssh.ServerConfig, 
 	expected := "/usr/bin/sudo -n -- " + b.source.inputs.StackDirectory + "/.release-" + b.source.inputs.Executor.BundleSHA256 +
 		"/ctrldb-agent " + agentCommand + " --stack " + b.source.inputs.StackDirectory + " --session-key-sha256 " + b.boot.grant.SessionKeySHA256()
 	parts := strings.SplitN(commandLine.Command, " && ", 2)
-	if len(parts) != 2 || !strings.HasPrefix(parts[0], "/usr/bin/python3 -I -c '") || parts[1] != expected {
+	if len(parts) != 2 || !strings.HasPrefix(parts[0], "/usr/bin/sudo -n -- ") || !strings.Contains(parts[0], "/ctrldb-agent control-read --target ") || parts[1] != expected {
 		return errors.New("maintenance preparation preflight")
 	}
 	rawTarget, err := base64.StdEncoding.DecodeString(parts[0][strings.LastIndex(parts[0], " ")+1:])

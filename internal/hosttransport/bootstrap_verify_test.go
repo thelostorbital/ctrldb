@@ -70,7 +70,9 @@ func TestBootstrapVerificationUsesPinnedReadOnlyCommand(t *testing.T) {
 				t.Fatal("read-only verification uploaded payload")
 			}
 			command := <-commands
-			if !strings.HasSuffix(command, " "+r.OperationID+" ctrldb-test") || !strings.Contains(command, "/usr/bin/python3 -I") {
+			saved, _ := json.Marshal(receipt)
+			want := "/usr/bin/sudo -n -- /opt/ctrldb-test/.release-" + digest + "/ctrldb-agent verify-installation --stack /opt/ctrldb-test --bundle-sha256 " + digest + " --key-sha256 " + key + " --signature-sha256 " + sig + " --result-sha256 " + bootstrapDigest(saved) + " --operation-id " + r.OperationID
+			if command != want {
 				t.Fatal("verification command scope")
 			}
 		})

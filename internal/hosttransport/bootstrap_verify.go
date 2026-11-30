@@ -6,8 +6,6 @@ package hosttransport
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,23 +13,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
-)
 
-//go:embed bootstrap_verify.py
-var bootstrapVerifier []byte
+	"github.com/thelostorbital/ctrldb/internal/hostinstall"
+)
 
 // BootstrapVerification records a read-only observation from the independently
 // pinned host. It does not establish provider custody, database readiness,
 // quiescence, approval or permission to retry installation.
-type BootstrapVerification struct {
-	Schema          string
-	ManifestSHA256  string
-	PublicKeySHA256 string
-	SignatureSHA256 string
-	ResultSHA256    string
-	Files           int
-	SnapshotSHA256  string
-}
+type BootstrapVerification = hostinstall.InstallationVerification
 
 // VerifyBootstrapInstallation owns conn and reads installed files, modes,
 // activation and the original intent/result over pinned SSH. Caller must obtain
@@ -76,9 +65,11 @@ func VerifyBootstrapInstallationWithAccess(ctx context.Context, conn net.Conn, r
 	defer cancel()
 	ctx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
-	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(bootstrapVerifier) + `"))' ` + request.SSH.ReleaseSHA256 + " " + keySHA256 + " " + signatureSHA256 + " " + resultSHA + " " + request.OperationID + " " + filepath.Base(request.SSH.Stack)
-	// Shared SSH validation pin; no enrollment or controller key is issued.
-	access.SessionKeySHA256 = bootstrapDigest(bootstrapVerifier)
+	// The installed agent reads with its compiled release key; the release
+	// digest in its path pins its bytes. The shared key-pin field carries the
+	// exact command digest; no enrollment or controller key is issued.
+	command := "/usr/bin/sudo -n -- " + installedAgent(access) + " verify-installation --stack " + request.SSH.Stack + " --bundle-sha256 " + request.SSH.ReleaseSHA256 + " --key-sha256 " + keySHA256 + " --signature-sha256 " + signatureSHA256 + " --result-sha256 " + resultSHA + " --operation-id " + request.OperationID
+	access.SessionKeySHA256 = bootstrapDigest([]byte(command))
 	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return fail("verification-session", err)

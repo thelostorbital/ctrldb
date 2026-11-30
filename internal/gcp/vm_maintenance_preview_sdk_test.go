@@ -53,7 +53,7 @@ func serveMaintenancePreviewSDKHost(raw net.Conn, cfg *ssh.ServerConfig, b *disk
 		return errors.New("maintenance inspection command")
 	}
 	parts := strings.SplitN(command.Command, " && ", 2)
-	if len(parts) != 2 || !strings.HasPrefix(parts[0], "/usr/bin/python3 -I -c '") || parts[1] != expected {
+	if len(parts) != 2 || !strings.HasPrefix(parts[0], "/usr/bin/sudo -n -- ") || !strings.Contains(parts[0], "/ctrldb-agent control-read --target ") || parts[1] != expected {
 		return errors.New("maintenance inspection preflight")
 	}
 	encoded := parts[0][strings.LastIndex(parts[0], " ")+1:]

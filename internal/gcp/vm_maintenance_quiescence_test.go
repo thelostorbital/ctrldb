@@ -25,7 +25,7 @@ func originalMaintenanceQuiescenceConnection(t *testing.T, signer ssh.Signer, b 
 	return growthInspectionConnection(t, signer, func(command string) []byte {
 		expected := "/usr/bin/sudo -n -- " + b.source.inputs.StackDirectory + "/.release-" + b.source.inputs.Executor.BundleSHA256 + "/ctrldb-agent inspect-automation-quiescence --stack " + b.source.inputs.StackDirectory + " --session-key-sha256 " + b.boot.grant.SessionKeySHA256()
 		parts := strings.SplitN(command, " && ", 2)
-		if len(parts) != 2 || !strings.HasPrefix(parts[0], "/usr/bin/python3 -I -c '") || parts[1] != expected {
+		if len(parts) != 2 || !strings.HasPrefix(parts[0], "/usr/bin/sudo -n -- ") || !strings.Contains(parts[0], "/ctrldb-agent control-read --target ") || parts[1] != expected {
 			t.Error("unexpected native inspection command")
 			return nil
 		}

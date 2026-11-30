@@ -178,7 +178,7 @@ func TestApplicationUsersTransportPinsCommandHistoryAndCompleteReply(t *testing.
 			command := <-commands
 			raw, _ := json.Marshal(original)
 			want := "/ctrldb-agent inspect-application-users --stack " + access.SSH.Stack + " --session-key-sha256 " + grant.SessionKeySHA256() + " --access-receipt-sha256 " + bootstrapDigest(raw)
-			if !strings.HasSuffix(command, want) || !strings.HasPrefix(command, "/usr/bin/python3 -I -c ") {
+			if !strings.HasSuffix(command, want) || !strings.Contains(command, "/ctrldb-agent control-read --target ") {
 				t.Fatal("unexpected command")
 			}
 			if fault == "none" || fault == "snapshot-original" {

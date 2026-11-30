@@ -16,7 +16,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
-	"github.com/thelostorbital/ctrldb/internal/redact"
 )
 
 const (
@@ -58,13 +57,12 @@ const (
 	StorageFailureVerification StorageFailureKind = "verification"
 )
 
-// StorageError carries a closed failure kind, the operation source, and the
-// sanitized provider diagnostics. Precondition and conflict failures unwrap to
+// StorageError carries a closed failure kind and the operation source; it
+// carries no provider text. Precondition and conflict failures unwrap to
 // the control package sentinels so the handoff engine can act on them.
 type StorageError struct {
-	kind        StorageFailureKind
-	source      string
-	diagnostics redact.Text
+	kind   StorageFailureKind
+	source string
 }
 
 func (failure *StorageError) Error() string {
@@ -79,14 +77,6 @@ func (failure *StorageError) Kind() StorageFailureKind {
 		return ""
 	}
 	return failure.kind
-}
-
-// Diagnostics returns the sanitized provider stderr for the human operator.
-func (failure *StorageError) Diagnostics() redact.Text {
-	if failure == nil {
-		return redact.Sanitize("")
-	}
-	return failure.diagnostics
 }
 
 func (failure *StorageError) Unwrap() []error {
@@ -104,7 +94,7 @@ func (failure *StorageError) Unwrap() []error {
 }
 
 func storageError(kind StorageFailureKind, source string) *StorageError {
-	return &StorageError{kind: kind, source: source, diagnostics: redact.Sanitize("")}
+	return &StorageError{kind: kind, source: source}
 }
 
 // StorageClientOptions selects the explicit ADC file and an owner-private

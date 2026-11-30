@@ -144,24 +144,8 @@ func addEscrowVersion(ctx context.Context, client *http.Client, parent, projectN
 	}
 	body := newEscrowBody(data)
 	defer func() { _ = body.Close() }()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://secretmanager.googleapis.com/v1/"+parent+":addVersion", body)
+	raw, err := googleAddEscrowVersion(ctx, client, parent, projectNumber, token, value, payload.Payload.CRC32C, body, int64(len(data)))
 	if err != nil {
-		return EscrowVersionWrite{}, errEscrow
-	}
-	req.ContentLength = int64(len(data))
-	req.GetBody = nil
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token.value)
-	response, err := client.Do(req)
-	if err != nil {
-		return EscrowVersionWrite{}, errEscrow
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Encoding") != "" {
-		return EscrowVersionWrite{}, errEscrow
-	}
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 32<<10+1))
-	if err != nil || len(raw) > 32<<10 || response.Body.Close() != nil {
 		return EscrowVersionWrite{}, errEscrow
 	}
 	// A complete valid provider response is evidence even if the operation's

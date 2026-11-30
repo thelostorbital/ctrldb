@@ -122,7 +122,7 @@ func beforeSize(o automationLockObject) int64 {
 }
 
 func readAutomationBucket(ctx context.Context, api *http.Client, token escrowToken, path string, target hostlock.Target) error {
-	raw, err := automationStorageGET(ctx, api, token, path, url.Values{"fields": {automationBucketFields}}, 16<<10)
+	raw, err := googleHostLockBucket(ctx, api, token, path, target)
 	var wire struct {
 		Name          string      `json:"name"`
 		ProjectNumber json.Number `json:"projectNumber"`

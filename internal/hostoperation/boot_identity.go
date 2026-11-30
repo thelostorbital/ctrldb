@@ -181,7 +181,7 @@ func readBootInstance(ctx context.Context, client *http.Client, token escrowToke
 			Scopes []string `json:"scopes"`
 		} `json:"serviceAccounts"`
 	}
-	if bootResourceGET(ctx, client, token, expected.zonePath()+"/instances/"+expected.InstanceName, bootInstanceFields, &wire, "id name zone status disks boot index interface type mode deviceName source serviceAccounts email scopes") != nil {
+	if googleBootInstance(ctx, client, token, expected, &wire) != nil {
 		return errBootIdentity
 	}
 	if wire.ID != expected.InstanceID || wire.Name != expected.InstanceName || wire.Zone != expected.selfLink("") || wire.Status != "RUNNING" || len(wire.Disks) != 2 || len(wire.Accounts) != 1 || wire.Accounts[0].Email != expected.ServiceAccount || !slices.Equal(wire.Accounts[0].Scopes, []string{"https://www.googleapis.com/auth/cloud-platform"}) {

@@ -3,15 +3,12 @@
 package hostoperation
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -140,22 +137,7 @@ func writeSeries(ctx context.Context, client *http.Client, token escrowToken, pr
 	if err != nil || len(body) > 1<<20 {
 		return errMonitoringPublish
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://monitoring.googleapis.com/v3/projects/"+project+"/timeSeries", bytes.NewReader(body))
-	if err != nil {
-		return errMonitoringPublish
-	}
-	req.Header.Set("Authorization", "Bearer "+token.value)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return errMonitoringPublish
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
-	if err != nil || resp.StatusCode != http.StatusOK || len(raw) > 4096 || strings.TrimSpace(string(raw)) != "{}" {
-		return errMonitoringPublish
-	}
-	return nil
+	return googleWriteMonitoringSeries(ctx, client, token, project, body)
 }
 
 // PublishEnrolledHealth observes the enrolled stack, writes one synthetic

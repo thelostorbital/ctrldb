@@ -348,11 +348,14 @@ func subnetCleanupProcessFixture(t *testing.T, claim *control.NetworkCleanupClai
 		scriptResponse(t, sdkConfig, key, "[]", 0)
 	}
 	scriptResponse(t, sdkConfig, "compute_operations_describe_operation-deletion", string(operation), 0)
-	client, err := NewNetworkClient(NetworkClientOptions{
+	client, err := NewNetworkClient(NetworkClientOptions{GoogleCredentialsFile: filepath.Join(sdkConfig, "application_default_credentials.json"),
 		CommandTimeout: 30 * time.Second, Clock: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Serve the official-client requests from the fixture config; the numeric
+	// delete reaches the fixture interpreter as the legacy program did.
+	client.googleIdentity = reader.googleIdentity
 	return client, sdkConfig, calls
 }
 
@@ -435,11 +438,14 @@ func networkCleanupProcessFixture(t *testing.T, claim *control.NetworkCleanupCla
 		scriptResponse(t, sdkConfig, key, "[]", 0)
 	}
 	scriptResponse(t, sdkConfig, "compute_operations_describe_operation-deletion", string(operation), 0)
-	client, err := NewNetworkClient(NetworkClientOptions{
+	client, err := NewNetworkClient(NetworkClientOptions{GoogleCredentialsFile: filepath.Join(sdkConfig, "application_default_credentials.json"),
 		CommandTimeout: 30 * time.Second, Clock: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Serve the official-client requests from the fixture config; the numeric
+	// delete reaches the fixture interpreter as the legacy program did.
+	client.googleIdentity = reader.googleIdentity
 	return client, sdkConfig, calls
 }
 

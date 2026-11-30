@@ -83,6 +83,28 @@ func simulateNativeNetworkWrite(t *testing.T, req *http.Request, fake *networkFa
 		}
 		sim.next++
 		return respond(200, fmt.Sprintf(`{"name":"operation-sim-%d","targetId":%q,"status":"RUNNING"}`, sim.next, collection))
+	case req.Method == http.MethodGet && strings.HasSuffix(scope, "/routers") && validNetworkID(collection) && req.URL.RawQuery == "":
+		// The NAT patch first reads its parent router by numeric ID.
+		router := strings.Replace(strings.TrimSuffix(strings.TrimPrefix(presentRouter, "["), "]"), `"id":"`+routerIncarnation+`"`, `"id":"`+collection+`"`, 1)
+		return respond(200, router)
+	case req.Method == http.MethodPatch && strings.HasSuffix(scope, "/routers") && validNetworkID(collection):
+		raw, _ := io.ReadAll(req.Body)
+		var body struct {
+			NATs []struct {
+				Name string `json:"name"`
+			} `json:"nats"`
+		}
+		if json.Unmarshal(raw, &body) != nil || len(body.NATs) == 0 || body.NATs[len(body.NATs)-1].Name == "" {
+			t.Fatal("simulated NAT patch body", string(raw))
+		}
+		region := parts[len(parts)-3]
+		args := []string{"compute", "routers", "nats", "create", body.NATs[len(body.NATs)-1].Name, "--router=" + collection, "--region=" + region}
+		result, err := fake.Run(req.Context(), runner.Request{Arguments: args})
+		if err != nil || result.ExitCode != 0 {
+			return respond(503, `{"error":{"code":503,"message":"scripted failure"}}`)
+		}
+		sim.next++
+		return respond(200, fmt.Sprintf(`{"name":"operation-sim-%d","targetId":%q,"status":"RUNNING"}`, sim.next, collection))
 	case req.Method == http.MethodGet && strings.HasSuffix(scope, "/operations") && strings.HasPrefix(collection, "operation-sim-"):
 		return respond(200, `{"name":"`+collection+`","status":"DONE"}`)
 	case req.Method == http.MethodGet && sim.created[req.URL.Path] != "" && req.URL.Query().Get("fields") == googleNetworkCreationProjection:

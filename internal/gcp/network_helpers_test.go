@@ -208,8 +208,14 @@ func scriptedNetworkRead(req *http.Request, fake *networkFake) (*http.Response, 
 	parts := strings.Split(strings.TrimPrefix(req.URL.Path, "/compute/v1/projects/"), "/")
 	last := parts[len(parts)-1]
 	args := []string{"compute"}
-	list := false
+	list, aggregated, nats := false, false, false
 	switch {
+	case len(parts) == 3 && parts[1] == "aggregated" && networkAggregatedCommands[last] != nil:
+		args, aggregated = append(append(args, networkAggregatedCommands[last]...), "list"), true
+	case len(parts) >= 2 && parts[len(parts)-2] == "routers" && strings.HasPrefix(req.URL.Query().Get("fields"), "nats("):
+		// A router's NATs are read through the router; the legacy command
+		// listed them.
+		args, nats = append(args, "routers", "nats", "list", "--router="+last), true
 	case networkReadCommands[last] != nil:
 		args, list = append(append(args, networkReadCommands[last]...), "list"), true
 	case strings.HasSuffix(last, "getRouterStatus") || last == "getRouterStatus":
@@ -226,17 +232,56 @@ func scriptedNetworkRead(req *http.Request, fake *networkFake) (*http.Response, 
 	if err != nil || result.ExitCode != 0 {
 		return respond(503, `{"error":{"code":503,"message":"scripted failure"}}`)
 	}
-	if list {
-		var rows []json.RawMessage
-		if json.Unmarshal(result.Stdout, &rows) == nil {
-			if len(rows) == 0 {
-				return respond(200, `{}`)
-			}
-			raw, _ := json.Marshal(map[string]any{"items": rows})
-			return respond(200, string(raw))
+	// A JSON array is the scripted list; anything else, including null,
+	// reaches the client unchanged as a malformed page.
+	var rows []json.RawMessage
+	if (list || aggregated || nats) && json.Unmarshal(result.Stdout, &rows) == nil && rows != nil {
+		if len(rows) == 0 {
+			return respond(200, `{}`)
 		}
+		var page any = map[string]any{"items": rows}
+		if nats {
+			page = map[string]any{"nats": rows}
+		}
+		if aggregated {
+			page = map[string]any{"items": aggregatedNetworkRows(last, rows)}
+		}
+		raw, _ := json.Marshal(page)
+		return respond(200, string(raw))
 	}
 	return respond(200, string(result.Stdout))
+}
+
+// networkAggregatedCommands names the gcloud list of each aggregated compute
+// collection a scripted dependency read stands for.
+var networkAggregatedCommands = map[string][]string{
+	"instances": {"instances"}, "addresses": {"addresses"}, "forwardingRules": {"forwarding-rules"},
+	"routers": {"routers"}, "subnetworks": {"networks", "subnets"},
+}
+
+// aggregatedNetworkRows groups scripted rows by the scope their zone or
+// region names; a row without one belongs to the fixture zone (instances) or
+// region (everything else).
+func aggregatedNetworkRows(collection string, rows []json.RawMessage) map[string]map[string][]json.RawMessage {
+	scopes := map[string]map[string][]json.RawMessage{}
+	for _, row := range rows {
+		var location struct{ Zone, Region string }
+		_ = json.Unmarshal(row, &location)
+		scope := "regions/" + networkTestRegion
+		if collection == "instances" {
+			scope = "zones/" + networkTestZone
+		}
+		if location.Zone != "" {
+			scope = "zones/" + location.Zone[strings.LastIndex(location.Zone, "/")+1:]
+		} else if location.Region != "" {
+			scope = "regions/" + location.Region[strings.LastIndex(location.Region, "/")+1:]
+		}
+		if scopes[scope] == nil {
+			scopes[scope] = map[string][]json.RawMessage{}
+		}
+		scopes[scope][collection] = append(scopes[scope][collection], row)
+	}
+	return scopes
 }
 
 func ok(stdout string) networkFakeStep { return networkFakeStep{stdout: stdout} }

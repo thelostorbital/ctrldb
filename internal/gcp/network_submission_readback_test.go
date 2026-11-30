@@ -119,7 +119,7 @@ func TestSubmittedNetworkReadbackBindsOriginalIdentity(t *testing.T) {
 			for _, call := range calls {
 				if strings.Contains(call, "routes list") {
 					routeReads++
-					if !strings.Contains(call, "--filter=network=https://www.googleapis.com/compute/v1/projects/example-project/global/networks/ctrldb-example-network") || strings.Contains(call, "--limit") {
+					if !strings.Contains(call, "--filter="+googleSubnetRoutesFilter("projects/example-project/global/networks/ctrldb-example-network")) || strings.Contains(call, "--limit") {
 						t.Fatal("unscoped or truncated routes", call)
 					}
 				}

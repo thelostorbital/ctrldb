@@ -96,7 +96,7 @@ func TestSubnetRouteBaselineBracketsOriginalParent(t *testing.T) {
 				}
 				if strings.Contains(call, "routes list") {
 					routeReads++
-					if !strings.Contains(call, "--filter=network=https://www.googleapis.com/compute/v1/projects/example-project/global/networks/ctrldb-example-network") {
+					if !strings.Contains(call, "--filter="+googleSubnetRoutesFilter("projects/example-project/global/networks/ctrldb-example-network")) {
 						t.Fatal("wrong filter")
 					}
 				}

@@ -96,8 +96,18 @@ func TestSubnetPermissionsReadRequiresStableCompleteEvidence(t *testing.T) {
 			python := filepath.Join(t.TempDir(), "python")
 			program := "#!/bin/sh\nprintf '%s' '" + raw + "'\n"
 			if fault == "drift" {
-				other := strings.ReplaceAll(raw, "/networks/2001", "/networks/2999")
-				program = "#!/bin/sh\nif [ -f \"$CLOUDSDK_CONFIG/sub-once\" ]; then printf '%s' '" + other + "'; else touch \"$CLOUDSDK_CONFIG/sub-once\"; printf '%s' '" + raw + "'; fi\n"
+				// Each read troubleshoots the create and parent tuples separately;
+				// the second read's parent decision names another network.
+				var wire subnetPermissionsWire
+				if json.Unmarshal([]byte(raw), &wire) != nil {
+					t.Fatal("fixture")
+				}
+				parent, err := json.Marshal(wire.Parent)
+				if err != nil {
+					t.Fatal(err)
+				}
+				other := strings.ReplaceAll(string(parent), "/networks/2001", "/networks/2999")
+				program = "#!/bin/sh\ncase \"$6\" in *compute.networks.updatePolicy*) if [ -f \"$CLOUDSDK_CONFIG/sub-once\" ]; then printf '%s' '" + other + "'; exit 0; fi; touch \"$CLOUDSDK_CONFIG/sub-once\";; esac\nprintf '%s' '" + raw + "'\n"
 			}
 			if fault == "provider failure" {
 				program = "#!/bin/sh\nprintf SYNTHETIC_SECRET >&2\nexit 1\n"

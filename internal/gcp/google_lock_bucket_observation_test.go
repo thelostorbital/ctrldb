@@ -74,7 +74,7 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 			user, _ := json.Marshal(map[string]any{"email": a.Scope().Account, "verified_email": true})
 			reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 			base := reader.base
-			buckets, guards, metadata := 0, 0, 0
+			buckets, guards, metadata, media := 0, 0, 0, 0
 			start := len(commandLog(t, sdk))
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				response := func(body string, status int) (*http.Response, error) {
@@ -82,13 +82,23 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 				}
 				switch req.URL.Host {
 				case "storage.googleapis.com":
+					if req.URL.Query().Get("alt") == "media" {
+						media++
+						name, _ := control.LockObjectName(a.Scope().Environment)
+						generation := req.URL.Query().Get("generation")
+						content, err := os.ReadFile(filepath.Join(sdk, "responses", "storage_cat_"+strings.ReplaceAll(objectURL(access.original.Identity.Name, name.String())+"#"+generation, "/", "_")))
+						if media > 1 || metadata != 1 || buckets != 1 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+access.original.Identity.Name+"/o/"+name.String() || generation == "" || len(req.URL.Query()) != 3 || req.Header.Get("Accept-Encoding") != "identity" || err != nil {
+							t.Fatal("unbound current object media", err)
+						}
+						return response(string(content), 200)
+					}
 					if strings.Contains(req.URL.Path, "/o/") {
 						metadata++
 						name, _ := control.LockObjectName(a.Scope().Environment)
 						if metadata > 2 || buckets != 1 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+access.original.Identity.Name+"/o/"+name.String() || req.URL.Query().Get("fields") != recordMetadataFields {
 							t.Fatal("unbound current object metadata")
 						}
-						cats := strings.Count(strings.Join(commandLog(t, sdk)[start:], "\n"), "storage cat ")
+						cats := media + strings.Count(strings.Join(commandLog(t, sdk)[start:], "\n"), "storage cat ")
 						expectedCats := 0
 						if metadata == 2 && strings.TrimSpace(string(beforeMetadata)) != "[]" {
 							expectedCats = 1
@@ -111,7 +121,7 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 						t.Fatal("unbound bucket request")
 					}
 					calls := strings.Join(commandLog(t, sdk)[start:], "\n")
-					cats := strings.Count(calls, "storage cat ")
+					cats := media + strings.Count(calls, "storage cat ")
 					expectedCats := 1
 					if mode == "absent" {
 						expectedCats = 0

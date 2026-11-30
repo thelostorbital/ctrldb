@@ -124,7 +124,7 @@ func (c *ReadClient) VerifyBackupPITRBytes(ctx context.Context, account string, 
 		return fail()
 	}
 	t := backupObjectReadTarget{account, r.Configuration.Project(), before.Bucket.Identity.Name, before.Object, before.Generation, before.Size, before.CRC32C}
-	digest, e := c.boundary.hashBackupObject(ctx, t, c.commandTimeout)
+	digest, e := c.hashBackupObject(ctx, t, c.commandTimeout)
 	if e != nil || !fresh() {
 		return fail()
 	}

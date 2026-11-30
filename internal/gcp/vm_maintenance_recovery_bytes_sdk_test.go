@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,6 +130,20 @@ func TestMaintenanceRecoveryBridgeAndHomeDRBytesThroughSDK(t *testing.T) {
 			fault := strings.TrimPrefix(name, "retained ")
 			f := newMaintenanceRecoveryBytesSDKFixture(t)
 			c, h, input := f.client, f.history, f.input
+			// Generation-pinned byte downloads through the official client are
+			// the only requests that ask for identity encoding; other fixture
+			// reads of the same objects (the PBM configuration) are not route
+			// downloads.
+			var goDownloads atomic.Int64
+			if c.googleIdentity != nil {
+				base := c.googleIdentity.base
+				c.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Query().Get("alt") == "media" && req.Header.Get("Accept-Encoding") == "identity" {
+						goDownloads.Add(1)
+					}
+					return base.RoundTrip(req)
+				})
+			}
 			verifier, err := c.NewPITRByteVerifier(h.review.Account, h.basis.protection.Home, h.basis.recovery.bucket, input.Bridge.Size)
 			if err != nil {
 				t.Fatal("bridge verifier", err)
@@ -179,8 +195,14 @@ func TestMaintenanceRecoveryBridgeAndHomeDRBytesThroughSDK(t *testing.T) {
 			if fault == "byte budget" {
 				wantDownloads = 1 // Bridge verified; full route refused before streaming.
 			}
-			if fault != "corrupt DR" && strings.Count(string(log), "storage cat ") != wantDownloads {
-				t.Fatal("incorrect generation-pinned download count", strings.Count(string(log), "storage cat "), wantDownloads)
+			// The emulator also logs official-client downloads it serves as the
+			// legacy command, so the selected client's own count is authoritative.
+			downloads := strings.Count(string(log), "storage cat ")
+			if c.googleIdentity != nil {
+				downloads = int(goDownloads.Load())
+			}
+			if fault != "corrupt DR" && downloads != wantDownloads {
+				t.Fatal("incorrect generation-pinned download count", downloads, wantDownloads)
 			}
 		})
 	}

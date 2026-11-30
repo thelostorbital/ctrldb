@@ -176,8 +176,7 @@ func (c *ReadClient) readDeploymentLockObject(ctx context.Context, runtime sdkRu
 		if descriptor.TimeCreated.Before(access.original.TimeCreated) || descriptor.TimeCreated.After(c.clock().UTC()) {
 			return fail()
 		}
-		pinned := objectURL(bucket, name.String()) + "#" + strconv.FormatUint(uint64(descriptor.Generation), 10)
-		content, err := c.run(ctx, "DeploymentCurrentLockV1", globalArguments(common, "storage", "cat", pinned))
+		content, err := c.readObjectGeneration(ctx, "DeploymentCurrentLockV1", common, bucket, name.String(), int64(descriptor.Generation), readStdoutLimit)
 		if err != nil || !fresh() || !descriptor.MatchesContent(content) {
 			return fail()
 		}

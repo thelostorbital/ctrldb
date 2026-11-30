@@ -55,6 +55,7 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 			}
 			names := []string{"policy/" + a.Scope().Environment + "/manifest-approved.json", "policy/" + a.Scope().Environment + "/cost-ceiling.json"}
 			bodies := [][]byte{}
+			served := [][]byte{}
 			metadata := []string{}
 			for i, value := range []any{policy, ceiling} {
 				raw, err := json.Marshal(value)
@@ -87,6 +88,7 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 				if fault == "corrupt" && i == 0 {
 					raw = append(raw, ' ')
 				}
+				served = append(served, raw)
 				pinned := objectURL(access.original.Identity.Name, names[i]) + "#" + strconv.Itoa(125+i)
 				scriptResponse(t, sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(raw), 0)
 			}
@@ -120,6 +122,7 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 			counter := runtime.python + ".policy-count"
 			metadataCalls := 0
+			mediaReads := 0
 			script := "#!/bin/sh\n" + lockFixtureIdentityScript(mode) + "n=0; if [ -f " + quote(counter) + " ]; then n=$(cat " + quote(counter) + "); fi\ncase \"$n\" in\n"
 			// Each metadata call must request the exact policy object, not a prefix list.
 			for i, response := range responses {
@@ -227,13 +230,24 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 				base := reader.base
 				bracketStart := len(commandLog(t, sdk))
 				reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host == "storage.googleapis.com" && req.URL.Query().Get("alt") == "media" {
+						i := mediaReads
+						mediaReads++
+						for i < len(names) && responses[i] == "[]\n" {
+							i++
+						}
+						if i >= len(names) || metadataCalls != 2 || buckets != 1 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+access.original.Identity.Name+"/o/"+names[i] || req.URL.Query().Get("generation") != strconv.Itoa(125+i) || len(req.URL.Query()) != 3 || req.Header.Get("Accept-Encoding") != "identity" {
+							t.Fatal("unbound policy media read", i, metadataCalls)
+						}
+						return inheritedRoleHTTPResponse(req, string(served[i]), 200), nil
+					}
 					if req.URL.Host == "storage.googleapis.com" && strings.Contains(req.URL.Path, "/o/") {
 						i := metadataCalls
 						metadataCalls++
 						if i >= len(responses) || buckets != 1 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+access.original.Identity.Name+"/o/"+names[i%2] || req.URL.Query().Get("fields") != recordMetadataFields || len(req.URL.Query()) != 3 {
 							t.Fatal("unbound policy object read")
 						}
-						cats := strings.Count(strings.Join(commandLog(t, sdk)[bracketStart:], "\n"), "storage cat ")
+						cats := mediaReads + strings.Count(strings.Join(commandLog(t, sdk)[bracketStart:], "\n"), "storage cat ")
 						expectedCats := 0
 						if i >= 2 {
 							for _, response := range responses[:2] {
@@ -265,7 +279,7 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 						if buckets > 2 || req.Method != "GET" || req.URL.Path != "/storage/v1/b/"+access.original.Identity.Name || req.URL.Query().Get("fields") != bucketMetadataFields()+",labels" {
 							t.Fatal("unbound bucket request")
 						}
-						cats := strings.Count(strings.Join(commandLog(t, sdk)[bracketStart:], "\n"), "storage cat ")
+						cats := mediaReads + strings.Count(strings.Join(commandLog(t, sdk)[bracketStart:], "\n"), "storage cat ")
 						expectedCats := 0
 						for _, r := range responses[:2] {
 							if r != "[]\n" {
@@ -307,7 +321,7 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 						t.Fatal("read mutated provider")
 					}
 				}
-				if native && (strings.Contains(call, "storage buckets describe ") || strings.Contains(call, "sdk-lock-identity")) {
+				if native && (strings.Contains(call, "storage buckets describe ") || strings.Contains(call, "storage cat ") || strings.Contains(call, "sdk-lock-identity")) {
 					t.Fatal("legacy bucket or identity fallback")
 				}
 			}

@@ -57,7 +57,7 @@ func (c *ReadClient) VerifyBackupPITRWindowEndBytes(ctx context.Context, account
 		return fail()
 	}
 	target := backupObjectReadTarget{account, r.Configuration.Project(), before.Bucket.Identity.Name, before.Object, before.Generation, before.Size, before.CRC32C}
-	digest, err := c.boundary.hashBackupObject(ctx, target, c.commandTimeout)
+	digest, err := c.hashBackupObject(ctx, target, c.commandTimeout)
 	if err != nil || !current() {
 		return fail()
 	}

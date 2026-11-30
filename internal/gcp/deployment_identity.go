@@ -257,10 +257,6 @@ var (
 	identitySettleDelay    = 5 * time.Second
 )
 
-func runSettling(ctx context.Context, c *ReadClient, until time.Time, source string, arguments []string) ([]byte, error) {
-	return runSettlingRead(ctx, c, until, func(ctx context.Context) ([]byte, error) { return c.run(ctx, source, arguments) })
-}
-
 func runSettlingRead(ctx context.Context, c *ReadClient, until time.Time, read func(context.Context) ([]byte, error)) ([]byte, error) {
 	var raw []byte
 	var err error

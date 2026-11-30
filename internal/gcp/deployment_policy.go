@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -145,8 +144,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 		if !r.Exists {
 			continue
 		}
-		pinned := objectURL(profile.Name, r.Name) + "#" + strconv.FormatUint(uint64(r.Descriptor.Generation), 10)
-		content, err := c.run(ctx, "DeploymentPolicyMediaV1", globalArguments(common, "storage", "cat", pinned))
+		content, err := c.readObjectGeneration(ctx, "DeploymentPolicyMediaV1", common, profile.Name, r.Name, int64(r.Descriptor.Generation), readStdoutLimit)
 		if err != nil || !fresh() || !r.Descriptor.MatchesContent(content) {
 			return fail()
 		}

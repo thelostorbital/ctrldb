@@ -165,7 +165,7 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 	}
 	proof, err := verifyCurrentMaintenanceRouteBytes(ctx, first, h.review.Account, h.review.Project, maxBytes, c.clock,
 		func(ctx context.Context, target backupObjectReadTarget) (backupObjectDigest, error) {
-			return c.boundary.hashBackupObject(ctx, target, c.commandTimeout)
+			return c.hashBackupObject(ctx, target, c.commandTimeout)
 		})
 	if err != nil || ctx.Err() != nil {
 		return fail()

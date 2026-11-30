@@ -266,6 +266,15 @@ func compositeObjectGet(_ *compositeGoogleFake, r *http.Request, match []string,
 			return status, compositeGoogleError(status, "object read failed"), false
 		}
 	}
+	if metadata == nil && r.URL.Query().Get("alt") == "media" {
+		// Describe-only objects (PITR oplog chunks) have content only as
+		// the pinned download of the exact requested generation.
+		generation := r.URL.Query().Get("generation")
+		pinned := objectURL(match[1], match[2]) + "#" + generation
+		if content, err := os.ReadFile(filepath.Join(state.SDK, "responses", "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"))); generation != "" && err == nil {
+			return 200, compositeMedia{content, generation}, false
+		}
+	}
 	if metadata == nil {
 		return 404, compositeGoogleError(404, "object not found"), false
 	}

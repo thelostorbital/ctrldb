@@ -179,7 +179,7 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 	}
 
 	common := commandContext{account: request.Account, project: configuration.Project(), region: configuration.Region(), zone: configuration.Zone()}
-	common, err := client.readIdentity(ctx, common)
+	common, err = client.readIdentity(ctx, common)
 	if err != nil {
 		return observation.HarnessPreflight{}, err
 	}

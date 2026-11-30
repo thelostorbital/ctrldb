@@ -79,7 +79,7 @@ jobs:
       - name: Build image without pushing
         env:
           DOCKER_BUILDKIT: "1"
-        run: docker build --pull=false --no-cache --tag "$LOCAL_IMAGE" .
+        run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
 
       - name: Scan built image
         uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7.4.0
@@ -142,7 +142,7 @@ jobs:
       - name: Build before authentication
         env:
           DOCKER_BUILDKIT: "1"
-        run: docker build --pull=false --no-cache --tag "$LOCAL_IMAGE" .
+        run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
 
       - name: Scan the publication candidate before credential grant
         uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7.4.0
@@ -209,7 +209,7 @@ jobs:
       - name: Rebuild the approved source and immutable bases
         env:
           DOCKER_BUILDKIT: "1"
-        run: docker build --pull=false --no-cache --tag "$LOCAL_IMAGE" .
+        run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
 
       - name: Authenticate through Workload Identity Federation
         id: auth

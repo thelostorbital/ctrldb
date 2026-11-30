@@ -194,8 +194,9 @@ func TestApplicationSecretAccessConnectedEvaluation(t *testing.T) {
 				if json.Unmarshal(got.JSON(), &wire) != nil || len(wire.Probes) != len(probes) || len(wire.Decisions) != len(probes) || wire.MutationAuthorized || wire.AllPrincipalsExcluded || wire.PrincipalIncarnationsVerified {
 					t.Fatal("incomplete or overstated evidence")
 				}
-				// Four fresh identity snapshots and two passes of the whole matrix.
-				if strings.Count(log, "sdk-context") != 4+2*((len(probes)+15)/16) || strings.Count(log, "secrets versions list ") != 4 || strings.Count(log, "iam roles describe ") != 6 {
+				// Two passes of the whole matrix, one Troubleshooter request per
+				// probe, each batch of at most 16 opened by a fresh identity read.
+				if strings.Count(log, "sdk-context") != 2*len(probes) || strings.Count(log, "secrets versions list ") != 4 || strings.Count(log, "iam roles describe ") != 6 || !applicationAccessBatchesBracketed(log) {
 					t.Fatal("missing fresh read brackets", log)
 				}
 				copy := got.JSON()
@@ -209,7 +210,8 @@ func TestApplicationSecretAccessConnectedEvaluation(t *testing.T) {
 			if (fault == "canceled" || fault == "bad-profile") && log != "" {
 				t.Fatal("invalid request reached provider")
 			}
-			if (fault == "expired" || fault == "rollback") && (strings.Count(log, "sdk-context") != 3 || strings.Count(log, "secrets versions list ") != 2) {
+			// Expiry or clock regression stops after the first matrix batch.
+			if (fault == "expired" || fault == "rollback") && (strings.Count(log, "sdk-context") != min(16, len(probes)) || strings.Count(log, "secrets versions list ") != 2) {
 				t.Fatal("expired or regressed evaluation continued provider reads", log)
 			}
 			for _, verb := range []string{"versions access ", "versions add ", "versions disable ", "versions destroy ", "set-iam-policy "} {
@@ -219,4 +221,23 @@ func TestApplicationSecretAccessConnectedEvaluation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// applicationAccessBatchesBracketed reports whether every batch of
+// Troubleshooter requests (at most 16) directly follows an identity read.
+func applicationAccessBatchesBracketed(log string) bool {
+	run, previous := 0, ""
+	for _, line := range strings.Split(log, "\n") {
+		if line != "sdk-context" {
+			run, previous = 0, line
+			continue
+		}
+		if run == 0 && !strings.HasPrefix(previous, "projects describe ") {
+			return false
+		}
+		if run++; run > 16 {
+			return false
+		}
+	}
+	return true
 }

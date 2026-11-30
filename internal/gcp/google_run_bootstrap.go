@@ -220,20 +220,24 @@ func (t *googleRunGuardHTTP) RoundTrip(req *http.Request) (*http.Response, error
 	if err != nil || closeErr != nil || t.bytes > runStdoutLimit {
 		return nil, errGoogleRunBootstrap
 	}
+	// The generated decoder matches keys case-insensitively and the
+	// projection keeps exact keys, so a document with a case-folded
+	// duplicate key would be read two ways. Refuse it before either, and
+	// never keep it as late evidence either.
+	folded := func() bool {
+		inspect := json.NewDecoder(bytes.NewReader(raw))
+		inspect.UseNumber()
+		return inspectFoldedNetworkJSON(inspect) != nil
+	}
 	if req.Context().Err() != nil {
-		if t.keepLate && res.StatusCode == http.StatusOK {
+		if t.keepLate && res.StatusCode == http.StatusOK && !folded() {
 			t.status, t.raw = res.StatusCode, bytes.Clone(raw)
 		}
 		return nil, errGoogleRunBootstrap
 	}
 	t.status = res.StatusCode
 	if res.StatusCode == http.StatusOK {
-		// The generated decoder matches keys case-insensitively and the
-		// projection keeps exact keys, so a document with a case-folded
-		// duplicate key would be read two ways. Refuse it before either.
-		inspect := json.NewDecoder(bytes.NewReader(raw))
-		inspect.UseNumber()
-		if inspectFoldedNetworkJSON(inspect) != nil {
+		if folded() {
 			return nil, errGoogleRunBootstrap
 		}
 		t.raw = bytes.Clone(raw)

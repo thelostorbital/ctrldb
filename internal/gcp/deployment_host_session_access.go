@@ -58,7 +58,7 @@ func (s *deploymentHostSession) observeAccess(ctx context.Context, receipt *host
 			return accessCustodyCheck{}, err
 		}
 		id := strings.TrimPrefix(sink.Name, "projects/"+common.project+"/secrets/")
-		raw, err := c.run(ctx, "access secret policy", globalArguments(common, "secrets", "get-iam-policy", id, "--format=json"))
+		raw, err := c.readEscrowSecretPolicy(ctx, common, id)
 		if err != nil {
 			return accessCustodyCheck{}, err
 		}
@@ -71,9 +71,10 @@ func (s *deploymentHostSession) observeAccess(ctx context.Context, receipt *host
 		if err != nil || policy.Etag != original.Etag || !iamEqualPolicyBindings(policy, original) {
 			return accessCustodyCheck{}, errDeploymentHostSession
 		}
-		raw, err = c.run(ctx, "access secret versions", globalArguments(common, "secrets", "versions", "list", id, "--format=json(name,state)"))
+		// The full escrow listing; only each version's name and state matter here.
+		raw, err = c.readEscrowVersions(ctx, common, id)
 		var rows []secretVersionRow
-		if err != nil || decodeNetworkProviderJSON(raw, &rows) != nil || rows == nil {
+		if err != nil || json.Unmarshal(raw, &rows) != nil || rows == nil {
 			return accessCustodyCheck{}, errDeploymentHostSession
 		}
 		if receipt == nil && len(rows) != 0 {

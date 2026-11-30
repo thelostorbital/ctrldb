@@ -1145,6 +1145,9 @@ func (e *gcloudEmulation) register() {
 	e.route(http.MethodGet, "secretmanager.googleapis.com", `/v1/projects/([a-z0-9-]+)/secrets/([A-Za-z0-9_-]+)/versions`, func(m []string, _ *http.Request) []string {
 		return []string{"secrets", "versions", "list", m[2]}
 	}, gcloudItems("versions"))
+	e.route(http.MethodGet, "secretmanager.googleapis.com", `/v1/projects/([a-z0-9-]+)/secrets/([A-Za-z0-9_-]+)/versions/latest`, func(m []string, r *http.Request) []string {
+		return withFormat(r, "secrets", "versions", "describe", "latest", "--secret="+m[2])
+	}, gcloudObject)
 	e.route(http.MethodPost, "cloudresourcemanager.googleapis.com", `/v1/projects/([a-z0-9-]+):getIamPolicy`, func(m []string, r *http.Request) []string {
 		return withFormat(r, "projects", "get-iam-policy", m[1])
 	}, gcloudObject)

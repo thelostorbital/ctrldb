@@ -373,13 +373,18 @@ func publishApplyAccessVersions(sdk string, receipt hostoperation.AccessReceipt)
 		if len(parts) != 6 {
 			return errors.New("access version identity")
 		}
-		raw, err := json.Marshal([]secretVersionRow{{Name: version.Version, State: "ENABLED"}})
-		if err != nil {
-			return err
-		}
-		name := "secrets_versions_list_" + parts[3] + "." + backupHash([]byte("--format=json(name,state)"))
-		if err := os.WriteFile(filepath.Join(sdk, "responses", name), raw, 0600); err != nil {
-			return err
+		// Both listing projections: the legacy name/state listing and the
+		// full escrow projection the Go versions reader requests.
+		metadata := []map[string]any{{"name": version.Version, "createTime": version.AddedAt, "state": "ENABLED", "etag": version.Etag, "clientSpecifiedPayloadChecksum": true}}
+		for projection, value := range map[string]any{escrowVersionsProjection: metadata, "json(name,state)": []secretVersionRow{{Name: version.Version, State: "ENABLED"}}} {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			name := "secrets_versions_list_" + parts[3] + "." + backupHash([]byte("--format="+projection))
+			if err := os.WriteFile(filepath.Join(sdk, "responses", name), raw, 0600); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

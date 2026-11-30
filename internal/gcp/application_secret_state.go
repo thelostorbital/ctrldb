@@ -283,19 +283,19 @@ func (c *ReadClient) ObserveApplicationSecretState(ctx context.Context, account 
 		if !readRole() {
 			return fail()
 		}
-		metadata, err := c.run(ctx, "application secret metadata", globalArguments(common, "secrets", "describe", id, "--format=json"))
+		metadata, err := c.readEscrowSecretMetadata(ctx, common, id)
 		if err != nil || !current() {
 			return fail()
 		}
-		policy, err := c.run(ctx, "application secret policy", globalArguments(common, "secrets", "get-iam-policy", id, "--format=json"))
+		policy, err := c.readEscrowSecretPolicy(ctx, common, id)
 		if err != nil || !current() {
 			return fail()
 		}
-		versions, err := c.run(ctx, "application secret versions", globalArguments(common, "secrets", "versions", "list", id, "--format="+escrowVersionsProjection))
+		versions, err := c.readEscrowVersions(ctx, common, id)
 		if err != nil || !current() {
 			return fail()
 		}
-		latest, err := c.run(ctx, "application latest version metadata", globalArguments(common, "secrets", "versions", "describe", "latest", "--secret="+id, "--format="+escrowVersionsProjection))
+		latest, err := c.readSecretLatestVersion(ctx, common, id)
 		if err != nil || !current() {
 			return fail()
 		}

@@ -111,16 +111,20 @@ func (c *ReadClient) readDiskGrowthSecrets(ctx context.Context, runtime sdkRunti
 	return observeGrowthSecrets(ctx, source, c.clock, c.evidenceTTL, growthSecretReads{
 		identity: func(ctx context.Context) (string, error) {
 			identity, _, err := c.readSDKIdentity(ctx, runtime, common)
+			if err == nil {
+				// The secret readers bind each response to the verified number.
+				common.projectNumber = identity.projectNumber
+			}
 			return identity.projectNumber, err
 		},
 		metadata: func(ctx context.Context, target growthSecretTarget) ([]byte, error) {
 			id := strings.TrimPrefix(target.Identity.Name, "projects/"+common.project+"/secrets/")
-			return c.run(ctx, "growth secret metadata", globalArguments(common, "secrets", "describe", id, "--format=json"))
+			return c.readEscrowSecretMetadata(ctx, common, id)
 		},
 		versions: func(ctx context.Context, target growthSecretTarget) ([]byte, error) {
 			id := strings.TrimPrefix(target.Identity.Name, "projects/"+common.project+"/secrets/")
-			// The SDK exhausts pagination. No filter or limit may hide billed versions.
-			return c.run(ctx, "growth secret versions", globalArguments(common, "secrets", "versions", "list", id, "--format="+escrowVersionsProjection))
+			// Every page is read. No filter or limit may hide billed versions.
+			return c.readEscrowVersions(ctx, common, id)
 		},
 	})
 }

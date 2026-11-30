@@ -38,7 +38,7 @@ func deploymentApprovalFixture(t testing.TB, withImage ...bool) (provision.Plan,
 	}
 	clock := &coordinatorClock{now: fixtureNow}
 	provider := func(path string) string { return "projects/" + cfg.Project() + "/" + path }
-	seed := observation.Seed{Account: "operator@example.invalid", Project: cfg.Project(), Region: cfg.Region(), Zone: cfg.Zone(), GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy, ObservedAt: fixtureNow, ValidUntil: fixtureNow.Add(time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
+	seed := observation.Seed{Account: "operator@example.invalid", Project: cfg.Project(), Region: cfg.Region(), Zone: cfg.Zone(), ObservedAt: fixtureNow, ValidUntil: fixtureNow.Add(time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
 		Regions:      []observation.Region{{Name: cfg.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("regions/" + cfg.Region())}},
 		Zones:        []observation.Zone{{Name: cfg.Zone(), Region: cfg.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("zones/" + cfg.Zone())}},
 		MachineTypes: []observation.MachineType{{Name: cfg.MachineType(), Zone: cfg.Zone(), GuestCPUs: 2, MemoryMiB: 4096, ProviderID: provider("zones/" + cfg.Zone() + "/machineTypes/" + cfg.MachineType())}}}

@@ -222,7 +222,7 @@ func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T)
 			}
 			// The runtime is discovered as production discovers it, so the
 			// identity snapshots that revalidate it see a supported release.
-			runtime := discoverFixtureRuntime(t, c, sdk, f.python)
+			discoverFixtureRuntime(t, c, sdk, f.python)
 			f.installSDK(nil)
 			auditProvider, err := newDeploymentAuditBucketProvider(c, f)
 			if err != nil {

@@ -74,7 +74,7 @@ func runHostInspectionPreparationSDK(t *testing.T, b *diskGrowthBasis, original 
 		t.Fatal(err)
 	}
 	f := growthReviewFixtureInputs{basis: b, now: now, month: original.Cost.Month}
-	c, runtime, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	c.clock = func() time.Time { return time.Now().UTC() }
 	c.evidenceTTL = 5 * time.Minute
 	workload := growthControllerCostSDK(t, f, path)

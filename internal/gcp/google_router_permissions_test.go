@@ -25,7 +25,7 @@ func TestGoogleRouterPermissionsConnected(t *testing.T) {
 				user = `{"email":"foreign@example.com","verified_email":true}`
 			}
 			r, counts := identityReaderFixture(t, user, identityProjectFixture, 200)
-			c, _, _ := googleSnapshotClientFixture(t, r)
+			c, _ := googleSnapshotClientFixture(t, r)
 			c.clock = func() time.Time { return now }
 			c.evidenceTTL = time.Minute
 			base := r.base

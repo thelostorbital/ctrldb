@@ -293,7 +293,7 @@ func TestGoogleRunJobsCapabilityAndAggregateBound(t *testing.T) {
 
 func TestGoogleRunJobsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
 	runJobPagesFixture(t, r, []string{`{"items":[` + googleRunJobItem("example-job") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
 	_, err := c.readRunJobs(context.Background(), common)

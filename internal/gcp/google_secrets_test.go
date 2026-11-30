@@ -289,7 +289,7 @@ func TestGoogleSecretsCapabilityAndAggregateBound(t *testing.T) {
 
 func TestGoogleSecretsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 	secretPagesFixture(t, r, []string{`{"secrets":[` + googleSecretItem("ctrldb-test-run-secret") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
 	_, err := c.readSecrets(context.Background(), common)

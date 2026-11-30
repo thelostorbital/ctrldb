@@ -34,7 +34,7 @@ func (g *resizeAdmissionFixture) revalidateDiskGrowth(context.Context, control.D
 	return []byte(`{"schema":"SyntheticGrowthAdmission"}`), g.now.Add(time.Minute), nil
 }
 
-func resizeJournalFixture(t *testing.T) (*ReadClient, sdkRuntime, *diskResizeJournal, *control.DeploymentOwnership, *resizeAdmissionFixture, string, string) {
+func resizeJournalFixture(t *testing.T) (*ReadClient, *diskResizeJournal, *control.DeploymentOwnership, *resizeAdmissionFixture, string, string) {
 	t.Helper()
 	raw, err := os.ReadFile("../control/testdata/disk-growth-review.json")
 	if err != nil {
@@ -128,21 +128,16 @@ func resizeJournalFixture(t *testing.T) (*ReadClient, sdkRuntime, *diskResizeJou
 	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The official client path reaches the same program through the emulation.
 	sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))}})
 	scriptResponse(t, sdk, "info", string(sdkInfo), 0)
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	return c, runtime, j, owner, gate, calls, sdk
+	return c, j, owner, gate, calls, sdk
 }
 
 func TestDiskResizeJournalRequiresAdmissionAndNeverRedispatches(t *testing.T) {
 	for _, fault := range []string{"none", "denied", "no owner", "canceled", "intent tampered", "capacity changed", "response collision", "transport ambiguous"} {
 		t.Run(fault, func(t *testing.T) {
-			c, runtime, j, owner, gate, calls, sdk := resizeJournalFixture(t)
+			c, j, owner, gate, calls, sdk := resizeJournalFixture(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			wantCalls := ""
@@ -167,12 +162,13 @@ func TestDiskResizeJournalRequiresAdmissionAndNeverRedispatches(t *testing.T) {
 				}
 			case "transport ambiguous":
 				wantCalls = "x"
-				script, err := os.ReadFile(runtime.python)
+				python := strings.TrimSuffix(calls, ".calls")
+				script, err := os.ReadFile(python)
 				if err != nil {
 					t.Fatal(err)
 				}
 				script = append(script, []byte("import sys\nsys.stderr.write(\"synthetic-warning\")\nsys.exit(23)\n")...)
-				if err := os.WriteFile(runtime.python, script, 0700); err != nil {
+				if err := os.WriteFile(python, script, 0700); err != nil {
 					t.Fatal(err)
 				}
 			}

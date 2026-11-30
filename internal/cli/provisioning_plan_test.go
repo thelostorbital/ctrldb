@@ -25,7 +25,7 @@ func planningCLIObserver(t *testing.T, collision bool) ProvisioningObserver {
 	return provisioningObserverFunc(func(_ context.Context, r gcp.ProvisioningReadRequest) (observation.ProvisioningInventory, error) {
 		c := r.Configuration
 		provider := func(s string) string { return "projects/" + c.Project() + "/" + s }
-		seed := observation.Seed{Account: r.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(), GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy, ObservedAt: fixedNow, ValidUntil: fixedNow.Add(time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
+		seed := observation.Seed{Account: r.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(), ObservedAt: fixedNow, ValidUntil: fixedNow.Add(time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
 			Regions:      []observation.Region{{Name: c.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("regions/" + c.Region())}},
 			Zones:        []observation.Zone{{Name: c.Zone(), Region: c.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("zones/" + c.Zone())}},
 			MachineTypes: []observation.MachineType{{Name: c.MachineType(), Zone: c.Zone(), GuestCPUs: 2, MemoryMiB: 4096, ProviderID: provider("zones/" + c.Zone() + "/machineTypes/" + c.MachineType())}},

@@ -15,7 +15,7 @@ import (
 
 func TestOriginalVMMaintenanceApprovedCostThroughSDK(t *testing.T) {
 	f := growthReviewFixture(t)
-	c, _, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	u := growthControllerCostSDK(t, f, path)
 	b, s := f.basis, f.basis.source
 	shape, catalogs := growthMonthlyCatalogFixture(t, s, u, f.month, f.now)

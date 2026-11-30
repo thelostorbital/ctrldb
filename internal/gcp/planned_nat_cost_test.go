@@ -116,7 +116,7 @@ func TestPlannedNATObserverRejectsBeforeDispatch(t *testing.T) {
 	if _, err := (*ReadClient)(nil).ObservePlannedPublicNATCost(context.Background(), provision.Plan{}, usage); err == nil {
 		t.Fatal("nil client accepted")
 	}
-	client, _, _ := pricingBridgeFixture(t, "exit 91\n")
+	client, _ := pricingBridgeFixture(t, "exit 91\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, c := range []context.Context{nil, ctx, context.Background()} {

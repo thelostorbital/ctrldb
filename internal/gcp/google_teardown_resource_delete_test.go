@@ -99,7 +99,7 @@ func TestGoogleTeardownResourceDeleteEveryKind(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.target.Kind, func(t *testing.T) {
 			r, calls := teardownResourceDeleteReader(t, tc, tc.status, tc.reply)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			version := mutationVersion([]string{"storage"})
 			got, err := c.deleteTeardownResource(context.Background(), tc.target)
@@ -125,7 +125,7 @@ func TestGoogleTeardownResourceDeleteFailureIsUnknown(t *testing.T) {
 				continue
 			}
 			r, calls := teardownResourceDeleteReader(t, tc, status, `{"error":"SYNTHETIC_SECRET"}`)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			got, err := c.deleteTeardownResource(context.Background(), tc.target)
 			if err == nil || len(got) != 0 || strings.Contains(err.Error(), "SYNTHETIC_SECRET") || *calls != 1 || len(commandLog(t, sdk)) != before {
@@ -180,7 +180,7 @@ func TestGoogleTeardownResourceDeleteRefusesBeforeDispatch(t *testing.T) {
 			var tc teardownResourceDeleteCase
 			edit(&tc)
 			r, calls := teardownResourceDeleteReader(t, tc, tc.status, tc.reply)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

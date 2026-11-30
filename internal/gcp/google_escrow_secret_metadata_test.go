@@ -82,7 +82,7 @@ func TestGoogleEscrowMetadataRepresentationAndFailures(t *testing.T) {
 
 func TestGoogleEscrowMetadataStableCacheAndNoFallback(t *testing.T) {
 	r, calls := escrowMetadataReader(t, googleEscrowMetadataFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	now := runTestNow
 	c.clock = func() time.Time { return now }

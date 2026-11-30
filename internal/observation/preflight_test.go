@@ -10,19 +10,16 @@ import (
 	"time"
 )
 
+// The supported releases admit only the Google Cloud CLI that runs the IAP
+// tunnel; preflight evidence carries no CLI version.
 func TestGcloudCompatibilityRequiresAnExplicitVerifiedRelease(t *testing.T) {
 	for _, version := range []string{"560.0.0", "565.0.0", "586.0.0"} {
-		seed := validSeed()
-		seed.GcloudVersion = version
-		got, err := NewHarnessPreflight(seed)
-		if err != nil || got.GcloudVersion() != version {
-			t.Fatalf("verified SDK %s rejected: %v", version, err)
+		if !IsSupportedGcloudVersion(version) {
+			t.Fatalf("verified SDK %s rejected", version)
 		}
 	}
 	for _, version := range []string{"", "565.0.1", "585.0.0", "586.0.1", "587.0.0"} {
-		seed := validSeed()
-		seed.GcloudVersion = version
-		if _, err := NewHarnessPreflight(seed); err == nil {
+		if IsSupportedGcloudVersion(version) {
 			t.Fatalf("unverified SDK %s accepted", version)
 		}
 	}
@@ -59,9 +56,6 @@ func TestHarnessPreflightCanonicalizesAndDetachesValues(t *testing.T) {
 	third := mustPreflight(t, rediscovered)
 	if first.Revision() != third.Revision() {
 		t.Fatal("content revision changed only because the observation window advanced")
-	}
-	if first.CompletenessPolicy() != GcloudCompletenessPolicy {
-		t.Fatalf("CompletenessPolicy() = %q", first.CompletenessPolicy())
 	}
 
 	resources := first.Resources()
@@ -197,8 +191,6 @@ func TestHarnessPreflightRejectsIncompleteAmbiguousAndCrossProjectEvidence(t *te
 		{name: "not exhaustive", mutate: func(seed *Seed) { seed.Exhaustive = false }},
 		{name: "missing schema", mutate: func(seed *Seed) { seed.Schemas = seed.Schemas[1:] }},
 		{name: "duplicate schema", mutate: func(seed *Seed) { seed.Schemas[0] = seed.Schemas[1] }},
-		{name: "unsupported version", mutate: func(seed *Seed) { seed.GcloudVersion = "561.0.0" }},
-		{name: "missing completeness policy", mutate: func(seed *Seed) { seed.CompletenessPolicy = "" }},
 		{name: "cross project region", mutate: func(seed *Seed) {
 			seed.Regions[0].ProviderID = "https://compute.googleapis.com/compute/v1/projects/other-proj1/regions/" + testRegion
 		}},
@@ -264,7 +256,6 @@ func validSeed() Seed {
 	observedAt := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	return Seed{
 		Account: "operator@example.invalid", Project: testProject, Region: testRegion, Zone: testZone,
-		GcloudVersion: SupportedGcloudVersion, CompletenessPolicy: GcloudCompletenessPolicy,
 		ObservedAt: observedAt, ValidUntil: observedAt.Add(time.Minute),
 		Schemas: RequiredSchemas(), Exhaustive: true,
 		Regions:      []Region{{Name: testRegion, Availability: AvailabilityUp, ProviderID: provider("regions/" + testRegion)}},

@@ -141,7 +141,7 @@ func TestGoogleEscrowVersionsCache(t *testing.T) {
 		*calls++
 		return inheritedRoleHTTPResponse(req, page, 200), nil
 	})
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	now := runTestNow
 	c.clock = func() time.Time { return now }

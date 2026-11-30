@@ -78,7 +78,7 @@ func TestOriginalVMMaintenanceRecoveryUsesPinnedSDKReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := growthReviewFixtureInputs{basis: basis, now: now}
-	c, _, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	growthControllerProtectionSDK(t, f, path)
 	raw, err := os.ReadFile(path)
 	var state storageFactorySDKState

@@ -53,10 +53,6 @@ func TestGoogleRestorePolicyPreservesBindingTargetAndAdmission(t *testing.T) {
 				t.Fatal("response directory")
 			}
 			installIdentitySnapshotSDK(t, c, sdk, "none")
-			runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-			if err != nil {
-				t.Fatal(err)
-			}
 			codes := []int{200, 200}
 			if fault == "denied" {
 				codes[1] = 403

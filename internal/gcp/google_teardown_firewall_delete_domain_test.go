@@ -40,7 +40,7 @@ func TestGoogleTeardownFirewallDeleteAdmissionAndJournal(t *testing.T) {
 						return res, e
 					})
 				}
-				c, runtime, sdk := googleSnapshotClientFixture(t, r)
+				c, sdk := googleSnapshotClientFixture(t, r)
 				before := len(commandLog(t, sdk))
 				at := approval.ValidUntil().Add(-time.Second)
 				if !approval.ValidAt(at) {
@@ -173,7 +173,7 @@ func TestGoogleTeardownFirewallDeleteConnectedReadback(t *testing.T) {
 				raw, _ := json.Marshal(row)
 				return inheritedRoleHTTPResponse(req, string(raw), 200), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			before := len(commandLog(t, sdk))
 			ops.read = c.teardownReader(context.Background())
 			ops.remove = func(_ string, target teardownTarget) ([]byte, error) {

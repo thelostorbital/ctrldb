@@ -311,12 +311,12 @@ func TestGoogleIdentityOfficialClientsOverHTTPS(t *testing.T) {
 
 func TestGoogleIdentitySnapshotPreservesEvidenceAndReuse(t *testing.T) {
 	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, runtime, _ := googleSnapshotClientFixture(t, r)
+	c, _ := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 	check := func(ctx context.Context) {
 		t.Helper()
 		got, err := c.readSDKIdentity(ctx, common)
-		if err != nil || got != common || version != runtime.version {
+		if err != nil || got != common {
 			t.Fatalf("canonical identity rejected: %v", err)
 		}
 	}
@@ -348,7 +348,7 @@ func TestGoogleIdentitySnapshotPreservesEvidenceAndReuse(t *testing.T) {
 
 func TestGoogleIdentitySnapshotNeverFallsBackAfterFailure(t *testing.T) {
 	r, counts := identityReaderFixture(t, identityUserFixture, `{"error":{"message":"synthetic"}}`, 403)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	target := sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"}
 	for range 2 {
@@ -388,45 +388,23 @@ func TestGoogleIdentityInstalled(t *testing.T) {
 	}
 }
 
-func googleSnapshotClientFixture(t *testing.T, r *googleIdentityReader) (*ReadClient, sdkRuntime, string) {
+func googleSnapshotClientFixture(t *testing.T, r *googleIdentityReader) (*ReadClient, string) {
 	t.Helper()
 	c, sdk := testReadClient(t, "valid", 5*time.Second)
 	if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	installIdentitySnapshotSDK(t, c, sdk, "failure")
-	runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
 	c.googleIdentity = r
-	return c, runtime, sdk
-}
-
-func TestGoogleIdentitySnapshotRejectsReplacedRuntimeBeforeAPI(t *testing.T) {
-	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, runtime, _ := googleSnapshotClientFixture(t, r)
-	replacement := runtime.python + ".replacement"
-	if err := os.WriteFile(replacement, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(replacement, runtime.python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.googleIdentitySnapshot(context.Background(), sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"}); err == nil {
-		t.Fatal("replaced SDK runtime accepted")
-	}
-	if *counts != [3]int{} {
-		t.Fatal("API called after runtime replacement")
-	}
+	return c, sdk
 }
 
 func TestGoogleIdentityReadClientUsesSelectedGoBoundary(t *testing.T) {
 	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project"}
 	got, err := c.readIdentity(context.Background(), common)
-	if err != nil || got.projectNumber != "123456789" || version != "586.0.0" {
+	if err != nil || got.projectNumber != "123456789" {
 		t.Fatalf("read client identity: %v", err)
 	}
 	if *counts != [3]int{1, 1, 1} {
@@ -438,15 +416,60 @@ func TestGoogleIdentityReadClientUsesSelectedGoBoundary(t *testing.T) {
 	}
 }
 
-func TestGoogleIdentitySnapshotRejectsUnsupportedSDKVersionDrift(t *testing.T) {
+// Identity snapshots use official clients only: an unsupported local Cloud
+// SDK is never consulted, and the envelope records no SDK version.
+func TestGoogleIdentitySnapshotIgnoresLocalSDK(t *testing.T) {
 	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
-	info, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": runtime.python, "version": "1.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
-	scriptResponse(t, sdk, "info", string(info), 0)
-	if _, err := c.googleIdentitySnapshot(context.Background(), sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"}); err == nil {
-		t.Fatal("unsupported updated SDK accepted")
+	c, sdk := googleSnapshotClientFixture(t, r)
+	scriptResponse(t, sdk, "info", `{"basic":{"python_location":"/nonexistent/python","version":"1.0.0"},"installation":{"sdk_root":"/nonexistent"}}`, 0)
+	result, err := c.googleIdentitySnapshot(context.Background(), sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"})
+	if err != nil {
+		t.Fatal("identity snapshot consulted the local SDK", err)
 	}
-	if *counts != [3]int{} {
-		t.Fatal("API called with unsupported SDK version")
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(result.Stdout, &envelope) != nil || len(envelope) != 3 || envelope["version"] != nil {
+		t.Fatal("identity envelope carries an SDK version")
+	}
+	if *counts != [3]int{1, 1, 1} {
+		t.Fatal("unexpected identity API calls")
+	}
+	log, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
+	if strings.Contains("\n"+string(log), "\ninfo ") {
+		t.Fatal("identity snapshot ran gcloud info")
+	}
+}
+
+// A provider answer that rejects the selected identity is an identity
+// failure; transport failures and cancellation remain process failures.
+func TestReadIdentityFailureKinds(t *testing.T) {
+	common := commandContext{account: "operator@example.com", project: "example-project"}
+	for _, fault := range []string{"foreign account", "project denied", "transport", "canceled"} {
+		t.Run(fault, func(t *testing.T) {
+			user, project, status := identityUserFixture, identityProjectFixture, 200
+			want := ReadFailureIdentity
+			switch fault {
+			case "foreign account":
+				user = `{"email":"foreign@example.com","verified_email":true}`
+			case "project denied":
+				project, status = `{"error":{"message":"synthetic"}}`, 403
+			case "transport", "canceled":
+				want = ReadFailureProcess
+			}
+			r, _ := identityReaderFixture(t, user, project, status)
+			if fault == "transport" {
+				r.base = identityRoundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("synthetic transport failure") })
+			}
+			c, _ := googleSnapshotClientFixture(t, r)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if fault == "canceled" {
+				cancel()
+			}
+			_, err := c.readIdentity(ctx, common)
+			var failure *ReadError
+			if !errors.As(err, &failure) || failure.kind != want || failure.source != schemaIdentity {
+				t.Fatalf("%s reported %v, want kind %v", fault, err, want)
+			}
+		})
 	}
 }

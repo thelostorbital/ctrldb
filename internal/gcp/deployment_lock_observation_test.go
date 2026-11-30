@@ -19,7 +19,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRuntime, control.DeploymentApproval, deploymentControlAccess, string) {
+func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, control.DeploymentApproval, deploymentControlAccess, string) {
 	t.Helper()
 	c, sdk, a, original, bucket := deploymentControlAccessFixture(t)
 	now := fixedClock()
@@ -156,7 +156,7 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 		t.Fatal(err)
 	}
 	_ = info
-	runtime := discoverFixtureRuntime(t, c, sdk, python)
+	discoverFixtureRuntime(t, c, sdk, python)
 	// The official clients observe the same scripted provider behaviour.
 	provider := &lockFixtureProvider{bucket: original.Identity.Name, object: name.String(), before: before, after: after, denied: mode == "denied", mode: mode}
 	if strings.HasPrefix(mode, "guard-") {
@@ -168,13 +168,13 @@ func currentDeploymentLockFixture(t *testing.T, mode string) (*ReadClient, sdkRu
 		content = append(content, ' ')
 	}
 	scriptResponse(t, sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), string(content), 0)
-	return c, runtime, a, access, sdk
+	return c, a, access, sdk
 }
 
 func TestCurrentDeploymentLockDistinguishesAbsentReleasedAndExpiredHeld(t *testing.T) {
 	for _, mode := range []string{"absent", "released", "held-expired"} {
 		t.Run(mode, func(t *testing.T) {
-			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			c, a, access, sdk := currentDeploymentLockFixture(t, mode)
 			result, err := c.observeDeploymentLock(context.Background(), a, access)
 			if err != nil || !result.freshFor(a, access.original, fixedClock()) || result.validUntil != access.validUntil {
 				t.Fatal("observation", err)
@@ -213,7 +213,7 @@ func TestCurrentDeploymentLockDistinguishesAbsentReleasedAndExpiredHeld(t *testi
 func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
 	for _, mode := range []string{"appeared", "disappeared", "replaced", "bucket-replaced", "bucket-settings", "foreign-project", "expired-access", "foreign-environment", "metadata-alias", "metadata-null", "future-object", "object-before-bucket", "corrupt", "denied", "rollback", "expires-during-read", "canceled", "missing-approval", "missing-access", "identity-drift", "access-project-mismatch"} {
 		t.Run(mode, func(t *testing.T) {
-			c, runtime, a, access, _ := currentDeploymentLockFixture(t, mode)
+			c, a, access, _ := currentDeploymentLockFixture(t, mode)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			switch mode {
@@ -252,7 +252,7 @@ func TestCurrentDeploymentLockRejectsLegacyWireRecords(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			// Metadata size and CRC are computed from the complete V1 payload,
 			// so refusal must not depend on a corrupt provider response.
-			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			c, a, access, sdk := currentDeploymentLockFixture(t, mode)
 			result, err := c.observeDeploymentLock(context.Background(), a, access)
 			if err == nil || result.exists || len(result.document) != 0 || len(result.handle.Bytes) != 0 {
 				t.Fatal("legacy cloud record accepted", err)
@@ -305,7 +305,7 @@ func lockFixtureIdentityScript(mode string, guards ...deploymentDeletionGuardReq
 func TestCurrentDeploymentLockPreservesGuardBinding(t *testing.T) {
 	for _, mode := range []string{"guard-valid", "guard-drift", "guard-missing", "guard-denied", "guard-unbound", "guard-tampered"} {
 		t.Run(mode, func(t *testing.T) {
-			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			c, a, access, sdk := currentDeploymentLockFixture(t, mode)
 			switch mode {
 			case "guard-unbound":
 				access.guardSHA256 = ""
@@ -352,7 +352,7 @@ func TestCurrentDeploymentLockPreservesGuardBinding(t *testing.T) {
 func TestDeploymentLockObjectRequiresAccessProjectNumber(t *testing.T) {
 	for _, number := range []string{"", "987654321"} {
 		t.Run("number="+number, func(t *testing.T) {
-			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, "released")
+			c, a, access, sdk := currentDeploymentLockFixture(t, "released")
 			before := len(commandLog(t, sdk))
 			scope := a.Scope()
 			common := commandContext{account: scope.Account, project: scope.Project, projectNumber: number}
@@ -365,7 +365,7 @@ func TestDeploymentLockObjectRequiresAccessProjectNumber(t *testing.T) {
 			}
 		})
 	}
-	c, runtime, a, access, _ := currentDeploymentLockFixture(t, "released")
+	c, a, access, _ := currentDeploymentLockFixture(t, "released")
 	scope := a.Scope()
 	common := commandContext{account: scope.Account, project: scope.Project, projectNumber: access.projectNumber}
 	if _, err := c.readDeploymentLockObject(context.Background(), a, access, common, access.original.Identity.Name, func() bool { return true }); err != nil {

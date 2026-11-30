@@ -15,7 +15,7 @@ import (
 // but the active private teardown transport must not dispatch them.
 func TestTeardownRetainedDenyPolicyNeverDispatches(t *testing.T) {
 	r, calls := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	before := len(commandLog(t, sdk))
 	target := teardownTarget{Account: "operator@example.com", Project: "example-project", Kind: "deny-policy", Name: "policies/cloudresourcemanager.googleapis.com%2Fprojects%2F123456789/denypolicies/retained"}
 	if target.validRead() {

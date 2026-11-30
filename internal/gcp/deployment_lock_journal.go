@@ -159,7 +159,6 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport depl
 		return fail(nil)
 	}
 	j.consumed = true
-	// The legacy transport checks its pinned runtime; the official client needs none.
 	if ctx == nil || ctx.Err() != nil || clock == nil || transport == nil {
 		return fail(nil)
 	}

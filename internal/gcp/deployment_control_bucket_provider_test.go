@@ -4,8 +4,6 @@ package gcp
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -14,17 +12,8 @@ import (
 
 func TestControlBucketProviderRejectsMissingElectionBeforeIO(t *testing.T) {
 	c, sdk, a, _, _ := auditCreationRecordFixture(t)
-	// Use the already discovered, pinned synthetic SDK; no caller can mint owner
-	// custody from saved JSON or move this adapter directly to insertion.
-	python := filepath.Join(t.TempDir(), "python")
-	if err := os.WriteFile(python, []byte("#!/bin/sh\nexit 9\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
+	// No caller can mint owner custody from saved JSON or move this adapter
+	// directly to insertion.
 	election, err := newDeploymentAuditOwnerProvider(c, &auditOwnerGateProbe{})
 	if err != nil {
 		t.Fatal(err)

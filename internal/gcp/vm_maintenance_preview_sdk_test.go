@@ -143,7 +143,7 @@ func TestMaintenanceStorageRefusesUnprovenOriginalCustodyBeforeSDK(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			c, _, path := growthControllerStorageSDK(t, growthReviewFixtureInputs{basis: b, now: now})
+			c, path := growthControllerStorageSDK(t, growthReviewFixtureInputs{basis: b, now: now})
 			if fault == "missing creation" || fault == "missing completion" {
 				suffix := ".creation.json"
 				if fault == "missing completion" {
@@ -203,7 +203,7 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 		t.Fatal(err)
 	}
 	f := growthReviewFixtureInputs{basis: b, now: now, month: original.Cost.Month}
-	c, runtime, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	c.clock = maintenanceSDKDiagnosticClock(t)
 	c.evidenceTTL = 5 * time.Minute
 	workload := growthControllerCostSDK(t, f, path)

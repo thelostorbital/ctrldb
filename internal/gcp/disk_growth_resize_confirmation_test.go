@@ -14,7 +14,7 @@ import (
 func TestDiskGrowthResizeConfirmationRequiresOwnedOriginalDispatch(t *testing.T) {
 	for _, fault := range []string{"none", "no dispatch", "no owner", "canceled", "journal tampered", "outcome collision", "wrong project", "wrong operation", "unchanged capacity", "larger capacity", "changed boot", "changed data type"} {
 		t.Run(fault, func(t *testing.T) {
-			c, runtime, j, owner, gate, calls, sdk := resizeJournalFixture(t)
+			c, j, owner, gate, calls, sdk := resizeJournalFixture(t)
 			raw, _, err := j.execute(context.Background(), c, owner, gate)
 			if err != nil {
 				t.Fatal("dispatch", err)

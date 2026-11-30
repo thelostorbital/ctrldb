@@ -42,7 +42,7 @@ func newMaintenanceRecoveryBytesSDKFixture(t *testing.T) maintenanceRecoveryByte
 		t.Fatal(err)
 	}
 	f := growthReviewFixtureInputs{basis: b, now: now}
-	c, _, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	c.evidenceTTL = 2 * time.Minute
 	growthControllerProtectionSDK(t, f, path)
 	return installMaintenanceRecoveryBytesSDK(t, c, h, path)

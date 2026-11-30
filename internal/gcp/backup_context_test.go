@@ -170,13 +170,12 @@ func TestBackupContextSecretVersionNumericMapping(t *testing.T) {
 	}
 }
 
-// The reader pins the discovered SDK runtime and answers each decision through
-// the official Troubleshooter client. A replaced pinned interpreter, a failed
-// or foreign identity observation and cancellation all refuse without partial
+// The reader answers each decision through the official Troubleshooter
+// client. A failed or foreign identity observation and cancellation all refuse without partial
 // or private output. (No interpreter process serves decisions any more, so its
 // stderr and exit status are not inputs.)
 func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
-	for _, fault := range []string{"none", "canceled", "provider failure", "identity drift", "replacement"} {
+	for _, fault := range []string{"none", "canceled", "provider failure", "identity drift"} {
 		t.Run(fault, func(t *testing.T) {
 			// Runtime discovery launches the instrumented Go fixture. Keep its setup
 			// allowance separate from the permission request under test.
@@ -200,15 +199,6 @@ func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
 				t.Fatal(err)
 			}
 			reader.request.Timeout = time.Second
-			if fault == "replacement" {
-				// Replace the pinned interpreter with identical content: only its
-				// file identity changes, which alone must refuse the read.
-				pinned := reader.runtime.python
-				content, err := os.ReadFile(pinned)
-				if err != nil || os.WriteFile(pinned+"-replacement", content, 0700) != nil || os.Rename(pinned+"-replacement", pinned) != nil {
-					t.Fatal("fixture")
-				}
-			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "canceled" {

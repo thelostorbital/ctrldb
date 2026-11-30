@@ -594,7 +594,7 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 			if os.WriteFile(path, marshalAuditCustody(t, state), 0600) != nil {
 				t.Fatal("state")
 			}
-			runtime := installStorageFactorySDK(t, c, sdk, path)
+			installStorageFactorySDK(t, c, sdk, path)
 			// Production always selects explicit ADC: migrated operations use
 			// their Go clients against the same synthetic provider state.
 			attachCompositeGoogle(t, c, path, a.Scope().Account, a.Scope().Project)
@@ -989,7 +989,7 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 	}
 }
 
-func installStorageFactorySDK(t *testing.T, c *ReadClient, sdk, path string) sdkRuntime {
+func installStorageFactorySDK(t *testing.T, c *ReadClient, sdk, path string) {
 	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
@@ -1007,13 +1007,6 @@ func installStorageFactorySDK(t *testing.T, c *ReadClient, sdk, path string) sdk
 	}
 	root := filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))
 	scriptResponse(t, sdk, "info", string(marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": root}})), 0)
-	// Obtain the runtime through the same discovery production uses, so later
-	// rediscovery (identity snapshots) observes the identical interpreter.
-	runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-	if err != nil || runtime.root != root || runtime.version != "586.0.0" {
-		t.Fatal("storage factory SDK runtime discovery", err)
-	}
-	return runtime
 }
 
 // keepStateDirectory copies a connected run's records to

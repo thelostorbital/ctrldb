@@ -84,7 +84,7 @@ func growthControllerProtectionSDK(t *testing.T, f growthReviewFixtureInputs, pa
 
 func TestDeploymentDiskGrowthProtectionThroughSDK(t *testing.T) {
 	f := growthReviewFixture(t)
-	c, _, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	growthControllerProtectionSDK(t, f, path)
 	protection, err := c.readDiskGrowthProtection(context.Background(), f.basis.source)
 	if err != nil || protection.SourceSHA256 != f.basis.sourceSHA || !protection.Access.MatchesConfiguration(f.basis.protection, f.basis.source.inputs.Account, c.clock().UTC()) {

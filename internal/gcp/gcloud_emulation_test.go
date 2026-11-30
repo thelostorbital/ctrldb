@@ -1656,11 +1656,9 @@ func (p *lockFixtureProvider) serve(r *http.Request) (int, any, bool) {
 	return 0, nil, false
 }
 
-// discoverFixtureRuntime publishes a fixture interpreter through `gcloud info`
-// (with the SDK version identitySnapshotFixture reports)
-// and obtains the runtime by the same discovery production uses, so later
-// rediscovery (identity snapshots) observes the identical interpreter.
-func discoverFixtureRuntime(t *testing.T, c *ReadClient, config, python string) sdkRuntime {
+// discoverFixtureRuntime publishes a fixture interpreter through `gcloud info`,
+// as a supported installation would report it for the IAP tunnel pin check.
+func discoverFixtureRuntime(t *testing.T, c *ReadClient, config, python string) {
 	t.Helper()
 	root := filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable))
 	info, err := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": root}})
@@ -1668,11 +1666,6 @@ func discoverFixtureRuntime(t *testing.T, c *ReadClient, config, python string) 
 		t.Fatal(err)
 	}
 	scriptResponse(t, config, "info", string(info), 0)
-	runtime, err := discoverSDKRuntime(t.Context(), c.boundary, c.identitySnapshotRequest())
-	if err != nil || runtime.root != root {
-		t.Fatal("fixture SDK runtime discovery", err)
-	}
-	return runtime
 }
 
 // fixtureInterpreter is the interpreter the fixture's scripted `gcloud info`

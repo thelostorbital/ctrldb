@@ -32,7 +32,7 @@ func TestGoogleDiskLabelIAMConnected(t *testing.T) {
 				user = `{"email":"foreign@example.com","verified_email":true}`
 			}
 			r, _ := identityReaderFixture(t, user, identityProjectFixture, 200)
-			c, _, _ := googleSnapshotClientFixture(t, r)
+			c, _ := googleSnapshotClientFixture(t, r)
 			c.clock = func() time.Time { return now }
 			base := r.base
 			ctx, cancel := context.WithCancel(context.Background())

@@ -24,7 +24,7 @@ func TestGoogleInstanceDeletionReadback(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			creation, deletion := creationFixture, deletionFixture
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", deletion.target.Account), identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.reuseIdentities()
 			at := received.Add(3 * time.Second)
 			c.clock = func() time.Time { return at }

@@ -97,7 +97,7 @@ func TestDeploymentDiskGrowthCredentialThroughSDK(t *testing.T) {
 func runGrowthCredentialSDK(t *testing.T, fault string) {
 	t.Helper()
 	f := growthReviewFixture(t)
-	c, runtime, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	u := growthControllerCostSDK(t, f, path)
 	growthControllerRecoverySDK(t, f, path)
 	growthControllerProtectionSDK(t, f, path)

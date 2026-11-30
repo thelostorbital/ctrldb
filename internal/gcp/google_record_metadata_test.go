@@ -46,7 +46,7 @@ func recordMetadataReaderFixture(t *testing.T, raw string, status int) (*googleI
 
 func TestGoogleRecordMetadataFreshCanonical(t *testing.T) {
 	r, calls := recordMetadataReaderFixture(t, googleRecordMetadataFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	target := sdkRecordReadTarget{Account: "operator@example.com", Project: "example-project", Bucket: "example-bucket", Object: "locks/example.json", Mode: "get"}
@@ -110,10 +110,10 @@ func TestGoogleRecordMetadataRejectsProviderResponses(t *testing.T) {
 }
 
 func TestGoogleRecordMetadataIdentityAndSession(t *testing.T) {
-	for _, fault := range []string{"account", "project", "number", "missing-number", "object", "mode", "prefix", "runtime", "executable", "environment", "canceled", "deadline", "timeout", "credential-replacement"} {
+	for _, fault := range []string{"account", "project", "number", "missing-number", "object", "mode", "prefix", "executable", "environment", "canceled", "deadline", "timeout", "credential-replacement"} {
 		t.Run(fault, func(t *testing.T) {
 			r, calls := recordMetadataReaderFixture(t, googleRecordMetadataFixture, 200)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			target := sdkRecordReadTarget{Account: "operator@example.com", Project: "example-project", Bucket: "example-bucket", Object: "locks/example.json", Mode: "get"}
 			number := "123456789"
 			ctx, cancel := context.WithCancel(context.Background())
@@ -133,8 +133,6 @@ func TestGoogleRecordMetadataIdentityAndSession(t *testing.T) {
 				target.Mode = "list"
 			case "prefix":
 				target.Prefix = "locks/"
-			case "runtime":
-				runtime = sdkRuntime{}
 			case "executable":
 				c.executable = "/foreign"
 			case "environment":
@@ -348,7 +346,7 @@ func recordMetadataProviderFixture(t *testing.T, legacy []byte) (string, int) {
 func TestGoogleRecordMetadataNoLegacyFallback(t *testing.T) {
 	for _, status := range []int{403, 404, 429, 503} {
 		r, calls := recordMetadataReaderFixture(t, `{"error":{"message":"SYNTHETIC_SECRET"}}`, status)
-		c, runtime, sdk := googleSnapshotClientFixture(t, r)
+		c, sdk := googleSnapshotClientFixture(t, r)
 		target := sdkRecordReadTarget{Account: "operator@example.com", Project: "example-project", Bucket: "example-bucket", Object: "locks/example.json", Mode: "get"}
 		before := len(commandLog(t, sdk))
 		got, err := c.readCurrentRecordMetadata(context.Background(), target, "123456789")

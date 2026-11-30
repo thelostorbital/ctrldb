@@ -37,7 +37,7 @@ func TestGoogleBackupSchedulerConnected(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			plan, region, good, expected := backupSchedulerNativeFixture(t)
 			reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			c.clock = runTestClock
 			c.reuseIdentities()
 			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}

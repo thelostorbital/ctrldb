@@ -35,10 +35,7 @@ func TestGoogleGrowthRouterPreservesInventory(t *testing.T) {
 			c.clock = func() time.Time { return at }
 			c.evidenceTTL = time.Minute
 			installIdentitySnapshotSDK(t, c, sdk, "none")
-			runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-			if err != nil {
-				t.Fatal(err)
-			}
+			var err error
 			scriptResponse(t, sdk, "compute_routers_describe_"+target.submission.routerID, string(target.router), 0)
 			scriptResponse(t, sdk, "compute_routers_get-nat-ip-info_"+target.submission.routerID, string(ips), 0)
 			var legacy diskGrowthNAT

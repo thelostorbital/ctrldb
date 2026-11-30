@@ -46,7 +46,6 @@ func verifiedClaimPreflight(t *testing.T, at time.Time, resources ...observation
 	}
 	preflight, err := observation.NewHarnessPreflight(observation.Seed{
 		Account: storageTestAccount, Project: storageTestProject, Region: storageTestRegion, Zone: networkTestZone,
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: at.Add(-time.Minute), ValidUntil: at.Add(2 * time.Minute), Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: storageTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/regions/us-central1"}},
 		Zones:   []observation.Zone{{Name: networkTestZone, Region: storageTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/zones/us-central1-a"}},

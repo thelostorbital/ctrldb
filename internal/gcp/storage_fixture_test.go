@@ -29,7 +29,6 @@ func storagePermissionFixturePlan(t *testing.T, staged bool, prefixes ...string)
 	}
 	preflight, err := observation.NewHarnessPreflight(observation.Seed{
 		Account: storageTestAccount, Project: storageTestProject, Region: storageTestRegion, Zone: "us-central1-a",
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: createdAt.Add(-time.Minute), ValidUntil: createdAt.Add(4 * time.Minute), Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: storageTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/regions/us-central1"}},
 		Zones:   []observation.Zone{{Name: "us-central1-a", Region: storageTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/zones/us-central1-a"}},

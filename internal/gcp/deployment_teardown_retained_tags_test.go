@@ -19,7 +19,7 @@ func TestTeardownRetainedTagsNeverDispatch(t *testing.T) {
 	}
 	for _, target := range targets {
 		r, calls := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-		c, runtime, sdk := googleSnapshotClientFixture(t, r)
+		c, sdk := googleSnapshotClientFixture(t, r)
 		before := len(commandLog(t, sdk))
 		target.Account, target.Project = "operator@example.com", "example-project"
 		if target.validRead() {

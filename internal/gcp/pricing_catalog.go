@@ -117,8 +117,8 @@ func (quote PricingQuote) JSON() []byte {
 	return data
 }
 
-// ObservePricingCatalog performs current credential checks, pinned SDK
-// discovery and complete latest-price USD pagination. Any warning, malformed
+// ObservePricingCatalog performs current credential checks
+// and complete latest-price USD pagination. Any warning, malformed
 // page, repeated token, expiry, cancellation or identity drift discards the
 // entire observation. An explicit ReusePricingCatalogs context may reuse the
 // same fresh observation with its original scope and expiry; other contexts
@@ -141,7 +141,7 @@ func (client *ReadClient) observePricingCatalog(ctx context.Context, request Pri
 }
 
 // observePricingCatalogs reads distinct catalogs of one account and project
-// between a single pair of identity checks and one pinned SDK discovery.
+// between a single pair of identity checks.
 // Pages are read sequentially. Every catalog shares the batch start as its
 // evidence origin, so the batch expires as one observation; any failure
 // discards all of it.

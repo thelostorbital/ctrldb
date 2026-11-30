@@ -29,7 +29,7 @@ func TestGoogleInstanceDiskDeletionReadback(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			creation, deletion, vm, disks := originalCreation, originalDeletion, originalVM, originalDisks
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", disks.Account), identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.reuseIdentities()
 			at := received.Add(3 * time.Second)
 			until := received.Add(20 * time.Second)

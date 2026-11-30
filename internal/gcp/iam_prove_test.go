@@ -111,7 +111,6 @@ func testPreflightWithTroubleshooter(t *testing.T, state observation.APIState) o
 	}
 	result, err := observation.NewHarnessPreflight(observation.Seed{
 		Account: source.Account(), Project: source.Project(), Region: source.Region(), Zone: source.Zone(),
-		GcloudVersion: source.GcloudVersion(), CompletenessPolicy: source.CompletenessPolicy(),
 		ObservedAt: source.ObservedAt(), ValidUntil: source.ValidUntil(), Schemas: source.Schemas(),
 		Regions: source.Regions(), Zones: source.Zones(), MachineTypes: source.MachineTypes(),
 		SubnetRanges: source.SubnetRanges(), Resources: source.Resources(), APIs: apis,

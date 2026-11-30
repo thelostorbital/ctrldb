@@ -14,7 +14,7 @@ func TestGoogleRouterPendingPreparationAbsence(t *testing.T) {
 	for _, fault := range []string{"none", "router occupied", "router malformed", "router denied", "operation occupied", "done returned", "empty item", "denied", "late denied", "malformed", "project drift", "cancel", "expired"} {
 		t.Run(fault, func(t *testing.T) {
 			r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.reuseIdentities()
 			router, status := "[]", 0
 			switch fault {
@@ -128,7 +128,7 @@ func TestGoogleRouterPendingPreparationAbsence(t *testing.T) {
 
 func TestGoogleRouterPendingLegacyAbsence(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.googleIdentity = nil
 	scriptResponse(t, sdk, "compute_routers_list", "[]", 0)
 	scriptResponse(t, sdk, "compute_operations_list", "[]", 0)

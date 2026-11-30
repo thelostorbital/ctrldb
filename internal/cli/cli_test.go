@@ -406,7 +406,6 @@ func (observer *fakeObserver) ObserveHarness(_ context.Context, request gcp.Harn
 	}
 	seed := observation.Seed{
 		Account: fixtureAccount, Project: fixtureProject, Region: fixtureRegion, Zone: fixtureZone,
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: fixedNow.Add(-time.Minute), ValidUntil: fixedNow.Add(4 * time.Minute), Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: fixtureRegion, Availability: observation.AvailabilityUp, ProviderID: provider("regions", fixtureRegion)}},
 		Zones:   []observation.Zone{{Name: fixtureZone, Region: fixtureRegion, Availability: observation.AvailabilityUp, ProviderID: provider("zones", fixtureZone)}},

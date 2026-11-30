@@ -32,11 +32,6 @@ func TestAuditOwnerProviderRejectsMissingCustodyBeforeGateOrTransport(t *testing
 	if err := os.WriteFile(python, []byte("#!/bin/sh\nprintf x > '"+marker+"'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
 	gate := &auditOwnerGateProbe{}
 	count := len(commandLog(t, sdk))
 	name, err := control.BootstrapOwnerObjectName(a.Scope().Environment, a.Scope().OperationID, 1)
@@ -146,9 +141,6 @@ func TestAuditOwnerProviderRejectsMissingCustodyBeforeGateOrTransport(t *testing
 	}
 	if _, err := newDeploymentAuditOwnerProvider(nil, gate); err == nil {
 		t.Fatal("nil client")
-	}
-	if _, err := newDeploymentAuditOwnerProvider(c, gate); err == nil {
-		t.Fatal("unpinned runtime")
 	}
 	if _, err := newDeploymentAuditOwnerProvider(c, nil); err == nil {
 		t.Fatal("nil gate")

@@ -38,7 +38,7 @@ func teardownAccountReaderFixture(t *testing.T, raw string, status int) (*google
 
 func TestGoogleTeardownAccountFullFreshObservation(t *testing.T) {
 	r, calls := teardownAccountReaderFixture(t, teardownAccountFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
@@ -72,7 +72,7 @@ func TestGoogleTeardownAccountOnly404Absent(t *testing.T) {
 }
 
 func TestGoogleTeardownAccountInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "runtime", "selector"} {
+	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "selector"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -93,7 +93,7 @@ func TestGoogleTeardownAccountInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownAccountTarget()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -107,8 +107,6 @@ func TestGoogleTeardownAccountInterruption(t *testing.T) {
 				target.Account = "foreign@example.com"
 			case "selector":
 				target.Name = "fixture@example-project.iam.gserviceaccount.com"
-			case "runtime":
-				runtime.root += "-foreign"
 			}
 			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
@@ -167,7 +165,7 @@ func TestGoogleTeardownAccountIdentityStopsDeletion(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, string(raw), 200), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ops.read = func(target teardownTarget) (teardownObservation, error) {
 				if target.Kind == "service-account" {

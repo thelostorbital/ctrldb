@@ -35,7 +35,7 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 			if fault == "bucket-replaced" || fault == "expired-access" || fault == "foreign-project" || fault == "identity-drift" {
 				mode = fault
 			}
-			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			c, a, access, sdk := currentDeploymentLockFixture(t, mode)
 			now := fixedClock()
 			plan, err := provision.Parse(a.PlanJSON())
 			if err != nil {
@@ -120,7 +120,7 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 				responses[3] = strings.ReplaceAll(responses[3], `"generation": "126"`, `"generation": "127"`)
 			}
 			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-			counter := runtime.python + ".policy-count"
+			counter := filepath.Join(sdk, "policy-count")
 			metadataCalls := 0
 			mediaReads := 0
 			script := "#!/bin/sh\n" + lockFixtureIdentityScript(mode) + "n=0; if [ -f " + quote(counter) + " ]; then n=$(cat " + quote(counter) + "); fi\ncase \"$n\" in\n"
@@ -218,12 +218,6 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 					if err = os.Remove(counter); err != nil {
 						t.Fatal(err)
 					}
-				}
-				sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": runtime.python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
-				scriptResponse(t, sdk, "info", string(sdkInfo), 0)
-				runtime, err = discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-				if err != nil {
-					t.Fatal("native fixture runtime", err)
 				}
 				user, _ := json.Marshal(map[string]any{"email": a.Scope().Account, "verified_email": true})
 				reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)

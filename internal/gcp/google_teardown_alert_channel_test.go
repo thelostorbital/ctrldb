@@ -40,7 +40,7 @@ func teardownAlertChannelReaderFixture(t *testing.T, raw string, status int) (*g
 
 func TestGoogleTeardownAlertChannelFullFreshObservation(t *testing.T) {
 	r, calls := teardownAlertChannelReaderFixture(t, teardownAlertChannelFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
@@ -74,7 +74,7 @@ func TestGoogleTeardownAlertChannelOnly404Absent(t *testing.T) {
 }
 
 func TestGoogleTeardownAlertChannelInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "runtime", "selector"} {
+	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "selector"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -95,7 +95,7 @@ func TestGoogleTeardownAlertChannelInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownAlertChannelTarget()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -109,8 +109,6 @@ func TestGoogleTeardownAlertChannelInterruption(t *testing.T) {
 				target.Account = "foreign@example.com"
 			case "selector":
 				target.Name = "projects/example-project/notificationChannels/../foreign"
-			case "runtime":
-				runtime.root += "-foreign"
 			}
 			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
@@ -270,7 +268,7 @@ func TestGoogleTeardownAlertChannelIdentity(t *testing.T) {
 				raw, _ := json.Marshal(row)
 				return inheritedRoleHTTPResponse(req, string(raw), 200), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			before := len(commandLog(t, sdk))
 			ops.read = c.teardownReader(context.Background())
 			state, err := teardownResource(context.Background(), ops, teardownTarget{Account: review.Account, Project: review.Project}, resource, []provision.TeardownResource{resource})

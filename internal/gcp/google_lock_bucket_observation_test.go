@@ -19,7 +19,7 @@ import (
 func TestGoogleLockBucketObservation(t *testing.T) {
 	for _, mode := range []string{"absent", "released", "held-expired", "appeared", "disappeared", "replaced", "bucket-replaced", "bucket-settings", "foreign-project", "expired-access", "foreign-environment", "metadata-alias", "metadata-null", "future-object", "object-before-bucket", "corrupt", "denied", "rollback", "expires-during-read", "canceled", "missing-approval", "missing-access", "identity-drift", "legacy-held", "legacy-released", "guard-valid", "guard-denied", "guard-missing", "guard-drift", "guard-unbound", "guard-tampered", "labels-drift", "labels-alias", "bucket-forbidden", "bucket-absent", "bucket-quota", "bucket-unavailable"} {
 		t.Run(mode, func(t *testing.T) {
-			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
+			c, a, access, sdk := currentDeploymentLockFixture(t, mode)
 			// Runtime discovery selects the config's dispatcher; the lock fixture
 			// keeps its state beside its own interpreter.
 			python := fixtureInterpreter(t, sdk)
@@ -63,12 +63,6 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 				if err != nil {
 					t.Fatal("fixture baseline", err)
 				}
-			}
-			sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
-			scriptResponse(t, sdk, "info", string(sdkInfo), 0)
-			runtime, err = discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-			if err != nil {
-				t.Fatal(err)
 			}
 			user, _ := json.Marshal(map[string]any{"email": a.Scope().Account, "verified_email": true})
 			reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)

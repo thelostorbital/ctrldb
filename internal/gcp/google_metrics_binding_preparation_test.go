@@ -100,7 +100,7 @@ func TestGoogleMetricsBindingPreparationCanonicalAndFresh(t *testing.T) {
 				second = []byte(`{"error":{"message":"sensitive detail"}}`)
 			}
 			calls := projectPolicyResponses(t, reader, projectPolicyBindings, []string{string(first), string(second)}, codes)
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			c.reuseIdentities()
 			p, request, roleBody, _ := metricsBindingPreparationFixture(t, c)
 			role = roleBody

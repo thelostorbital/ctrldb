@@ -68,7 +68,7 @@ func TestGoogleEscrowRoleAbsenceFresh(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, body, code), nil
 			}))
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			c.reuseIdentities()
 			p, _ := googleEscrowRoleFixture(t, c)
 			request := escrowRoleAbsenceRequest(t, p)

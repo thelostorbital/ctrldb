@@ -71,7 +71,7 @@ func equalGoogleDenyProof(a, b *backupWriterNoDeny) bool {
 
 func TestGoogleBackupDenyAccessConnected(t *testing.T) {
 	fastGoogleContextQuota(t)
-	for _, fault := range []string{"none", "missing policy", "duplicate policy", "wrong parent", "not deniable", "missing rule", "foreign policy", "unknown ancestor", "resource limit", "policy limit", "foreign members", "dr", "direct grant", "missing own policy", "credentials changed", "rule count", "wrong tuple", "policy UID", "policy etag", "condition false", "condition missing", "rule allows", "boundary unknown", "case alias", "tuple alias", "allow alias", "deny alias", "boundary alias", "explained policy alias", "selected UID alias", "rule alias", "permission alias", "condition alias", "explanation alias", "unknown rule field", "duplicate key", "trailing", "oversize", "output limit", "403", "404", "503", "quota", "quota invalid delay", "canceled", "deadline", "runtime replaced", "identity", "wrong expectation"} {
+	for _, fault := range []string{"none", "missing policy", "duplicate policy", "wrong parent", "not deniable", "missing rule", "foreign policy", "unknown ancestor", "resource limit", "policy limit", "foreign members", "dr", "direct grant", "missing own policy", "credentials changed", "rule count", "wrong tuple", "policy UID", "policy etag", "condition false", "condition missing", "rule allows", "boundary unknown", "case alias", "tuple alias", "allow alias", "deny alias", "boundary alias", "explained policy alias", "selected UID alias", "rule alias", "permission alias", "condition alias", "explanation alias", "unknown rule field", "duplicate key", "trailing", "oversize", "output limit", "403", "404", "503", "quota", "quota invalid delay", "canceled", "deadline", "identity", "wrong expectation"} {
 		t.Run(fault, func(t *testing.T) {
 			class := BackupHome
 			if fault == "dr" {
@@ -187,24 +187,16 @@ func TestGoogleBackupDenyAccessConnected(t *testing.T) {
 				user = []byte(`{"email":"foreign@example.invalid","verified_email":true}`)
 			}
 			r, _ := identityReaderFixture(t, string(user), strings.ReplaceAll(strings.ReplaceAll(identityProjectFixture, "123456789", target.ProjectNumber), "example-project", target.Project), 200)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.clock = func() time.Time { return now }
 			c.reuseIdentities()
-			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
+			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, request: c.identitySnapshotRequest()}
 			reader.request.StdoutLimitBytes = 128 << 10
 			if fault == "output limit" {
 				reader.request.StdoutLimitBytes = 1
 			}
 			if fault == "deadline" {
 				reader.request.Timeout = 20 * time.Millisecond
-			}
-			if fault == "runtime replaced" {
-				if err := os.WriteFile(runtime.python+".replacement", []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Rename(runtime.python+".replacement", runtime.python); err != nil {
-					t.Fatal(err)
-				}
 			}
 			base := r.base
 			calls := 0
@@ -296,7 +288,7 @@ func TestGoogleBackupDenyAccessConnected(t *testing.T) {
 			} else if err == nil || got != (backupAccessDecision{}) || proof != nil {
 				t.Fatal("unsafe proof admitted", fault, err)
 			}
-			if (fault == "canceled" || fault == "runtime replaced" || fault == "identity" || fault == "wrong expectation") && calls != 0 {
+			if (fault == "canceled" || fault == "identity" || fault == "wrong expectation") && calls != 0 {
 				t.Fatal("invalid prerequisite dispatched")
 			}
 			if (fault == "403" || fault == "404" || fault == "503" || fault == "quota invalid delay") && calls != 2 {

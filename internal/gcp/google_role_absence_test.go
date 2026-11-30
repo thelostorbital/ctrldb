@@ -54,7 +54,7 @@ func TestGoogleHostRoleAbsenceFresh(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, body, code), nil
 			}))
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			c.reuseIdentities()
 			p, stage, _ := googleHostRoleFixture(t, c)
 			body, _ := json.Marshal(stage.roleRequest)

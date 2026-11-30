@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,15 +27,6 @@ func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
 		p := result.provider
 		p.routerParents = result.Network
 		c := owner.store.read
-		// Factory setup uses a direct helper, while local SDK discovery exposes
-		// read_test.go's stable dispatcher. Native identities require that actual
-		// discovered runtime and its version, not the direct helper shortcut.
-		runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-		dispatcher, statErr := os.Stat(filepath.Join(state.SDK, "fake-python"))
-		if err != nil || statErr != nil || runtime.root != owner.store.runtime.root || runtime.pythonInfo == nil || !os.SameFile(runtime.pythonInfo, dispatcher) {
-			t.Fatal("fixture dispatcher discovery", err, statErr)
-		}
-		owner.store.runtime = runtime
 		raw, e := os.ReadFile(path)
 		if e != nil || json.Unmarshal(raw, state) != nil {
 			t.Fatal("fixture state")

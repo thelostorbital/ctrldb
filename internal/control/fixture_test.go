@@ -151,7 +151,6 @@ func fixturePreflight(t *testing.T) observation.HarnessPreflight {
 	}
 	seed := observation.Seed{
 		Account: fixtureAccount, Project: fixtureProject, Region: fixtureRegion, Zone: fixtureZone,
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: fixtureNow.Add(-time.Minute), ValidUntil: fixtureNow.Add(4 * time.Minute),
 		Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: fixtureRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/" + fixtureProject + "/regions/" + fixtureRegion}},

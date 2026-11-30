@@ -75,9 +75,9 @@ func TestGoogleOriginalAddressCanonicalAndFresh(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.reuseIdentities()
-			p := &approvedPrivateNetwork{until: fixedClock().Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c, runtime: runtime}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}
+			p := &approvedPrivateNetwork{until: fixedClock().Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}
 			// Exercise the existing verified-dependency reuse boundary. Removing
 			// its entry below forces the real dependency custody rejection.
 			dependencies := []byte(`{"originalRouter":"verified"}`)

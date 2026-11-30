@@ -55,7 +55,7 @@ func growthControllerCapacitySDK(t *testing.T, f growthReviewFixtureInputs, path
 
 func TestDeploymentDiskGrowthPublicReviewThroughSDK(t *testing.T) {
 	f := growthReviewFixture(t)
-	c, _, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	u := growthControllerCostSDK(t, f, path)
 	growthControllerRecoverySDK(t, f, path)
 	growthControllerProtectionSDK(t, f, path)

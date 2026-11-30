@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -112,10 +111,6 @@ func runLiveOSLoginCertificateIAP(t *testing.T, install bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, runner.Request{Executable: c.executable, Environment: c.environment, Timeout: 30 * time.Second, StdoutLimitBytes: 8192, StderrLimitBytes: 1024})
-	if err != nil {
-		t.Fatal("SDK runtime unavailable")
-	}
 	profile, err := c.ObserveOSLoginProfile(ctx, target.Account, target.Project)
 	if err != nil {
 		t.Fatal("OS Login identity unavailable", err)

@@ -110,7 +110,7 @@ func TestGoogleDeploymentIdentityPreservesIncarnationAndCanonicalProof(t *testin
 				}
 				return inheritedRoleHTTPResponse(req, body, code), nil
 			}))
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			c.reuseIdentities()
 
 			p := &approvedPrivateNetwork{until: fixedClock().Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}

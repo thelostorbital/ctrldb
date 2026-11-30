@@ -296,7 +296,7 @@ func TestGoogleSchedulerJobsCapabilityAndAggregateBound(t *testing.T) {
 
 func TestGoogleSchedulerJobsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
 	schedulerJobPagesFixture(t, r, []string{`{"jobs":[` + googleSchedulerJobItem("example-job") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
 	_, err := c.readSchedulerJobs(context.Background(), common)

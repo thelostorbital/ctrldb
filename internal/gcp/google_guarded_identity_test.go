@@ -17,7 +17,7 @@ func TestGoogleGuardedIdentityPreservesEvidenceAndRejections(t *testing.T) {
 	for _, fault := range []string{"none", "credential replacement", "wrong project", "wrong account", "replacement", "etag", "unknown field", "permission", "absent", "transient", "malformed", "canceled", "combined bound"} {
 		t.Run(fault, func(t *testing.T) {
 			r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			guard := deletionGuardFixture(t)
 			guard.Account = "operator@example.com"
 			common := commandContext{account: guard.Account, project: guard.Project, projectNumber: guard.ProjectNumber}
@@ -105,7 +105,7 @@ func TestGoogleGuardedIdentityPreservesEvidenceAndRejections(t *testing.T) {
 
 func TestGoogleGuardedIdentityReuseFreshnessAndEnvelope(t *testing.T) {
 	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, runtime, _ := googleSnapshotClientFixture(t, r)
+	c, _ := googleSnapshotClientFixture(t, r)
 	guard := deletionGuardFixture(t)
 	guard.Account = "operator@example.com"
 	target := sdkIdentitySnapshotTarget{Account: guard.Account, Project: guard.Project, Guard: &sdkIdentityGuardTarget{ProjectNumber: guard.ProjectNumber, PolicyID: guard.PolicyID}}
@@ -131,7 +131,7 @@ func TestGoogleGuardedIdentityReuseFreshnessAndEnvelope(t *testing.T) {
 		}
 		common := commandContext{account: guard.Account, project: guard.Project, projectNumber: guard.ProjectNumber}
 		got, err := parseSDKIdentitySnapshot(envelope["identity"], common)
-		if err != nil || got != common || version != runtime.version {
+		if err != nil || got != common {
 			t.Fatal("identity envelope changed", err)
 		}
 		gotPolicy, err := parseDeploymentDeletionGuard(envelope["guard"], guard, fixedClock())

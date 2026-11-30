@@ -26,7 +26,7 @@ func TestGoogleDiskInsertionOperationBrackets(t *testing.T) {
 				var c *ReadClient
 				var sdk string
 				if native {
-					c, _, sdk = googleSnapshotClientFixture(t, r)
+					c, sdk = googleSnapshotClientFixture(t, r)
 				} else {
 					c, sdk = testReadClient(t, "valid", 30*time.Second)
 					if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {

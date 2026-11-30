@@ -159,9 +159,6 @@ func TestControlCreationPrerequisitesUseExactReviewedControlName(t *testing.T) {
 	for _, fault := range []string{"none", "occupied", "storage.buckets.create"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, a := auditAdmissionFixture(t, fault)
-			if _, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest()); err != nil {
-				t.Fatal(err)
-			}
 			plan, err := provision.Parse(a.PlanJSON())
 			if err != nil {
 				t.Fatal(err)

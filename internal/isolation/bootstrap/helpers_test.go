@@ -219,7 +219,6 @@ func validPreflightSeed(
 	}
 	return observation.Seed{
 		Account: testAccount, Project: project, Region: region, Zone: zone,
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: testNow.Add(-time.Minute), ValidUntil: testNow.Add(4 * time.Minute),
 		Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: region, Availability: observation.AvailabilityUp, ProviderID: provider(project, "regions", region)}},

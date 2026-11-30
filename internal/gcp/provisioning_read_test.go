@@ -82,42 +82,28 @@ func TestReadProvisioningUsesClosedInventoryWithoutDeferredServices(t *testing.T
 	}
 }
 
-// scriptProvisioningSDKVersion makes the locally discovered Cloud SDK
-// runtime (gcloud info) report version; the inventory's SDK version is that
-// discovery's.
-func scriptProvisioningSDKVersion(t *testing.T, client *ReadClient, sdk, version string) {
-	t.Helper()
-	info, err := json.Marshal(map[string]any{"basic": map[string]string{"python_location": filepath.Join(t.TempDir(), "python"), "version": version},
-		"installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(client.boundary.resolvedExecutable))}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(sdk, "responses"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	scriptResponse(t, sdk, "info", string(info), 0)
-}
-
-func TestLatestStableSDKCompletesProvisioningInventory(t *testing.T) {
-	const version = "586.0.0"
-	client, sdk := testReadClient(t, "supported-version-"+version, 5*time.Second)
-	scriptProvisioningSDKVersion(t, client, sdk, version)
+// An unsupported local Cloud SDK release does not affect API inventory: no
+// read runs `gcloud info`, and the inventory records no SDK version.
+func TestProvisioningInventoryNeedsNoLocalSDK(t *testing.T) {
+	client, sdk := testReadClient(t, "unsupported-version", 5*time.Second)
 	request := provisioningReadRequest(t)
 	inventory, err := client.ObserveProvisioning(context.Background(), request)
 	if err != nil {
-		t.Fatalf("Cloud SDK %s provisioning inventory: %v", version, err)
+		t.Fatalf("provisioning inventory with an unsupported local SDK: %v", err)
 	}
-	if !inventory.FreshAt(fixedClock()) || inventory.GcloudVersion() != version ||
-		inventory.ManifestSHA256() != request.Configuration.Revision() {
-		t.Fatalf("Cloud SDK %s returned stale, incorrectly versioned, or foreign inventory", version)
+	if !inventory.FreshAt(fixedClock()) || inventory.ManifestSHA256() != request.Configuration.Revision() {
+		t.Fatal("stale or foreign inventory")
+	}
+	if log, err := os.ReadFile(filepath.Join(sdk, "commands.log")); err == nil && strings.Contains("\n"+string(log), "\ninfo ") {
+		t.Fatal("inventory ran local SDK discovery")
 	}
 }
 
 func TestReadProvisioningRejectsPartialForeignAndExpiredEvidence(t *testing.T) {
-	for _, fault := range []string{"missing-page", "partial-success", "cross-project", "cross-account", "unsupported-version", "expired", "cancelled"} {
+	for _, fault := range []string{"missing-page", "partial-success", "cross-project", "cross-account", "expired", "cancelled"} {
 		t.Run(fault, func(t *testing.T) {
 			scenario := fault
-			if fault == "expired" || fault == "cancelled" || fault == "partial-success" || fault == "unsupported-version" {
+			if fault == "expired" || fault == "cancelled" || fault == "partial-success" {
 				scenario = "valid"
 			}
 			client, sdk := testReadClient(t, scenario, 5*time.Second)
@@ -144,10 +130,6 @@ func TestReadProvisioningRejectsPartialForeignAndExpiredEvidence(t *testing.T) {
 					res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
 					return res, nil
 				})
-			case "unsupported-version":
-				// The Cloud SDK runtime discovered locally reports a release
-				// outside the supported set.
-				scriptProvisioningSDKVersion(t, client, sdk, "561.0.0")
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

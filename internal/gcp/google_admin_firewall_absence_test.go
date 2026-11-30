@@ -14,7 +14,7 @@ func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
 	for _, fault := range []string{"none", "pages", "existing", "late existing", "late denied", "denied", "absent", "quota", "transient", "malformed", "null", "null items", "duplicate", "wrong projection", "warning", "cycle", "oversized", "canceled", "deadline", "project", "name", "pending", "late pending", "pending denied", "pending malformed"} {
 		t.Run(fault, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.reuseIdentities()
 			now := c.clock()
 			c.clock = func() time.Time { return now }
@@ -204,7 +204,7 @@ func TestGoogleAdministrativeFirewallAbsenceProjection(t *testing.T) {
 // short duplicate window.
 func TestGoogleAdministrativeFirewallPendingReuseWindow(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	now := c.clock()
 	c.clock = func() time.Time { return now }

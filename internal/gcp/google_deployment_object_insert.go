@@ -224,7 +224,7 @@ type deploymentObjectTransport interface {
 
 var _ deploymentObjectTransport = (*ReadClient)(nil)
 
-// Uploads use the official client; the runtime is unused.
+// Uploads use the official client.
 func (c *ReadClient) insertDeploymentLock(ctx context.Context, target sdkDeploymentLockInsertTarget) ([]byte, error) {
 	if c == nil || c.googleIdentity == nil {
 		return nil, errDeploymentLockInsert

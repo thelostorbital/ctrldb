@@ -32,7 +32,7 @@ func TestGoogleBucketMetadataPairedObservation(t *testing.T) {
 					user = `{"email":"other@example.com","verified_email":true}`
 				}
 				r, _ := identityReaderFixture(t, user, identityProjectFixture, 200)
-				c, _, sdk := googleSnapshotClientFixture(t, r)
+				c, sdk := googleSnapshotClientFixture(t, r)
 				c.clock = func() time.Time { return now }
 				c.reuseIdentities()
 				base := r.base

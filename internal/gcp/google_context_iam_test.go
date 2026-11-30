@@ -230,9 +230,9 @@ func TestGoogleContextIAMCallerReuseAndExpectation(t *testing.T) {
 	target := googleContextTarget()
 	good := googleContextProvider(t, target, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
 	r, calls := googleContextFixture(t, target, good, 200, 200, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
-	reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
+	reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, request: c.identitySnapshotRequest()}
 	probe := backupAccessProbe{Probe: target.Probe, Expectation: backupAccessGranted}
 	want, _ := parseBackupAccessDecision([]byte(iamContextFixture(t, target, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")), target, backupAccessGranted)
 	for range 2 {
@@ -394,9 +394,9 @@ func TestGoogleContextIAMCallerDoesNotCacheOrFallbackAfterFailure(t *testing.T) 
 	fastGoogleContextQuota(t)
 	target := googleContextTarget()
 	r, calls := googleContextFixture(t, target, `{}`, 503, 503)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
-	reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
+	reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, request: c.identitySnapshotRequest()}
 	for range 2 {
 		if got, err := reader.readDecision(context.Background(), backupAccessProbe{Probe: target.Probe, Expectation: backupAccessGranted}); err == nil || got != (backupAccessDecision{}) {
 			t.Fatal("failed provider read became evidence")

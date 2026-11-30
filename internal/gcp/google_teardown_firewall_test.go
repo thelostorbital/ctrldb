@@ -39,7 +39,7 @@ func teardownFirewallReaderFixture(t *testing.T, raw string, status int) (*googl
 
 func TestGoogleTeardownFirewallFullFreshObservation(t *testing.T) {
 	r, calls := teardownFirewallReaderFixture(t, teardownFirewallFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
@@ -103,7 +103,7 @@ func TestGoogleTeardownFirewallRejectsMalformed(t *testing.T) {
 }
 
 func TestGoogleTeardownFirewallInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "runtime"} {
+	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -124,7 +124,7 @@ func TestGoogleTeardownFirewallInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownFirewallTarget()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -136,8 +136,6 @@ func TestGoogleTeardownFirewallInterruption(t *testing.T) {
 				c.commandTimeout = 30 * time.Millisecond
 			case "foreign-account":
 				target.Account = "foreign@example.com"
-			case "runtime":
-				runtime.root += "-foreign"
 			}
 			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
@@ -188,7 +186,7 @@ func TestGoogleTeardownFirewallIdentityStopsDeletion(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, string(raw), 200), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ops.read = func(target teardownTarget) (teardownObservation, error) {
 				if target.Kind == "compute-firewall" {

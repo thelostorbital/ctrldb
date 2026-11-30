@@ -157,7 +157,7 @@ func TestGoogleNetworkSubnetRangesFreshBeforeCreate(t *testing.T) {
 
 func TestGoogleNetworkSubnetRangesPreserveReadClientFailure(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, _ := googleSnapshotClientFixture(t, r)
+	c, _ := googleSnapshotClientFixture(t, r)
 	base := r.base
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "compute.googleapis.com" {

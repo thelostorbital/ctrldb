@@ -41,7 +41,7 @@ func teardownRegionalOperationReaderFixture(t *testing.T, raw string, status int
 
 func TestGoogleTeardownRegionalOperationFullFreshObservation(t *testing.T) {
 	r, calls := teardownRegionalOperationReaderFixture(t, teardownRegionalOperationFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
@@ -75,7 +75,7 @@ func TestGoogleTeardownRegionalOperationOnly404Absent(t *testing.T) {
 }
 
 func TestGoogleTeardownRegionalOperationInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "runtime", "zone"} {
+	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "zone"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -96,7 +96,7 @@ func TestGoogleTeardownRegionalOperationInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownRegionalOperationTarget()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -110,8 +110,6 @@ func TestGoogleTeardownRegionalOperationInterruption(t *testing.T) {
 				target.Account = "foreign@example.com"
 			case "zone":
 				target.Scope = "asia-south1-a"
-			case "runtime":
-				runtime.root += "-foreign"
 			}
 			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
@@ -308,7 +306,7 @@ func TestGoogleTeardownRegionalOperationPolling(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, raw, status), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

@@ -319,7 +319,7 @@ func TestGoogleBucketsPreserveUnknownGeneration(t *testing.T) {
 
 func TestGoogleBucketsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 	bucketPagesFixture(t, r, []string{`{"items":[` + googleBucketItem("example-project-ctrldb-state") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
 	got, err := c.readBuckets(context.Background(), common)

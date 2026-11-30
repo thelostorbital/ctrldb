@@ -120,7 +120,7 @@ func TestPlannedStorageObserverRejectsBeforeDispatch(t *testing.T) {
 	if _, err := (*ReadClient)(nil).ObservePlannedStorageCost(context.Background(), provision.Plan{}, "backup", u); err == nil {
 		t.Fatal("nil accepted")
 	}
-	c, _, _ := pricingBridgeFixture(t, "exit 91\n")
+	c, _ := pricingBridgeFixture(t, "exit 91\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, v := range []context.Context{nil, ctx, context.Background()} {

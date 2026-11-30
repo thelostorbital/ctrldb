@@ -22,7 +22,7 @@ func TestClaimedOriginalVMMaintenanceCurrentRouteThroughPinnedSDK(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, _, path := growthControllerStorageSDK(t, growthReviewFixtureInputs{basis: b, now: now})
+	c, path := growthControllerStorageSDK(t, growthReviewFixtureInputs{basis: b, now: now})
 	anchor := c.clock().UTC()
 	r, s := b.recovery, b.source
 	desired, err := host.RenderProvisionedPBMStorage(b.protection.Home.Configuration)

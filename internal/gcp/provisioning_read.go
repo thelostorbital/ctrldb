@@ -16,7 +16,7 @@ type ProvisioningReadRequest struct {
 }
 
 // ObserveProvisioning reads complete project inventories for the closed
-// provisioning scope through the same pinned SDK boundary as other discovery.
+// provisioning scope through official Go clients, as other discovery does.
 // Any failed source rejects the entire observation; no partial absence proof
 // is returned. Readiness, IAM authorization and resource custody are separate.
 func (client *ReadClient) ObserveProvisioning(ctx context.Context, request ProvisioningReadRequest) (observation.ProvisioningInventory, error) {

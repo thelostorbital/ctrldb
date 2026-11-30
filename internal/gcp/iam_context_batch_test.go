@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -59,11 +58,11 @@ func TestIAMContextBatchRejectsIncompleteOrUnboundMatrix(t *testing.T) {
 }
 
 // The batch reader dispatches one ordered matrix under one identity bracket.
-// Invalid input and a replaced runtime stop before the provider; a failed or
+// Invalid input stops before the provider; a failed or
 // hung row returns no partial evidence and none of the provider's text.
 func TestIAMContextBatchReaderBoundary(t *testing.T) {
 	fastGoogleContextQuota(t)
-	for _, fault := range []string{"none", "duplicate", "canceled", "failure", "replacement", "timeout", "oversize request", "unknown expectation"} {
+	for _, fault := range []string{"none", "duplicate", "canceled", "failure", "timeout", "oversize request", "unknown expectation"} {
 		t.Run(fault, func(t *testing.T) {
 			target, probes, _ := batchFixture(t)
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), identityProjectFixture, 200)
@@ -94,15 +93,9 @@ func TestIAMContextBatchReaderBoundary(t *testing.T) {
 				raw := googleContextProvider(t, single, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_NOT_ENFORCED")
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 			})
-			c, runtime, _ := googleSnapshotClientFixture(t, r)
-			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
+			c, _ := googleSnapshotClientFixture(t, r)
+			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, request: c.identitySnapshotRequest()}
 			reader.request.Timeout = time.Second
-			if fault == "replacement" {
-				replacement := runtime.python + ".replacement"
-				if os.WriteFile(replacement, []byte("#!/bin/sh\nexit 0\n"), 0700) != nil || os.Rename(replacement, runtime.python) != nil {
-					t.Fatal("replacement fixture")
-				}
-			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			switch fault {
@@ -131,7 +124,7 @@ func TestIAMContextBatchReaderBoundary(t *testing.T) {
 					t.Fatal("provider output leaked")
 				}
 			}
-			if (fault == "duplicate" || fault == "canceled" || fault == "replacement" || fault == "oversize request" || fault == "unknown expectation") && (calls != 0 || identities != 0) {
+			if (fault == "duplicate" || fault == "canceled" || fault == "oversize request" || fault == "unknown expectation") && (calls != 0 || identities != 0) {
 				t.Fatal("invalid request reached the provider")
 			}
 			if fault == "timeout" && time.Since(started) > 2*time.Second {

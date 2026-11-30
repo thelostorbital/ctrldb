@@ -100,7 +100,6 @@ func networkPreflight(t *testing.T, subnets []observation.SubnetRange) observati
 	observedAt := fixedClock().Add(-time.Minute)
 	preflight, err := observation.NewHarnessPreflight(observation.Seed{
 		Account: networkTestAccount, Project: networkTestProject, Region: networkTestRegion, Zone: networkTestZone,
-		GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: observedAt, ValidUntil: observedAt.Add(5 * time.Minute), Schemas: observation.RequiredSchemas(),
 		Regions: []observation.Region{{Name: networkTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/regions/us-central1"}},
 		Zones:   []observation.Zone{{Name: networkTestZone, Region: networkTestRegion, Availability: observation.AvailabilityUp, ProviderID: "projects/example-project/zones/us-central1-a"}},

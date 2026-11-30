@@ -44,7 +44,7 @@ func requestFixtureWith(t testing.TB, edit func(string) string) (Request, observ
 	}
 	now := time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC)
 	provider := func(path string) string { return "projects/" + target.Project() + "/" + path }
-	seed := observation.Seed{Account: "operator@example.invalid", Project: target.Project(), Region: target.Region(), Zone: target.Zone(), GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy, ObservedAt: now, ValidUntil: now.Add(5 * time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
+	seed := observation.Seed{Account: "operator@example.invalid", Project: target.Project(), Region: target.Region(), Zone: target.Zone(), ObservedAt: now, ValidUntil: now.Add(5 * time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
 		Regions:      []observation.Region{{Name: target.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("regions/" + target.Region())}},
 		Zones:        []observation.Zone{{Name: target.Zone(), Region: target.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("zones/" + target.Zone())}},
 		MachineTypes: []observation.MachineType{{Name: target.MachineType(), Zone: target.Zone(), GuestCPUs: 2, MemoryMiB: 4096, ProviderID: provider("zones/" + target.Zone() + "/machineTypes/" + target.MachineType())}},

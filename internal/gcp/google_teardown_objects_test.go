@@ -39,7 +39,7 @@ func teardownObjectsReaderFixture(t *testing.T, raw string, status int) (*google
 
 func TestGoogleTeardownObjectsFullFreshObservation(t *testing.T) {
 	r, calls := teardownObjectsReaderFixture(t, teardownObjectsFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
@@ -73,7 +73,7 @@ func TestGoogleTeardownObjectsOnly404Absent(t *testing.T) {
 }
 
 func TestGoogleTeardownObjectsInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "runtime", "selector"} {
+	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "selector"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -94,7 +94,7 @@ func TestGoogleTeardownObjectsInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownObjectsTarget()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -108,8 +108,6 @@ func TestGoogleTeardownObjectsInterruption(t *testing.T) {
 				target.Account = "foreign@example.com"
 			case "selector":
 				target.Name = "../foreign"
-			case "runtime":
-				runtime.root += "-foreign"
 			}
 			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
@@ -378,7 +376,7 @@ func TestGoogleTeardownObjectsNoDeletionOnPartialInventory(t *testing.T) {
 				raw, _ := json.Marshal(page)
 				return inheritedRoleHTTPResponse(req, string(raw), 200), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ops := model.ops()
 			modelRead := ops.read

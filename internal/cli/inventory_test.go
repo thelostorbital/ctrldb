@@ -19,7 +19,6 @@ func inventoryCLISeed(request gcp.ProvisioningReadRequest) observation.Seed {
 	c := request.Configuration
 	s := observation.Seed{
 		Account: request.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(),
-		GcloudVersion: "586.0.0", CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: fixedNow.Add(-time.Minute), ValidUntil: fixedNow.Add(time.Minute),
 		Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
 		Regions: []observation.Region{{Name: c.Region(), Availability: observation.AvailabilityUp, ProviderID: "projects/" + c.Project() + "/regions/" + c.Region()}},

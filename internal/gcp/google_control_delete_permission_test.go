@@ -45,9 +45,9 @@ func googleDeletePermissionFixture(t *testing.T, raw string, status int) (*googl
 
 func TestGoogleControlDeletePermissionFreshAndCanonical(t *testing.T) {
 	r, calls := googleDeletePermissionFixture(t, googleDeletePermissionResponse, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	target := googleDeletePermissionTarget()
-	reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
+	reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, request: c.identitySnapshotRequest()}
 	c.reuseIdentities()
 	want, err := parseControlDeletePermission([]byte(controlDeletePermissionFixture(t, target)), target)
 	if err != nil {
@@ -77,9 +77,9 @@ func TestGoogleControlDeletePermissionRejectsProviderResponses(t *testing.T) {
 	}
 	for _, status := range []int{302, 401, 403, 404, 429, 503} {
 		r, calls := googleDeletePermissionFixture(t, `{"error":{"message":"sensitive"}}`, status)
-		c, runtime, sdk := googleSnapshotClientFixture(t, r)
+		c, sdk := googleSnapshotClientFixture(t, r)
 		target := googleDeletePermissionTarget()
-		reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
+		reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, request: c.identitySnapshotRequest()}
 		got, err := reader.readControlDeletePermission(context.Background(), target)
 		if err == nil || got.Response.Permissions != nil || *calls != 1 || strings.Contains(err.Error(), "sensitive") {
 			t.Fatal("error hidden, leaked or retried")
@@ -91,12 +91,12 @@ func TestGoogleControlDeletePermissionRejectsProviderResponses(t *testing.T) {
 }
 
 func TestGoogleControlDeletePermissionIdentityAndBounds(t *testing.T) {
-	for _, fault := range []string{"wrong account", "wrong number", "invalid object", "foreign target", "canceled", "deadline", "limit", "runtime", "request", "credential replacement", "target bound"} {
+	for _, fault := range []string{"wrong account", "wrong number", "invalid object", "foreign target", "canceled", "deadline", "limit", "request", "credential replacement", "target bound"} {
 		t.Run(fault, func(t *testing.T) {
 			r, calls := googleDeletePermissionFixture(t, googleDeletePermissionResponse, 200)
-			c, runtime, _ := googleSnapshotClientFixture(t, r)
+			c, _ := googleSnapshotClientFixture(t, r)
 			target := googleDeletePermissionTarget()
-			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
+			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, request: c.identitySnapshotRequest()}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			switch fault {
@@ -119,8 +119,6 @@ func TestGoogleControlDeletePermissionIdentityAndBounds(t *testing.T) {
 				reader.request.Timeout = time.Nanosecond
 			case "limit":
 				reader.request.StdoutLimitBytes = 20
-			case "runtime":
-				reader.runtime = sdkRuntime{}
 			case "request":
 				reader.request.Executable = "/foreign"
 			case "credential replacement":

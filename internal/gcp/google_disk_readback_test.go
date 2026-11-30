@@ -18,7 +18,7 @@ func TestGoogleSubmittedDiskReadback(t *testing.T) {
 		t.Run("google/"+fault, func(t *testing.T) {
 			a, op, disk := diskInsertionFixture(t)
 			reader, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", a.Account), identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			raw := strings.Replace(op, `"id":"3001"`, `"kind":"compute#operation","id":"3001"`, 1)
 			target := sdkDiskInsertTarget{Account: a.Account, Project: a.Request.Project, Zone: a.Request.Zone, RequestID: a.RequestID, Body: a.Request.Body}
 			s, err := parseDiskSubmission([]byte(raw), target, a.DispatchedAt, fixedClock())

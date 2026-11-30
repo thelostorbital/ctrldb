@@ -29,11 +29,11 @@ func TestGoogleInstanceOperationPolling(t *testing.T) {
 			}
 
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.reuseIdentities()
 			at := received
 			c.clock = func() time.Time { return at }
-			p := &approvedPrivateNetwork{until: at.Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c, runtime: runtime}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}
+			p := &approvedPrivateNetwork{until: at.Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}
 			if fault == "project" {
 				p.owner.storage.gate.guard.ProjectNumber = "987654321"
 			}

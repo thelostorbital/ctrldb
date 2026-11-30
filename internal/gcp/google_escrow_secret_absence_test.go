@@ -49,7 +49,7 @@ func TestGoogleEscrowSecretAbsence(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			}))
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			c.reuseIdentities()
 			p, _ := googleEscrowRoleFixture(t, c)
 			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
@@ -153,7 +153,7 @@ func TestGoogleEscrowSecretPreparationOrder(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			}))
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			p, raw := googleEscrowRoleFixture(t, c)
 			role = raw
 			p.escrow.desired = desired
@@ -203,7 +203,7 @@ func TestGoogleEscrowSecretInsertionRejectsWrongPhaseBeforeRead(t *testing.T) {
 		t.Fatal("failed approval reached provider")
 		return nil, nil
 	}))
-	c, _, sdk := googleSnapshotClientFixture(t, reader)
+	c, sdk := googleSnapshotClientFixture(t, reader)
 	p, _ := googleEscrowRoleFixture(t, c)
 	raw, err := p.InsertEscrow(context.Background(), provision.ResourceCreationRequest{ResourceID: "escrow-root"}, "unapproved", nil)
 	if err == nil || len(raw) != 0 || !p.failed {

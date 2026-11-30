@@ -144,9 +144,9 @@ func TestGoogleContextIAMBatchCallerReuseAndValidation(t *testing.T) {
 		raw := googleContextProvider(t, one, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 	})
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
-	reader := backupAccessReader{client: c, common: commandContext{account: one.Account, project: one.Project, projectNumber: one.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
+	reader := backupAccessReader{client: c, common: commandContext{account: one.Account, project: one.Project, projectNumber: one.ProjectNumber}, request: c.identitySnapshotRequest()}
 	probes := []backupAccessProbe{{Probe: one.Probe, Expectation: backupAccessGranted}}
 	for range 2 {
 		if result, err := reader.readDecisions(context.Background(), probes); err != nil || len(result) != 1 {

@@ -163,7 +163,7 @@ func growthControllerRecoverySDK(t *testing.T, f growthReviewFixtureInputs, path
 
 func TestDeploymentDiskGrowthFreshCostAndRecoveryThroughSDK(t *testing.T) {
 	f := growthReviewFixture(t)
-	c, runtime, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	u := growthControllerCostSDK(t, f, path)
 	listingKey, objectKey := growthControllerRecoverySDK(t, f, path)
 	monthly, err := c.readDiskGrowthMonthlyCost(context.Background(), f.basis.source, u, f.basis.source.data.SizeGiB, f.next, f.month)

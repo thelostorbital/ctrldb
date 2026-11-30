@@ -19,12 +19,8 @@ func policyReadbackFixture(t *testing.T, mode string) (policyJournalFixture, *Re
 	if _, _, err := f.execute(context.Background()); err != nil {
 		t.Fatal("initial upload", err)
 	}
-	runtime, err := c.sdkRuntime(context.Background())
-	if err != nil {
-		t.Fatal("runtime", err)
-	}
 	// The original upload was made by c; its readback is bound to c.
-	f.journal.writeBoundary, f.journal.writeRuntime = c.boundary, runtime
+	f.journal.writeBoundary = c.boundary
 	var metadata map[string]any
 	if json.Unmarshal(f.raw, &metadata) != nil {
 		t.Fatal("fixture")

@@ -56,7 +56,7 @@ func TestPermissionContextObservesIdentityAndAPIWithoutInventory(t *testing.T) {
 }
 
 func TestPermissionContextRejectsIdentityAPIAndClockFailures(t *testing.T) {
-	for _, fault := range []string{"unsupported-version", "cross-account", "ambient-impersonation", "configuration-project-mismatch", "disabled API", "malformed API", "expired", "clock regression", "canceled"} {
+	for _, fault := range []string{"cross-account", "ambient-impersonation", "configuration-project-mismatch", "disabled API", "malformed API", "expired", "clock regression", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			read, sdk := testReadClient(t, fault, 5*time.Second)
 			// The official clients use only the explicit ADC file. Impersonation
@@ -108,9 +108,9 @@ func TestPermissionContextRejectsIdentityAPIAndClockFailures(t *testing.T) {
 
 func TestPermissionContextRefusesWrongScopeOrStalenessBeforeProbing(t *testing.T) {
 	configuration := validHarnessConfiguration(t)
-	baseline := permissionProofContext{account: storageTestAccount, project: storageTestProject, region: storageTestRegion, zone: "us-central1-a", version: "560.0.0", observedAt: fixedClock(), validUntil: fixedClock().Add(time.Minute), troubleshooterEnabled: true}
+	baseline := permissionProofContext{account: storageTestAccount, project: storageTestProject, region: storageTestRegion, zone: "us-central1-a", observedAt: fixedClock(), validUntil: fixedClock().Add(time.Minute), troubleshooterEnabled: true}
 	plan := storageFixturePlan(t)
-	for _, fault := range []string{"account", "project", "region", "zone", "version", "expired", "future", "long lifetime", "disabled API"} {
+	for _, fault := range []string{"account", "project", "region", "zone", "expired", "future", "long lifetime", "disabled API"} {
 		t.Run(fault, func(t *testing.T) {
 			proof := baseline
 			switch fault {
@@ -122,8 +122,6 @@ func TestPermissionContextRefusesWrongScopeOrStalenessBeforeProbing(t *testing.T
 				proof.region = "other-region"
 			case "zone":
 				proof.zone = "other-zone"
-			case "version":
-				proof.version = "unknown"
 			case "expired":
 				proof.validUntil = fixedClock()
 			case "future":

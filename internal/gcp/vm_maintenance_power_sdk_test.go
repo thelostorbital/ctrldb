@@ -106,7 +106,7 @@ func runMaintenancePowerSDK(t *testing.T, fault string) {
 	t.Helper()
 	b, review, now := originalMaintenanceFixture(t)
 	f := growthReviewFixtureInputs{basis: b, now: now}
-	c, runtime, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	growthControllerCapacitySDK(t, f, path)
 	expected := instancePowerExpectation{b.source.host, b.source.boot, b.source.data, review.MachineType}
 	installMaintenancePowerSDK(t, path, expected)

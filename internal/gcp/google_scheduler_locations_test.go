@@ -296,7 +296,7 @@ func TestGoogleSchedulerLocationsCapabilityAndAggregateBound(t *testing.T) {
 
 func TestGoogleSchedulerLocationsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 	schedulerLocationPagesFixture(t, r, []string{`{"locations":[` + googleSchedulerLocationItem("us-central1") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
 	_, err := c.googleSchedulerLocations(context.Background(), common)
@@ -428,7 +428,7 @@ func TestGoogleSchedulerLocationsBackupOrdering(t *testing.T) {
 	for _, fault := range []string{"none", "unavailable", "null", "malformed", "duplicate", "denied", "canceled"} {
 		t.Run("native/"+fault, func(t *testing.T) {
 			reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c, sdk := googleSnapshotClientFixture(t, reader)
 			c.clock = runTestClock
 			c.reuseIdentities()
 			initial := "[" + googleSchedulerLocationItem(region) + "]"

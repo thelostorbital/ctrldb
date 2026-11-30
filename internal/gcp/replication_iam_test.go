@@ -142,8 +142,8 @@ func TestReplicationIAMReaderRefusesProviderFailure(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			target := replicationIAMFixtureTarget()
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), identityProjectFixture, 200)
-			c, runtime, _ := googleSnapshotClientFixture(t, r)
-			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: "123456789"}, runtime: runtime, request: c.identitySnapshotRequest()}
+			c, _ := googleSnapshotClientFixture(t, r)
+			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: "123456789"}, request: c.identitySnapshotRequest()}
 			if fault == "timeout" {
 				// Long enough for the in-memory identity reads to reach the hung
 				// Troubleshooter request on a loaded race-enabled builder.

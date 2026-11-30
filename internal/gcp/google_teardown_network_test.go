@@ -39,7 +39,7 @@ func teardownNetworkReaderFixture(t *testing.T, raw string, status int) (*google
 
 func TestGoogleTeardownNetworkFullFreshObservation(t *testing.T) {
 	r, calls := teardownNetworkReaderFixture(t, teardownNetworkFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
@@ -99,7 +99,7 @@ func TestGoogleTeardownNetworkRejectsMalformed(t *testing.T) {
 }
 
 func TestGoogleTeardownNetworkInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "runtime"} {
+	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -120,7 +120,7 @@ func TestGoogleTeardownNetworkInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownNetworkTarget()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -132,8 +132,6 @@ func TestGoogleTeardownNetworkInterruption(t *testing.T) {
 				c.commandTimeout = 30 * time.Millisecond
 			case "foreign-account":
 				target.Account = "foreign@example.com"
-			case "runtime":
-				runtime.root += "-foreign"
 			}
 			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
@@ -184,7 +182,7 @@ func TestGoogleTeardownNetworkIdentityStopsDeletion(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, string(raw), 200), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ops.read = func(target teardownTarget) (teardownObservation, error) {
 				if target.Kind == "compute-network" {

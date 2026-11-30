@@ -49,10 +49,6 @@ func TestLiveGoogleDeploymentDeletionGuard(t *testing.T) {
 	if err != nil || len(observation.original) == 0 {
 		t.Fatal("original guard identity and content not proven", err)
 	}
-	runtime, err := discoverSDKRuntime(ctx, c.boundary, c.identitySnapshotRequest())
-	if err != nil {
-		t.Fatal("SDK runtime unavailable")
-	}
 	common := commandContext{account: r.Account, project: r.Project, projectNumber: r.ProjectNumber}
 	identity, policy, err := c.readSDKGuardedIdentity(withFreshReads(ctx), common, r)
 	if err != nil || identity != common || !bytes.Equal(policy, observation.original) {

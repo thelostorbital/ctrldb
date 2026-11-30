@@ -20,7 +20,7 @@ func TestGoogleBackupReadbackPreservesCreationAndUIDChecks(t *testing.T) {
 		for _, fault := range []string{"none", "old creation", "future creation", "initial creation alias", "initial uid alias", "replacement", "writer replacement", "failed operation", "malformed body", "permission", "canceled", "eventual visibility"} {
 			t.Run(class+"/"+fault, func(t *testing.T) {
 				r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-				c, _, sdk := googleSnapshotClientFixture(t, r)
+				c, sdk := googleSnapshotClientFixture(t, r)
 				now := time.Now().UTC()
 				c.clock = func() time.Time { return now }
 				desired := backupDenyFixture(t, class)

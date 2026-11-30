@@ -222,7 +222,7 @@ func TestGoogleBackupBucketPolicyObservation(t *testing.T) {
 				goodPolicy := string(backupBucketJSON(t, policy))
 				goodBucket := string(backupBucketJSON(t, bucket))
 				reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-				c, _, sdk := googleSnapshotClientFixture(t, reader)
+				c, sdk := googleSnapshotClientFixture(t, reader)
 				now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
 				c.clock = func() time.Time { return now }
 				c.reuseIdentities()

@@ -52,7 +52,7 @@ func growthRecoveryReview(t *testing.T, source *diskGrowthSource) (control.Deplo
 	c := target.Configuration
 	at := source.completion.CompletedAt.Add(time.Minute)
 	provider := func(path string) string { return "projects/" + c.Project() + "/" + path }
-	seed := observation.Seed{Account: source.inputs.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(), GcloudVersion: observation.SupportedGcloudVersion, CompletenessPolicy: observation.GcloudCompletenessPolicy, ObservedAt: at, ValidUntil: at.Add(5 * time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
+	seed := observation.Seed{Account: source.inputs.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(), ObservedAt: at, ValidUntil: at.Add(5 * time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
 		Regions:      []observation.Region{{Name: c.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("regions/" + c.Region())}},
 		Zones:        []observation.Zone{{Name: c.Zone(), Region: c.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("zones/" + c.Zone())}},
 		MachineTypes: []observation.MachineType{wire.PricingShape},

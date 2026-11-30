@@ -19,7 +19,7 @@ import (
 
 // This fixture changes only provider replies. Storage custody, permission
 // evaluation, ownership acquisition and durable journals use production paths.
-func growthControllerStorageSDK(t *testing.T, f growthReviewFixtureInputs) (*ReadClient, sdkRuntime, string) {
+func growthControllerStorageSDK(t *testing.T, f growthReviewFixtureInputs) (*ReadClient, string) {
 	t.Helper()
 	c, sdk, _ := hostDiskReadFixture(t)
 	clock := storageFactorySDKState{ClockStart: f.now, WallStart: time.Now()}
@@ -60,11 +60,11 @@ func growthControllerStorageSDK(t *testing.T, f growthReviewFixtureInputs) (*Rea
 	if e := os.WriteFile(path, growthSourceJSON(t, state), 0600); e != nil {
 		t.Fatal(e)
 	}
-	runtime := installStorageFactorySDK(t, c, sdk, path)
+	installStorageFactorySDK(t, c, sdk, path)
 	// Production always selects explicit ADC: every provider operation uses
 	// its official Go client against this synthetic provider.
 	attachGrowthCompositeGoogle(t, c, path, source.inputs.Account, source.inputs.Project)
-	return c, runtime, path
+	return c, path
 }
 
 func TestDeploymentDiskGrowthAcquiresReleasedOriginalStorageThroughSDK(t *testing.T) {
@@ -81,7 +81,7 @@ func TestDeploymentDiskGrowthAcquiresReleasedOriginalStorageThroughSDK(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, runtime, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	growthControllerCostSDK(t, f, path)
 	storage, err := openReleasedDeploymentStorage(c, approval, f.basis.source.directory)
 	if err != nil {

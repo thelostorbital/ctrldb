@@ -39,7 +39,7 @@ func TestDeploymentIdentityAbsenceIsFresh(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, body, code), nil
 			}))
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.reuseIdentities()
 			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 			if _, err := c.serviceAccounts(context.Background(), common); err != nil {

@@ -43,7 +43,7 @@ func teardownZonalOperationReaderFixture(t *testing.T, raw string, status int) (
 
 func TestGoogleTeardownZonalOperationFullFreshObservation(t *testing.T) {
 	r, calls := teardownZonalOperationReaderFixture(t, teardownZonalOperationFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
@@ -77,7 +77,7 @@ func TestGoogleTeardownZonalOperationOnly404Absent(t *testing.T) {
 }
 
 func TestGoogleTeardownZonalOperationInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "runtime", "zone"} {
+	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "zone"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -98,7 +98,7 @@ func TestGoogleTeardownZonalOperationInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownZonalOperationTarget()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -112,8 +112,6 @@ func TestGoogleTeardownZonalOperationInterruption(t *testing.T) {
 				target.Account = "foreign@example.com"
 			case "zone":
 				target.Scope = "asia-south1"
-			case "runtime":
-				runtime.root += "-foreign"
 			}
 			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
@@ -310,7 +308,7 @@ func TestGoogleTeardownZonalOperationPolling(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, raw, status), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -494,7 +492,7 @@ func TestGoogleTeardownZonalOperationProtectionBinding(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, string(raw), status), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ops.read = c.teardownReader(context.Background())
 			got, err := runTeardown(context.Background(), ops, review)

@@ -17,7 +17,7 @@ func TestGoogleApplicationFirewallAbsence(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			m := &appFirewallProvider{now: fixedClock(), doneAfter: 2}
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.reuseIdentities()
 			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 			if fault == "identity" {
@@ -146,7 +146,7 @@ func TestGoogleApplicationFirewallAbsence(t *testing.T) {
 
 func TestGoogleApplicationFirewallAbsenceFresh(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, _ := googleSnapshotClientFixture(t, r)
+	c, _ := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	base, calls := r.base, 0
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {

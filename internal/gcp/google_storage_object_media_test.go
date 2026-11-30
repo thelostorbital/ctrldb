@@ -41,7 +41,7 @@ func objectMediaReader(t *testing.T, mode string, body string) (*ReadClient, *in
 		}
 		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 	})
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	before := len(commandLog(t, sdk))
 	return c, calls, func() int { return len(commandLog(t, sdk)) - before }
 }
@@ -117,7 +117,7 @@ func TestGoogleBackupObjectHash(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 			})
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := backupObjectReadTarget{"operator@example.com", "example-project", "ctrldb-fixture-backup", "pitr/2026/chunk-0001", "1700000000000002", int64(len(content)), crc}
 			if mode == "crc" {

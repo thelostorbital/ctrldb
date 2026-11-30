@@ -41,7 +41,7 @@ func TestGoogleBackupTransferJobConnected(t *testing.T) {
 				good = strings.ReplaceAll(good, `"DISABLED"`, `"ENABLED"`)
 			}
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			c.clock = runTestClock
 			c.reuseIdentities()
 			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}

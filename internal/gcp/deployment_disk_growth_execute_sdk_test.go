@@ -175,7 +175,7 @@ func runGrowthCompleteSDK(t *testing.T, fault string) {
 	t.Helper()
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
 	f := growthReviewFixture(t)
-	c, _, path := growthControllerStorageSDK(t, f)
+	c, path := growthControllerStorageSDK(t, f)
 	c.clock = time.Now
 	c.evidenceTTL = 5 * time.Minute
 	workloadUsage := growthControllerCostSDK(t, f, path)

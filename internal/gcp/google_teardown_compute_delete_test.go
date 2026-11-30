@@ -43,7 +43,7 @@ func TestGoogleTeardownComputeDeleteEveryKind(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, teardownFirewallDeleteFixture, 200), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			version := mutationVersion([]string{"network"})
 			got, err := c.deleteTeardownResource(context.Background(), target)

@@ -51,7 +51,7 @@ func TestProvisioningPreflightRequiresFreshManifestBoundInventory(t *testing.T) 
 				}
 				c := request.Configuration
 				provider := func(s string) string { return "projects/" + c.Project() + "/" + s }
-				seed := observation.Seed{Account: request.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(), GcloudVersion: "586.0.0", CompletenessPolicy: observation.GcloudCompletenessPolicy, ObservedAt: fixedNow.Add(-time.Minute), ValidUntil: fixedNow.Add(time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
+				seed := observation.Seed{Account: request.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(), ObservedAt: fixedNow.Add(-time.Minute), ValidUntil: fixedNow.Add(time.Minute), Schemas: observation.ProvisioningSchemas(), Exhaustive: true,
 					Regions: []observation.Region{{Name: c.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("regions/" + c.Region())}},
 					Zones:   []observation.Zone{{Name: c.Zone(), Region: c.Region(), Availability: observation.AvailabilityUp, ProviderID: provider("zones/" + c.Zone())}},
 				}
@@ -84,7 +84,7 @@ func TestProvisioningPreflightRequiresFreshManifestBoundInventory(t *testing.T) 
 				return
 			}
 			var output map[string]any
-			if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &output) != nil || output["schema"] != observation.ProvisioningInventorySchema || output["gcloudVersion"] != "586.0.0" || len(output["scope"].([]any)) != 12 {
+			if result.code != ExitOK || json.Unmarshal([]byte(result.stdout), &output) != nil || output["schema"] != observation.ProvisioningInventorySchema || output["gcloudVersion"] != nil || len(output["scope"].([]any)) != 12 {
 				t.Fatal("scoped inventory missing", result)
 			}
 			hasRole := false

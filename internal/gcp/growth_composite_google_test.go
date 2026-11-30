@@ -115,8 +115,6 @@ func diagnoseGrowthPreview(t *testing.T, c *ReadClient, f growthReviewFixtureInp
 	t.Log("growth preview diagnosis: monthly cost:", err)
 	_, err = c.readDiskGrowthProtection(ctx, s)
 	t.Log("growth preview diagnosis: protection:", err)
-	runtime, err := c.sdkRuntime(ctx)
-	t.Log("growth preview diagnosis: runtime:", err)
 	if err == nil {
 		_, err = c.readDiskGrowthAvailability(ctx, s, f.basis.recovery)
 		t.Log("growth preview diagnosis: availability (fixture basis):", err)

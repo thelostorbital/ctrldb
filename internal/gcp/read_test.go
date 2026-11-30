@@ -62,12 +62,8 @@ func TestReadClientObservesCompleteDeterministicHarnessPreflight(t *testing.T) {
 	}
 
 	if !first.Exhaustive() || first.Account() != request.Account || first.Project() != request.Configuration.Project() ||
-		first.Region() != request.Configuration.Region() || first.Zone() != request.Configuration.Zone() ||
-		first.GcloudVersion() != observation.SupportedGcloudVersion {
+		first.Region() != request.Configuration.Region() || first.Zone() != request.Configuration.Zone() {
 		t.Fatalf("preflight context = %#v", first)
-	}
-	if first.CompletenessPolicy() != observation.GcloudCompletenessPolicy {
-		t.Fatalf("completeness policy = %q", first.CompletenessPolicy())
 	}
 	if first.Revision() != second.Revision() {
 		t.Fatalf("deterministic revision changed: %s != %s", first.Revision(), second.Revision())
@@ -144,27 +140,23 @@ func TestReadClientObservesCompleteDeterministicHarnessPreflight(t *testing.T) {
 	}
 }
 
-func TestReadIdentityAcceptsOnlyVerifiedSDKReleases(t *testing.T) {
-	for _, version := range []string{"565.0.0", "586.0.0"} {
-		t.Run(version, func(t *testing.T) {
-			client, _ := testReadClient(t, "supported-version-"+version, 30*time.Second)
-			_, err := client.readIdentity(context.Background(), commandContext{account: "operator@example.invalid", project: "example-project"})
-			if err != nil || actual != version {
-				t.Fatalf("SDK %s identity read failed: %v, %s", version, err, actual)
+// API reads use official clients only: an unsupported or failing local Cloud
+// SDK neither runs nor blocks identity and preflight reads.
+func TestReadIdentityAndPreflightNeedNoLocalSDK(t *testing.T) {
+	for _, scenario := range []string{"unsupported-version", "supported-version-586.0.0"} {
+		t.Run(scenario, func(t *testing.T) {
+			client, sdk := testReadClient(t, scenario, 30*time.Second)
+			if _, err := client.readIdentity(context.Background(), commandContext{account: "operator@example.invalid", project: "example-project"}); err != nil {
+				t.Fatalf("identity read: %v", err)
+			}
+			preflight, err := client.ObserveHarness(context.Background(), validHarnessReadRequest(t))
+			if err != nil || !preflight.Exhaustive() || !preflight.FreshAt(fixedClock()) {
+				t.Fatalf("harness preflight: %v", err)
+			}
+			if log, err := os.ReadFile(filepath.Join(sdk, "commands.log")); err == nil && strings.Contains("\n"+string(log), "\ninfo ") {
+				t.Fatal("API reads ran local SDK discovery")
 			}
 		})
-	}
-}
-
-func TestLatestStableSDKCompletesHarnessPreflight(t *testing.T) {
-	const version = "586.0.0"
-	client, _ := testReadClient(t, "supported-version-"+version, 5*time.Second)
-	preflight, err := client.ObserveHarness(context.Background(), validHarnessReadRequest(t))
-	if err != nil {
-		t.Fatalf("Cloud SDK %s harness preflight: %v", version, err)
-	}
-	if !preflight.Exhaustive() || preflight.GcloudVersion() != version || !preflight.FreshAt(fixedClock()) {
-		t.Fatalf("Cloud SDK %s returned incomplete or incorrectly versioned preflight", version)
 	}
 }
 
@@ -202,12 +194,10 @@ func TestReadClientRejectsInvalidContextAndOptions(t *testing.T) {
 }
 
 func TestReadClientFailsClosedOnHostileProviderOutput(t *testing.T) {
-	// The SDK release comes only from local `gcloud info` discovery; an
-	// unsupported, failing or oversized discovery refuses the read as a failure
-	// of that process, before any provider request. Identity evidence comes
-	// from the official clients: a foreign principal refuses the identity
-	// snapshot (the snapshot reports its failures as process failures of
-	// SDKIdentitySnapshotV1) before any inventory read. Inventory responses are
+	// No read runs local Cloud SDK discovery. Identity evidence comes from the
+	// official clients: a foreign principal refuses the identity snapshot as
+	// an identity failure of IdentitySnapshotV2 before any inventory read;
+	// transport failures and timeouts stay process failures. Inventory responses are
 	// parsed strictly. (gcloud configuration, stderr diagnostics and page exit
 	// codes are no longer inputs; the official-client equivalents are covered
 	// by TestGoogleIdentityRejectsAmbiguousCredentialsBeforeNetwork,
@@ -218,20 +208,17 @@ func TestReadClientFailsClosedOnHostileProviderOutput(t *testing.T) {
 		kind     ReadFailureKind
 		source   string
 	}{
-		{scenario: "unsupported-version", kind: ReadFailureProcess, source: "sdk runtime"},
 		{scenario: "malformed", kind: ReadFailureSchema},
 		{scenario: "trailing", kind: ReadFailureSchema},
 		{scenario: "duplicate-field", kind: ReadFailureSchema},
 		{scenario: "unknown-field", kind: ReadFailureSchema},
 		{scenario: "duplicate-identity", kind: ReadFailureSchema},
 		{scenario: "cross-project", kind: ReadFailureSchema},
-		{scenario: "cross-account", kind: ReadFailureProcess, source: schemaIdentity},
+		{scenario: "cross-account", kind: ReadFailureIdentity, source: schemaIdentity},
 		{scenario: "cross-location", kind: ReadFailureSchema},
 		{scenario: "cross-location-project", kind: ReadFailureSchema},
 		{scenario: "unknown-api-state", kind: ReadFailureSchema},
 		{scenario: "malformed-api-name", kind: ReadFailureSchema},
-		{scenario: "oversized", kind: ReadFailureProcess, source: "sdk runtime"},
-		{scenario: "nonzero-secret", kind: ReadFailureProcess, source: "sdk runtime"},
 	}
 	for _, test := range tests {
 		t.Run(test.scenario, func(t *testing.T) {

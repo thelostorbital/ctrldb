@@ -83,11 +83,6 @@ func TestGoogleAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.
 			if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			info, err := os.Stat(python)
-			if err != nil {
-				t.Fatal(err)
-			}
-			runtime := sdkRuntime{version: "560.0.0", root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
 			bucketAfter := string(bucket.response)
 			if fault == "bucket-replacement" {
 				bucketAfter = strings.ReplaceAll(bucketAfter, "1234567890123456", "1234567890123457")
@@ -156,14 +151,6 @@ func TestGoogleAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.
 				return `{"error":{"code":` + strconv.Itoa(status) + `,"message":"SYNTHETIC_SECRET"}}`
 			}
 			{
-				// Native identity revalidates the discovered interpreter. Route that
-				// interpreter to this same synthetic metadata program.
-				sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
-				scriptResponse(t, sdk, "info", string(sdkInfo), 0)
-				runtime, err = discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-				if err != nil {
-					t.Fatal("native fixture runtime", err)
-				}
 				user, _ := json.Marshal(map[string]any{"email": a.Scope().Account, "verified_email": true})
 				reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 				base := reader.base
@@ -256,6 +243,7 @@ func TestGoogleAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.
 			var descriptor control.ObjectDescriptor
 			var proof []byte
 			var until time.Time
+			var err error
 			if fault == "missing-custody" {
 				target := sdkDeploymentAuditOwnerInsertTarget{Approval: a, Bucket: bucket.original.Identity.Name, Object: object, Content: content}
 				descriptor, proof, until, err = c.verifyCreatedAuditOwnerReadback(ctx, target, access, response, dispatched, received)

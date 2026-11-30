@@ -22,7 +22,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
-func pricingBridgeFixture(t *testing.T, body string) (*ReadClient, sdkRuntime, runner.Request) {
+func pricingBridgeFixture(t *testing.T, body string) (*ReadClient, runner.Request) {
 	t.Helper()
 	executable := helperExecutable(t)
 	boundary := mustProcessBoundary(t, executable)
@@ -31,14 +31,9 @@ func pricingBridgeFixture(t *testing.T, body string) (*ReadClient, sdkRuntime, r
 	if err := os.WriteFile(python, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	client := &ReadClient{boundary: boundary, clock: func() time.Time { return now }}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	return client, runtime, validProcessRequest(executable)
+	return client, validProcessRequest(executable)
 }
 func pricingBridgeTarget() sdkPricingCatalogTarget {
 	return sdkPricingCatalogTarget{Account: "operator@example.invalid", Project: "example-project", Service: "services/AAAA-BBBB-CCCC"}

@@ -4,8 +4,6 @@ package gcp
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
@@ -14,15 +12,6 @@ import (
 
 func TestAuditBucketProviderRejectsInvalidInvocationBeforeIO(t *testing.T) {
 	c, sdk, _, _, _ := auditCreationRecordFixture(t)
-	python := filepath.Join(t.TempDir(), "python")
-	if err := os.WriteFile(python, []byte("#!/bin/sh\nexit 9\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
 	gate := &auditOwnerGateProbe{}
 	before := len(commandLog(t, sdk))
 	for _, fault := range []string{"missing-approval", "nil-context", "canceled", "insert-first", "verify-first"} {
@@ -60,9 +49,6 @@ func TestAuditBucketProviderRejectsInvalidInvocationBeforeIO(t *testing.T) {
 	}
 	if _, err := newDeploymentAuditBucketProvider(nil, gate); err == nil {
 		t.Fatal("nil client accepted")
-	}
-	if _, err := newDeploymentAuditBucketProvider(c, gate); err == nil {
-		t.Fatal("unpinned SDK accepted")
 	}
 	if _, err := newDeploymentAuditBucketProvider(c, nil); err == nil {
 		t.Fatal("missing gate accepted")

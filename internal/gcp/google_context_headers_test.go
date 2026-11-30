@@ -111,7 +111,7 @@ func TestGoogleIdentityProviderHeadersBlockMutation(t *testing.T) {
 			calls++
 			return base.RoundTrip(req)
 		})
-		client, runtime, sdk := googleSnapshotClientFixture(t, r)
+		client, sdk := googleSnapshotClientFixture(t, r)
 		before := len(commandLog(t, sdk))
 		if raw, err := client.deleteTeardownResource(ctx, teardownFirewallDeleteTarget()); err == nil || len(raw) != 0 || calls != 0 || len(commandLog(t, sdk)) != before {
 			t.Fatal("rejected headers reached a mutation or legacy fallback", calls)

@@ -199,7 +199,7 @@ func TestGoogleRunExecutionsIdentityAndCancellation(t *testing.T) {
 
 func TestGoogleRunExecutionsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
 	runExecutionPagesFixture(t, r, []string{`{}`, `{}`}, []int{200, 403}, "example-job")
 	_, err := c.googleRunExecutions(context.Background(), common, "example-job")

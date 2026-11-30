@@ -198,7 +198,7 @@ type monitoringInsert func(kind, name string, body []byte) ([]byte, error)
 
 // monitoringOperations are the provider reads and the single admitted
 // mutation used by the installation core; the gated caller binds them to the
-// original lock, SDK runtime and journal.
+// original lock and journal.
 type monitoringOperations struct {
 	now       func() time.Time
 	wait      func(context.Context, time.Duration) error

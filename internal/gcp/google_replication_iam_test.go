@@ -27,7 +27,7 @@ func googleReplicationProvider(t *testing.T, target sdkReplicationIAMTarget, ove
 
 func TestGoogleReplicationIAMConnected(t *testing.T) {
 	fastGoogleContextQuota(t)
-	for _, fault := range []string{"none", "no grant", "deny", "token email", "token numeric", "act as", "boundary unknown", "missing boundary", "unknown allow", "wrong principal", "wrong resource", "wrong permission", "condition context", "case alias", "duplicate", "trailing", "oversize", "quota", "unavailable", "forbidden", "absent", "redirect", "canceled", "deadline", "identity", "number", "invalid target", "runtime replaced", "output limit", "credentials changed"} {
+	for _, fault := range []string{"none", "no grant", "deny", "token email", "token numeric", "act as", "boundary unknown", "missing boundary", "unknown allow", "wrong principal", "wrong resource", "wrong permission", "condition context", "case alias", "duplicate", "trailing", "oversize", "quota", "unavailable", "forbidden", "absent", "redirect", "canceled", "deadline", "identity", "number", "invalid target", "output limit", "credentials changed"} {
 		t.Run(fault, func(t *testing.T) {
 			target := replicationIAMFixtureTarget()
 			if fault == "token email" || fault == "token numeric" || fault == "act as" {
@@ -81,8 +81,8 @@ func TestGoogleReplicationIAMConnected(t *testing.T) {
 				user = strings.ReplaceAll(user, "operator@", "foreign@")
 			}
 			r, _ := identityReaderFixture(t, user, identityProjectFixture, 200)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
-			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: "123456789"}, runtime: runtime, request: c.identitySnapshotRequest()}
+			c, sdk := googleSnapshotClientFixture(t, r)
+			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: "123456789"}, request: c.identitySnapshotRequest()}
 			if fault == "number" {
 				reader.common.projectNumber = "987654321"
 			}
@@ -94,14 +94,6 @@ func TestGoogleReplicationIAMConnected(t *testing.T) {
 			}
 			if fault == "invalid target" {
 				target.Permission = "secretmanager.versions.access"
-			}
-			if fault == "runtime replaced" {
-				if err := os.WriteFile(runtime.python+".replacement", []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Rename(runtime.python+".replacement", runtime.python); err != nil {
-					t.Fatal(err)
-				}
 			}
 			base := r.base
 			calls := 0
@@ -159,7 +151,7 @@ func TestGoogleReplicationIAMConnected(t *testing.T) {
 			} else if err == nil || got != (projectIAMDecision{}) {
 				t.Fatal("unsafe replication decision accepted", fault)
 			}
-			if (fault == "identity" || fault == "number" || fault == "invalid target" || fault == "runtime replaced" || fault == "canceled") && calls != 0 {
+			if (fault == "identity" || fault == "number" || fault == "invalid target" || fault == "canceled") && calls != 0 {
 				t.Fatal("invalid input reached provider")
 			}
 			if strings.Contains(strings.Join(commandLog(t, sdk), "\n"), "sdk-identity") {

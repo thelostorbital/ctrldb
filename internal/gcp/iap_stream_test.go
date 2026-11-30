@@ -6,13 +6,17 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func runIAPStreamHelper() {
@@ -43,9 +47,66 @@ func runIAPStreamHelper() {
 		_, _ = os.Stdout.Write(b)
 	}
 }
+
+// iapFixture gives the helper gcloud its own SDK config, so the tunnel's
+// local `gcloud info` pin check sees a supported installation whose root and
+// interpreter belong to the resolved executable.
 func iapFixture(t *testing.T, mode string) (*processBoundary, iapTarget) {
 	t.Helper()
-	return mustProcessBoundary(t, helperExecutable(t)), iapTarget{"operator@example.invalid", "example-project", "us-central1-a", "ctrldb-test-" + mode}
+	boundary, _ := iapFixtureWithConfig(t)
+	return boundary, iapTarget{"operator@example.invalid", "example-project", "us-central1-a", "ctrldb-test-" + mode}
+}
+
+func iapFixtureWithConfig(t *testing.T) (*processBoundary, string) {
+	t.Helper()
+	config := t.TempDir()
+	if err := os.Mkdir(filepath.Join(config, "responses"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	environment := validProcessEnvironment()
+	for index := range environment {
+		if environment[index].Name == "CLOUDSDK_CONFIG" {
+			environment[index].Value = config
+		}
+	}
+	boundary, err := newProcessBoundary(helperExecutable(t), environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return boundary, config
+}
+
+// The tunnel is the only gcloud command: it pins and version-checks the
+// installation immediately before starting, and an unsupported or failing
+// installation never starts the tunnel process.
+func TestIAPStreamPinsSupportedSDKBeforeStart(t *testing.T) {
+	for _, fault := range []string{"unsupported version", "info failure", "foreign root"} {
+		t.Run(fault, func(t *testing.T) {
+			boundary, config := iapFixtureWithConfig(t)
+			root := filepath.Dir(filepath.Dir(boundary.resolvedExecutable))
+			version := "561.0.0"
+			switch fault {
+			case "info failure":
+				version = observation.SupportedGcloudVersion
+				scriptResponse(t, config, "info", "SYNTHETIC_SECRET", 1)
+			case "foreign root":
+				version = observation.SupportedGcloudVersion
+				root = t.TempDir()
+			}
+			if fault != "info failure" {
+				raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": boundary.resolvedExecutable, "version": version}, "installation": map[string]string{"sdk_root": root}})
+				scriptResponse(t, config, "info", string(raw), 0)
+			}
+			target := iapTarget{"operator@example.invalid", "example-project", "us-central1-a", "ctrldb-test-echo"}
+			if s, err := boundary.startIAP(context.Background(), target, time.Now().UTC().Add(time.Minute)); err == nil || s != nil {
+				t.Fatal("tunnel started without a verified supported installation")
+			}
+			log, _ := os.ReadFile(filepath.Join(config, "commands.log"))
+			if strings.Contains(string(log), "start-iap-tunnel") || !strings.Contains("\n"+string(log), "\ninfo ") {
+				t.Fatal("tunnel pin check order changed")
+			}
+		})
+	}
 }
 func waitIAP(t *testing.T, s *iapStream, wantError bool) {
 	t.Helper()

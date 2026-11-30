@@ -13,11 +13,10 @@ import (
 )
 
 const (
-	schemaVersion          = "gcloud-560/version-v1"
 	schemaAuth             = "gcloud-560/auth-list-v1"
 	schemaConfiguration    = "gcloud-560/config-list-v1"
 	schemaProject          = "gcloud-560/project-describe-v1"
-	schemaIdentity         = "SDKIdentitySnapshotV1"
+	schemaIdentity         = "IdentitySnapshotV2"
 	schemaRegions          = "gcloud-560/compute-regions-v1"
 	schemaZones            = "gcloud-560/compute-zones-v1"
 	schemaMachineTypes     = "gcloud-560/compute-machine-types-v1"
@@ -592,17 +591,6 @@ func parseRegionalResources(data []byte, command commandContext, schema string, 
 	return result, nil
 }
 
-func parseVersion(data []byte) (string, error) {
-	var values map[string]string
-	if err := decodeVersionJSON(data, &values); err != nil {
-		return "", err
-	}
-	value := values["Google Cloud SDK"]
-	if value == "" {
-		return "", errInvalidJSON
-	}
-	return value, nil
-}
 func verifyAuth(data []byte, expected string) error {
 	var values []authWire
 	if err := decodeStrictJSON(data, &values); err != nil || len(values) != 1 || values[0].Account != expected {

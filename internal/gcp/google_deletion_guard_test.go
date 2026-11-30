@@ -16,7 +16,7 @@ func TestGoogleDeletionGuardPreservesOriginalAndRejectsDrift(t *testing.T) {
 	for _, fault := range []string{"none", "replacement", "etag", "creation", "annotation", "permission", "absent", "transient", "malformed", "unknown field", "wrong project", "identity drift", "expired", "rollback", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, _, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			request := deletionGuardFixture(t)
 			request.Account = "operator@example.com"
 			base := r.base
@@ -111,7 +111,7 @@ func TestGoogleDeletionGuardPreservesOriginalAndRejectsDrift(t *testing.T) {
 
 func TestGoogleDeletionGuardExplicitReuseAndFreshReads(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, _ := googleSnapshotClientFixture(t, r)
+	c, _ := googleSnapshotClientFixture(t, r)
 	request := deletionGuardFixture(t)
 	request.Account = "operator@example.com"
 	base := r.base

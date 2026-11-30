@@ -178,7 +178,7 @@ func TestGoogleLockMediaReuse(t *testing.T) {
 		res.ContentLength = 2
 		return res, nil
 	})
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	now := runTestNow
 	c.clock = func() time.Time { return now }
 	c.reuseIdentities()

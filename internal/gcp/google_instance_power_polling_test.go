@@ -27,7 +27,7 @@ func TestGoogleInstancePowerPolling(t *testing.T) {
 				initial, _ := json.Marshal(fields)
 
 				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
-				c, _, sdk := googleSnapshotClientFixture(t, r)
+				c, sdk := googleSnapshotClientFixture(t, r)
 				c.reuseIdentities()
 				at := received
 				c.clock = func() time.Time { return at }

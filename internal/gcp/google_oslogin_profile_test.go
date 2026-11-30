@@ -194,7 +194,7 @@ func TestGoogleOSLoginProfileConnected(t *testing.T) {
 }
 func TestGoogleOSLoginProfileCache(t *testing.T) {
 	r, calls := osloginProfileReader(t, googleOSLoginFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	now := runTestNow
 	c.clock = func() time.Time { return now }

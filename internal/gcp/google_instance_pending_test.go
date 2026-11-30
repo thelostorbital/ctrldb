@@ -156,7 +156,7 @@ func TestGoogleInstancePendingPagesAndScope(t *testing.T) {
 
 func TestGoogleInstancePendingOrderedReuse(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	now := c.clock()
 	c.clock = func() time.Time { return now }

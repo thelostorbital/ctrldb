@@ -42,7 +42,7 @@ func teardownFirewallDeleteFixtureReader(t *testing.T, raw string, status int) (
 
 func TestGoogleTeardownFirewallDeleteSingleDispatchAndInvalidation(t *testing.T) {
 	r, calls := teardownFirewallDeleteFixtureReader(t, teardownFirewallDeleteFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	version := mutationVersion([]string{"storage", "iam"})
@@ -89,7 +89,7 @@ func TestGoogleTeardownFirewallDeleteSDKCompatibility(t *testing.T) {
 func TestGoogleTeardownFirewallDeleteFailureIsUnknown(t *testing.T) {
 	for _, status := range []int{204, 206, 302, 400, 401, 403, 404, 409, 412, 429, 500, 503} {
 		r, calls := teardownFirewallDeleteFixtureReader(t, `{"error":"SYNTHETIC_SECRET"}`, status)
-		c, runtime, sdk := googleSnapshotClientFixture(t, r)
+		c, sdk := googleSnapshotClientFixture(t, r)
 		before := len(commandLog(t, sdk))
 		version := mutationVersion([]string{"network"})
 		got, err := c.deleteTeardownResource(context.Background(), teardownFirewallDeleteTarget())
@@ -115,7 +115,7 @@ func (b teardownDeleteCaptureBody) Close() error {
 }
 
 func TestGoogleTeardownFirewallDeleteInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "lost", "body", "close", "cancel-after-response", "runtime", "selector", "request-id", "foreign-account"} {
+	for _, mode := range []string{"canceled", "deadline", "lost", "body", "close", "cancel-after-response", "selector", "request-id", "foreign-account"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -147,14 +147,12 @@ func TestGoogleTeardownFirewallDeleteInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownFirewallDeleteTarget()
 			switch mode {
 			case "canceled":
 				cancel()
-			case "runtime":
-				runtime.root += "-foreign"
 			case "selector":
 				target.Name = "named-rule"
 			case "request-id":

@@ -38,7 +38,7 @@ func teardownAddressReaderFixture(t *testing.T, raw string, status int) (*google
 
 func TestGoogleTeardownAddressFullFreshObservation(t *testing.T) {
 	r, calls := teardownAddressReaderFixture(t, teardownAddressFixture, 200)
-	c, runtime, sdk := googleSnapshotClientFixture(t, r)
+	c, sdk := googleSnapshotClientFixture(t, r)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
@@ -72,7 +72,7 @@ func TestGoogleTeardownAddressOnly404Absent(t *testing.T) {
 }
 
 func TestGoogleTeardownAddressInterruption(t *testing.T) {
-	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "runtime", "region"} {
+	for _, mode := range []string{"canceled", "deadline", "body", "foreign-account", "region"} {
 		t.Run(mode, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
@@ -93,7 +93,7 @@ func TestGoogleTeardownAddressInterruption(t *testing.T) {
 				}
 				return res, nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			target := teardownAddressTarget()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -107,8 +107,6 @@ func TestGoogleTeardownAddressInterruption(t *testing.T) {
 				target.Account = "foreign@example.com"
 			case "region":
 				target.Scope = "asia-south1-a"
-			case "runtime":
-				runtime.root += "-foreign"
 			}
 			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
@@ -162,7 +160,7 @@ func TestGoogleTeardownAddressIdentityStopsDeletion(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, string(raw), 200), nil
 			})
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			ops.read = func(target teardownTarget) (teardownObservation, error) {
 				if target.Kind == "compute-address" {

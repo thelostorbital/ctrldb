@@ -54,11 +54,37 @@ the disposable scenario has run successfully, installer and replay acceptance
 remain unverified. The full production workflow also requires enrollment,
 database readiness, terminal records, and verified resource cleanup.
 
+## Programs that run on the VM
+
+Every program the controller runs on the VM is Go, except one fixed loader.
+
+| When | What runs | How its bytes are pinned |
+| --- | --- | --- |
+| Installation (no CtrlDB file exists yet) | A fixed `/bin/sh` loader, then `ctrldb-bootstrap install` | The controller uploads `ctrldb-bootstrap` over stdin. The loader reads exactly its size into a private file in a new `0700` directory under `/tmp`, removes the directory, checks the SHA-256 against the reviewed bootstrap digest and executes only that checked descriptor. The loader's own digest is recorded as `receiverSha256` in `HostBootstrapDispatchV1`. |
+| After installation | `<stack>/.release-<digest>/ctrldb-agent` subcommands `control-read`, `guest-identity`, `verify-installation`, `verify-enrollment` | The release manifest digest in the path; the manifest lists the agent's SHA-256 and installation readback checks it. |
+
+`ctrldb-bootstrap install` now also receives `--project`, `--zone`,
+`--instance-id` and, when the request has a control-object target,
+`--control-read`. Before it reads any archive byte it arms a process stop at
+the reviewed expiry, checks the project, numeric instance ID and zone through
+the official metadata client, and performs the control-object read itself,
+because no installed agent exists yet. After installation, the control-object
+read is the installed agent's `control-read` prefix before the fixed command,
+run with `sudo -n`. Both read only fixed link-local metadata, the attached
+service account's token and the exact control bucket and lock object, write
+nothing, never retry and print only fixed diagnostics.
+
+The loader uses only `dash` and GNU coreutils by absolute path, contains no
+interpolated value and no single quote, and is checked byte-for-byte in tests.
+It calls no API. Data-volume preparation, filesystem growth and the first-boot
+host-key announcement have not been migrated yet and still run Python.
+
 ## Independent installation verification
 
 `hosttransport.VerifyBootstrapInstallation` opens a separate, pinned SSH session
-on a caller-supplied connection to the original VM. It runs a fixed read-only
-verifier to check the reviewed release manifest, public key, signature, payload
+on a caller-supplied connection to the original VM. It runs the installed
+agent's read-only `verify-installation` with its compiled release key to check
+the reviewed release manifest, public key, signature, payload
 hashes, file modes, activation symlink and original operation intent/result.
 It accepts the release key/signature hashes and expected file count from
 independently verified release artifacts. The result is bounded, canonical and

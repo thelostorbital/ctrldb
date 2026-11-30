@@ -164,10 +164,12 @@ type googleRunGuardHTTP struct {
 	host    string
 	allowed func(method, path string, query url.Values) bool
 	expect  []byte
-	writes  int
-	raw     []byte
-	status  int
-	bytes   int64
+	// noBody admits one bodiless write (a retention lock) instead.
+	noBody bool
+	writes int
+	raw    []byte
+	status int
+	bytes  int64
 }
 
 func (t *googleRunGuardHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -179,7 +181,12 @@ func (t *googleRunGuardHTTP) RoundTrip(req *http.Request) (*http.Response, error
 	if err != nil || !t.allowed(req.Method, req.URL.EscapedPath(), query) {
 		return nil, errGoogleRunBootstrap
 	}
-	if req.Method != http.MethodGet {
+	if req.Method != http.MethodGet && t.noBody {
+		if (req.Body != nil && req.Body != http.NoBody) || t.writes > 0 {
+			return nil, errGoogleRunBootstrap
+		}
+		t.writes++
+	} else if req.Method != http.MethodGet {
 		if req.Body == nil || req.Body == http.NoBody || t.expect == nil || t.writes > 0 {
 			return nil, errGoogleRunBootstrap
 		}

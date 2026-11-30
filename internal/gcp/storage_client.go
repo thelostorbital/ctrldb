@@ -115,14 +115,18 @@ func storageError(kind StorageFailureKind, source string) *StorageError {
 // StorageClientOptions mirrors ReadClientOptions plus an owner-private work
 // directory for the transient upload and lifecycle files gcloud requires.
 type StorageClientOptions struct {
-	GcloudPath     string
-	SearchPath     string
-	Home           string
-	CloudSDKConfig string
-	Locale         string
-	CommandTimeout time.Duration
-	WorkDirectory  string
-	Clock          func() time.Time
+	// GoogleCredentialsFile selects the official storage client acting
+	// through the explicit ADC file. An empty path keeps the SDK command,
+	// selected before dispatch and never on failure.
+	GoogleCredentialsFile string
+	GcloudPath            string
+	SearchPath            string
+	Home                  string
+	CloudSDKConfig        string
+	Locale                string
+	CommandTimeout        time.Duration
+	WorkDirectory         string
+	Clock                 func() time.Time
 }
 
 // StorageClient seals the process boundary. It exposes no method that takes a
@@ -130,6 +134,7 @@ type StorageClientOptions struct {
 type StorageClient struct {
 	incarnationMutex sync.RWMutex
 	incarnations     map[string]control.BucketDescriptor
+	googleIdentity   *googleIdentityReader
 	boundary         runner.Runner
 	executable       string
 	environment      []runner.EnvironmentVariable
@@ -150,6 +155,9 @@ func NewStorageClient(options StorageClientOptions) (*StorageClient, error) {
 	if err := validateWorkDirectory(options.WorkDirectory); err != nil {
 		return nil, err
 	}
+	if options.GoogleCredentialsFile != "" && !filepath.IsAbs(options.GoogleCredentialsFile) {
+		return nil, storageError(StorageFailureInvalid, "Google credentials selection")
+	}
 	environment := []runner.EnvironmentVariable{
 		{Name: "PATH", Value: options.SearchPath},
 		{Name: "HOME", Value: options.Home},
@@ -163,8 +171,13 @@ func NewStorageClient(options StorageClientOptions) (*StorageClient, error) {
 	if err != nil {
 		return nil, storageError(StorageFailureInvalid, "process boundary")
 	}
+	var identity *googleIdentityReader
+	if options.GoogleCredentialsFile != "" {
+		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
+	}
 	return &StorageClient{
-		boundary: newStorageSDKBoundary(boundary, options.GcloudPath, environment, options.CommandTimeout), executable: options.GcloudPath,
+		googleIdentity: identity,
+		boundary:       newStorageSDKBoundary(boundary, options.GcloudPath, environment, options.CommandTimeout), executable: options.GcloudPath,
 		environment:    append([]runner.EnvironmentVariable(nil), environment...),
 		commandTimeout: options.CommandTimeout, workDirectory: options.WorkDirectory, clock: options.Clock,
 	}, nil
@@ -288,6 +301,9 @@ type StorageSession struct {
 	environment          string
 	preclaimAudit        bool
 	controlConfigureOnly bool
+	// projectNumber is the verified project number the official client
+	// observed for this session's project (Go mode only).
+	projectNumber string
 	// policy is the exact rendered K3 or T6 binding set; IAM changes outside it
 	// are refused.
 	policy map[control.BucketBinding]struct{}
@@ -643,7 +659,8 @@ var mutatingOperations = set(opCreateAudit, opCreateControl, opEnableVersioning,
 // run executes one fixed argv template through the sealed boundary. Every
 // mutating template is preceded by a trusted-clock freshness check.
 func (session *StorageSession) run(ctx context.Context, source storageOperation, arguments []string) (runner.Result, error) {
-	if ctx == nil {
+	// Selected Go credentials never reach the SDK command or transport.
+	if ctx == nil || session.client.googleIdentity != nil {
 		return runner.Result{}, storageError(StorageFailureInvalid, string(source))
 	}
 	if err := ctx.Err(); err != nil {

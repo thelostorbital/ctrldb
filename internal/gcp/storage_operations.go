@@ -5,6 +5,8 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
+	storage "google.golang.org/api/storage/v1"
 	"strconv"
 	"strings"
 
@@ -29,6 +31,19 @@ func (session *StorageSession) DescribeBucket(ctx context.Context, name string) 
 	}
 	// A filtered list answers absence with an empty JSON array, so absence is
 	// never inferred from a failed describe or from provider text.
+	if session.client.googleIdentity != nil {
+		raw, err := session.googleCall(ctx, opDescribeBucket, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return session.client.googleIdentity.storageBucket(ctx, target, name)
+		})
+		if err != nil {
+			return control.BucketState{}, false, err
+		}
+		state, exists, err := googleBucketState(raw, name, session.projectNumber)
+		if err != nil || !exists {
+			return control.BucketState{}, false, err
+		}
+		return session.bindProject(state), true, nil
+	}
 	result, err := session.run(ctx, opDescribeBucket, session.globals("storage", "buckets", "list", "--filter=name="+name, "--format="+bucketDescribeProjection))
 	if err != nil {
 		return control.BucketState{}, false, err
@@ -111,6 +126,9 @@ type originalBucketResponseSource interface {
 }
 
 func (session *StorageSession) createBucket(ctx context.Context, operation storageOperation, identity control.BucketIdentity, arguments []string, versioning bool, original *control.BucketState) error {
+	if session.client.googleIdentity != nil {
+		return session.googleCreateBucket(ctx, operation, identity, versioning, original)
+	}
 	source, supported := session.client.boundary.(originalBucketResponseSource)
 	if !supported || !source.originalBucketResponseAvailable() {
 		return storageError(StorageFailureVerification, "bucket creation transport unavailable")
@@ -183,6 +201,9 @@ func (session *StorageSession) EnableVersioning(ctx context.Context, identity co
 	if err := session.identity(identity); err != nil {
 		return err
 	}
+	if session.client.googleIdentity != nil {
+		return session.googleEnableVersioning(ctx, identity.Name)
+	}
 	_, err := session.run(ctx, opEnableVersioning, session.globals("storage", "buckets", "update", bucketURL(identity.Name), "--versioning"))
 	return err
 }
@@ -194,6 +215,17 @@ func (session *StorageSession) ConfigureArchiveLifecycle(ctx context.Context, id
 		return err
 	}
 	if err := session.identity(identity); err != nil {
+		return err
+	}
+	if session.client.googleIdentity != nil {
+		var lifecycle storage.BucketLifecycle
+		if json.Unmarshal([]byte(auditLifecycleDocument), &lifecycle) != nil {
+			return storageError(StorageFailureInvalid, "lifecycle document")
+		}
+		_, err := session.googleCall(ctx, opLifecycle, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return nil, session.client.googleIdentity.storageBucketPatch(ctx, target, identity.Name, &storage.Bucket{Lifecycle: &lifecycle},
+				[]byte(`{"lifecycle":`+auditLifecycleDocument+`}`), 0)
+		})
 		return err
 	}
 	return session.withWorkFile([]byte(auditLifecycleDocument), func(path string) error {
@@ -238,6 +270,24 @@ func (session *StorageSession) upload(ctx context.Context, operation storageOper
 		return control.ObjectDescriptor{}, err
 	}
 	var descriptor control.ObjectDescriptor
+	if session.client.googleIdentity != nil {
+		if err := session.verifyRecordBucket(ctx, identity); err != nil {
+			return control.ObjectDescriptor{}, err
+		}
+		if _, err := session.googleCall(ctx, operation, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return nil, session.client.googleIdentity.storageSessionObjectWrite(ctx, target, identity.Name, object, content, expected)
+		}); err != nil {
+			return control.ObjectDescriptor{}, err
+		}
+		observed, exists, err := session.describeObject(ctx, identity, object)
+		if err != nil {
+			return control.ObjectDescriptor{}, err
+		}
+		if !exists || !observed.MatchesContent(content) {
+			return control.ObjectDescriptor{}, storageError(StorageFailureSchema, "uploaded object verification")
+		}
+		return observed, nil
+	}
 	err := session.withWorkFile(content, func(path string) error {
 		if err := session.verifyRecordBucket(ctx, identity); err != nil {
 			return err
@@ -282,6 +332,20 @@ func (session *StorageSession) ListAuditPrefix(ctx context.Context, identity con
 	if err := session.verifyRecordBucket(ctx, identity); err != nil {
 		return nil, err
 	}
+	if session.client.googleIdentity != nil {
+		var names []string
+		if _, err := session.googleCall(ctx, opListAuditPrefix, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			var err error
+			names, err = session.client.googleIdentity.storageObjectNames(ctx, target, identity.Name, value, 1<<20)
+			return nil, err
+		}); err != nil {
+			return nil, err
+		}
+		if err := session.verifyRecordBucket(ctx, identity); err != nil {
+			return nil, err
+		}
+		return names, nil
+	}
 	result, err := session.run(ctx, opListAuditPrefix, session.globals(
 		"storage", "objects", "list", bucketURL(identity.Name),
 		"--filter=name~^"+value, "--format="+objectNameProjection,
@@ -317,14 +381,26 @@ func (session *StorageSession) describeObject(ctx context.Context, identity cont
 	if err := session.verifyRecordBucket(ctx, identity); err != nil {
 		return control.ObjectDescriptor{}, false, err
 	}
-	result, err := session.run(ctx, opDescribeObject, session.globals("storage", "objects", "list", objectURL(identity.Name, object), "--format="+objectDescribeProjection))
-	if err != nil {
-		return control.ObjectDescriptor{}, false, err
+	var described []byte
+	if session.client.googleIdentity != nil {
+		raw, err := session.googleCall(ctx, opDescribeObject, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return session.client.googleIdentity.currentRecordMetadata(ctx, target, identity.Name, object)
+		})
+		if err != nil {
+			return control.ObjectDescriptor{}, false, err
+		}
+		described = raw
+	} else {
+		result, err := session.run(ctx, opDescribeObject, session.globals("storage", "objects", "list", objectURL(identity.Name, object), "--format="+objectDescribeProjection))
+		if err != nil {
+			return control.ObjectDescriptor{}, false, err
+		}
+		described = result.Stdout
 	}
 	if err := session.verifyRecordBucket(ctx, identity); err != nil {
 		return control.ObjectDescriptor{}, false, err
 	}
-	return parseObjectDescriptor(result.Stdout, identity.Name, object)
+	return parseObjectDescriptor(described, identity.Name, object)
 }
 
 // ReadObject returns the exact bytes and descriptor of one audit object.
@@ -347,12 +423,22 @@ func (session *StorageSession) readObject(ctx context.Context, identity control.
 	}
 	// The read is pinned to the described generation (gs://bucket/object#gen)
 	// so a concurrent replacement cannot be mistaken for the described bytes.
-	pinned := objectURL(identity.Name, object) + "#" + strconv.FormatUint(uint64(descriptor.Generation), 10)
-	result, err := session.run(ctx, opReadObject, session.globals("storage", "cat", pinned))
-	if err != nil {
-		return nil, control.ObjectDescriptor{}, false, err
+	var content []byte
+	if session.client.googleIdentity != nil {
+		content, err = session.googleCall(ctx, opReadObject, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return session.client.googleIdentity.storageSessionMedia(ctx, target, identity.Name, object, descriptor.Generation, session.client.commandTimeout)
+		})
+		if err != nil {
+			return nil, control.ObjectDescriptor{}, false, err
+		}
+	} else {
+		pinned := objectURL(identity.Name, object) + "#" + strconv.FormatUint(uint64(descriptor.Generation), 10)
+		result, err := session.run(ctx, opReadObject, session.globals("storage", "cat", pinned))
+		if err != nil {
+			return nil, control.ObjectDescriptor{}, false, err
+		}
+		content = append([]byte(nil), result.Stdout...)
 	}
-	content := append([]byte(nil), result.Stdout...)
 	if err := session.verifyRecordBucket(ctx, identity); err != nil {
 		return nil, control.ObjectDescriptor{}, false, err
 	}
@@ -386,6 +472,14 @@ func (session *StorageSession) configureRetention(ctx context.Context, identity 
 	}
 	if original != nil && (state.Generation != original.Generation || !state.TimeCreated.Equal(original.TimeCreated) || state.Identity != original.Identity) {
 		return storageError(StorageFailurePrecondition, "retention configuration incarnation")
+	}
+	if session.client.googleIdentity != nil {
+		_, err = session.googleCall(ctx, opRetention, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return nil, session.client.googleIdentity.storageBucketPatch(ctx, target, identity.Name,
+				&storage.Bucket{RetentionPolicy: &storage.BucketRetentionPolicy{RetentionPeriod: seconds}},
+				[]byte(`{"retentionPolicy":{"retentionPeriod":"`+strconv.FormatInt(seconds, 10)+`"}}`), state.Metageneration)
+		})
+		return err
 	}
 	_, err = session.run(ctx, opRetention, session.globals("storage", "buckets", "update", bucketURL(identity.Name),
 		"--retention-period="+strconv.FormatInt(seconds, 10)+"s",
@@ -423,6 +517,12 @@ func (session *StorageSession) lockRetention(ctx context.Context, identity contr
 		state.Metageneration != expectedMetageneration {
 		return storageError(StorageFailurePrecondition, string(opLockRetention))
 	}
+	if session.client.googleIdentity != nil {
+		_, err = session.googleCall(ctx, opLockRetention, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return nil, session.client.googleIdentity.storageBucketLock(ctx, target, identity.Name, expectedMetageneration)
+		})
+		return err
+	}
 	_, err = session.run(ctx, opLockRetention, session.globals(
 		"storage", "buckets", "update", bucketURL(identity.Name),
 		"--lock-retention-period",
@@ -438,6 +538,19 @@ func (session *StorageSession) GetBindings(ctx context.Context, identity control
 	}
 	if err := session.identity(identity); err != nil {
 		return nil, err
+	}
+	if session.client.googleIdentity != nil {
+		raw, err := session.googleCall(ctx, opGetIAM, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return session.client.googleIdentity.storageBucketPolicy(ctx, target, identity.Name)
+		})
+		if err != nil {
+			return nil, err
+		}
+		projected, err := gcloudProjection(raw, iamPolicyProjection)
+		if err != nil {
+			return nil, storageError(StorageFailureSchema, "IAM policy JSON")
+		}
+		return parseBucketBindings(projected, identity.Name)
 	}
 	result, err := session.run(ctx, opGetIAM, session.globals("storage", "buckets", "get-iam-policy", bucketURL(identity.Name), "--format="+iamPolicyProjection))
 	if err != nil {
@@ -472,6 +585,12 @@ func (session *StorageSession) changeBinding(ctx context.Context, operation stor
 	}
 	if _, rendered := session.policy[binding]; !rendered {
 		return storageError(StorageFailureUnauthorized, "binding is not in the rendered step policy")
+	}
+	if session.client.googleIdentity != nil {
+		_, err := session.googleCall(ctx, operation, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return nil, session.client.googleIdentity.storageBucketChangeBinding(ctx, target, identity.Name, binding, verb == "add-iam-policy-binding")
+		})
+		return err
 	}
 	arguments := session.globals("storage", "buckets", verb, bucketURL(identity.Name), "--member="+binding.Member, "--role="+binding.Role,
 		"--condition=expression="+binding.ConditionExpression+",title="+binding.ConditionTitle)

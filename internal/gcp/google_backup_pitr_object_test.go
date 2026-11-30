@@ -131,7 +131,7 @@ func TestGoogleBackupPITRBucketMetadata(t *testing.T) {
 				}
 			}
 			for _, cmd := range commandLog(t, sdk)[before:] {
-				if !strings.Contains(cmd, "storage objects describe ") && cmd != "info --format=json(basic.python_location,basic.version,installation.sdk_root) --quiet --verbosity=error" {
+				if !strings.Contains(cmd, "storage objects describe ") {
 					t.Fatal("unexpected legacy command")
 				}
 			}

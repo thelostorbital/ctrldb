@@ -130,11 +130,6 @@ func TestGooglePolicyMetadataReadback(t *testing.T) {
 				t.Fatal("SDK metadata dispatched", e)
 			}
 			for _, cmd := range commandLog(t, sdk)[start:] {
-				// readIdentity still discovers the pinned SDK runtime once;
-				// this local info query is not a provider API or fallback.
-				if cmd == "info --format=json(basic.python_location,basic.version,installation.sdk_root) --quiet --verbosity=error" {
-					continue
-				}
 				if !strings.HasPrefix(cmd, "storage cat ") || !strings.Contains(cmd, "#124") {
 					t.Fatal("unexpected legacy API or mutation", cmd)
 				}

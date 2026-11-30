@@ -150,8 +150,8 @@ func scriptedInterpreter(t *testing.T, sdkConfig string) string {
 	return info.Basic.Python
 }
 
-// providerCommandLog is commandLog without the pinned-SDK runtime discovery
-// (`gcloud info`), which a client performs once and then re-verifies locally.
+// providerCommandLog is commandLog without local `gcloud info` pin checks,
+// which only the IAP tunnel performs.
 func providerCommandLog(t *testing.T, sdkConfig string) []string {
 	t.Helper()
 	var commands []string

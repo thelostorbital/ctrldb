@@ -164,8 +164,7 @@ func TestMaintenanceStorageRefusesUnprovenOriginalCustodyBeforeSDK(t *testing.T)
 			if json.Unmarshal(before, &state) != nil {
 				t.Fatal("provider fixture")
 			}
-			// Fixture setup discovers the SDK runtime; only calls made by the
-			// rejected open matter here.
+			// Only calls made by the rejected open matter here.
 			setup := len(commandLog(t, state.SDK))
 			if storage, err := openReleasedDeploymentStorage(c, approval, b.source.directory); err == nil || storage != nil {
 				t.Fatal("unproven original storage admitted")

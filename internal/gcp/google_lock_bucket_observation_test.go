@@ -215,9 +215,7 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 					}
 					continue
 				}
-				if cmd != "info --format=json(basic.python_location,basic.version,installation.sdk_root) --quiet --verbosity=error" {
-					t.Fatal("legacy cloud API or mutation dispatched")
-				}
+				t.Fatal("legacy cloud API, local SDK discovery or mutation dispatched", cmd)
 			}
 		})
 	}

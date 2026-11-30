@@ -2432,12 +2432,16 @@ func (e *gcloudEmulation) storageInventoryRead(r *http.Request, replies map[stri
 	var retentionReply retentionStorage
 	found := false
 	for _, raw := range replies {
-		if growth && json.Unmarshal(raw, &growthReply) == nil && growthReply.Schema == "GrowthRecoveryStorageV1" && growthReply.Bucket == bucket && (!objectsPath || growthReply.Prefix == q.Get("prefix")) {
-			found = true
+		// Decode each candidate into a fresh value: an omitted field (such as
+		// requireSoftDeleted) must not keep a value from another reply.
+		var g growthStorageSnapshot
+		var rr retentionStorage
+		if growth && json.Unmarshal(raw, &g) == nil && g.Schema == "GrowthRecoveryStorageV1" && g.Bucket == bucket && (!objectsPath || g.Prefix == q.Get("prefix")) {
+			growthReply, found = g, true
 			break
 		}
-		if !growth && json.Unmarshal(raw, &retentionReply) == nil && retentionReply.Schema == "RetentionStorageV1" && retentionReply.Bucket == bucket {
-			found = true
+		if !growth && json.Unmarshal(raw, &rr) == nil && rr.Schema == "RetentionStorageV1" && rr.Bucket == bucket {
+			retentionReply, found = rr, true
 			break
 		}
 	}

@@ -43,7 +43,7 @@ func TestGoogleGrowthLoginPreservesSigningAdmission(t *testing.T) {
 	}
 	original := growthLoginVMFixture(t, s)
 	replaced := strings.Replace(string(original), `"id":"`+s.host.Instance.ID+`"`, `"id":"999999999"`, 1)
-	for _, fault := range []string{"none", "VM replacement", "legacy VM replacement", "VM denied", "VM schema", "VM service account", "VM canceled", "project after", "denied login", "denied serial", "denied actAs", "unknown", "tuple", "decision drift", "unavailable", "expired", "canceled", "approval", "source changed"} {
+	for _, fault := range []string{"none", "VM replacement", "VM denied", "VM schema", "VM service account", "VM canceled", "project after", "denied login", "denied serial", "denied actAs", "unknown", "tuple", "decision drift", "unavailable", "expired", "canceled", "approval", "source changed"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _ := hostDiskReadFixture(t)
 			now := f.now
@@ -51,11 +51,11 @@ func TestGoogleGrowthLoginPreservesSigningAdmission(t *testing.T) {
 			c.evidenceTTL = time.Minute
 			scriptResponse(t, sdk, "compute_instances_describe_"+s.host.Instance.ID, string(original), 0)
 			installBackupAccessSDK(t, c, sdk, rows)
-			var legacy diskGrowthLoginAdmission
+			var baseline diskGrowthLoginAdmission
 			if fault == "none" {
-				legacy, err = c.readDiskGrowthLogin(context.Background(), f.basis, approval)
+				baseline, err = c.readDiskGrowthLogin(context.Background(), f.basis, approval)
 				if err != nil {
-					t.Fatal("legacy baseline", err)
+					t.Fatal("emulated baseline", err)
 				}
 			}
 			user, _ := json.Marshal(map[string]any{"email": s.inputs.Account, "verified_email": true})
@@ -138,10 +138,6 @@ func TestGoogleGrowthLoginPreservesSigningAdmission(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 			})
 			c.googleIdentity = r
-			if fault == "legacy VM replacement" {
-				c.googleIdentity = nil
-				scriptResponseSequence(t, sdk, "compute_instances_describe_"+s.host.Instance.ID, string(original), replaced)
-			}
 			c.reuseIdentities()
 			a, b := approval, *f.basis
 			if fault == "approval" {
@@ -153,7 +149,7 @@ func TestGoogleGrowthLoginPreservesSigningAdmission(t *testing.T) {
 			before := len(commandLog(t, sdk))
 			got, err := c.readDiskGrowthLogin(ctx, &b, a)
 			if fault == "none" {
-				if err != nil || calls != 6 || projects != 10 || instances != 2 || !bytes.Equal(got.JSON(), legacy.JSON()) || !got.matches(&b, a, f.now) {
+				if err != nil || calls != 6 || projects != 10 || instances != 2 || !bytes.Equal(got.JSON(), baseline.JSON()) || !got.matches(&b, a, f.now) {
 					t.Fatal("signing admission or fresh brackets changed", err, calls, projects)
 				}
 			} else if err == nil || len(got.JSON()) != 0 {
@@ -167,19 +163,13 @@ func TestGoogleGrowthLoginPreservesSigningAdmission(t *testing.T) {
 				want = 5
 			case "VM replacement", "VM denied", "VM schema", "VM service account", "VM canceled":
 				want = 3
-			case "approval", "source changed", "legacy VM replacement":
+			case "approval", "source changed":
 				want = 0
 			}
 			if calls != want {
 				t.Fatal("permission pass changed", calls, want)
 			}
 			log := strings.Join(commandLog(t, sdk)[before:], "\n")
-			if fault == "legacy VM replacement" {
-				if strings.Count(log, "sdk-context") != 4 {
-					t.Fatal("legacy signing admission did not stop at VM drift", log)
-				}
-				return
-			}
 			if strings.Contains(log, "compute instances describe ") || strings.Contains(log, "sdk-context") || strings.Contains(log, " sign ") || strings.Contains(log, " delete ") {
 				t.Fatal("legacy fallback or mutation")
 			}

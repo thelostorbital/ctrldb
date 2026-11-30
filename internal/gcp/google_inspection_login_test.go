@@ -34,7 +34,7 @@ func TestGoogleInspectionLoginPreservesSigningAdmission(t *testing.T) {
 	}
 	original := growthLoginVMFixture(t, s)
 	replaced := strings.Replace(string(original), `"id":"`+s.host.Instance.ID+`"`, `"id":"999999999"`, 1)
-	for _, fault := range []string{"none", "VM replacement", "legacy VM replacement", "VM denied", "VM schema", "VM service account", "VM canceled", "project after", "denied login", "denied serial", "denied actAs", "unknown", "tuple", "decision drift", "unavailable", "expired", "canceled", "approval", "source changed", "review changed", "review expired"} {
+	for _, fault := range []string{"none", "VM replacement", "VM denied", "VM schema", "VM service account", "VM canceled", "project after", "denied login", "denied serial", "denied actAs", "unknown", "tuple", "decision drift", "unavailable", "expired", "canceled", "approval", "source changed", "review changed", "review expired"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _ := hostDiskReadFixture(t)
 			at := now
@@ -42,12 +42,12 @@ func TestGoogleInspectionLoginPreservesSigningAdmission(t *testing.T) {
 			c.evidenceTTL = time.Minute
 			scriptResponse(t, sdk, "compute_instances_describe_"+s.host.Instance.ID, string(original), 0)
 			installBackupAccessSDK(t, c, sdk, rows)
-			var legacy hostInspectionLoginAdmission
+			var baseline hostInspectionLoginAdmission
 			if fault == "none" {
 				var err error
-				legacy, err = c.readHostInspectionLogin(context.Background(), history, approval)
+				baseline, err = c.readHostInspectionLogin(context.Background(), history, approval)
 				if err != nil {
-					t.Fatal("legacy baseline", err)
+					t.Fatal("emulated baseline", err)
 				}
 			}
 			user, _ := json.Marshal(map[string]any{"email": s.inputs.Account, "verified_email": true})
@@ -130,10 +130,6 @@ func TestGoogleInspectionLoginPreservesSigningAdmission(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 			})
 			c.googleIdentity = r
-			if fault == "legacy VM replacement" {
-				c.googleIdentity = nil
-				scriptResponseSequence(t, sdk, "compute_instances_describe_"+s.host.Instance.ID, string(original), replaced)
-			}
 			c.reuseIdentities()
 			a, h := approval, *history
 			if fault == "approval" {
@@ -151,7 +147,7 @@ func TestGoogleInspectionLoginPreservesSigningAdmission(t *testing.T) {
 			before := len(commandLog(t, sdk))
 			got, err := c.readHostInspectionLogin(ctx, &h, a)
 			if fault == "none" {
-				if err != nil || calls != 6 || projects != 10 || instances != 2 || !bytes.Equal(got.JSON(), legacy.JSON()) || !got.matches(&h, a, now) {
+				if err != nil || calls != 6 || projects != 10 || instances != 2 || !bytes.Equal(got.JSON(), baseline.JSON()) || !got.matches(&h, a, now) {
 					t.Fatal("signing admission or fresh brackets changed", err, calls, projects)
 				}
 			} else if err == nil || len(got.JSON()) != 0 {
@@ -165,19 +161,13 @@ func TestGoogleInspectionLoginPreservesSigningAdmission(t *testing.T) {
 				want = 5
 			case "VM replacement", "VM denied", "VM schema", "VM service account", "VM canceled":
 				want = 3
-			case "approval", "source changed", "review changed", "review expired", "legacy VM replacement":
+			case "approval", "source changed", "review changed", "review expired":
 				want = 0
 			}
 			if calls != want {
 				t.Fatal("permission pass changed", calls, want)
 			}
 			log := strings.Join(commandLog(t, sdk)[before:], "\n")
-			if fault == "legacy VM replacement" {
-				if strings.Count(log, "sdk-context") != 4 {
-					t.Fatal("legacy signing admission did not stop at VM drift", log)
-				}
-				return
-			}
 			if strings.Contains(log, "compute instances describe ") || strings.Contains(log, "sdk-context") || strings.Contains(log, " sign ") || strings.Contains(log, " delete ") {
 				t.Fatal("legacy fallback or mutation")
 			}

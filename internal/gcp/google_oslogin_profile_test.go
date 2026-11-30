@@ -5,6 +5,8 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -167,9 +169,15 @@ func TestGoogleOSLoginProfileConnected(t *testing.T) {
 				if err != nil || calls != 2 {
 					t.Fatal("native profile", err, calls)
 				}
-				c.googleIdentity = nil
-				legacy, err := c.ObserveOSLoginProfile(context.Background(), account, "example-project")
-				if err != nil || got != legacy {
+				// Known answer: the identity binds the canonical provider profile to
+				// the requested account and project for one evidence window.
+				_, canonical, err := parseOSLoginProfile([]byte(helperOutput("compute os-login describe-profile")))
+				bound, _ := json.Marshal(struct {
+					Account, Project string
+					Profile          json.RawMessage
+				}{account, "example-project", canonical})
+				sum := sha256.Sum256(bound)
+				if err != nil || got.SHA256() != hex.EncodeToString(sum[:]) || got.userID != "123456789012345678901" || got.Username() != "operator_example_invalid" || got.UID() != 1001234567 || got.GID() != 1001234567 || !got.observedAt.Equal(fixedClock()) || !got.validUntil.Equal(fixedClock().Add(time.Minute)) || !got.FreshFor(account, "example-project", fixedClock()) || got.FreshFor(account, "other-project", fixedClock()) {
 					t.Fatal("identity/hash changed", err)
 				}
 			} else if err == nil || got.SHA256() != "" {

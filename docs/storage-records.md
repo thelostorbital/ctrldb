@@ -69,7 +69,7 @@ This transport is not connected to live deployment apply. The production
 controller still must establish approval, original bucket custody and protection
 against replacement, current permissions, spending and cleanup admission, durable
 intent, and independent readback before it can use the transport for ownership.
-Offline SDK request tests are not proof of live lock acquisition or renewal.
+Offline request tests are not proof of live lock acquisition or renewal.
 
 The private lock-write journal publishes an exclusive, synced intent before
 calling that transport. The local attempt slot binds the project, bucket, object
@@ -205,7 +205,7 @@ retry or cleanup.
 The connected egress step creates the exact reviewed router and NAT
 configuration with the primary and restore subnet ranges only. It retains both
 original subnet controllers, checks their original operations and routes, and
-records the router request before a single SDK dispatch. Verification binds
+records the router request before a single dispatch. Verification binds
 the original operation to the router's numeric identity and records runtime
 automatic NAT addresses. NAT inventory uses the complete JSON response and a
 strict parser; the expected named NAT may have no allocated addresses before
@@ -223,39 +223,19 @@ This internal integration does not enable CLI deployment apply. The remaining
 network resources, host provisioning, terminal records and verified quiescence
 must be connected before the complete workflow can be enabled. Concrete release
 remains refused.
-SDK-boundary fixture tests establish local integration behavior, not live GCP
-acceptance.
+Provider-boundary fixture tests establish local integration behavior, not live
+GCP acceptance.
 
-## Read-only live insertion compatibility check
+## Control access and lock preparation
 
-`TestLiveSDKControlBucketReadback` checks a separately recorded original control
-bucket insertion against current provider metadata. Set `CTRLDB_VERIFY_SDK_PATH`
-to the selected gcloud executable and `CTRLDB_LIVE_CONTROL_CREATION` to a private
-JSON file containing `Account`, `Project`, `ProjectNumber`, the original
-`Request` and `Response` objects, and RFC 3339 `DispatchedAt`/`ReceivedAt` times.
-Keep that file outside the repository and never include credentials.
-
-The test uses the production insertion-response parser and compares two current
-SDK metadata reads with the original generation and settings, bracketed by
-account/project checks. It creates or modifies nothing. This verifies response
-compatibility and observed identity; it does not import creation custody, renew
-the original admission window, or authorize writes or cleanup.
-
-Set `CTRLDB_LIVE_CONTROL_LOCK_ENVIRONMENT` to the original request’s environment
-label to also evaluate get/create/delete permissions for that exact lock-object
-name. Bucket generation/settings and account/project observations bracket these
-IAM decisions. The delete permission is required for generation-conditioned
-overwrite; the test does not delete an object or acquire a lock.
-
-Control access discovers one pinned SDK runtime and obtains fresh identity
-snapshots before and after the bucket/permission checks. Permission checks
-share one SDK process for a bounded
-group of exact requests. Every response must match its requested tuple and
+Control access verifies the pinned gcloud installation and obtains fresh
+identity snapshots before and after the bucket/permission checks. Permission
+checks run as one bounded group of exact requests. Every response must match its requested tuple and
 provide known allow, deny and principal-boundary decisions. A missing, failed
 or mismatched row invalidates the entire group; no partial evidence is used.
 Grouping does not cache decisions or extend approval or freshness deadlines.
-Current lock readback also uses two fresh identity snapshots through its pinned
-SDK runtime, bracketing the original bucket and generation-pinned object reads.
+Current lock readback also uses two fresh identity snapshots, bracketing the
+original bucket and generation-pinned object reads.
 
 Initial ownership discovery and any supported single-use acquisition preparation
 complete before the new acquisition timestamps are sealed into durable intent.
@@ -282,8 +262,9 @@ even if the caller supplies a new context. This cannot revive expired ownership.
 
 ## Original deletion-guard readback
 
-`TestLiveSDKDeploymentDeletionGuard` is an opt-in read-only check. Set
-`CTRLDB_VERIFY_SDK_PATH` to the explicit SDK executable and
+`TestLiveGoogleDeploymentDeletionGuard` is an opt-in read-only check. Set
+`CTRLDB_TEST_GOOGLE_ADC` to the absolute path of the ADC file,
+`CTRLDB_VERIFY_SDK_PATH` to the explicit gcloud executable and
 `CTRLDB_LIVE_DELETION_GUARD` to a private JSON file containing `Account`,
 `Project`, `ProjectNumber`, `PolicyID` and the original provider policy response
 as the `Original` object. Never commit that file or include credentials.
@@ -293,11 +274,11 @@ including its UID, creation/update times, etag, annotations and exact rules.
 The supported rule unconditionally denies bucket and project deletion to all
 principals, without exceptions. Conditional or additional rules are refused.
 Account and numeric project identity bracket the reads; expired or regressing
-observations return no evidence. Each side obtains a fresh SDK identity snapshot
-(account, effective configuration, supported SDK version and authenticated
-project response) in one pinned process. Configured alternate credential sources
-or impersonation are refused. CtrlDB does not retain these identity results or
-credential material; authentication uses the existing SDK credential store.
+observations return no evidence. Each side obtains a fresh identity snapshot
+(pinned gcloud version, ADC account and authenticated project response) and
+reads the guard with the same credentials. Alternate credential sources or
+impersonation are refused. CtrlDB does not retain these identity results or
+credential material; authentication uses the ADC file.
 
 This check neither creates nor modifies a guard. Policy readback does not prove
 propagation, effective denial for every principal, protection of policy
@@ -312,9 +293,8 @@ This permission preflight does not authorize deletion or replace Storage's
 enforcement on subsequent conditional writes. The remaining IAM checks retain
 complete provider decisions. Original guard and bucket reads bracket both the
 permission matrix and the direct Storage check. Each identity snapshot reads the
-exact guard in the same authenticated SDK process; identity results are never
-reused across the two sides. This reduces process overhead without extending
-deadlines.
+exact guard with the same credentials; identity results are never reused across
+the two sides. This does not extend deadlines.
 Missing allow grants, unknown decisions, drift,
 expiry or missing original creation custody cannot satisfy guarded admission.
 Subsequent lock observations preserve that original guard binding and read it
@@ -558,7 +538,7 @@ identity, metadata or version drift, failed reads, cancellation, expiry, backwar
 clock movement and changed source records. Its receipt records the complete
 billable replica count and supports a forecast floor at least as large as both
 that count and the original deployment minimum. The provider adapter uses
-unfiltered, unlimited SDK pagination and never accesses version payloads. Binding
+unfiltered, complete pagination and never accesses version payloads. Binding
 this receipt into the monthly-cost approval path is mandatory: the priced
 active-version replica forecast must cover both the observed count and original
 deployment minimum. Cost review refuses missing, stale, mismatched or replaced
@@ -1208,7 +1188,7 @@ completion result without repeating the seal write; disconnect still cancels
 the active step before closing retained custody. Admission alone creates no
 recovery intent or native mutation authority.
 
-Controller SSH recovery orchestration is implemented and covered by SDK
+Controller SSH recovery orchestration is implemented and covered by local
 integration tests. The public lifecycle CLI and live Linux acceptance remain
 unfinished. The current stack journal supports one maintenance
 operation; a second operation is refused because completed-journal rollover
@@ -1326,7 +1306,7 @@ error with `Released` false, even when restart completion evidence is available.
 Failures stop local ownership maintenance, preserve the remote lock state and
 all journals, and do not authorize a retry.
 
-SDK tests cover successful release, corrupt recovered DR bytes, changed resume
+Local tests cover successful release, corrupt recovered DR bytes, changed resume
 journals, and uncertain release responses. These fixtures do not establish
 native-host or live-cloud acceptance. Credential issuance, the public
 VM-operation CLI, and live acceptance remain unfinished.

@@ -92,12 +92,16 @@ Google Cloud takes `--gcloud`: an absolute path to an executable named
 commands that open an SSH session to the database VM run it, as
 `gcloud compute start-iap-tunnel`. Commands that never open a tunnel do not
 run `gcloud` at all: the installation need not exist and its version does not
-matter. Immediately before each tunnel starts, CtrlDB runs `gcloud info`
-locally to pin that installation (the resolved executable, its installation
-root and the Python interpreter it reports) and accepts only Google Cloud CLI
-560.0.0, 565.0.0 and 586.0.0. A missing, changed or unsupported installation
-stops the tunnel before it starts. The tunnel uses gcloud's own stored sign-in
-for `--account` (`gcloud auth login ACCOUNT --no-activate`), not the ADC file.
+matter. A command that opens a tunnel runs `gcloud info` locally to pin that
+installation (the resolved executable, its installation root and the Python
+interpreter it reports) and accepts only Google Cloud CLI 560.0.0, 565.0.0
+and 586.0.0. It runs this check first, before it writes any record, takes the
+environment lock, signs an SSH certificate or changes anything in Google
+Cloud, and again immediately before each tunnel starts. A missing, changed or
+unsupported installation stops the command at the first check with nothing to
+clean up, or stops the tunnel before it starts. The tunnel uses gcloud's own
+stored sign-in for `--account` (`gcloud auth login ACCOUNT --no-activate`),
+not the ADC file.
 
 CtrlDB does not change the global `gcloud` account or project. Each API method
 dispatches once through its Go client; a failed call is never retried through
@@ -127,10 +131,13 @@ Error wording depends on the command; look for these parts:
 - The same sources with kind `process`: the identity check did not complete
   because of a network failure, a timeout or cancellation. Retry when the
   connection is stable.
-- A tunnel that fails before it starts: the `gcloud info` pin check failed or
-  reported an unsupported version, or the installation root or Python
-  interpreter it reports is missing or does not contain the selected
-  executable. Check `gcloud --version` with the same path.
+- `local gcloud installation needed for the IAP tunnel is missing,
+  unsupported or not the configured one`, or a tunnel that fails before it
+  starts: the `gcloud info` pin check failed or reported an unsupported
+  version, or the installation root or Python interpreter it reports is
+  missing or does not contain the selected executable. Check
+  `gcloud --version` with the same path. When the message names the local
+  gcloud check, the command stopped before any record, lock or change.
 - `IAP controller stream failed; preserve remote operation state`: the tunnel
   failed during a VM session. Do not rerun the command; follow the
   [incident procedure](incident-recovery.md), which includes restoring the
@@ -148,8 +155,9 @@ Only two uses of the Google Cloud CLI remain, both approved on 28 Oct 2026:
    (which must be within 30 minutes of opening) or on cancellation, which
    stops its whole process group. The tunnel's diagnostic output is discarded,
    never stored. The SSH layer above it still checks host-key trust and VM
-   custody. The local `gcloud info` pin check, run immediately before each
-   tunnel starts, verifies the installation that runs it.
+   custody. The local `gcloud info` pin check, run when a tunnel command
+   starts and again immediately before each tunnel starts, verifies the
+   installation that runs it.
 2. **ADC sign-in.** `gcloud auth application-default login` creates the ADC
    file. It is a setup step you run; CtrlDB does not export or store tokens.
 
@@ -157,8 +165,8 @@ Known limitations:
 
 - The supported Google Cloud CLI versions above apply only to commands that
   open an IAP tunnel. Updating the CLI to another version stops those commands
-  before the tunnel starts until that version is supported; other commands are
-  unaffected.
+  at their start, before any record or change, until that version is
+  supported; other commands are unaffected.
 - One ADC file serves one quota project at a time.
 - When Google requires you to sign in again, the ADC refresh or the tunnel fails
   and the command stops; it does not prompt. See

@@ -699,7 +699,7 @@ must be a private regular file, not a symlink, and is appended to so plan,
 cost, approval and apply share it): command,
 path (`process` or `google-client`), start time, duration, exit status,
 failure kind, redacted stderr and the output digest and length. Only the local
-`gcloud info` pin check before an IAP tunnel and the official-client region, zone, machine-type and
+`gcloud info` pin checks of commands that open an IAP tunnel and the official-client region, zone, machine-type and
 enabled-service reads are traced; other API calls and the IAP tunnel write no
 trace line. Output bytes are kept only for the region, zone and machine-type
 reads. The account is replaced with `<account>`. The trace is forensic only

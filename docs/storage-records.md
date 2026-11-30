@@ -228,8 +228,7 @@ GCP acceptance.
 
 ## Control access and lock preparation
 
-Control access verifies the pinned gcloud installation and obtains fresh
-identity snapshots before and after the bucket/permission checks. Permission
+Control access obtains fresh identity snapshots before and after the bucket/permission checks. Permission
 checks run as one bounded group of exact requests. Every response must match its requested tuple and
 provide known allow, deny and principal-boundary decisions. A missing, failed
 or mismatched row invalidates the entire group; no partial evidence is used.
@@ -275,7 +274,7 @@ The supported rule unconditionally denies bucket and project deletion to all
 principals, without exceptions. Conditional or additional rules are refused.
 Account and numeric project identity bracket the reads; expired or regressing
 observations return no evidence. Each side obtains a fresh identity snapshot
-(pinned gcloud version, ADC account and authenticated project response) and
+(ADC account and authenticated project response) and
 reads the guard with the same credentials. Alternate credential sources or
 impersonation are refused. CtrlDB does not retain these identity results or
 credential material; authentication uses the ADC file.

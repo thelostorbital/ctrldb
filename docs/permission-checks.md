@@ -21,8 +21,8 @@ and output arguments. It produces a v7 saved plan whose review retains every
 deferred requirement. Execution still requires fresh step-specific evidence and
 independent approval, state and ownership checks. Live apply remains disabled.
 
-Checks use explicit account and project arguments and refresh the ADC identity,
-pinned gcloud installation and API observations. Bootstrap and harness
+Checks use explicit account and project arguments and refresh the ADC identity
+and API observations. Bootstrap and harness
 permission queries call Policy Troubleshooter through the official Go client
 and use its combined allow, deny and principal access boundary evaluation. The returned
 principal, permission, resource and condition context must match the requested

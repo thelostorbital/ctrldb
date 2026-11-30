@@ -200,7 +200,7 @@ The result includes resources belonging to other environments and operators.
 Text output lists names, locations, provider paths, available immutable IDs,
 empty kinds and inventory API states. An immutable ID marked `not observed`
 must not be inferred from the name or provider path. JSON uses the existing
-`ProvisioningInventoryV1` shape with `scope`, `resources`, `apis`, observation
+`ProvisioningInventoryV2` shape with `scope`, `resources`, `apis`, observation
 times, manifest hash and revision, matching `provision preflight --json`.
 
 The command reads provider metadata only. It does not read secret payloads or
@@ -244,7 +244,7 @@ ctrldb provision preflight --manifest environment.yaml \
 ```
 
 This read-only command accepts the single-node provisioning configuration above.
-It verifies the pinned gcloud installation, the ADC account and the project,
+It verifies the ADC account and the project,
 observes region and zone
 availability
 and machine types, and inventories networks, subnets, routers/NAT, firewalls,
@@ -253,8 +253,7 @@ It does not read secret payloads. Authentication and configuration safeguards
 are the same as for harness discovery; global account/project settings are not
 changed.
 
-The `ProvisioningInventoryV1` output reports the observed `gcloudVersion`,
-explicitly lists its resource-kind scope, and binds its revision to the complete
+The `ProvisioningInventoryV2` output explicitly lists its resource-kind scope, and binds its revision to the complete
 manifest hash. Every required source must
 succeed; partial reads, expired observations, and foreign target evidence fail
 without a successful inventory. The reader does not query deferred
@@ -679,9 +678,10 @@ ctrldb test-harness preflight --manifest environment.yaml \
 
 This command requires a disposable harness manifest. It uses the same sealed
 read-only provider client as planning, independently of pricing evidence. Its
-API reads use the Application Default Credentials file and official Go clients;
-`--gcloud` names the pinned Google Cloud CLI, which must be version 560.0.0,
-565.0.0 or 586.0.0. See [Google Cloud access](distribution.md#google-cloud-access).
+API reads use the Application Default Credentials file and official Go clients
+and do not run `--gcloud`; only commands that open an IAP tunnel run it, and
+those require version 560.0.0, 565.0.0 or 586.0.0. See
+[Google Cloud access](distribution.md#google-cloud-access).
 It does not select or change the global account or project. The project, region,
 and zone come from the manifest; the account is explicit.
 
@@ -699,7 +699,7 @@ must be a private regular file, not a symlink, and is appended to so plan,
 cost, approval and apply share it): command,
 path (`process` or `google-client`), start time, duration, exit status,
 failure kind, redacted stderr and the output digest and length. Only the local
-`gcloud info` checks and the official-client region, zone, machine-type and
+`gcloud info` pin check before an IAP tunnel and the official-client region, zone, machine-type and
 enabled-service reads are traced; other API calls and the IAP tunnel write no
 trace line. Output bytes are kept only for the region, zone and machine-type
 reads. The account is replaced with `<account>`. The trace is forensic only
@@ -829,7 +829,7 @@ claim.
 For staged plans, confirmation must occur within the initial evidence window.
 Once started, the coordinator renews observations and step permission evidence
 without extending the reviewed plan expiry or changing approval. Permission
-refresh verifies the pinned gcloud installation, selected account, ADC, project
+refresh verifies the selected account, ADC, project
 and permission API separately from resource inventory. This narrow evidence never
 replaces the lifecycle’s resource-state observations. Each observation
 and permission window remains bounded to five minutes; the continuous lock's

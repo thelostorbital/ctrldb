@@ -88,15 +88,16 @@ match, run `set-quota-project` again before working in another project.
 
 **A pinned Google Cloud CLI for the IAP tunnel.** Every command that reaches
 Google Cloud takes `--gcloud`: an absolute path to an executable named
-`gcloud`. `PATH` lookup is not permitted; symbolic links are resolved. CtrlDB
-runs `gcloud info` locally to pin that installation (the resolved executable,
-its installation root and the Python interpreter it reports) and repeats the
-check with every identity check, even in commands that never open a tunnel. A
-changed installation stops the command. This check accepts only Google Cloud
-CLI 560.0.0, 565.0.0 and 586.0.0; other versions fail closed. CtrlDB uses the
-same installation to run `gcloud compute start-iap-tunnel` when it opens an
-SSH session to the database VM. The tunnel uses gcloud's own stored sign-in for
-`--account` (`gcloud auth login ACCOUNT --no-activate`), not the ADC file.
+`gcloud`. `PATH` lookup is not permitted; symbolic links are resolved. Only
+commands that open an SSH session to the database VM run it, as
+`gcloud compute start-iap-tunnel`. Commands that never open a tunnel do not
+run `gcloud` at all: the installation need not exist and its version does not
+matter. Immediately before each tunnel starts, CtrlDB runs `gcloud info`
+locally to pin that installation (the resolved executable, its installation
+root and the Python interpreter it reports) and accepts only Google Cloud CLI
+560.0.0, 565.0.0 and 586.0.0. A missing, changed or unsupported installation
+stops the tunnel before it starts. The tunnel uses gcloud's own stored sign-in
+for `--account` (`gcloud auth login ACCOUNT --no-activate`), not the ADC file.
 
 CtrlDB does not change the global `gcloud` account or project. Each API method
 dispatches once through its Go client; a failed call is never retried through
@@ -113,20 +114,23 @@ Error wording depends on the command; look for these parts:
 
 - `--gcloud must be an absolute path`: pass the full path to `gcloud`.
 - `read client: gcp read failed (invalid): process boundary`: the `--gcloud`
-  path is not a clean absolute path, is not named `gcloud`, or is not
-  executable.
+  path is not a clean absolute path or is not named `gcloud`.
 - `read client: gcp read failed (invalid): Google credentials selection`:
   `CLOUDSDK_CONFIG` is set to a relative path.
-- `sdk runtime`: `gcloud info` failed or reported an unsupported version, or
-  the installation root or Python interpreter it reports is missing or does not
-  contain the selected executable. Check `gcloud --version` with the same path.
-- `SDKIdentitySnapshotV1` or `GoogleProjectIdentityV1`: the identity check
-  failed. Check that the ADC file exists for `--account`, that its quota project
-  is the manifest's project, that `GOOGLE_APPLICATION_CREDENTIALS` and
-  `GOOGLE_CLOUD_QUOTA_PROJECT` are unset, and that the project is active. A
-  refresh rejected because Google requires sign-in again also appears here;
-  rerun the ADC setup above for the same account. A gcloud installation that
-  changed during the command also fails this check.
+- `IdentitySnapshotV2` or `GoogleProjectIdentityV1` with kind `identity`:
+  Google answered, but not for the selected identity. Check that the ADC file
+  exists for `--account`, that its quota project is the manifest's project,
+  that `GOOGLE_APPLICATION_CREDENTIALS` and `GOOGLE_CLOUD_QUOTA_PROJECT` are
+  unset, and that the project is active and visible to that account. A refresh
+  rejected because Google requires sign-in again also appears here; rerun the
+  ADC setup above for the same account.
+- The same sources with kind `process`: the identity check did not complete
+  because of a network failure, a timeout or cancellation. Retry when the
+  connection is stable.
+- A tunnel that fails before it starts: the `gcloud info` pin check failed or
+  reported an unsupported version, or the installation root or Python
+  interpreter it reports is missing or does not contain the selected
+  executable. Check `gcloud --version` with the same path.
 - `IAP controller stream failed; preserve remote operation state`: the tunnel
   failed during a VM session. Do not rerun the command; follow the
   [incident procedure](incident-recovery.md), which includes restoring the
@@ -144,17 +148,17 @@ Only two uses of the Google Cloud CLI remain, both approved on 28 Oct 2026:
    (which must be within 30 minutes of opening) or on cancellation, which
    stops its whole process group. The tunnel's diagnostic output is discarded,
    never stored. The SSH layer above it still checks host-key trust and VM
-   custody. The local `gcloud info` pin check verifies the installation that
-   runs this tunnel.
+   custody. The local `gcloud info` pin check, run immediately before each
+   tunnel starts, verifies the installation that runs it.
 2. **ADC sign-in.** `gcloud auth application-default login` creates the ADC
    file. It is a setup step you run; CtrlDB does not export or store tokens.
 
 Known limitations:
 
-- The supported Google Cloud CLI versions above apply to every command that
-  reaches Google Cloud, because identity checks repeat `gcloud info`. Updating
-  the CLI to another version stops these commands until that version is
-  supported.
+- The supported Google Cloud CLI versions above apply only to commands that
+  open an IAP tunnel. Updating the CLI to another version stops those commands
+  before the tunnel starts until that version is supported; other commands are
+  unaffected.
 - One ADC file serves one quota project at a time.
 - When Google requires you to sign in again, the ADC refresh or the tunnel fails
   and the command stops; it does not prompt. See

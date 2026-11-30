@@ -158,6 +158,30 @@ Known limitations:
 - `CTRLDB_PROVIDER_TRACE` does not record every call; see
   [harness inspection](commands.md#inspect-a-disposable-harness).
 
+## Sign and assemble the host release
+
+Signing is a separate step with a key the packager never sees:
+
+1. Extract `release-manifest.json` from
+   `ctrldb_<version>_host_linux_amd64_unsigned.tar.gz`.
+2. Sign its exact bytes with the release key: ECDSA P-256 over SHA-256, written
+   as a DER signature `release-manifest.sig`.
+3. Assemble the installable archive:
+
+   ```sh
+   python3 scripts/assemble-host-release.py \
+     --unsigned ctrldb_<version>_host_linux_amd64_unsigned.tar.gz \
+     --signature release-manifest.sig --public-key release-public.pem \
+     --output host-release.tar
+   ```
+
+The tool checks that every file matches the manifest, verifies the signature
+with OpenSSL against the given public key, and writes the uncompressed, sorted
+archive that `ctrldb-bootstrap` and `provision plan --host-release` read. It
+prints the archive, manifest, signature and public-key SHA-256 values. Publish
+the public key's SHA-256 and the bootstrap binary's SHA-256 through an
+independent channel; operators pass them to `provision plan`.
+
 ## Check and install a local build
 
 Inside the output directory:

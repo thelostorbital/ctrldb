@@ -6,8 +6,10 @@
 import base64
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -135,6 +137,49 @@ class LinkTimeTrustTest(unittest.TestCase):
                         patch("sys.argv", argv), patch("sys.stderr"), self.assertRaises(SystemExit) as exit:
                     PACKAGE.main()
                 self.assertEqual(exit.exception.code, 2)
+
+
+ASSEMBLER_SPEC = importlib.util.spec_from_file_location("assemble_host_release", SCRIPT.with_name("assemble-host-release.py"))
+ASSEMBLER = importlib.util.module_from_spec(ASSEMBLER_SPEC)
+ASSEMBLER_SPEC.loader.exec_module(ASSEMBLER)
+
+
+class HostAssemblyTest(unittest.TestCase):
+    """The committed signed fixture is also read by internal/hostinstall's Go installer test."""
+
+    def setUp(self):
+        testdata = SCRIPT.parent.parent / "internal/hostinstall/testdata"
+        self.signed = (testdata / "packager-host-signed.tar").read_bytes()
+        self.key = (testdata / "packager-host-public-key.txt").read_bytes()
+        raw, binaries, scripts = HostReleaseTest.fixture(None)
+        self.entries = PACKAGE.host_release_entries("0.1.1-dev", binaries, scripts)
+        self.unsigned = PACKAGE.archive(self.entries, 1700000000)
+        with tarfile.open(fileobj=io.BytesIO(self.signed)) as archive:
+            self.signature = archive.extractfile("release-manifest.sig").read()
+
+    def test_rebuilds_the_installer_fixture_byte_for_byte(self):
+        archive, report = ASSEMBLER.assemble(self.unsigned, self.signature, self.key)
+        self.assertEqual(archive, self.signed)
+        self.assertEqual(report["archiveSHA256"], hashlib.sha256(self.signed).hexdigest())
+        self.assertEqual(report["manifestSHA256"], "275f8a84aa6154a030f386a210fbcb7cfe57094d629e5a61b9416a4af68973aa")
+        self.assertEqual(len(archive) % 512, 0)
+        self.assertEqual(archive[-1024:], bytes(1024))
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            members = tar.getmembers()
+        self.assertEqual([m.name for m in members], sorted(m.name for m in members))
+        self.assertTrue(all(m.uid == 0 and m.gid == 0 and m.uname == "" and m.gname == "" for m in members))
+
+    def test_rejects_wrong_signature_key_or_payload(self):
+        changed = [(name, data + b"x" if name == "ctrldb-run" else data, mode) for name, data, mode in self.entries]
+        extra = self.entries + [("release-manifest.sig", self.signature, 0o640)]
+        cases = {"signature": (self.unsigned, self.signature[:-1] + bytes([self.signature[-1] ^ 1]), self.key),
+                 "key": (self.unsigned, self.signature, OTHER_P256_KEY),
+                 "payload": (PACKAGE.archive(changed, 1700000000), self.signature, self.key),
+                 "signed-input": (PACKAGE.archive(extra, 1700000000), self.signature, self.key),
+                 "not-gzip": (self.signed, self.signature, self.key)}
+        for name, (unsigned, signature, key) in cases.items():
+            with self.subTest(case=name), self.assertRaises((ValueError, OSError, tarfile.TarError)):
+                ASSEMBLER.assemble(unsigned, signature, key)
 
 
 if __name__ == "__main__":

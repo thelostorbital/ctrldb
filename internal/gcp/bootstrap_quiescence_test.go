@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -98,12 +99,39 @@ func TestBootstrapActivityUsesCompleteExplicitReadPath(t *testing.T) {
 						t.Fatalf("forbidden command: %s", command)
 					}
 				}
-				// The official clients confirm the account (the emulated
-				// `auth list`) before each call; that read names no project.
-				identityRead := strings.HasPrefix(command, "auth list ")
+				// Every emulated call is recorded with the fixture account; a
+				// project, where the request names one, must be the target.
 				if !strings.HasPrefix(command, "version ") && !strings.HasPrefix(command, "info ") &&
-					(!identityRead && !strings.Contains(command, "--project=example-project") || !strings.Contains(command, "--account=operator@example.invalid")) {
+					(!strings.Contains(command, "--account=operator@example.invalid") ||
+						strings.Contains(command, "--project=") && !strings.Contains(command, "--project=example-project")) {
 					t.Fatalf("implicit identity: %s", command)
+				}
+			}
+			// The official requests carry the project in the path, the
+			// project query or the quota header rather than an argv flag:
+			// each provider request names the target project (by ID, and
+			// possibly also by number) and no other.
+			emulation, ok := client.googleIdentity.base.(*gcloudEmulation)
+			if !ok {
+				t.Fatal("client is not on the emulated official boundary")
+			}
+			for _, request := range emulation.sent() {
+				if request.URL.Host == "www.googleapis.com" {
+					continue // the account confirmation names no project
+				}
+				named := map[string]bool{}
+				if header := request.Header.Get("X-Goog-User-Project"); header != "" {
+					named[header] = true
+				}
+				if project := request.URL.Query().Get("project"); project != "" {
+					named[project] = true
+				}
+				for _, match := range regexp.MustCompile(`/(?:projects|namespaces)/([^/:]+)`).FindAllStringSubmatch(request.URL.Path, -1) {
+					named[match[1]] = true
+				}
+				delete(named, "123456789") // the target's project number
+				if len(named) != 1 || !named["example-project"] {
+					t.Fatalf("request not scoped to the target project: %s %s %v", request.Method, request.URL, named)
 				}
 			}
 		})

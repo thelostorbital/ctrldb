@@ -35,6 +35,9 @@ func main() {
 	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 func run(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer) int {
+	if len(args) > 0 && guestPrograms[args[0]] != nil {
+		return guestPrograms[args[0]](parent, args[1:], output, diagnostics)
+	}
 	if len(args) > 0 && (args[0] == "stage-runtime" || args[0] == "verify-runtime") {
 		return runRuntimeTransfer(parent, args, input, output, diagnostics)
 	}

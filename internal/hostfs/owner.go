@@ -52,3 +52,26 @@ func Space(file *os.File) (total, free, available uint64, err error) {
 	}
 	return uint64(stat.Blocks), uint64(stat.Bfree), uint64(stat.Bavail), nil
 }
+
+// Status is one descriptor observation. Comparing two observations detects
+// replacement or modification during a read; it is not a filesystem lock.
+type Status struct {
+	Device, Inode, Links uint64
+	Mode, UID, GID       uint32
+	Size                 int64
+	ModifiedNanoseconds  int64
+	ChangedNanoseconds   int64
+}
+
+// Observe reads the descriptor's identity, owner, link count, size and times
+// without changing the file. Interpretation of device numbers is platform-specific.
+func Observe(file *os.File) (Status, error) {
+	if file == nil {
+		return Status{}, errors.New("file status unavailable")
+	}
+	var stat unix.Stat_t
+	if unix.Fstat(int(file.Fd()), &stat) != nil {
+		return Status{}, errors.New("file status unavailable")
+	}
+	return Status{Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Links: uint64(stat.Nlink), Mode: uint32(stat.Mode), UID: stat.Uid, GID: stat.Gid, Size: stat.Size, ModifiedNanoseconds: stat.Mtim.Nano(), ChangedNanoseconds: stat.Ctim.Nano()}, nil
+}

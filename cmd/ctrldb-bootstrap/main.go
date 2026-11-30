@@ -23,6 +23,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
 var releaseKeyBase64 string
@@ -34,7 +35,41 @@ type environment struct {
 	key, version, parent, goos, arch string
 	uid                              int
 	now                              func() time.Time
+	// guest checks the original VM scope and, when requested, the exact
+	// control-object read as the attached identity before any payload read.
+	guest func(context.Context, guestScope) error
+	// hardStop ends the process when the reviewed expiry passes, even inside
+	// an installation step. Its outcome is ambiguous, never a retry signal.
+	hardStop func(time.Duration)
 }
+
+// guestScope is the reviewed VM identity. control is empty when the caller
+// did not request a control-object read.
+type guestScope struct {
+	project, zone, instanceID string
+	control                   *hostoperation.ControlReadTarget
+}
+
+func productionGuest(ctx context.Context, scope guestScope) error {
+	if err := hostoperation.VerifyGuestScope(ctx, scope.project, scope.zone, scope.instanceID); err != nil {
+		return err
+	}
+	if scope.control == nil {
+		return nil
+	}
+	if scope.control.Control.Project != scope.project || scope.control.Zone != scope.zone || scope.control.InstanceID != scope.instanceID {
+		return errors.New("control-object target differs from the reviewed VM")
+	}
+	return hostoperation.CheckControlRead(ctx, *scope.control)
+}
+
+func productionHardStop(remaining time.Duration) {
+	time.AfterFunc(remaining, func() {
+		_, _ = io.WriteString(os.Stderr, "bootstrap reached its reviewed expiry; preserve operation state\n")
+		os.Exit(1)
+	})
+}
+
 type result struct {
 	Schema             string    `json:"schema"`
 	State              string    `json:"state"`
@@ -73,15 +108,34 @@ func entry() int {
 		case <-done:
 		}
 	}()
-	return run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, environment{releaseKeyBase64, releaseVersion, "/opt", runtime.GOOS, runtime.GOARCH, os.Geteuid(), time.Now})
+	return run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, environment{key: releaseKeyBase64, version: releaseVersion, parent: "/opt", goos: runtime.GOOS, arch: runtime.GOARCH, uid: os.Geteuid(), now: time.Now, guest: productionGuest, hardStop: productionHardStop})
 }
 func run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, env environment) int {
 	fail := func(message string) int { _, _ = io.WriteString(diagnostics, message+"\n"); return 1 }
 	if len(args) == 0 || (args[0] != "verify" && args[0] != "install") {
 		return fail("expected verify or install")
 	}
-	if len(args) != 9 || args[1] != "--approved-digest" || args[3] != "--stack-name" || args[5] != "--operation-id" || args[7] != "--expires-at" {
+	if len(args) < 9 || args[1] != "--approved-digest" || args[3] != "--stack-name" || args[5] != "--operation-id" || args[7] != "--expires-at" {
 		return fail("invalid bootstrap arguments")
+	}
+	// Installation also binds the reviewed VM. verify remains a local,
+	// read-only archive check and accepts no VM scope.
+	var scope guestScope
+	if args[0] == "verify" && len(args) != 9 {
+		return fail("invalid bootstrap arguments")
+	}
+	if args[0] == "install" {
+		if (len(args) != 15 && len(args) != 17) || args[9] != "--project" || args[11] != "--zone" || args[13] != "--instance-id" || (len(args) == 17 && args[15] != "--control-read") {
+			return fail("invalid bootstrap arguments")
+		}
+		scope = guestScope{project: args[10], zone: args[12], instanceID: args[14]}
+		if len(args) == 17 {
+			target, err := hostoperation.ParseControlReadTarget(args[16])
+			if err != nil {
+				return fail("invalid bootstrap arguments")
+			}
+			scope.control = &target
+		}
 	}
 	digest, stack, operation := &args[2], &args[4], &args[6]
 	if !digestPattern.MatchString(*digest) || !hostlayout.ValidStackName(*stack) || !operationPattern.MatchString(*operation) {
@@ -104,6 +158,20 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	ctx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
+	if args[0] == "install" {
+		if env.uid != 0 || env.goos != "linux" || env.arch != "amd64" {
+			return fail("installation requires root on Linux AMD64")
+		}
+		if env.guest == nil || env.hardStop == nil {
+			return fail("bootstrap guest checks are not configured")
+		}
+		// The process cannot outlive the reviewed expiry, including a stalled
+		// archive transfer or installation step.
+		env.hardStop(remaining)
+		if env.guest(ctx, scope) != nil || ctx.Err() != nil {
+			return fail("bootstrap refused: guest identity or control-object read did not match the review")
+		}
+	}
 	// A timeout must also unblock a pipe read, not merely be observed after the
 	// sender eventually provides another byte. The production source is stdin.
 	if closer, ok := input.(io.Closer); ok {

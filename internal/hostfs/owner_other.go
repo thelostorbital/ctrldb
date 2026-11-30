@@ -21,3 +21,16 @@ func Devices(*os.File) (uint64, uint64, error) {
 func Space(*os.File) (uint64, uint64, uint64, error) {
 	return 0, 0, 0, errors.New("filesystem space unavailable on unsupported platform")
 }
+
+// Status mirrors the supported-platform observation; it is never populated here.
+type Status struct {
+	Device, Inode, Links uint64
+	Mode, UID, GID       uint32
+	Size                 int64
+	ModifiedNanoseconds  int64
+	ChangedNanoseconds   int64
+}
+
+func Observe(*os.File) (Status, error) {
+	return Status{}, errors.New("file status unavailable on unsupported platform")
+}

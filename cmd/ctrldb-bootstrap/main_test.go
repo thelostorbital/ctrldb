@@ -15,7 +15,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,6 +27,8 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
+	"github.com/thelostorbital/ctrldb/internal/hostlock"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
 func bootstrapFixture(t *testing.T) ([]byte, environment, []string) {
@@ -84,8 +88,8 @@ func bootstrapFixture(t *testing.T) ([]byte, environment, []string) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	env := environment{key: base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public})), version: "0.1.1-dev", parent: t.TempDir(), goos: "linux", arch: "amd64", uid: 0, now: func() time.Time { return time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC) }}
-	args := []string{"install", "--approved-digest", hex.EncodeToString(digest[:]), "--stack-name", "ctrldb-example", "--operation-id", "op-0123456789abcdef", "--expires-at", "2026-09-01T00:05:00Z"}
+	env := environment{key: base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public})), version: "0.1.1-dev", parent: t.TempDir(), goos: "linux", arch: "amd64", uid: 0, now: func() time.Time { return time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC) }, guest: func(context.Context, guestScope) error { return nil }, hardStop: func(time.Duration) {}}
+	args := []string{"install", "--approved-digest", hex.EncodeToString(digest[:]), "--stack-name", "ctrldb-example", "--operation-id", "op-0123456789abcdef", "--expires-at", "2026-09-01T00:05:00Z", "--project", "example-project", "--zone", "us-central1-a", "--instance-id", "12345"}
 	return archive.Bytes(), env, args
 }
 func TestBootstrapCommandInstallsAndRecordsWithoutReplacing(t *testing.T) {
@@ -162,6 +166,7 @@ func TestBootstrapRefusalsHaveNoFilesystemEffects(t *testing.T) {
 }
 func TestBootstrapVerifyIsReadOnly(t *testing.T) {
 	data, env, args := bootstrapFixture(t)
+	args = args[:9]
 	args[0] = "verify"
 	env.uid = 1000
 	env.goos = "darwin"
@@ -254,4 +259,66 @@ func snapshotBootstrapTree(t *testing.T, root string) map[string]bootstrapTreeEn
 		t.Fatal(err)
 	}
 	return entries
+}
+
+type countingInput struct {
+	reader io.Reader
+	reads  int
+}
+
+func (c *countingInput) Read(p []byte) (int, error) { c.reads++; return c.reader.Read(p) }
+
+// The receiver checks the reviewed VM, and the exact control-object read when
+// requested, before reading any archive byte, and arms the expiry stop first.
+func TestBootstrapBindsReviewedGuestBeforeReadingArchive(t *testing.T) {
+	target := hostoperation.ControlReadTarget{Control: hostlock.Target{Project: "example-project", ProjectNumber: "123456789", Environment: "example", Bucket: "example-control", BucketGeneration: "12345", BucketCreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, InstanceID: "12345", Instance: "example-vm", Zone: "us-central1-a", ServiceAccount: "example-host@example-project.iam.gserviceaccount.com"}
+	encoded, err := hostoperation.EncodeControlReadTarget(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fault := range []string{"none", "guest refused", "no guest", "no stop", "bad control", "missing control value", "wrong flag", "extra"} {
+		t.Run(fault, func(t *testing.T) {
+			data, env, args := bootstrapFixture(t)
+			args = append(args, "--control-read", encoded)
+			var seen []guestScope
+			var stop time.Duration
+			env.guest = func(_ context.Context, scope guestScope) error {
+				seen = append(seen, scope)
+				if fault == "guest refused" {
+					return errors.New("foreign VM")
+				}
+				return nil
+			}
+			env.hardStop = func(d time.Duration) { stop = d }
+			switch fault {
+			case "no guest":
+				env.guest = nil
+			case "no stop":
+				env.hardStop = nil
+			case "bad control":
+				args[16] = base64.StdEncoding.EncodeToString([]byte(`{"control":{}}`))
+			case "missing control value":
+				args = args[:16]
+			case "wrong flag":
+				args[13] = "--instance"
+			case "extra":
+				args = append(args, "extra")
+			}
+			input := &countingInput{reader: bytes.NewReader(data)}
+			var out, diagnostics bytes.Buffer
+			code := run(context.Background(), args, input, &out, &diagnostics, env)
+			if fault == "none" {
+				if code != 0 || len(seen) != 1 || seen[0].project != "example-project" || seen[0].zone != "us-central1-a" || seen[0].instanceID != "12345" || seen[0].control == nil || *seen[0].control != target || stop != 5*time.Minute {
+					t.Fatal("reviewed guest scope not bound", code, diagnostics.String(), seen, stop)
+				}
+				return
+			}
+			if code == 0 || input.reads != 0 || out.Len() != 0 {
+				t.Fatal("refused guest scope read the archive or reported a result")
+			}
+			if entries, err := os.ReadDir(env.parent); err != nil || len(entries) != 0 {
+				t.Fatal("refusal changed filesystem")
+			}
+		})
+	}
 }

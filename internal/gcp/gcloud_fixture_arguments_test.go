@@ -17,3 +17,6 @@ func configurationArguments(ctx commandContext) []string {
 func projectArguments(ctx commandContext) []string {
 	return globalArguments(ctx, "projects", "describe", ctx.project, "--format=json(projectId,projectNumber,lifecycleState)")
 }
+
+// objectURL is the gs:// form fixtures use to key pinned object reads.
+func objectURL(bucket string, object string) string { return "gs://" + bucket + "/" + object }

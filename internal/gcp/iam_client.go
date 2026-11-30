@@ -80,7 +80,8 @@ func (failure *IAMError) Kind() IAMFailureKind {
 func iamError(kind IAMFailureKind, source string) error { return &IAMError{kind: kind, source: source} }
 
 // IAMClientOptions mirrors ReadClientOptions and adds the run-owned scratch
-// directory that holds the transient role and policy documents gcloud reads.
+// directory that holds the transient role and policy documents written before
+// each mutation.
 type IAMClientOptions struct {
 	// GoogleCredentialsFile is the required explicit ADC file the official
 	// clients act through. There is no legacy transport and no fallback.
@@ -1439,14 +1440,10 @@ func (client *IAMClient) writeDocument(name string, content []byte) (string, fun
 	return path, cleanup, nil
 }
 
-// run executes one rendered command through the sealed boundary. Read-only
-// commands must produce no diagnostics; mutation commands may print status
-// text, which is discarded.
+// run dispatches one rendered mutation through the official client. Reads
+// use their own official-client readers, so a command without a typed write
+// is refused; there is no fallback after a native failure.
 func (client *IAMClient) run(ctx context.Context, command iamCommand, strictStderr bool) ([]byte, error) {
-	// Select the transport before dispatch. With a configured Google identity
-	// reads use their own official-client readers and every mutation has a
-	// typed official-client form, so nothing here may reach the SDK command;
-	// there is no fallback after a native failure.
 	if command.write == nil {
 		return nil, iamError(IAMFailureInvalid, command.schema)
 	}

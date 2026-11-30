@@ -39,9 +39,6 @@ func validBackupObjectCharacters(s string) bool {
 	}
 	return s != ""
 }
-func (t backupObjectReadTarget) arguments() []string {
-	return globalArguments(commandContext{account: t.account, project: t.project}, "storage", "cat", objectURL(t.bucket, t.object)+"#"+t.generation)
-}
 
 type backupObjectDigest struct {
 	Bytes          int64

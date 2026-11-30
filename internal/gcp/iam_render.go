@@ -10,10 +10,10 @@ import (
 	"strings"
 )
 
-// Every IAM command is a fixed foreground gcloud 560 argv with explicit
-// --account and --project, --quiet, --verbosity=error, and a strict JSON
-// field projection. No key verb, impersonation flag, alpha/beta track,
-// filter, or caller-supplied argument is renderable from this file.
+// Every IAM mutation is a typed official-client write with an explicit
+// account and project. No key verb, impersonation, filter, or caller-supplied
+// argument is renderable from this file. The schema names identify each
+// operation in errors and records.
 const (
 	iamSchemaServiceAccountDescribe  = "gcloud-560/iam-service-account-describe-v1"
 	iamSchemaServiceAccountCreate    = "gcloud-560/iam-service-account-create-v1"
@@ -30,25 +30,19 @@ const (
 	iamSchemaSubnetworkPolicyGet     = "gcloud-560/subnetwork-get-iam-policy-v1"
 	iamSchemaSubnetworkPolicySet     = "gcloud-560/subnetwork-set-iam-policy-v1"
 
-	iamServiceAccountFields = "--format=json(email,name,projectId,uniqueId,disabled,etag)"
-	iamKeyFields            = "--format=json(name,keyType)"
-	iamRoleFields           = "--format=json(name,title,description,includedPermissions,stage,etag,deleted)"
-	iamPolicyFields         = "--format=json(bindings,etag,version)"
-	iamPolicyVersion        = int64(3)
+	iamPolicyVersion = int64(3)
 )
 
 var errIAMRender = errors.New("iam render rejected")
 
 type iamCommand struct {
-	schema    string
-	arguments []string
+	schema string
 	// write is the typed mutation for the official client; nil for reads.
 	write *iamGoogleWrite
 }
 
 func iamServiceAccountCreateArguments(ctx commandContext, accountID, displayName, description string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountCreate, globalArguments(ctx, "iam", "service-accounts", "create", accountID,
-		"--display-name="+displayName, "--description="+description, iamServiceAccountFields),
+	return iamCommand{iamSchemaServiceAccountCreate,
 		&iamGoogleWrite{kind: iamWriteAccountCreate, common: ctx, accountID: accountID, displayName: displayName, description: description}}
 }
 
@@ -58,41 +52,44 @@ func iamServiceAccountDeleteArguments(ctx commandContext, uniqueID string) (iamC
 	if !iamUniqueIDPattern.MatchString(uniqueID) {
 		return iamCommand{}, errIAMRender
 	}
-	return iamCommand{iamSchemaServiceAccountDelete, globalArguments(ctx, "iam", "service-accounts", "delete", uniqueID, "--format=json"),
+	return iamCommand{iamSchemaServiceAccountDelete,
 		&iamGoogleWrite{kind: iamWriteAccountDelete, common: ctx, uniqueID: uniqueID}}, nil
 }
 
-func iamServiceAccountPolicySetArguments(ctx commandContext, email, policyPath string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountPolicySet, globalArguments(ctx, "iam", "service-accounts", "set-iam-policy", email, policyPath, iamPolicyFields),
+// The policy and role builders still take the scratch document path their
+// callers write; the official client sends write.document, attached by the
+// caller, and does not read the path.
+func iamServiceAccountPolicySetArguments(ctx commandContext, email, _ string) iamCommand {
+	return iamCommand{iamSchemaServiceAccountPolicySet,
 		&iamGoogleWrite{kind: iamWriteAccountPolicy, common: ctx, email: email}}
 }
 
-func iamRoleCreateArguments(ctx commandContext, roleID, rolePath string) iamCommand {
-	return iamCommand{iamSchemaRoleCreate, globalArguments(ctx, "iam", "roles", "create", roleID, "--file="+rolePath, iamRoleFields),
+func iamRoleCreateArguments(ctx commandContext, roleID, _ string) iamCommand {
+	return iamCommand{iamSchemaRoleCreate,
 		&iamGoogleWrite{kind: iamWriteRoleCreate, common: ctx, roleID: roleID}}
 }
 
-func iamRoleUpdateArguments(ctx commandContext, roleID, rolePath string) iamCommand {
-	return iamCommand{iamSchemaRoleUpdate, globalArguments(ctx, "iam", "roles", "update", roleID, "--file="+rolePath, iamRoleFields),
+func iamRoleUpdateArguments(ctx commandContext, roleID, _ string) iamCommand {
+	return iamCommand{iamSchemaRoleUpdate,
 		&iamGoogleWrite{kind: iamWriteRoleUpdate, common: ctx, roleID: roleID}}
 }
 
 func iamRoleDeleteArguments(ctx commandContext, roleID, etag string) iamCommand {
-	return iamCommand{iamSchemaRoleDelete, globalArguments(ctx, "iam", "roles", "delete", roleID, "--etag="+etag, iamRoleFields),
+	return iamCommand{iamSchemaRoleDelete,
 		&iamGoogleWrite{kind: iamWriteRoleDelete, common: ctx, roleID: roleID, etag: etag}}
 }
 
-func iamProjectPolicySetArguments(ctx commandContext, policyPath string) iamCommand {
-	return iamCommand{iamSchemaProjectPolicySet, globalArguments(ctx, "projects", "set-iam-policy", ctx.project, policyPath, iamPolicyFields),
+func iamProjectPolicySetArguments(ctx commandContext, _ string) iamCommand {
+	return iamCommand{iamSchemaProjectPolicySet,
 		&iamGoogleWrite{kind: iamWriteProjectPolicy, common: ctx}}
 }
 
-func iamSubnetworkPolicySetArguments(ctx commandContext, subnet, region, policyPath string) iamCommand {
-	return iamCommand{iamSchemaSubnetworkPolicySet, globalArguments(ctx, "compute", "networks", "subnets", "set-iam-policy", subnet, policyPath,
-		"--region="+region, iamPolicyFields), &iamGoogleWrite{kind: iamWriteSubnetPolicy, common: ctx, subnet: subnet, region: region}}
+func iamSubnetworkPolicySetArguments(ctx commandContext, subnet, region, _ string) iamCommand {
+	return iamCommand{iamSchemaSubnetworkPolicySet,
+		&iamGoogleWrite{kind: iamWriteSubnetPolicy, common: ctx, subnet: subnet, region: region}}
 }
 
-// iamRoleDocument is the exact --file payload for roles create/update. The
+// iamRoleDocument is the exact role body sent for roles create/update. The
 // etag makes an update a compare-and-swap on the observed role revision.
 type iamRoleDocument struct {
 	Title               string   `json:"title"`

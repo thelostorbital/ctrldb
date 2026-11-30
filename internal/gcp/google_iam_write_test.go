@@ -17,10 +17,19 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
+// Field projections of the simulated gcloud IAM commands. Production sends
+// only official-client requests; these render the simulator's argv.
+const (
+	iamServiceAccountFields = "--format=json(email,name,projectId,uniqueId,disabled,etag)"
+	iamKeyFields            = "--format=json(name,keyType)"
+	iamRoleFields           = "--format=json(name,title,description,includedPermissions,stage,etag,deleted)"
+	iamPolicyFields         = "--format=json(bindings,etag,version)"
+)
+
 // googleIAMSimulatedWrite applies an official-client IAM write to the shared
-// simulator through the equivalent SDK command, run by the client's current
-// runner, so etag conflicts, injected failures and intercepts behave exactly as
-// for the command path.
+// simulator through the equivalent gcloud argv, run by the client's current
+// runner, so etag conflicts, injected failures and intercepts apply to the
+// write.
 func googleIAMSimulatedWrite(t *testing.T, client *IAMClient, sim *iamSimulator, req *http.Request) (string, int, bool) {
 	t.Helper()
 	common := commandContext{account: testHumanAccount, project: testProject}
@@ -40,7 +49,7 @@ func googleIAMSimulatedWrite(t *testing.T, client *IAMClient, sim *iamSimulator,
 	}
 	accountPrefix := "/v1/projects/" + testProject + "/serviceAccounts/"
 	rolePrefix := "/v1/projects/" + testProject + "/roles/"
-	var command iamCommand
+	var arguments []string
 	switch {
 	case req.URL.Host == "iam.googleapis.com" && req.Method == http.MethodPost && req.URL.Path == "/v1/projects/"+testProject+"/serviceAccounts":
 		var input struct {
@@ -53,19 +62,21 @@ func googleIAMSimulatedWrite(t *testing.T, client *IAMClient, sim *iamSimulator,
 		if json.Unmarshal(body, &input) != nil {
 			t.Fatal("account create body")
 		}
-		command = iamServiceAccountCreateArguments(common, input.AccountID, input.ServiceAccount.DisplayName, input.ServiceAccount.Description)
+		arguments = globalArguments(common, "iam", "service-accounts", "create", input.AccountID,
+			"--display-name="+input.ServiceAccount.DisplayName, "--description="+input.ServiceAccount.Description, iamServiceAccountFields)
 	case req.URL.Host == "iam.googleapis.com" && req.Method == http.MethodDelete && strings.HasPrefix(req.URL.Path, "/v1/projects/-/serviceAccounts/"):
-		deletion, err := iamServiceAccountDeleteArguments(common, strings.TrimPrefix(req.URL.Path, "/v1/projects/-/serviceAccounts/"))
-		if err != nil {
+		uniqueID := strings.TrimPrefix(req.URL.Path, "/v1/projects/-/serviceAccounts/")
+		if _, err := iamServiceAccountDeleteArguments(common, uniqueID); err != nil {
 			t.Fatal(err)
 		}
-		command = deletion
+		arguments = globalArguments(common, "iam", "service-accounts", "delete", uniqueID, "--format=json")
 	case req.URL.Host == "iam.googleapis.com" && req.Method == http.MethodPost && strings.HasPrefix(req.URL.Path, accountPrefix) && strings.HasSuffix(req.URL.Path, ":setIamPolicy"):
 		var input struct{ Policy json.RawMessage }
 		if json.Unmarshal(body, &input) != nil {
 			t.Fatal("account policy body")
 		}
-		command = iamServiceAccountPolicySetArguments(common, strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, accountPrefix), ":setIamPolicy"), file(input.Policy))
+		email := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, accountPrefix), ":setIamPolicy")
+		arguments = globalArguments(common, "iam", "service-accounts", "set-iam-policy", email, file(input.Policy), iamPolicyFields)
 	case req.URL.Host == "iam.googleapis.com" && req.Method == http.MethodPost && req.URL.Path == "/v1/projects/"+testProject+"/roles":
 		var input struct {
 			RoleID string          `json:"roleId"`
@@ -74,11 +85,11 @@ func googleIAMSimulatedWrite(t *testing.T, client *IAMClient, sim *iamSimulator,
 		if json.Unmarshal(body, &input) != nil {
 			t.Fatal("role create body")
 		}
-		command = iamRoleCreateArguments(common, input.RoleID, file(input.Role))
+		arguments = globalArguments(common, "iam", "roles", "create", input.RoleID, "--file="+file(input.Role), iamRoleFields)
 	case req.URL.Host == "iam.googleapis.com" && req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, rolePrefix):
-		command = iamRoleUpdateArguments(common, strings.TrimPrefix(req.URL.Path, rolePrefix), file(body))
+		arguments = globalArguments(common, "iam", "roles", "update", strings.TrimPrefix(req.URL.Path, rolePrefix), "--file="+file(body), iamRoleFields)
 	case req.URL.Host == "iam.googleapis.com" && req.Method == http.MethodDelete && strings.HasPrefix(req.URL.Path, rolePrefix):
-		command = iamRoleDeleteArguments(common, strings.TrimPrefix(req.URL.Path, rolePrefix), req.URL.Query().Get("etag"))
+		arguments = globalArguments(common, "iam", "roles", "delete", strings.TrimPrefix(req.URL.Path, rolePrefix), "--etag="+req.URL.Query().Get("etag"), iamRoleFields)
 	case req.URL.Host == "cloudresourcemanager.googleapis.com" && req.Method == http.MethodPost && req.URL.Path == "/v1/projects/"+testProject+":setIamPolicy":
 		var input struct {
 			Policy     json.RawMessage `json:"policy"`
@@ -87,18 +98,18 @@ func googleIAMSimulatedWrite(t *testing.T, client *IAMClient, sim *iamSimulator,
 		if json.Unmarshal(body, &input) != nil || input.UpdateMask != "bindings,etag,version" {
 			t.Fatal("project policy body or mask changed")
 		}
-		command = iamProjectPolicySetArguments(common, file(input.Policy))
+		arguments = globalArguments(common, "projects", "set-iam-policy", common.project, file(input.Policy), iamPolicyFields)
 	case req.URL.Host == "compute.googleapis.com" && req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/setIamPolicy"):
 		parts := strings.Split(req.URL.Path, "/")
 		var input struct{ Policy json.RawMessage }
 		if len(parts) != 10 || parts[4] != testProject || json.Unmarshal(body, &input) != nil {
 			t.Fatal("subnet policy request changed")
 		}
-		command = iamSubnetworkPolicySetArguments(common, parts[8], parts[6], file(input.Policy))
+		arguments = globalArguments(common, "compute", "networks", "subnets", "set-iam-policy", parts[8], file(input.Policy), "--region="+parts[6], iamPolicyFields)
 	default:
 		return "", 0, false
 	}
-	result, err := iamRunnerFor(t, client).Run(context.Background(), runner.Request{Executable: testIAMGcloud, Arguments: command.arguments})
+	result, err := iamRunnerFor(t, client).Run(context.Background(), runner.Request{Executable: testIAMGcloud, Arguments: arguments})
 	if err != nil {
 		status, text := http.StatusInternalServerError, result.Stderr.String()
 		switch {
@@ -223,7 +234,7 @@ func TestGoogleIAMWriteRefusesBeforeDispatch(t *testing.T) {
 	cases := iamWriteCases()
 	common := commandContext{account: testHumanAccount, project: testProject}
 	for name, command := range map[string]iamCommand{
-		"untyped mutation": {iamSchemaProjectPolicySet, []string{"projects", "set-iam-policy"}, nil},
+		"untyped mutation": {iamSchemaProjectPolicySet, nil},
 		"missing document": iamProjectPolicySetArguments(common, "/unused"),
 		"version 1 policy": func() iamCommand {
 			c := iamProjectPolicySetArguments(common, "/unused")
@@ -240,7 +251,7 @@ func TestGoogleIAMWriteRefusesBeforeDispatch(t *testing.T) {
 			c.write.document = []byte(`{"bindings":[],"etag":"BwYAAAAAAAA=","version":3}`)
 			return c
 		}(),
-		"named account deletion": {iamSchemaServiceAccountDelete, nil, &iamGoogleWrite{kind: iamWriteAccountDelete, common: common, uniqueID: "runner@example-project.iam.gserviceaccount.com"}},
+		"named account deletion": {iamSchemaServiceAccountDelete, &iamGoogleWrite{kind: iamWriteAccountDelete, common: common, uniqueID: "runner@example-project.iam.gserviceaccount.com"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, sim, calls := iamWriteFixture(t, cases[0], 200)

@@ -86,17 +86,11 @@ func TestRouterCreationRejectsAmbiguousInsertionAndRetainsKnownIdentity(t *testi
 }
 
 func TestRouterObservationProjectsEveryAttachedDependency(t *testing.T) {
-	args := routerObserveArguments(commandContext{}, "test-router")
-	format := ""
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "--format=") {
-			format = arg
-		}
-	}
-	// gcloud omits array children with dot-only paths, producing a false empty
+	// A projection without an attached child list would produce a false empty
 	// dependency inventory even when a router has active NAT configuration.
-	for _, field := range []string{"nats[].name", "interfaces[].name", "bgpPeers[].name"} {
-		if !strings.Contains(format, field) {
+	// The observed-router tests pin this projection as the request's fields.
+	for _, field := range []string{"nats/name", "interfaces/name", "bgpPeers/name"} {
+		if !strings.Contains(googleObservedRoutersProjection, field) {
 			t.Fatalf("router dependency projection lacks %s", field)
 		}
 	}

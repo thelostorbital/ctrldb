@@ -608,6 +608,4 @@ func (session *StorageSession) identity(identity control.BucketIdentity) error {
 	return nil
 }
 
-func objectURL(bucket string, object string) string { return "gs://" + bucket + "/" + object }
-
 var mutatingOperations = set(opCreateAudit, opCreateControl, opEnableVersioning, opLifecycle, opRetention, opLockRetention, opUploadCreateOnly, opUploadCAS, opAddBinding, opRemoveBinding)

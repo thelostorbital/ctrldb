@@ -28,16 +28,15 @@ import (
 )
 
 // iamGoogleWrite is the typed form of one IAM client mutation. The render
-// functions attach it to the SDK command; with a configured Google identity it
-// is dispatched through the official client instead of the command.
+// functions build it and the official client dispatches it.
 type iamGoogleWrite struct {
 	kind                                string
 	common                              commandContext
 	accountID, displayName, description string
 	email, uniqueID, roleID, etag       string
 	subnet, region                      string
-	// document is the exact policy or role JSON the command would read from
-	// its file; the caller attaches it after rendering.
+	// document is the exact policy or role JSON sent in the request body;
+	// the caller attaches it after rendering.
 	document []byte
 }
 
@@ -151,8 +150,8 @@ func googleIAMWriteRequestFor(w iamGoogleWrite) (googleIAMWriteRequest, bool) {
 		if !ok {
 			return fail()
 		}
-		// The SDK command derives the mask from the file's keys and always
-		// includes bindings and etag: the rendered document has exactly these.
+		// The mask names exactly the keys of the rendered document: bindings,
+		// etag and version.
 		raw, ok := body(map[string]any{"policy": document, "updateMask": "bindings,etag,version"})
 		if !ok {
 			return fail()
@@ -173,8 +172,8 @@ func googleIAMWriteRequestFor(w iamGoogleWrite) (googleIAMWriteRequest, bool) {
 }
 
 // runGoogleWrite dispatches one IAM mutation through the official client. It
-// never falls back to the SDK command, retries, or reads after an uncertain
-// outcome; the callers' existing readback and conflict logic decides.
+// never retries or reads after an uncertain outcome; the callers' existing
+// readback and conflict logic decides.
 func (client *IAMClient) runGoogleWrite(ctx context.Context, command iamCommand) ([]byte, error) {
 	if command.write == nil || client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return nil, iamError(IAMFailureInvalid, command.schema)
@@ -347,8 +346,7 @@ func (t *googleIAMWriteHTTP) RoundTrip(req *http.Request) (*http.Response, error
 	raw, readErr := io.ReadAll(io.LimitReader(res.Body, iamStdoutLimit+1))
 	closeErr := res.Body.Close()
 	// A complete 200 is a dispatched mutation even when its body is malformed:
-	// the callers parse it and, on a parse failure, confirm by fresh readback,
-	// exactly as for a successful command with unparseable output.
+	// the callers parse it and, on a parse failure, confirm by fresh readback.
 	if readErr != nil || closeErr != nil || len(raw) > iamStdoutLimit || req.Context().Err() != nil || res.StatusCode != http.StatusOK {
 		return nil, errGoogleIAMWrite
 	}

@@ -184,45 +184,30 @@ func TestGoogleBackupWriterAccountStopsBeforeUnsafeKeys(t *testing.T) {
 }
 
 func TestBackupWriterAccountRefreshesOriginalIdentity(t *testing.T) {
-	for _, native := range []bool{false, true} {
-		t.Run(map[bool]string{false: "legacy", true: "google"}[native], func(t *testing.T) {
-			expected := backupTransferFixture(t).DR.Writer
-			first, _ := json.Marshal(expected)
-			replacement := expected
-			replacement.UniqueID = "923456789012345678901"
-			second, _ := json.Marshal(replacement)
-			var c *ReadClient
-			calls := 0
-			if native {
-				c = inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					calls++
-					raw := first
-					if calls > 1 {
-						raw = second
-					}
-					return inheritedRoleHTTPResponse(req, string(raw), 200), nil
-				}))
-			} else {
-				var sdk string
-				c, sdk = testReadClient(t, "valid", 30*time.Second)
-				legacyTransport(c)
-				if e := os.Mkdir(filepath.Join(sdk, "responses"), 0700); e != nil {
-					t.Fatal(e)
-				}
-				scriptResponseSequence(t, sdk, "iam_service-accounts_describe_"+expected.Email, string(first), string(second))
-			}
-			c.reuseIdentities()
-			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-			if e := c.verifyBackupWriterAccount(context.Background(), common, expected); e != nil {
-				t.Fatal(e)
-			}
-			if e := c.verifyBackupWriterAccount(context.Background(), common, expected); e == nil {
-				t.Fatal("replacement hidden by metadata cache")
-			}
-			if native && calls != 2 {
-				t.Fatal("metadata not refreshed")
-			}
-		})
+	expected := backupTransferFixture(t).DR.Writer
+	first, _ := json.Marshal(expected)
+	replacement := expected
+	replacement.UniqueID = "923456789012345678901"
+	second, _ := json.Marshal(replacement)
+	calls := 0
+	c := inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		raw := first
+		if calls > 1 {
+			raw = second
+		}
+		return inheritedRoleHTTPResponse(req, string(raw), 200), nil
+	}))
+	c.reuseIdentities()
+	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+	if e := c.verifyBackupWriterAccount(context.Background(), common, expected); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.verifyBackupWriterAccount(context.Background(), common, expected); e == nil {
+		t.Fatal("replacement hidden by metadata cache")
+	}
+	if calls != 2 {
+		t.Fatal("metadata not refreshed")
 	}
 }
 

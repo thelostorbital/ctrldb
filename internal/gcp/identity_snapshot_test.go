@@ -48,19 +48,33 @@ func TestSDKIdentitySnapshotRejectsUnboundResults(t *testing.T) {
 		}
 	}
 }
+
+// The identity snapshot reads the account and project through the official
+// clients; its only local process is the `gcloud info` rediscovery that keeps
+// the pinned SDK runtime. Faults of that discovery, of the pinned interpreter's
+// file identity and of the provider's identity evidence all refuse the
+// snapshot without partial or private output. (The interpreter itself is no
+// longer run, so its stderr and exit status are not inputs any more.)
 func TestSDKIdentitySnapshotProcessRefusesFaults(t *testing.T) {
-	for _, fault := range []string{"none", "warning", "failure", "foreign account", "replacement", "canceled"} {
+	for _, fault := range []string{"none", "discovery failure", "foreign account", "replacement", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			python := installIdentitySnapshotSDK(t, c, sdk, fault)
+			python := installIdentitySnapshotSDK(t, c, sdk, "none")
 			runtime, err := discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if fault == "replacement" {
+			switch fault {
+			case "discovery failure":
+				// The rediscovery inside the snapshot fails after the pin.
+				scriptResponse(t, sdk, "info", "SYNTHETIC_SECRET", 1)
+			case "foreign account":
+				// The official userinfo read observes another principal.
+				scriptResponse(t, sdk, "auth_list", `[{"account":"foreign@example.invalid"}]`, 0)
+			case "replacement":
 				// Replace the interpreter the discovered runtime pinned (the
 				// fixture dispatcher), keeping its exact content: only its
 				// file identity changes, which alone must refuse the run.
@@ -82,6 +96,9 @@ func TestSDKIdentitySnapshotProcessRefusesFaults(t *testing.T) {
 			}
 			if err != nil && (got != (commandContext{}) || version != "" || strings.Contains(err.Error(), "SYNTHETIC_SECRET")) {
 				t.Fatal("partial or private output escaped")
+			}
+			if fault == "none" && (got != common || version != "586.0.0") {
+				t.Fatal("identity snapshot changed", got, version)
 			}
 		})
 	}

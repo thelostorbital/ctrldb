@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -260,29 +259,6 @@ func TestGoogleBackupDelegationAlwaysRefreshesObservation(t *testing.T) {
 	second, e := c.readBackupDelegation(context.Background(), common, request, "operator@example.invalid")
 	if e != nil || calls != 2 || first == second || second.Etag != "changed-etag" {
 		t.Fatal("replication bracket reused policy", e, calls)
-	}
-}
-
-func TestBackupDelegationLegacyFreshObservation(t *testing.T) {
-	c, sdk := testReadClient(t, "valid", 30*time.Second)
-	if e := os.Mkdir(filepath.Join(sdk, "responses"), 0700); e != nil {
-		t.Fatal(e)
-	}
-	request, raw := googleDelegationFixture(t)
-	scriptResponseSequence(t, sdk, "iam_service-accounts_get-iam-policy_"+request.DR.Writer.UniqueID, raw, strings.ReplaceAll(raw, "delegation-etag", "changed-etag"))
-	c.reuseIdentities()
-	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-	first, e := c.readBackupDelegation(context.Background(), common, request, "operator@example.invalid")
-	if e != nil {
-		t.Fatal(e)
-	}
-	second, e := c.readBackupDelegation(context.Background(), common, request, "operator@example.invalid")
-	if e != nil || first == second || second.Etag != "changed-etag" {
-		t.Fatal("legacy bracket reused policy", e)
-	}
-	log, e := os.ReadFile(filepath.Join(sdk, "commands.log"))
-	if e != nil || strings.Count(string(log), "iam service-accounts get-iam-policy "+request.DR.Writer.UniqueID) != 2 {
-		t.Fatal("fresh read dispatch changed", e)
 	}
 }
 

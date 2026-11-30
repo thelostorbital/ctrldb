@@ -202,28 +202,36 @@ func TestReadClientRejectsInvalidContextAndOptions(t *testing.T) {
 }
 
 func TestReadClientFailsClosedOnHostileProviderOutput(t *testing.T) {
+	// The SDK release comes only from local `gcloud info` discovery; an
+	// unsupported, failing or oversized discovery refuses the read as a failure
+	// of that process, before any provider request. Identity evidence comes
+	// from the official clients: a foreign principal refuses the identity
+	// snapshot (the snapshot reports its failures as process failures of
+	// SDKIdentitySnapshotV1) before any inventory read. Inventory responses are
+	// parsed strictly. (gcloud configuration, stderr diagnostics and page exit
+	// codes are no longer inputs; the official-client equivalents are covered
+	// by TestGoogleIdentityRejectsAmbiguousCredentialsBeforeNetwork,
+	// TestGoogleRegionsRejectIncompleteOrAmbiguousLists and the instance
+	// inventory partial-success cases.)
 	tests := []struct {
 		scenario string
 		kind     ReadFailureKind
+		source   string
 	}{
-		{scenario: "unsupported-version", kind: ReadFailureUnsupported},
+		{scenario: "unsupported-version", kind: ReadFailureProcess, source: "sdk runtime"},
 		{scenario: "malformed", kind: ReadFailureSchema},
 		{scenario: "trailing", kind: ReadFailureSchema},
 		{scenario: "duplicate-field", kind: ReadFailureSchema},
 		{scenario: "unknown-field", kind: ReadFailureSchema},
 		{scenario: "duplicate-identity", kind: ReadFailureSchema},
 		{scenario: "cross-project", kind: ReadFailureSchema},
-		{scenario: "cross-account", kind: ReadFailureIdentity},
-		{scenario: "ambient-impersonation", kind: ReadFailureIdentity},
-		{scenario: "configuration-project-mismatch", kind: ReadFailureIdentity},
+		{scenario: "cross-account", kind: ReadFailureProcess, source: schemaIdentity},
 		{scenario: "cross-location", kind: ReadFailureSchema},
 		{scenario: "cross-location-project", kind: ReadFailureSchema},
 		{scenario: "unknown-api-state", kind: ReadFailureSchema},
 		{scenario: "malformed-api-name", kind: ReadFailureSchema},
-		{scenario: "missing-page", kind: ReadFailureProcess},
-		{scenario: "partial-success-diagnostic", kind: ReadFailureProcess},
-		{scenario: "oversized", kind: ReadFailureProcess},
-		{scenario: "nonzero-secret", kind: ReadFailureProcess},
+		{scenario: "oversized", kind: ReadFailureProcess, source: "sdk runtime"},
+		{scenario: "nonzero-secret", kind: ReadFailureProcess, source: "sdk runtime"},
 	}
 	for _, test := range tests {
 		t.Run(test.scenario, func(t *testing.T) {
@@ -231,10 +239,23 @@ func TestReadClientFailsClosedOnHostileProviderOutput(t *testing.T) {
 			// time on loaded builders. Keep this well below the production bound,
 			// but do not let fixture scheduling mask the intended parser failure.
 			client, _ := testReadClient(t, test.scenario, 30*time.Second)
+			emulation := client.googleIdentity.base.(*gcloudEmulation)
 			_, err := client.ObserveHarness(context.Background(), validHarnessReadRequest(t))
 			assertReadFailure(t, test.scenario, err, test.kind)
 			if err != nil && strings.Contains(err.Error(), "SYNTHETIC_SECRET_VALUE") {
 				t.Fatal("provider error exposed stderr")
+			}
+			if test.source == "" {
+				return
+			}
+			var failure *ReadError
+			if !errors.As(err, &failure) || failure.source != test.source {
+				t.Fatalf("%s refused at %#v, want %q", test.scenario, err, test.source)
+			}
+			for _, sent := range emulation.sent() {
+				if sent.URL.Host != "www.googleapis.com" && !(sent.URL.Host == "cloudresourcemanager.googleapis.com" && sent.URL.Path == "/v1/projects/example-project") {
+					t.Fatalf("%s reached inventory: %s %s", test.scenario, sent.URL.Host, sent.URL.Path)
+				}
 			}
 		})
 	}
@@ -506,8 +527,11 @@ func writeSDKDispatcher() string {
 	return path
 }
 
-func defaultSDKInfo() string {
-	raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": writeSDKDispatcher(), "version": "560.0.0"}, "installation": map[string]string{"sdk_root": sdkHelperRoot()}})
+func defaultSDKInfo() string { return fixtureSDKInfo("560.0.0") }
+
+// fixtureSDKInfo is the fixture `gcloud info` of the given SDK release.
+func fixtureSDKInfo(version string) string {
+	raw, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": writeSDKDispatcher(), "version": version}, "installation": map[string]string{"sdk_root": sdkHelperRoot()}})
 	return string(raw)
 }
 
@@ -561,6 +585,17 @@ func readHelperResponseLogged(config string, args []string, record bool) (string
 		return output, stderr, exitCode
 	}
 	if len(args) > 0 && args[0] == "info" {
+		// Local discovery is the only source of the SDK release.
+		switch {
+		case scenario == "nonzero-secret":
+			return "", "token=SYNTHETIC_SECRET_VALUE", 17
+		case scenario == "oversized":
+			return strings.Repeat("x", int(readStdoutLimit)+1), "", 0
+		case scenario == "unsupported-version":
+			return fixtureSDKInfo("561.0.0"), "", 0
+		case strings.HasPrefix(scenario, "supported-version-"):
+			return fixtureSDKInfo(strings.TrimPrefix(scenario, "supported-version-")), "", 0
+		}
 		return defaultSDKInfo(), "", 0
 	}
 	key := commandKey(args)
@@ -572,12 +607,6 @@ func readHelperResponseLogged(config string, args []string, record bool) (string
 	}
 	if scenario == "timeout" && key == "version" {
 		time.Sleep(time.Second)
-	}
-	if scenario == "nonzero-secret" && key == "version" {
-		return "", "token=SYNTHETIC_SECRET_VALUE", 17
-	}
-	if scenario == "oversized" && key == "version" {
-		return strings.Repeat("x", int(readStdoutLimit)+1), "", 0
 	}
 	if scenario == "missing-page" && key == "compute regions list" {
 		return "", "", 18
@@ -602,12 +631,6 @@ func readHelperResponseLogged(config string, args []string, record bool) (string
 		},{
 			"name":"example-project-ctrldb-state","location":"US-CENTRAL1","generation":1700000000000000002
 		}]`
-	}
-	if scenario == "unsupported-version" && key == "version" {
-		output = `{"Google Cloud SDK":"561.0.0"}`
-	}
-	if strings.HasPrefix(scenario, "supported-version-") && key == "version" {
-		output = `{"Google Cloud SDK":"` + strings.TrimPrefix(scenario, "supported-version-") + `"}`
 	}
 	if scenario == "malformed" && key == "compute regions list" {
 		output = `[`

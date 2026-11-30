@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -152,68 +151,55 @@ func TestGoogleTagValuesRejectsPartialAndUnknown(t *testing.T) {
 	}
 }
 
+// The absence check refreshes on every call, and the creation poll observes
+// the original resource and records its exact receipt.
 func TestBackupTagValueCallersRefreshAndPreserveReceipt(t *testing.T) {
-	var original string
-	for _, native := range []bool{false, true} {
-		t.Run(map[bool]string{false: "legacy", true: "google"}[native], func(t *testing.T) {
-			c, sdk := testReadClient(t, "valid", 5*time.Second)
-			legacyTransport(c)
-			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-				t.Fatal(err)
+	c, sdk := testReadClient(t, "valid", 5*time.Second)
+	now := time.Now().UTC()
+	created := now.Format(time.RFC3339Nano)
+	short := `[{"name":"tagValues/7001","shortName":"wanted"}]`
+	full := `[{"name":"tagValues/7001","shortName":"wanted","createTime":"` + created + `"}]`
+	absenceCalls, createdCalls := 0, 0
+	n := tagValuesTestClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		rows := `[]`
+		if strings.Contains(req.URL.Query().Get("fields"), "createTime") {
+			createdCalls++
+			if createdCalls > 1 {
+				rows = full
 			}
-			now := time.Now().UTC()
-			created := now.Format(time.RFC3339Nano)
-			short := `[{"name":"tagValues/7001","shortName":"wanted"}]`
-			full := `[{"name":"tagValues/7001","shortName":"wanted","createTime":"` + created + `"}]`
-			key := "resource-manager_tags_values_list"
-			scriptProjected(t, sdk, key, backupTagListFormat, `[]`)
-			scriptProjected(t, sdk, key, backupTagCreatedFormat, `[]`)
-			scriptResponseSequence(t, sdk, key+"."+backupHash([]byte(backupTagListFormat)), `[]`, short)
-			scriptResponseSequence(t, sdk, key+"."+backupHash([]byte(backupTagCreatedFormat)), `[]`, full)
-			absenceCalls, createdCalls := 0, 0
-			if native {
-				n := tagValuesTestClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					rows := `[]`
-					if strings.Contains(req.URL.Query().Get("fields"), "createTime") {
-						createdCalls++
-						if createdCalls > 1 {
-							rows = full
-						}
-					} else {
-						absenceCalls++
-						if absenceCalls > 1 {
-							rows = short
-						}
-					}
-					return inheritedRoleHTTPResponse(req, `{"tagValues":`+rows+`}`, 200), nil
-				}))
-				c.googleIdentity = n.googleIdentity
+		} else {
+			absenceCalls++
+			if absenceCalls > 1 {
+				rows = short
 			}
-			c.reuseIdentities()
-			p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, backup: &deploymentBackupStage{number: "123456789", tagKey: "tagKeys/6001", tagValues: map[string]string{}}}
-			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-			if err := p.backupTagAbsent(context.Background(), common, "values", "tagKeys/6001", "wanted"); err != nil {
-				t.Fatal(err)
-			}
-			if err := p.backupTagAbsent(context.Background(), common, "values", "tagKeys/6001", "wanted"); err == nil {
-				t.Fatal("cached absence hid value")
-			}
-			body, _ := json.Marshal(provision.BackupTagBody{ShortName: "wanted"})
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			raw, err := p.verifyBackupTarget(ctx, common, provision.ResourceCreationRequest{ResourceID: "backup-tag-home", Body: body}, "permanent-home", []byte(`{"done":true}`), now, now)
-			if err != nil || p.backup.tagValues["permanent-home"] != "tagValues/7001" {
-				t.Fatal("poll did not observe original value", err)
-			}
-			if !native {
-				original = string(raw)
-			} else if string(raw) != original || absenceCalls != 2 || createdCalls != 2 {
-				t.Fatal("receipt/polling changed")
-			}
-			if native && strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "resource-manager tags values list") {
-				t.Fatal("legacy fallback")
-			}
-		})
+		}
+		return inheritedRoleHTTPResponse(req, `{"tagValues":`+rows+`}`, 200), nil
+	}))
+	c.googleIdentity = n.googleIdentity
+	c.reuseIdentities()
+	p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, backup: &deploymentBackupStage{number: "123456789", tagKey: "tagKeys/6001", tagValues: map[string]string{}}}
+	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+	if err := p.backupTagAbsent(context.Background(), common, "values", "tagKeys/6001", "wanted"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.backupTagAbsent(context.Background(), common, "values", "tagKeys/6001", "wanted"); err == nil {
+		t.Fatal("cached absence hid value")
+	}
+	body, _ := json.Marshal(provision.BackupTagBody{ShortName: "wanted"})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	raw, err := p.verifyBackupTarget(ctx, common, provision.ResourceCreationRequest{ResourceID: "backup-tag-home", Body: body}, "permanent-home", []byte(`{"done":true}`), now, now)
+	if err != nil || p.backup.tagValues["permanent-home"] != "tagValues/7001" {
+		t.Fatal("poll did not observe original value", err)
+	}
+	if string(raw) != `{"Name":"tagValues/7001","Parent":"tagKeys/6001","ShortName":"wanted"}` {
+		t.Fatal("receipt changed", string(raw))
+	}
+	if absenceCalls != 2 || createdCalls != 2 {
+		t.Fatal("polling changed", absenceCalls, createdCalls)
+	}
+	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "resource-manager tags values list") {
+		t.Fatal("legacy fallback")
 	}
 }
 

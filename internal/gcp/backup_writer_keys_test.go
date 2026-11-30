@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -90,42 +89,27 @@ func TestGoogleBackupWriterKeysRejectsAnyKeyOrUnknownEvidence(t *testing.T) {
 }
 
 func TestBackupWriterKeysRefreshesKeyAbsence(t *testing.T) {
-	for _, native := range []bool{false, true} {
-		t.Run(map[bool]string{false: "legacy", true: "google"}[native], func(t *testing.T) {
-			email := backupTransferFixture(t).DR.Writer.Email
-			key := `[{"name":"projects/example-project/serviceAccounts/fixture/keys/key","keyType":"USER_MANAGED"}]`
-			var c *ReadClient
-			calls := 0
-			if native {
-				c = inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					calls++
-					raw := `{}`
-					if calls > 1 {
-						raw = `{"keys":` + key + `}`
-					}
-					return inheritedRoleHTTPResponse(req, raw, 200), nil
-				}))
-			} else {
-				var sdk string
-				c, sdk = testReadClient(t, "valid", 30*time.Second)
-				legacyTransport(c)
-				if e := os.Mkdir(filepath.Join(sdk, "responses"), 0700); e != nil {
-					t.Fatal(e)
-				}
-				scriptResponseSequence(t, sdk, "iam_service-accounts_keys_list", "[]", key)
-			}
-			c.reuseIdentities()
-			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-			if e := c.verifyBackupWriterKeys(context.Background(), common, email); e != nil {
-				t.Fatal(e)
-			}
-			if e := c.verifyBackupWriterKeys(context.Background(), common, email); e == nil {
-				t.Fatal("new key hidden by cached absence")
-			}
-			if native && calls != 2 {
-				t.Fatal("key absence not refreshed")
-			}
-		})
+	email := backupTransferFixture(t).DR.Writer.Email
+	key := `[{"name":"projects/example-project/serviceAccounts/fixture/keys/key","keyType":"USER_MANAGED"}]`
+	calls := 0
+	c := inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		raw := `{}`
+		if calls > 1 {
+			raw = `{"keys":` + key + `}`
+		}
+		return inheritedRoleHTTPResponse(req, raw, 200), nil
+	}))
+	c.reuseIdentities()
+	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+	if e := c.verifyBackupWriterKeys(context.Background(), common, email); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.verifyBackupWriterKeys(context.Background(), common, email); e == nil {
+		t.Fatal("new key hidden by cached absence")
+	}
+	if calls != 2 {
+		t.Fatal("key absence not refreshed")
 	}
 }
 

@@ -170,11 +170,16 @@ func TestBackupContextSecretVersionNumericMapping(t *testing.T) {
 	}
 }
 
+// The reader pins the discovered SDK runtime and answers each decision through
+// the official Troubleshooter client. A replaced pinned interpreter, a failed
+// or foreign identity observation and cancellation all refuse without partial
+// or private output. (No interpreter process serves decisions any more, so its
+// stderr and exit status are not inputs.)
 func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
-	for _, fault := range []string{"none", "canceled", "warning", "failure", "replacement"} {
+	for _, fault := range []string{"none", "canceled", "provider failure", "identity drift", "replacement"} {
 		t.Run(fault, func(t *testing.T) {
 			// Runtime discovery launches the instrumented Go fixture. Keep its setup
-			// allowance separate from the permission process under test.
+			// allowance separate from the permission request under test.
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
@@ -182,16 +187,13 @@ func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
 			common := commandContext{account: "operator@example.invalid", project: "example-project", projectNumber: "123456789"}
 			p := testIAMContextTarget().Probe
 			row := backupAccessSDKRow(t, common, p, backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED"))
-			python := installBackupAccessSDK(t, c, sdk, []backupAccessSDKFixture{row})
-			if fault == "warning" || fault == "failure" {
-				raw, _ := os.ReadFile(python)
-				raw = append(raw, []byte("printf 'SYNTHETIC_SECRET' >&2\n")...)
-				if fault == "failure" {
-					raw = append(raw, []byte("exit 1\n")...)
-				}
-				if err := os.WriteFile(python, raw, 0700); err != nil {
-					t.Fatal(err)
-				}
+			installBackupAccessSDK(t, c, sdk, []backupAccessSDKFixture{row})
+			switch fault {
+			case "provider failure":
+				// The project identity read that precedes the decision fails.
+				scriptResponse(t, sdk, "projects_describe_example-project", "SYNTHETIC_SECRET", 1)
+			case "identity drift":
+				scriptResponse(t, sdk, "auth_list", `[{"account":"foreign@example.invalid"}]`, 0)
 			}
 			reader, err := c.prepareBackupAccessReader(context.Background(), common)
 			if err != nil {
@@ -199,11 +201,12 @@ func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
 			}
 			reader.request.Timeout = time.Second
 			if fault == "replacement" {
-				if err := os.WriteFile(python+"-replacement", []byte("#!/bin/sh\nprintf '{}'\n"), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Rename(python+"-replacement", python); err != nil {
-					t.Fatal(err)
+				// Replace the pinned interpreter with identical content: only its
+				// file identity changes, which alone must refuse the read.
+				pinned := reader.runtime.python
+				content, err := os.ReadFile(pinned)
+				if err != nil || os.WriteFile(pinned+"-replacement", content, 0700) != nil || os.Rename(pinned+"-replacement", pinned) != nil {
+					t.Fatal("fixture")
 				}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -217,6 +220,13 @@ func TestBackupContextReaderPinsRuntimeAndRefusesProcessFaults(t *testing.T) {
 			}
 			if err != nil && (got != (backupAccessDecision{}) || strings.Contains(fmt.Sprint(err), "SYNTHETIC_SECRET")) {
 				t.Fatal("partial or private output escaped")
+			}
+			log, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
+			if fault == "none" && strings.Count(string(log), "sdk-context") != 1 {
+				t.Fatal("decision not read through the Troubleshooter client")
+			}
+			if fault != "none" && strings.Contains(string(log), "sdk-context") {
+				t.Fatal("refused read reached the Troubleshooter")
 			}
 		})
 	}

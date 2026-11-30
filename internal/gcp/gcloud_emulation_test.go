@@ -1223,6 +1223,13 @@ func (e *gcloudEmulation) register() {
 		}
 		return args
 	}, gcloudItems("items"))
+	e.route(http.MethodGet, "compute.googleapis.com", compute+`/regions/([a-z0-9-]+)/subnetworks`, func(m []string, r *http.Request) []string {
+		args := []string{"compute", "networks", "subnets", "list", "--regions=" + m[2]}
+		if filter := r.URL.Query().Get("filter"); filter != "" {
+			args = append(args, "--filter="+filter)
+		}
+		return args
+	}, gcloudItems("items"))
 	e.route(http.MethodGet, "compute.googleapis.com", compute+`/regions/([a-z0-9-]+)/operations`, func(m []string, r *http.Request) []string {
 		return []string{"compute", "operations", "list", "--regions=" + m[2], "--filter=" + r.URL.Query().Get("filter")}
 	}, gcloudItems("items"))

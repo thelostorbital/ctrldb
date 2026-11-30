@@ -37,14 +37,14 @@ func TestGoogleNATStatusObservation(t *testing.T) {
 				if req.Method != "GET" {
 					t.Fatal("mutation capability")
 				}
-				if strings.HasSuffix(req.URL.Path, "/routers/ctrldb-test-router") {
+				if strings.HasSuffix(req.URL.Path, "/routers/"+routerIncarnation) {
 					return inheritedRoleHTTPResponse(req, `{"nats":`+presentNAT+`}`, 200), nil
 				}
 				if strings.HasSuffix(req.URL.Path, "/routers") {
 					return inheritedRoleHTTPResponse(req, `{"items":`+presentNATOwner+`}`, 200), nil
 				}
 				statusCalls++
-				if !strings.HasSuffix(req.URL.Path, "/routers/ctrldb-test-router/getRouterStatus") || req.URL.Query().Get("fields") != googleNATStatusFields {
+				if !strings.HasSuffix(req.URL.Path, "/routers/"+routerIncarnation+"/getRouterStatus") || req.URL.Query().Get("fields") != googleNATStatusFields {
 					t.Fatal("unsafe status request")
 				}
 				body, status := presentStatus, 200

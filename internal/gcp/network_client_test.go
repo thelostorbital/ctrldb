@@ -449,7 +449,9 @@ func TestNetworkClientReportsMutationObservationOnPartialFailure(t *testing.T) {
 
 	client, fake = testNetworkClient(t, networkFakeStep{stdout: "[]", stderr: "WARNING: partial"})
 	result, err = client.ApplyStep(context.Background(), authorization, intent, resources, target)
-	assertNetworkFailure(t, "diagnostic on observe", err, NetworkFailureProcess, domain.MutationNotOccurred)
+	// gcloud's partial diagnostic is a provider page warning to the official
+	// client: the page is refused as unverifiable output, not retried.
+	assertNetworkFailure(t, "diagnostic on observe", err, NetworkFailureSchema, domain.MutationNotOccurred)
 	if len(result.Created) != 0 || len(fake.calls) != 1 {
 		t.Fatalf("diagnostic result = %#v", result)
 	}

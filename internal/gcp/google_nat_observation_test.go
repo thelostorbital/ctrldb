@@ -49,7 +49,7 @@ func TestGoogleNATObservationAdmission(t *testing.T) {
 					return inheritedRoleHTTPResponse(req, `{"items":`+owner+`}`, 200), nil
 				}
 				calls++
-				if req.Method != "GET" || !strings.HasSuffix(req.URL.Path, "/routers/ctrldb-test-router") {
+				if req.Method != "GET" || !strings.HasSuffix(req.URL.Path, "/routers/"+routerIncarnation) {
 					t.Fatal("unsafe NAT observation")
 				}
 				rows, status := presentNAT, 200

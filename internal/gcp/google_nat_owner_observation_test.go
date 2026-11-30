@@ -41,7 +41,7 @@ func TestGoogleNATOwnerObservation(t *testing.T) {
 				if req.Method != "GET" {
 					t.Fatal("mutation capability")
 				}
-				if strings.HasSuffix(req.URL.Path, "/routers/ctrldb-test-router") {
+				if strings.HasSuffix(req.URL.Path, "/routers/"+routerIncarnation) {
 					return inheritedRoleHTTPResponse(req, `{"nats":`+presentNAT+`}`, 200), nil
 				}
 				owners++

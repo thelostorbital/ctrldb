@@ -92,7 +92,14 @@ func TestNetworkCreationRejectsMalformedSuccessResponse(t *testing.T) {
 		target := networkTarget(t)
 		client, fake := testNetworkClient(t, ok("[]"), ok("[]"), ok("[]"), ok(wire))
 		result, err := client.ApplyStep(context.Background(), networkAuthorization(intent, target.Preflight), intent, networkStepResources(intent.Kind), target)
-		assertNetworkFailure(t, "malformed creation", err, NetworkFailureUnverified, domain.MutationUnknown)
+		// The creation readback admits only an object body; any other body
+		// fails at the transport (process), an unprovable object fails
+		// verification. Either way the outcome stays unknown.
+		kind := NetworkFailureProcess
+		if strings.HasPrefix(wire, "{") || strings.Count(wire, "[{") == 1 && !strings.HasSuffix(wire, "][]") {
+			kind = NetworkFailureUnverified
+		}
+		assertNetworkFailure(t, "malformed creation "+wire, err, kind, domain.MutationUnknown)
 		if len(result.Created) != 0 || len(fake.calls) != 4 {
 			t.Fatalf("unverified ownership: %#v", result)
 		}

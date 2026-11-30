@@ -25,6 +25,13 @@ type nativeNetworkSim struct {
 	created map[string]string
 }
 
+// hasCreated reports whether a simulated insert produced the resource at
+// path (its recorded creation output may be malformed or empty).
+func (sim *nativeNetworkSim) hasCreated(path string) bool {
+	_, ok := sim.created[path]
+	return ok
+}
+
 var nativeNetworkCollections = map[string][]string{
 	"networks": {"networks"}, "subnetworks": {"networks", "subnets"}, "routers": {"routers"}, "firewalls": {"firewall-rules"},
 }
@@ -69,7 +76,10 @@ func simulateNativeNetworkWrite(t *testing.T, req *http.Request, fake *networkFa
 			ID string `json:"id"`
 		}
 		if json.Unmarshal(result.Stdout, &rows) != nil || len(rows) != 1 || json.Unmarshal(rows[0], &row) != nil {
-			return respond(200, `{"name":"operation-sim-malformed","status":"DONE"}`)
+			// The creation readback returns the malformed output unchanged.
+			sim.next++
+			sim.created[req.URL.Path+"/"+body.Name] = string(result.Stdout)
+			return respond(200, fmt.Sprintf(`{"name":"operation-sim-%d","status":"RUNNING"}`, sim.next))
 		}
 		sim.next++
 		sim.created[req.URL.Path+"/"+body.Name] = string(rows[0])
@@ -107,7 +117,7 @@ func simulateNativeNetworkWrite(t *testing.T, req *http.Request, fake *networkFa
 		return respond(200, fmt.Sprintf(`{"name":"operation-sim-%d","targetId":%q,"status":"RUNNING"}`, sim.next, collection))
 	case req.Method == http.MethodGet && strings.HasSuffix(scope, "/operations") && strings.HasPrefix(collection, "operation-sim-"):
 		return respond(200, `{"name":"`+collection+`","status":"DONE"}`)
-	case req.Method == http.MethodGet && sim.created[req.URL.Path] != "" && req.URL.Query().Get("fields") == googleNetworkCreationProjection:
+	case req.Method == http.MethodGet && sim.hasCreated(req.URL.Path) && req.URL.Query().Get("fields") == googleNetworkCreationProjection:
 		return respond(200, sim.created[req.URL.Path])
 	}
 	return nil, false

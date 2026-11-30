@@ -132,19 +132,14 @@ func TestGoogleRouterPendingLegacyAbsence(t *testing.T) {
 	c.googleIdentity = nil
 	scriptResponse(t, sdk, "compute_routers_list", "[]", 0)
 	scriptResponse(t, sdk, "compute_operations_list", "[]", 0)
-	if err := c.readRouterCreationAbsence(context.Background(), commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}, "example-router"); err != nil {
-		t.Fatal("legacy absence changed", err)
+	// The legacy gcloud transport is gone: without the selected official
+	// identity the absence read refuses and never falls back to a command.
+	if err := c.readRouterCreationAbsence(context.Background(), commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}, "example-router"); err == nil {
+		t.Fatal("absence proven without the official identity")
 	}
-	seen := false
 	for _, call := range commandLog(t, sdk) {
-		if strings.Contains(call, "operations list") {
-			seen = true
-			if !strings.Contains(call, "--regions=us-central1") || !strings.Contains(call, "--format=json(id,status)") {
-				t.Fatal("legacy scope changed")
-			}
+		if strings.Contains(call, "routers list") || strings.Contains(call, "operations list") {
+			t.Fatal("legacy transport fallback", call)
 		}
-	}
-	if !seen {
-		t.Fatal("legacy transport omitted")
 	}
 }

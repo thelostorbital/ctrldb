@@ -414,7 +414,8 @@ func TestNetworkClientReportsMutationObservationOnCompensationFailure(t *testing
 
 	client, fake := testNetworkClient(t, networkFakeStep{stdout: "[]", stderr: "WARNING: partial"})
 	_, err := client.CompensateStep(context.Background(), authorization, intent, resources, target, records)
-	assertNetworkFailure(t, "diagnostic", err, NetworkFailureProcess, domain.MutationNotOccurred)
+	// A provider page warning is refused as unverifiable output.
+	assertNetworkFailure(t, "diagnostic", err, NetworkFailureSchema, domain.MutationNotOccurred)
 	assertNoCreate(t, fake.calls)
 }
 

@@ -210,7 +210,7 @@ func TestGoogleRouterObservationParentContinuity(t *testing.T) {
 		if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/getRouterStatus") {
 			return inheritedRoleHTTPResponse(req, presentStatus, 200), nil
 		}
-		if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/routers/ctrldb-test-router") {
+		if req.Method == "GET" && strings.HasSuffix(req.URL.Path, "/routers/"+routerIncarnation) {
 			return inheritedRoleHTTPResponse(req, `{"nats":`+presentNAT+`}`, 200), nil
 		}
 		if req.Method != "GET" || !strings.HasSuffix(req.URL.Path, "/routers") {

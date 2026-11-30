@@ -102,7 +102,7 @@ func (c *ReadClient) ObserveOSLoginProfile(ctx context.Context, account, project
 	var previous []byte
 	var wire osloginProfileWire
 	for pass := 0; pass < 2; pass++ {
-		raw, err := c.run(ctx, "OS Login POSIX profile", globalArguments(common, "compute", "os-login", "describe-profile", "--format=json(name,posixAccounts)"))
+		raw, err := c.readOSLoginProfile(ctx, common)
 		if err != nil {
 			return OSLoginIdentity{}, err
 		}

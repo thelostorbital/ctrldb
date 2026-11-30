@@ -138,6 +138,8 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			bucketCalls := bucketPagesFixture(t, reader, []string{`{"items":[` + googleBucketItem("example-project-ctrldb-state") + `]}`}, nil)
 			secretCalls := secretPagesFixture(t, reader, []string{`{"secrets":[` + googleSecretItem("ctrldb-test-run-secret") + `]}`}, nil)
 			runCalls := runJobPagesFixture(t, reader, []string{`{"items":[` + googleRunJobItem("ctrldb-test-wipe") + `]}`}, nil)
+			executionItem := strings.Replace(terminalExecutionActivity[1:len(terminalExecutionActivity)-1], `"metadata":{`, `"metadata":{"creationTimestamp":"2026-09-09T18:00:00Z",`, 1)
+			executionCalls := runExecutionPagesFixture(t, reader, []string{`{"items":[` + executionItem + `]}`}, nil, "ctrldb-test-wipe")
 			schedulerCalls := schedulerJobPagesFixture(t, reader, []string{`{"jobs":[` + googleSchedulerJobItem("ctrldb-test-wipe-schedule") + `]}`}, nil)
 			projectGuardObserved := false
 			operations := 0
@@ -170,7 +172,7 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			// A legacy project call must fail rather than conceal bad dispatch.
 			scriptResponse(t, sdk, "projects_describe", "", 1)
 			scriptResponseSequence(t, sdk, "compute_operations_list", "[]", "[]", "[]")
-			scriptResponse(t, sdk, "run_jobs_executions_list", terminalExecutionActivity, 0)
+			scriptResponse(t, sdk, "run_jobs_executions_list", "", 1)
 			value, err := client.ObserveBootstrapActivity(context.Background(), validHarnessReadRequest(t))
 			if status == 200 {
 				if err != nil || !value.Sealed() || value.Quiescent != (test.active == "") {
@@ -179,18 +181,21 @@ func TestBootstrapActivityOfficialProjectRead(t *testing.T) {
 			} else if err == nil || value.Sealed() {
 				t.Fatal("failed project read sealed activity")
 			}
-			// Four additional native inventory readers each verify project identity.
-			wantProject, wantOperations := 24, 3
+			// The execution reader also independently verifies project identity.
+			wantProject, wantOperations, wantExecutions := 25, 3, 1
 			if status != 200 {
-				wantProject, wantOperations = 21, 0
+				wantProject, wantOperations, wantExecutions = 21, 0, 0
 			}
 			if !projectGuardObserved || *serviceCalls != 1 || *bucketCalls != 1 || *secretCalls != 1 || *runCalls != 1 || *schedulerCalls != 1 {
 				t.Fatal("native preflight or final project guard missing")
 			}
-			if counts[2] != wantProject || operations != wantOperations {
+			if counts[2] != wantProject || operations != wantOperations || *executionCalls != wantExecutions {
 				t.Fatalf("project calls=%d operations=%d", counts[2], operations)
 			}
 			for _, command := range commandLog(t, sdk) {
+				if strings.HasPrefix(command, "run jobs executions ") {
+					t.Fatal("legacy execution API dispatched")
+				}
 				if strings.HasPrefix(command, "projects describe ") || strings.HasPrefix(command, "services list ") || strings.HasPrefix(command, "compute regions list ") || strings.HasPrefix(command, "compute zones list ") || strings.HasPrefix(command, "compute machine-types list ") || strings.HasPrefix(command, "compute networks list ") || strings.HasPrefix(command, "compute networks subnets list ") || strings.HasPrefix(command, "compute routers list ") || strings.HasPrefix(command, "compute firewall-rules list ") || strings.HasPrefix(command, "compute instances list ") || strings.HasPrefix(command, "compute disks list ") || strings.HasPrefix(command, "compute snapshots list ") || strings.HasPrefix(command, "compute addresses list ") || strings.HasPrefix(command, "compute resource-policies list ") || strings.HasPrefix(command, "compute operations list ") || strings.HasPrefix(command, "iam service-accounts list ") || strings.HasPrefix(command, "iam roles list ") || strings.HasPrefix(command, "storage buckets list ") || strings.HasPrefix(command, "secrets list ") || strings.HasPrefix(command, "run jobs list ") || strings.HasPrefix(command, "scheduler jobs list ") {
 					t.Fatal("legacy project/service API dispatched")
 				}

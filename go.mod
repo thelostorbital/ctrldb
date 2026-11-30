@@ -7,6 +7,7 @@ require (
 	cloud.google.com/go/billing v1.28.0
 	cloud.google.com/go/compute v1.74.0
 	cloud.google.com/go/iam v1.12.0
+	cloud.google.com/go/oslogin v1.18.0
 	cloud.google.com/go/scheduler v1.17.0
 	cloud.google.com/go/secretmanager v1.23.0
 	cloud.google.com/go/serviceusage v1.16.0

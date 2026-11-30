@@ -1,0 +1,1245 @@
+{
+  "sdk": "Installed Google Cloud SDK run/v1 Execution wrapper, List._SortExecutions and resource_printer; synthetic fixtures only",
+  "originalFormat": "json(metadata.name,metadata.namespace,metadata.uid,metadata.generation,metadata.labels,status.observedGeneration,status.runningCount,status.completionTime,status.conditions.type,status.conditions.status)",
+  "correctedFormat": "json(metadata.name,metadata.namespace,metadata.uid,metadata.generation,metadata.labels,status.observedGeneration,status.runningCount,status.completionTime,status.conditions[].type,status.conditions[].status)",
+  "cases": [
+    {
+      "name": "complete",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "unstarted",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {}
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {}
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {}
+        }
+      ]
+    },
+    {
+      "name": "missing_optional",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "observedGeneration": 1
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty_conditions",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": []
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "started_unknown_without_transition",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "Unknown"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "Unknown",
+                "type": "Started"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "unstarted_before_newer_started",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        },
+        {
+          "metadata": {
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {}
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222"
+          },
+          "status": {}
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222"
+          },
+          "status": {}
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "equal_time_name_tie",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-b",
+            "namespace": "example-project",
+            "uid": "33333333-3333-4333-8333-333333333333",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        },
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-b",
+            "namespace": "example-project",
+            "uid": "33333333-3333-4333-8333-333333333333"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-b",
+            "namespace": "example-project",
+            "uid": "33333333-3333-4333-8333-333333333333"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "int64_strings",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": "9223372036854775807",
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": "9223372036854775807",
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 9223372036854775807,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 9223372036854775807,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 9223372036854775807,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 9223372036854775807,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "input": [],
+      "original": [],
+      "expected": []
+    },
+    {
+      "name": "missing_status",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          }
+        }
+      ]
+    },
+    {
+      "name": "unknown_started_order",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        },
+        {
+          "metadata": {
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "Unknown",
+                "lastTransitionTime": "2025-12-31T23:00:00Z"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "Unknown",
+                "type": "Started"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "false_started_order",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "False",
+                "lastTransitionTime": "2025-12-31T23:00:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "False"
+              }
+            ]
+          }
+        },
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "False",
+                "type": "Started"
+              },
+              {
+                "status": "False",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "two_started_order",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        },
+        {
+          "metadata": {
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 1,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:30Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-z",
+            "namespace": "example-project",
+            "uid": "22222222-2222-4222-8222-222222222222"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        },
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 1,
+            "runningCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "stale_generation",
+      "input": [
+        {
+          "metadata": {
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111",
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "creationTimestamp": "2026-01-01T00:00:00Z"
+          },
+          "status": {
+            "observedGeneration": 0,
+            "runningCount": 0,
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "type": "Started",
+                "status": "True",
+                "lastTransitionTime": "2026-01-01T00:01:00Z"
+              },
+              {
+                "type": "Completed",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ],
+      "original": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "observedGeneration": 0,
+            "runningCount": 0
+          }
+        }
+      ],
+      "expected": [
+        {
+          "metadata": {
+            "generation": 1,
+            "labels": {
+              "run.googleapis.com/job": "example-job"
+            },
+            "name": "example-job-a",
+            "namespace": "example-project",
+            "uid": "11111111-1111-4111-8111-111111111111"
+          },
+          "status": {
+            "completionTime": "2026-01-01T00:02:00Z",
+            "conditions": [
+              {
+                "status": "True",
+                "type": "Started"
+              },
+              {
+                "status": "True",
+                "type": "Completed"
+              }
+            ],
+            "observedGeneration": 0,
+            "runningCount": 0
+          }
+        }
+      ]
+    }
+  ]
+}

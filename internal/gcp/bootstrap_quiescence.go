@@ -11,7 +11,7 @@ import (
 )
 
 const bootstrapActivitySchema = "ctrldb.ctrlboard.dev/bootstrap-provider-activity/v1"
-const bootstrapExecutionListFormat = "json(metadata.name,metadata.namespace,metadata.uid,metadata.generation,metadata.labels,status.observedGeneration,status.runningCount,status.completionTime,status.conditions.type,status.conditions.status)"
+const bootstrapExecutionListFormat = "json(metadata.name,metadata.namespace,metadata.uid,metadata.generation,metadata.labels,status.observedGeneration,status.runningCount,status.completionTime,status.conditions[].type,status.conditions[].status)"
 
 // BootstrapProviderActivity is an expiring read-only observation. It describes
 // Compute activity in the explicit global/region/zone scopes and executions of
@@ -81,8 +81,7 @@ func (client *ReadClient) ObserveBootstrapActivity(ctx context.Context, request 
 		evidence = append(evidence, encoded)
 	}
 	job := request.Configuration.WipeRunJob()
-	args := globalArguments(common, "run", "jobs", "executions", "list", "--region="+common.region, "--job="+job, "--format="+bootstrapExecutionListFormat)
-	encoded, err := client.run(ctx, bootstrapActivitySchema, args)
+	encoded, err := client.googleRunExecutions(ctx, common, job)
 	if err != nil {
 		return BootstrapProviderActivity{}, err
 	}

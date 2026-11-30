@@ -63,7 +63,7 @@ func (r *googleIdentityReader) ancestry(ctx context.Context, target googleIdenti
 		return nil, errBackupDeny
 	}
 	// This POST is a single read-only RPC with an empty request. Preserve full
-	// provider order and flatten exactly as the existing gcloud command does.
+	// provider order and flatten exactly as the earlier gcloud command did.
 	result, err := api.Projects.GetAncestry(identity.Project, &resourcemanager.GetAncestryRequest{}).Context(ctx).Do()
 	if err != nil || result == nil || ctx.Err() != nil || len(transport.canonical) == 0 {
 		return nil, errBackupDeny

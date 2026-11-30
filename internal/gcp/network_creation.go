@@ -82,15 +82,14 @@ func (client *NetworkClient) createNetworkResource(ctx context.Context, expected
 		return nil, err
 	}
 	started := client.clock().UTC()
-	// The transport is selected before dispatch. A configured identity uses the
-	// official client, which waits for the insertion as the command did.
+	// The official client dispatches the insertion and waits for it, as the
+	// earlier gcloud command did.
 	var stdout []byte
 	stdout, err = client.googleNetworkMutate(ctx, googleNetworkInsert, expected, "")
 
-	// gcloud emits a creation notice on stderr even with --verbosity=error.
-	// Never parse or expose that text; only bounded structured stdout and the
-	// independently verified operation establish creation. Failed dispatches
-	// remain ambiguous and are never retried here.
+	// Only the bounded structured response and the independently verified
+	// operation establish creation. Failed dispatches remain ambiguous and
+	// are never retried here.
 	if err != nil {
 		return nil, networkMutationError(NetworkFailureProcess, expected.resource.ID+" create", domain.MutationUnknown)
 	}

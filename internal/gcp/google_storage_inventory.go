@@ -79,8 +79,8 @@ func inventoryPage(transport *googleMonitoringReadHTTP, err error) (map[string]a
 	return page, nil
 }
 
-// growthStorage is disk_growth_storage.py under explicit ADC: the bucket
-// identity before and after a bounded live listing of one prefix.
+// growthStorage returns the bucket identity before and after a bounded live
+// listing of one prefix.
 func (r *googleIdentityReader) growthStorage(ctx context.Context, t growthStorageTarget) ([]byte, error) {
 	fail := func() ([]byte, error) { return nil, errGoogleStorageInventory }
 	created, ok := statusNanos(t.CreatedAt)
@@ -311,9 +311,9 @@ func retentionObjectProjection(raw map[string]any, bucket string, soft bool) (ma
 	return result, true
 }
 
-// retentionStorage is retention_storage.py under explicit ADC: the bucket
-// before and after a bounded inventory of every generation (and, when soft
-// deletion is enabled or required, every soft-deleted generation).
+// retentionStorage returns the bucket before and after a bounded inventory of
+// every generation (and, when soft deletion is enabled or required, every
+// soft-deleted generation).
 func (r *googleIdentityReader) retentionStorage(ctx context.Context, t retentionStorageTarget) ([]byte, error) {
 	fail := func() ([]byte, error) { return nil, errGoogleStorageInventory }
 	created, ok := statusNanos(t.CreatedAt)

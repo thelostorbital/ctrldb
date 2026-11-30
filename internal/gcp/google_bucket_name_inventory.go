@@ -14,10 +14,10 @@ import (
 
 const bucketNameInventoryFields = "items(name,generation,projectNumber),nextPageToken,unreachable"
 
-// bucketNameInventory is bucket_name_inventory.py under explicit ADC: every
-// page of the live and soft-deleted project bucket listings under the name
-// prefix must succeed (no partial success, no unreachable locations), and only
-// incarnations with exactly the name are reported.
+// bucketNameInventory requires every page of the live and soft-deleted
+// project bucket listings under the name prefix to succeed (no partial
+// success, no unreachable locations), and reports only incarnations with
+// exactly the name.
 func (r *googleIdentityReader) bucketNameInventory(ctx context.Context, t bucketNameInventoryTarget) ([]byte, error) {
 	fail := func() ([]byte, error) { return nil, errGoogleStorageInventory }
 	if !t.valid() {

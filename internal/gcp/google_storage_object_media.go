@@ -36,7 +36,7 @@ func (t googleObjectMediaTarget) valid() bool {
 }
 
 // readObjectGeneration returns at most limit bytes of one exact generation.
-// It selects the transport before dispatch and never falls back.
+// It uses the official client only and never falls back.
 func (c *ReadClient) readObjectGeneration(ctx context.Context, source string, common commandContext, bucket, object string, generation int64, limit int64) ([]byte, error) {
 	target := googleObjectMediaTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, bucket, object, generation}
 	if ctx == nil || ctx.Err() != nil || !target.valid() || limit <= 0 || limit > readStdoutLimit || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {

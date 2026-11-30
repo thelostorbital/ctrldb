@@ -181,7 +181,8 @@ func projectGoogleZonalBoot(raw []byte, kind googleZonalBootKind) ([]byte, error
 		return nil, errGoogleZonalBoot
 	}
 	encoded := base64.StdEncoding.EncodeToString(fingerprint)
-	// The SDK uses Python encodebytes (76-column wrapping, final newline removed).
+	// Keep the form gcloud's Python encodebytes printed (76-column wrapping,
+	// final newline removed).
 	lines := []string{}
 	for len(encoded) > 76 {
 		lines = append(lines, encoded[:76])

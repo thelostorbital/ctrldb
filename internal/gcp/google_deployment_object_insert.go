@@ -98,8 +98,8 @@ var errGoogleDeploymentObjectCredentials = errors.New("deployment object write c
 // for the fixed field projection, or the closed failure diagnostic with an
 // error when the outcome is unknown. It never retries; the caller journals
 // intent before and the returned bytes after.
-// mutation is the dependency-check kind the legacy transport noted for this
-// object (lock, or control for policy seeds and the audit owner).
+// mutation is the dependency-check kind for this object (lock, or control
+// for policy seeds and the audit owner).
 func (r *googleIdentityReader) insertDeploymentObject(ctx context.Context, data []byte, mutation string) ([]byte, error) {
 	w, err := parseDeploymentObjectWrite(data)
 	if err != nil || ctx == nil || ctx.Err() != nil {

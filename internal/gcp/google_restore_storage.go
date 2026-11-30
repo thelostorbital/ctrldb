@@ -41,8 +41,8 @@ func restoreSummary(item map[string]any) (map[string]any, bool) {
 	return map[string]any{"bucket": bucket, "name": name, "size": size, "crc32c": crc, "generation": generation, "timeCreated": created}, true
 }
 
-// restoreStorage is restore_storage.py through storage/v1 under explicit ADC:
-// it returns the same RestoreStorageV1 reply for one closed target.
+// restoreStorage dispatches one closed target through storage/v1 and returns
+// its RestoreStorageV1 reply.
 func (r *googleIdentityReader) restoreStorage(ctx context.Context, t restoreStorageTarget) ([]byte, error) {
 	fail := func() ([]byte, error) { return nil, errRestoreStorage }
 	if !t.valid() {

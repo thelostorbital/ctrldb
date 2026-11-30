@@ -137,7 +137,7 @@ func (r *googleIdentityReader) selectedProjectRoutes(ctx context.Context, target
 	return raw, nil
 }
 
-// Preserve the installed gcloud filter rewrite, including word-boundary
+// Use the filter form gcloud's rewrite produced, including word-boundary
 // matching. Exact equality would hide extra routes the domain parser rejects.
 func googleSubnetRoutesFilter(network string) string {
 	escaped := strings.ReplaceAll(regexp.QuoteMeta("https://www.googleapis.com/compute/v1/"+network), "-", `\-`)

@@ -168,6 +168,6 @@ func TestGoogleOriginalRouterOperationLegacyFreshness(t *testing.T) {
 	defer cancel()
 	got, err := c.waitOriginalRouterOperation(ctx, submission, "123456789", received.Add(30*time.Second), time.Millisecond)
 	if err != nil || !bytes.Equal(got, done) || strings.Count(strings.Join(commandLog(t, sdk), "\n"), "compute operations describe operation-example") != 2 {
-		t.Fatal("operation polling reused running state", err)
+		t.Fatal("operation polling reused running state", err, bytes.Equal(got, done), string(got), string(done), commandLog(t, sdk))
 	}
 }

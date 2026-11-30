@@ -45,7 +45,13 @@ func (client *NetworkClient) readSelectedNetworkObservation(ctx context.Context,
 	case bootstrap.ResourceFirewall:
 		raw, err = client.googleIdentity.namedFirewalls(bounded, googleNamedFirewallTarget{Identity: target, Name: expected.resource.Name})
 	case bootstrap.ResourceNAT:
-		raw, err = client.googleIdentity.observedNATs(bounded, googleObservedNATTarget{Identity: target, Region: expected.command.region, Name: expected.router})
+		// A NAT is read through its original parent's numeric ID, never a
+		// replaceable router name; router compensation lists its own NATs.
+		router := expected.parentIncarnationID
+		if natsOnly {
+			router = expected.router
+		}
+		raw, err = client.googleIdentity.observedNATs(bounded, googleObservedNATTarget{Identity: target, Region: expected.command.region, Name: router})
 	case bootstrap.ResourceRouter:
 		raw, err = client.googleIdentity.observedRouters(bounded, googleObservedRouterTarget{Identity: target, Region: expected.command.region, Name: expected.resource.Name})
 	case bootstrap.ResourceSubnetwork:

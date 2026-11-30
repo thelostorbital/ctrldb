@@ -38,7 +38,7 @@ type googleNATStatusTarget struct {
 }
 
 func (t googleNATStatusTarget) valid() bool {
-	return accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && networkNamePattern.MatchString(t.Name) && networkRegionPattern.MatchString(t.Region)
+	return accountPattern.MatchString(t.Identity.Account) && iamProjectIDPattern.MatchString(t.Identity.Project) && iamUniqueIDPattern.MatchString(t.Identity.ProjectNumber) && (networkNamePattern.MatchString(t.Name) || validNetworkID(t.Name)) && networkRegionPattern.MatchString(t.Region)
 }
 
 func (t googleNATStatusTarget) path() string {

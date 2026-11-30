@@ -25,9 +25,10 @@ func TestNetworkClientExplicitGoogleCredentials(t *testing.T) {
 	if err != nil || client.googleIdentity == nil || client.googleIdentity.filename != options.GoogleCredentialsFile {
 		t.Fatal("explicit credential selection lost", err)
 	}
+	// There is no other transport: an unselected credential file is refused
+	// rather than falling back to ambient credentials.
 	options.GoogleCredentialsFile = ""
-	client, err = NewNetworkClient(options)
-	if err != nil || client.googleIdentity != nil {
+	if client, err := NewNetworkClient(options); err == nil || client != nil {
 		t.Fatal("implicit credential switch", err)
 	}
 }

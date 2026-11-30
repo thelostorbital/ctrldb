@@ -46,7 +46,7 @@ func (c *ReadClient) observeOriginalNetworkDeletion(ctx context.Context, submiss
 		if ctx.Err() != nil || previous.Before(submission.receivedAt) || !previous.Before(until) {
 			return fail(result)
 		}
-		common, _, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project})
+		common, err := c.readCleanupProjectIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project})
 		if err != nil || common.projectNumber != projectNumber {
 			return fail(result)
 		}

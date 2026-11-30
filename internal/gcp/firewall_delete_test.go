@@ -49,7 +49,7 @@ func TestFirewallCleanupClaimUsesOriginalNumericIdentityAndPersistsOutcome(t *te
 			if !found {
 				t.Fatal("outcome missing from store")
 			}
-			if !strings.Contains(strings.Join(fake.calls[1], " "), "--format=json(id,networkInterfaces[].network)") {
+			if !strings.Contains(strings.Join(fake.calls[1], " "), "--format=json(id,networkInterfaces(network))") {
 				t.Fatal("NIC array projection missing")
 			}
 			if len(fake.calls) < 5 || strings.Join(fake.calls[4][:4], " ") != "compute firewall-rules delete "+iapIncarnation {

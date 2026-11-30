@@ -20,7 +20,7 @@ func (client *NetworkClient) readNATStatusObservation(ctx context.Context, expec
 		return nil, networkError(NetworkFailureProcess, source)
 	}
 	target.ProjectNumber = identity.ProjectNumber
-	raw, err := client.googleIdentity.natStatus(bounded, googleNATStatusTarget{Identity: target, Region: expected.command.region, Name: expected.router})
+	raw, err := client.googleIdentity.natStatus(bounded, googleNATStatusTarget{Identity: target, Region: expected.command.region, Name: expected.parentIncarnationID})
 	if err != nil {
 		var process *googleNATStatusProcessError
 		var read *ReadError

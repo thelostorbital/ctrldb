@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -212,6 +213,10 @@ func scriptedNetworkRead(req *http.Request, fake *networkFake) (*http.Response, 
 	switch {
 	case len(parts) == 3 && parts[1] == "aggregated" && networkAggregatedCommands[last] != nil:
 		args, aggregated = append(append(args, networkAggregatedCommands[last]...), "list"), true
+		// Record the per-item field mask as the legacy list's projection.
+		if m := regexp.MustCompile(`items/\*\(` + last + `\(([^()]*(?:\([^()]*\)[^()]*)*)\)`).FindStringSubmatch(req.URL.Query().Get("fields")); m != nil {
+			args = append(args, "--format=json("+m[1]+")")
+		}
 	case len(parts) >= 2 && parts[len(parts)-2] == "routers" && strings.HasPrefix(req.URL.Query().Get("fields"), "nats("):
 		// A router's NATs are read through the router; the legacy command
 		// listed them.
@@ -228,28 +233,69 @@ func scriptedNetworkRead(req *http.Request, fake *networkFake) (*http.Response, 
 	if filter := req.URL.Query().Get("filter"); filter != "" {
 		args = append(args, "--filter="+filter)
 	}
+	args = append(args, networkRequestScope(parts, list)...)
 	result, err := fake.Run(req.Context(), runner.Request{Arguments: args})
 	if err != nil || result.ExitCode != 0 {
 		return respond(503, `{"error":{"code":503,"message":"scripted failure"}}`)
 	}
-	// A JSON array is the scripted list; anything else, including null,
-	// reaches the client unchanged as a malformed page.
-	var rows []json.RawMessage
-	if (list || aggregated || nats) && json.Unmarshal(result.Stdout, &rows) == nil && rows != nil {
-		if len(rows) == 0 {
-			return respond(200, `{}`)
+	// A JSON array is the scripted list and becomes the page's items, byte
+	// for byte (duplicate keys and size survive); an object in its place
+	// stays an object where the page needs an array. Anything else,
+	// including null, reaches the client unchanged as a malformed page.
+	if list || aggregated || nats {
+		trimmed := strings.TrimSpace(string(result.Stdout))
+		var rows []json.RawMessage
+		isRows := json.Unmarshal(result.Stdout, &rows) == nil && rows != nil
+		if isRows || (strings.HasPrefix(trimmed, "{") && json.Valid(result.Stdout)) {
+			field := "items"
+			if nats {
+				field = "nats"
+			}
+			var page strings.Builder
+			page.WriteString("{")
+			switch {
+			case isRows && len(rows) == 0:
+			case isRows && aggregated:
+				scopes, _ := json.Marshal(aggregatedNetworkRows(last, rows))
+				page.WriteString(`"items":` + string(scopes))
+			default:
+				page.WriteString(`"` + field + `":` + string(result.Stdout))
+			}
+			if result.Stderr.String() != "" {
+				if page.Len() > 1 {
+					page.WriteString(",")
+				}
+				if aggregated {
+					// gcloud warned of a partial aggregated list: the API
+					// names the unreachable scope.
+					page.WriteString(`"unreachables":["zones/us-central1-b"]`)
+				} else {
+					// gcloud printed the page's provider warning.
+					page.WriteString(`"warning":{"code":"UNREACHABLE"}`)
+				}
+			}
+			page.WriteString("}")
+			return respond(200, page.String())
 		}
-		var page any = map[string]any{"items": rows}
-		if nats {
-			page = map[string]any{"nats": rows}
-		}
-		if aggregated {
-			page = map[string]any{"items": aggregatedNetworkRows(last, rows)}
-		}
-		raw, _ := json.Marshal(page)
-		return respond(200, string(raw))
 	}
 	return respond(200, string(result.Stdout))
+}
+
+// networkRequestScope records the region and project a compute request path
+// names, as the legacy command's scope flags did.
+func networkRequestScope(parts []string, list bool) []string {
+	var scope []string
+	for i := 1; i+1 < len(parts); i++ {
+		if parts[i] == "regions" {
+			if list {
+				scope = append(scope, "--regions="+parts[i+1])
+			} else {
+				scope = append(scope, "--region="+parts[i+1])
+			}
+			break
+		}
+	}
+	return append(scope, "--project="+parts[0])
 }
 
 // networkAggregatedCommands names the gcloud list of each aggregated compute

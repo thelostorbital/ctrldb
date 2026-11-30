@@ -61,7 +61,7 @@ func (c *ReadClient) observeNumericSubnetDeletion(ctx context.Context, deletion 
 		if ctx.Err() != nil || previous.Before(deletion.receivedAt) || !previous.Before(until) {
 			return fail(result)
 		}
-		common, _, err := c.readIdentity(ctx, commandContext{account: deletion.target.Account, project: deletion.target.Project, region: deletion.target.Region})
+		common, err := c.readCleanupProjectIdentity(ctx, commandContext{account: deletion.target.Account, project: deletion.target.Project, region: deletion.target.Region})
 		if err != nil || common.projectNumber != projectNumber {
 			return fail(result)
 		}

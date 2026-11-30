@@ -114,13 +114,15 @@ func assertClosedCommandShape(t *testing.T, calls [][]string, kind bootstrap.Int
 				t.Fatalf("command admitted forbidden token %q: %s", forbidden, joined)
 			}
 		}
-		for _, required := range []string{"--account=" + networkTestAccount, "--project=" + networkTestProject, "--quiet", "--verbosity=error"} {
-			if !strings.Contains(joined, " "+required+" ") {
-				t.Fatalf("command lacks %q: %s", required, joined)
-			}
+		// Official-client requests carry the project (and region) in their
+		// path; the identity binding is the selected ADC credential.
+		if !strings.Contains(joined, " --project="+networkTestProject+" ") {
+			t.Fatalf("request lacks the project scope: %s", joined)
 		}
+		// The exhaustive subnet set is an aggregated list and routes are
+		// global; every other regional request names the region.
 		if regional && !strings.Contains(joined, "--region="+networkTestRegion) && !strings.Contains(joined, "--regions="+networkTestRegion) &&
-			!strings.Contains(joined, allSubnetFormat) && !strings.Contains(joined, subnetRoutesFormat) {
+			!strings.HasPrefix(joined, " compute networks subnets list ") && !strings.HasPrefix(joined, " compute routes list ") {
 			t.Fatalf("regional command lacks explicit region: %s", joined)
 		}
 		if call[0] != "compute" {

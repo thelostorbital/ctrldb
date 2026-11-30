@@ -9,6 +9,22 @@ import (
 	"time"
 )
 
+// readCleanupProjectIdentity binds the account and project to the
+// authoritative project number through the official-client identity. The
+// numeric cleanup readers run inside the NetworkClient, which selects only
+// the ADC file and has no SDK runtime to discover.
+func (c *ReadClient) readCleanupProjectIdentity(ctx context.Context, common commandContext) (commandContext, error) {
+	if c == nil || c.googleIdentity == nil || ctx == nil || ctx.Err() != nil {
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: "cleanup project identity"}
+	}
+	identity, err := c.googleIdentity.Read(ctx, googleIdentityTarget{Account: common.account, Project: common.project})
+	if err != nil || identity.Project != common.project || !validNetworkID(identity.ProjectNumber) || ctx.Err() != nil {
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: "cleanup project identity"}
+	}
+	common.projectNumber = identity.ProjectNumber
+	return common, nil
+}
+
 // waitOriginalNetworkDeletionOperation observes only the operation returned
 // directly by the numeric-ID DELETE. It neither repeats deletion nor searches
 // for another operation. DONE is not proof that network or route inventories
@@ -32,7 +48,7 @@ func (c *ReadClient) waitOriginalNetworkDeletionOperation(ctx context.Context, s
 	if previous.Before(submission.receivedAt) || !previous.Before(until) {
 		return fail()
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project})
+	common, err := c.readCleanupProjectIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project})
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}

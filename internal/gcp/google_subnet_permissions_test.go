@@ -212,8 +212,8 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 			}
 			scriptResponseSequence(t, sdk, "compute_networks_describe_2001", parent, parent, parent, afterParent, afterParent, afterParent)
 			scriptResponseSequence(t, sdk, "compute_routes_list", routes, routes, afterRoutes, afterRoutes)
-			inventory := `[{"name":"other","region":"projects/example-project/regions/us-central1","selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/other","ipCidrRange":"10.41.0.0/24","secondaryIpRanges":[{"ipCidrRange":"10.42.0.0/24"}]}]`
-			changed := `[{"name":"other","region":"projects/example-project/regions/us-central1","selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/other","ipCidrRange":"10.41.0.0/24"}]`
+			inventory := `[{"name":"other","region":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1","selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/other","ipCidrRange":"10.41.0.0/24","secondaryIpRanges":[{"ipCidrRange":"10.42.0.0/24"}]}]`
+			changed := `[{"name":"other","region":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1","selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1/subnetworks/other","ipCidrRange":"10.41.0.0/24"}]`
 			if fault == "no secondary" {
 				inventory = changed
 			}
@@ -268,7 +268,7 @@ func TestGoogleSubnetPreparationBracketsAndBinds(t *testing.T) {
 				var err error
 				expected, err = c.observeSubnetPreparation(context.Background(), s.target, until)
 				if err != nil {
-					t.Fatal("legacy preparation baseline", err)
+					t.Fatal("emulated preparation baseline", err, commandLog(t, sdk))
 				}
 				// Both comparisons consume their own complete six-parent/four-route sequence.
 				scriptResponseSequence(t, sdk, "compute_networks_describe_2001", parent, parent, parent, parent, parent, parent, parent, parent, parent, parent, parent, parent)

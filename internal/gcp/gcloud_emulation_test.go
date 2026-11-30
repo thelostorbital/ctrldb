@@ -1250,6 +1250,7 @@ func (e *gcloudEmulation) register() {
 		"subnetworks": {"compute", "networks", "subnets", "list"}, "routers": {"compute", "routers", "list"},
 		"instances": {"compute", "instances", "list"}, "disks": {"compute", "disks", "list"},
 		"addresses": {"compute", "addresses", "list"}, "resourcePolicies": {"compute", "resource-policies", "list"},
+		"forwardingRules": {"compute", "forwarding-rules", "list"},
 	} {
 		e.route(http.MethodGet, "compute.googleapis.com", compute+`/aggregated/`+collection, aggregatedArgv(collection, args), gcloudAggregated(collection))
 	}

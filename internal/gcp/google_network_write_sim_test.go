@@ -59,7 +59,7 @@ func simulateNativeNetworkWrite(t *testing.T, req *http.Request, fake *networkFa
 		if json.Unmarshal(raw, &body) != nil || body.Name == "" {
 			t.Fatal("simulated network insert body", string(raw))
 		}
-		args := append(append([]string{"compute"}, nativeNetworkCollections[collection]...), "create", body.Name)
+		args := append(append(append([]string{"compute"}, nativeNetworkCollections[collection]...), "create", body.Name), networkRequestScope(parts, false)...)
 		result, err := fake.Run(req.Context(), runner.Request{Arguments: args})
 		if err != nil || result.ExitCode != 0 {
 			return respond(503, `{"error":{"code":503,"message":"scripted failure"}}`)
@@ -76,7 +76,7 @@ func simulateNativeNetworkWrite(t *testing.T, req *http.Request, fake *networkFa
 		return respond(200, fmt.Sprintf(`{"name":"operation-sim-%d","targetId":%q,"status":"RUNNING"}`, sim.next, row.ID))
 	case req.Method == http.MethodDelete && len(parts) > 2 && nativeNetworkCollections[parts[len(parts)-2]] != nil:
 		kind := parts[len(parts)-2]
-		args := append(append([]string{"compute"}, nativeNetworkCollections[kind]...), "delete", collection)
+		args := append(append(append([]string{"compute"}, nativeNetworkCollections[kind]...), "delete", collection), networkRequestScope(parts, false)...)
 		result, err := fake.Run(req.Context(), runner.Request{Arguments: args})
 		if err != nil || result.ExitCode != 0 {
 			return respond(503, `{"error":{"code":503,"message":"scripted failure"}}`)
@@ -98,7 +98,7 @@ func simulateNativeNetworkWrite(t *testing.T, req *http.Request, fake *networkFa
 			t.Fatal("simulated NAT patch body", string(raw))
 		}
 		region := parts[len(parts)-3]
-		args := []string{"compute", "routers", "nats", "create", body.NATs[len(body.NATs)-1].Name, "--router=" + collection, "--region=" + region}
+		args := []string{"compute", "routers", "nats", "create", body.NATs[len(body.NATs)-1].Name, "--router=" + collection, "--region=" + region, "--project=" + parts[0]}
 		result, err := fake.Run(req.Context(), runner.Request{Arguments: args})
 		if err != nil || result.ExitCode != 0 {
 			return respond(503, `{"error":{"code":503,"message":"scripted failure"}}`)

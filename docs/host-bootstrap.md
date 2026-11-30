@@ -388,10 +388,10 @@ also does not verify the base-backup archive, all PITR chunks or the DR copy.
 Connecting these object checks to final protection acceptance remains required.
 
 The PITR byte verifier adds an explicit maximum download size to that observation.
-It streams one generation-specific `gcloud storage cat` read through CRC32C and
-SHA256 hashers, discards payload bytes, and checks the object and bucket metadata
-again afterward. Truncation, overflow, checksum mismatch, diagnostics, process
-failure, cancellation or changed metadata returns no verification evidence. The
+It streams one generation-specific Cloud Storage download through the official
+Go client into CRC32C and SHA256 hashers, discards payload bytes, and checks the
+object and bucket metadata again afterward. Truncation, overflow, checksum
+mismatch, request failure, cancellation or changed metadata returns no verification evidence. The
 byte cap does not estimate transfer charges. This verifies one object's stored
 bytes; full backup/DR coverage and isolated restore acceptance remain required.
 

@@ -25,7 +25,7 @@ type BackupTransferObservation struct {
 	ObservedAt          time.Time
 }
 
-// ObserveBackupTransfer uses the pinned SDK and one outer freshness budget.
+// ObserveBackupTransfer uses independent reads within one outer freshness budget.
 // Original creation time must be supplied from durable original-job evidence.
 // As with other bracketed reads, this is not an atomic provider snapshot.
 func (client *ReadClient) ObserveBackupTransfer(ctx context.Context, account string, r BackupConfigurationRequest, name string, originalCreated time.Time, status string) (BackupTransferObservation, error) {
@@ -77,7 +77,7 @@ func (client *ReadClient) observeBackupTransfer(ctx context.Context, account str
 	if started.IsZero() || originalCreated.After(started) || (scheduler != nil && scheduler.at.After(started)) {
 		return BackupTransferObservation{}, errBackupDeny
 	}
-	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
+	ctx, cancel := context.WithTimeout(withFreshReads(ctx), client.evidenceTTL)
 	defer cancel()
 	before, err := client.ObserveBackupConfiguration(ctx, account, r)
 	if err != nil {
@@ -102,7 +102,7 @@ func (client *ReadClient) observeBackupTransfer(ctx context.Context, account str
 	var previousGrant BackupRunGrantObservation
 	var previousAccess string
 	for i := 0; i < 2; i++ {
-		raw, err := client.run(ctx, "BackupTransferJob", globalArguments(common, "transfer", "jobs", "describe", "transferJobs/"+name, "--format=json"))
+		raw, err := client.googleBackupTransferJob(ctx, common, name)
 		if err != nil {
 			return BackupTransferObservation{}, errBackupDeny
 		}

@@ -20,6 +20,8 @@ func TestBackupTransferConnectedObservation(t *testing.T) {
 			// This suite checks provider evidence; allow loaded-host fixture startup.
 			// Dedicated process and expired-evidence tests retain their short deadlines.
 			client, sdk := testReadClient(t, "valid", 30*time.Second)
+			// Paired observations must remain independent with provider reuse enabled.
+			client.reuseIdentities()
 			client.evidenceTTL = 5 * time.Minute
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)

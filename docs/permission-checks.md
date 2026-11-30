@@ -21,13 +21,14 @@ and output arguments. It produces a v7 saved plan whose review retains every
 deferred requirement. Execution still requires fresh step-specific evidence and
 independent approval, state and ownership checks. Live apply remains disabled.
 
-Checks use explicit account and project arguments and refresh credential, SDK and
-API observations. Bootstrap and harness permission queries use the pinned SDK's
-combined allow, deny and principal access boundary evaluation. The returned
+Checks use explicit account and project arguments and refresh the ADC identity,
+pinned gcloud installation and API observations. Bootstrap and harness
+permission queries call Policy Troubleshooter through the official Go client
+and use its combined allow, deny and principal access boundary evaluation. The returned
 principal, permission, resource and condition context must match the requested
 tuple. Missing,
 inconsistent or unknown grants stop proof generation; failed queries never count
-as negative permission proof. Each permission subprocess has a 120-second limit;
+as negative permission proof. Each permission request has a 120-second limit;
 the original five-minute evidence deadline still bounds the whole CLI check.
 These bootstrap queries do not retry automatically. See the
 [Policy Troubleshooter v3beta response reference](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot).
@@ -71,10 +72,9 @@ project-number mapping. Metadata checks before and after the permission matrix
 must agree, within the original evidence deadline. These checks do not read
 payloads, prove a backup is restorable, or authorize mutations.
 
-All fixed SDK Troubleshooter readers in one controller share a quota limiter
+All Troubleshooter readers in one controller process share a quota limiter
 keyed by the requested project. It permits at most 15 HTTP attempts in a rolling
-61-second window, including each matrix member and every retry. Persistent
-workers and fallback processes use the same limiter. Waiting is cancellable
+61-second window, including each matrix member and every retry. Waiting is cancellable
 and counts against the existing command timeout and evidence deadline; it does
 not omit checks or extend their validity. Other controller processes and external
 applications can still consume the project's quota, so provider rejection remains
@@ -86,8 +86,8 @@ share at most five retry waits per invocation (1, 2, 4, 8 and 16 seconds); a
 matrix does not reset this budget for each permission. A provider `Retry-After`
 may lengthen a wait only within the shared 31-second waiting budget; an
 unsupported value or a wait exceeding that budget stops the read. Other failures
-stop immediately. SDK automatic retries stay disabled. Cancellation, subprocess
-timeouts and the original evidence deadline
+stop immediately. Client-library automatic retries stay disabled. Cancellation,
+request timeouts and the original evidence deadline
 still apply, and an incomplete matrix produces no successful evidence. These
 retries do not change project quotas or make insufficient quota capacity adequate
 for a time-bounded permission matrix.

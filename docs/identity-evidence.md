@@ -17,7 +17,8 @@ successful complete inventories, allowing bounded observation of eventual
 consistency without repeating deletion. Failed, malformed or canceled reads do
 not establish cleanup.
 
-Custom-role deletion sends the exact recorded etag through the pinned SDK. A
+Custom-role deletion sends the exact recorded etag through the official IAM Go
+client. A
 conflict or ambiguous response stops the operation without retry. The deletion
 response, independent readback and inventory must agree. This establishes the
 provider's deleted state; it does not prove physical removal of recovery

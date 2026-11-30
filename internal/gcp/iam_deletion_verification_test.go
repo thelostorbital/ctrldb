@@ -59,7 +59,9 @@ func (delayed *iamDelayedDeletionRunner) Run(ctx context.Context, request runner
 		result.StdoutSHA256 = hex.EncodeToString(digest[:])
 	}
 	if delayed.cancel != nil {
-		delayed.cancel()
+		// Cancel while the verifier waits to poll again, after this inventory
+		// has reached the client (the wait is iamDeletionPollInterval).
+		time.AfterFunc(iamDeletionPollInterval/2, delayed.cancel)
 	}
 	return result, err
 }
@@ -81,7 +83,9 @@ func TestIAMRollbackWaitsForDeletionInventoryWithoutRepeatingDelete(t *testing.T
 			defer cancel()
 			switch mode {
 			case "deadline":
-				client.commandTimeout = 30 * time.Millisecond
+				// Expires during the first wait between inventories, after one
+				// complete official-client read.
+				client.commandTimeout = iamDeletionPollInterval * 4 / 5
 			case "cancellation":
 				delayed.cancel = cancel
 			case "read error":
@@ -104,7 +108,9 @@ func TestIAMRollbackWaitsForDeletionInventoryWithoutRepeatingDelete(t *testing.T
 				kind = IAMFailureProcess
 			}
 			if mode == "null inventory" {
-				kind = IAMFailureSchema
+				// The official client's transport refuses a malformed inventory
+				// as a failed provider read.
+				kind = IAMFailureProcess
 			}
 			assertIAMFailure(t, mode, err, kind)
 			if delayed.deleteCalls != 1 || delayed.verificationReads != 1 || len(result.DeletedServiceAccounts) != 0 {

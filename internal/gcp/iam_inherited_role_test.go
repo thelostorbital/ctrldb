@@ -106,8 +106,16 @@ func TestInheritedRoleConnectedReadUsesGlobalScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(log), "--project=") || !strings.HasPrefix(string(log), "iam roles describe roles/owner ") {
-		t.Fatal("incorrect global role invocation")
+	// The identity reads bracketing the role read are project-scoped; the role
+	// read itself is one global predefined-role describe.
+	var roleReads []string
+	for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {
+		if strings.HasPrefix(line, "iam roles ") {
+			roleReads = append(roleReads, line)
+		}
+	}
+	if len(roleReads) != 1 || strings.Contains(roleReads[0], "--project=") || !strings.HasPrefix(roleReads[0], "iam roles describe roles/owner ") {
+		t.Fatal("incorrect global role invocation", roleReads)
 	}
 }
 

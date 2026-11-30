@@ -180,8 +180,9 @@ func TestGoogleReplicationIAMMatrixHashAndFreshness(t *testing.T) {
 			if err != nil || len(probes) != 8 {
 				t.Fatal(err)
 			}
+			// The baseline matrix is read through the emulated provider, which
+			// serves the same recorded decisions to the official client.
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
-			legacyTransport(c)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -206,7 +207,7 @@ func TestGoogleReplicationIAMMatrixHashAndFreshness(t *testing.T) {
 			expected := backupReplicationExpectation{operator: operator, runGrant: enabled}
 			want, err := reader.readBackupReplicationAccess(context.Background(), request, expected)
 			if err != nil {
-				t.Fatal("legacy baseline", err)
+				t.Fatal("emulated baseline", err)
 			}
 			identity, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), strings.ReplaceAll(identityProjectFixture, "123456789", common.projectNumber), 200)
 			c.googleIdentity = identity

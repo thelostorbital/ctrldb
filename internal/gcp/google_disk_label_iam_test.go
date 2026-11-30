@@ -267,7 +267,9 @@ func TestGooglePlannedDiskPermissions(t *testing.T) {
 			if fault == "drift" {
 				labelProgram = "if [ -f \"$CLOUDSDK_CONFIG/label-once\" ]; then printf '%s' '" + diskLabelFixture(t, target, "UNKNOWN_INFO", "GRANTED", "NOT_DENIED", "UNKNOWN_INFO") + "'; else touch \"$CLOUDSDK_CONFIG/label-once\"; printf '%s' '" + labelRaw + "'; fi\n"
 			}
-			program = "#!/bin/sh\ncase \"$6\" in *'\"zone\":'*) \n" + labelProgram + ";;\n*)\n" + strings.TrimPrefix(program, "#!/bin/sh\n") + ";;\nesac\n"
+			// The emulated baseline calls this fixture with the contextual probe
+			// target for the label check and the project request otherwise.
+			program = "#!/bin/sh\ncase \"$6\" in *'\"probe\":'*) \n" + labelProgram + ";;\n*)\n" + strings.TrimPrefix(program, "#!/bin/sh\n") + ";;\nesac\n"
 			if err := os.WriteFile(python, []byte(program), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -276,11 +278,11 @@ func TestGooglePlannedDiskPermissions(t *testing.T) {
 
 			var expected []byte
 			if fault == "boot" || fault == "data" {
-				legacy, err := c.ObservePlannedDiskPermissions(ctx, plan, id, absence, source)
+				baseline, err := c.ObservePlannedDiskPermissions(ctx, plan, id, absence, source)
 				if err != nil {
-					t.Fatal("legacy baseline", err)
+					t.Fatal("emulated baseline", err)
 				}
-				expected = legacy.JSON()
+				expected = baseline.JSON()
 			}
 			user, _ := json.Marshal(map[string]any{"email": target.Account, "verified_email": true})
 			reader, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)

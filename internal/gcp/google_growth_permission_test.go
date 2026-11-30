@@ -40,7 +40,7 @@ func TestGoogleGrowthPermissionPreservesAdmission(t *testing.T) {
 	resource := "projects/" + review.Project + "/zones/" + review.Zone + "/disks/" + review.DataDisk.ID
 	target := sdkIAMContextTarget{Account: review.Account, Project: review.Project, ProjectNumber: review.ProjectNumber, Probe: IAMProbe{StepID: "disk-growth", Principal: review.Account, Permission: "compute.disks.resize", Expected: IAMDecisionGranted, ResourceName: resource, FullResourceName: "//compute.googleapis.com/" + resource, ResourceService: "compute.googleapis.com", ResourceType: "compute.googleapis.com/Disk"}}
 	good := googleContextProvider(t, target, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
-	for _, fault := range []string{"none", "second denied", "second unknown", "second tuple", "second unavailable", "decision drift", "capacity changed", "legacy capacity changed", "expired", "canceled", "approval"} {
+	for _, fault := range []string{"none", "second denied", "second unknown", "second tuple", "second unavailable", "decision drift", "capacity changed", "expired", "canceled", "approval"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _ := hostDiskReadFixture(t)
 			now := review.CreatedAt
@@ -124,18 +124,6 @@ func TestGoogleGrowthPermissionPreservesAdmission(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 			})
 			c.googleIdentity = r
-			if fault == "legacy capacity changed" {
-				c.googleIdentity = nil
-				file := filepath.Join(sdk, "responses", "compute_disks_describe_"+review.DataDisk.ID)
-				original, e := os.ReadFile(file)
-				var wire map[string]any
-				if e != nil || json.Unmarshal(original, &wire) != nil {
-					t.Fatal("disk fixture")
-				}
-				wire["sizeGb"] = "65536"
-				changed := string(growthSourceJSON(t, wire))
-				scriptResponseSequence(t, sdk, "compute_disks_describe_"+review.DataDisk.ID, string(original), string(original), changed)
-			}
 			c.reuseIdentities()
 			a := approval
 			if fault == "approval" {
@@ -151,7 +139,7 @@ func TestGoogleGrowthPermissionPreservesAdmission(t *testing.T) {
 				t.Fatal("unsafe growth permission admitted", err)
 			}
 			wantCalls := 2
-			if fault == "approval" || fault == "legacy capacity changed" {
+			if fault == "approval" {
 				wantCalls = 0
 			}
 			if fault == "capacity changed" {
@@ -161,14 +149,6 @@ func TestGoogleGrowthPermissionPreservesAdmission(t *testing.T) {
 				t.Fatal("fresh observation count", calls, wantCalls)
 			}
 			log := strings.Join(commandLog(t, sdk)[before:], "\n")
-			if fault == "legacy capacity changed" {
-				// This fixture logs identity snapshots and IAM with the same
-				// marker: two capacity identities plus the first permission.
-				if strings.Count(log, "sdk-context") != 3 {
-					t.Fatal("legacy revalidation did not stop before second permission", log)
-				}
-				return
-			}
 			if strings.Contains(log, "sdk-context") || strings.Contains(log, " resize ") || strings.Contains(log, " delete ") || strings.Contains(log, "compute instances describe") || strings.Contains(log, "compute disks describe") {
 				t.Fatal("legacy fallback or mutation")
 			}

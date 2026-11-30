@@ -4,8 +4,10 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -55,85 +57,85 @@ func TestIAMContextBatchRejectsIncompleteOrUnboundMatrix(t *testing.T) {
 		t.Fatal("oversize target admitted")
 	}
 }
-func TestIAMContextBatchProcessBoundary(t *testing.T) {
-	for _, fault := range []string{"none", "duplicate", "canceled", "warning", "failure", "replacement", "timeout", "oversize request", "unknown expectation"} {
+
+// The batch reader dispatches one ordered matrix under one identity bracket.
+// Invalid input and a replaced runtime stop before the provider; a failed or
+// hung row returns no partial evidence and none of the provider's text.
+func TestIAMContextBatchReaderBoundary(t *testing.T) {
+	fastGoogleContextQuota(t)
+	for _, fault := range []string{"none", "duplicate", "canceled", "failure", "replacement", "timeout", "oversize request", "unknown expectation"} {
 		t.Run(fault, func(t *testing.T) {
-			// Runtime discovery launches the instrumented Go fixture. Keep its setup
-			// allowance separate from the permission process under test.
-			c, sdk := testReadClient(t, "valid", 5*time.Second)
-			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			target, probes, rows := batchFixture(t)
-			python := installBackupAccessSDK(t, c, sdk, rows)
-			if fault == "warning" || fault == "failure" || fault == "timeout" {
-				raw, err := os.ReadFile(python)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if fault == "timeout" {
-					raw = []byte(strings.Replace(string(raw), "#!/bin/sh\n", "#!/bin/sh\nsleep 5\n", 1))
-				} else {
-					raw = append(raw, []byte("printf 'SYNTHETIC_SECRET' >&2\n")...)
-					if fault == "failure" {
-						raw = append(raw, []byte("exit 1\n")...)
+			target, probes, _ := batchFixture(t)
+			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), identityProjectFixture, 200)
+			base := r.base
+			calls, identities := 0, 0
+			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "policytroubleshooter.googleapis.com" {
+					if req.URL.Host == "cloudresourcemanager.googleapis.com" {
+						identities++
 					}
+					return base.RoundTrip(req)
 				}
-				if err := os.WriteFile(python, raw, 0700); err != nil {
-					t.Fatal(err)
+				calls++
+				var input struct {
+					Tuple googleContextIAMTuple `json:"accessTuple"`
 				}
-			}
-			reader, err := c.prepareBackupAccessReader(context.Background(), commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber})
-			if err != nil {
-				t.Fatal(err)
-			}
+				if calls > len(target.Probes) || json.NewDecoder(req.Body).Decode(&input) != nil || input.Tuple.Permission != target.Probes[calls-1].Permission {
+					t.Fatal("matrix replay or reorder")
+				}
+				if calls == 2 && fault == "failure" {
+					return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"message":"SYNTHETIC_SECRET"}}`)), Request: req}, nil
+				}
+				if calls == 2 && fault == "timeout" {
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				}
+				single := sdkIAMContextTarget{Account: target.Account, Project: target.Project, ProjectNumber: target.ProjectNumber, Probe: target.Probes[calls-1]}
+				raw := googleContextProvider(t, single, "CAN_ACCESS", "ALLOW_ACCESS_STATE_GRANTED", "DENY_ACCESS_STATE_NOT_DENIED", "PAB_ACCESS_STATE_NOT_ENFORCED")
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
+			})
+			c, runtime, _ := googleSnapshotClientFixture(t, r)
+			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: c.identitySnapshotRequest()}
 			reader.request.Timeout = time.Second
 			if fault == "replacement" {
-				replacement := python + "-new"
-				if os.WriteFile(replacement, []byte("#!/bin/sh\nexit 0\n"), 0700) != nil || os.Rename(replacement, python) != nil {
+				replacement := runtime.python + ".replacement"
+				if os.WriteFile(replacement, []byte("#!/bin/sh\nexit 0\n"), 0700) != nil || os.Rename(replacement, runtime.python) != nil {
 					t.Fatal("replacement fixture")
 				}
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if fault == "canceled" {
+			switch fault {
+			case "canceled":
 				cancel()
-			}
-			if fault == "duplicate" {
+			case "duplicate":
 				probes[1] = probes[0]
-			}
-			if fault == "timeout" {
-				reader.request.Timeout = 100 * time.Millisecond
-			}
-			if fault == "oversize request" {
+			case "timeout":
+				reader.request.Timeout = 250 * time.Millisecond
+			case "oversize request":
 				probes[0].Probe.StepID = strings.Repeat("x", 128<<10)
-			}
-			if fault == "unknown expectation" {
+			case "unknown expectation":
 				probes[0].Expectation = "unknown"
 			}
-			before := len(commandLog(t, sdk))
 			started := time.Now()
 			got, err := reader.readDecisions(ctx, probes)
 			if fault == "none" {
-				if err != nil || len(got) != 2 {
-					t.Fatal("matrix process failed", err)
-				}
-				if strings.Count(strings.Join(commandLog(t, sdk)[before:], "\n"), "sdk-context") != 1 {
-					t.Fatal("matrix did not use exactly one process")
+				if err != nil || len(got) != 2 || calls != 2 || identities != 1 {
+					t.Fatal("matrix did not use one ordered identity bracket", err, calls, identities)
 				}
 			} else {
 				if err == nil || got != nil {
-					t.Fatal("failed process returned evidence")
+					t.Fatal("failed matrix returned evidence")
 				}
 				if strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
 					t.Fatal("provider output leaked")
 				}
 			}
-			if (fault == "duplicate" || fault == "canceled" || fault == "replacement" || fault == "oversize request" || fault == "unknown expectation") && len(commandLog(t, sdk)) != before {
-				t.Fatal("invalid request invoked SDK")
+			if (fault == "duplicate" || fault == "canceled" || fault == "replacement" || fault == "oversize request" || fault == "unknown expectation") && (calls != 0 || identities != 0) {
+				t.Fatal("invalid request reached the provider")
 			}
 			if fault == "timeout" && time.Since(started) > 2*time.Second {
-				t.Fatal("cancellation did not bound the process group")
+				t.Fatal("request timeout did not bound the matrix")
 			}
 		})
 	}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,19 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 	user, _ := json.Marshal(map[string]any{"email": testHumanAccount, "verified_email": true})
 	r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 	base := r.base
+	common := commandContext{account: testHumanAccount, project: testProject}
+	// Every IAM read and write passes through the client's runner as the
+	// equivalent gcloud command, so call records, injected failures and
+	// replacements around a command keep their meaning.
+	read := func(args ...string) (runner.Result, error) {
+		return iamRunnerFor(t, client).Run(context.Background(), runner.Request{Executable: testIAMGcloud, Arguments: globalArguments(common, args...)})
+	}
+	failed := func(req *http.Request, result runner.Result, status int) *http.Response {
+		if strings.Contains(result.Stderr.String(), "NOT_FOUND") {
+			return inheritedRoleHTTPResponse(req, `{}`, 404)
+		}
+		return inheritedRoleHTTPResponse(req, `{"error":{"code":`+strconv.Itoa(status)+`}}`, status)
+	}
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host == "policytroubleshooter.googleapis.com" {
 			return googleIAMSimulatedTroubleshoot(t, client, req)
@@ -130,20 +144,22 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 			if req.Method != "POST" || req.URL.Path != "/v1/projects/"+testProject+":getIamPolicy" || req.URL.Query().Get("fields") != string(projectPolicyBindings) || decodeVersionJSON(raw, &input) != nil || input.Options.Version != 3 {
 				t.Fatal("project policy request changed")
 			}
-			if sim.failCommand == "projects get-iam-policy" {
-				return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+			result, err := read("projects", "get-iam-policy", testProject, iamPolicyFields)
+			if err != nil {
+				return failed(req, result, 403), nil
 			}
-			return inheritedRoleHTTPResponse(req, sim.policyJSON("project"), 200), nil
+			return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
 		}
 		if req.URL.Host == "compute.googleapis.com" && strings.HasSuffix(req.URL.Path, "/getIamPolicy") {
 			parts := strings.Split(req.URL.Path, "/")
 			if req.Method != "GET" || len(parts) != 10 || parts[4] != testProject || parts[5] != "regions" || parts[7] != "subnetworks" || req.URL.RawQuery != "fields=bindings%2Cetag%2Cversion" || (req.Body != nil && req.Body != http.NoBody) {
 				t.Fatal("subnet policy request changed")
 			}
-			if sim.failCommand == "compute networks subnets get-iam-policy" {
-				return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+			result, err := read("compute", "networks", "subnets", "get-iam-policy", parts[8], "--region="+parts[6], iamPolicyFields)
+			if err != nil {
+				return failed(req, result, 403), nil
 			}
-			return inheritedRoleHTTPResponse(req, sim.policyJSON("subnetwork:"+parts[6]+"/"+parts[8]), 200), nil
+			return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
 		}
 		if req.URL.Host != "iam.googleapis.com" {
 			return base.RoundTrip(req)
@@ -154,13 +170,14 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 			if req.URL.Query().Get("fields") != googleIAMAccountPolicyProjection || req.URL.Query().Get("options.requestedPolicyVersion") != "3" || (req.Body != nil && req.Body != http.NoBody) {
 				t.Fatal("account policy request changed")
 			}
-			if sim.failCommand == "iam service-accounts get-iam-policy" {
-				return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+			result, err := read("iam", "service-accounts", "get-iam-policy", email, iamPolicyFields)
+			if err != nil {
+				return failed(req, result, 403), nil
 			}
 			if _, ok := sim.accounts[email]; !ok {
 				return inheritedRoleHTTPResponse(req, `{}`, 404), nil
 			}
-			return inheritedRoleHTTPResponse(req, sim.policyJSON(email), 200), nil
+			return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
 		}
 		if req.Method == "GET" && strings.HasPrefix(req.URL.Path, accountPrefix) {
 			email := strings.TrimPrefix(req.URL.Path, accountPrefix)
@@ -169,14 +186,19 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 				if req.URL.Query().Get("fields") != googleIAMKeysProjection || req.URL.Query().Get("keyTypes") != "USER_MANAGED" {
 					t.Fatal("key projection or filter changed")
 				}
-				if sim.failCommand == "iam service-accounts keys" {
-					return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+				result, err := read("iam", "service-accounts", "keys", "list", "--iam-account="+email, "--managed-by=user", iamKeyFields)
+				if err != nil {
+					return failed(req, result, 403), nil
 				}
 				if _, ok := sim.accounts[email]; !ok {
 					return inheritedRoleHTTPResponse(req, `{}`, 404), nil
 				}
-				rows := make([]iamKeyWire, 0, sim.keys[email])
-				for i := 0; i < sim.keys[email]; i++ {
+				var listed []iamKeyWire
+				if json.Unmarshal(result.Stdout, &listed) != nil {
+					return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
+				}
+				rows := make([]iamKeyWire, 0, len(listed))
+				for range listed {
 					rows = append(rows, iamKeyWire{Name: "projects/" + testProject + "/serviceAccounts/" + email + "/keys/fictional", KeyType: "USER_MANAGED"})
 				}
 				raw, _ := json.Marshal(struct {
@@ -187,18 +209,24 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 			if req.URL.Query().Get("fields") != googleIAMAccountProjection {
 				t.Fatal("account metadata projection changed")
 			}
-			if _, ok := sim.accounts[email]; !ok {
-				return inheritedRoleHTTPResponse(req, `{}`, 404), nil
+			result, err := read("iam", "service-accounts", "describe", email, iamServiceAccountFields)
+			if err != nil {
+				return failed(req, result, 503), nil
 			}
-			return inheritedRoleHTTPResponse(req, sim.serviceAccountJSON(email), 200), nil
+			return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
 		}
 		if req.Method == "GET" && req.URL.Path == "/v1/projects/"+testProject+"/serviceAccounts" {
 			if req.URL.Query().Get("fields") != googleServiceAccountsProjection {
 				t.Fatal("account list projection changed")
 			}
-			rows := make([]serviceAccountWire, 0, len(sim.accounts))
-			for email, id := range sim.accounts {
-				rows = append(rows, serviceAccountWire{Email: email, ProjectID: testProject, UniqueID: id})
+			result, err := read("iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)")
+			if err != nil {
+				return failed(req, result, 503), nil
+			}
+			var rows []serviceAccountWire
+			if json.Unmarshal(result.Stdout, &rows) != nil || rows == nil {
+				// A malformed inventory reaches the client unchanged.
+				return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
 			}
 			sort.Slice(rows, func(i, j int) bool { return rows[i].Email < rows[j].Email })
 			raw, _ := json.Marshal(map[string]any{"accounts": rows})
@@ -208,9 +236,13 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 			if req.URL.Query().Get("showDeleted") != "true" || req.URL.Query().Get("fields") != googleRolesProjection {
 				t.Fatal("role list projection changed")
 			}
-			rows := make([]roleWire, 0, len(sim.roles))
-			for id, role := range sim.roles {
-				rows = append(rows, roleWire{Name: IAMCustomRoleName(testProject, id), Deleted: role.deleted})
+			result, err := read("iam", "roles", "list", "--show-deleted", "--format=json(name,deleted)")
+			if err != nil {
+				return failed(req, result, 503), nil
+			}
+			var rows []roleWire
+			if json.Unmarshal(result.Stdout, &rows) != nil || rows == nil {
+				return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
 			}
 			sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
 			raw, _ := json.Marshal(map[string]any{"roles": rows})
@@ -220,11 +252,11 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 		if req.Method != "GET" || !strings.HasPrefix(req.URL.Path, prefix) {
 			t.Fatal("unexpected capability")
 		}
-		raw, err := sim.roleJSON(strings.TrimPrefix(req.URL.Path, prefix))
+		result, err := read("iam", "roles", "describe", strings.TrimPrefix(req.URL.Path, prefix), iamRoleFields)
 		if err != nil {
-			return inheritedRoleHTTPResponse(req, `{}`, 404), nil
+			return failed(req, result, 503), nil
 		}
-		return inheritedRoleHTTPResponse(req, raw, 200), nil
+		return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
 	})
 	client.googleIdentity = r
 }

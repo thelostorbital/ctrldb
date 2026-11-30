@@ -9,14 +9,21 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 )
 
-// Select the transport before dispatch. Other kinds retain their explicit SDK
-// implementation until their own migration gates pass; failures never fall back.
+// Select the transport before dispatch: a configured Google identity sends
+// every kind through its official Go client. Only the explicit unconfigured
+// mode still runs the SDK program. Failures never fall back.
 func (c *ReadClient) deleteTeardownResource(ctx context.Context, runtime sdkRuntime, target teardownTarget) ([]byte, error) {
 	if c == nil || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) || !target.validDelete() {
 		return nil, errTeardown
 	}
 	if _, compute := teardownComputeScope[target.Kind]; compute && c.googleIdentity != nil {
 		return c.deleteTeardownCompute(ctx, runtime, target)
+	}
+	if _, resource := googleTeardownResourceEndpoints[target.Kind]; resource && c.googleIdentity != nil {
+		return c.deleteTeardownGoogleResource(ctx, runtime, target)
+	}
+	if c.googleIdentity != nil {
+		return nil, errTeardown
 	}
 	return c.boundary.deleteTeardownResource(ctx, runtime, target)
 }

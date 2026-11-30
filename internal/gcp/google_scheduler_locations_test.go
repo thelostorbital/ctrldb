@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -295,12 +294,12 @@ func TestGoogleSchedulerLocationsCapabilityAndAggregateBound(t *testing.T) {
 	}
 }
 
-func TestGoogleSchedulerLocationsNoFallbackAndLegacyParity(t *testing.T) {
+func TestGoogleSchedulerLocationsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 	schedulerLocationPagesFixture(t, r, []string{`{"locations":[` + googleSchedulerLocationItem("us-central1") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
-	got, err := c.googleSchedulerLocations(context.Background(), common)
+	_, err := c.googleSchedulerLocations(context.Background(), common)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,12 +309,13 @@ func TestGoogleSchedulerLocationsNoFallbackAndLegacyParity(t *testing.T) {
 	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "scheduler locations ") {
 		t.Fatal("native fallback")
 	}
+	// Without the official identity the read is refused; there is no legacy path.
 	c.googleIdentity = nil
-	scriptResponse(t, sdk, "scheduler_locations_list", "["+googleSchedulerLocationItem("us-central1")+"]", 0)
-	legacy, err := c.googleSchedulerLocations(context.Background(), common)
-	var a, b []googleSchedulerLocationWire
-	if err != nil || decodeNetworkProviderJSON(got, &a) != nil || decodeNetworkProviderJSON(legacy, &b) != nil || !reflect.DeepEqual(a, b) {
-		t.Fatal("legacy resource identity changed", err)
+	if raw, err := c.googleSchedulerLocations(withFreshReads(context.Background()), common); err == nil || len(raw) != 0 {
+		t.Fatal("read without the official identity", err)
+	}
+	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "scheduler locations ") {
+		t.Fatal("legacy fallback")
 	}
 }
 
@@ -425,87 +425,74 @@ func TestGoogleSchedulerLocationsBackupOrdering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, native := range []bool{true, false} {
-		for _, fault := range []string{"none", "unavailable", "null", "malformed", "duplicate", "denied", "canceled"} {
-			t.Run(map[bool]string{true: "native", false: "legacy"}[native]+"/"+fault, func(t *testing.T) {
-				reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-				c, _, sdk := googleSnapshotClientFixture(t, reader)
-				c.clock = runTestClock
-				if !native {
-					c.googleIdentity = nil
-				}
-				c.reuseIdentities()
-				initial := "[" + googleSchedulerLocationItem(region) + "]"
-				late := initial
-				switch fault {
-				case "unavailable":
-					late = `[{"locationId":"europe-west8"}]`
-				case "null":
-					late = `null`
-				case "malformed":
-					late = `{`
-				case "duplicate":
-					late = "[" + googleSchedulerLocationItem(region) + "," + googleSchedulerLocationItem(region) + "]"
-				}
-				statuses := []int{200, 200}
-				if fault == "denied" {
-					statuses[1] = 403
-				}
-				calls := schedulerLocationPagesFixture(t, reader, []string{`{"locations":` + initial + `}`, `{"locations":` + late + `}`}, statuses)
-				scriptResponseSequence(t, sdk, "scheduler_locations_list", initial, late)
-				if fault == "denied" {
-					scriptResponse(t, sdk, "scheduler_locations_list.2", "sensitive", 23)
-				}
-				jobCalls, base := 0, reader.base
-				reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					if req.URL.Host == "cloudscheduler.googleapis.com" && strings.Contains(req.URL.Path, "/jobs/") {
-						jobCalls++
-						if req.Method != "GET" || req.URL.Query().Get("fields") != googleBackupSchedulerFields {
-							t.Fatal("incorrect scheduler get")
-						}
-						return inheritedRoleHTTPResponse(req, job, 200), nil
+	for _, fault := range []string{"none", "unavailable", "null", "malformed", "duplicate", "denied", "canceled"} {
+		t.Run("native/"+fault, func(t *testing.T) {
+			reader, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c.clock = runTestClock
+			c.reuseIdentities()
+			initial := "[" + googleSchedulerLocationItem(region) + "]"
+			late := initial
+			switch fault {
+			case "unavailable":
+				late = `[{"locationId":"europe-west8"}]`
+			case "null":
+				late = `null`
+			case "malformed":
+				late = `{`
+			case "duplicate":
+				late = "[" + googleSchedulerLocationItem(region) + "," + googleSchedulerLocationItem(region) + "]"
+			}
+			statuses := []int{200, 200}
+			if fault == "denied" {
+				statuses[1] = 403
+			}
+			calls := schedulerLocationPagesFixture(t, reader, []string{`{"locations":` + initial + `}`, `{"locations":` + late + `}`}, statuses)
+			jobCalls, base := 0, reader.base
+			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host == "cloudscheduler.googleapis.com" && strings.Contains(req.URL.Path, "/jobs/") {
+					jobCalls++
+					if req.Method != "GET" || req.URL.Query().Get("fields") != googleBackupSchedulerFields {
+						t.Fatal("incorrect scheduler get")
 					}
-					return base.RoundTrip(req)
-				})
-				scriptResponse(t, sdk, "scheduler_jobs_describe_ctrldb-example", job, 0)
-				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-				first, err := c.readBackupScheduler(context.Background(), common, region, "ctrldb-example", plan, expected)
-				if err != nil || first != want {
-					t.Fatal("initial capability/readback", err)
+					return inheritedRoleHTTPResponse(req, job, 200), nil
 				}
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				if fault == "canceled" {
-					cancel()
-				}
-				got, err := c.readBackupScheduler(withFreshReads(ctx), common, region, "ctrldb-example", plan, expected)
-				if (err == nil) != (fault == "none") || (err == nil && got != want) || (err != nil && got != (BackupSchedulerObservation{})) {
-					t.Fatal("late capability boundary", err)
-				}
-				log := strings.Join(providerCommandLog(t, sdk), "\n")
-				reads := 1
-				if fault == "none" {
-					reads = 2
-				}
-				if (native && (jobCalls != reads || strings.Contains(log, "scheduler jobs describe"))) || (!native && strings.Count(log, "scheduler jobs describe") != reads) {
-					t.Fatal("job read before supported location")
-				}
-				lists := 2
-				if fault == "canceled" {
-					lists = 1
-				}
-				if native && (*calls != lists || strings.Contains(log, "scheduler locations list")) {
-					t.Fatal("fallback/retry", *calls, lists)
-				}
-				if !native && strings.Count(log, "scheduler locations list") != lists {
-					t.Fatal("legacy locations")
-				}
-				for _, verb := range []string{" create ", " update ", " delete ", " run ", " pause ", " resume "} {
-					if strings.Contains(log, verb) {
-						t.Fatal("read gained mutation")
-					}
-				}
+				return base.RoundTrip(req)
 			})
-		}
+			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+			first, err := c.readBackupScheduler(context.Background(), common, region, "ctrldb-example", plan, expected)
+			if err != nil || first != want {
+				t.Fatal("initial capability/readback", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if fault == "canceled" {
+				cancel()
+			}
+			got, err := c.readBackupScheduler(withFreshReads(ctx), common, region, "ctrldb-example", plan, expected)
+			if (err == nil) != (fault == "none") || (err == nil && got != want) || (err != nil && got != (BackupSchedulerObservation{})) {
+				t.Fatal("late capability boundary", err)
+			}
+			log := strings.Join(providerCommandLog(t, sdk), "\n")
+			reads := 1
+			if fault == "none" {
+				reads = 2
+			}
+			if jobCalls != reads || strings.Contains(log, "scheduler jobs describe") {
+				t.Fatal("job read before supported location")
+			}
+			lists := 2
+			if fault == "canceled" {
+				lists = 1
+			}
+			if *calls != lists || strings.Contains(log, "scheduler locations list") {
+				t.Fatal("fallback/retry", *calls, lists)
+			}
+			for _, verb := range []string{" create ", " update ", " delete ", " run ", " pause ", " resume "} {
+				if strings.Contains(log, verb) {
+					t.Fatal("read gained mutation")
+				}
+			}
+		})
 	}
 }

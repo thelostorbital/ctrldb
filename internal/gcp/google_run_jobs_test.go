@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -292,12 +291,12 @@ func TestGoogleRunJobsCapabilityAndAggregateBound(t *testing.T) {
 	}
 }
 
-func TestGoogleRunJobsNoFallbackAndLegacyParity(t *testing.T) {
+func TestGoogleRunJobsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
 	runJobPagesFixture(t, r, []string{`{"items":[` + googleRunJobItem("example-job") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
-	got, err := c.readRunJobs(context.Background(), common)
+	_, err := c.readRunJobs(context.Background(), common)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,11 +306,13 @@ func TestGoogleRunJobsNoFallbackAndLegacyParity(t *testing.T) {
 	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "run jobs ") {
 		t.Fatal("native fallback")
 	}
+	// Without the official identity the read is refused; there is no legacy path.
 	c.googleIdentity = nil
-	scriptResponse(t, sdk, "run_jobs_list", "["+googleRunJobItem("example-job")+"]", 0)
-	legacy, err := c.readRunJobs(context.Background(), common)
-	if err != nil || !reflect.DeepEqual(got, legacy) {
-		t.Fatal("legacy resource identity changed", err)
+	if raw, err := c.readRunJobs(withFreshReads(context.Background()), common); err == nil || len(raw) != 0 {
+		t.Fatal("read without the official identity", err)
+	}
+	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "run jobs ") {
+		t.Fatal("legacy fallback")
 	}
 }
 

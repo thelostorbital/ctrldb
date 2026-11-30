@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -288,12 +287,12 @@ func TestGoogleSecretsCapabilityAndAggregateBound(t *testing.T) {
 	}
 }
 
-func TestGoogleSecretsNoFallbackAndLegacyParity(t *testing.T) {
+func TestGoogleSecretsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 	secretPagesFixture(t, r, []string{`{"secrets":[` + googleSecretItem("ctrldb-test-run-secret") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
-	got, err := c.readSecrets(context.Background(), common)
+	_, err := c.readSecrets(context.Background(), common)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,10 +302,13 @@ func TestGoogleSecretsNoFallbackAndLegacyParity(t *testing.T) {
 	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "secrets list") {
 		t.Fatal("native fallback")
 	}
+	// Without the official identity the read is refused; there is no legacy path.
 	c.googleIdentity = nil
-	legacy, err := c.readSecrets(context.Background(), common)
-	if err != nil || !reflect.DeepEqual(got, legacy) {
-		t.Fatal("legacy resource identity changed", err)
+	if raw, err := c.readSecrets(withFreshReads(context.Background()), common); err == nil || len(raw) != 0 {
+		t.Fatal("read without the official identity", err)
+	}
+	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "secrets list") {
+		t.Fatal("legacy fallback")
 	}
 }
 

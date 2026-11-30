@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -203,7 +202,7 @@ func TestGoogleRunExecutionsNoFallback(t *testing.T) {
 	c, _, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789", region: "us-central1"}
 	runExecutionPagesFixture(t, r, []string{`{}`, `{}`}, []int{200, 403}, "example-job")
-	got, err := c.googleRunExecutions(context.Background(), common, "example-job")
+	_, err := c.googleRunExecutions(context.Background(), common, "example-job")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,11 +212,13 @@ func TestGoogleRunExecutionsNoFallback(t *testing.T) {
 	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "run jobs executions ") {
 		t.Fatal("legacy fallback")
 	}
+	// Without the official identity the read is refused; there is no legacy path.
 	c.googleIdentity = nil
-	scriptResponse(t, sdk, "run_jobs_executions_list", "[]", 0)
-	legacy, err := c.googleRunExecutions(context.Background(), common, "example-job")
-	if err != nil || !reflect.DeepEqual(legacy, got) {
-		t.Fatal("legacy evidence changed", err)
+	if raw, err := c.googleRunExecutions(withFreshReads(context.Background()), common, "example-job"); err == nil || len(raw) != 0 {
+		t.Fatal("read without the official identity", err)
+	}
+	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "run jobs executions ") {
+		t.Fatal("legacy fallback")
 	}
 }
 

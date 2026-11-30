@@ -23,8 +23,9 @@ func TestGoogleRestorePolicyPreservesBindingTargetAndAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only the prior policy depends on the provider observation; the rest of
-	// the prepared target is the same for every admitted observation.
+	// Only the prior policy and the merged body depend on the provider
+	// observation; the rest of the prepared target is the same for every
+	// admitted observation.
 	var baseline []byte
 	for _, fault := range []string{"none", "late etag", "late binding", "malformed", "denied", "identity", "approval", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
@@ -95,8 +96,18 @@ func TestGoogleRestorePolicyPreservesBindingTargetAndAdmission(t *testing.T) {
 				if insert.HostAccess == nil || !bytes.Equal(insert.HostAccess.PriorPolicy, secondLegacy) {
 					t.Fatal("latest policy bytes missing from prepared target")
 				}
+				// The body is the latest prior policy merged with the
+				// requested binding, rendered canonically.
+				_, wanted, err := hostReadMergedPolicy(insert.HostAccess.Project, secondLegacy, insert.HostAccess.Binding)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := iamRenderPolicyDocument(wanted)
+				if err != nil || !bytes.Equal(insert.HostAccess.Body, body) {
+					t.Fatal("prepared policy body is not the canonical merge", err)
+				}
 				stable := *insert.HostAccess
-				stable.PriorPolicy = nil
+				stable.PriorPolicy, stable.Body = nil, nil
 				target, _ = json.Marshal(stable)
 				return create(step, insert)
 			}

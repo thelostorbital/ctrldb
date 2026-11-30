@@ -175,15 +175,11 @@ func TestGoogleBackupWriterAccountStopsBeforeUnsafeKeys(t *testing.T) {
 				return inheritedRoleHTTPResponse(req, string(metadata), http.StatusOK), nil
 			})
 			got, e := c.readBackupConfigurationBucket(context.Background(), commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}, request.Home, request.HomeBucket, request.HomePolicyUID, c.clock().UTC())
+			// Any provider process call would appear in the command log.
+			log := strings.Join(commandLog(t, sdk), "\n")
 			if e == nil || got != (backupConfigurationBucket{}) || calls != 1 || bucketCalls != 1 {
-				log, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
-				t.Fatal("unsafe writer admitted", e, calls, string(log))
+				t.Fatal("unsafe writer admitted", e, calls, log)
 			}
-			data, e := os.ReadFile(filepath.Join(sdk, "commands.log"))
-			if e != nil {
-				t.Fatal(e)
-			}
-			log := string(data)
 			wantKeys := 0
 			if fault == "user key" || fault == "key failure" {
 				wantKeys = 1

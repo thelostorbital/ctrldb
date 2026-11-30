@@ -139,6 +139,41 @@ class LinkTimeTrustTest(unittest.TestCase):
                 self.assertEqual(exit.exception.code, 2)
 
 
+class ThirdPartyNoticesTest(unittest.TestCase):
+    def test_notices_reproduce_each_linked_module_license_in_stable_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            layout = {"goroot": {"LICENSE": b"Go license\n", "PATENTS": b"Go patents\n", "README.md": b"no"},
+                      "zeta": {"LICENSE.txt": b"zeta\n", "license.go": b"package zeta"},
+                      "alpha": {"COPYING": b"alpha\n\n", "NOTICE": b"alpha notice\n", "LICENSE-APACHE": b"apache\n"}}
+            for name, files in layout.items():
+                (root / name).mkdir()
+                for file, data in files.items():
+                    (root / name / file).write_bytes(data)
+            modules = {("example.test/zeta", "v1.0.0"): str(root / "zeta"), ("example.test/alpha", "v0.2.0"): str(root / "alpha")}
+            text = PACKAGE.third_party_notices(("go1.27.3", root / "goroot"), modules).decode()
+            titles = [line for line in text.splitlines() if line.startswith("==> ")]
+            self.assertEqual(titles, ["==> Go standard library go1.27.3 (LICENSE) <==", "==> Go standard library go1.27.3 (PATENTS) <==",
+                                      "==> example.test/alpha v0.2.0 (COPYING) <==", "==> example.test/alpha v0.2.0 (LICENSE-APACHE) <==",
+                                      "==> example.test/alpha v0.2.0 (NOTICE) <==", "==> example.test/zeta v1.0.0 (LICENSE.txt) <=="])
+            self.assertNotIn("package zeta", text)
+            self.assertNotIn(directory, text)
+            self.assertEqual(text, PACKAGE.third_party_notices(("go1.27.3", root / "goroot"), dict(reversed(list(modules.items())))).decode())
+            (root / "zeta" / "LICENSE.txt").unlink()
+            with self.assertRaisesRegex(ValueError, "no license file for example.test/zeta"):
+                PACKAGE.third_party_notices(("go1.27.3", root / "goroot"), modules)
+
+    def test_linked_modules_refuse_replacements_and_missing_sources(self):
+        listing = b"\nexample.test/a\tv1.0.0\t/cache/a\n\nexample.test/a\tv1.0.0\t/cache/a\n"
+        with patch.object(PACKAGE, "command", return_value=listing) as run:
+            self.assertEqual(PACKAGE.linked_modules(Path("."), {}, [("linux/amd64", "./cmd/ctrldb"), ("darwin/arm64", "./cmd/ctrldb")]),
+                             {("example.test/a", "v1.0.0"): "/cache/a"})
+        self.assertEqual(run.call_args_list[1].kwargs["env"], {"GOOS": "darwin", "GOARCH": "arm64"})
+        for bad in (b"example.test/a\tv1.0.0\t/cache/a\treplaced\n", b"example.test/a\tv1.0.0\t\n"):
+            with self.subTest(bad=bad), patch.object(PACKAGE, "command", return_value=bad), self.assertRaises(ValueError):
+                PACKAGE.linked_modules(Path("."), {}, [("linux/amd64", "./cmd/ctrldb")])
+
+
 ASSEMBLER_SPEC = importlib.util.spec_from_file_location("assemble_host_release", SCRIPT.with_name("assemble-host-release.py"))
 ASSEMBLER = importlib.util.module_from_spec(ASSEMBLER_SPEC)
 ASSEMBLER_SPEC.loader.exec_module(ASSEMBLER)

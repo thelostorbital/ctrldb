@@ -17,8 +17,12 @@ The output directory must not already exist. The tool snapshots the repository,
 verifies module-cache contents, and builds from the snapshot with CGO disabled,
 trimmed source paths, and no embedded local VCS paths. It includes:
 
-- Four platform archives containing the binary, license, command documentation,
-  and [incident and recovery procedure](incident-recovery.md).
+- Four platform archives containing the binary, license, `NOTICE`, command
+  documentation, [incident and recovery procedure](incident-recovery.md), and
+  `THIRD_PARTY_NOTICES.txt`.
+- `THIRD_PARTY_NOTICES.txt`, the license and notice files of the Go standard
+  library and of every Go module linked into any shipped binary (CLI and host
+  commands). A linked module without a license file stops the build.
 - An unsigned `linux/amd64` host payload containing `ctrldb-agent`, `ctrldb-run`,
   fixed host scripts, their checksum catalog, and canonical `HostReleaseV1`
   manifest. The bootstrap installer is a separate `linux/amd64` artifact.
@@ -27,7 +31,7 @@ trimmed source paths, and no embedded local VCS paths. It includes:
 - `sbom.cdx.json`, a software bill of materials using
   [CycloneDX 1.6](https://cyclonedx.org/specification/overview/). It lists resolved
   Go modules and the standard library, not binary reachability.
-- `SHA256SUMS`, covering the archives, software bill of materials, and build manifest.
+- `SHA256SUMS`, covering the archives, software bill of materials, notices and build manifest.
 
 The host payload deliberately contains no signature or trusted public key and
 cannot be installed as produced. The installer requires a P-256 signature over

@@ -119,6 +119,45 @@ def linker_flags(version, live_apply=False, release_key=None):
     return "-ldflags=" + " ".join(flags)
 
 
+NOTICE_FILE = re.compile(r"(?:LICEN[CS]E|COPYING|NOTICE|PATENTS)(?:\.(?:md|txt|rst)|-[A-Za-z0-9.-]+)?", re.IGNORECASE)
+
+
+def third_party_notices(stdlib, modules):
+    """Reproduce each linked module's license and notice files, as binary redistribution requires.
+
+    stdlib is (version, directory); modules maps (path, version) to the module directory.
+    """
+    sections = []
+    for title, directory in [("Go standard library " + stdlib[0], stdlib[1])] + \
+            [(path + " " + version, directory) for (path, version), directory in sorted(modules.items())]:
+        files = sorted(item for item in Path(directory).iterdir()
+                       if NOTICE_FILE.fullmatch(item.name) and not item.name.endswith(".go")
+                       and item.is_file() and not item.is_symlink())
+        if not files:
+            raise ValueError("no license file for " + title)
+        for item in files:
+            sections.append(b"==> " + title.encode() + b" (" + item.name.encode() + b") <==\n"
+                            + item.read_bytes().rstrip(b"\n") + b"\n")
+    header = (b"CtrlDB third-party notices\n\nThe license and notice files of the Go standard library and of every\n"
+              b"Go module linked into the CtrlDB binaries of this release, as shipped by each module.\n\n")
+    return header + b"\n".join(sections)
+
+
+def linked_modules(tree, environment, builds):
+    """Modules whose packages are linked into the given (GOOS/GOARCH, ./cmd/name) builds."""
+    modules = {}
+    template = "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{if .Replace}}\treplaced{{end}}{{end}}{{end}}"
+    for target, package in builds:
+        goos, goarch = target.split("/")
+        listing = command(["go", "list", "-deps", "-f", template, package], cwd=tree, env=dict(environment, GOOS=goos, GOARCH=goarch))
+        for line in filter(None, listing.decode().splitlines()):
+            fields = line.split("\t")
+            if len(fields) != 3 or not fields[2]:
+                raise ValueError("linked module is replaced or not in the module cache: " + fields[0])
+            modules[(fields[0], fields[1])] = fields[2]
+    return modules
+
+
 def host_release_entries(version, binaries, scripts):
     """Prepare the exact unsigned HostReleaseV1 payload; never invent trust."""
     if not re.fullmatch(r"0\.[1-9][0-9]?\.([1-9]|10)(-dev)?", version):
@@ -212,14 +251,18 @@ def main():
             parser.error("requested version does not match the source binary")
         if version.get("liveApply") is not args.live_apply:
             parser.error("the source binary's live-apply state does not match --live-apply")
+        goroot = command(["go", "env", "GOROOT"], env=environment).decode().strip()
+        builds = [(target, "./cmd/ctrldb") for target in TARGETS] + [("linux/amd64", "./cmd/" + name) for name in HOST_COMMANDS]
+        notices = third_party_notices((actual_go, goroot), linked_modules(tree, environment, builds))
         for target in TARGETS:
             goos, goarch = target.split("/")
             binary = Path(temporary) / ("ctrldb-" + goos + "-" + goarch)
             command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", cli_flags, "-o", str(binary), "./cmd/ctrldb"],
                     cwd=tree, env=dict(environment, GOOS=goos, GOARCH=goarch))
             members = [("ctrldb", binary.read_bytes(), 0o755)]
-            for name in ("LICENSE", "README.md", "docs/commands.md", "docs/distribution.md", "docs/incident-recovery.md"):
+            for name in ("LICENSE", "NOTICE", "README.md", "docs/commands.md", "docs/distribution.md", "docs/incident-recovery.md"):
                 members.append((name, (tree / name).read_bytes(), 0o644))
+            members.append(("THIRD_PARTY_NOTICES.txt", notices, 0o644))
             artifacts[f"ctrldb_{args.version}_{goos}_{goarch}.tar.gz"] = archive(members, epoch)
         host_binaries = {}
         for name in HOST_COMMANDS:
@@ -236,6 +279,8 @@ def main():
         artifacts[f"ctrldb_{args.version}_host_linux_amd64_unsigned.tar.gz"] = archive(host_entries, epoch)
     artifacts[f"ctrldb_{args.version}_source.tar.gz"] = source
     artifacts["sbom.cdx.json"] = (json.dumps(sbom, sort_keys=True, indent=2) + "\n").encode()
+    # Also covers the host payload and bootstrap, whose fixed file catalogs cannot carry it.
+    artifacts["THIRD_PARTY_NOTICES.txt"] = notices
     manifest = {"schema": "LocalBuildManifestV1", "version": args.version,
                 "classification": "development-only" if args.development else "unsigned-release-candidate",
                 "sourceRevision": revision, "sourceModified": dirty, "sourceArchiveSHA256": source_sha,

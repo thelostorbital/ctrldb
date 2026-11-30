@@ -29,13 +29,18 @@ type growthResizeSDKFixture struct{ Target sdkDiskResizeTarget }
 
 func growthControllerResizeReply(t *testing.T, s *storageFactorySDKState, raw []byte) any {
 	t.Helper()
-	var target sdkDiskResizeTarget
-	if s.GrowthResize == nil || json.Unmarshal(raw, &target) != nil || !target.valid() || slices.Contains(s.Events, "growth-resize") {
+	var request sdkDiskResizeTarget
+	if s.GrowthResize == nil || json.Unmarshal(raw, &request) != nil || slices.Contains(s.Events, "growth-resize") {
 		t.Fatal("invalid or repeated growth resize")
 	}
+	// The Compute request names the disk by numeric ID and carries only the
+	// new size; the reviewed name and old size are bound through the
+	// provider's current disk below.
 	want := s.GrowthResize.Target
-	want.RequestID = target.RequestID
-	if target != want {
+	want.RequestID = request.RequestID
+	target := request
+	target.DiskName, target.OldSizeGiB = want.DiskName, want.OldSizeGiB
+	if !target.valid() || target != want || request.DiskName != "" && request.DiskName != want.DiskName || request.OldSizeGiB != 0 && request.OldSizeGiB != want.OldSizeGiB {
 		t.Fatal("foreign resize target")
 	}
 	path := filepath.Join(s.SDK, "responses", "compute_disks_describe_"+target.DiskID)

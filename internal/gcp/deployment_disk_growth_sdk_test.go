@@ -17,7 +17,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 )
 
-// This fixture changes only SDK provider replies. Storage custody, permission
+// This fixture changes only provider replies. Storage custody, permission
 // evaluation, ownership acquisition and durable journals use production paths.
 func growthControllerStorageSDK(t *testing.T, f growthReviewFixtureInputs) (*ReadClient, sdkRuntime, string) {
 	t.Helper()
@@ -62,6 +62,9 @@ func growthControllerStorageSDK(t *testing.T, f growthReviewFixtureInputs) (*Rea
 		t.Fatal(e)
 	}
 	runtime := installStorageFactorySDK(t, c, sdk, path)
+	// Production always selects explicit ADC: every provider operation uses
+	// its official Go client against this synthetic provider.
+	attachGrowthCompositeGoogle(t, c, path, source.inputs.Account, source.inputs.Project)
 	return c, runtime, path
 }
 

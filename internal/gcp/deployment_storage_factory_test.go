@@ -125,17 +125,8 @@ func TestStorageFactorySDKHelper(t *testing.T) {
 			exit(93)
 		}
 	}
-	if state.Fault == "maintenance-credential-tamper" && !state.MaintenanceTampered {
-		state.MaintenanceTampered = tamperMaintenanceCredentialJournal(t, state.MaintenanceDirectory)
-		if state.MaintenanceTampered {
-			persist()
-		}
-	}
-	if state.Fault == "maintenance-release-tamper" && !state.MaintenanceTampered {
-		state.MaintenanceTampered = tamperCompletedMaintenanceJournal(t, state.MaintenanceDirectory)
-		if state.MaintenanceTampered {
-			persist()
-		}
+	if injectMaintenanceJournalFault(t, &state) {
+		persist()
 	}
 	switch args[3] {
 	case sdkRetentionStorageProgram, sdkGrowthStorageProgram, sdkRestoreStorageProgram, sdkTeardownReadProgram:

@@ -4,7 +4,9 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 )
@@ -25,11 +27,14 @@ import (
 // Each fake fails the test for a request it does not model; neither falls
 // back to the other.
 type growthCompositeGoogle struct {
+	t        *testing.T
+	path     string
 	state    *compositeGoogleFake
 	scripted *gcloudEmulation
 }
 
 func (g *growthCompositeGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
+	g.injectJournalFault()
 	if g.stateRequest(r) {
 		return g.state.RoundTrip(r)
 	}
@@ -61,7 +66,41 @@ func attachGrowthCompositeGoogle(t *testing.T, c *ReadClient, path, account, pro
 		t.Fatal("growth composite without gcloud emulation")
 	}
 	state := attachCompositeGoogle(t, c, path, account, project)
-	c.googleIdentity.base = &growthCompositeGoogle{state: state, scripted: scripted}
+	c.googleIdentity.base = &growthCompositeGoogle{t: t, path: path, state: state, scripted: scripted}
+}
+
+// injectJournalFault applies the scenario's one-time maintenance journal
+// tamper before the next provider request, exactly as the fixture interpreter
+// does before a fixture program: official-client requests are the provider
+// calls the controller makes between journal steps.
+func (g *growthCompositeGoogle) injectJournalFault() {
+	raw, err := os.ReadFile(g.path)
+	var state storageFactorySDKState
+	if err != nil || json.Unmarshal(raw, &state) != nil {
+		g.t.Error("growth composite state unreadable", err)
+		return
+	}
+	if !injectMaintenanceJournalFault(g.t, &state) {
+		return
+	}
+	if raw, err = json.Marshal(state); err != nil || os.WriteFile(g.path, raw, 0600) != nil {
+		g.t.Error("growth composite state not persisted", err)
+	}
+}
+
+// injectMaintenanceJournalFault tampers the maintenance journal named by the
+// scenario fault once, and reports whether state changed.
+func injectMaintenanceJournalFault(t *testing.T, state *storageFactorySDKState) bool {
+	if state.MaintenanceTampered {
+		return false
+	}
+	switch state.Fault {
+	case "maintenance-credential-tamper":
+		state.MaintenanceTampered = tamperMaintenanceCredentialJournal(t, state.MaintenanceDirectory)
+	case "maintenance-release-tamper":
+		state.MaintenanceTampered = tamperCompletedMaintenanceJournal(t, state.MaintenanceDirectory)
+	}
+	return state.MaintenanceTampered
 }
 
 // diagnoseGrowthPreview runs after a refused public growth review. It repeats

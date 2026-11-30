@@ -693,8 +693,8 @@ stale, or mismatched evidence returns exit code 3 without a success document.
 Keep real inventory output private. Ctrl-C cancels active provider reads and
 stops any local `gcloud` process it started.
 
-With `CTRLDB_PROVIDER_TRACE=<new file>` set, every provider call appends one
-JSON line to that file (created with mode 0600 when absent; an existing file
+With `CTRLDB_PROVIDER_TRACE=<new file>` set, each traced call (listed below)
+appends one JSON line to that file (created with mode 0600 when absent; an existing file
 must be a private regular file, not a symlink, and is appended to so plan,
 cost, approval and apply share it): command,
 path (`process` or `google-client`), start time, duration, exit status,

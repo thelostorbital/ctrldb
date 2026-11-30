@@ -49,8 +49,9 @@ type sourcePolicy struct {
 	forbidSecretBuildConstraints bool
 	// allowEmbeddedPython admits //go:embed of .py files. Google API calls
 	// use the official Go clients; local SDK or Python programs are not a
-	// provider transport. Only tests (fixture programs) and the scripts that
-	// run on the database host itself may embed Python.
+	// provider transport. Only tests (fixture programs) and the three host
+	// scripts awaiting an owner decision (volume preparation, filesystem
+	// growth and the first-boot announcement) may embed Python.
 	allowEmbeddedPython bool
 }
 
@@ -1089,7 +1090,7 @@ func policyForSource(relativePath string) sourcePolicy {
 		enforceVerifierBoundary:      !isTest && (strings.HasPrefix(normalized, "internal/verify/") || strings.HasPrefix(normalized, "internal/observation/")),
 		enforceSecretAPISurface:      strings.HasPrefix(normalized, "internal/secret/") && !isTest,
 		forbidSecretBuildConstraints: strings.HasPrefix(normalized, "internal/secret/") && !isTest,
-		allowEmbeddedPython:          isTest || strings.HasPrefix(normalized, "internal/hosttransport/") || normalized == "internal/provision/boot_announcement.go",
+		allowEmbeddedPython:          isTest || pendingHostPython[normalized],
 	}
 	if policy.allowTestInfrastructure {
 		return policy
@@ -1233,6 +1234,15 @@ func isStandardLibraryImport(importPath string) bool {
 }
 
 // embedsPython reports a //go:embed directive naming any .py file or pattern.
+// pendingHostPython lists the only production files that may still embed a
+// Python program. Each runs on the database VM and is listed until its Go
+// replacement is decided; no other file may be added.
+var pendingHostPython = map[string]bool{
+	"internal/hosttransport/volume.go":        true,
+	"internal/hosttransport/volume_growth.go": true,
+	"internal/provision/boot_announcement.go": true,
+}
+
 func embedsPython(comment string) bool {
 	arguments, isEmbed := strings.CutPrefix(comment, "//go:embed")
 	if !isEmbed || (arguments != "" && arguments[0] != ' ' && arguments[0] != '\t') {

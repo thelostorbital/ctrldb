@@ -429,9 +429,16 @@ func useLocalProcessAPI() {
 			source:   "package gcp\nimport _ \"embed\"\n//go:embed fixture.py\nvar fixture string\n",
 		},
 		{
-			name:     "embedded host-side script",
-			filename: "internal/hosttransport/check.go",
-			source:   "package hosttransport\nimport _ \"embed\"\n//go:embed check.py\nvar check string\n",
+			name:     "embedded pending host-side script",
+			filename: "internal/hosttransport/volume.go",
+			source:   "package hosttransport\nimport _ \"embed\"\n//go:embed volume.py\nvar volume string\n",
+		},
+		{
+			name:     "embedded migrated host-side script",
+			filename: "internal/hosttransport/control_read.go",
+			source:   "package hosttransport\nimport _ \"embed\"\n//go:embed control_read.py\nvar program string\n",
+			want:     1,
+			message:  "embedded Python",
 		},
 		{
 			name:     "embedded non-Python data",

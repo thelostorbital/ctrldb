@@ -4,12 +4,8 @@
 package gcp
 
 import (
-	_ "embed"
 	"errors"
 )
-
-//go:embed disk_resize.py
-var diskResizeProgram string
 
 var errDiskResize = errors.New("disk resize refused or outcome unknown; preserve intent and investigate; do not retry")
 

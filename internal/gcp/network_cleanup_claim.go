@@ -29,7 +29,7 @@ type NetworkCleanupResult struct {
 // control store must first verify the original immutable creation records and
 // persist an exact cleanup intent under current continuous lock ownership.
 func (client *NetworkClient) CompensateNetworkClaim(ctx context.Context, claim *control.NetworkCleanupClaim, target NetworkTarget) (NetworkCleanupResult, error) {
-	if ctx == nil || client == nil || client.boundary == nil {
+	if ctx == nil || client == nil || client.googleIdentity == nil {
 		return NetworkCleanupResult{}, networkError(NetworkFailureInvalid, "cleanup client")
 	}
 	record, err := claim.Record()

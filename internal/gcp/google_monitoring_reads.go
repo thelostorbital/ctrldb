@@ -418,23 +418,11 @@ func (r *googleIdentityReader) monitoringPublished(ctx context.Context, t monito
 // Monitoring reads under explicit ADC use the official client; otherwise the
 // legacy embedded programs run. Both return the same closed projection.
 func (c *ReadClient) readMonitoringPublished(ctx context.Context, request runner.Request, runtime sdkRuntime, target monitoringPublishedTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.googleIdentity.monitoringPublished(ctx, target, c.clock().UTC())
-	}
-	out, err := c.boundary.runSDKMonitoringPublished(ctx, request, runtime, target)
-	if err != nil || out.Stderr.String() != "" {
-		return nil, errGoogleMonitoringRead
-	}
-	return out.Stdout, nil
+	return c.googleIdentity.monitoringPublished(ctx, target, c.clock().UTC())
+
 }
 
 func (c *ReadClient) readMonitoringPolicies(ctx context.Context, request runner.Request, runtime sdkRuntime, target monitoringPoliciesTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.googleIdentity.monitoringPolicies(ctx, target)
-	}
-	out, err := c.boundary.runSDKMonitoringPolicies(ctx, request, runtime, target)
-	if err != nil || out.Stderr.String() != "" {
-		return nil, errGoogleMonitoringRead
-	}
-	return out.Stdout, nil
+	return c.googleIdentity.monitoringPolicies(ctx, target)
+
 }

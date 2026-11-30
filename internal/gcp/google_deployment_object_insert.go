@@ -214,25 +214,20 @@ func (t *googleDeploymentObjectHTTP) RoundTrip(req *http.Request) (*http.Respons
 }
 
 // deploymentObjectTransport performs the three closed deployment object
-// uploads. The legacy process boundary and the read client both satisfy it;
-// journals and providers depend only on this single-dispatch contract.
+// uploads; journals and providers depend only on this single-dispatch
+// contract.
 type deploymentObjectTransport interface {
 	insertDeploymentLock(ctx context.Context, runtime sdkRuntime, target sdkDeploymentLockInsertTarget) ([]byte, error)
 	insertDeploymentPolicy(ctx context.Context, runtime sdkRuntime, target sdkDeploymentPolicyInsertTarget, at time.Time) ([]byte, error)
 	insertDeploymentAuditOwner(ctx context.Context, runtime sdkRuntime, target sdkDeploymentAuditOwnerInsertTarget, at time.Time) ([]byte, error)
 }
 
-var _ deploymentObjectTransport = (*processBoundary)(nil)
 var _ deploymentObjectTransport = (*ReadClient)(nil)
 
-// With explicit ADC (the CLI) uploads use the official client; the runtime is
-// then unused. Without it they use the legacy SDK program.
+// Uploads use the official client; the runtime is unused.
 func (c *ReadClient) insertDeploymentLock(ctx context.Context, runtime sdkRuntime, target sdkDeploymentLockInsertTarget) ([]byte, error) {
-	if c == nil || c.boundary == nil {
+	if c == nil || c.googleIdentity == nil {
 		return nil, errDeploymentLockInsert
-	}
-	if c.googleIdentity == nil {
-		return c.boundary.insertDeploymentLock(ctx, runtime, target)
 	}
 	if !target.valid() {
 		return nil, errDeploymentLockInsert
@@ -245,11 +240,8 @@ func (c *ReadClient) insertDeploymentLock(ctx context.Context, runtime sdkRuntim
 }
 
 func (c *ReadClient) insertDeploymentPolicy(ctx context.Context, runtime sdkRuntime, target sdkDeploymentPolicyInsertTarget, at time.Time) ([]byte, error) {
-	if c == nil || c.boundary == nil {
+	if c == nil || c.googleIdentity == nil {
 		return nil, errDeploymentPolicyInsert
-	}
-	if c.googleIdentity == nil {
-		return c.boundary.insertDeploymentPolicy(ctx, runtime, target, at)
 	}
 	data, err := target.requestJSON(at)
 	if err != nil {
@@ -263,11 +255,8 @@ func (c *ReadClient) insertDeploymentPolicy(ctx context.Context, runtime sdkRunt
 }
 
 func (c *ReadClient) insertDeploymentAuditOwner(ctx context.Context, runtime sdkRuntime, target sdkDeploymentAuditOwnerInsertTarget, at time.Time) ([]byte, error) {
-	if c == nil || c.boundary == nil {
+	if c == nil || c.googleIdentity == nil {
 		return nil, errDeploymentAuditOwnerInsert
-	}
-	if c.googleIdentity == nil {
-		return c.boundary.insertDeploymentAuditOwner(ctx, runtime, target, at)
 	}
 	data, err := target.requestJSON(at)
 	if err != nil {
@@ -281,11 +270,9 @@ func (c *ReadClient) insertDeploymentAuditOwner(ctx context.Context, runtime sdk
 }
 
 // transportBoundary is the process boundary a write was bound to, so the
-// readback can require the same client (legacy boundary or read client).
+// readback can require the same read client.
 func transportBoundary(transport deploymentObjectTransport) *processBoundary {
 	switch t := transport.(type) {
-	case *processBoundary:
-		return t
 	case *ReadClient:
 		if t != nil {
 			return t.boundary

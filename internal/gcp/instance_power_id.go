@@ -3,12 +3,8 @@
 package gcp
 
 import (
-	_ "embed"
 	"errors"
 )
-
-//go:embed instance_power_id.py
-var instancePowerIDProgram string
 
 var errInstancePowerID = errors.New("numeric VM power change outcome unknown; preserve the original response and investigate before retrying")
 

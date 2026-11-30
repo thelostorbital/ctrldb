@@ -202,13 +202,9 @@ func (p *approvedPrivateNetwork) InsertRouter(ctx context.Context, r provision.N
 		return nil, errRouterInsert
 	}
 	p.phase, p.stage = "router-sent", "router insert"
-	if read := p.owner.store.read; read.googleIdentity != nil {
-		raw, err = read.googleIdentity.insertRouter(ctx, p.routerTarget)
-		if err != nil {
-			err = errRouterInsert
-		}
-	} else {
-		raw, err = read.boundary.insertProvisionedRouter(ctx, p.owner.store.runtime, p.routerTarget)
+	raw, err = p.owner.store.read.googleIdentity.insertRouter(ctx, p.routerTarget)
+	if err != nil {
+		err = errRouterInsert
 	}
 	p.routerResponse = bytes.Clone(raw)
 	return raw, err

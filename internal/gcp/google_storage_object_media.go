@@ -38,10 +38,6 @@ func (t googleObjectMediaTarget) valid() bool {
 // readObjectGeneration returns at most limit bytes of one exact generation.
 // It selects the transport before dispatch and never falls back.
 func (c *ReadClient) readObjectGeneration(ctx context.Context, source string, common commandContext, bucket, object string, generation int64, limit int64) ([]byte, error) {
-	if c.googleIdentity == nil {
-		pinned := objectURL(bucket, object) + "#" + strconv.FormatInt(generation, 10)
-		return c.run(ctx, source, globalArguments(common, "storage", "cat", pinned))
-	}
 	target := googleObjectMediaTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, bucket, object, generation}
 	if ctx == nil || ctx.Err() != nil || !target.valid() || limit <= 0 || limit > readStdoutLimit || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errGoogleObjectMedia
@@ -58,9 +54,6 @@ func (c *ReadClient) readObjectGeneration(ctx context.Context, source string, co
 // hashBackupObject streams one exact generation into the size- and
 // CRC32C-checked hasher without retaining the content.
 func (c *ReadClient) hashBackupObject(ctx context.Context, target backupObjectReadTarget, timeout time.Duration) (backupObjectDigest, error) {
-	if c.googleIdentity == nil {
-		return c.boundary.hashBackupObject(ctx, target, timeout)
-	}
 	generation, err := strconv.ParseInt(target.generation, 10, 64)
 	media := googleObjectMediaTarget{googleIdentityTarget{Account: target.account, Project: target.project}, target.bucket, target.object, generation}
 	if ctx == nil || ctx.Err() != nil || err != nil || !target.valid() || !media.valid() || timeout <= 0 || timeout > storageStepTimeout {

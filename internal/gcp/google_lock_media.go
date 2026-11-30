@@ -78,11 +78,6 @@ func (c *ReadClient) readDeploymentLockMedia(ctx context.Context, runtime sdkRun
 	if runner.ValidateRequest(request) != nil || err != nil || request.Executable != c.boundary.configuredExecutable || !equalStrings(environment, c.boundary.environment) {
 		return nil, errDeploymentLockInsert
 	}
-	if c.googleIdentity == nil {
-		common := commandContext{account: target.Identity.Account, project: target.Identity.Project}
-		pinned := objectURL(target.Bucket, target.Object) + "#" + strconv.FormatInt(target.Generation, 10)
-		return c.run(ctx, "DeploymentLockPinnedReadV1", globalArguments(common, "storage", "cat", pinned))
-	}
 	if c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errDeploymentLockInsert
 	}

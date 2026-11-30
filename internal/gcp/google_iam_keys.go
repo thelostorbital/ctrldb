@@ -27,9 +27,6 @@ const googleIAMKeysProjection = "keys(name,keyType)"
 // Read only user-managed key metadata after the account identity and disabled
 // checks. Keep the existing key parser and rejection outside the transport.
 func (client *IAMClient) readAccountKeysDocument(ctx context.Context, common commandContext, email string) ([]byte, error) {
-	if client.googleIdentity == nil {
-		return client.run(ctx, iamServiceAccountKeysArguments(common, email), true)
-	}
 	target := googleIAMAccountTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Email: email}
 	if ctx == nil || ctx.Err() != nil || !target.valid() || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return nil, iamError(IAMFailureInvalid, iamSchemaServiceAccountKeys)

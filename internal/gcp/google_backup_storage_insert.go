@@ -56,6 +56,7 @@ func (r *googleIdentityReader) insertBackupStorage(ctx context.Context, target s
 		if decodeReviewedBody(target.Body, &key) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		return crmCall("cloudresourcemanager.googleapis.com", "/v3/tagKeys", func(api *crm.Service) error {
 			_, err := api.TagKeys.Create(&key).Context(ctx).Do()
 			return err
@@ -65,6 +66,7 @@ func (r *googleIdentityReader) insertBackupStorage(ctx context.Context, target s
 		if decodeReviewedBody(target.Body, &value) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		return crmCall("cloudresourcemanager.googleapis.com", "/v3/tagValues", func(api *crm.Service) error {
 			_, err := api.TagValues.Create(&value).Context(ctx).Do()
 			return err
@@ -77,6 +79,7 @@ func (r *googleIdentityReader) insertBackupStorage(ctx context.Context, target s
 		if !runRegionPattern.MatchString(region) || decodeReviewedBody(target.Body, &binding) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		return crmCall(region+"-cloudresourcemanager.googleapis.com", "/v3/tagBindings", func(api *crm.Service) error {
 			_, err := api.TagBindings.Create(&binding).Context(ctx).Do()
 			return err
@@ -86,6 +89,7 @@ func (r *googleIdentityReader) insertBackupStorage(ctx context.Context, target s
 		if decodeReviewedBody(target.Body, &bucket) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		return storageCall(http.MethodPost, "/storage/v1/b", func(api *storage.Service) error {
 			_, err := api.Buckets.Insert(target.Project, &bucket).EnableObjectRetention(false).Fields(googleapi.Field(backupBucketInsertFields)).Context(ctx).Do()
 			return err
@@ -95,6 +99,7 @@ func (r *googleIdentityReader) insertBackupStorage(ctx context.Context, target s
 		if decodeReviewedBody(target.Body, &policy) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		return storageCall(http.MethodPut, "/storage/v1/b/"+target.Bucket+"/iam", func(api *storage.Service) error {
 			_, err := api.Buckets.SetIamPolicy(target.Bucket, &policy).Context(ctx).Do()
 			return err
@@ -104,6 +109,7 @@ func (r *googleIdentityReader) insertBackupStorage(ctx context.Context, target s
 		if decodeReviewedBody(target.Body, &policy) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		// The attachment point stays percent-encoded inside the path, as the
 		// legacy client sent it (%2F travels as %252F).
 		path := "/v2/" + strings.ReplaceAll(target.Parent, "%", "%25")

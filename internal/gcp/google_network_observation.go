@@ -24,10 +24,7 @@ func (client *NetworkClient) readSelectedNetworkObservation(ctx context.Context,
 		return nil, networkError(NetworkFailureProcess, source)
 	}
 	if client.googleIdentity == nil || (expected.resource.Kind != bootstrap.ResourceNetwork && expected.resource.Kind != bootstrap.ResourceSubnetwork && expected.resource.Kind != bootstrap.ResourceRouter && expected.resource.Kind != bootstrap.ResourceNAT && expected.resource.Kind != bootstrap.ResourceFirewall) {
-		if natsOnly {
-			return client.run(ctx, natObserveArguments(expected.command, expected.router), source)
-		}
-		return client.run(ctx, expected.observeArguments(), source)
+		return nil, networkError(NetworkFailureProcess, source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()

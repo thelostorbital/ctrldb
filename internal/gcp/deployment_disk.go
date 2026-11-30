@@ -160,14 +160,11 @@ func (p *approvedPrivateNetwork) InsertDisk(ctx context.Context, r provision.Dis
 		return nil, errDiskInsert
 	}
 	p.phase, p.stage = r.ResourceID+"-sent", r.ResourceID+" insert"
-	if c.googleIdentity != nil {
-		raw, err = c.googleIdentity.insertDisk(ctx, s.target)
-		if err != nil {
-			err = errDiskInsert
-		}
-	} else {
-		raw, err = c.boundary.insertProvisionedDisk(ctx, p.owner.store.runtime, s.target)
+	raw, err = c.googleIdentity.insertDisk(ctx, s.target)
+	if err != nil {
+		err = errDiskInsert
 	}
+
 	s.response = bytes.Clone(raw)
 	return raw, err
 }

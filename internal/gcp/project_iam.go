@@ -4,14 +4,10 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 	"time"
 )
-
-//go:embed project_iam.py
-var sdkProjectIAMProgram string
 
 // ProjectIAMRequest checks the selected account on the project itself. It does
 // not assert equivalent access to any existing or future child resource.
@@ -143,11 +139,6 @@ func (c *ReadClient) ObserveProjectIAM(ctx context.Context, r ProjectIAMRequest)
 	if err != nil {
 		return ProjectIAMObservation{}, err
 	}
-	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return ProjectIAMObservation{}, projectIAMError(ReadFailureProcess)
-	}
 	var decision projectIAMDecision
 	previous := started
 	for i := 0; i < 2; i++ {
@@ -158,13 +149,10 @@ func (c *ReadClient) ObserveProjectIAM(ctx context.Context, r ProjectIAMRequest)
 		previous = at
 		var result runner.Result
 		var err error
-		if c.googleIdentity != nil {
-			bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
-			result.Stdout, err = c.googleIdentity.projectIAM(bounded, r, common.projectNumber)
-			cancel()
-		} else {
-			result, err = c.boundary.runSDKProjectIAM(ctx, request, runtime, r)
-		}
+		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+		result.Stdout, err = c.googleIdentity.projectIAM(bounded, r, common.projectNumber)
+		cancel()
+
 		if err != nil || result.Stderr.String() != "" {
 			return ProjectIAMObservation{}, projectIAMError(ReadFailureProcess)
 		}

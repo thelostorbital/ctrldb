@@ -18,6 +18,7 @@ func (r *googleIdentityReader) insertIdentity(ctx context.Context, target sdkIde
 	if !target.valid() || decodeReviewedBody(target.Body, &request) != nil {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", target.Body)
 	return r.singleDispatchWrite(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
 		http.MethodPost, "iam.googleapis.com", "/v1/projects/"+target.Project+"/serviceAccounts", "IdentityInsertFailureV1", "identity",
 		func(hc *http.Client, logger *slog.Logger) error {

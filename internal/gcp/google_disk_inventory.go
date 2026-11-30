@@ -35,9 +35,6 @@ func (c *ReadClient) readCompleteDiskInventory(ctx context.Context, common comma
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "numeric disk deletion project inventory", globalArguments(common, "compute", "disks", "list", "--format=json(id,name,zone)"))
-	}
 	return c.googleIdentity.diskInventory(bounded, target)
 }
 

@@ -3,17 +3,12 @@
 package gcp
 
 import (
-	"context"
-	_ "embed"
 	"encoding/json"
 	"regexp"
 	"strings"
 
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
-
-//go:embed iam_context.py
-var sdkIAMContextProgram string
 
 const iamContextFields = "--format=json(accessTuple,overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState,pabPolicyExplanation.principalAccessBoundaryAccessState)"
 const iamContextSchema = "gcloud-560/policytroubleshooter-iam-v3beta"
@@ -95,48 +90,6 @@ func (t sdkIAMContextTarget) valid() bool {
 	return found && ok && canonical == p.ResourceName && p.FullResourceName == "//secretmanager.googleapis.com/"+parent
 }
 
-func iamContextArguments(common commandContext, probe IAMProbe) iamCommand {
-	return iamCommand{iamContextSchema, globalArguments(common, "policy-intelligence", "troubleshoot-policy", "iam", probe.FullResourceName,
-		"--principal-email="+probe.Principal, "--permission="+probe.Permission, "--resource-name="+probe.ResourceName,
-		"--resource-type="+probe.ResourceType, "--resource-service="+probe.ResourceService, iamContextFields), nil}
-}
-
-func isSDKIAMContext(args []string) bool {
-	return len(args) >= 3 && equalStrings(args[:3], []string{"policy-intelligence", "troubleshoot-policy", "iam"})
-}
-
-func parseSDKIAMContext(args []string) (sdkIAMContextTarget, error) {
-	fail := func() (sdkIAMContextTarget, error) {
-		return sdkIAMContextTarget{}, iamError(IAMFailureInvalid, "contextual permission target")
-	}
-	if len(args) != 14 || !isSDKIAMContext(args) {
-		return fail()
-	}
-	values := map[string]string{}
-	for _, arg := range args[4:] {
-		key, value, _ := strings.Cut(arg, "=")
-		if _, exists := values[key]; exists {
-			return fail()
-		}
-		values[key] = value
-	}
-	quiet, ok := values["--quiet"]
-	if !ok || quiet != "" || values["--verbosity"] != "error" || values["--format"] != strings.TrimPrefix(iamContextFields, "--format=") {
-		return fail()
-	}
-	target := sdkIAMContextTarget{Account: values["--account"], Project: values["--project"], Probe: IAMProbe{
-		Principal: values["--principal-email"], Permission: values["--permission"], FullResourceName: args[3],
-		ResourceName: values["--resource-name"], ResourceType: values["--resource-type"], ResourceService: values["--resource-service"],
-	}}
-	for _, key := range []string{"--quiet", "--verbosity", "--format", "--account", "--project", "--principal-email", "--permission", "--resource-name", "--resource-type", "--resource-service"} {
-		delete(values, key)
-	}
-	if len(values) != 0 || !target.valid() {
-		return fail()
-	}
-	return target, nil
-}
-
 func parseIAMContextWire(raw []byte, target sdkIAMContextTarget) (diskLabelIAMWire, error) {
 	fail := func() (diskLabelIAMWire, error) { return diskLabelIAMWire{}, errIAMParse }
 	var wire diskLabelIAMWire
@@ -175,23 +128,4 @@ func parseIAMContext(raw []byte, target sdkIAMContextTarget) (IAMDecision, error
 		return IAMDecisionUnknownInfoDenied, nil
 	}
 	return "", errIAMParse
-}
-
-// Keep the first interpreter identity throughout a permission proof. A changed
-// runtime must fail; rediscovery must not silently admit its replacement.
-func (b *iamSDKBoundary) prepareIAMContext(ctx context.Context) error {
-	b.runtime.mutex.Lock()
-	defer b.runtime.mutex.Unlock()
-	if b.runtime.runtime.root != "" {
-		if !b.runtime.runtime.matches(b.runtime.process) {
-			return iamError(IAMFailureProcess, "permission interpreter changed")
-		}
-		return nil
-	}
-	runtime, err := discoverSDKRuntime(ctx, b.runtime.process, b.runtime.request)
-	if err != nil {
-		return err
-	}
-	b.runtime.runtime = runtime
-	return nil
 }

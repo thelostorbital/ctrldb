@@ -16,7 +16,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 const (
@@ -119,18 +118,11 @@ func runMutationError(err error, fallbackKind RunFailureKind, fallbackSource str
 // account and one project at construction; no operation may name another.
 type RunClientOptions struct {
 	// GoogleMetadataIdentity selects official Go clients acting as the
-	// workload's attached service account (the Cloud Run wipe job). It
-	// requires no gcloud executable; SDK-only operations are refused.
+	// workload's attached service account (the Cloud Run wipe job).
 	GoogleMetadataIdentity bool
-	// GoogleCredentialsFile selects official Go clients acting through the
-	// explicit ADC file (the bootstrap). An empty path keeps the SDK command,
-	// selected before dispatch and never on failure.
+	// GoogleCredentialsFile is the required explicit ADC file the official
+	// clients act through. There is no legacy transport and no fallback.
 	GoogleCredentialsFile string
-	GcloudPath            string
-	SearchPath            string
-	Home                  string
-	CloudSDKConfig        string
-	Locale                string
 	Account               string
 	Project               string
 	CommandTimeout        time.Duration
@@ -141,9 +133,6 @@ type RunClientOptions struct {
 // It has no generic command method or name-only wipe deletion capability.
 type RunClient struct {
 	googleIdentity *googleIdentityReader
-	boundary       runner.Runner
-	executable     string
-	environment    []runner.EnvironmentVariable
 	account        string
 	project        string
 	commandTimeout time.Duration
@@ -156,47 +145,24 @@ func NewRunClient(options RunClientOptions) (*RunClient, error) {
 	if options.CommandTimeout <= 0 || options.CommandTimeout > runCommandTimeout || options.Clock == nil {
 		return nil, runError(RunFailureInvalid, "client options")
 	}
-	if !options.GoogleMetadataIdentity && options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
-		return nil, runError(RunFailureInvalid, "client options")
-	}
 	if !accountPattern.MatchString(options.Account) || !runProjectPattern.MatchString(options.Project) {
 		return nil, runError(RunFailureInvalid, "client identity")
 	}
+	identity := newGoogleMetadataIdentityReader()
 	if options.GoogleMetadataIdentity {
-		if options.GcloudPath != "" || options.GoogleCredentialsFile != "" {
+		if options.GoogleCredentialsFile != "" {
 			return nil, runError(RunFailureInvalid, "client options")
 		}
-		return &RunClient{
-			googleIdentity: newGoogleMetadataIdentityReader(),
-			account:        options.Account, project: options.Project,
-			commandTimeout: options.CommandTimeout, clock: options.Clock,
-		}, nil
-	}
-	environment := []runner.EnvironmentVariable{
-		{Name: "PATH", Value: options.SearchPath},
-		{Name: "HOME", Value: options.Home},
-		{Name: "CLOUDSDK_CONFIG", Value: options.CloudSDKConfig},
-		{Name: "CLOUDSDK_CORE_DISABLE_PROMPTS", Value: "1"},
-		{Name: "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING", Value: "1"},
-		{Name: "NO_COLOR", Value: "1"},
-		{Name: "LC_ALL", Value: options.Locale},
-	}
-	boundary, err := newProcessBoundary(options.GcloudPath, environment)
-	if err != nil {
-		return nil, runError(RunFailureInvalid, "process boundary")
-	}
-	var identity *googleIdentityReader
-	if options.GoogleCredentialsFile != "" {
+	} else {
+		// Every operation uses the official clients; an explicit ADC file
+		// (or the metadata identity) is required.
 		if !filepath.IsAbs(options.GoogleCredentialsFile) {
 			return nil, runError(RunFailureInvalid, "Google credentials selection")
 		}
 		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
 	}
 	return &RunClient{
-		googleIdentity: identity,
-		boundary:       boundary, executable: options.GcloudPath,
-		environment: append([]runner.EnvironmentVariable(nil), environment...),
-		account:     options.Account, project: options.Project,
+		googleIdentity: identity, account: options.Account, project: options.Project,
 		commandTimeout: options.CommandTimeout, clock: options.Clock,
 	}, nil
 }
@@ -321,28 +287,6 @@ func (client *RunClient) revalidateAuthorization(authorization RunMutationAuthor
 	return nil
 }
 
-func (client *RunClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {
-	if client == nil || ctx == nil {
-		return nil, runError(RunFailureInvalid, source)
-	}
-	// Selected Go credentials never reach the SDK, not even on failure.
-	if client.googleIdentity != nil || client.boundary == nil {
-		return nil, runError(RunFailureInvalid, source)
-	}
-	result, err := client.boundary.Run(ctx, runner.Request{
-		Executable: client.executable, Arguments: append([]string(nil), arguments...),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout:     client.commandTimeout, StdoutLimitBytes: runStdoutLimit, StderrLimitBytes: runStderrLimit,
-	})
-	if err != nil {
-		return nil, runError(RunFailureProcess, source)
-	}
-	if result.Stderr.String() != "" {
-		return nil, runError(RunFailureProcess, source)
-	}
-	return append([]byte(nil), result.Stdout...), nil
-}
-
 // googleRun runs one official-client operation under the command timeout and
 // reports any failure as a process failure of the closed source, as the SDK
 // command's failure was.
@@ -357,13 +301,6 @@ func (client *RunClient) googleRun(ctx context.Context, source string, op func(c
 		return nil, runError(RunFailureProcess, source)
 	}
 	return raw, nil
-}
-
-// arguments appends the fixed identity flags every argv carries and the exact
-// strict JSON projection the caller parses.
-func (client *RunClient) arguments(format string, group ...string) []string {
-	args := append([]string(nil), group...)
-	return append(args, "--account="+client.account, "--project="+client.project, "--quiet", "--verbosity=error", "--format="+format)
 }
 
 func containsString(values []string, want string) bool {

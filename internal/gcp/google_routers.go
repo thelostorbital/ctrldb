@@ -29,9 +29,6 @@ func googleRoutersFailure() error {
 }
 
 func (c *ReadClient) googleRouters(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaRouters, globalArguments(common, "compute", "routers", "list", "--format=json(name,region,nats[].name,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleRoutersFailure()
 	}

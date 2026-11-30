@@ -8,12 +8,6 @@ import "context"
 // post-change verification and rollback. The mutation remains separately gated.
 type iamPolicyRead func(context.Context) (iamPolicy, error)
 
-func (client *IAMClient) legacyPolicyReader(command iamCommand) iamPolicyRead {
-	return func(ctx context.Context) (iamPolicy, error) {
-		return client.readPolicy(ctx, command)
-	}
-}
-
 func (client *IAMClient) projectPolicyReader(common commandContext) iamPolicyRead {
 	return func(ctx context.Context) (iamPolicy, error) {
 		return client.readProjectPolicy(ctx, common)
@@ -21,9 +15,6 @@ func (client *IAMClient) projectPolicyReader(common commandContext) iamPolicyRea
 }
 
 func (client *IAMClient) readProjectPolicy(ctx context.Context, common commandContext) (iamPolicy, error) {
-	if client.googleIdentity == nil {
-		return client.readPolicy(ctx, iamProjectPolicyGetArguments(common))
-	}
 	if ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return iamPolicy{}, iamError(IAMFailureInvalid, iamSchemaProjectPolicyGet)
 	}

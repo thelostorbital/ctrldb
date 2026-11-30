@@ -25,9 +25,6 @@ func (c *ReadClient) readInstanceAbsence(ctx context.Context, common commandCont
 	if c == nil || ctx == nil || ctx.Err() != nil || !iamHumanAccountPattern.MatchString(common.account) || !iamProjectIDPattern.MatchString(common.project) || !validNetworkID(common.projectNumber) || !networkNamePattern.MatchString(name) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleInstanceInventoryFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "VM absence", globalArguments(common, "compute", "instances", "list", exactNameFilter(name), "--format=json(id,name,zone)"))
-	}
 	result, err := c.reusedReadFor(ctx, "google-instance-absence", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
 		defer cancel()

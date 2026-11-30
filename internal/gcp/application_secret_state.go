@@ -264,11 +264,8 @@ func (c *ReadClient) ObserveApplicationSecretState(ctx context.Context, account 
 	readRole := func() bool {
 		var raw []byte
 		var err error
-		if c.googleIdentity != nil {
-			raw, err = c.googleCustomRole(ctx, common, desired.RoleID())
-		} else {
-			raw, err = c.run(ctx, "application secret writer role", globalArguments(common, "iam", "roles", "describe", desired.RoleID(), "--format=json"))
-		}
+		raw, err = c.googleCustomRole(ctx, common, desired.RoleID())
+
 		if err != nil || !current() {
 			return false
 		}

@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -16,9 +15,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
 )
-
-//go:embed deployment_lock_insert.py
-var deploymentLockInsertProgram string
 
 var errDeploymentLockInsert = errors.New("deployment lock write outcome unknown; preserve original response and investigate before retrying")
 

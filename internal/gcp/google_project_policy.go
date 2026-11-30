@@ -52,9 +52,6 @@ func (c *ReadClient) readProjectPolicy(ctx context.Context, common commandContex
 	if !view.valid() {
 		return nil, errIAMParse
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "project IAM policy", globalArguments(common, "projects", "get-iam-policy", common.project, "--format=json("+string(view)+")"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errIAMParse
 	}

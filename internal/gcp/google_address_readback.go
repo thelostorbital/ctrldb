@@ -41,9 +41,6 @@ func (c *ReadClient) readOriginalAddress(ctx context.Context, common commandCont
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "original private address", globalArguments(common, "compute", "addresses", "describe", id, "--region="+region, "--format=json("+provisionedAddressFields+")"))
-	}
 	return c.googleIdentity.originalAddress(bounded, target)
 }
 

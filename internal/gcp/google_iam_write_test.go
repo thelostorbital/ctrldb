@@ -98,7 +98,7 @@ func googleIAMSimulatedWrite(t *testing.T, client *IAMClient, sim *iamSimulator,
 	default:
 		return "", 0, false
 	}
-	result, err := client.runner.Run(context.Background(), runner.Request{Executable: testIAMGcloud, Arguments: command.arguments})
+	result, err := iamRunnerFor(t, client).Run(context.Background(), runner.Request{Executable: testIAMGcloud, Arguments: command.arguments})
 	if err != nil {
 		status, text := http.StatusInternalServerError, result.Stderr.String()
 		switch {

@@ -5,7 +5,6 @@ package gcp
 import (
 	"context"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,12 +17,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/config"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed storage_transfer_read.py
-var sdkStorageTransferReadProgram string
-
-//go:embed storage_transfer_write.py
-var storageTransferWriteProgram string
 
 var errDeploymentDRTransfer = errors.New("independent DR copy incomplete; preserve records and investigate; nothing is retried or replaced")
 

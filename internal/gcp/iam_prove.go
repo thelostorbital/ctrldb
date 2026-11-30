@@ -427,9 +427,6 @@ func (client *IAMClient) evaluateProbes(
 }
 
 func (client *IAMClient) readContextPermission(ctx context.Context, command commandContext, probe IAMProbe) ([]byte, error) {
-	if client.googleIdentity == nil {
-		return client.run(ctx, iamContextArguments(command, probe), true)
-	}
 	if ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return nil, iamError(IAMFailureInvalid, iamContextSchema)
 	}

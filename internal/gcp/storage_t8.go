@@ -41,7 +41,7 @@ func (client *StorageClient) verifyStorageForT8(
 	target StorageTarget,
 	preflight observation.HarnessPreflight,
 ) (storageT8Evidence, error) {
-	if client == nil || client.boundary == nil || ctx == nil {
+	if client == nil || client.googleIdentity == nil || ctx == nil {
 		return storageT8Evidence{}, storageError(StorageFailureInvalid, "T8 storage client")
 	}
 	execution, err := bindVerifiedClaim(claim, envelope, target.Account)

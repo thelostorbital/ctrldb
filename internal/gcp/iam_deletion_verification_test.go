@@ -76,7 +76,7 @@ func TestIAMRollbackWaitsForDeletionInventoryWithoutRepeatingDelete(t *testing.T
 			}
 			email := record.CreatedServiceAccounts[0]
 			delayed := &iamDelayedDeletionRunner{inner: simulator, email: email, uniqueID: simulator.accounts[email], staleReads: 2}
-			client.runner = delayed
+			setIAMRunner(t, client, delayed)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			switch mode {

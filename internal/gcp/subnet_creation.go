@@ -14,10 +14,6 @@ import (
 
 const subnetRoutesFormat = "--format=json(id,name,selfLink,network,creationTimestamp,destRange,nextHopGateway,nextHopNetwork,priority,tags)"
 
-func subnetRoutesArguments(expected expectedNetworkResource) []string {
-	return globalArguments(expected.command, "compute", "routes", "list", "--filter=network=https://www.googleapis.com/compute/v1/"+networkProvider(expected.command.project, "global", "networks", expected.vpc), subnetRoutesFormat)
-}
-
 func (client *NetworkClient) readSubnetRouteInventory(ctx context.Context, expected expectedNetworkResource, source, invalidSource string) ([]byte, error) {
 	return client.readRouteInventory(ctx, expected, source, invalidSource, true)
 }
@@ -32,15 +28,6 @@ func (client *NetworkClient) readSelectedRouteInventory(ctx context.Context, exp
 	}
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
-	}
-	if client.googleIdentity == nil {
-		if routeID != "" {
-			return client.run(ctx, globalArguments(expected.command, "compute", "routes", "list", "--filter=id="+routeID, subnetRoutesFormat), source)
-		}
-		if subnet {
-			return client.run(ctx, subnetRoutesArguments(expected), source)
-		}
-		return client.run(ctx, networkRoutesArguments(expected), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()

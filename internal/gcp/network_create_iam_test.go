@@ -3,9 +3,7 @@
 package gcp
 
 import (
-	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 )
@@ -47,33 +45,5 @@ func TestNetworkCreateIAMRejectsUnboundContextAndIncompleteDecisions(t *testing.
 		if err != nil || got.Decision.granted() {
 			t.Fatal("negative boundary treated as grant", err)
 		}
-	}
-}
-func TestNetworkCreateIAMBridgePinsRuntimeAndClosedTarget(t *testing.T) {
-	c, runtime, request := pricingBridgeFixture(t, "printf '%s' '{}'\n")
-	target := networkCreateIAMTarget{"operator@example.invalid", "example-project", "test-network"}
-	if _, err := c.boundary.runSDKNetworkCreateIAM(context.Background(), request, runtime, target); err != nil {
-		t.Fatal(err)
-	}
-	for _, mutate := range []func(*networkCreateIAMTarget){func(v *networkCreateIAMTarget) { v.Account = "" }, func(v *networkCreateIAMTarget) { v.Project = "../foreign" }, func(v *networkCreateIAMTarget) { v.Name = "other/disk" }} {
-		bad := target
-		mutate(&bad)
-		if _, err := c.boundary.runSDKNetworkCreateIAM(context.Background(), request, runtime, bad); err == nil {
-			t.Fatal("invalid context admitted")
-		}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := c.boundary.runSDKNetworkCreateIAM(ctx, request, runtime, target); err == nil {
-		t.Fatal("canceled admitted")
-	}
-	if err := os.WriteFile(runtime.python+"-replacement", []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(runtime.python+"-replacement", runtime.python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.boundary.runSDKNetworkCreateIAM(context.Background(), request, runtime, target); err == nil {
-		t.Fatal("replacement interpreter admitted")
 	}
 }

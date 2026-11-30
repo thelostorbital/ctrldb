@@ -23,9 +23,6 @@ func (client *NetworkClient) readNumericSubnetOperations(ctx context.Context, ex
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout || expected.resource.Kind != bootstrap.ResourceSubnetwork || !validNetworkID(id) {
 		return nil, networkError(NetworkFailureProcess, "numeric subnet pending operations")
 	}
-	if client.googleIdentity == nil {
-		return client.run(ctx, globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected), "--filter=targetId="+id+" AND status!=DONE", "--format=json(id)"), "numeric subnet pending operations")
-	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()
 	target := googleIdentityTarget{Account: expected.command.account, Project: expected.command.project, ProjectNumber: expected.command.projectNumber}

@@ -6,7 +6,6 @@ package gcp
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -21,27 +20,23 @@ import (
 
 var networkKinds = []bootstrap.IntentKind{bootstrap.IntentNetwork, bootstrap.IntentSubnet, bootstrap.IntentNAT, bootstrap.IntentFirewall}
 
-func TestNewNetworkClientSealsGcloudExactlyLikeReadClient(t *testing.T) {
-	base := NetworkClientOptions{GcloudPath: readHelperExecutable(t), SearchPath: "/usr/bin:/bin", Home: t.TempDir(),
-		CloudSDKConfig: t.TempDir(), Locale: "C.UTF-8", CommandTimeout: time.Second, Clock: fixedClock}
+func TestNewNetworkClientRejectsInvalidOptions(t *testing.T) {
+	base := NetworkClientOptions{GoogleCredentialsFile: filepath.Join(t.TempDir(), "adc.json"), CommandTimeout: time.Second, Clock: fixedClock}
 	if _, err := NewNetworkClient(base); err != nil {
 		t.Fatalf("NewNetworkClient() error = %v", err)
 	}
 	invalid := []func(*NetworkClientOptions){
 		func(value *NetworkClientOptions) { value.CommandTimeout = 0 },
 		func(value *NetworkClientOptions) { value.CommandTimeout = networkStepTimeout + time.Second },
-		func(value *NetworkClientOptions) { value.Locale = "" },
 		func(value *NetworkClientOptions) { value.Clock = nil },
-		func(value *NetworkClientOptions) { value.GcloudPath = "" },
-		func(value *NetworkClientOptions) { value.GcloudPath = "gcloud" },
-		func(value *NetworkClientOptions) { value.GcloudPath = filepath.Join(t.TempDir(), "not-gcloud") },
+		func(value *NetworkClientOptions) { value.GoogleCredentialsFile = "" },
+		func(value *NetworkClientOptions) { value.GoogleCredentialsFile = "adc.json" },
 	}
-	for index, mutate := range invalid {
+	for _, mutate := range invalid {
 		options := base
 		mutate(&options)
 		_, err := NewNetworkClient(options)
 		assertNetworkFailure(t, "options", err, NetworkFailureInvalid, domain.MutationNotOccurred)
-		_ = index
 	}
 	var client *NetworkClient
 	_, err := client.ApplyStep(context.Background(), NetworkMutationAuthorization{}, bootstrap.StepIntent{}, nil, NetworkTarget{})
@@ -455,41 +450,6 @@ func TestNetworkClientReportsMutationObservationOnPartialFailure(t *testing.T) {
 	assertNetworkFailure(t, "diagnostic on observe", err, NetworkFailureProcess, domain.MutationNotOccurred)
 	if len(result.Created) != 0 || len(fake.calls) != 1 {
 		t.Fatalf("diagnostic result = %#v", result)
-	}
-}
-
-func TestNetworkClientRunsThroughTheSealedProcessBoundary(t *testing.T) {
-	executable := readHelperExecutable(t)
-	sdkConfig := filepath.Join(t.TempDir(), "valid")
-	if err := os.MkdirAll(sdkConfig, 0o700); err != nil {
-		t.Fatalf("create SDK config fixture: %v", err)
-	}
-	client, err := NewNetworkClient(NetworkClientOptions{GcloudPath: executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(),
-		CloudSDKConfig: sdkConfig, Locale: "C.UTF-8", CommandTimeout: 5 * time.Second, Clock: fixedClock})
-	if err != nil {
-		t.Fatalf("NewNetworkClient() error = %v", err)
-	}
-	intent := networkIntent(bootstrap.IntentNetwork)
-	target := networkTarget(t)
-	// The shared helper answers the exact-name network read with its canned
-	// M1-03 fixture, which carries no subnet-mode field. The sealed path must
-	// therefore report drift after exactly one real process and render no
-	// create command.
-	result, err := client.ApplyStep(context.Background(), networkAuthorization(intent, target.Preflight), intent, networkStepResources(intent.Kind), target)
-	assertNetworkFailure(t, "helper", err, NetworkFailureSchema, domain.MutationNotOccurred)
-	if len(result.Created) != 0 {
-		t.Fatalf("helper result = %#v", result)
-	}
-	commands, readErr := os.ReadFile(filepath.Join(sdkConfig, "commands.log"))
-	if readErr != nil {
-		t.Fatalf("read command log: %v", readErr)
-	}
-	lines := strings.Split(strings.TrimSpace(string(commands)), "\n")
-	want := []string{
-		"compute networks list --filter=name=ctrldb-test-vpc " + networkFormat + " --account=operator@example.invalid --project=example-project --quiet --verbosity=error",
-	}
-	if !reflect.DeepEqual(lines, want) {
-		t.Fatalf("helper commands = %q, want %q", lines, want)
 	}
 }
 

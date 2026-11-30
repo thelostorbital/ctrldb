@@ -37,9 +37,6 @@ func (c *ReadClient) readDenyPolicyList(ctx context.Context, common commandConte
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "backup deny policy absence", globalArguments(common, "iam", "policies", "list", "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json"))
-	}
 	return c.googleIdentity.denyPolicyList(bounded, target)
 }
 

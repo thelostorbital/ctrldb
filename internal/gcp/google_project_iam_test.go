@@ -137,18 +137,12 @@ func TestGoogleProjectIAMRejectsProviderFieldAliases(t *testing.T) {
 
 func TestGoogleProjectIAMUsesSharedQuotaAndCancelsWait(t *testing.T) {
 	r, calls := googleProjectIAMFixture(t, []string{googleProjectIAMResponse("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED")}, nil)
+	saved := sharedTroubleshooterPacer
 	sharedTroubleshooterPacer = &troubleshooterPacer{window: time.Hour, limit: 1}
-	// A legacy quota pipe and the Go adapter must compete for the same permit.
-	pipes, err := newTroubleshooterPipes(context.Background(), sharedTroubleshooterPacer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pipes.close()
-	_, _ = pipes.requestWriter.Write([]byte("\"example-project\"\n"))
-	_ = pipes.grantReader.SetReadDeadline(time.Now().Add(time.Second))
-	var grant [1]byte
-	if n, err := pipes.grantReader.Read(grant[:]); err != nil || n != 1 || grant[0] != 'G' {
-		t.Fatal("legacy quota permit", err)
+	t.Cleanup(func() { sharedTroubleshooterPacer = saved })
+	// Another caller holds the project's only permit in this window.
+	if err := sharedTroubleshooterPacer.wait(context.Background(), "example-project"); err != nil {
+		t.Fatal("first permit", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()

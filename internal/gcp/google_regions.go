@@ -26,9 +26,6 @@ const googleRegionsProjection = "items(name,status,deprecated(state),selfLink),n
 func googleRegionsFailure() error { return &ReadError{kind: ReadFailureSchema, source: schemaRegions} }
 
 func (c *ReadClient) googleRegions(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaRegions, globalArguments(common, "compute", "regions", "list", "--format=json(name,status,deprecated.state,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleRegionsFailure()
 	}

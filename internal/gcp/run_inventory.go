@@ -87,44 +87,12 @@ func (client *RunClient) ObserveWipeInventory(ctx context.Context) (cleanup.Inve
 	if _, offset := observedAt.Zone(); offset != 0 {
 		return cleanup.Inventory{}, runError(RunFailureInvalid, "inventory clock")
 	}
-	if client.googleIdentity != nil {
-		payload, err := client.googleWipeInventory(ctx)
-		if err != nil {
-			return cleanup.Inventory{}, err
-		}
-		return client.buildInventory(payload, observedAt)
-	}
-	payload := wipeInventoryPayload{Project: client.project}
-	if err := client.list(ctx, schemaWipeInstances, wipeInstancesFormat, []string{"compute", "instances", "list"}, &payload.Instances); err != nil {
-		return cleanup.Inventory{}, err
-	}
-	if err := client.list(ctx, schemaWipeDisks, wipeDisksFormat, []string{"compute", "disks", "list"}, &payload.Disks); err != nil {
-		return cleanup.Inventory{}, err
-	}
-	if err := client.list(ctx, schemaWipeFirewalls, wipeFirewallsFormat, []string{"compute", "firewall-rules", "list"}, &payload.Firewalls); err != nil {
-		return cleanup.Inventory{}, err
-	}
-	if err := client.list(ctx, schemaWipeSnapshots, wipeGlobalNameFormat, []string{"compute", "snapshots", "list"}, &payload.Snapshots); err != nil {
-		return cleanup.Inventory{}, err
-	}
-	if err := client.list(ctx, schemaWipeAddresses, wipeRegionalNameFormat, []string{"compute", "addresses", "list"}, &payload.Addresses); err != nil {
-		return cleanup.Inventory{}, err
-	}
-	if err := client.list(ctx, schemaWipeResourcePolicy, wipeRegionalNameFormat, []string{"compute", "resource-policies", "list"}, &payload.ResourcePolicies); err != nil {
+	payload, err := client.googleWipeInventory(ctx)
+	if err != nil {
 		return cleanup.Inventory{}, err
 	}
 	return client.buildInventory(payload, observedAt)
-}
 
-func (client *RunClient) list(ctx context.Context, source, format string, command []string, target any) error {
-	data, err := client.run(ctx, source, client.arguments(format, command...))
-	if err != nil {
-		return runError(RunFailureInventoryRead, source)
-	}
-	if err := decodeNetworkProviderJSON(data, target); err != nil {
-		return runError(RunFailureSchema, source)
-	}
-	return nil
 }
 
 func (client *RunClient) buildInventory(payload wipeInventoryPayload, observedAt time.Time) (cleanup.Inventory, error) {

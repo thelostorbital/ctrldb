@@ -47,6 +47,11 @@ type sourcePolicy struct {
 	enforceVerifierBoundary      bool
 	enforceSecretAPISurface      bool
 	forbidSecretBuildConstraints bool
+	// allowEmbeddedPython admits //go:embed of .py files. Google API calls
+	// use the official Go clients; local SDK or Python programs are not a
+	// provider transport. Only tests (fixture programs) and the scripts that
+	// run on the database host itself may embed Python.
+	allowEmbeddedPython bool
 }
 
 const (
@@ -456,6 +461,15 @@ func findArchitectureViolations(filename string, contents []byte, policy sourceP
 					line:     position.Line,
 					column:   position.Column,
 					message:  "internal/secret source files must not use build constraints; its sealed API must be identical for every build",
+				})
+			}
+			if !policy.allowEmbeddedPython && embedsPython(comment.Text) {
+				position := files.Position(comment.Pos())
+				findings = append(findings, finding{
+					filename: position.Filename,
+					line:     position.Line,
+					column:   position.Column,
+					message:  "embedded Python programs are forbidden outside tests and host-side scripts; call Google APIs through the official Go clients",
 				})
 			}
 			message, forbidden := forbiddenCompilerDirective(comment.Text)
@@ -1075,6 +1089,7 @@ func policyForSource(relativePath string) sourcePolicy {
 		enforceVerifierBoundary:      !isTest && (strings.HasPrefix(normalized, "internal/verify/") || strings.HasPrefix(normalized, "internal/observation/")),
 		enforceSecretAPISurface:      strings.HasPrefix(normalized, "internal/secret/") && !isTest,
 		forbidSecretBuildConstraints: strings.HasPrefix(normalized, "internal/secret/") && !isTest,
+		allowEmbeddedPython:          isTest || strings.HasPrefix(normalized, "internal/hosttransport/") || normalized == "internal/provision/boot_announcement.go",
 	}
 	if policy.allowTestInfrastructure {
 		return policy
@@ -1215,6 +1230,20 @@ func isStandardLibraryImport(importPath string) bool {
 	_, err := standardLibraryPackages.importer.Import(importPath)
 	standardLibraryPackages.known[importPath] = err == nil
 	return err == nil
+}
+
+// embedsPython reports a //go:embed directive naming any .py file or pattern.
+func embedsPython(comment string) bool {
+	arguments, isEmbed := strings.CutPrefix(comment, "//go:embed")
+	if !isEmbed || (arguments != "" && arguments[0] != ' ' && arguments[0] != '\t') {
+		return false
+	}
+	for _, pattern := range strings.Fields(arguments) {
+		if strings.HasSuffix(strings.Trim(pattern, "`\""), ".py") {
+			return true
+		}
+	}
+	return false
 }
 
 func forbiddenCompilerDirective(comment string) (string, bool) {

@@ -20,13 +20,6 @@ import (
 )
 
 func (c *ReadClient) readProjectAncestry(ctx context.Context, common commandContext, source string) ([]backupAuditAncestor, error) {
-	if c.googleIdentity == nil {
-		raw, err := c.run(ctx, source, globalArguments(common, "projects", "get-ancestors", common.project, "--format=json"))
-		if err != nil {
-			return nil, err
-		}
-		return parseBackupAncestry(raw, common)
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errBackupDeny
 	}

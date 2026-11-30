@@ -47,9 +47,6 @@ func (c *ReadClient) readNamedRouters(ctx context.Context, common commandContext
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "router absence", globalArguments(common, "compute", "routers", "list", "--regions="+common.region, exactNameFilter(name), "--format=json(id,name,selfLink)"))
-	}
 	return c.googleIdentity.namedRouters(bounded, target)
 }
 

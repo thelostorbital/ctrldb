@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,17 +101,16 @@ func TestBootstrapStorageLifecycleLocksRetentionAndReplays(t *testing.T) {
 	if !locked {
 		t.Fatal("audit retention was not locked")
 	}
-	retentionCalls := 0
-	for _, args := range fake.calls {
-		if isSDKRetentionRequest(args) {
-			if _, err := parseSDKRetentionTarget(args); err != nil {
-				t.Fatalf("rendered retention call cannot reach SDK bridge: %v", err)
+	periods := 0
+	for _, call := range fake.calls {
+		for _, argument := range call {
+			if strings.HasPrefix(argument, "--retention-period=") {
+				periods++
 			}
-			retentionCalls++
 		}
 	}
-	if retentionCalls != 2 {
-		t.Fatal("configuration and lock were not separate SDK calls")
+	if periods != 1 || countStorageFlag(fake.calls, "--lock-retention-period") != 1 {
+		t.Fatal("configuration and lock were not separate provider calls")
 	}
 	locksBefore := countStorageFlag(fake.calls, "--lock-retention-period")
 	if _, err := port.ExecuteClaimedStep(context.Background(), claim); err != nil {
@@ -333,7 +333,7 @@ func TestAuditRetentionRefusesReplacementBeforeIrreversibleLock(t *testing.T) {
 			if point == "after discovery" {
 				fake.buckets[storageTestAudit].state["generation"] = int64(1700000000000000002)
 			} else {
-				port.storage.boundary = auditConfigurationReplacementRunner{provider: fake, trigger: "--retention-period="}
+				setStorageRunner(t, port.storage, auditConfigurationReplacementRunner{provider: fake, trigger: "--retention-period="})
 			}
 			before := countStorageFlag(fake.calls, "--lock-retention-period")
 			updates := countStorageCommand(fake.calls, "storage", "buckets", "update")

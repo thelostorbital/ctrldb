@@ -4,14 +4,10 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 	"time"
 )
-
-//go:embed disk_label_iam.py
-var sdkDiskLabelIAMProgram string
 
 type diskLabelIAMTarget struct {
 	Account string `json:"account"`
@@ -67,15 +63,6 @@ func (c *ReadClient) readDiskLabelIAM(ctx context.Context, common commandContext
 	if started.IsZero() || !started.Before(until) {
 		return fail()
 	}
-	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	var runtime sdkRuntime
-	if c.googleIdentity == nil {
-		var err error
-		runtime, err = c.sdkRuntime(ctx)
-		if err != nil {
-			return diskLabelIAMWire{}, projectIAMError(ReadFailureProcess)
-		}
-	}
 	var result diskLabelIAMWire
 	previous := started
 	for i := 0; i < 2; i++ {
@@ -86,16 +73,13 @@ func (c *ReadClient) readDiskLabelIAM(ctx context.Context, common commandContext
 		previous = now
 		var raw runner.Result
 		var err error
-		if c.googleIdentity != nil {
-			bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
-			raw.Stdout, err = c.googleIdentity.diskLabelIAM(bounded, target, common.projectNumber)
-			if bounded.Err() != nil || len(raw.Stdout) > readStdoutLimit {
-				err = projectIAMError(ReadFailureProcess)
-			}
-			cancel()
-		} else {
-			raw, err = c.boundary.runSDKDiskLabelIAM(ctx, request, runtime, target)
+		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+		raw.Stdout, err = c.googleIdentity.diskLabelIAM(bounded, target, common.projectNumber)
+		if bounded.Err() != nil || len(raw.Stdout) > readStdoutLimit {
+			err = projectIAMError(ReadFailureProcess)
 		}
+		cancel()
+
 		if err != nil || raw.Stderr.String() != "" {
 			return diskLabelIAMWire{}, projectIAMError(ReadFailureProcess)
 		}

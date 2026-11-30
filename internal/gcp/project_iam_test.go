@@ -61,34 +61,6 @@ func TestProjectIAMRequiresPrincipalBoundary(t *testing.T) {
 		}
 	}
 }
-func TestProjectIAMBridgeScopeAndIdentity(t *testing.T) {
-	c, runtime, request := pricingBridgeFixture(t, "printf '%s' '{}'\n")
-	target := projectIAMFixture()
-	if _, err := c.boundary.runSDKProjectIAM(context.Background(), request, runtime, target); err != nil {
-		t.Fatal(err)
-	}
-	for _, mutate := range []func(*ProjectIAMRequest){func(r *ProjectIAMRequest) { r.Account = "" }, func(r *ProjectIAMRequest) { r.Project = "../foreign" }, func(r *ProjectIAMRequest) { r.Permission = "compute.networks.create\n" }} {
-		changed := target
-		mutate(&changed)
-		if _, err := c.boundary.runSDKProjectIAM(context.Background(), request, runtime, changed); err == nil {
-			t.Fatal("invalid scope admitted")
-		}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := c.boundary.runSDKProjectIAM(ctx, request, runtime, target); err == nil {
-		t.Fatal("canceled evaluation admitted")
-	}
-	if err := os.WriteFile(runtime.python+"-replacement", []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(runtime.python+"-replacement", runtime.python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.boundary.runSDKProjectIAM(context.Background(), request, runtime, target); err == nil {
-		t.Fatal("replacement interpreter admitted")
-	}
-}
 func TestProjectIAMObservation(t *testing.T) {
 	for _, fault := range []string{"grant", "unknown boundary", "warning", "failed", "drift", "expires", "rollback", "canceled", "identity drift"} {
 		t.Run(fault, func(t *testing.T) {

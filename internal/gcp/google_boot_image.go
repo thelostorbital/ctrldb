@@ -60,14 +60,6 @@ func (c *ReadClient) readBootImage(ctx context.Context, common commandContext, p
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		verb := "describe-from-family"
-		if kind == googleBootImageNumeric {
-			verb = "describe"
-		}
-		common.project = publisher
-		return c.run(bounded, "boot image incarnation", append(globalArguments(common, "compute", "images", verb, selector), bootImageProjection))
-	}
 	raw, err := c.googleIdentity.bootImageRead(bounded, target)
 	if err != nil {
 		return nil, failure

@@ -245,23 +245,27 @@ func (c *ReadClient) restoreOperations(ctx context.Context, runtime sdkRuntime, 
 	}
 }
 
-// dispatchRestoreInsert sends one validated insertion through its fixed
-// pinned-SDK program.
+// dispatchRestoreInsert sends one validated insertion once through its
+// official Go client.
 func (c *ReadClient) dispatchRestoreInsert(ctx context.Context, runtime sdkRuntime, i restoreInsert) ([]byte, error) {
-	b := c.boundary
+	if c.googleIdentity == nil {
+		return nil, errRestoreCreate
+	}
+	g := c.googleIdentity
 	switch {
 	case i.Identity != nil:
-		return b.insertProvisionedIdentity(ctx, runtime, *i.Identity)
+		return g.insertIdentity(ctx, *i.Identity)
 	case i.HostAccess != nil:
-		return b.insertHostAccess(ctx, runtime, *i.HostAccess)
+		return g.insertHostAccess(ctx, *i.HostAccess)
 	case i.Firewall != nil:
-		return b.insertProvisionedFirewall(ctx, runtime, *i.Firewall)
+		f := *i.Firewall
+		return g.insertFirewall(ctx, f.Account, f.Project, f.RequestID, f.NetworkID, f.Body, "FirewallInsertFailureV1")
 	case i.Address != nil:
-		return b.insertProvisionedAddress(ctx, runtime, *i.Address)
+		return g.insertAddress(ctx, *i.Address)
 	case i.Disk != nil:
-		return b.insertProvisionedDisk(ctx, runtime, *i.Disk)
+		return g.insertDisk(ctx, *i.Disk)
 	case i.Instance != nil:
-		return b.insertProvisionedInstance(ctx, runtime, *i.Instance)
+		return g.insertInstance(ctx, *i.Instance)
 	case i.Storage != nil && i.Storage.Kind == "copy":
 		raw, _, err := c.copyRestoreObject(ctx, runtime, *i.Storage)
 		return raw, err

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -134,79 +133,5 @@ func TestHostInspectionLoginRequiresOriginalVMAndAllFreshPermissions(t *testing.
 				t.Fatal("receipt alias")
 			}
 		})
-	}
-}
-
-func TestHostInspectionAndMaintenanceLoginBypassEarlierIdentitySnapshot(t *testing.T) {
-	b, r, now := originalMaintenanceFixture(t)
-	h, err := readOriginalVMMaintenanceHistory(b.source.directory, growthSourceJSON(t, r), now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := control.PrepareVMMaintenanceApproval(growthSourceJSON(t, r), r.OperationID, r.Account, h.digest, r.Environment, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := growthReviewFixtureInputs{basis: b, now: now}
-	c, _, path := growthControllerStorageSDK(t, f)
-	// Keep the five-second dedup window live throughout each regression case.
-	c.clock = func() time.Time { return now.Add(time.Second) }
-	growthControllerCapacitySDK(t, f, path)
-	proposal, err := c.ReviewOriginalHostInspectionAccess(context.Background(), OriginalHostInspectionAccessReviewOptions{Directory: b.source.directory, Account: r.Account, Project: r.Project, ApplyOperationID: r.ApplyOperationID, OperationID: "op-eeeeeeeeeeeeeeee"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	inspection, err := proposal.PrepareApproval(proposal.history.review.OperationID, r.Account, backupHash(proposal.JSON()), r.Environment, c.clock().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var state storageFactorySDKState
-	if json.Unmarshal(raw, &state) != nil {
-		t.Fatal("state")
-	}
-	c.reuseIdentities()
-	common := commandContext{account: r.Account, project: r.Project, zone: r.Zone}
-	vmKey := "compute_instances_describe_" + b.source.host.Instance.ID + "." + backupHash([]byte("--format=json("+instanceReadbackProjection+")"))
-	originalVM := growthLoginVMFixture(t, b.source)
-	for _, kind := range []string{"inspection", "maintenance"} {
-		for _, fault := range []string{"identity", "instance"} {
-			t.Run(kind+"/"+fault, func(t *testing.T) {
-				scriptResponse(t, state.SDK, "projects_describe_example-project", `{"projectId":"example-project","projectNumber":"123456789","lifecycleState":"ACTIVE"}`, 0)
-				scriptResponse(t, state.SDK, vmKey, string(originalVM), 0)
-				runtime, err := c.sdkRuntime(context.Background())
-				if err != nil {
-					t.Fatal(err)
-				}
-				identity, _, err := c.readSDKIdentity(withFreshReads(context.Background()), runtime, common)
-				if err != nil || identity.projectNumber != b.source.number {
-					t.Fatal("identity seed", err)
-				}
-				if _, err := c.run(withFreshReads(context.Background()), "login cache fixture", hostDiskArguments(common, "instances", b.source.host.Instance.ID, instanceReadbackProjection)); err != nil {
-					t.Fatal("instance seed", err)
-				}
-				if fault == "identity" {
-					scriptResponse(t, state.SDK, "projects_describe_example-project", `{"projectId":"example-project","projectNumber":"987654321","lifecycleState":"ACTIVE"}`, 0)
-					probe, err := c.boundary.runSDKIdentitySnapshot(context.Background(), c.identitySnapshotRequest(), runtime, sdkIdentitySnapshotTarget{Account: r.Account, Project: r.Project})
-					observed, _, parseErr := parseSDKIdentitySnapshot(probe.Stdout, common)
-					if err != nil || parseErr != nil || observed.projectNumber != "987654321" {
-						t.Fatal("provider identity drift fixture not active", err, parseErr, observed.projectNumber)
-					}
-				} else {
-					scriptResponse(t, state.SDK, vmKey, strings.Replace(string(originalVM), `"id":"1001"`, `"id":"9999"`, 1), 0)
-				}
-				if kind == "inspection" {
-					_, err = c.readHostInspectionLogin(context.Background(), proposal.history, inspection)
-				} else {
-					_, err = c.readOriginalVMMaintenanceLogin(context.Background(), h, a)
-				}
-				if err == nil {
-					t.Fatal("login admission reused stale provider identity or VM")
-				}
-			})
-		}
 	}
 }

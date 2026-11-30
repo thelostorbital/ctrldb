@@ -17,13 +17,12 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/observation"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 // M1-06 network adapter. It translates one authorized typed WF-TEST-01
-// T1-T4 intent into fixed synchronous gcloud templates behind the sealed
-// process boundary. It never accepts a plain resource name, an argv, a
-// runner, or an ambient project/account/region.
+// T1-T4 intent into fixed official-client requests. It never accepts a
+// plain resource name, an argv, a runner, or an ambient
+// project/account/region.
 const (
 	// networkStepTimeout bounds one T1-T4 step. It equals the WF-TEST-01 row
 	// timeout, so a compiled intent can never lengthen it.
@@ -127,14 +126,9 @@ func networkMutationError(kind NetworkFailureKind, source string, mutation domai
 // NetworkClientOptions mirrors ReadClientOptions. Evidence freshness comes
 // from the authorization, not from a client-level TTL.
 type NetworkClientOptions struct {
-	// GoogleCredentialsFile explicitly selects Go cleanup observations. During
-	// migration an empty path selects the SDK before dispatch, never on failure.
+	// GoogleCredentialsFile is the required explicit ADC file the official
+	// clients act through. There is no legacy transport and no fallback.
 	GoogleCredentialsFile string
-	GcloudPath            string
-	SearchPath            string
-	Home                  string
-	CloudSDKConfig        string
-	Locale                string
 	CommandTimeout        time.Duration
 	Clock                 func() time.Time
 }
@@ -142,46 +136,20 @@ type NetworkClientOptions struct {
 // NetworkClient exposes only the closed T1-T4 apply and verify operations.
 type NetworkClient struct {
 	googleIdentity *googleIdentityReader
-	boundary       runner.Runner
-	executable     string
-	environment    []runner.EnvironmentVariable
 	commandTimeout time.Duration
 	clock          func() time.Time
 }
 
-// NewNetworkClient seals one validated absolute gcloud executable and the
-// explicit minimal SDK environment exactly like NewReadClient.
+// NewNetworkClient selects the official clients over the explicit ADC file.
 func NewNetworkClient(options NetworkClientOptions) (*NetworkClient, error) {
-	if options.GoogleCredentialsFile != "" && !filepath.IsAbs(options.GoogleCredentialsFile) {
+	if !filepath.IsAbs(options.GoogleCredentialsFile) {
 		return nil, networkError(NetworkFailureInvalid, "Google credentials selection")
 	}
 	if options.CommandTimeout <= 0 || options.CommandTimeout > networkStepTimeout || options.Clock == nil {
 		return nil, networkError(NetworkFailureInvalid, "client options")
 	}
-	if options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
-		return nil, networkError(NetworkFailureInvalid, "client options")
-	}
-	environment := []runner.EnvironmentVariable{
-		{Name: "PATH", Value: options.SearchPath},
-		{Name: "HOME", Value: options.Home},
-		{Name: "CLOUDSDK_CONFIG", Value: options.CloudSDKConfig},
-		{Name: "CLOUDSDK_CORE_DISABLE_PROMPTS", Value: "1"},
-		{Name: "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING", Value: "1"},
-		{Name: "NO_COLOR", Value: "1"},
-		{Name: "LC_ALL", Value: options.Locale},
-	}
-	boundary, err := newProcessBoundary(options.GcloudPath, environment)
-	if err != nil {
-		return nil, networkError(NetworkFailureInvalid, "process boundary")
-	}
-	var identity *googleIdentityReader
-	if options.GoogleCredentialsFile != "" {
-		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
-	}
 	return &NetworkClient{
-		googleIdentity: identity,
-		boundary:       boundary, executable: options.GcloudPath,
-		environment:    append([]runner.EnvironmentVariable(nil), environment...),
+		googleIdentity: newGoogleIdentityReader(options.GoogleCredentialsFile),
 		commandTimeout: options.CommandTimeout, clock: options.Clock,
 	}, nil
 }
@@ -340,7 +308,7 @@ func (client *NetworkClient) execute(
 	target NetworkTarget,
 	mutate bool,
 ) (NetworkStepResult, error) {
-	if client == nil || client.boundary == nil || ctx == nil {
+	if client == nil || client.googleIdentity == nil || ctx == nil {
 		return NetworkStepResult{}, networkError(NetworkFailureInvalid, "client context")
 	}
 	plan, err := client.admit(authorization, intent, resources, target)
@@ -503,11 +471,8 @@ func (client *NetworkClient) create(ctx context.Context, expected expectedNetwor
 		return client.createNetworkResource(ctx, expected, authorizeMutation)
 	}
 	var err error
-	if client.googleIdentity != nil {
-		_, err = client.googleNetworkMutate(ctx, googleNetworkNAT, expected, expected.parentIncarnationID)
-	} else {
-		_, err = client.run(ctx, expected.createArguments(), expected.resource.ID+" create")
-	}
+	_, err = client.googleNetworkMutate(ctx, googleNetworkNAT, expected, expected.parentIncarnationID)
+
 	if err == nil {
 		return nil, nil
 	}
@@ -516,23 +481,6 @@ func (client *NetworkClient) create(ctx context.Context, expected expectedNetwor
 		return nil, networkMutationError(failure.kind, failure.source, domain.MutationUnknown)
 	}
 	return nil, networkMutationError(NetworkFailureProcess, expected.resource.ID+" create", domain.MutationUnknown)
-}
-
-func (client *NetworkClient) run(ctx context.Context, arguments []string, source string) ([]byte, error) {
-	// With a configured identity every read and mutation has its own official
-	// client path; nothing may reach the SDK command.
-	if client.googleIdentity != nil {
-		return nil, networkError(NetworkFailureProcess, source)
-	}
-	result, err := client.boundary.Run(ctx, runner.Request{
-		Executable: client.executable, Arguments: append([]string(nil), arguments...),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
-	})
-	if err != nil || result.ExitCode != 0 || result.Stderr.String() != "" {
-		return nil, networkError(NetworkFailureProcess, source)
-	}
-	return append([]byte(nil), result.Stdout...), nil
 }
 
 // admit fails closed on any missing, stale, mismatched, or cross-project

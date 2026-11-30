@@ -107,10 +107,8 @@ func (client *ReadClient) ObserveEscrowResourceIAM(ctx context.Context, account 
 }
 
 func (client *ReadClient) readEscrowWriterRole(ctx context.Context, common commandContext, roleID string) ([]byte, error) {
-	if client.googleIdentity != nil {
-		return client.googleCustomRole(ctx, common, roleID)
-	}
-	return client.run(ctx, "EscrowWriterRole", globalArguments(common, "iam", "roles", "describe", roleID, "--format=json"))
+	return client.googleCustomRole(ctx, common, roleID)
+
 }
 
 func parseEscrowRole(raw []byte, project string, definition IAMRoleDefinition) (string, error) {

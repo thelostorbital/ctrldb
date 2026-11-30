@@ -33,9 +33,6 @@ func (c *ReadClient) googleRunJobs(ctx context.Context, common commandContext) (
 	if c == nil || ctx == nil || ctx.Err() != nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout || !networkRegionPattern.MatchString(common.region) {
 		return nil, googleRunJobsFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaRunJobs, globalArguments(common, "run", "jobs", "list", "--region="+common.region, "--format=json(metadata.name)"))
-	}
 	target := googleIdentityTarget{common.account, common.project, common.projectNumber}
 	result, err := c.reusedReadFor(ctx, "google-run-jobs", struct {
 		Identity googleIdentityTarget

@@ -4,14 +4,11 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"strings"
 )
 
-//go:embed router_insert.py
-var routerInsertProgram string
 var errRouterInsert = errors.New("router/NAT operation incomplete; preserve original records and investigate before retrying")
 
 type sdkRouterInsertTarget struct {

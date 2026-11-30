@@ -62,9 +62,6 @@ func (c *ReadClient) readDeploymentIdentityDocument(ctx context.Context, common 
 	return runSettlingRead(ctx, c, until, func(ctx context.Context) ([]byte, error) {
 		bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 		defer cancel()
-		if c.googleIdentity == nil {
-			return c.run(bounded, "original deployment identity", globalArguments(common, "iam", "service-accounts", "describe", uniqueID, provisionedIdentityFields))
-		}
 		return c.googleIdentity.deploymentIdentityDocument(bounded, target)
 	})
 }
@@ -77,10 +74,6 @@ func (c *ReadClient) readHostBackupAccount(ctx context.Context, common commandCo
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		command := iamServiceAccountDescribeArguments(common, uniqueID)
-		return c.run(bounded, command.schema, command.arguments)
-	}
 	raw, err := c.googleIdentity.numericIdentityDocument(bounded, target, googleNumericIdentityHostBackup)
 	if err != nil {
 		return nil, failure

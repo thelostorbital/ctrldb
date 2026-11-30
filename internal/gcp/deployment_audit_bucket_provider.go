@@ -135,11 +135,8 @@ func (p *deploymentAuditBucketProvider) InsertAuditBucket(ctx context.Context, r
 	defer cancel()
 	var response []byte
 	var err error
-	if p.read.googleIdentity != nil {
-		response, err = p.read.googleIdentity.insertReviewedBucket(call, sdkControlBucketInsertTarget(p.target), "0", "AuditBucketInsertFailureV1")
-	} else {
-		response, err = p.read.boundary.insertProvisionedAuditBucket(call, p.runtime, p.target)
-	}
+	response, err = p.read.googleIdentity.insertReviewedBucket(call, sdkControlBucketInsertTarget(p.target), "0", "AuditBucketInsertFailureV1")
+
 	p.response = bytes.Clone(response)
 	p.received = p.read.clock().UTC()
 	if err != nil || call.Err() != nil || p.received.Before(p.dispatched) || !p.received.Before(until) || !p.fresh(call) || p.last.Before(p.received) || len(response) == 0 || len(response) > 64<<10 {

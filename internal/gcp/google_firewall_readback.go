@@ -76,9 +76,6 @@ func (c *ReadClient) readOriginalFirewall(ctx context.Context, common commandCon
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "original administrative firewall", globalArguments(common, "compute", "firewall-rules", "describe", id, "--format=json("+provisionedFirewallFields+")"))
-	}
 	return c.googleIdentity.originalFirewall(bounded, target)
 }
 
@@ -89,9 +86,6 @@ func (c *ReadClient) readApplicationFirewall(ctx context.Context, common command
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "original application firewall", globalArguments(common, "compute", "firewall-rules", "describe", name, "--format=json("+applicationFirewallReadbackFields+")"))
-	}
 	return c.googleIdentity.originalFirewall(bounded, target)
 }
 

@@ -150,13 +150,9 @@ func (p *approvedPrivateNetwork) InsertInstance(ctx context.Context, r provision
 		return nil, errInstanceInsert
 	}
 	p.phase, p.stage = "instance-sent", "VM insert"
-	if c := p.owner.store.read; c.googleIdentity != nil {
-		raw, err = c.googleIdentity.insertInstance(ctx, p.instanceTarget)
-		if err != nil {
-			err = errInstanceInsert
-		}
-	} else {
-		raw, err = c.boundary.insertProvisionedInstance(ctx, p.owner.store.runtime, p.instanceTarget)
+	raw, err = p.owner.store.read.googleIdentity.insertInstance(ctx, p.instanceTarget)
+	if err != nil {
+		err = errInstanceInsert
 	}
 	p.instanceResponse = bytes.Clone(raw)
 	return raw, err

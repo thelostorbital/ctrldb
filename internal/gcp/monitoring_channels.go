@@ -5,15 +5,9 @@ package gcp
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"time"
-
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed monitoring_channels.py
-var sdkMonitoringChannelsProgram string
 
 type monitoringChannelsTarget struct {
 	Account       string `json:"account"`
@@ -75,20 +69,6 @@ func (c *ReadClient) observeMonitoringChannels(ctx context.Context, target monit
 		return fail()
 	}
 	read := func() ([]byte, error) { return c.googleIdentity.monitoringChannels(ctx, target) }
-	if c.googleIdentity == nil {
-		request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 2 << 20, StderrLimitBytes: readStderrLimit}
-		runtime, err := c.sdkRuntime(ctx)
-		if err != nil {
-			return fail()
-		}
-		read = func() ([]byte, error) {
-			result, err := c.boundary.runSDKMonitoringChannels(ctx, request, runtime, target)
-			if err != nil || result.Stderr.String() != "" {
-				return nil, errInvalidJSON
-			}
-			return result.Stdout, nil
-		}
-	}
 	previous := started
 	var first []byte
 	var channels []monitoringChannel

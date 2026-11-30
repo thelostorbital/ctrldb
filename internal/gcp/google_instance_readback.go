@@ -77,9 +77,6 @@ func (c *ReadClient) readOriginalInstance(ctx context.Context, common commandCon
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "original provisioned instance", globalArguments(common, "compute", "instances", "describe", id, "--zone="+zone, "--format=json("+instanceReadbackProjection+")"))
-	}
 	return c.googleIdentity.originalInstance(bounded, target)
 }
 
@@ -91,9 +88,6 @@ func (c *ReadClient) readHostInstanceAttachment(ctx context.Context, common comm
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "host instance attachment", hostDiskArguments(common, "instances", id, hostInstanceProjection))
-	}
 	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceHostAttachment)
 	if err != nil {
 		return nil, failure
@@ -111,9 +105,6 @@ func (c *ReadClient) readBootstrapSerial(ctx context.Context, common commandCont
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "bootstrap serial port", globalArguments(common, "compute", "instances", "get-serial-port-output", id, "--zone="+common.zone, "--port=4", "--start=0", "--format=json(contents,start,next)"))
-	}
 	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceBootstrapSerial)
 	if err != nil {
 		return nil, failure
@@ -133,9 +124,6 @@ func (c *ReadClient) readBootstrapInstance(ctx context.Context, common commandCo
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, source, globalArguments(common, "compute", "instances", "describe", id, "--zone="+common.zone, "--format=json("+bootstrapInstanceProjection+")"))
-	}
 	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceBootstrap)
 	if err != nil {
 		return nil, failure
@@ -151,9 +139,6 @@ func (c *ReadClient) readInstancePowerVM(ctx context.Context, common commandCont
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "original numeric VM power state", hostDiskArguments(common, "instances", id, instancePowerProjection))
-	}
 	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstancePower)
 	if err != nil {
 		return nil, failure
@@ -169,9 +154,6 @@ func (c *ReadClient) readHostBackupInstance(ctx context.Context, common commandC
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "host PBM service account attachment", hostDiskArguments(common, "instances", id, hostBackupIdentityProjection))
-	}
 	raw, err := c.googleIdentity.instanceReadback(bounded, target, googleInstanceHostBackup)
 	if err != nil {
 		return nil, failure

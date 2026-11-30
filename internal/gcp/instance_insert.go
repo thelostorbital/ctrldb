@@ -3,15 +3,11 @@
 package gcp
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
-
-//go:embed instance_insert.py
-var instanceInsertProgram string
 
 var errInstanceInsert = errors.New("VM insertion outcome unknown; preserve original intent and investigate before retrying")
 

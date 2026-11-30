@@ -27,9 +27,6 @@ const googleZonesProjection = "items(name,region,status,deprecated(state),selfLi
 func googleZonesFailure() error { return &ReadError{kind: ReadFailureSchema, source: schemaZones} }
 
 func (c *ReadClient) googleZones(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaZones, globalArguments(common, "compute", "zones", "list", "--format=json(name,region,status,deprecated.state,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleZonesFailure()
 	}

@@ -276,18 +276,16 @@ func testReadClient(t *testing.T, scenario string, timeout time.Duration) (*Read
 		t.Fatalf("create SDK config fixture: %v", err)
 	}
 	client, err := NewReadClient(ReadClientOptions{
-		GcloudPath: executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: sdkConfig,
+		GoogleCredentialsFile: filepath.Join(sdkConfig, "application_default_credentials.json"),
+		GcloudPath:            executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: sdkConfig,
 		Locale: "C.UTF-8", CommandTimeout: timeout, EvidenceTTL: time.Minute, Clock: fixedClock,
 	})
 	if err != nil {
 		t.Fatalf("NewReadClient() error = %v", err)
 	}
 	// Production always selects explicit ADC; serve its official API requests
-	// from this fixture gcloud config. Tests still being converted keep the
-	// legacy transport until their fixtures answer the official clients.
-	if !legacyTransportPending(t.Name()) {
-		attachGcloudEmulation(t, client, sdkConfig)
-	}
+	// from this fixture gcloud config.
+	attachGcloudEmulation(t, client, sdkConfig)
 	return client, sdkConfig
 }
 

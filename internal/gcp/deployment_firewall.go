@@ -141,17 +141,13 @@ func (p *approvedPrivateNetwork) InsertFirewall(ctx context.Context, r provision
 		return nil, errFirewallInsert
 	}
 	p.phase, p.stage = "admin-firewall-sent", "admin firewall insert"
-	if read := p.owner.store.read; read.googleIdentity != nil {
-		t := p.firewallTarget
-		if !t.valid() {
-			return nil, errFirewallInsert
-		}
-		raw, err = read.googleIdentity.insertFirewall(ctx, t.Account, t.Project, t.RequestID, t.NetworkID, t.Body, "FirewallInsertFailureV1")
-		if err != nil {
-			err = errFirewallInsert
-		}
-	} else {
-		raw, err = read.boundary.insertProvisionedFirewall(ctx, p.owner.store.runtime, p.firewallTarget)
+	t := p.firewallTarget
+	if !t.valid() {
+		return nil, errFirewallInsert
+	}
+	raw, err = p.owner.store.read.googleIdentity.insertFirewall(ctx, t.Account, t.Project, t.RequestID, t.NetworkID, t.Body, "FirewallInsertFailureV1")
+	if err != nil {
+		err = errFirewallInsert
 	}
 	p.firewallResponse = bytes.Clone(raw)
 	return raw, err

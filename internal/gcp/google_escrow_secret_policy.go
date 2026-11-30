@@ -39,9 +39,6 @@ func (c *ReadClient) readEscrowSecretPolicy(ctx context.Context, common commandC
 	if c == nil || ctx == nil || ctx.Err() != nil || !validTeardownSecretID(name) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errEscrowIAM
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "EscrowSecretIAM", globalArguments(common, "secrets", "get-iam-policy", name, "--format=json"))
-	}
 	target := googleEscrowSecretPolicyTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, name}
 	result, err := c.reusedReadFor(ctx, "google-escrow-secret-policy", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)

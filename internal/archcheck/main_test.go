@@ -410,6 +410,35 @@ func useLocalProcessAPI() {
 			source:   "package fixture\nimport _ \"net/http/httptest\"\n",
 		},
 		{
+			name:     "embedded Python program in provider code",
+			filename: "internal/gcp/program.go",
+			source:   "package gcp\nimport _ \"embed\"\n//go:embed program.py\nvar program string\n",
+			want:     1,
+			message:  "embedded Python",
+		},
+		{
+			name:     "embedded Python pattern in provider code",
+			filename: "internal/gcp/programs.go",
+			source:   "package gcp\nimport \"embed\"\n//go:embed data.json *.py\nvar programs embed.FS\n",
+			want:     1,
+			message:  "embedded Python",
+		},
+		{
+			name:     "embedded Python fixture in test",
+			filename: "internal/gcp/fixture_test.go",
+			source:   "package gcp\nimport _ \"embed\"\n//go:embed fixture.py\nvar fixture string\n",
+		},
+		{
+			name:     "embedded host-side script",
+			filename: "internal/hosttransport/check.go",
+			source:   "package hosttransport\nimport _ \"embed\"\n//go:embed check.py\nvar check string\n",
+		},
+		{
+			name:     "embedded non-Python data",
+			filename: "internal/gcp/data.go",
+			source:   "package gcp\nimport _ \"embed\"\n//go:embed schema.json\nvar schema string\n",
+		},
+		{
 			name:   "escaped import path",
 			source: "package fixture\nimport _ \"example.com/\\x66oo\"\n",
 			want:   1,

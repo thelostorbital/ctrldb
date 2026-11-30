@@ -38,9 +38,6 @@ func (c *ReadClient) googleBackupTransferJob(ctx context.Context, common command
 	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errBackupDeny
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "BackupTransferJob", globalArguments(common, "transfer", "jobs", "describe", target.resource(), "--format=json"))
-	}
 	result, err := c.reusedReadFor(ctx, "google-backup-transfer-job", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
 		defer cancel()

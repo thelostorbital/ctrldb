@@ -4,14 +4,11 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"regexp"
 )
 
-//go:embed network_insert.py
-var networkInsertProgram string
 var errNetworkInsert = errors.New("network insertion outcome unknown; preserve original intent and investigate before retrying")
 
 // Private transport data, never approval or cleanup authority. Production

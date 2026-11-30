@@ -3,12 +3,8 @@
 package gcp
 
 import (
-	_ "embed"
 	"errors"
 )
-
-//go:embed disk_delete_id.py
-var diskDeleteIDProgram string
 
 var errDiskDeleteID = errors.New("numeric disk deletion outcome unknown; preserve the original response and investigate before retrying")
 

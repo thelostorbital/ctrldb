@@ -348,8 +348,8 @@ func subnetCleanupProcessFixture(t *testing.T, claim *control.NetworkCleanupClai
 		scriptResponse(t, sdkConfig, key, "[]", 0)
 	}
 	scriptResponse(t, sdkConfig, "compute_operations_describe_operation-deletion", string(operation), 0)
-	client, err := NewNetworkClient(NetworkClientOptions{GcloudPath: reader.executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(),
-		CloudSDKConfig: sdkConfig, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, Clock: func() time.Time { return now }})
+	client, err := NewNetworkClient(NetworkClientOptions{
+		CommandTimeout: 30 * time.Second, Clock: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,8 +435,8 @@ func networkCleanupProcessFixture(t *testing.T, claim *control.NetworkCleanupCla
 		scriptResponse(t, sdkConfig, key, "[]", 0)
 	}
 	scriptResponse(t, sdkConfig, "compute_operations_describe_operation-deletion", string(operation), 0)
-	client, err := NewNetworkClient(NetworkClientOptions{GcloudPath: reader.executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(),
-		CloudSDKConfig: sdkConfig, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, Clock: func() time.Time { return now }})
+	client, err := NewNetworkClient(NetworkClientOptions{
+		CommandTimeout: 30 * time.Second, Clock: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}

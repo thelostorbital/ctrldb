@@ -345,7 +345,7 @@ func TestBootstrapAuditConfigurationRevalidatesBetweenUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.buckets[storageTestAudit].state["versioning_enabled"] = false
-	client.boundary = auditConfigurationReplacementRunner{provider: fake}
+	setStorageRunner(t, client, auditConfigurationReplacementRunner{provider: fake})
 	before := countStorageCommand(fake.calls, "storage", "buckets", "update")
 	if _, err := port.ExecuteK1aAfterBucket(context.Background(), claim, bootstrapK1aRefs(t, envelope, now)); err == nil {
 		t.Fatal("replacement between updates admitted")

@@ -28,9 +28,6 @@ func googleMachineTypesFailure() error {
 }
 
 func (c *ReadClient) googleMachineTypes(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaMachineTypes, globalArguments(common, "compute", "machine-types", "list", "--zones="+common.zone, "--format=json(name,zone,guestCpus,memoryMb,isSharedCpu,deprecated.state,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout || !runZonePattern.MatchString(common.zone) {
 		return nil, googleMachineTypesFailure()
 	}

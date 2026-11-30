@@ -5,19 +5,13 @@ package gcp
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed restore_storage.py
-var sdkRestoreStorageProgram string
 
 var errRestoreStorage = errors.New("restore storage read or copy refused or uncertain; preserve records and investigate")
 
@@ -150,20 +144,12 @@ func (c *ReadClient) restoreStorage(ctx context.Context, runtime sdkRuntime, tar
 		return reply, errRestoreStorage
 	}
 	var stdout []byte
-	if c.googleIdentity != nil {
-		raw, err := c.googleIdentity.restoreStorage(ctx, target)
-		if err != nil {
-			return restoreStorageReply{}, errRestoreStorage
-		}
-		stdout = raw
-	} else {
-		request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-		result, err := c.boundary.runSDKRestoreStorage(ctx, request, runtime, target)
-		if err != nil || result.Stderr.String() != "" {
-			return restoreStorageReply{}, errRestoreStorage
-		}
-		stdout = result.Stdout
+	raw, err := c.googleIdentity.restoreStorage(ctx, target)
+	if err != nil {
+		return restoreStorageReply{}, errRestoreStorage
 	}
+	stdout = raw
+
 	if decodeProviderJSON(stdout, &reply, false) != nil || reply.Schema != "RestoreStorageV1" || !sameRestoreTarget(reply.restoreStorageTarget, target) {
 		return restoreStorageReply{}, errRestoreStorage
 	}
@@ -208,8 +194,6 @@ func (c *ReadClient) copyRestoreObject(ctx context.Context, runtime sdkRuntime, 
 // restoreStorageMutation dispatches one bucket creation, grant or copy through
 // the official client under explicit ADC, or the legacy program otherwise.
 func (c *ReadClient) restoreStorageMutation(ctx context.Context, runtime sdkRuntime, target restoreStorageTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.googleIdentity.restoreStorage(ctx, target)
-	}
-	return c.boundary.copyRestoreObject(ctx, runtime, target)
+	return c.googleIdentity.restoreStorage(ctx, target)
+
 }

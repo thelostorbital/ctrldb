@@ -42,9 +42,6 @@ func (c *ReadClient) readSecretLatestVersion(ctx context.Context, common command
 	if c == nil || ctx == nil || ctx.Err() != nil || !validTeardownSecretID(secret) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errEscrowVersions
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "application latest version metadata", globalArguments(common, "secrets", "versions", "describe", "latest", "--secret="+secret, "--format="+escrowVersionsProjection))
-	}
 	target := googleSecretLatestVersionTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, secret}
 	result, err := c.reusedReadFor(ctx, "google-secret-latest-version", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)

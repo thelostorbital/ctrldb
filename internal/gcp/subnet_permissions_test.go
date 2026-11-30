@@ -77,34 +77,6 @@ func TestSubnetPermissionsRequireBothExactContexts(t *testing.T) {
 		}
 	}
 }
-func TestSubnetPermissionsBridgePinsScopeAndRuntime(t *testing.T) {
-	c, runtime, request := pricingBridgeFixture(t, "printf '%s' '{}'\n")
-	target, _ := subnetPermissionsFixture(t)
-	if _, err := c.boundary.runSDKSubnetPermissions(context.Background(), request, runtime, target); err != nil {
-		t.Fatal(err)
-	}
-	for _, change := range []func(*subnetPermissionsTarget){func(v *subnetPermissionsTarget) { v.NetworkID = "parent-name" }, func(v *subnetPermissionsTarget) { v.NetworkID = "0" }, func(v *subnetPermissionsTarget) { v.Region = "" }, func(v *subnetPermissionsTarget) { v.Name = "../other" }, func(v *subnetPermissionsTarget) { v.Account = "" }, func(v *subnetPermissionsTarget) { v.Project = "../foreign" }} {
-		v := target
-		change(&v)
-		if _, err := c.boundary.runSDKSubnetPermissions(context.Background(), request, runtime, v); err == nil {
-			t.Fatal("invalid scope admitted")
-		}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := c.boundary.runSDKSubnetPermissions(ctx, request, runtime, target); err == nil {
-		t.Fatal("canceled context admitted")
-	}
-	if err := os.WriteFile(runtime.python+"-replacement", []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(runtime.python+"-replacement", runtime.python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.boundary.runSDKSubnetPermissions(context.Background(), request, runtime, target); err == nil {
-		t.Fatal("replacement runtime admitted")
-	}
-}
 func TestSubnetPermissionsReadRequiresStableCompleteEvidence(t *testing.T) {
 	for _, fault := range []string{"none", "unknown", "drift", "missing boundary", "provider failure", "expired", "clock reversal", "canceled", "wrong region", "project drift"} {
 		t.Run(fault, func(t *testing.T) {

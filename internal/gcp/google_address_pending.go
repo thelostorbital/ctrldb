@@ -16,9 +16,6 @@ func (c *ReadClient) readAddressPending(ctx context.Context, common commandConte
 	if c == nil || ctx == nil || ctx.Err() != nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout || !iamHumanAccountPattern.MatchString(common.account) || !validNetworkID(common.projectNumber) || !validGooglePendingTarget(common.project, scope, resource) {
 		return nil, googleTargetPendingOperationsFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "address absence", globalArguments(common, "compute", "operations", "list", "--regions="+region, "--filter=targetLink=https://www.googleapis.com/compute/v1/"+resource+" AND status!=DONE", "--format=json(id,status)"))
-	}
 	target := struct {
 		Identity googleIdentityTarget
 		Name     string

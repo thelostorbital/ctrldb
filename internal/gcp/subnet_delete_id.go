@@ -3,12 +3,8 @@
 package gcp
 
 import (
-	_ "embed"
 	"errors"
 )
-
-//go:embed subnet_delete_id.py
-var subnetDeleteIDProgram string
 
 var errSubnetDeleteID = errors.New("numeric subnet deletion outcome unknown; preserve the original response and investigate before retrying")
 

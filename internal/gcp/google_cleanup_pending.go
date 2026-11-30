@@ -11,9 +11,6 @@ func (client *NetworkClient) readCleanupPendingOperations(ctx context.Context, e
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
-	if client.googleIdentity == nil {
-		return client.run(ctx, globalArguments(expected.command, "compute", "operations", "list", "--global", "--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id)"), source)
-	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()
 	target := googleIdentityTarget{Account: expected.command.account, Project: expected.command.project, ProjectNumber: expected.command.projectNumber}

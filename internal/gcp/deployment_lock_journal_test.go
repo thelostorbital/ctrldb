@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,12 +17,12 @@ import (
 )
 
 type lockJournalFixture struct {
-	journal  *deploymentLockWriteJournal
-	boundary *processBoundary
-	runtime  sdkRuntime
-	now      time.Time
-	raw      []byte
-	marker   string
+	journal   *deploymentLockWriteJournal
+	transport deploymentObjectTransport
+	metadata  string // readback fixtures: provider metadata files
+	now       time.Time
+	raw       []byte
+	marker    string
 }
 
 func newLockJournalFixture(t *testing.T, mode string) lockJournalFixture {
@@ -62,35 +61,13 @@ func newLockJournalFixture(t *testing.T, mode string) lockJournalFixture {
 	if mode == "diagnostic" || mode == "diagnostic-zero-exit" {
 		raw = []byte(`{"schema":"DeploymentObjectWriteFailureV1","category":"http","httpStatus":503,"outcome":"unknown"}`)
 	}
-	boundary := mustProcessBoundary(t, helperExecutable(t))
-	dir := t.TempDir()
-	python := filepath.Join(dir, "python")
-	marker := filepath.Join(dir, "dispatched")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-	script := "#!/bin/sh\nprintf '%s' " + quote(string(raw)) + "\nprintf x >> " + quote(marker) + "\n"
-	switch mode {
-	case "partial", "diagnostic":
-		script += "exit 23\n"
-	case "stderr":
-		script += "printf SYNTHETIC_SECRET >&2\n"
-	case "persistence":
-		script += "mkdir " + quote(j.path("response")) + "\n"
-	case "cancel":
-		script += "while :; do sleep 1; done\n"
-	}
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	return lockJournalFixture{j, boundary, runtime, now, raw, marker}
+	marker := filepath.Join(t.TempDir(), "dispatched")
+	transport := &journalTransportFake{raw: raw, mode: mode, marker: marker, response: j.path("response")}
+	return lockJournalFixture{journal: j, transport: transport, now: now, raw: raw, marker: marker}
 }
 
 func (f lockJournalFixture) execute(ctx context.Context) ([]byte, control.ObjectDescriptor, error) {
-	return f.journal.execute(ctx, f.boundary, f.runtime, func() time.Time { return f.now })
+	return f.journal.execute(ctx, f.transport, sdkRuntime{}, func() time.Time { return f.now })
 }
 
 func TestDeploymentLockJournalPersistsOriginalSubmissionOnce(t *testing.T) {
@@ -183,7 +160,7 @@ func TestDeploymentLockJournalRejectsChangedIntentBeforeDispatch(t *testing.T) {
 }
 
 func TestDeploymentLockJournalPreservesAmbiguityBeforeInterpretation(t *testing.T) {
-	for _, mode := range []string{"partial", "diagnostic", "diagnostic-zero-exit", "stderr", "persistence", "expired", "rollback", "cancel"} {
+	for _, mode := range []string{"partial", "diagnostic", "diagnostic-zero-exit", "persistence", "expired", "rollback", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newLockJournalFixture(t, mode)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -208,7 +185,7 @@ func TestDeploymentLockJournalPreservesAmbiguityBeforeInterpretation(t *testing.
 				return f.now
 			}
 			go func() {
-				raw, d, err := f.journal.execute(ctx, f.boundary, f.runtime, clock)
+				raw, d, err := f.journal.execute(ctx, f.transport, sdkRuntime{}, clock)
 				done <- result{raw, d, err}
 			}()
 			if mode == "cancel" {

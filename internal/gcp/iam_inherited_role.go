@@ -88,16 +88,6 @@ func (c *ReadClient) readInheritedRole(ctx context.Context, common commandContex
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil {
 		return IAMRoleObservation{}, errInheritedRole
 	}
-	if c.googleIdentity != nil {
-		return c.googleInheritedRole(ctx, common, name, organization)
-	}
-	args, err := inheritedRoleArguments(common, name, organization)
-	if err != nil {
-		return IAMRoleObservation{}, err
-	}
-	raw, err := c.run(ctx, "InheritedIAMRole", args)
-	if err != nil {
-		return IAMRoleObservation{}, err
-	}
-	return parseInheritedRole(raw, name)
+	return c.googleInheritedRole(ctx, common, name, organization)
+
 }

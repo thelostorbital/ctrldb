@@ -370,9 +370,6 @@ func (c *ReadClient) googleIdentitySnapshot(ctx context.Context, runtime sdkRunt
 // keeps the former project read's short reuse window and mutation invalidation;
 // a failed official-client observation never falls back to a legacy API call.
 func (c *ReadClient) bootstrapProject(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaProject, projectArguments(common))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleIdentityFailure(ReadFailureInvalid)
 	}

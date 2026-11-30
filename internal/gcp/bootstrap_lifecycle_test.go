@@ -245,13 +245,13 @@ func TestBootstrapLifecyclePreservesIAMCreationAcrossReplacement(t *testing.T) {
 	}
 	claim := verifiedClaimForStep(t, plan, port.envelope, "t5-identities", port.observations["t5-identities"].preflight, observed)
 	var originalID, email string
-	client.runner = iamInterceptRunner{inner: provider, after: func(request runner.Request, _ runner.Result) {
+	setIAMRunner(t, client, iamInterceptRunner{inner: provider, after: func(request runner.Request, _ runner.Result) {
 		if strings.HasPrefix(strings.Join(request.Arguments, " "), "iam service-accounts create ") && originalID == "" {
 			email = request.Arguments[3] + "@" + testProject + ".iam.gserviceaccount.com"
 			originalID = provider.accounts[email]
 			provider.accounts[email] = "999999999999999999999"
 		}
-	}}
+	}})
 	result, err := port.ExecuteClaimedStep(context.Background(), claim)
 	assertIAMFailure(t, "replacement", err, IAMFailureDrift)
 	found := 0

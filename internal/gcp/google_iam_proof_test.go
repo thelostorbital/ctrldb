@@ -163,7 +163,7 @@ func TestGoogleIAMProofCredentialSelection(t *testing.T) {
 	if err := os.Chmod(scratch, 0700); err != nil {
 		t.Fatal(err)
 	}
-	options := IAMClientOptions{GcloudPath: readHelperExecutable(t), SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(), Locale: "C.UTF-8", CommandTimeout: time.Second, ScratchDirectory: scratch, Clock: fixedClock}
+	options := IAMClientOptions{CommandTimeout: time.Second, ScratchDirectory: scratch, Clock: fixedClock}
 	options.GoogleCredentialsFile = "relative.json"
 	if _, err := NewIAMClient(options); err == nil {
 		t.Fatal("relative credentials accepted")

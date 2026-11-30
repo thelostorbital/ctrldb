@@ -4,15 +4,11 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 
 	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed identity_snapshot.py
-var sdkIdentitySnapshotProgram string
 
 type sdkIdentitySnapshotTarget struct {
 	Account string                  `json:"account"`

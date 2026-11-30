@@ -28,9 +28,6 @@ func googleFirewallsFailure() error {
 }
 
 func (c *ReadClient) googleFirewalls(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaFirewalls, globalArguments(common, "compute", "firewall-rules", "list", "--format=json(name,selfLink,direction,disabled,sourceRanges,allowed[].IPProtocol,allowed[].ports)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleFirewallsFailure()
 	}

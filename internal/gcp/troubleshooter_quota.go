@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 	"sync"
 	"time"
 )
@@ -80,22 +79,4 @@ func (p *troubleshooterPacer) wait(ctx context.Context, project string) error {
 	}
 	q.issued = append(q.issued, time.Now())
 	return nil
-}
-
-// The fixed program receives only a one-byte permit over private inherited
-// pipes. Missing/closed pipes fail before the HTTP call. No tokens, tuples,
-// response bodies, or credentials enter this protocol.
-//
-//go:embed troubleshooter_quota.py
-var troubleshooterQuotaPrelude string
-
-func troubleshooterProgram(program string) bool {
-	switch program {
-	case sdkIAMContextProgram, sdkIAMContextBatchProgram, sdkBackupDenyAccessProgram,
-		sdkProjectIAMProgram, sdkDiskLabelIAMProgram, sdkNetworkCreateIAMProgram,
-		sdkSubnetPermissionsProgram, sdkAddressPermissionsProgram,
-		sdkRouterPermissionsProgram, sdkReplicationIAMProgram:
-		return true
-	}
-	return false
 }

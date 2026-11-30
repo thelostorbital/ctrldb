@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -39,40 +38,6 @@ func pricingBridgeFixture(t *testing.T, body string) (*ReadClient, sdkRuntime, r
 }
 func pricingBridgeTarget() sdkPricingCatalogTarget {
 	return sdkPricingCatalogTarget{Account: "operator@example.invalid", Project: "example-project", Service: "services/AAAA-BBBB-CCCC"}
-}
-
-func TestPricingCatalogBridgeClosedTargetAndInterpreter(t *testing.T) {
-	client, runtime, request := pricingBridgeFixture(t, "printf '%s' '{\"skus\":[]}'\n")
-	target := pricingBridgeTarget()
-	if _, err := client.boundary.runSDKPricingCatalog(context.Background(), request, runtime, target); err != nil {
-		t.Fatal(err)
-	}
-	for _, mutate := range []func(*sdkPricingCatalogTarget){
-		func(x *sdkPricingCatalogTarget) { x.Account = "" }, func(x *sdkPricingCatalogTarget) { x.Project = "" },
-		func(x *sdkPricingCatalogTarget) { x.Service = "https://example.invalid/" }, func(x *sdkPricingCatalogTarget) { x.Service = "services/AAAA-BBBB-CCCC/skus/1111-2222-3333" },
-		func(x *sdkPricingCatalogTarget) { x.PageToken = "next\n" }, func(x *sdkPricingCatalogTarget) { x.PageToken = strings.Repeat("x", 4097) },
-	} {
-		changed := target
-		mutate(&changed)
-		if _, err := client.boundary.runSDKPricingCatalog(context.Background(), request, runtime, changed); err == nil {
-			t.Fatal("expanded target accepted")
-		}
-	}
-	changed := request
-	changed.Environment = append([]runner.EnvironmentVariable(nil), request.Environment...)
-	changed.Environment[0].Value = "/unapproved"
-	if _, err := client.boundary.runSDKPricingCatalog(context.Background(), changed, runtime, target); err == nil {
-		t.Fatal("changed environment accepted")
-	}
-	if err := os.WriteFile(runtime.python+"-replacement", []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(runtime.python+"-replacement", runtime.python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.boundary.runSDKPricingCatalog(context.Background(), request, runtime, target); err == nil {
-		t.Fatal("replacement interpreter accepted")
-	}
 }
 
 func TestPricingCatalogPagesNoPartialSuccess(t *testing.T) {

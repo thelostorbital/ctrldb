@@ -39,9 +39,6 @@ func (c *ReadClient) customRolesWithEtags(ctx context.Context, common commandCon
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "custom role absence", globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,etag,deleted)"))
-	}
 	return c.googleIdentity.customRoleDocuments(bounded, googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, true)
 }
 
@@ -50,9 +47,6 @@ func googleRolesFailure() error {
 }
 
 func (c *ReadClient) customRoles(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaRoles, globalArguments(common, "iam", "roles", "list", "--show-deleted", "--format=json(name,deleted)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleRolesFailure()
 	}

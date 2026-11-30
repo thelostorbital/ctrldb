@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,9 +157,14 @@ func (simulator *iamSimulator) dispatch(key string, arguments []string) (string,
 		case "UNKNOWN_INFO_DENIED":
 			overall, allow = "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_UNKNOWN_INFO"
 		}
-		target, err := parseSDKIAMContext(arguments)
-		if err != nil {
-			return "", err
+		target := sdkIAMContextTarget{Probe: IAMProbe{Principal: principal, Permission: permission, FullResourceName: arguments[3], ResourceName: resourceName}}
+		for _, argument := range arguments {
+			if value, ok := strings.CutPrefix(argument, "--resource-type="); ok {
+				target.Probe.ResourceType = value
+			}
+			if value, ok := strings.CutPrefix(argument, "--resource-service="); ok {
+				target.Probe.ResourceService = value
+			}
 		}
 		return iamContextFixture(simulator.t, target, overall, allow, deny, "PAB_ACCESS_STATE_NOT_ENFORCED"), nil
 
@@ -348,7 +354,30 @@ func testIAMClient(t *testing.T, simulator *iamSimulator) *IAMClient {
 	if err := os.Mkdir(scratch, 0o700); err != nil {
 		t.Fatalf("create scratch: %v", err)
 	}
-	return &IAMClient{runner: simulator, executable: testIAMGcloud, environment: nil, commandTimeout: time.Second, scratch: scratch, clock: fixedClock}
+	client := &IAMClient{commandTimeout: time.Second, scratch: scratch, clock: fixedClock}
+	setIAMRunner(t, client, simulator)
+	connectGoogleIAMRole(t, client, simulator)
+	return client
+}
+
+// iamRunners holds, per test IAM client, the gcloud-command simulator (or a
+// fault-injecting wrapper of it) that the official-client test transport
+// serves each request from, recorded as the equivalent command.
+var iamRunners sync.Map
+
+func setIAMRunner(t *testing.T, client *IAMClient, run runner.Runner) {
+	t.Helper()
+	iamRunners.Store(client, run)
+	t.Cleanup(func() { iamRunners.Delete(client) })
+}
+
+func iamRunnerFor(t *testing.T, client *IAMClient) runner.Runner {
+	t.Helper()
+	value, ok := iamRunners.Load(client)
+	if !ok {
+		t.Fatal("IAM test client has no simulator")
+	}
+	return value.(runner.Runner)
 }
 
 func testAuthorization() IAMMutationAuthorization {
@@ -831,14 +860,13 @@ func TestApplyIdentitiesStopsOnKeysDeletedRoleAndProcessFailures(t *testing.T) {
 	})
 }
 
-func TestNewIAMClientRejectsInvalidOptionsAndSealsBoundary(t *testing.T) {
+func TestNewIAMClientRejectsInvalidOptions(t *testing.T) {
 	scratch := filepath.Join(t.TempDir(), "scratch")
 	if err := os.Mkdir(scratch, 0o700); err != nil {
 		t.Fatalf("create scratch: %v", err)
 	}
-	executable := readHelperExecutable(t)
-	base := IAMClientOptions{GcloudPath: executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(), Locale: "C.UTF-8", CommandTimeout: time.Second, ScratchDirectory: scratch, Clock: fixedClock}
-	if client, err := NewIAMClient(base); err != nil || client == nil || client.runner == nil {
+	base := IAMClientOptions{GoogleCredentialsFile: filepath.Join(t.TempDir(), "adc.json"), CommandTimeout: time.Second, ScratchDirectory: scratch, Clock: fixedClock}
+	if client, err := NewIAMClient(base); err != nil || client == nil || client.googleIdentity == nil {
 		t.Fatalf("NewIAMClient() = %v, %v", client, err)
 	}
 	loose := filepath.Join(t.TempDir(), "loose")
@@ -849,11 +877,10 @@ func TestNewIAMClientRejectsInvalidOptionsAndSealsBoundary(t *testing.T) {
 		"timeout":        func(o *IAMClientOptions) { o.CommandTimeout = 0 },
 		"long timeout":   func(o *IAMClientOptions) { o.CommandTimeout = time.Hour },
 		"clock":          func(o *IAMClientOptions) { o.Clock = nil },
-		"locale":         func(o *IAMClientOptions) { o.Locale = "POSIX" },
 		"relative":       func(o *IAMClientOptions) { o.ScratchDirectory = "scratch" },
 		"missing":        func(o *IAMClientOptions) { o.ScratchDirectory = filepath.Join(scratch, "absent") },
 		"group-readable": func(o *IAMClientOptions) { o.ScratchDirectory = loose },
-		"executable":     func(o *IAMClientOptions) { o.GcloudPath = filepath.Join(t.TempDir(), "not-gcloud") },
+		"credentials":    func(o *IAMClientOptions) { o.GoogleCredentialsFile = "adc.json" },
 	}
 	for name, mutate := range cases {
 		options := base

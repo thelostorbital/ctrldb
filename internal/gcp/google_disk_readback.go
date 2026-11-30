@@ -62,9 +62,6 @@ func (c *ReadClient) readOriginalDisk(ctx context.Context, common commandContext
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "original provisioned disk", globalArguments(common, "compute", "disks", "describe", id, "--zone="+zone, "--format=json("+provisionedDiskProjection+")"))
-	}
 	return c.googleIdentity.originalDisk(bounded, target)
 }
 
@@ -84,9 +81,6 @@ func (c *ReadClient) readHostDiskMetadata(ctx context.Context, common commandCon
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "host disk incarnation", hostDiskArguments(common, "disks", id, kind.fields()))
-	}
 	raw, err := c.googleIdentity.diskReadback(bounded, target, kind)
 	if err != nil {
 		return nil, failure

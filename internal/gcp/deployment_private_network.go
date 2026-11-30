@@ -243,13 +243,9 @@ func (p *approvedPrivateNetwork) InsertNetwork(ctx context.Context, r provision.
 	}
 	p.stage = "network insert"
 	p.phase = "network-sent"
-	if read := p.owner.store.read; read.googleIdentity != nil {
-		raw, err = read.googleIdentity.insertNetwork(ctx, p.network.target)
-		if err != nil {
-			err = errNetworkInsert
-		}
-	} else {
-		raw, err = read.boundary.insertProvisionedNetwork(ctx, p.owner.store.runtime, p.network.target)
+	raw, err = p.owner.store.read.googleIdentity.insertNetwork(ctx, p.network.target)
+	if err != nil {
+		err = errNetworkInsert
 	}
 	p.networkReply = bytes.Clone(raw)
 	return raw, err
@@ -352,13 +348,9 @@ func (p *approvedPrivateNetwork) InsertSubnet(ctx context.Context, r provision.N
 	}
 	p.stage = "subnet insert"
 	p.phase = "subnet-sent"
-	if read := p.owner.store.read; read.googleIdentity != nil {
-		raw, err = read.googleIdentity.insertSubnet(ctx, p.subnetTarget)
-		if err != nil {
-			err = errSubnetInsert
-		}
-	} else {
-		raw, err = read.boundary.insertProvisionedSubnet(ctx, p.owner.store.runtime, p.subnetTarget)
+	raw, err = p.owner.store.read.googleIdentity.insertSubnet(ctx, p.subnetTarget)
+	if err != nil {
+		err = errSubnetInsert
 	}
 	p.subnetReply = bytes.Clone(raw)
 	return raw, err

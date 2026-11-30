@@ -94,7 +94,7 @@ func TestStorageRecordBucketRejectsReplacementDuringIO(t *testing.T) {
 			}
 			prefix := map[string]string{"upload": "storage cp ", "read": "storage cat ", "list": "storage objects list "}[operation]
 			boundary := &recordBucketReplacementRunner{fake: fake, prefix: prefix}
-			client.boundary = boundary
+			setStorageRunner(t, client, boundary)
 			var err error
 			switch operation {
 			case "upload":

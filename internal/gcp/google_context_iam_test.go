@@ -41,7 +41,7 @@ func fastGoogleContextQuota(t *testing.T) {
 	t.Helper()
 	original := sharedTroubleshooterPacer
 	sharedTroubleshooterPacer = &troubleshooterPacer{window: time.Second, limit: 1000}
-	t.Cleanup(func() { closeSDKWorkers(); sharedTroubleshooterPacer = original })
+	t.Cleanup(func() { sharedTroubleshooterPacer = original })
 }
 func googleContextFixture(t *testing.T, target sdkIAMContextTarget, raw string, statuses ...int) (*googleIdentityReader, *atomic.Int32) {
 	t.Helper()

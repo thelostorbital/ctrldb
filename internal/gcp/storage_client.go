@@ -4,15 +4,11 @@
 package gcp
 
 import (
-	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +17,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/redact"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 const (
@@ -112,73 +107,41 @@ func storageError(kind StorageFailureKind, source string) *StorageError {
 	return &StorageError{kind: kind, source: source, diagnostics: redact.Sanitize("")}
 }
 
-// StorageClientOptions mirrors ReadClientOptions plus an owner-private work
-// directory for the transient upload and lifecycle files gcloud requires.
+// StorageClientOptions selects the explicit ADC file and an owner-private
+// work directory for the durable bucket-creation records.
 type StorageClientOptions struct {
-	// GoogleCredentialsFile selects the official storage client acting
-	// through the explicit ADC file. An empty path keeps the SDK command,
-	// selected before dispatch and never on failure.
+	// GoogleCredentialsFile is the required explicit ADC file the official
+	// clients act through. There is no legacy transport and no fallback.
 	GoogleCredentialsFile string
-	GcloudPath            string
-	SearchPath            string
-	Home                  string
-	CloudSDKConfig        string
-	Locale                string
 	CommandTimeout        time.Duration
 	WorkDirectory         string
 	Clock                 func() time.Time
 }
 
-// StorageClient seals the process boundary. It exposes no method that takes a
-// bare bucket name or argv; every operation is reached through Authorize.
+// StorageClient exposes no method that takes a bare bucket name; every
+// operation is reached through Authorize.
 type StorageClient struct {
 	incarnationMutex sync.RWMutex
 	incarnations     map[string]control.BucketDescriptor
 	googleIdentity   *googleIdentityReader
-	boundary         runner.Runner
-	executable       string
-	environment      []runner.EnvironmentVariable
 	commandTimeout   time.Duration
 	workDirectory    string
 	clock            func() time.Time
 }
 
-// NewStorageClient validates the options and seals gcloud exactly like
-// NewReadClient.
+// NewStorageClient validates the options and selects the official clients.
 func NewStorageClient(options StorageClientOptions) (*StorageClient, error) {
 	if options.CommandTimeout <= 0 || options.CommandTimeout > storageStepTimeout || options.Clock == nil {
-		return nil, storageError(StorageFailureInvalid, "client options")
-	}
-	if options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
 		return nil, storageError(StorageFailureInvalid, "client options")
 	}
 	if err := validateWorkDirectory(options.WorkDirectory); err != nil {
 		return nil, err
 	}
-	if options.GoogleCredentialsFile != "" && !filepath.IsAbs(options.GoogleCredentialsFile) {
+	if !filepath.IsAbs(options.GoogleCredentialsFile) {
 		return nil, storageError(StorageFailureInvalid, "Google credentials selection")
 	}
-	environment := []runner.EnvironmentVariable{
-		{Name: "PATH", Value: options.SearchPath},
-		{Name: "HOME", Value: options.Home},
-		{Name: "CLOUDSDK_CONFIG", Value: options.CloudSDKConfig},
-		{Name: "CLOUDSDK_CORE_DISABLE_PROMPTS", Value: "1"},
-		{Name: "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING", Value: "1"},
-		{Name: "NO_COLOR", Value: "1"},
-		{Name: "LC_ALL", Value: options.Locale},
-	}
-	boundary, err := newProcessBoundary(options.GcloudPath, environment)
-	if err != nil {
-		return nil, storageError(StorageFailureInvalid, "process boundary")
-	}
-	var identity *googleIdentityReader
-	if options.GoogleCredentialsFile != "" {
-		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
-	}
 	return &StorageClient{
-		googleIdentity: identity,
-		boundary:       newStorageSDKBoundary(boundary, options.GcloudPath, environment, options.CommandTimeout), executable: options.GcloudPath,
-		environment:    append([]runner.EnvironmentVariable(nil), environment...),
+		googleIdentity: newGoogleIdentityReader(options.GoogleCredentialsFile),
 		commandTimeout: options.CommandTimeout, workDirectory: options.WorkDirectory, clock: options.Clock,
 	}, nil
 }
@@ -325,7 +288,7 @@ func (client *StorageClient) Authorize(
 	resources []bootstrap.DesiredResource,
 	target StorageTarget,
 ) (*StorageSession, error) {
-	if client == nil || client.boundary == nil {
+	if client == nil || client.googleIdentity == nil {
 		return nil, storageError(StorageFailureInvalid, "client")
 	}
 	kind, known := storageStepKinds[intent.StepID]
@@ -393,7 +356,7 @@ func (client *StorageClient) authorizePreclaimAuditBootstrap(
 	resources []bootstrap.DesiredResource,
 	target StorageTarget,
 ) (*StorageSession, error) {
-	if client == nil || client.boundary == nil || intent.Kind != bootstrap.IntentAuditBootstrap ||
+	if client == nil || client.googleIdentity == nil || intent.Kind != bootstrap.IntentAuditBootstrap ||
 		intent.StepID != "k1a-audit-handoff" {
 		return nil, storageError(StorageFailureUnauthorized, "preclaim audit bootstrap")
 	}
@@ -645,79 +608,6 @@ func (session *StorageSession) identity(identity control.BucketIdentity) error {
 	return nil
 }
 
-func (session *StorageSession) globals(group ...string) []string {
-	args := append([]string(nil), group...)
-	return append(args, "--account="+session.account, "--project="+session.project, "--quiet", "--verbosity=error")
-}
-
-func bucketURL(name string) string { return "gs://" + name }
-
 func objectURL(bucket string, object string) string { return "gs://" + bucket + "/" + object }
 
 var mutatingOperations = set(opCreateAudit, opCreateControl, opEnableVersioning, opLifecycle, opRetention, opLockRetention, opUploadCreateOnly, opUploadCAS, opAddBinding, opRemoveBinding)
-
-// run executes one fixed argv template through the sealed boundary. Every
-// mutating template is preceded by a trusted-clock freshness check.
-func (session *StorageSession) run(ctx context.Context, source storageOperation, arguments []string) (runner.Result, error) {
-	// Selected Go credentials never reach the SDK command or transport.
-	if ctx == nil || session.client.googleIdentity != nil {
-		return runner.Result{}, storageError(StorageFailureInvalid, string(source))
-	}
-	if err := ctx.Err(); err != nil {
-		return runner.Result{}, err
-	}
-	if source == opRetention || source == opLockRetention {
-		if preparer, ok := session.client.boundary.(interface{ prepareBucketCreation(context.Context) error }); ok {
-			if err := preparer.prepareBucketCreation(ctx); err != nil {
-				return runner.Result{}, err
-			}
-		}
-	}
-	if _, mutating := mutatingOperations[source]; mutating {
-		if err := session.fresh(); err != nil {
-			return runner.Result{}, err
-		}
-	}
-	client := session.client
-	result, err := client.boundary.Run(ctx, runner.Request{
-		Executable: client.executable, Arguments: append([]string(nil), arguments...),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout:     client.commandTimeout, StdoutLimitBytes: storageStdoutLimit, StderrLimitBytes: storageStderrLimit,
-	})
-	if err != nil {
-		diagnostics := result.Stderr.String()
-		if (source == opUploadCreateOnly || source == opUploadCAS || source == opRetention || source == opLockRetention) &&
-			(strings.Contains(diagnostics, "HTTPError 412") || strings.Contains(diagnostics, "status 412")) {
-			return result, &StorageError{kind: StorageFailurePrecondition, source: string(source), diagnostics: result.Stderr}
-		}
-		return result, &StorageError{kind: StorageFailureProcess, source: string(source), diagnostics: result.Stderr}
-	}
-	return result, nil
-}
-
-// withWorkFile writes content to an exclusive private temporary file in the
-// work directory, invokes use with its path, and removes only that file.
-func (session *StorageSession) withWorkFile(content []byte, use func(path string) error) error {
-	suffix := make([]byte, 8)
-	if _, err := rand.Read(suffix); err != nil {
-		return storageError(StorageFailureInvalid, "work file")
-	}
-	path := filepath.Join(session.client.workDirectory, "ctrldb-storage-"+hex.EncodeToString(suffix)+".json")
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, storageWorkFileMode)
-	if err != nil {
-		return storageError(StorageFailureInvalid, "work file")
-	}
-	defer func() { _ = os.Remove(path) }()
-	if _, err := file.Write(content); err != nil {
-		_ = file.Close()
-		return storageError(StorageFailureInvalid, "work file")
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return storageError(StorageFailureInvalid, "work file")
-	}
-	if err := file.Close(); err != nil {
-		return storageError(StorageFailureInvalid, "work file")
-	}
-	return use(path)
-}

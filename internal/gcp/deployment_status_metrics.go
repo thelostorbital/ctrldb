@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	_ "embed"
 	"errors"
 	"math"
 	"slices"
@@ -12,9 +11,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
-
-//go:embed deployment_status_read.py
-var sdkDeploymentStatusProgram string
 
 var errDeploymentStatus = errors.New("deployment status unavailable; preserve the operation records and investigate")
 

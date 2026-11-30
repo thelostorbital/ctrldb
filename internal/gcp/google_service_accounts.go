@@ -27,9 +27,6 @@ func googleServiceAccountsFailure() error {
 }
 
 func (c *ReadClient) serviceAccounts(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaServiceAccounts, globalArguments(common, "iam", "service-accounts", "list", "--format=json(email,projectId,uniqueId)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleServiceAccountsFailure()
 	}

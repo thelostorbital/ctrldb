@@ -30,9 +30,6 @@ func (c *ReadClient) readDeploymentIdentityKeys(ctx context.Context, common comm
 	return runSettlingRead(ctx, c, until, func(ctx context.Context) ([]byte, error) {
 		bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 		defer cancel()
-		if c.googleIdentity == nil {
-			return c.run(bounded, "original identity user keys", iamServiceAccountKeysArguments(common, uniqueID).arguments)
-		}
 		return c.googleIdentity.deploymentIdentityKeys(bounded, target)
 	})
 }

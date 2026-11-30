@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -78,9 +77,8 @@ func (failure *ReadError) Kind() ReadFailureKind {
 }
 
 type ReadClientOptions struct {
-	// GoogleCredentialsFile explicitly selects the official Go identity reader.
-	// Empty retains the legacy boundary during incremental migration. There is
-	// no runtime fallback when a selected Go reader fails.
+	// GoogleCredentialsFile is the required explicit ADC file every official
+	// client acts through. There is no legacy transport and no fallback.
 	GoogleCredentialsFile string
 	GcloudPath            string
 	SearchPath            string
@@ -92,9 +90,6 @@ type ReadClientOptions struct {
 	// PricingEvidenceTTL is the price-quote lifetime; zero uses EvidenceTTL.
 	PricingEvidenceTTL time.Duration
 	Clock              func() time.Time
-	// SDKWorkers runs reads of the discovered pinned SDK in persistent
-	// workers instead of one process each (see process.go).
-	SDKWorkers bool
 }
 
 // ReadClient exposes closed read-only inventory and identity operations. It
@@ -112,7 +107,6 @@ type ReadClient struct {
 	// identities, when set by a long operation, reuses recent identity
 	// snapshots like other dependency checks; nil re-reads every time.
 	identities *identityReuse
-	sdkWorkers bool
 }
 
 // pricingLifetime is how long price quotes and their derived quantities stay
@@ -125,7 +119,7 @@ func (client *ReadClient) pricingLifetime() time.Duration {
 }
 
 func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
-	if options.GoogleCredentialsFile != "" && !filepath.IsAbs(options.GoogleCredentialsFile) {
+	if !filepath.IsAbs(options.GoogleCredentialsFile) {
 		return nil, &ReadError{kind: ReadFailureInvalid, source: "Google credentials selection"}
 	}
 	if options.CommandTimeout <= 0 || options.CommandTimeout > readTimeout ||
@@ -158,7 +152,6 @@ func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 		boundary:       boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
 		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, runtimes: &sdkRuntimeCache{}, commandTimeout: options.CommandTimeout, clock: options.Clock,
-		sdkWorkers: options.SDKWorkers,
 	}, nil
 }
 
@@ -313,9 +306,6 @@ func (client *ReadClient) sdkRuntime(ctx context.Context) (sdkRuntime, error) {
 	if client.runtimes != nil {
 		client.runtimes.runtime = &runtime
 	}
-	if client.sdkWorkers {
-		enableSDKWorkers(client.boundary, runtime)
-	}
 	return runtime, nil
 }
 
@@ -359,54 +349,6 @@ var stableReads = []struct {
 	{[]string{"secrets", "list"}, []string{"escrow"}},
 	// A finished operation never changes; see doneOperation.
 	{[]string{"compute", "operations", "describe"}, []string{"operation"}},
-}
-
-func stableReadKinds(arguments []string) []string {
-	for _, r := range stableReads {
-		if len(arguments) >= len(r.prefix) && slices.Equal(arguments[:len(r.prefix)], r.prefix) {
-			return r.kinds
-		}
-	}
-	return nil
-}
-
-// doneOperation reports whether a compute operation description is final.
-// Only a finished operation may be reused; one still running is polled.
-func doneOperation(stdout []byte) bool {
-	var operation struct {
-		Status string `json:"status"`
-	}
-	return json.Unmarshal(stdout, &operation) == nil && operation.Status == "DONE"
-}
-
-func (client *ReadClient) run(ctx context.Context, source string, arguments []string) ([]byte, error) {
-	kinds, window := stableReadKinds(arguments), time.Duration(0)
-	if kinds == nil {
-		window = readDedupWindow
-	}
-	operation := slices.Equal(kinds, []string{"operation"})
-	result, err := client.reusedReadFor(ctx, "run", arguments, kinds, window, func() (runner.Result, error) {
-		return client.boundary.Run(ctx, runner.Request{
-			Executable: client.executable, Arguments: append([]string(nil), arguments...),
-			Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-			Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
-		})
-	})
-	if operation && err == nil && !doneOperation(result.Stdout) {
-		client.forgetRead("run", arguments)
-	}
-	if err != nil {
-		failure := &ReadError{kind: ReadFailureProcess, source: source}
-		var processErr *processFailure
-		if errors.As(err, &processErr) {
-			failure.processReason = processErr.Error()
-		}
-		return nil, failure
-	}
-	if result.Stderr.String() != "" {
-		return nil, &ReadError{kind: ReadFailureProcess, source: source}
-	}
-	return append([]byte(nil), result.Stdout...), nil
 }
 
 type commandContext struct{ account, project, projectNumber, region, zone string }

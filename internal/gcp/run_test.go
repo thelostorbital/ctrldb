@@ -114,16 +114,15 @@ func testRunClient(t *testing.T) (*RunClient, string) {
 
 func testRunClientWithClock(t *testing.T, clock func() time.Time) (*RunClient, string) {
 	t.Helper()
-	executable := readHelperExecutable(t)
 	sdkConfig := filepath.Join(t.TempDir(), "run-adapter")
 	if err := os.MkdirAll(filepath.Join(sdkConfig, "responses"), 0o700); err != nil {
 		t.Fatalf("create SDK config fixture: %v", err)
 	}
 	client, err := NewRunClient(RunClientOptions{
-		GcloudPath: executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: sdkConfig,
+		GoogleCredentialsFile: filepath.Join(t.TempDir(), "application_default_credentials.json"),
 		// Fixture subprocess startup can be slow on a loaded host. These tests
 		// exercise provider verification; process deadline tests use explicit short limits.
-		Locale: "C.UTF-8", Account: runTestAccount, Project: runTestProject, CommandTimeout: 30 * time.Second, Clock: clock,
+		Account: runTestAccount, Project: runTestProject, CommandTimeout: 30 * time.Second, Clock: clock,
 	})
 	if err != nil {
 		t.Fatalf("NewRunClient() error = %v", err)
@@ -329,17 +328,15 @@ const schedulerOAuth = `"oauthToken":{"serviceAccountEmail":"` + runTestSA + `",
 const schedulerV2URI = "https://run.googleapis.com/v2/projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe:run"
 
 func TestNewRunClientRejectsIncompleteIdentity(t *testing.T) {
-	executable := readHelperExecutable(t)
-	base := RunClientOptions{GcloudPath: executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(),
-		Locale: "C.UTF-8", Account: runTestAccount, Project: runTestProject, CommandTimeout: time.Second, Clock: runTestClock}
+	base := RunClientOptions{GoogleCredentialsFile: filepath.Join(t.TempDir(), "adc.json"),
+		Account: runTestAccount, Project: runTestProject, CommandTimeout: time.Second, Clock: runTestClock}
 	for name, mutate := range map[string]func(*RunClientOptions){
 		"missing account":   func(options *RunClientOptions) { options.Account = "" },
 		"missing project":   func(options *RunClientOptions) { options.Project = "" },
 		"malformed project": func(options *RunClientOptions) { options.Project = "Example Project" },
 		"missing clock":     func(options *RunClientOptions) { options.Clock = nil },
 		"long timeout":      func(options *RunClientOptions) { options.CommandTimeout = time.Hour },
-		"locale":            func(options *RunClientOptions) { options.Locale = "fr_FR" },
-		"shell executable":  func(options *RunClientOptions) { options.GcloudPath = "/bin/sh" },
+		"relative ADC":      func(options *RunClientOptions) { options.GoogleCredentialsFile = "adc.json" },
 	} {
 		options := base
 		mutate(&options)

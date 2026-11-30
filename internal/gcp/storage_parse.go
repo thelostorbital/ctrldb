@@ -74,21 +74,6 @@ type objectNameWireV560 struct {
 	Name string `json:"name"`
 }
 
-func parseAuditObjectNames(data []byte) ([]string, error) {
-	var items []objectNameWireV560
-	if err := decodeVersionJSON(data, &items); err != nil {
-		return nil, storageError(StorageFailureSchema, "audit object name JSON")
-	}
-	result := make([]string, len(items))
-	for index, item := range items {
-		if item.Name == "" {
-			return nil, storageError(StorageFailureSchema, "audit object name")
-		}
-		result[index] = item.Name
-	}
-	return result, nil
-}
-
 type iamPolicyWireV560 struct {
 	Bindings []iamBindingWireV560 `json:"bindings"`
 	Etag     string               `json:"etag"`
@@ -107,30 +92,6 @@ type iamConditionWireV560 struct {
 }
 
 const gcloudTimeLayout = "2006-01-02T15:04:05-0700"
-
-// parseBucketState decodes a filtered `buckets list` answer: exactly one
-// bucket with the expected name, or an empty array meaning absent.
-func parseBucketState(data []byte, expectedName string) (control.BucketState, bool, error) {
-	var items []bucketWireV560
-	if err := decodeVersionJSON(data, &items); err != nil {
-		return control.BucketState{}, false, storageError(StorageFailureSchema, "bucket JSON")
-	}
-	if len(items) == 0 {
-		return control.BucketState{}, false, nil
-	}
-	if len(items) != 1 {
-		return control.BucketState{}, false, storageError(StorageFailureSchema, "bucket list is ambiguous")
-	}
-	wire := items[0]
-	if wire.Name != expectedName || wire.Name == "" || wire.Location == "" {
-		return control.BucketState{}, false, storageError(StorageFailureSchema, "bucket identity")
-	}
-	state, err := bucketStateFromWire(wire)
-	if err != nil {
-		return control.BucketState{}, false, err
-	}
-	return state, true, nil
-}
 
 func bucketStateFromWire(wire bucketWireV560) (control.BucketState, error) {
 	generation, err := numberInt64(wire.Generation, true)

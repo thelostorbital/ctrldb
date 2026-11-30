@@ -34,13 +34,13 @@ func TestIAMCreatePreservesOriginalIncarnationWhenReadFindsReplacement(t *testin
 	simulator := newIAMSimulator(t)
 	client := testIAMClient(t, simulator)
 	var originalID, email string
-	client.runner = iamInterceptRunner{inner: simulator, after: func(request runner.Request, _ runner.Result) {
+	setIAMRunner(t, client, iamInterceptRunner{inner: simulator, after: func(request runner.Request, _ runner.Result) {
 		if strings.HasPrefix(strings.Join(request.Arguments, " "), "iam service-accounts create ") && originalID == "" {
 			email = request.Arguments[3] + "@" + testProject + ".iam.gserviceaccount.com"
 			originalID = simulator.accounts[email]
 			simulator.accounts[email] = "999999999999999999999"
 		}
-	}}
+	}})
 	record, err := client.ApplyIdentities(context.Background(), testAuthorization(), testIdentityIntent(), testDesired(t))
 	assertIAMFailure(t, "post-create replacement", err, IAMFailureDrift)
 	if len(record.CreatedServiceAccounts) != 1 || len(record.ServiceAccounts) != 1 || record.ServiceAccounts[0].UniqueID != originalID || originalID == "" {
@@ -64,14 +64,14 @@ func TestIAMRollbackNumericDeletionProtectsReplacementAtDispatch(t *testing.T) {
 	}
 	email := record.CreatedServiceAccounts[0]
 	originalID := simulator.accounts[email]
-	client.runner = iamInterceptRunner{inner: simulator, before: func(request runner.Request) {
+	setIAMRunner(t, client, iamInterceptRunner{inner: simulator, before: func(request runner.Request) {
 		if strings.HasPrefix(strings.Join(request.Arguments, " "), "iam service-accounts delete ") {
 			if request.Arguments[3] != originalID {
 				t.Fatal("deletion did not select original numeric ID")
 			}
 			simulator.accounts[email] = "999999999999999999999"
 		}
-	}}
+	}})
 	_, err = client.RollbackIdentities(context.Background(), testRollbackAuthorization(record), testIdentityIntent(), desired, record)
 	assertIAMFailure(t, "replacement at dispatch", err, IAMFailureProcess)
 	if simulator.accounts[email] != "999999999999999999999" {
@@ -92,11 +92,11 @@ func TestIAMRollbackVerifiesOriginalAbsenceDespiteSameNameReplacement(t *testing
 	}
 	email := record.CreatedServiceAccounts[0]
 	originalID := simulator.accounts[email]
-	client.runner = iamInterceptRunner{inner: simulator, after: func(request runner.Request, _ runner.Result) {
+	setIAMRunner(t, client, iamInterceptRunner{inner: simulator, after: func(request runner.Request, _ runner.Result) {
 		if strings.HasPrefix(strings.Join(request.Arguments, " "), "iam service-accounts delete ") && request.Arguments[3] == originalID {
 			simulator.accounts[email] = "999999999999999999999"
 		}
-	}}
+	}})
 	result, err := client.RollbackIdentities(context.Background(), testRollbackAuthorization(record), testIdentityIntent(), desired, record)
 	if err != nil {
 		t.Fatal(err)
@@ -120,11 +120,11 @@ func TestIAMDiscoveryReplacementStopsBeforeAnyMutation(t *testing.T) {
 	desired := testDesired(t)
 	email := desired.Principals.ServiceAccounts()[0].Email
 	simulator.accounts[email] = "123456789012345678901"
-	client.runner = iamInterceptRunner{inner: simulator, after: func(request runner.Request, _ runner.Result) {
+	setIAMRunner(t, client, iamInterceptRunner{inner: simulator, after: func(request runner.Request, _ runner.Result) {
 		if strings.HasPrefix(strings.Join(request.Arguments, " "), "iam service-accounts list ") {
 			simulator.accounts[email] = "999999999999999999999"
 		}
-	}}
+	}})
 	_, err := client.ApplyIdentities(context.Background(), testAuthorization(), testIdentityIntent(), desired)
 	assertIAMFailure(t, "discovery replacement", err, IAMFailureDrift)
 	if simulator.mutations != 0 {
@@ -146,7 +146,7 @@ func TestIAMRoleMutationPreservesOriginalRevisionAcrossVerificationDrift(t *test
 					}, etag: 4}
 				}
 				var original IAMRoleObservation
-				client.runner = iamInterceptRunner{inner: simulator, after: func(request runner.Request, _ runner.Result) {
+				setIAMRunner(t, client, iamInterceptRunner{inner: simulator, after: func(request runner.Request, _ runner.Result) {
 					if strings.HasPrefix(strings.Join(request.Arguments, " "), "iam roles "+action+" "+roleID+" ") {
 						original = mustRole(t, simulator, roleID)
 						changed := simulator.roles[roleID]
@@ -156,7 +156,7 @@ func TestIAMRoleMutationPreservesOriginalRevisionAcrossVerificationDrift(t *test
 						}
 						simulator.roles[roleID] = changed
 					}
-				}}
+				}})
 				record, err := client.ApplyIdentities(context.Background(), testAuthorization(), testIdentityIntent(), desired)
 				assertIAMFailure(t, "post-mutation role drift", err, IAMFailureDrift)
 				if len(record.Roles) != 1 || original.Etag == "" || !iamEqualRoleObservation(record.Roles[0], original) {

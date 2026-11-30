@@ -5,7 +5,6 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -14,9 +13,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 )
-
-//go:embed oslogin_certificate.py
-var osloginCertificateProgram string
 
 var osloginServiceAccountID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 

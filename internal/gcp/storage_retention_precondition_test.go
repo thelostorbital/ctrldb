@@ -36,7 +36,7 @@ func TestRetentionConfigurationNeverOverwritesConcurrentPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	claim := verifiedClaimForStep(t, plan, port.envelope, step, port.observations[step].preflight, observed)
-	port.storage.boundary = retentionConflictRunner{provider: fake}
+	setStorageRunner(t, port.storage, retentionConflictRunner{provider: fake})
 	_, err = port.ExecuteClaimedStep(context.Background(), claim)
 	var storageErr *StorageError
 	if !errors.As(err, &storageErr) || storageErr.Kind() != StorageFailurePrecondition {

@@ -39,6 +39,7 @@ func (r *googleIdentityReader) insertEscrow(ctx context.Context, target sdkEscro
 		if decodeReviewedBody(target.Body, &request) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		return r.singleDispatchWrite(ctx, identity, http.MethodPost, "iam.googleapis.com", "/v1/projects/"+target.Project+"/roles", schema, "escrow", func(hc *http.Client, logger *slog.Logger) error {
 			api, err := iam.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://iam.googleapis.com/"), option.WithLogger(logger))
 			if err != nil {
@@ -53,6 +54,7 @@ func (r *googleIdentityReader) insertEscrow(ctx context.Context, target sdkEscro
 		if decodeReviewedBody(target.Body, &policy) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "policy", target.Body)
 		return secrets("/v1/"+target.Secret+":setIamPolicy", func(api *secretmanager.Service) error {
 			_, err := api.Projects.Secrets.SetIamPolicy(target.Secret, &secretmanager.SetIamPolicyRequest{Policy: &policy, UpdateMask: "bindings,etag"}).Context(ctx).Do()
 			return err
@@ -66,6 +68,7 @@ func (r *googleIdentityReader) insertEscrow(ctx context.Context, target sdkEscro
 		if json.Unmarshal(target.Body, &body) != nil || !escrowSecretIDPattern.MatchString(body.SecretID) || decodeReviewedBody(body.Secret, &secret) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", body.Secret)
 		return secrets("/v1/projects/"+target.Project+"/secrets", func(api *secretmanager.Service) error {
 			_, err := api.Projects.Secrets.Create("projects/"+target.Project, &secret).SecretId(body.SecretID).Context(ctx).Do()
 			return err

@@ -13,8 +13,5 @@ func (c *ReadClient) readOriginalSubnetParent(ctx context.Context, common comman
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "subnet baseline parent", globalArguments(common, "compute", "networks", "describe", id, "--format=json("+submittedSubnetParentFields+")"))
-	}
 	return c.googleIdentity.originalNetworkWithProjection(bounded, target, googleSubnetParentProjection)
 }

@@ -29,9 +29,6 @@ func (c *ReadClient) readFolderPolicy(ctx context.Context, common commandContext
 	if !view.valid() || !iamUniqueIDPattern.MatchString(folder) {
 		return nil, errIAMParse
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "folder IAM policy", globalArguments(common, "resource-manager", "folders", "get-iam-policy", folder, "--format=json("+string(view)+")"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errIAMParse
 	}

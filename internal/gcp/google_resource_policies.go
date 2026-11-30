@@ -29,9 +29,6 @@ func googleResourcePoliciesFailure() error {
 }
 
 func (c *ReadClient) googleResourcePolicies(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaResourcePolicies, globalArguments(common, "compute", "resource-policies", "list", "--format=json(name,region,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleResourcePoliciesFailure()
 	}

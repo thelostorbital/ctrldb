@@ -28,9 +28,6 @@ func (client *IAMClient) serviceAccountPolicyReader(common commandContext, email
 }
 
 func (client *IAMClient) readServiceAccountPolicy(ctx context.Context, common commandContext, email string) (iamPolicy, error) {
-	if client.googleIdentity == nil {
-		return client.readPolicy(ctx, iamServiceAccountPolicyGetArguments(common, email))
-	}
 	target := googleIAMAccountTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Email: email}
 	if ctx == nil || ctx.Err() != nil || !target.valid() || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return iamPolicy{}, iamError(IAMFailureInvalid, iamSchemaServiceAccountPolicyGet)

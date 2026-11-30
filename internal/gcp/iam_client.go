@@ -22,7 +22,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/observation"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 const (
@@ -83,14 +82,9 @@ func iamError(kind IAMFailureKind, source string) error { return &IAMError{kind:
 // IAMClientOptions mirrors ReadClientOptions and adds the run-owned scratch
 // directory that holds the transient role and policy documents gcloud reads.
 type IAMClientOptions struct {
-	// GoogleCredentialsFile explicitly selects Go permission observations.
-	// Empty retains the SDK transport; a selected reader never falls back.
+	// GoogleCredentialsFile is the required explicit ADC file the official
+	// clients act through. There is no legacy transport and no fallback.
 	GoogleCredentialsFile string
-	GcloudPath            string
-	SearchPath            string
-	Home                  string
-	CloudSDKConfig        string
-	Locale                string
 	CommandTimeout        time.Duration
 	ScratchDirectory      string
 	Clock                 func() time.Time
@@ -100,9 +94,6 @@ type IAMClientOptions struct {
 // generic command, key, impersonation, or arbitrary-policy method.
 type IAMClient struct {
 	googleIdentity *googleIdentityReader
-	runner         runner.Runner
-	executable     string
-	environment    []runner.EnvironmentVariable
 	commandTimeout time.Duration
 	scratch        string
 	clock          func() time.Time
@@ -205,41 +196,20 @@ func iamBindingsFromPlan(values []bootstrap.IAMBindingDesiredState) []IAMBinding
 	return result
 }
 
-// NewIAMClient seals gcloud into the process boundary exactly as
-// NewReadClient does. It accepts no runner, argv, or environment injection.
+// NewIAMClient builds the official-client IAM boundary over the explicit ADC
+// file. It accepts no runner, argv, or environment injection.
 func NewIAMClient(options IAMClientOptions) (*IAMClient, error) {
-	if options.GoogleCredentialsFile != "" && !filepath.IsAbs(options.GoogleCredentialsFile) {
+	if !filepath.IsAbs(options.GoogleCredentialsFile) {
 		return nil, iamError(IAMFailureInvalid, "Google credentials selection")
 	}
 	if options.CommandTimeout <= 0 || options.CommandTimeout > iamMaxCommandTimeout || options.Clock == nil {
 		return nil, iamError(IAMFailureInvalid, "client options")
 	}
-	if options.Locale != "C.UTF-8" && options.Locale != "en_US.UTF-8" {
-		return nil, iamError(IAMFailureInvalid, "client options")
-	}
 	if err := iamValidateScratchDirectory(options.ScratchDirectory); err != nil {
 		return nil, err
 	}
-	environment := []runner.EnvironmentVariable{
-		{Name: "PATH", Value: options.SearchPath},
-		{Name: "HOME", Value: options.Home},
-		{Name: "CLOUDSDK_CONFIG", Value: options.CloudSDKConfig},
-		{Name: "CLOUDSDK_CORE_DISABLE_PROMPTS", Value: "1"},
-		{Name: "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING", Value: "1"},
-		{Name: "NO_COLOR", Value: "1"},
-		{Name: "LC_ALL", Value: options.Locale},
-	}
-	boundary, err := newProcessBoundary(options.GcloudPath, environment)
-	if err != nil {
-		return nil, iamError(IAMFailureInvalid, "process boundary")
-	}
-	var identity *googleIdentityReader
-	if options.GoogleCredentialsFile != "" {
-		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
-	}
 	return &IAMClient{
-		googleIdentity: identity,
-		runner:         &iamSDKBoundary{runtime: storageSDKBoundary{process: boundary, request: runner.Request{Executable: options.GcloudPath, Environment: append([]runner.EnvironmentVariable(nil), environment...), Timeout: options.CommandTimeout, StdoutLimitBytes: iamStdoutLimit, StderrLimitBytes: iamStderrLimit}}}, executable: options.GcloudPath, environment: append([]runner.EnvironmentVariable(nil), environment...),
+		googleIdentity: newGoogleIdentityReader(options.GoogleCredentialsFile),
 		commandTimeout: options.CommandTimeout, scratch: options.ScratchDirectory, clock: options.Clock,
 	}, nil
 }
@@ -912,18 +882,6 @@ func (client *IAMClient) applyPolicy(ctx context.Context, command commandContext
 	return nil, iamError(IAMFailureConflict, "etag retries exhausted")
 }
 
-func (client *IAMClient) readPolicy(ctx context.Context, get iamCommand) (iamPolicy, error) {
-	output, err := client.run(ctx, get, true)
-	if err != nil {
-		return iamPolicy{}, err
-	}
-	policy, parseErr := iamParsePolicy(output)
-	if parseErr != nil {
-		return iamPolicy{}, iamError(IAMFailureSchema, get.schema)
-	}
-	return policy, nil
-}
-
 func (client *IAMClient) setPolicy(ctx context.Context, command commandContext, get iamPolicyRead, set func(string) iamCommand, documentName string, policy iamPolicy, sentEtag string, authorize func() error) (iamPolicy, error) {
 	document, err := iamRenderPolicyDocument(policy)
 	if err != nil {
@@ -1001,16 +959,6 @@ func (client *IAMClient) RollbackIdentities(ctx context.Context, authorization I
 	}
 	if err := iamValidateRollbackRecord(desired, authorization, record); err != nil {
 		return IAMRollbackRecord{}, err
-	}
-	if len(record.CreatedRoles) > 0 {
-		if preparer, ok := client.runner.(interface{ prepareRoleDeletion(context.Context) error }); ok {
-			if err := preparer.prepareRoleDeletion(ctx); err != nil {
-				return IAMRollbackRecord{}, iamError(IAMFailureProcess, "role deletion runtime")
-			}
-			if err := authorize(); err != nil {
-				return IAMRollbackRecord{}, err
-			}
-		}
 	}
 	command := commandContext{account: desired.Principals.Human.Email, project: desired.Principals.Project}
 	result := IAMRollbackRecord{OperationID: record.OperationID, StepID: record.StepID, RemovedBindings: []IAMBindingSpec{},
@@ -1499,29 +1447,9 @@ func (client *IAMClient) run(ctx context.Context, command iamCommand, strictStde
 	// reads use their own official-client readers and every mutation has a
 	// typed official-client form, so nothing here may reach the SDK command;
 	// there is no fallback after a native failure.
-	if client.googleIdentity != nil {
-		if command.write == nil {
-			return nil, iamError(IAMFailureInvalid, command.schema)
-		}
-		return client.runGoogleWrite(ctx, command)
+	if command.write == nil {
+		return nil, iamError(IAMFailureInvalid, command.schema)
 	}
-	result, err := client.runner.Run(ctx, runner.Request{
-		Executable: client.executable, Arguments: append([]string(nil), command.arguments...),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout:     client.commandTimeout, StdoutLimitBytes: iamStdoutLimit, StderrLimitBytes: iamStderrLimit,
-	})
-	if err != nil {
-		source := command.schema
-		var failure *processFailure
-		if command.schema == iamContextSchema && errors.As(err, &failure) {
-			// This error contains only our closed process classification and exit
-			// status, never provider output, policy data, or credentials.
-			source += " " + failure.Error()
-		}
-		return nil, iamError(IAMFailureProcess, source)
-	}
-	if strictStderr && result.Stderr.String() != "" {
-		return nil, iamError(IAMFailureProcess, command.schema)
-	}
-	return append([]byte(nil), result.Stdout...), nil
+	return client.runGoogleWrite(ctx, command)
+
 }

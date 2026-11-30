@@ -120,13 +120,9 @@ func (p *approvedPrivateNetwork) InsertAddress(ctx context.Context, r provision.
 		return nil, errAddressInsert
 	}
 	p.phase, p.stage = "address-sent", "address insert"
-	if read := p.owner.store.read; read.googleIdentity != nil {
-		raw, err = read.googleIdentity.insertAddress(ctx, p.addressTarget)
-		if err != nil {
-			err = errAddressInsert
-		}
-	} else {
-		raw, err = read.boundary.insertProvisionedAddress(ctx, p.owner.store.runtime, p.addressTarget)
+	raw, err = p.owner.store.read.googleIdentity.insertAddress(ctx, p.addressTarget)
+	if err != nil {
+		err = errAddressInsert
 	}
 	p.addressResponse = bytes.Clone(raw)
 	return raw, err

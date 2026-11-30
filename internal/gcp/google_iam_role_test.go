@@ -5,6 +5,7 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/runner"
 	"io"
 	"net/http"
 	"os"
@@ -117,6 +118,9 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 	r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 	base := r.base
 	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "policytroubleshooter.googleapis.com" {
+			return googleIAMSimulatedTroubleshoot(t, client, req)
+		}
 		if raw, status, handled := googleIAMSimulatedWrite(t, client, sim, req); handled {
 			return inheritedRoleHTTPResponse(req, raw, status), nil
 		}
@@ -342,4 +346,52 @@ func TestGoogleIAMRoleInstalled(t *testing.T) {
 		return
 	}
 	t.Fatal("no scoped CtrlDB role available for verification")
+}
+
+// googleIAMSimulatedTroubleshoot answers one Troubleshooter request from the
+// IAM simulator, recorded as the equivalent troubleshoot-policy command so
+// call counts and injected command failures keep their meaning.
+func googleIAMSimulatedTroubleshoot(t *testing.T, client *IAMClient, req *http.Request) (*http.Response, error) {
+	t.Helper()
+	raw, _ := io.ReadAll(req.Body)
+	var input struct {
+		AccessTuple json.RawMessage `json:"accessTuple"`
+	}
+	var tuple struct {
+		Principal        string `json:"principal"`
+		FullResourceName string `json:"fullResourceName"`
+		Permission       string `json:"permission"`
+		ConditionContext *struct {
+			Resource struct {
+				Name    string `json:"name"`
+				Service string `json:"service"`
+				Type    string `json:"type"`
+			} `json:"resource"`
+		} `json:"conditionContext"`
+	}
+	if req.Method != http.MethodPost || req.URL.Path != "/v3beta/iam:troubleshoot" || json.Unmarshal(raw, &input) != nil || json.Unmarshal(input.AccessTuple, &tuple) != nil {
+		t.Fatal("troubleshoot request changed")
+	}
+	args := []string{"policy-intelligence", "troubleshoot-policy", "iam", tuple.FullResourceName, "--principal-email=" + tuple.Principal, "--permission=" + tuple.Permission}
+	if c := tuple.ConditionContext; c != nil {
+		args = append(args, "--resource-name="+c.Resource.Name, "--resource-type="+c.Resource.Type, "--resource-service="+c.Resource.Service)
+	}
+	args = append(args, "--account="+testHumanAccount, "--project="+testProject, "--quiet", "--verbosity=error")
+	result, err := iamRunnerFor(t, client).Run(req.Context(), runner.Request{Executable: testIAMGcloud, Arguments: args})
+	if err != nil {
+		return inheritedRoleHTTPResponse(req, `{"error":{"code":503}}`, 503), nil
+	}
+	var wire diskLabelIAMWire
+	if json.Unmarshal(result.Stdout, &wire) != nil || wire.Decision.Overall == "" {
+		// Malformed simulator decisions reach the client unchanged.
+		return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
+	}
+	out, _ := json.Marshal(map[string]any{
+		"accessTuple":            input.AccessTuple,
+		"overallAccessState":     wire.Decision.Overall,
+		"allowPolicyExplanation": map[string]any{"allowAccessState": wire.Decision.Allow},
+		"denyPolicyExplanation":  map[string]any{"denyAccessState": wire.Decision.Deny},
+		"pabPolicyExplanation":   map[string]any{"principalAccessBoundaryAccessState": wire.Decision.Boundary},
+	})
+	return inheritedRoleHTTPResponse(req, string(out), 200), nil
 }

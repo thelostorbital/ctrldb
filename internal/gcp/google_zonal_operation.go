@@ -83,9 +83,6 @@ func (c *ReadClient) readZonalOperation(ctx context.Context, common commandConte
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, kind.source(), globalArguments(common, "compute", "operations", "describe", name, "--zone="+common.zone, "--format=json("+kind.fields()+")"))
-	}
 	raw, err := c.googleIdentity.zonalOperation(bounded, target)
 	if err != nil {
 		return nil, failure

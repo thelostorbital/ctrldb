@@ -108,7 +108,7 @@ func (client *RunClient) validateSchedulerSpec(spec SchedulerJobSpec) error {
 }
 
 func (client *RunClient) prepareScheduler(authorization RunMutationAuthorization, intent bootstrap.StepIntent, resources []bootstrap.DesiredResource, spec SchedulerJobSpec) error {
-	if client == nil || client.boundary == nil && client.googleIdentity == nil {
+	if client == nil || client.googleIdentity == nil {
 		return runError(RunFailureInvalid, "client")
 	}
 	if err := client.authorize(authorization, intent, resources, bootstrap.ResourceRunJob, bootstrap.ResourceSchedulerJob); err != nil {
@@ -139,7 +139,7 @@ func (client *RunClient) DescribeSchedulerJob(ctx context.Context, authorization
 
 // ObserveSchedulerForBootstrap is the read-only pre-claim observation surface.
 func (client *RunClient) ObserveSchedulerForBootstrap(ctx context.Context, spec SchedulerJobSpec) (SchedulerJobObservation, error) {
-	if client == nil || client.boundary == nil && client.googleIdentity == nil || ctx == nil {
+	if client == nil || client.googleIdentity == nil || ctx == nil {
 		return SchedulerJobObservation{}, runError(RunFailureInvalid, "scheduler observation")
 	}
 	if err := client.validateSchedulerSpec(spec); err != nil {
@@ -174,13 +174,10 @@ func (client *RunClient) CreateSchedulerJob(ctx context.Context, authorization R
 		return SchedulerJobObservation{}, err
 	}
 	var mutationErr error
-	if client.googleIdentity != nil {
-		_, mutationErr = client.googleRun(stepContext, schemaSchedulerCreate, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
-			return nil, client.googleIdentity.schedulerCreate(ctx, target, spec)
-		})
-	} else {
-		_, mutationErr = client.run(stepContext, schemaSchedulerCreate, client.arguments(schedulerFormat, schedulerCreateArguments(client.project, spec)...))
-	}
+	_, mutationErr = client.googleRun(stepContext, schemaSchedulerCreate, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+		return nil, client.googleIdentity.schedulerCreate(ctx, target, spec)
+	})
+
 	observed, err := client.observeScheduler(stepContext, spec)
 	if err != nil {
 		if mutationErr != nil {
@@ -201,14 +198,10 @@ func (client *RunClient) observeScheduler(ctx context.Context, spec SchedulerJob
 	fullName := schedulerProviderID(client.project, spec)
 	var data []byte
 	var err error
-	if client.googleIdentity != nil {
-		data, err = client.googleRun(ctx, schemaSchedulerList, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
-			return client.googleIdentity.schedulerIdentities(ctx, target, spec)
-		})
-	} else {
-		data, err = client.run(ctx, schemaSchedulerList, client.arguments(schedulerIdentityFormat,
-			"scheduler", "jobs", "list", "--location="+spec.Region, "--filter=name="+fullName))
-	}
+	data, err = client.googleRun(ctx, schemaSchedulerList, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+		return client.googleIdentity.schedulerIdentities(ctx, target, spec)
+	})
+
 	if err != nil {
 		return SchedulerJobObservation{}, err
 	}
@@ -230,32 +223,14 @@ func (client *RunClient) observeScheduler(ctx context.Context, spec SchedulerJob
 func (client *RunClient) readScheduler(ctx context.Context, spec SchedulerJobSpec, source string) (SchedulerJobObservation, error) {
 	var data []byte
 	var err error
-	if client.googleIdentity != nil {
-		data, err = client.googleRun(ctx, source, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
-			return client.googleIdentity.schedulerDescribe(ctx, target, spec)
-		})
-	} else {
-		data, err = client.run(ctx, source, client.arguments(schedulerFormat, "scheduler", "jobs", "describe", spec.Name, "--location="+spec.Region))
-	}
+	data, err = client.googleRun(ctx, source, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+		return client.googleIdentity.schedulerDescribe(ctx, target, spec)
+	})
+
 	if err != nil {
 		return SchedulerJobObservation{}, err
 	}
 	return client.parseScheduler(data, spec, source)
-}
-
-func schedulerCreateArguments(project string, spec SchedulerJobSpec) []string {
-	return []string{
-		"scheduler", "jobs", "create", "http", spec.Name,
-		"--location=" + spec.Region,
-		"--schedule=" + WipeScheduleUTC,
-		"--time-zone=" + schedulerTimeZone,
-		"--attempt-deadline=" + strconv.FormatInt(int64(spec.AttemptDeadline/time.Second), 10) + "s",
-		"--max-retry-attempts=0",
-		"--uri=" + spec.TargetURI(project),
-		"--http-method=post",
-		"--oauth-service-account-email=" + spec.ServiceAccount,
-		"--oauth-token-scope=" + CloudPlatformOAuthScope,
-	}
 }
 
 func schedulerProviderID(project string, spec SchedulerJobSpec) string {

@@ -42,9 +42,6 @@ func (c *ReadClient) readBackupTagKeys(ctx context.Context, common commandContex
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "backup tag keys", globalArguments(common, "resource-manager", "tags", "keys", "list", "--parent="+parent, "--format=json("+target.fields()+")"))
-	}
 	return c.googleIdentity.tagKeys(bounded, target)
 }
 

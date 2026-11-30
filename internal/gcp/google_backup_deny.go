@@ -40,9 +40,6 @@ func (c *ReadClient) readBackupDenyPolicy(ctx context.Context, common commandCon
 	if !target.valid() {
 		return nil, errBackupDeny
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "IAMBackupDenyPolicyV2", globalArguments(common, "iam", "policies", "get", id, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errBackupDeny
 	}

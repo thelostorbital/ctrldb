@@ -24,13 +24,6 @@ func (client *NetworkClient) readSubnetReferenceDependencies(ctx context.Context
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
-	if client.googleIdentity == nil {
-		kind := "addresses"
-		if forwarding {
-			kind = "forwarding-rules"
-		}
-		return client.run(ctx, globalArguments(expected.command, "compute", kind, "list", "--format=json(id,subnetwork)"), source)
-	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()
 	target := googleIdentityTarget{Account: expected.command.account, Project: expected.command.project, ProjectNumber: expected.command.projectNumber}

@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -18,43 +17,29 @@ func TestTeardownRetainedTagsNeverDispatch(t *testing.T) {
 		{Kind: "tag-value", Name: "tagValues/222"},
 		{Kind: "tag-binding", Name: "tagBindings/%2F%2Fstorage.googleapis.com%2Fprojects%2F_%2Fbuckets%2Fretained/tagValues/222", Parent: "//storage.googleapis.com/projects/_/buckets/retained", Location: "asia-south1"},
 	}
-	for _, native := range []bool{false, true} {
-		for _, target := range targets {
-			r, calls := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-			c, runtime, sdk := googleSnapshotClientFixture(t, r)
-			if !native {
-				c.googleIdentity = nil
-			}
-			if !runtime.matches(c.boundary) {
-				t.Fatal("invalid runtime fixture")
-			}
-			before := len(commandLog(t, sdk))
-			target.Account, target.Project = "operator@example.com", "example-project"
-			if target.validRead() {
-				t.Fatal("retained tag admitted for read", target.Kind)
-			}
-			observation, err := c.teardownReader(context.Background(), runtime)(target)
-			if err == nil || observation.Exists || len(observation.Resource) != 0 {
-				t.Fatal("retained tag read accepted", target.Kind)
-			}
-			_, err = c.boundary.runSDKTeardownRead(context.Background(), c.identitySnapshotRequest(), runtime, target)
-			var failure *processFailure
-			if !errors.As(err, &failure) || failure.kind != processFailureInvalid {
-				t.Fatal("read reached process dispatch", target.Kind, err)
-			}
-			if target.Kind != "tag-binding" {
-				target.Etag = "opaque"
-			}
-			if target.validDelete() {
-				t.Fatal("retained tag admitted for deletion", target.Kind)
-			}
-			raw, err := c.boundary.deleteTeardownResource(context.Background(), runtime, target)
-			if !errors.As(err, &failure) || failure.kind != processFailureInvalid || len(raw) != 0 {
-				t.Fatal("delete reached process dispatch", target.Kind, err)
-			}
-			if len(commandLog(t, sdk)) != before || *calls != [3]int{} {
-				t.Fatal("retained tag caused SDK or native requests", target.Kind)
-			}
+	for _, target := range targets {
+		r, calls := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+		c, runtime, sdk := googleSnapshotClientFixture(t, r)
+		before := len(commandLog(t, sdk))
+		target.Account, target.Project = "operator@example.com", "example-project"
+		if target.validRead() {
+			t.Fatal("retained tag admitted for read", target.Kind)
+		}
+		observation, err := c.teardownReader(context.Background(), runtime)(target)
+		if err == nil || observation.Exists || len(observation.Resource) != 0 {
+			t.Fatal("retained tag read accepted", target.Kind)
+		}
+		if target.Kind != "tag-binding" {
+			target.Etag = "opaque"
+		}
+		if target.validDelete() {
+			t.Fatal("retained tag admitted for deletion", target.Kind)
+		}
+		if raw, err := c.deleteTeardownResource(context.Background(), runtime, target); err == nil || len(raw) != 0 {
+			t.Fatal("retained tag delete dispatched", target.Kind, err)
+		}
+		if len(commandLog(t, sdk)) != before || *calls != [3]int{} {
+			t.Fatal("retained tag caused SDK or native requests", target.Kind)
 		}
 	}
 }

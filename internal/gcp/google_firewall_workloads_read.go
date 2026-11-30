@@ -12,16 +12,13 @@ func (client *NetworkClient) readFirewallWorkloads(ctx context.Context, expected
 }
 
 func (client *NetworkClient) readWorkloadInventory(ctx context.Context, expected expectedNetworkResource, subnet bool) ([]byte, error) {
-	kind, format := "firewall", "--format=json(id,networkInterfaces[].network)"
+	kind := "firewall"
 	if subnet {
-		kind, format = "subnet", "--format=json(id,networkInterfaces[].subnetwork)"
+		kind = "subnet"
 	}
 	source := kind + " workload dependencies"
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
-	}
-	if client.googleIdentity == nil {
-		return client.run(ctx, globalArguments(expected.command, "compute", "instances", "list", format), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()

@@ -65,13 +65,6 @@ func (c *ReadClient) readZonalBootMetadata(ctx context.Context, common commandCo
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		projection := zonalBootKeysProjection
-		if kind == googleZonalBootCount {
-			projection = zonalBootCountProjection
-		}
-		return c.run(bounded, kind.source(), append(globalArguments(common, "compute", "project-zonal-metadata", "describe", "--zone="+common.zone), projection))
-	}
 	raw, err := c.googleIdentity.zonalBootMetadata(bounded, target, kind)
 	if err != nil {
 		return nil, failure

@@ -48,11 +48,8 @@ func (p *approvedPrivateNetwork) readOriginalHostRoleUncached(ctx context.Contex
 	reader := p.owner.store.read
 	var raw []byte
 	var err error
-	if reader.googleIdentity != nil {
-		raw, err = reader.googleCustomRole(ctx, common, s.roleRequest.RoleID)
-	} else {
-		raw, err = reader.run(ctx, "original host role", iamRoleDescribeArguments(common, s.roleRequest.RoleID).arguments)
-	}
+	raw, err = reader.googleCustomRole(ctx, common, s.roleRequest.RoleID)
+
 	if err != nil {
 		return nil, err
 	}

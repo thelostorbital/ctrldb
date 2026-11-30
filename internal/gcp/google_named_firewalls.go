@@ -54,9 +54,9 @@ func (c *ReadClient) readAdministrativeFirewallAbsence(ctx context.Context, comm
 }
 
 func (c *ReadClient) readFirewallAbsenceProjection(ctx context.Context, common commandContext, name string, kind googleNamedFirewallKind) ([]byte, error) {
-	source, fields := "application firewall absence", "id,name"
+	source := "application firewall absence"
 	if kind == googleNamedFirewallAdministrativeAbsence {
-		source, fields = "administrative firewall absence", "id,name,selfLink"
+		source = "administrative firewall absence"
 	}
 	failure := &ReadError{kind: ReadFailureProcess, source: source}
 	if kind != googleNamedFirewallApplicationAbsence && kind != googleNamedFirewallAdministrativeAbsence {
@@ -68,9 +68,6 @@ func (c *ReadClient) readFirewallAbsenceProjection(ctx context.Context, common c
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, source, globalArguments(common, "compute", "firewall-rules", "list", exactNameFilter(name), "--format=json("+fields+")"))
-	}
 	raw, err := c.googleIdentity.namedFirewalls(bounded, target)
 	if err != nil {
 		return nil, failure

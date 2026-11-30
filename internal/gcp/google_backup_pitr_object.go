@@ -32,9 +32,6 @@ func (c *ReadClient) readBackupPITRObjectMetadata(ctx context.Context, common co
 	if c == nil || ctx == nil || ctx.Err() != nil || !storageBucketNamePattern.MatchString(bucket) || !storageObjectNamePattern.MatchString(object) {
 		return nil, errBackupDeny
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "BackupPITRObject", globalArguments(common, "storage", "objects", "describe", objectURL(bucket, object), "--raw", "--format="+backupPITRObjectProjection))
-	}
 	if c.commandTimeout <= 0 || c.commandTimeout > readTimeout || !iamUniqueIDPattern.MatchString(common.projectNumber) {
 		return nil, errBackupDeny
 	}

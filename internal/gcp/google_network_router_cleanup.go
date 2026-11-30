@@ -15,12 +15,6 @@ func (client *NetworkClient) readRouterDependencies(ctx context.Context, expecte
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
-	if client.googleIdentity == nil {
-		if allRouters {
-			return client.run(ctx, globalArguments(expected.command, "compute", "routers", "list", "--format=json(id,network)"), source)
-		}
-		return client.run(ctx, globalArguments(expected.command, "compute", "routers", "list", "--filter=network=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID, "--format=json(id)"), source)
-	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()
 	target := googleIdentityTarget{Account: expected.command.account, Project: expected.command.project, ProjectNumber: expected.command.projectNumber}

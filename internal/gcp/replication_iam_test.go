@@ -131,27 +131,6 @@ func installReplicationIAMSDK(t *testing.T, c *ReadClient, sdk string, responses
 	return python
 }
 
-func TestReplicationIAMBridgePinsRuntimeAndRejectsCancellation(t *testing.T) {
-	c, runtime, request := pricingBridgeFixture(t, "printf '{}'\n")
-	target := replicationIAMFixtureTarget()
-	if _, err := c.boundary.runSDKReplicationIAM(context.Background(), request, runtime, target); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := c.boundary.runSDKReplicationIAM(ctx, request, runtime, target); err == nil {
-		t.Fatal("canceled admitted")
-	}
-	if err := os.WriteFile(runtime.python+"-replacement", []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(runtime.python+"-replacement", runtime.python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.boundary.runSDKReplicationIAM(context.Background(), request, runtime, target); err == nil {
-		t.Fatal("replacement admitted")
-	}
-}
 func TestReplicationIAMReaderRefusesProviderFailure(t *testing.T) {
 	for _, fault := range []string{"warning", "failure", "timeout"} {
 		t.Run(fault, func(t *testing.T) {

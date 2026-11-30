@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"reflect"
 	"strings"
 	"time"
 
@@ -109,6 +108,7 @@ func (r *googleIdentityReader) insertFirewall(ctx context.Context, account, proj
 	if decodeReviewedBody(body, &firewall) != nil {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", body)
 	firewall.Network = "projects/" + project + "/global/networks/" + networkID
 	identity := googleIdentityTarget{Account: account, Project: project}
 	creds, err := r.identityCredentials(ctx, identity)
@@ -140,71 +140,6 @@ func (r *googleIdentityReader) insertFirewall(ctx context.Context, account, proj
 	return bytes.Clone(transport.raw), nil
 }
 
-// forceSendPresent marks every field present in the reviewed body, at every
-// nesting level, for explicit sending, so a reviewed false, zero or empty list
-// (for example autoCreateSubnetworks=false, a disk's autoDelete=false or a
-// NIC's accessConfigs=[]) reaches the API instead of being omitted.
-func forceSendPresent(target any, body json.RawMessage) error {
-	return forceSendValue(reflect.ValueOf(target).Elem(), body)
-}
-
-func forceSendValue(v reflect.Value, body json.RawMessage) error {
-	switch v.Kind() {
-	case reflect.Pointer:
-		if v.IsNil() {
-			return nil
-		}
-		return forceSendValue(v.Elem(), body)
-	case reflect.Slice:
-		var items []json.RawMessage
-		if err := json.Unmarshal(body, &items); err != nil || len(items) != v.Len() {
-			return errGoogleComputeDelete
-		}
-		for i := range items {
-			if err := forceSendValue(v.Index(i), items[i]); err != nil {
-				return err
-			}
-		}
-		return nil
-	case reflect.Struct:
-	default:
-		return nil
-	}
-	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(body, &keys); err != nil {
-		return errGoogleComputeDelete
-	}
-	field := v.FieldByName("ForceSendFields")
-	if !field.IsValid() {
-		return errGoogleComputeDelete
-	}
-	var names []string
-	for i := 0; i < v.NumField(); i++ {
-		tag := strings.Split(v.Type().Field(i).Tag.Get("json"), ",")[0]
-		raw, ok := keys[tag]
-		if !ok || tag == "" || tag == "-" {
-			continue
-		}
-		names = append(names, v.Type().Field(i).Name)
-		if err := forceSendValue(v.Field(i), raw); err != nil {
-			return err
-		}
-	}
-	field.Set(reflect.ValueOf(names))
-	return nil
-}
-
-// decodeReviewedBody decodes a closed reviewed body strictly (unknown fields
-// refused) and forces every present field to be sent.
-func decodeReviewedBody(body json.RawMessage, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil || decoder.More() {
-		return errGoogleComputeDelete
-	}
-	return forceSendPresent(target, body)
-}
-
 // insertNetwork dispatches the reviewed network insert once (request ID, no
 // retry); the raw operation feeds the unchanged verification.
 func (r *googleIdentityReader) insertNetwork(ctx context.Context, target sdkNetworkInsertTarget) ([]byte, error) {
@@ -212,6 +147,7 @@ func (r *googleIdentityReader) insertNetwork(ctx context.Context, target sdkNetw
 	if !target.valid() || decodeReviewedBody(target.Body, &network) != nil {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", target.Body)
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
 		"/compute/v1/projects/"+target.Project+"/global/networks", "NetworkInsertFailureV1", "network",
 		func(api *compute.Service) error {
@@ -233,6 +169,7 @@ func (r *googleIdentityReader) insertSubnet(ctx context.Context, target sdkSubne
 	if !target.valid() || decodeReviewedBody(target.Body, &subnet) != nil {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", target.Body)
 	subnet.Network = "projects/" + target.Project + "/global/networks/" + target.NetworkID
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
 		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/subnetworks", "SubnetInsertFailureV1", "network",
@@ -249,6 +186,7 @@ func (r *googleIdentityReader) insertRouter(ctx context.Context, target sdkRoute
 	if !target.valid() || decodeReviewedBody(target.Body, &router) != nil || len(router.Nats) != 1 || len(router.Nats[0].Subnetworks) != len(target.SubnetIDs) {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", target.Body)
 	router.Network = "projects/" + target.Project + "/global/networks/" + target.NetworkID
 	for i, subnet := range router.Nats[0].Subnetworks {
 		subnet.Name = "projects/" + target.Project + "/regions/" + target.Region + "/subnetworks/" + target.SubnetIDs[i]
@@ -268,6 +206,7 @@ func (r *googleIdentityReader) insertAddress(ctx context.Context, target sdkAddr
 	if !target.valid() || decodeReviewedBody(target.Body, &address) != nil {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", target.Body)
 	address.Subnetwork = "projects/" + target.Project + "/regions/" + target.Region + "/subnetworks/" + target.SubnetID
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
 		"/compute/v1/projects/"+target.Project+"/regions/"+target.Region+"/addresses", "AddressInsertFailureV1", "address",
@@ -283,6 +222,7 @@ func (r *googleIdentityReader) insertDisk(ctx context.Context, target sdkDiskIns
 	if !target.valid() || decodeReviewedBody(target.Body, &disk) != nil {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", target.Body)
 	return r.computeInsert(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
 		"/compute/v1/projects/"+target.Project+"/zones/"+target.Zone+"/disks", "DiskInsertFailureV1", "disk",
 		func(api *compute.Service) error {
@@ -299,6 +239,7 @@ func (r *googleIdentityReader) insertInstance(ctx context.Context, target sdkIns
 	if !target.valid() || decodeReviewedBody(target.Body, &instance) != nil || len(instance.Disks) != 2 || len(instance.NetworkInterfaces) != 1 {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", target.Body)
 	if target.NetworkID != "" {
 		base := "projects/" + target.Project
 		zone := base + "/zones/" + target.Zone

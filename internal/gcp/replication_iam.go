@@ -4,14 +4,10 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 	"strings"
 
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed replication_iam.py
-var sdkReplicationIAMProgram string
 
 type sdkReplicationIAMTarget struct {
 	Account    string `json:"account"`
@@ -59,11 +55,8 @@ func (r backupAccessReader) readReplicationDecision(ctx context.Context, probe b
 	target := sdkReplicationIAMTarget{r.common.account, r.common.project, probe.Principal, probe.Permission, probe.Resource}
 	var raw runner.Result
 	var err error
-	if r.client.googleIdentity != nil {
-		raw, err = r.googleReplicationIAM(ctx, target)
-	} else {
-		raw, err = r.client.boundary.runSDKReplicationIAM(ctx, r.request, r.runtime, target)
-	}
+	raw, err = r.googleReplicationIAM(ctx, target)
+
 	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
 		return projectIAMDecision{}, errBackupDeny
 	}

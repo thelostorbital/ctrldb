@@ -27,9 +27,6 @@ func (c *ReadClient) readRouterNATInfo(ctx context.Context, common commandContex
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "router NAT allocation inventory", globalArguments(common, "compute", "routers", "get-nat-ip-info", id, "--region="+common.region, "--format=json"))
-	}
 	return c.googleIdentity.routerNATInfo(bounded, target)
 }
 

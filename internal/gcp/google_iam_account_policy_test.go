@@ -131,7 +131,7 @@ func TestGoogleIAMAccountPolicyFreshReconciliation(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "malformed response" || fault == "canceled after mutation" {
-				c.runner = iamInterceptRunner{inner: sim, after: func(request runner.Request, result runner.Result) {
+				setIAMRunner(t, c, iamInterceptRunner{inner: sim, after: func(request runner.Request, result runner.Result) {
 					if strings.HasPrefix(strings.Join(request.Arguments, " "), "iam service-accounts set-iam-policy") {
 						if fault == "malformed response" {
 							result.Stdout[0] = '!'
@@ -139,7 +139,7 @@ func TestGoogleIAMAccountPolicyFreshReconciliation(t *testing.T) {
 							cancel()
 						}
 					}
-				}}
+				}})
 			}
 			foreign := iamPolicyBindingDocument{Role: "roles/viewer", Members: []string{"user:foreign@example.invalid"}, Condition: &IAMCondition{Expression: "resource.name == 'fictional'", Title: "foreign", Description: "must survive"}}
 			sim.bumpPolicy(googleIAMAccountEmail, []iamPolicyBindingDocument{foreign})

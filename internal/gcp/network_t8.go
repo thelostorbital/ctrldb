@@ -49,7 +49,7 @@ func (client *NetworkClient) verifyNetworkForT8(
 	envelope control.BootstrapEnvelopeV2,
 	target NetworkTarget,
 ) (networkT8Evidence, error) {
-	if client == nil || client.boundary == nil || ctx == nil {
+	if client == nil || client.googleIdentity == nil || ctx == nil {
 		return networkT8Evidence{}, networkError(NetworkFailureInvalid, "T8 client")
 	}
 	execution, err := bindVerifiedClaim(claim, envelope, target.Account)

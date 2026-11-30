@@ -3,12 +3,8 @@
 package gcp
 
 import (
-	_ "embed"
 	"errors"
 )
-
-//go:embed network_delete_id.py
-var networkDeleteIDProgram string
 
 var errNetworkDeleteID = errors.New("numeric network deletion outcome unknown; preserve the original response and investigate before retrying")
 

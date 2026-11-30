@@ -42,6 +42,9 @@ func (t *googleSingleDispatchHTTP) RoundTrip(req *http.Request) (*http.Response,
 		(!t.decoded && req.URL.EscapedPath() != t.path) || (t.decoded && req.URL.Path != t.path) || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || t.used.Swap(true) {
 		return nil, invalid
 	}
+	if err := applyReviewedBody(req); err != nil {
+		return nil, invalid
+	}
 	if t.mutation != "" {
 		noteProviderMutation(t.mutation)
 	}

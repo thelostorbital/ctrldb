@@ -3,11 +3,6 @@
 package gcp
 
 import (
-	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -45,63 +40,5 @@ func TestNumericInstancePowerRejectsNamesUnboundSelectorsAndOtherActions(t *test
 		if bad.valid() {
 			t.Fatal("unsafe VM power selector accepted", bad)
 		}
-	}
-}
-
-func TestNumericInstancePowerTransportIsSingleDispatch(t *testing.T) {
-	boundary := mustProcessBoundary(t, helperExecutable(t))
-	dir := t.TempDir()
-	python := filepath.Join(dir, "python")
-	calls := filepath.Join(dir, "calls")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-	response := `{"id":"3001","targetId":"4001","operationType":"stop"}`
-	script := "#!/bin/sh\n[ \"$1\" = -I ] || exit 10\n[ \"$2\" = -S ] || exit 10\n[ \"$3\" = -c ] || exit 10\nprintf '%s\\n' \"$4\" \"$5\" \"$6\" >> " + quote(calls) + "\nprintf '%s' '" + response + "'\n"
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	target := instancePowerIDFixture("stop")
-	raw, err := boundary.changeOriginalInstancePowerByID(context.Background(), runtime, target)
-	if err != nil || string(raw) != response {
-		t.Fatal("original operation lost", err)
-	}
-	encoded, _ := json.Marshal(target)
-	expected := instancePowerIDProgram + "\n" + runtime.root + "\n" + string(encoded) + "\n"
-	actual, err := os.ReadFile(calls)
-	if err != nil || string(actual) != expected {
-		t.Fatal("VM power program or numeric target changed", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := boundary.changeOriginalInstancePowerByID(ctx, runtime, target); err == nil {
-		t.Fatal("canceled VM power change dispatched")
-	}
-	for _, bad := range []sdkInstancePowerIDTarget{
-		func() sdkInstancePowerIDTarget { v := target; v.InstanceID = "ctrldb-example-vm"; return v }(),
-		func() sdkInstancePowerIDTarget { v := target; v.Action = "delete"; return v }(),
-	} {
-		if _, err := boundary.changeOriginalInstancePowerByID(context.Background(), runtime, bad); err == nil {
-			t.Fatal("unsafe VM power change dispatched", bad)
-		}
-	}
-	actual, _ = os.ReadFile(calls)
-	if string(actual) != expected {
-		t.Fatal("rejected VM power change reached process")
-	}
-	script = "#!/bin/sh\nprintf x >> " + quote(calls) + "\nprintf '%s' '" + response + "'\nprintf provider-warning >&2\nexit 23\n"
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	partial, err := boundary.changeOriginalInstancePowerByID(context.Background(), runtime, target)
-	if err != errInstancePowerID || string(partial) != response {
-		t.Fatal("ambiguous original operation lost", err)
-	}
-	actual, _ = os.ReadFile(calls)
-	if string(actual) != expected+"x" {
-		t.Fatal("ambiguous VM power change silently retried")
 	}
 }

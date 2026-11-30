@@ -34,9 +34,6 @@ func (c *ReadClient) readCompleteRouteInventory(ctx context.Context, common comm
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "numeric network deletion route inventory", globalArguments(common, "compute", "routes", "list", "--format=json(id,name)"))
-	}
 	return c.googleIdentity.routeInventory(bounded, target)
 }
 

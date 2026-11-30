@@ -45,9 +45,6 @@ func (c *ReadClient) readBackupTagValues(ctx context.Context, common commandCont
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "backup tag values", globalArguments(common, "resource-manager", "tags", "values", "list", "--parent="+parent, "--format=json("+target.fields()+")"))
-	}
 	return c.googleIdentity.tagValues(bounded, target)
 }
 

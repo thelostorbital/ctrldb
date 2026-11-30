@@ -39,9 +39,6 @@ func (c *ReadClient) readProjectBootMetadata(ctx context.Context, common command
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "project boot metadata keys", append(globalArguments(common, "compute", "project-info", "describe"), projectBootProjection))
-	}
 	raw, err := c.googleIdentity.projectBootMetadata(bounded, target)
 	if err != nil {
 		return nil, failure

@@ -35,9 +35,6 @@ func (c *ReadClient) readCompleteInstanceInventory(ctx context.Context, common c
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "numeric VM deletion project inventory", globalArguments(common, "compute", "instances", "list", "--format=json(id,name,zone)"))
-	}
 	return c.googleIdentity.instanceInventory(bounded, target)
 }
 

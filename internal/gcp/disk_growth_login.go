@@ -141,12 +141,9 @@ func (c *ReadClient) readDiskGrowthLogin(ctx context.Context, b *diskGrowthBasis
 			// Never reuse earlier IAM evaluations for signing admission.
 			var raw runner.Result
 			var err error
-			if c.googleIdentity != nil {
-				reader := backupAccessReader{client: c, request: request, runtime: runtime}
-				raw, err = reader.googleContextIAM(ctx, t)
-			} else {
-				raw, err = c.boundary.runSDKIAMContext(ctx, request, runtime, t)
-			}
+			reader := backupAccessReader{client: c, request: request, runtime: runtime}
+			raw, err = reader.googleContextIAM(ctx, t)
+
 			if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
 				return nil, errOSLoginCertificate
 			}

@@ -206,10 +206,8 @@ func (c *ReadClient) reuseIdentities() {
 
 func (c *ReadClient) identitySnapshot(ctx context.Context, runtime sdkRuntime, target sdkIdentitySnapshotTarget) (runner.Result, error) {
 	return c.reusedRead(ctx, "identity", target, identityKinds, func() (runner.Result, error) {
-		if c.googleIdentity != nil {
-			return c.googleIdentitySnapshot(ctx, runtime, target)
-		}
-		return c.boundary.runSDKIdentitySnapshot(ctx, c.identitySnapshotRequest(), runtime, target)
+		return c.googleIdentitySnapshot(ctx, runtime, target)
+
 	})
 }
 
@@ -286,20 +284,6 @@ func (p *approvedPrivateNetwork) forgetChecks() {
 	p.checks.entries, p.checks.seeds = nil, nil
 	p.checks.mu.Unlock()
 	p.owner.store.read.forgetReads()
-}
-
-// forgetRead drops a reused read, such as an operation still running.
-func (c *ReadClient) forgetRead(family string, target any) {
-	if c.identities == nil {
-		return
-	}
-	encoded, err := json.Marshal(target)
-	if err != nil {
-		return
-	}
-	c.identities.mu.Lock()
-	delete(c.identities.entries, family+"/"+string(encoded))
-	c.identities.mu.Unlock()
 }
 
 // mutationVersionAll sums every mutation counter except lock writes:

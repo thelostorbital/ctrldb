@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"reflect"
 	"regexp"
 	"sync/atomic"
 	"time"
@@ -376,7 +375,7 @@ func sameIAMWriteJSON(a, b []byte) bool {
 		return false
 	}
 	right, ok := decode(b)
-	return ok && reflect.DeepEqual(left, right)
+	return ok && jsonValuesEqual(left, right)
 }
 
 func pruneEmptyJSON(value any) any {

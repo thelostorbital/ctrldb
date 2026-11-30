@@ -4,15 +4,11 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed router_permissions.py
-var sdkRouterPermissionsProgram string
 
 // The caller must bind these identities to the reviewed insertion, prove the
 // future router absent, and bracket permissions with original numeric parent
@@ -85,15 +81,6 @@ func (c *ReadClient) readRouterPermissions(ctx context.Context, common commandCo
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
-	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	var runtime sdkRuntime
-	if c.googleIdentity == nil {
-		var err error
-		runtime, err = c.sdkRuntime(ctx)
-		if err != nil {
-			return routerPermissionsWire{}, projectIAMError(ReadFailureProcess)
-		}
-	}
 	previous := started
 	fresh := func() bool {
 		now := c.clock().UTC()
@@ -110,16 +97,13 @@ func (c *ReadClient) readRouterPermissions(ctx context.Context, common commandCo
 		}
 		var raw runner.Result
 		var err error
-		if c.googleIdentity != nil {
-			bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
-			raw.Stdout, err = c.googleIdentity.routerPermissions(bounded, target, common.projectNumber)
-			if bounded.Err() != nil || len(raw.Stdout) > readStdoutLimit {
-				err = projectIAMError(ReadFailureProcess)
-			}
-			cancel()
-		} else {
-			raw, err = c.boundary.runSDKRouterPermissions(ctx, request, runtime, target)
+		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+		raw.Stdout, err = c.googleIdentity.routerPermissions(bounded, target, common.projectNumber)
+		if bounded.Err() != nil || len(raw.Stdout) > readStdoutLimit {
+			err = projectIAMError(ReadFailureProcess)
 		}
+		cancel()
+
 		if err != nil || raw.Stderr.String() != "" {
 			return routerPermissionsWire{}, projectIAMError(ReadFailureProcess)
 		}

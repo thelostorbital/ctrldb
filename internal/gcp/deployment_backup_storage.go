@@ -5,7 +5,6 @@ package gcp
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,9 +18,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
-
-//go:embed backup_storage_insert.py
-var backupStorageInsertProgram string
 
 var errDeploymentBackupStorage = errors.New("protected backup storage creation incomplete; preserve original records and investigate; do not retry")
 
@@ -416,13 +412,9 @@ func (p *approvedPrivateNetwork) InsertBackupStorage(ctx context.Context, r prov
 		return nil, errDeploymentBackupStorage
 	}
 	p.phase, p.stage = r.ResourceID+"-sent", r.ResourceID+" single dispatch"
-	if c := p.owner.store.read; c.googleIdentity != nil {
-		raw, err = c.googleIdentity.insertBackupStorage(ctx, s.target)
-		if err != nil {
-			err = errDeploymentBackupStorage
-		}
-	} else {
-		raw, err = c.boundary.insertBackupStorage(ctx, p.owner.store.runtime, s.target)
+	raw, err = p.owner.store.read.googleIdentity.insertBackupStorage(ctx, s.target)
+	if err != nil {
+		err = errDeploymentBackupStorage
 	}
 	s.response = bytes.Clone(raw)
 	return raw, err
@@ -709,8 +701,6 @@ func backupDenyPolicyAbsent(raw []byte, projectNumber, policyID string) error {
 }
 
 func (c *ReadClient) readCreatedBackupDenyPolicy(ctx context.Context, common commandContext, id string) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.readBackupDenyPolicy(ctx, common, id)
-	}
-	return c.run(ctx, "original backup deny policy", globalArguments(common, "iam", "policies", "get", id, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json"))
+	return c.readBackupDenyPolicy(ctx, common, id)
+
 }

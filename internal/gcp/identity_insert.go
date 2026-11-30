@@ -4,13 +4,10 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 )
 
-//go:embed identity_insert.py
-var identityInsertProgram string
 var errIdentityInsert = errors.New("keyless identity creation incomplete; preserve original records and investigate")
 
 type provisionedIdentityBody struct {

@@ -41,7 +41,7 @@ func (client *NetworkClient) CompensateStep(
 	target NetworkTarget,
 	created []NetworkCreatedResource,
 ) (NetworkStepResult, error) {
-	if client == nil || client.boundary == nil || ctx == nil {
+	if client == nil || client.googleIdentity == nil || ctx == nil {
 		return NetworkStepResult{}, networkError(NetworkFailureInvalid, "client context")
 	}
 	plan, err := client.admit(authorization, intent, resources, target)

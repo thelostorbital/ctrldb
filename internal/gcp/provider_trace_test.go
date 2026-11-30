@@ -4,11 +4,9 @@ package gcp
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,57 +51,6 @@ func readProviderTrace(t *testing.T, path string) []providerTraceRecord {
 		records = append(records, record)
 	}
 	return records
-}
-
-func TestProviderTraceRecordsCallsWithoutAccountOrUnlistedOutput(t *testing.T) {
-	root, python := fakeWorkerSDK(t, fakeGcloudMain)
-	path := enableTestProviderTrace(t)
-	ctx := context.Background()
-	account := "--account=operator@example.invalid"
-	// Process path: compute output is kept, storage content output is not.
-	plain, err := newProcessBoundary(filepath.Join(root, "bin", "gcloud"), validProcessEnvironment())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"compute", "networks", "describe", "1", account}, {"storage", "cat", "gs://example/object", account}} {
-		request := cliRequest(args...)
-		request.Executable = plain.configuredExecutable
-		if _, err := plain.Run(ctx, request); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Worker path and an embedded program, whose arguments are digested.
-	boundary := workerBoundary(t, root, python)
-	request := cliRequest("storage", "buckets", "describe", "gs://example", account)
-	request.Executable = boundary.configuredExecutable
-	if _, err := boundary.Run(ctx, request); err != nil {
-		t.Fatal(err)
-	}
-	program := cliRequest("-I", "-S", "-c", "print('ok')", root, `{"account":"operator@example.invalid","secret":"synthetic"}`)
-	if _, err := runPinnedProcess(ctx, program, python, boundary.environment); err != nil {
-		t.Fatal(err)
-	}
-	records := readProviderTrace(t, path)
-	if len(records) != 4 {
-		t.Fatal("trace records", len(records))
-	}
-	raw, _ := os.ReadFile(path)
-	if strings.Contains(string(raw), "operator@example.invalid") || strings.Contains(string(raw), "synthetic") || strings.Contains(string(raw), "print(") {
-		t.Fatal("trace kept the account, program text or program arguments")
-	}
-	compute, content, worker, embedded := records[0], records[1], records[2], records[3]
-	if compute.Path != "process" || compute.Stdout != "process: compute networks describe 1 --account=<account>\n" || compute.Command[4] != "--account=<account>" {
-		t.Fatal("compute call not recorded", compute)
-	}
-	if content.Stdout != "" || content.StdoutBytes == 0 || content.StdoutSHA256 == "" {
-		t.Fatal("storage content output kept or not digested", content)
-	}
-	if worker.Path != "worker" || worker.Stdout != "" || worker.ExitCode != 0 {
-		t.Fatal("worker call not recorded", worker)
-	}
-	if embedded.Path != "worker" || len(embedded.Command) != 2 || !strings.HasPrefix(embedded.Command[0], "sdk-program:") || !strings.HasPrefix(embedded.Command[1], "argv:") || embedded.Stdout != "" {
-		t.Fatal("embedded program not digested", embedded)
-	}
 }
 
 func TestProviderTraceAppendsAcrossInvocationsAndRefusesUnsafeFiles(t *testing.T) {

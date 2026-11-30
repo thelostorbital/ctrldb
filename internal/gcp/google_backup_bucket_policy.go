@@ -34,9 +34,6 @@ func (c *ReadClient) readBackupBucketPolicy(ctx context.Context, common commandC
 	if c == nil || ctx == nil || ctx.Err() != nil || !storageBucketNamePattern.MatchString(bucket) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errBackupDeny
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "BackupBucketIAM", globalArguments(common, "storage", "buckets", "get-iam-policy", "gs://"+bucket, "--format=json"))
-	}
 	target := googleBackupBucketPolicyTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, bucket}
 	// Bucket policy reads have the short duplicate window, not stable IAM reuse.
 	result, err := c.reusedReadFor(ctx, "google-backup-bucket-policy", target, nil, readDedupWindow, func() (runner.Result, error) {

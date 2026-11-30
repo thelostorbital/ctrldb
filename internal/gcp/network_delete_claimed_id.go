@@ -13,7 +13,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 // deleteClaimedNetworkByID is only called from CompensateNetworkClaim. The
@@ -25,8 +24,7 @@ func (client *NetworkClient) deleteClaimedNetworkByID(ctx context.Context, item 
 		!diskInsertRequestID.MatchString(requestID) || authorize == nil || record == nil {
 		return nil, networkError(NetworkFailureInvalid, "numeric cleanup admission")
 	}
-	boundary, ok := client.boundary.(*processBoundary)
-	if !ok || client.clock == nil {
+	if client.googleIdentity == nil || client.clock == nil {
 		return nil, networkError(NetworkFailureUnsupported, "numeric cleanup boundary")
 	}
 	expected, proof := item.expected, item.record.CreationEvidence
@@ -37,20 +35,13 @@ func (client *NetworkClient) deleteClaimedNetworkByID(ctx context.Context, item 
 		proof.CreationTime.IsZero() || proof.EndTime.Before(proof.CreationTime) || proof.EndTime.After(client.clock().UTC()) {
 		return nil, networkError(NetworkFailureUnsupported, "numeric cleanup creation evidence")
 	}
-	request := runner.Request{Executable: client.executable, Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout: 10 * time.Second, StdoutLimitBytes: 8192, StderrLimitBytes: 1024}
-	runtime, err := discoverSDKRuntime(ctx, boundary, request)
-	if err != nil {
-		return nil, networkError(NetworkFailureProcess, "numeric cleanup SDK")
-	}
 	readTimeout := client.commandTimeout
 	if readTimeout > sdkCallTimeout {
 		readTimeout = sdkCallTimeout
 	}
-	reader := &ReadClient{googleIdentity: client.googleIdentity, boundary: boundary, executable: client.executable, environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		commandTimeout: readTimeout, clock: client.clock}
-	common, _, err := reader.readIdentity(ctx, commandContext{account: expected.command.account, project: expected.command.project})
-	if err != nil || !validNetworkID(common.projectNumber) {
+	reader := &ReadClient{googleIdentity: client.googleIdentity, commandTimeout: readTimeout, clock: client.clock}
+	identity, err := client.googleIdentity.Read(ctx, googleIdentityTarget{Account: expected.command.account, Project: expected.command.project})
+	if err != nil || !validNetworkID(identity.ProjectNumber) {
 		return nil, networkError(NetworkFailureAuthorization, "numeric cleanup project identity")
 	}
 	if err := client.verifyOriginalNetworkInsertion(ctx, expected, proof); err != nil {
@@ -111,11 +102,8 @@ func (client *NetworkClient) deleteClaimedNetworkByID(ctx context.Context, item 
 	dispatchedAt := client.clock().UTC()
 	var raw []byte
 	var transportErr error
-	if client.googleIdentity != nil {
-		raw, transportErr = client.googleIdentity.deleteNetworkByID(ctx, target)
-	} else {
-		raw, transportErr = boundary.deleteProvisionedNetworkByID(ctx, runtime, target)
-	}
+	raw, transportErr = client.googleIdentity.deleteNetworkByID(ctx, target)
+
 	receivedAt := client.clock().UTC()
 	submission, parseErr := parseNetworkDeletionSubmission(raw, target, dispatchedAt, receivedAt)
 	evidence := control.NetworkCleanupSubmission{DispatchedAt: dispatchedAt, ReceivedAt: receivedAt,
@@ -148,7 +136,7 @@ func (client *NetworkClient) deleteClaimedNetworkByID(ctx context.Context, item 
 	if maximum := receivedAt.Add(15 * time.Minute); maximum.Before(until) {
 		until = maximum
 	}
-	readback, readErr := reader.observeOriginalNetworkDeletion(ctx, submission, common.projectNumber, expected.resource.Name,
+	readback, readErr := reader.observeOriginalNetworkDeletion(ctx, submission, identity.ProjectNumber, expected.resource.Name,
 		proof.Routes[0].IncarnationID, proof.Routes[0].Name, until, 200*time.Millisecond)
 	if len(readback.operation) == 0 {
 		return nil, networkMutationError(NetworkFailureUnverified, "numeric deletion original operation", domain.MutationUnknown)

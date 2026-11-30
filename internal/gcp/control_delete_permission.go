@@ -4,13 +4,9 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 )
-
-//go:embed control_delete_permission.py
-var sdkControlDeletePermissionProgram string
 
 // This reader tests only the authenticated caller's permission on the exact
 // deployment lock name. It neither deletes an object nor evaluates another
@@ -51,14 +47,6 @@ func (r backupAccessReader) readControlDeletePermission(ctx context.Context, tar
 	if r.client == nil || ctx == nil || ctx.Err() != nil || !target.valid() || target.Account != r.common.account || target.Project != r.common.project || target.ProjectNumber != r.common.projectNumber {
 		return controlDeletePermission{}, errBackupDeny
 	}
-	if r.client.googleIdentity != nil {
-		return r.readGoogleControlDeletePermission(ctx, target)
-	}
-	// Read afresh: this is authoritative Storage evidence, not a reinterpretation
-	// of an unknown Policy Troubleshooter decision or an earlier permission.
-	raw, err := r.client.boundary.runSDKControlDeletePermission(ctx, r.request, r.runtime, target)
-	if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {
-		return controlDeletePermission{}, errBackupDeny
-	}
-	return parseControlDeletePermission(raw.Stdout, target)
+	return r.readGoogleControlDeletePermission(ctx, target)
+
 }

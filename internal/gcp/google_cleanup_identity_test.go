@@ -15,7 +15,7 @@ import (
 )
 
 func TestNetworkClientExplicitGoogleCredentials(t *testing.T) {
-	options := NetworkClientOptions{GcloudPath: readHelperExecutable(t), SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(), Locale: "C.UTF-8", CommandTimeout: time.Second, Clock: fixedClock}
+	options := NetworkClientOptions{CommandTimeout: time.Second, Clock: fixedClock}
 	options.GoogleCredentialsFile = "relative.json"
 	if _, err := NewNetworkClient(options); err == nil {
 		t.Fatal("relative credentials accepted")
@@ -58,7 +58,7 @@ func TestGoogleClaimedCleanupIdentity(t *testing.T) {
 						project = `{"error":{"message":"SYNTHETIC_SECRET"}}`
 					}
 					r, counts := identityReaderFixture(t, user, project, status)
-					selected, err := NewNetworkClient(NetworkClientOptions{GoogleCredentialsFile: r.filename, GcloudPath: client.executable, SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: sdk, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, Clock: client.clock})
+					selected, err := NewNetworkClient(NetworkClientOptions{GoogleCredentialsFile: r.filename, CommandTimeout: 30 * time.Second, Clock: client.clock})
 					if err != nil {
 						t.Fatal(err)
 					}

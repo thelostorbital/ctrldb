@@ -160,40 +160,6 @@ func canonicalPrivateIPv4Prefix(value string) bool {
 	return err == nil && prefix.Addr().Is4() && prefix.Addr().IsPrivate() && prefix == prefix.Masked() && prefix.Bits() < 32
 }
 
-func (expected expectedNetworkResource) createArguments() []string {
-	switch expected.resource.Kind {
-	case bootstrap.ResourceNetwork:
-		return networkCreateArguments(expected.command, expected.resource.Name, networkOwnershipDescription(expected.resource))
-	case bootstrap.ResourceSubnetwork:
-		return subnetCreateArguments(expected.command, expected.resource.Name, expected.vpc, expected.cidr)
-	case bootstrap.ResourceRouter:
-		return routerCreateArguments(expected.command, expected.resource.Name, expected.vpc)
-	case bootstrap.ResourceNAT:
-		return natCreateArguments(expected.command, expected.resource.Name, expected.parentIncarnationID)
-	default:
-		return firewallCreateArguments(expected.command, expected.firewall)
-	}
-}
-
-func (expected expectedNetworkResource) observeArguments() []string {
-	switch expected.resource.Kind {
-	case bootstrap.ResourceNetwork:
-		return networkObserveArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceSubnetwork:
-		return subnetObserveArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceRouter:
-		return routerObserveArguments(expected.command, expected.resource.Name)
-	case bootstrap.ResourceNAT:
-		return natObserveArguments(expected.command, expected.parentIncarnationID)
-	default:
-		return firewallObserveArguments(expected.command, expected.resource.Name)
-	}
-}
-
-func (expected expectedNetworkResource) statusArguments() []string {
-	return natStatusArguments(expected.command, expected.parentIncarnationID)
-}
-
 // Wire projections. Pointer fields distinguish an absent provider value from
 // its zero value where the distinction is security-relevant.
 type networkListWire struct {

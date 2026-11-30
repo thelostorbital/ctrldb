@@ -162,16 +162,6 @@ type serviceWire struct {
 	} `json:"config"`
 }
 
-func authArguments(ctx commandContext) []string {
-	return globalArguments(ctx, "auth", "list", "--filter=account="+ctx.account, "--format=json(account)")
-}
-func configurationArguments(ctx commandContext) []string {
-	return globalArguments(ctx, "config", "list", "--format=json(core.account,core.project,auth.impersonate_service_account)")
-}
-func projectArguments(ctx commandContext) []string {
-	return globalArguments(ctx, "projects", "describe", ctx.project, "--format=json(projectId,projectNumber,lifecycleState)")
-}
-
 func (client *ReadClient) readRegions(ctx context.Context, command commandContext) ([]observation.Region, error) {
 	data, err := client.googleRegions(ctx, command)
 	if err != nil {

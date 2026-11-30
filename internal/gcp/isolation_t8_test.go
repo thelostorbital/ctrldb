@@ -5,6 +5,8 @@ package gcp
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,35 +47,65 @@ func isolationT8Preflight(t *testing.T, at time.Time, extra ...observation.Subne
 
 type isolationT8Fixture struct {
 	client    *RunClient
-	fake      *networkFake
+	compute   *isolationComputeFake
 	target    config.HarnessConfiguration
 	preflight observation.HarnessPreflight
 	claim     control.VerifiedPhaseClaim
 	envelope  control.BootstrapEnvelopeV2
 }
 
-func prepareIsolationT8(t *testing.T, preflight observation.HarnessPreflight, inventory ...networkFakeStep) isolationT8Fixture {
+// isolationComputeFake is the wipe inventory behind the official compute
+// client: one page per kind, empty unless a test supplies items.
+type isolationComputeFake struct {
+	pages  map[string]string
+	calls  int
+	writes int
+}
+
+func (f *isolationComputeFake) RoundTrip(req *http.Request) (*http.Response, error) {
+	f.calls++
+	if req.Method != http.MethodGet {
+		f.writes++
+		return wipeCloudResponse(req, 403, `{"error":{"code":403}}`), nil
+	}
+	body, ok := f.pages[strings.TrimPrefix(req.URL.Path, "/compute/v1/projects/"+runTestProject+"/")]
+	if !ok {
+		return wipeCloudResponse(req, 404, `{"error":{"code":404}}`), nil
+	}
+	return wipeCloudResponse(req, 200, body), nil
+}
+
+func emptyIsolationInventory() map[string]string {
+	return map[string]string{"aggregated/instances": `{}`, "aggregated/disks": `{}`, "global/firewalls": `{}`,
+		"global/snapshots": `{}`, "aggregated/addresses": `{}`, "aggregated/resourcePolicies": `{}`}
+}
+
+func prepareIsolationT8(t *testing.T, preflight observation.HarnessPreflight, inventory map[string]string) isolationT8Fixture {
 	t.Helper()
 	plan := storageFixturePlan(t)
 	envelope := verifiedClaimEnvelope(t, plan)
 	now := plan.Plan().CreatedAt.Add(2 * time.Minute)
 	client, _ := testRunClientWithClock(t, func() time.Time { return now })
-	fake := &networkFake{script: inventory}
-	client.boundary = fake
+	compute := &isolationComputeFake{pages: inventory}
+	r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", runTestAccount), identityProjectFixture, 200)
+	base := r.base
+	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "compute.googleapis.com" {
+			return compute.RoundTrip(req)
+		}
+		return base.RoundTrip(req)
+	})
+	client.googleIdentity = r
 	return isolationT8Fixture{
-		client: client, fake: fake, target: validHarnessConfiguration(t), preflight: preflight,
+		client: client, compute: compute, target: validHarnessConfiguration(t), preflight: preflight,
 		claim: verifiedClaimForStep(t, plan, envelope, "t8-isolation-gate", preflight), envelope: envelope,
 	}
-}
-
-func emptyIsolationInventory() []networkFakeStep {
-	return []networkFakeStep{ok("[]"), ok("[]"), ok("[]"), ok("[]"), ok("[]"), ok("[]")}
 }
 
 func TestGlobalIsolationT8ProvesCIDRIngressAndClosedEmptyNamespace(t *testing.T) {
 	plan := storageFixturePlan(t)
 	now := plan.Plan().CreatedAt.Add(2 * time.Minute)
-	fixture := prepareIsolationT8(t, isolationT8Preflight(t, now), emptyIsolationInventory()...)
+	fixture := prepareIsolationT8(t, isolationT8Preflight(t, now), emptyIsolationInventory())
 	evidence, err := fixture.client.verifyGlobalIsolationForT8(context.Background(), fixture.claim, fixture.envelope, fixture.target, fixture.preflight)
 	if err != nil {
 		t.Fatalf("verifyGlobalIsolationForT8() = %v", err)
@@ -82,7 +114,9 @@ func TestGlobalIsolationT8ProvesCIDRIngressAndClosedEmptyNamespace(t *testing.T)
 		len(evidence.inventory.Unsupported) != 0 || !evidence.validUntil.Equal(fixture.preflight.ValidUntil()) {
 		t.Fatalf("global T8 evidence = %#v", evidence)
 	}
-	assertNoCreate(t, fixture.fake.calls)
+	if fixture.compute.writes != 0 {
+		t.Fatal("T8 isolation mutated compute")
+	}
 }
 
 func TestGlobalIsolationT8RejectsOverlapAndUnsupportedNamespaceWithoutMutation(t *testing.T) {
@@ -92,18 +126,20 @@ func TestGlobalIsolationT8RejectsOverlapAndUnsupportedNamespaceWithoutMutation(t
 		Name: "foreign-overlap", Project: storageTestProject, Region: storageTestRegion, CIDR: "10.40.0.128/25",
 		ProviderID: "projects/example-project/regions/us-central1/subnetworks/foreign-overlap",
 	}
-	fixture := prepareIsolationT8(t, isolationT8Preflight(t, now, overlap))
-	if _, err := fixture.client.verifyGlobalIsolationForT8(context.Background(), fixture.claim, fixture.envelope, fixture.target, fixture.preflight); err == nil || len(fixture.fake.calls) != 0 {
-		t.Fatalf("overlap error/calls = %v/%d", err, len(fixture.fake.calls))
+	fixture := prepareIsolationT8(t, isolationT8Preflight(t, now, overlap), emptyIsolationInventory())
+	if _, err := fixture.client.verifyGlobalIsolationForT8(context.Background(), fixture.claim, fixture.envelope, fixture.target, fixture.preflight); err == nil || fixture.compute.calls != 0 {
+		t.Fatalf("overlap error/calls = %v/%d", err, fixture.compute.calls)
 	}
 
 	inventory := emptyIsolationInventory()
-	inventory[3] = ok(`[{"name":"ctrldb-test-snapshot"}]`)
-	fixture = prepareIsolationT8(t, isolationT8Preflight(t, now), inventory...)
+	inventory["global/snapshots"] = `{"items":[{"name":"ctrldb-test-snapshot","selfLink":"https://www.googleapis.com/compute/v1/projects/example-project/global/snapshots/ctrldb-test-snapshot"}]}`
+	fixture = prepareIsolationT8(t, isolationT8Preflight(t, now), inventory)
 	if _, err := fixture.client.verifyGlobalIsolationForT8(context.Background(), fixture.claim, fixture.envelope, fixture.target, fixture.preflight); err == nil {
 		t.Fatal("unsupported test resource was accepted")
 	}
-	assertNoCreate(t, fixture.fake.calls)
+	if fixture.compute.writes != 0 {
+		t.Fatal("T8 isolation mutated compute")
+	}
 }
 
 func TestT8NamespaceDistinguishesPermanentAndRunFirewalls(t *testing.T) {

@@ -4,15 +4,12 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 )
 
-//go:embed firewall_insert.py
-var firewallInsertProgram string
 var errFirewallInsert = errors.New("administrative firewall operation incomplete; preserve original records and investigate before retrying")
 
 type sdkFirewallInsertTarget struct {

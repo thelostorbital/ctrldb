@@ -43,9 +43,6 @@ func (c *ReadClient) readOriginalSubnet(ctx context.Context, common commandConte
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "submitted subnet identity", globalArguments(common, "compute", "networks", "subnets", "describe", id, "--region="+common.region, "--format=json("+submittedSubnetFields+")"))
-	}
 	return c.googleIdentity.originalSubnet(bounded, target)
 }
 

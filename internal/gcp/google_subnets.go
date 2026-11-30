@@ -34,9 +34,6 @@ func googleSubnetsFailure() error {
 }
 
 func (c *ReadClient) googleSubnets(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaSubnets, globalArguments(common, "compute", "networks", "subnets", "list", "--format=json(name,region,ipCidrRange,secondaryIpRanges[].ipCidrRange,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleSubnetsFailure()
 	}

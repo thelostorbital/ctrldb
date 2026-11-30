@@ -41,9 +41,6 @@ func (c *ReadClient) readTagBindings(ctx context.Context, common commandContext,
 	if !target.valid() {
 		return nil, errBackupDeny
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "BackupTagBindingsV3", globalArguments(common, "resource-manager", "tags", "bindings", "list", "--parent="+target.parent(), "--location="+location, "--format=json"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errBackupDeny
 	}

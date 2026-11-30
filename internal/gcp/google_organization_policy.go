@@ -29,9 +29,6 @@ func (c *ReadClient) readOrganizationPolicy(ctx context.Context, common commandC
 	if !view.valid() || !iamUniqueIDPattern.MatchString(organization) {
 		return nil, errIAMParse
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "organization IAM policy", globalArguments(common, "organizations", "get-iam-policy", organization, "--format=json("+string(view)+")"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errIAMParse
 	}

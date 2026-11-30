@@ -234,10 +234,9 @@ func (run *invocation) proveBootstrapPermissions(ctx context.Context, gcloudPath
 	}
 	client, clientErr := gcp.NewIAMClient(gcp.IAMClientOptions{
 		GoogleCredentialsFile: filepath.Join(sdkConfig, "application_default_credentials.json"),
-		GcloudPath:            gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
 		// Permission Troubleshooter can spend most of 30 seconds evaluating PAB.
-		// Include SDK/auth overhead without extending the outer evidence deadline.
-		Locale: "C.UTF-8", CommandTimeout: permissionCommandTimeout, ScratchDirectory: scratch,
+		// Include auth overhead without extending the outer evidence deadline.
+		CommandTimeout: permissionCommandTimeout, ScratchDirectory: scratch,
 		Clock: func() time.Time { return run.environment.Now().UTC().Truncate(time.Second) },
 	})
 	if clientErr != nil {
@@ -304,10 +303,6 @@ func (run *invocation) readClient(gcloudPath string) (*gcp.ReadClient, error) {
 		GcloudPath:            gcloudPath, SearchPath: gcloudSearchPath(gcloudPath), Home: home, CloudSDKConfig: sdkConfig,
 		Locale: "C.UTF-8", CommandTimeout: readCommandTimeout, EvidenceTTL: readEvidenceTTL, PricingEvidenceTTL: observation.MaxPricingEvidenceLifetime,
 		Clock: func() time.Time { return run.environment.Now().UTC() },
-		// Persistent SDK read workers stay opt-in until a live apply has run
-		// with them end to end (one live apply stopped in control storage
-		// with workers on, cause not yet isolated).
-		SDKWorkers: run.environment.Getenv("CTRLDB_SDK_WORKERS") == "1",
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read client: %w", err)

@@ -33,9 +33,6 @@ func (c *ReadClient) googleSecrets(ctx context.Context, common commandContext) (
 	if c == nil || ctx == nil || ctx.Err() != nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleSecretsFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaSecrets, globalArguments(common, "secrets", "list", "--format=json(name)"))
-	}
 	target := googleIdentityTarget{common.account, common.project, common.projectNumber}
 	result, err := c.reusedRead(ctx, "google-secrets", target, []string{"escrow"}, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)

@@ -73,7 +73,7 @@ func prepareRunT8(t *testing.T) runT8Fixture {
 		storage: storageFake, jobSpec: jobSpec, schedulerSpec: schedulerSpec,
 		firstRecord: firstRecord, jobPresent: true, schedulerPresent: true,
 	}
-	client.boundary = fake
+	attachWipeLifecycleRunFake(t, client, fake)
 	preflight := verifiedClaimPreflight(t, now)
 	return runT8Fixture{
 		client: client, fake: fake, store: store, target: configuration, preflight: preflight,

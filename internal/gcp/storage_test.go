@@ -371,14 +371,15 @@ func privateTempDir(t *testing.T) string {
 func testStorageClient(t *testing.T) (*StorageClient, *gcloudStorageFake) {
 	t.Helper()
 	client, err := NewStorageClient(StorageClientOptions{
-		GcloudPath: readHelperExecutable(t), SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(),
-		Locale: "C.UTF-8", CommandTimeout: 5 * time.Second, WorkDirectory: privateTempDir(t), Clock: func() time.Time { return storageTestNow },
+		GoogleCredentialsFile: filepath.Join(t.TempDir(), "application_default_credentials.json"),
+
+		CommandTimeout: 5 * time.Second, WorkDirectory: privateTempDir(t), Clock: func() time.Time { return storageTestNow },
 	})
 	if err != nil {
 		t.Fatalf("NewStorageClient() error = %v", err)
 	}
 	fake := newGcloudStorageFake()
-	client.boundary = fake
+	attachStorageFake(t, client, fake)
 	return client, fake
 }
 
@@ -415,7 +416,6 @@ func controlIdentity() control.BucketIdentity {
 }
 
 func TestStorageAuthorizeFailsClosedBeforeAnyProcess(t *testing.T) {
-	t.Parallel()
 	client, fake := testStorageClient(t)
 	target := storageTarget(t)
 	base := validStorageAuthorization("k1a-audit-handoff")
@@ -506,7 +506,6 @@ func TestStorageAuthorizeFailsClosedBeforeAnyProcess(t *testing.T) {
 }
 
 func TestStorageAuthorizeAcceptsExactCompiledV2StorageResources(t *testing.T) {
-	t.Parallel()
 	client, _ := testStorageClient(t)
 	plan := storageFixturePlan(t)
 	now := plan.Binding().ObservedAt.Add(time.Second)
@@ -548,7 +547,6 @@ func TestStorageAuthorizeAcceptsExactCompiledV2StorageResources(t *testing.T) {
 }
 
 func TestStorageAuthorizeVerifiedClaimDerivesSessionFromSealedEvidence(t *testing.T) {
-	t.Parallel()
 	plan := storageFixturePlan(t)
 	approvedAt := plan.Plan().CreatedAt.Add(time.Second)
 	approval, err := control.NewBootstrapApprovalProofV2(
@@ -599,7 +597,6 @@ func TestStorageAuthorizeVerifiedClaimDerivesSessionFromSealedEvidence(t *testin
 }
 
 func TestStorageTypedAuditPrefixListUsesAutomaticUnboundedPagination(t *testing.T) {
-	t.Parallel()
 	client, fake := testStorageClient(t)
 	session, err := client.Authorize(
 		validStorageAuthorization("k1a-audit-handoff"),
@@ -638,7 +635,6 @@ func TestStorageTypedAuditPrefixListUsesAutomaticUnboundedPagination(t *testing.
 }
 
 func TestWipeRuntimeStoreLoadsPinnedInputsAndCreatesOnlyCanonicalRecords(t *testing.T) {
-	t.Parallel()
 	client, fake := testStorageClient(t)
 	state, err := isolation.NewPendingHarnessStateV1(isolation.HarnessStateSeed{
 		ProjectID: storageTestProject, Environment: "disposable-test", EnvironmentClass: "disposable",
@@ -773,7 +769,6 @@ func TestWipeDeletionHistoryTracksOnlyUnresolvedContiguousAttempts(t *testing.T)
 }
 
 func TestStorageSessionDrivesTheAuditHandoffEndToEnd(t *testing.T) {
-	t.Parallel()
 	client, fake := testStorageClient(t)
 	target := storageTarget(t)
 	k1a, err := client.Authorize(validStorageAuthorization("k1a-audit-handoff"), storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket"),
@@ -873,7 +868,6 @@ func TestStorageSessionDrivesTheAuditHandoffEndToEnd(t *testing.T) {
 }
 
 func TestStorageCreateConflictIsAnExplicitPreconditionFailureNeverAbsence(t *testing.T) {
-	t.Parallel()
 	client, fake := testStorageClient(t)
 	fake.globalTaken[storageTestAudit] = true
 	session, err := client.Authorize(validStorageAuthorization("k1a-audit-handoff"), storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket"),
@@ -912,7 +906,7 @@ func TestStorageCreateConflictIsAnExplicitPreconditionFailureNeverAbsence(t *tes
 	local.buckets[storageTestAudit] = &fakeBucket{project: storageTestProject, objects: map[string]fakeStoredObject{},
 		state: map[string]any{"name": storageTestAudit, "location": "US-CENTRAL1", "generation": int64(1700000000000000001), "metageneration": 1, "creation_time": "2026-09-09T12:05:00+0000",
 			"default_storage_class": "STANDARD", "uniform_bucket_level_access": true, "public_access_prevention": "enforced"}}
-	client.boundary = local
+	setStorageRunner(t, client, local)
 	err = session.CreateAuditBucket(ctx, auditIdentity())
 	if !errors.As(err, &failure) || failure.Kind() != StorageFailurePrecondition || !errors.Is(err, control.ErrPreconditionFailed) {
 		t.Fatalf("local collision error = %v", err)
@@ -925,7 +919,6 @@ func TestStorageCreateConflictIsAnExplicitPreconditionFailureNeverAbsence(t *tes
 }
 
 func TestStorageSessionUsesTheTrustedClockAndRefusesRetainedSessions(t *testing.T) {
-	t.Parallel()
 	client, fake := testStorageClient(t)
 	current := storageTestNow
 	client.clock = func() time.Time { return current }
@@ -957,7 +950,6 @@ func TestStorageSessionUsesTheTrustedClockAndRefusesRetainedSessions(t *testing.
 }
 
 func TestStorageControlBucketAndIAMAndCAS(t *testing.T) {
-	t.Parallel()
 	client, fake := testStorageClient(t)
 	target := storageTarget(t)
 	ctx := context.Background()
@@ -1127,29 +1119,6 @@ func TestStorageControlBucketAndIAMAndCAS(t *testing.T) {
 func TestStorageParsersFailClosedOnHostileOutput(t *testing.T) {
 	t.Parallel()
 	for name, input := range map[string]string{
-		"two buckets":       `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"},{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
-		"wrong name":        `[{"name":"other","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
-		"unknown key":       `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","surprise":1}]`,
-		"duplicate key":     `[{"name":"` + storageTestAudit + `","name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD"}]`,
-		"delete lifecycle":  `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","lifecycle_config":{"rule":[{"action":{"type":"Unknown"},"condition":{"age":1}}]}}]`,
-		"null":              `null`,
-		"trailing":          `[] {}`,
-		"two archive rules": `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","lifecycle_config":{"rule":[{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":30}},{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":365}}]}}]`,
-		"bad soft delete":   `[{"name":"` + storageTestAudit + `","location":"US","generation":1700000000000000001,"metageneration":1,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","soft_delete_policy":{"retentionDurationSeconds":"x"}}]`,
-	} {
-		if _, _, err := parseBucketState([]byte(input), storageTestAudit); err == nil {
-			t.Fatalf("%s accepted", name)
-		}
-	}
-	state, exists, err := parseBucketState([]byte(`[{"name":"`+storageTestAudit+`","location":"US-CENTRAL1","generation":1700000000000000001,"metageneration":4,"creation_time":"2026-09-09T12:05:00+0000","default_storage_class":"STANDARD","uniform_bucket_level_access":true,"public_access_prevention":"enforced","versioning_enabled":true,"retention_period":31536000,"retention_policy_is_locked":true,"soft_delete_policy":{"retentionDurationSeconds":"2592000","effectiveTime":"2026-09-09T12:05:00.000000+00:00"},"lifecycle_config":{"rule":[{"action":{"type":"SetStorageClass","storageClass":"ARCHIVE"},"condition":{"age":365}},{"action":{"type":"Delete"},"condition":{"age":9}}]}}]`), storageTestAudit)
-	if err != nil || !exists || state.Identity.Location != "us-central1" || state.RetentionSeconds != 31536000 || !state.RetentionLocked ||
-		state.LifecycleArchiveAfterDay != 365 || !state.LifecycleDeleteRule || state.Metageneration != 4 || state.SoftDeleteSeconds != 2592000 || !state.TimeCreated.Equal(time.Date(2026, 9, 9, 12, 5, 0, 0, time.UTC)) {
-		t.Fatalf("parsed = %#v, %v, %v", state, exists, err)
-	}
-	if _, exists, err := parseBucketState([]byte(`[]`), storageTestAudit); err != nil || exists {
-		t.Fatalf("empty list = %v, %v", exists, err)
-	}
-	for name, input := range map[string]string{
 		"wrong bucket": `[{"bucket":"other","name":"o","generation":"5","metageneration":1,"size":3,"crc32c_hash":"AAAAAA=="}]`,
 		"bad crc":      `[{"bucket":"b","name":"o","generation":"5","metageneration":1,"size":3,"crc32c_hash":"zz"}]`,
 		"zero gen":     `[{"bucket":"b","name":"o","generation":"0","metageneration":1,"size":3,"crc32c_hash":"AAAAAA=="}]`,
@@ -1165,15 +1134,17 @@ func TestStorageClientRejectsUnsafeOptions(t *testing.T) {
 	t.Parallel()
 	shared := t.TempDir()
 	_ = os.Chmod(shared, 0o755)
-	base := StorageClientOptions{GcloudPath: readHelperExecutable(t), SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(),
-		Locale: "C.UTF-8", CommandTimeout: time.Second, WorkDirectory: privateTempDir(t), Clock: func() time.Time { return storageTestNow }}
+	base := StorageClientOptions{GoogleCredentialsFile: filepath.Join(t.TempDir(), "adc.json"),
+		CommandTimeout: time.Second, WorkDirectory: privateTempDir(t), Clock: func() time.Time { return storageTestNow }}
+	if _, err := NewStorageClient(base); err != nil {
+		t.Fatal(err)
+	}
 	for name, mutate := range map[string]func(*StorageClientOptions){
 		"no clock":         func(o *StorageClientOptions) { o.Clock = nil },
 		"long timeout":     func(o *StorageClientOptions) { o.CommandTimeout = time.Hour },
-		"locale":           func(o *StorageClientOptions) { o.Locale = "fr_FR" },
 		"shared work dir":  func(o *StorageClientOptions) { o.WorkDirectory = shared },
 		"relative workdir": func(o *StorageClientOptions) { o.WorkDirectory = "work" },
-		"not gcloud":       func(o *StorageClientOptions) { o.GcloudPath = "/bin/sh" },
+		"relative ADC":     func(o *StorageClientOptions) { o.GoogleCredentialsFile = "adc.json" },
 	} {
 		options := base
 		mutate(&options)

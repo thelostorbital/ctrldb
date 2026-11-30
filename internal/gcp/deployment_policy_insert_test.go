@@ -4,10 +4,7 @@ package gcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -99,66 +96,6 @@ func TestDeploymentPolicyInsertAllowsOnlyExactInitialApprovedSeeds(t *testing.T)
 				}
 			})
 		}
-	}
-}
-func TestDeploymentPolicyInsertPinsTransportAndKeepsOriginalResponse(t *testing.T) {
-	targets, at := policyInsertFixture(t)
-	for _, target := range targets {
-		t.Run(target.Object, func(t *testing.T) {
-			boundary := mustProcessBoundary(t, helperExecutable(t))
-			dir := t.TempDir()
-			python := filepath.Join(dir, "python")
-			calls := filepath.Join(dir, "calls")
-			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-			script := "#!/bin/sh\n[ \"$1\" = -I ] || exit 10\n[ \"$2\" = -S ] || exit 10\n[ \"$3\" = -c ] || exit 10\nprintf '%s\\n' \"$4\" \"$5\" \"$6\" >> " + quote(calls) + "\nprintf '%s' '{\"generation\":\"123\"}'\n"
-			if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
-			info, err := os.Stat(python)
-			if err != nil {
-				t.Fatal(err)
-			}
-			runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(boundary.resolvedExecutable)), python: python, pythonInfo: info}
-			raw, err := boundary.insertDeploymentPolicy(context.Background(), runtime, target, at)
-			if err != nil || string(raw) != `{"generation":"123"}` {
-				t.Fatal("response lost", err)
-			}
-			encoded, _ := target.requestJSON(at)
-			expected := deploymentLockInsertProgram + "\n" + runtime.root + "\n" + string(encoded) + "\n"
-			got, err := os.ReadFile(calls)
-			if err != nil || string(got) != expected {
-				t.Fatal("changed program or target", err)
-			}
-			bad := target
-			bad.Bucket = "foreign-control"
-			if _, err := boundary.insertDeploymentPolicy(context.Background(), runtime, bad, at); err == nil {
-				t.Fatal("foreign dispatched")
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			if _, err := boundary.insertDeploymentPolicy(ctx, runtime, target, at); err == nil {
-				t.Fatal("canceled dispatched")
-			}
-			if _, err := boundary.insertDeploymentPolicy(context.Background(), runtime, target, target.Approval.ValidUntil()); err == nil {
-				t.Fatal("expired dispatched")
-			}
-			got, _ = os.ReadFile(calls)
-			if string(got) != expected {
-				t.Fatal("rejected request dispatched")
-			}
-			script = "#!/bin/sh\nprintf x >> " + quote(calls) + "\nprintf '%s' '{\"generation\":'\nprintf SYNTHETIC_SECRET >&2\nexit 23\n"
-			if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
-			raw, err = boundary.insertDeploymentPolicy(context.Background(), runtime, target, at)
-			if err != errDeploymentPolicyInsert || string(raw) != `{"generation":` {
-				t.Fatal("ambiguous evidence lost", err)
-			}
-			got, _ = os.ReadFile(calls)
-			if string(got) != expected+"x" {
-				t.Fatal("retried")
-			}
-		})
 	}
 }
 func TestDeploymentPolicySubmissionBindsOriginalObjectAndApprovalWindow(t *testing.T) {

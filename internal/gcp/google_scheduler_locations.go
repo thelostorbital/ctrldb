@@ -33,9 +33,6 @@ func (c *ReadClient) googleSchedulerLocations(ctx context.Context, common comman
 	if c == nil || ctx == nil || ctx.Err() != nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleSchedulerLocationsFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "BackupSchedulerLocations", globalArguments(common, "scheduler", "locations", "list", "--format=json(locationId)"))
-	}
 	target := googleIdentityTarget{common.account, common.project, common.projectNumber}
 	result, err := c.reusedReadFor(ctx, "google-scheduler-locations", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)

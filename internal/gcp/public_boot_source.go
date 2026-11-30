@@ -94,9 +94,6 @@ func (c *ReadClient) ObservePublicBootSource(ctx context.Context, r BootImageReq
 // not reuse the numeric read made while resolving the earlier family pin.
 func (c *ReadClient) readPublicBootImage(ctx context.Context, request BootImageRequest, id string) ([]byte, error) {
 	ctx = withFreshReads(ctx)
-	if c.googleIdentity == nil {
-		return c.run(ctx, "public boot source identity", append(globalArguments(commandContext{account: request.Account, project: request.ImageProject}, "compute", "images", "describe", id), bootImageProjection))
-	}
 	common, _, err := c.readIdentity(ctx, commandContext{account: request.Account, project: request.Project})
 	if err != nil {
 		return nil, err

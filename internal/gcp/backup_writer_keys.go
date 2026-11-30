@@ -15,12 +15,8 @@ func (client *ReadClient) verifyBackupWriterKeys(ctx context.Context, common com
 	defer cancel()
 	var raw []byte
 	var err error
-	if client.googleIdentity != nil {
-		raw, err = client.googleIdentity.iamAccountKeysDocument(bounded, target)
-	} else {
-		command := iamServiceAccountKeysArguments(common, email)
-		raw, err = client.run(bounded, command.schema, command.arguments)
-	}
+	raw, err = client.googleIdentity.iamAccountKeysDocument(bounded, target)
+
 	if err != nil || bounded.Err() != nil {
 		return errBackupDeny
 	}

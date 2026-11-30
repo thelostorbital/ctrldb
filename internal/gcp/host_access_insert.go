@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -12,8 +11,6 @@ import (
 	"strings"
 )
 
-//go:embed host_access_insert.py
-var hostAccessInsertProgram string
 var errHostAccess = errors.New("host resource access incomplete; preserve original records and investigate")
 
 type sdkHostAccessTarget struct {

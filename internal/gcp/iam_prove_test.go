@@ -338,12 +338,12 @@ func TestProveBootstrapPermissionsFailsClosed(t *testing.T) {
 	client := testIAMClient(t, newIAMSimulator(t))
 	invalid := request
 	invalid.Account = "other@example.invalid"
-	if _, err := client.ProveBootstrapPermissions(context.Background(), invalid); err == nil || len(client.runner.(*iamSimulator).calls) != 0 {
+	if _, err := client.ProveBootstrapPermissions(context.Background(), invalid); err == nil || len(iamRunnerFor(t, client).(*iamSimulator).calls) != 0 {
 		t.Fatalf("cross-context proof was not rejected before commands: %v", err)
 	}
 	disabled := request
 	disabled.Preflight = testPreflightWithTroubleshooter(t, observation.APIDisabled)
-	if _, err := client.ProveBootstrapPermissions(context.Background(), disabled); err == nil || len(client.runner.(*iamSimulator).calls) != 0 {
+	if _, err := client.ProveBootstrapPermissions(context.Background(), disabled); err == nil || len(iamRunnerFor(t, client).(*iamSimulator).calls) != 0 {
 		t.Fatalf("disabled API proof was not rejected before commands: %v", err)
 	}
 }

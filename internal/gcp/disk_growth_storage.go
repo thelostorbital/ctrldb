@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"slices"
@@ -13,9 +12,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed disk_growth_storage.py
-var sdkGrowthStorageProgram string
 
 type growthStorageTarget struct {
 	retentionStorageTarget

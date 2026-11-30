@@ -34,9 +34,6 @@ var errGoogleIAMRole = errors.New("google IAM role observation unavailable")
 // IAM mutation verification must observe deleted, disabled and old revisions.
 // Keep its parser and 8 MiB limit separate from inherited authorization reads.
 func (client *IAMClient) readRoleDocument(ctx context.Context, common commandContext, roleID string) ([]byte, error) {
-	if client.googleIdentity == nil {
-		return client.run(ctx, iamRoleDescribeArguments(common, roleID), true)
-	}
 	target := googleIAMRoleTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, RoleID: roleID}
 	if ctx == nil || ctx.Err() != nil || !target.valid() || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return nil, iamError(IAMFailureInvalid, iamSchemaRoleDescribe)

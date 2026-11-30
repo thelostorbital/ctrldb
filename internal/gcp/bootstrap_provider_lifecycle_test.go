@@ -12,7 +12,6 @@ import (
 )
 
 func TestBootstrapProviderLifecycleBuildsTheOnlySupportedDispatchOrder(t *testing.T) {
-	t.Parallel()
 	plan := storageFixturePlan(t)
 	now := plan.Plan().CreatedAt.Add(2 * time.Minute)
 	read, _ := testReadClient(t, "valid", 5*time.Second)

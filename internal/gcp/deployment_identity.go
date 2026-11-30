@@ -186,13 +186,9 @@ func (p *approvedPrivateNetwork) InsertIdentity(ctx context.Context, r provision
 		return nil, errIdentityInsert
 	}
 	p.phase, p.stage = r.ResourceID+"-sent", r.ResourceID+" create"
-	if c := p.owner.store.read; c.googleIdentity != nil {
-		raw, err = c.googleIdentity.insertIdentity(ctx, p.identityTarget)
-		if err != nil {
-			err = errIdentityInsert
-		}
-	} else {
-		raw, err = c.boundary.insertProvisionedIdentity(ctx, p.owner.store.runtime, p.identityTarget)
+	raw, err = p.owner.store.read.googleIdentity.insertIdentity(ctx, p.identityTarget)
+	if err != nil {
+		err = errIdentityInsert
 	}
 	p.identityResponse = bytes.Clone(raw)
 	return raw, err

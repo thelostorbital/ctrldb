@@ -142,8 +142,6 @@ func (c *ReadClient) observeDeploymentDeletionGuard(ctx context.Context, r deplo
 // transport returns the same complete v2 policy; original-custody validation
 // stays with parseDeploymentDeletionGuard and the enclosing identity bracket.
 func (c *ReadClient) readDeletionGuardPolicy(ctx context.Context, common commandContext, id string) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.readBackupDenyPolicy(ctx, common, id)
-	}
-	return c.run(ctx, "DeploymentDeletionGuardV1", globalArguments(common, "iam", "policies", "get", id, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json"))
+	return c.readBackupDenyPolicy(ctx, common, id)
+
 }

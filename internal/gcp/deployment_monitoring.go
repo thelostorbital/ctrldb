@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,15 +20,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed monitoring_insert.py
-var monitoringInsertProgram string
-
-//go:embed monitoring_policies.py
-var sdkMonitoringPoliciesProgram string
-
-//go:embed monitoring_published.py
-var sdkMonitoringPublishedProgram string
 
 var errDeploymentMonitoring = errors.New("alert installation incomplete; preserve records and investigate; nothing is retried or replaced")
 
@@ -443,11 +433,8 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 		}
 		p.stage = "monitoring " + name + " single dispatch"
 		var raw []byte
-		if c.googleIdentity != nil {
-			raw, err = c.googleIdentity.insertMonitoring(ctx, target)
-		} else {
-			raw, err = c.boundary.insertMonitoring(ctx, p.owner.store.runtime, target)
-		}
+		raw, err = c.googleIdentity.insertMonitoring(ctx, target)
+
 		// The returned bytes are recorded before parsing, even when uncertain.
 		if recordErr := g.journal.write("monitoring-"+name+"-result", struct {
 			Response  json.RawMessage

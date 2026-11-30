@@ -61,9 +61,6 @@ func (c *ReadClient) readOriginalNetwork(ctx context.Context, common commandCont
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "submitted network identity", globalArguments(common, "compute", "networks", "describe", id, "--format=json("+submittedNetworkFields+")"))
-	}
 	return c.googleIdentity.originalNetwork(bounded, target)
 }
 

@@ -51,25 +51,17 @@ func (c *ReadClient) readTagMetadata(ctx context.Context, common commandContext,
 	}
 	var raw []byte
 	var err error
-	if c.googleIdentity == nil {
-		group := "values"
-		if kind == googleTagKey {
-			group = "keys"
-		}
-		raw, err = c.run(ctx, "BackupTagMetadataV3", globalArguments(common, "resource-manager", "tags", group, "describe", name, "--format=json("+kind.fields()+")"))
-	} else {
-		if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
-			return nil, errBackupDeny
-		}
-		target := googleTagMetadataTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, kind, name}
-		result, readErr := c.reusedReadFor(ctx, "google-tag-metadata", target, nil, readDedupWindow, func() (runner.Result, error) {
-			bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
-			defer cancel()
-			body, e := c.googleIdentity.tagMetadata(bounded, target)
-			return runner.Result{Stdout: body}, e
-		})
-		raw, err = result.Stdout, readErr
+	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+		return nil, errBackupDeny
 	}
+	target := googleTagMetadataTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, kind, name}
+	result, readErr := c.reusedReadFor(ctx, "google-tag-metadata", target, nil, readDedupWindow, func() (runner.Result, error) {
+		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
+		defer cancel()
+		body, e := c.googleIdentity.tagMetadata(bounded, target)
+		return runner.Result{Stdout: body}, e
+	})
+	raw, err = result.Stdout, readErr
 	if err != nil {
 		return nil, errBackupDeny
 	}

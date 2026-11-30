@@ -41,9 +41,6 @@ func (c *ReadClient) readSubnetRoutes(ctx context.Context, common commandContext
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "subnet route inventory", globalArguments(common, "compute", "routes", "list", "--filter=network=https://www.googleapis.com/compute/v1/"+network, subnetRoutesFormat))
-	}
 	return c.googleIdentity.subnetRoutes(bounded, target, network)
 }
 

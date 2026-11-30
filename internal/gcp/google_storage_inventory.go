@@ -430,23 +430,11 @@ func (r *googleIdentityReader) retentionStorage(ctx context.Context, t retention
 // readGrowthStorageRaw and readRetentionStorageRaw choose the official client
 // under explicit ADC and the legacy programs otherwise.
 func (c *ReadClient) readGrowthStorageRaw(ctx context.Context, request runner.Request, runtime sdkRuntime, target growthStorageTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.googleIdentity.growthStorage(ctx, target)
-	}
-	result, err := c.boundary.runSDKGrowthStorage(ctx, request, runtime, target)
-	if err != nil || result.Stderr.String() != "" {
-		return nil, errGrowthAvailability
-	}
-	return result.Stdout, nil
+	return c.googleIdentity.growthStorage(ctx, target)
+
 }
 
 func (c *ReadClient) readRetentionStorageRaw(ctx context.Context, request runner.Request, runtime sdkRuntime, target retentionStorageTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.googleIdentity.retentionStorage(ctx, target)
-	}
-	result, err := c.boundary.runSDKRetentionStorage(ctx, request, runtime, target)
-	if err != nil || result.Stderr.String() != "" {
-		return nil, errRetention
-	}
-	return result.Stdout, nil
+	return c.googleIdentity.retentionStorage(ctx, target)
+
 }

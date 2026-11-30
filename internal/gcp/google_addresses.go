@@ -29,9 +29,6 @@ func googleAddressesFailure() error {
 }
 
 func (c *ReadClient) googleAddresses(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaAddresses, globalArguments(common, "compute", "addresses", "list", "--format=json(name,region,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleAddressesFailure()
 	}

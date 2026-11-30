@@ -154,7 +154,7 @@ func TestAuditOwnerProviderRejectsMissingCustodyBeforeGateOrTransport(t *testing
 		t.Fatal("nil gate")
 	}
 	target := sdkDeploymentAuditOwnerInsertTarget{Approval: a, Bucket: bucket.original.Identity.Name, Object: name.String(), Content: content}
-	if raw, err := c.boundary.insertDeploymentAuditOwner(context.Background(), runtime, target, c.clock()); err == nil || len(raw) > 0 {
+	if raw, err := c.insertDeploymentAuditOwner(context.Background(), runtime, target, c.clock()); err == nil || len(raw) > 0 {
 		t.Fatal("transport accepted missing custody")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {

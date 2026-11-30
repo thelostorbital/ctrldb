@@ -16,9 +16,6 @@ func (c *ReadClient) readFreshProjectBindingDocument(ctx context.Context, common
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "host access project policy", iamProjectPolicyGetArguments(common).arguments)
-	}
 	target := googleProjectPolicyTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, View: projectPolicyBindings}
 	raw, err := c.googleIdentity.projectPolicyWithLimit(bounded, target, iamStdoutLimit)
 	if err != nil {

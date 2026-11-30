@@ -29,6 +29,7 @@ func (r *googleIdentityReader) insertMonitoring(ctx context.Context, target sdkM
 		if decodeReviewedBody(target.Body, &channel) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		collection = "notificationChannels"
 		call = func(api *monitoring.Service) error {
 			_, err := api.Projects.NotificationChannels.Create(parent, &channel).Context(ctx).Do()
@@ -39,6 +40,7 @@ func (r *googleIdentityReader) insertMonitoring(ctx context.Context, target sdkM
 		if decodeReviewedBody(target.Body, &descriptor) != nil || descriptor.Name != "" {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		collection = "metricDescriptors"
 		call = func(api *monitoring.Service) error {
 			_, err := api.Projects.MetricDescriptors.Create(parent, &descriptor).Context(ctx).Do()
@@ -49,6 +51,7 @@ func (r *googleIdentityReader) insertMonitoring(ctx context.Context, target sdkM
 		if decodeReviewedBody(target.Body, &policy) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", target.Body)
 		collection = "alertPolicies"
 		call = func(api *monitoring.Service) error {
 			_, err := api.Projects.AlertPolicies.Create(parent, &policy).Context(ctx).Do()

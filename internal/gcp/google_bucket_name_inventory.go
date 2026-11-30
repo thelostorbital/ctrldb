@@ -100,12 +100,6 @@ func (r *googleIdentityReader) bucketNameInventory(ctx context.Context, t bucket
 // readBucketNameInventory chooses the official client under explicit ADC and
 // the legacy program otherwise.
 func (c *ReadClient) readBucketNameInventory(ctx context.Context, request runner.Request, runtime sdkRuntime, target bucketNameInventoryTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.googleIdentity.bucketNameInventory(ctx, target)
-	}
-	result, err := c.boundary.runSDKBucketNameInventory(ctx, request, runtime, target)
-	if err != nil || result.Stderr.String() != "" {
-		return nil, errGoogleStorageInventory
-	}
-	return result.Stdout, nil
+	return c.googleIdentity.bucketNameInventory(ctx, target)
+
 }

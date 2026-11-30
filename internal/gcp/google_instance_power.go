@@ -31,12 +31,10 @@ func (r *googleIdentityReader) changeInstancePowerByID(ctx context.Context, targ
 // changeOriginalInstancePowerByID chooses the official client under explicit
 // ADC and the legacy program otherwise.
 func (c *ReadClient) changeOriginalInstancePowerByID(ctx context.Context, runtime sdkRuntime, target sdkInstancePowerIDTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		raw, err := c.googleIdentity.changeInstancePowerByID(ctx, target)
-		if err != nil {
-			return raw, errInstancePowerID
-		}
-		return raw, nil
+	raw, err := c.googleIdentity.changeInstancePowerByID(ctx, target)
+	if err != nil {
+		return raw, errInstancePowerID
 	}
-	return c.boundary.changeOriginalInstancePowerByID(ctx, runtime, target)
+	return raw, nil
+
 }

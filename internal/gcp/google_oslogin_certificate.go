@@ -49,8 +49,6 @@ func (r *googleIdentityReader) osloginCertificate(ctx context.Context, target os
 // signOSLoginCertificate chooses the official client under explicit ADC and
 // the legacy program otherwise. Callers keep their admission and records.
 func (c *ReadClient) signOSLoginCertificate(ctx context.Context, runtime sdkRuntime, target osloginCertificateTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.googleIdentity.osloginCertificate(ctx, target)
-	}
-	return c.boundary.signOSLoginCertificate(ctx, runtime, target)
+	return c.googleIdentity.osloginCertificate(ctx, target)
+
 }

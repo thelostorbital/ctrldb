@@ -29,9 +29,6 @@ func googleDisksFailure() error {
 }
 
 func (c *ReadClient) googleDisks(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaDisks, globalArguments(common, "compute", "disks", "list", "--format=json(name,zone,region,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleDisksFailure()
 	}

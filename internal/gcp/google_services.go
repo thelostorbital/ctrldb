@@ -27,9 +27,6 @@ const googleServicesProjection = "services(name,parent,config(name),state),nextP
 func googleServicesFailure() error { return &ReadError{kind: ReadFailureSchema, source: schemaAPIs} }
 
 func (c *ReadClient) enabledServices(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaAPIs, globalArguments(common, "services", "list", "--enabled", "--format=json(config.name,state)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleServicesFailure()
 	}

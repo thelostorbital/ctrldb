@@ -3,19 +3,12 @@
 package gcp
 
 import (
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
 	"strings"
 )
-
-//go:embed teardown_read.py
-var sdkTeardownReadProgram string
-
-//go:embed teardown_delete.py
-var teardownDeleteProgram string
 
 var errTeardown = errors.New("teardown stopped; the environment lock and every record are preserved; investigate before any new operation")
 

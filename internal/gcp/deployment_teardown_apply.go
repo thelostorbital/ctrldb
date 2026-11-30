@@ -12,7 +12,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/provision"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 // TeardownReviewOptions name the completed disposable apply to review.
@@ -140,73 +139,69 @@ func approvedAt(a control.DeploymentApproval) time.Time {
 
 func (c *ReadClient) teardownReader(ctx context.Context, runtime sdkRuntime) func(teardownTarget) (teardownObservation, error) {
 	return func(t teardownTarget) (teardownObservation, error) {
-		if c.googleIdentity != nil && t.Kind == "metric-descriptor" {
+		if t.Kind == "metric-descriptor" {
 			return c.readTeardownMetricDescriptor(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "alert-channel" {
+		if t.Kind == "alert-channel" {
 			return c.readTeardownAlertChannel(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "alert-policy" {
+		if t.Kind == "alert-policy" {
 			return c.readTeardownAlertPolicy(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "transfer-job" {
+		if t.Kind == "transfer-job" {
 			return c.readTeardownTransferJob(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "project-policy" {
+		if t.Kind == "project-policy" {
 			return c.readTeardownProjectPolicy(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "objects" {
+		if t.Kind == "objects" {
 			return c.readTeardownObjects(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "bucket" {
+		if t.Kind == "bucket" {
 			return c.readTeardownBucket(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "secret" {
+		if t.Kind == "secret" {
 			return c.readTeardownSecret(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "iam-role" {
+		if t.Kind == "iam-role" {
 			return c.readTeardownRole(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "service-account" {
+		if t.Kind == "service-account" {
 			return c.readTeardownAccount(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-firewall" {
+		if t.Kind == "compute-firewall" {
 			return c.readTeardownFirewall(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-disk" {
+		if t.Kind == "compute-disk" {
 			return c.readTeardownDisk(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-network" {
+		if t.Kind == "compute-network" {
 			return c.readTeardownNetwork(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-subnetwork" {
+		if t.Kind == "compute-subnetwork" {
 			return c.readTeardownSubnet(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-router" {
+		if t.Kind == "compute-router" {
 			return c.readTeardownRouter(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-address" {
+		if t.Kind == "compute-address" {
 			return c.readTeardownAddress(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-instance" {
+		if t.Kind == "compute-instance" {
 			return c.readTeardownInstance(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-operation" && t.ScopeKind == "" {
+		if t.Kind == "compute-operation" && t.ScopeKind == "" {
 			return c.readTeardownGlobalOperation(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-operation" && t.ScopeKind == "region" {
+		if t.Kind == "compute-operation" && t.ScopeKind == "region" {
 			return c.readTeardownRegionalOperation(ctx, runtime, t)
 		}
-		if c.googleIdentity != nil && t.Kind == "compute-operation" && t.ScopeKind == "zone" {
+		if t.Kind == "compute-operation" && t.ScopeKind == "zone" {
 			return c.readTeardownZonalOperation(ctx, runtime, t)
 		}
-		request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-		out, err := c.boundary.runSDKTeardownRead(ctx, request, runtime, t)
-		var o teardownObservation
-		if err != nil || out.Stderr.String() != "" || decodeProviderJSON(out.Stdout, &o, false) != nil || (o.Exists && len(o.Resource) == 0) {
-			return teardownObservation{}, errTeardown
-		}
-		return o, nil
+		// Every teardown kind has an official-client reader; any other
+		// kind is refused.
+		return teardownObservation{}, errTeardown
 	}
 }
 

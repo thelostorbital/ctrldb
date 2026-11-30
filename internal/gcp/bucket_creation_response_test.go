@@ -56,7 +56,7 @@ func TestBucketCreateRequiresOriginalResponseBeforeFollowupMutation(t *testing.T
 			client, provider := testStorageClient(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			client.boundary = bucketCreationResponseRunner{provider: provider, mode: mode, cancel: cancel}
+			setStorageRunner(t, client, bucketCreationResponseRunner{provider: provider, mode: mode, cancel: cancel})
 			session, err := client.Authorize(validStorageAuthorization("k1a-audit-handoff"),
 				storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket"),
 				[]bootstrap.DesiredResource{storageResource("audit-bucket", storageTestAudit)}, storageTarget(t))
@@ -111,26 +111,5 @@ func TestBucketCreateRequiresOriginalResponseBeforeFollowupMutation(t *testing.T
 			}
 
 		})
-	}
-}
-
-// This wrapper exposes only ordinary process execution, like the current
-// production boundary. It intentionally cannot claim original-response support.
-type ordinaryBucketRunner struct{ runner.Runner }
-
-func TestBucketCreationUnavailableTransportMakesNoProviderCall(t *testing.T) {
-	client, provider := testStorageClient(t)
-	client.boundary = ordinaryBucketRunner{Runner: provider}
-	session, err := client.Authorize(validStorageAuthorization("k1a-audit-handoff"),
-		storageIntent("k1a-audit-handoff", bootstrap.IntentAuditBootstrap, "audit-bucket"),
-		[]bootstrap.DesiredResource{storageResource("audit-bucket", storageTestAudit)}, storageTarget(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := session.CreateAuditBucket(context.Background(), auditIdentity()); !errors.Is(err, ErrStorageRejected) {
-		t.Fatalf("ordinary process transport admitted: %v", err)
-	}
-	if len(provider.argv()) != 0 {
-		t.Fatal("unsupported transport reached provider")
 	}
 }

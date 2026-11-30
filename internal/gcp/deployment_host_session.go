@@ -874,8 +874,6 @@ func (s *deploymentHostSession) RevalidateHostActivation(ctx context.Context, re
 }
 
 func (c *ReadClient) readCustodyDenyPolicy(ctx context.Context, common commandContext, id string) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.readBackupDenyPolicy(ctx, common, id)
-	}
-	return c.run(ctx, "protected deny policy", globalArguments(common, "iam", "policies", "get", id, "--attachment-point=cloudresourcemanager.googleapis.com/projects/"+common.projectNumber, "--kind=denypolicies", "--format=json"))
+	return c.readBackupDenyPolicy(ctx, common, id)
+
 }

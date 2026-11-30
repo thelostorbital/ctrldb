@@ -4,7 +4,6 @@ package gcp
 
 import (
 	"context"
-	_ "embed"
 	"encoding/base64"
 	"errors"
 	"slices"
@@ -16,8 +15,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
-//go:embed retention_storage.py
-var sdkRetentionStorageProgram string
 var errRetention = errors.New("retention preview unavailable; preserve backups and investigate incomplete evidence")
 
 type retentionStorageTarget struct {

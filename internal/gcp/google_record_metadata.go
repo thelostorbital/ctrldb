@@ -49,13 +49,6 @@ func (c *ReadClient) readCurrentRecordMetadata(ctx context.Context, runtime sdkR
 	if runner.ValidateRequest(request) != nil || err != nil || request.Executable != c.boundary.configuredExecutable || !equalStrings(environment, c.boundary.environment) {
 		return nil, errDeploymentLockInsert
 	}
-	if c.googleIdentity == nil {
-		result, err := c.boundary.runSDKRecordRead(ctx, request, runtime, target)
-		if err != nil || result.Stderr.String() != "" {
-			return nil, errDeploymentLockInsert
-		}
-		return bytes.Clone(result.Stdout), nil
-	}
 	if !iamUniqueIDPattern.MatchString(projectNumber) || c.commandTimeout > readTimeout {
 		return nil, errDeploymentLockInsert
 	}

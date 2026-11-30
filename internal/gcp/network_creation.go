@@ -11,7 +11,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 const networkCreationFormat = "--format=json(id,name,selfLink,creationTimestamp)"
@@ -86,20 +85,8 @@ func (client *NetworkClient) createNetworkResource(ctx context.Context, expected
 	// The transport is selected before dispatch. A configured identity uses the
 	// official client, which waits for the insertion as the command did.
 	var stdout []byte
-	if client.googleIdentity != nil {
-		stdout, err = client.googleNetworkMutate(ctx, googleNetworkInsert, expected, "")
-	} else {
-		var result runner.Result
-		result, err = client.boundary.Run(ctx, runner.Request{
-			Executable: client.executable, Arguments: expected.createArguments(),
-			Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-			Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
-		})
-		if err == nil && result.ExitCode != 0 {
-			err = errGoogleNetworkMutation
-		}
-		stdout = result.Stdout
-	}
+	stdout, err = client.googleNetworkMutate(ctx, googleNetworkInsert, expected, "")
+
 	// gcloud emits a creation notice on stderr even with --verbosity=error.
 	// Never parse or expose that text; only bounded structured stdout and the
 	// independently verified operation establish creation. Failed dispatches
@@ -160,13 +147,6 @@ func verifyNetworkInsertion(data []byte, expected expectedNetworkResource, item 
 		OperationID: op.ID, OperationName: op.Name, InsertTime: op.InsertTime.UTC(), EndTime: op.EndTime.UTC()}, nil
 }
 
-func networkOperationScope(expected expectedNetworkResource) string {
-	if expected.resource.Kind == bootstrap.ResourceSubnetwork || expected.resource.Kind == bootstrap.ResourceRouter {
-		return "--regions=" + expected.command.region
-	}
-	return "--global"
-}
-
 func networkOperationProvider(expected expectedNetworkResource, name string) string {
 	if expected.resource.Kind == bootstrap.ResourceSubnetwork || expected.resource.Kind == bootstrap.ResourceRouter {
 		return networkProvider(expected.command.project, "regions", expected.command.region, "operations", name)
@@ -188,12 +168,6 @@ func (client *NetworkClient) readCreationInsertionOperations(ctx context.Context
 func (client *NetworkClient) readCreationOperationInventory(ctx context.Context, expected expectedNetworkResource, source, insertionID string) ([]byte, error) {
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
-	}
-	if client.googleIdentity == nil {
-		if insertionID != "" {
-			return client.run(ctx, globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected), "--filter=targetId="+insertionID+" AND operationType=insert", networkInsertionFormat), source)
-		}
-		return client.run(ctx, globalArguments(expected.command, "compute", "operations", "list", networkOperationScope(expected), "--filter=targetLink=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID+" AND status!=DONE", "--format=json(id,status)"), source)
 	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()

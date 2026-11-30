@@ -38,9 +38,6 @@ func (c *ReadClient) readEscrowVersions(ctx context.Context, common commandConte
 	if c == nil || ctx == nil || ctx.Err() != nil || !validTeardownSecretID(secret) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errEscrowVersions
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "EscrowSecretVersions", globalArguments(common, "secrets", "versions", "list", secret, "--format="+escrowVersionsProjection))
-	}
 	target := googleEscrowVersionsTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, secret}
 	result, err := c.reusedReadFor(ctx, "google-escrow-versions", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)

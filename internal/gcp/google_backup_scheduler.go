@@ -40,9 +40,6 @@ func (c *ReadClient) googleBackupScheduler(ctx context.Context, common commandCo
 	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errBackupDeny
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "BackupScheduler", globalArguments(common, "scheduler", "jobs", "describe", name, "--location="+region, "--format="+backupSchedulerProjection))
-	}
 	result, err := c.reusedReadFor(ctx, "google-backup-scheduler", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
 		defer cancel()

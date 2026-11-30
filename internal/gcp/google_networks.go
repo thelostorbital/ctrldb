@@ -28,9 +28,6 @@ func googleNetworksFailure() error {
 }
 
 func (c *ReadClient) googleNetworks(ctx context.Context, common commandContext) ([]byte, error) {
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaNetworks, globalArguments(common, "compute", "networks", "list", "--format=json(name,selfLink)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleNetworksFailure()
 	}

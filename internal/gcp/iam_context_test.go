@@ -5,7 +5,6 @@ package gcp
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 
@@ -74,80 +73,6 @@ func TestIAMContextExactTupleAndBoundary(t *testing.T) {
 	}
 }
 
-func TestIAMContextTargetRejectsRewriteAndLegacyTransport(t *testing.T) {
-	target := testIAMContextTarget()
-	args := iamContextArguments(commandContext{account: target.Account, project: target.Project}, target.Probe).arguments
-	if got, err := parseSDKIAMContext(args); err != nil || got != target {
-		t.Fatal(got, err)
-	}
-	for _, index := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13} {
-		bad := append([]string(nil), args...)
-		bad[index] = "--unknown=bad"
-		if _, err := parseSDKIAMContext(bad); err == nil {
-			t.Fatal("unknown admitted", index)
-		}
-	}
-	legacy := legacyIAMContextArguments(target)
-	if _, err := parseSDKIAMContext(legacy); err == nil {
-		t.Fatal("legacy transport admitted")
-	}
-	bad := target
-	bad.Probe.ResourceName += "/disks/future"
-	if bad.valid() {
-		t.Fatal("generic parent fallback admitted")
-	}
-	bad = target
-	bad.Probe.ResourceName = "projects/foreign-project"
-	bad.Probe.FullResourceName = "//cloudresourcemanager.googleapis.com/" + bad.Probe.ResourceName
-	if bad.valid() {
-		t.Fatal("foreign project admitted")
-	}
-	bucket := target
-	bucket.Probe.Permission = "storage.objects.create"
-	bucket.Probe.FullResourceName = "//storage.googleapis.com/projects/_/buckets/example-audit"
-	bucket.Probe.ResourceName = "projects/_/buckets/example-audit/objects/records/test.json"
-	bucket.Probe.ResourceType, bucket.Probe.ResourceService = "storage.googleapis.com/Object", "storage.googleapis.com"
-	if !bucket.valid() {
-		t.Fatal("closed bucket policy/object condition refused")
-	}
-	bucket.Probe.FullResourceName += "-foreign"
-	if bucket.valid() {
-		t.Fatal("foreign bucket fallback admitted")
-	}
-}
-
-func TestIAMContextProductionBridgeAndInterpreterPin(t *testing.T) {
-	c, runtime, request := pricingBridgeFixture(t, "printf '%s' '{}'\n")
-	target := testIAMContextTarget()
-	request.Arguments = iamContextArguments(commandContext{account: target.Account, project: target.Project}, target.Probe).arguments
-	bridge := &iamSDKBoundary{runtime: storageSDKBoundary{process: c.boundary, runtime: runtime, request: request}}
-	if _, err := bridge.Run(context.Background(), request); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := bridge.Run(ctx, request); err == nil {
-		t.Fatal("canceled dispatch admitted")
-	}
-	legacy := request
-	legacy.Arguments = legacyIAMContextArguments(target)
-	if _, err := bridge.Run(context.Background(), legacy); err == nil {
-		t.Fatal("legacy request fell through to gcloud")
-	}
-	if err := os.WriteFile(runtime.python+"-replacement", []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(runtime.python+"-replacement", runtime.python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.boundary.runSDKIAMContext(context.Background(), request, runtime, target); err == nil {
-		t.Fatal("replacement interpreter admitted")
-	}
-	if _, err := bridge.Run(context.Background(), request); err == nil {
-		t.Fatal("IAM boundary silently rediscovered replacement interpreter")
-	}
-}
-
 type iamBoundaryFaultRunner struct {
 	inner runner.Runner
 	fault string
@@ -155,7 +80,7 @@ type iamBoundaryFaultRunner struct {
 
 func (r iamBoundaryFaultRunner) Run(ctx context.Context, request runner.Request) (runner.Result, error) {
 	result, err := r.inner.Run(ctx, request)
-	if err != nil || !isSDKIAMContext(request.Arguments) {
+	if err != nil || len(request.Arguments) < 3 || strings.Join(request.Arguments[:3], " ") != "policy-intelligence troubleshoot-policy iam" {
 		return result, err
 	}
 	var wire diskLabelIAMWire
@@ -185,7 +110,7 @@ func TestBootstrapIAMBoundaryFaultsCannotProduceProof(t *testing.T) {
 			simulator := newIAMSimulator(t)
 			seedOracle(simulator, bootstrapProofProbes(t, request))
 			client := testIAMClient(t, simulator)
-			client.runner = iamBoundaryFaultRunner{simulator, fault}
+			setIAMRunner(t, client, iamBoundaryFaultRunner{simulator, fault})
 			if _, err := client.ProveBootstrapPermissions(context.Background(), request); err == nil {
 				t.Fatal("unsafe proof emitted")
 			}
@@ -200,23 +125,4 @@ type iamContextTimeoutRunner struct{}
 
 func (iamContextTimeoutRunner) Run(context.Context, runner.Request) (runner.Result, error) {
 	return runner.Result{Stdout: []byte("SYNTHETIC_SECRET")}, &processFailure{kind: processFailureTimeout}
-}
-func TestIAMContextReportsSafeProcessFailureCategory(t *testing.T) {
-	client := testIAMClient(t, newIAMSimulator(t))
-	client.runner = iamContextTimeoutRunner{}
-	target := testIAMContextTarget()
-	_, err := client.run(context.Background(), iamContextArguments(commandContext{account: target.Account, project: target.Project}, target.Probe), true)
-	if err == nil || !strings.Contains(err.Error(), "timed out") || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
-		t.Fatal("unsafe or missing process diagnostic", err)
-	}
-}
-
-func legacyIAMContextArguments(target sdkIAMContextTarget) []string {
-	args := iamContextArguments(commandContext{account: target.Account, project: target.Project}, target.Probe).arguments
-	for i, value := range args {
-		if value == iamContextFields {
-			args[i] = "--format=json(overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState)"
-		}
-	}
-	return args
 }

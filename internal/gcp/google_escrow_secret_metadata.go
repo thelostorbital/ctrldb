@@ -35,9 +35,6 @@ func (c *ReadClient) readEscrowSecretMetadata(ctx context.Context, common comman
 	if c == nil || ctx == nil || ctx.Err() != nil || !validTeardownSecretID(name) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, errEscrowSinks
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "EscrowSecretSink", globalArguments(common, "secrets", "describe", name, "--format=json"))
-	}
 	target := googleEscrowSecretMetadataTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, name}
 	// Preserve the stable SDK metadata cache. The two-observation caller
 	// explicitly bypasses it; other callers must choose freshness deliberately.

@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,15 +169,74 @@ func (fake *networkFake) Run(_ context.Context, request runner.Request) (runner.
 func testNetworkClient(t *testing.T, script ...networkFakeStep) (*NetworkClient, *networkFake) {
 	t.Helper()
 	client, err := NewNetworkClient(NetworkClientOptions{
-		GcloudPath: readHelperExecutable(t), SearchPath: "/usr/bin:/bin", Home: t.TempDir(), CloudSDKConfig: t.TempDir(),
-		Locale: "C.UTF-8", CommandTimeout: 5 * time.Second, Clock: fixedClock,
+		GoogleCredentialsFile: filepath.Join(t.TempDir(), "application_default_credentials.json"),
+		CommandTimeout:        5 * time.Second, Clock: fixedClock,
 	})
 	if err != nil {
 		t.Fatalf("NewNetworkClient() error = %v", err)
 	}
 	fake := &networkFake{script: script}
-	client.boundary = fake
+	r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", networkTestAccount), identityProjectFixture, 200)
+	base := r.base
+	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "compute.googleapis.com" {
+			return base.RoundTrip(req)
+		}
+		if res, ok := simulateNativeNetworkWrite(t, req, fake); ok {
+			return res, nil
+		}
+		return scriptedNetworkRead(req, fake)
+	})
+	client.googleIdentity = r
 	return client, fake
+}
+
+// networkReadCommands names the gcloud command group of each compute
+// collection a scripted network read stands for.
+var networkReadCommands = map[string][]string{
+	"networks": {"networks"}, "subnetworks": {"networks", "subnets"}, "routers": {"routers"},
+	"firewalls": {"firewall-rules"}, "routes": {"routes"}, "operations": {"operations"},
+}
+
+// scriptedNetworkRead serves one official-client compute read from the next
+// scripted step, recorded as the equivalent gcloud command: a list's JSON
+// array becomes the API page, anything else reaches the client unchanged.
+func scriptedNetworkRead(req *http.Request, fake *networkFake) (*http.Response, error) {
+	respond := func(status int, body string) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	}
+	parts := strings.Split(strings.TrimPrefix(req.URL.Path, "/compute/v1/projects/"), "/")
+	last := parts[len(parts)-1]
+	args := []string{"compute"}
+	list := false
+	switch {
+	case networkReadCommands[last] != nil:
+		args, list = append(append(args, networkReadCommands[last]...), "list"), true
+	case strings.HasSuffix(last, "getRouterStatus") || last == "getRouterStatus":
+		args = append(args, "routers", "get-status", parts[len(parts)-2])
+	case len(parts) >= 2 && networkReadCommands[parts[len(parts)-2]] != nil:
+		args = append(append(args, networkReadCommands[parts[len(parts)-2]]...), "describe", last)
+	default:
+		args = append(args, "unsupported", req.URL.Path)
+	}
+	if filter := req.URL.Query().Get("filter"); filter != "" {
+		args = append(args, "--filter="+filter)
+	}
+	result, err := fake.Run(req.Context(), runner.Request{Arguments: args})
+	if err != nil || result.ExitCode != 0 {
+		return respond(503, `{"error":{"code":503,"message":"scripted failure"}}`)
+	}
+	if list {
+		var rows []json.RawMessage
+		if json.Unmarshal(result.Stdout, &rows) == nil {
+			if len(rows) == 0 {
+				return respond(200, `{}`)
+			}
+			raw, _ := json.Marshal(map[string]any{"items": rows})
+			return respond(200, string(raw))
+		}
+	}
+	return respond(200, string(result.Stdout))
 }
 
 func ok(stdout string) networkFakeStep { return networkFakeStep{stdout: stdout} }

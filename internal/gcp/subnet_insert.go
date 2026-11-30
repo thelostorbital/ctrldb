@@ -4,15 +4,12 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
 )
 
-//go:embed subnet_insert.py
-var subnetInsertProgram string
 var errSubnetInsert = errors.New("subnet insertion outcome unknown; preserve original intent and investigate before retrying")
 
 // Private transport inputs, not approval or custody. Admission must bind the

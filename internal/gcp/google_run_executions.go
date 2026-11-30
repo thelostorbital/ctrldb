@@ -40,9 +40,6 @@ func (c *ReadClient) googleRunExecutions(ctx context.Context, common commandCont
 	if c == nil || ctx == nil || ctx.Err() != nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout || !networkRegionPattern.MatchString(common.region) || !runJobNamePattern.MatchString(job) {
 		return nil, googleRunExecutionsFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, bootstrapActivitySchema, globalArguments(common, "run", "jobs", "executions", "list", "--region="+common.region, "--job="+job, "--format="+bootstrapExecutionListFormat))
-	}
 	target := googleRunExecutionsTarget{googleIdentityTarget{common.account, common.project, common.projectNumber}, common.region, job}
 	result, err := c.reusedReadFor(ctx, "google-run-executions", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)

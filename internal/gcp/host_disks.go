@@ -134,11 +134,6 @@ func (c *ReadClient) observeHostDisks(ctx context.Context, target HostDiskTarget
 const hostInstanceProjection = "id,name,selfLink,zone,creationTimestamp,status,disks[].source,disks[].deviceName,disks[].index,disks[].boot,disks[].autoDelete,disks[].interface,disks[].mode,disks[].type"
 const hostDiskProjection = "id,name,selfLink,zone,creationTimestamp,status,users"
 
-func hostDiskArguments(c commandContext, collection, id, projection string) []string {
-	args := globalArguments(c, "compute", collection, "describe", id)
-	return append(args, "--zone="+c.zone, "--format=json("+projection+")")
-}
-
 type hostComputeWire struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`

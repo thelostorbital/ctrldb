@@ -3,10 +3,7 @@
 package gcp
 
 import (
-	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -42,73 +39,6 @@ func TestNetworkInsertTargetRefusesExpandedBody(t *testing.T) {
 		if v.valid() {
 			t.Fatal("invalid target accepted")
 		}
-	}
-}
-func TestNetworkInsertBridgePinsProgramAndNeverRetries(t *testing.T) {
-	boundary := mustProcessBoundary(t, helperExecutable(t))
-	target := networkInsertTargetFixture(t)
-	dir := t.TempDir()
-	python := filepath.Join(dir, "python")
-	calls := filepath.Join(dir, "calls")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-	script := "#!/bin/sh\n[ \"$1\" = -I ] || exit 10\n[ \"$2\" = -S ] || exit 10\n[ \"$3\" = -c ] || exit 10\nprintf '%s\\n' \"$4\" \"$5\" \"$6\" >> " + quote(calls) + "\nprintf '%s' '{\"id\":\"3001\",\"status\":\"RUNNING\"}'\n"
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	raw, err := boundary.insertProvisionedNetwork(context.Background(), runtime, target)
-	if err != nil || string(raw) != `{"id":"3001","status":"RUNNING"}` {
-		t.Fatal("original operation not returned", err)
-	}
-	encoded, _ := json.Marshal(target)
-	expected := networkInsertProgram + "\n" + runtime.root + "\n" + string(encoded) + "\n"
-	actual, err := os.ReadFile(calls)
-	if err != nil || string(actual) != expected {
-		t.Fatal("program or target not fixed", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := boundary.insertProvisionedNetwork(ctx, runtime, target); err == nil {
-		t.Fatal("canceled insert dispatched")
-	}
-	bad := target
-	bad.RequestID = "invalid"
-	if _, err := boundary.insertProvisionedNetwork(context.Background(), runtime, bad); err == nil {
-		t.Fatal("invalid insert dispatched")
-	}
-	actual, _ = os.ReadFile(calls)
-	if string(actual) != expected {
-		t.Fatal("rejected insert dispatched")
-	}
-	replacement := python + "-replacement"
-	if err := os.WriteFile(replacement, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(replacement, python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := boundary.insertProvisionedNetwork(context.Background(), runtime, target); err == nil {
-		t.Fatal("replacement interpreter accepted")
-	}
-	info, err = os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime.pythonInfo = info
-	script = "#!/bin/sh\nprintf x >> " + quote(calls) + "\nprintf sensitive-provider-text >&2\nexit 23\n"
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := boundary.insertProvisionedNetwork(context.Background(), runtime, target); err != errNetworkInsert {
-		t.Fatal("failure not sanitized", err)
-	}
-	actual, _ = os.ReadFile(calls)
-	if string(actual) != expected+"x" {
-		t.Fatal("insert retried")
 	}
 }
 

@@ -77,11 +77,8 @@ func (client *ReadClient) readBackupDelegation(ctx context.Context, common comma
 	}
 	var raw []byte
 	var err error
-	if client.googleIdentity != nil {
-		raw, err = client.googleBackupDelegationPolicy(ctx, common, r.DR.Writer.UniqueID)
-	} else {
-		raw, err = client.run(ctx, "BackupTransferDelegation", globalArguments(common, "iam", "service-accounts", "get-iam-policy", r.DR.Writer.UniqueID, "--format=json"))
-	}
+	raw, err = client.googleBackupDelegationPolicy(ctx, common, r.DR.Writer.UniqueID)
+
 	if err != nil {
 		return BackupDelegationObservation{}, errBackupDeny
 	}

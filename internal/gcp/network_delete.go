@@ -10,7 +10,6 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 // NetworkDeletionEvidence identifies a completed delete independently of the
@@ -107,23 +106,10 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 	if err := authorize(); err != nil {
 		return nil, err
 	}
-	collection := "networks"
-	if firewall {
-		collection = "firewall-rules"
-	}
 	started := client.clock().UTC()
 	var dispatchErr error
-	if client.googleIdentity != nil {
-		_, dispatchErr = client.googleNetworkMutate(ctx, googleNetworkDelete, expected, proof.IncarnationID)
-	} else {
-		result, runErr := client.boundary.Run(ctx, runner.Request{Executable: client.executable,
-			Arguments:   globalArguments(expected.command, "compute", collection, "delete", proof.IncarnationID, "--format=json"),
-			Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout,
-			StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit})
-		if runErr != nil || result.ExitCode != 0 {
-			dispatchErr = errGoogleNetworkMutation
-		}
-	}
+	_, dispatchErr = client.googleNetworkMutate(ctx, googleNetworkDelete, expected, proof.IncarnationID)
+
 	if dispatchErr != nil {
 		return nil, networkMutationError(NetworkFailureProcess, "network delete outcome requires investigation", domain.MutationUnknown)
 	}

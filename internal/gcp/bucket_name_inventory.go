@@ -5,15 +5,11 @@ package gcp
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed bucket_name_inventory.py
-var sdkBucketNameInventoryProgram string
 
 type bucketNameInventoryTarget struct {
 	Account       string `json:"account"`

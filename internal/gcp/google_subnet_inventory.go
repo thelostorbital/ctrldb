@@ -35,9 +35,6 @@ func (c *ReadClient) readCompleteSubnetInventory(ctx context.Context, common com
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "numeric subnet deletion project inventory", globalArguments(common, "compute", "networks", "subnets", "list", "--format=json(id,name,region)"))
-	}
 	return c.googleIdentity.subnetInventory(bounded, target)
 }
 

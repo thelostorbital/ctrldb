@@ -15,7 +15,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,32 +145,6 @@ func wipeComputePages() map[string]map[string]string {
 	}
 }
 
-func TestGoogleWipeInventoryMatchesSDKInventory(t *testing.T) {
-	legacy, sdkConfig := testRunClient(t)
-	scriptInventory(t, sdkConfig)
-	want, err := legacy.ObserveWipeInventory(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta := newWipeMetadataFake()
-	cloud := &wipeComputeFake{t: t, pages: wipeComputePages()}
-	client := wipeGoClient(t, cloud, meta)
-	got, err := client.ObserveWipeInventory(context.Background())
-	if err != nil {
-		t.Fatal("Go inventory", err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Go inventory differs from the SDK inventory\n got %+v\nwant %+v", got, want)
-	}
-	if cloud.calls != 7 || meta.calls["instance/service-accounts/default/token"] == 0 {
-		t.Fatalf("calls = %d, metadata = %v", cloud.calls, meta.calls)
-	}
-	// The selected client has no SDK path, not even after a failure.
-	if _, err := client.run(context.Background(), "probe", []string{"compute", "instances", "list"}); !errors.Is(err, ErrRunRejected) {
-		t.Fatal("SDK dispatch admitted", err)
-	}
-}
-
 func TestGoogleWipeInventoryFailsClosed(t *testing.T) {
 	base := "/compute/v1/projects/" + runTestProject
 	for name, mutate := range map[string]func(map[string]map[string]string, *wipeMetadataFake){
@@ -239,13 +212,9 @@ func TestGoogleWipeInventoryFailsClosed(t *testing.T) {
 	}
 }
 
-func TestGoogleMetadataClientRefusesSDKOptions(t *testing.T) {
-	if _, err := NewRunClient(RunClientOptions{GoogleMetadataIdentity: true, GcloudPath: "/usr/bin/gcloud", Account: wipeGoAccount, Project: runTestProject, CommandTimeout: time.Minute, Clock: runTestClock}); err == nil {
-		t.Fatal("metadata identity with an SDK executable accepted")
-	}
-	legacy, _ := testRunClient(t)
-	if _, err := legacy.WipeRuntimeStore(WipeRuntimeStoreTarget{Account: runTestAccount, Project: runTestProject, ControlBucket: storageTestControl, Environment: "disposable-test"}); err == nil {
-		t.Fatal("SDK client produced a Go wipe store")
+func TestGoogleMetadataClientRefusesCredentialFileAndForeignTargets(t *testing.T) {
+	if _, err := NewRunClient(RunClientOptions{GoogleMetadataIdentity: true, GoogleCredentialsFile: "/var/empty/adc.json", Account: wipeGoAccount, Project: runTestProject, CommandTimeout: time.Minute, Clock: runTestClock}); err == nil {
+		t.Fatal("metadata identity with a credentials file accepted")
 	}
 	client := wipeGoClient(t, &wipeComputeFake{t: t}, newWipeMetadataFake())
 	for _, target := range []WipeRuntimeStoreTarget{
@@ -457,9 +426,6 @@ func TestGoogleWipeRuntimeStoreLoadsPinnedInputsAndCreatesOnlyCanonicalRecords(t
 		}
 	}
 	fake.deny = ""
-	if _, err := store.run(ctx, "probe", []string{"storage", "ls"}); err == nil {
-		t.Fatal("Go store dispatched the SDK")
-	}
 	if _, _, err := store.read(ctx, "policy/other.json"); err == nil {
 		t.Fatal("read outside the wipe prefixes")
 	}

@@ -4,15 +4,12 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
 )
 
-//go:embed address_insert.py
-var addressInsertProgram string
 var errAddressInsert = errors.New("private address operation incomplete; preserve original records and investigate before retrying")
 
 type sdkAddressInsertTarget struct {

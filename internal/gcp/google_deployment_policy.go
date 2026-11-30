@@ -31,9 +31,6 @@ func (c *ReadClient) readDeploymentIdentityPolicy(ctx context.Context, common co
 	return runSettlingRead(ctx, c, until, func(ctx context.Context) ([]byte, error) {
 		bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 		defer cancel()
-		if c.googleIdentity == nil {
-			return c.run(bounded, "original identity policy", iamServiceAccountPolicyGetArguments(common, uniqueID).arguments)
-		}
 		return c.googleIdentity.deploymentIdentityPolicy(bounded, target)
 	})
 }

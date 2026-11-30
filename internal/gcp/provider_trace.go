@@ -156,27 +156,14 @@ func traceProvider(arguments []string, mutation, path string, startedAt time.Tim
 }
 
 // providerTraceCommand returns the account to scrub, the recorded command and
-// whether its output may be kept. An embedded SDK program and its arguments
-// are named by digest, never copied, except the subnet permission program's
-// target (account, project, region, subnet name, network ID).
+// whether its output may be kept. An interpreter program and its arguments
+// are named by digest, never copied.
 func providerTraceCommand(arguments []string) (string, []string, bool) {
 	if len(arguments) >= 5 && arguments[0] == "-I" && arguments[1] == "-S" && arguments[2] == "-c" {
 		program := sha256.Sum256([]byte(arguments[3]))
 		argv, _ := json.Marshal(arguments[5:])
 		argvSum := sha256.Sum256(argv)
-		command := []string{"sdk-program:" + hex.EncodeToString(program[:8]), "argv:" + hex.EncodeToString(argvSum[:8])}
-		permissions := arguments[3] == sdkSubnetPermissionsProgram
-		account := ""
-		if permissions && len(arguments) == 6 {
-			var target struct {
-				Account string `json:"account"`
-			}
-			if json.Unmarshal([]byte(arguments[5]), &target) == nil {
-				account = target.Account
-			}
-			command = append(command, arguments[5])
-		}
-		return account, command, permissions
+		return "", []string{"sdk-program:" + hex.EncodeToString(program[:8]), "argv:" + hex.EncodeToString(argvSum[:8])}, false
 	}
 	account := ""
 	for _, argument := range arguments {

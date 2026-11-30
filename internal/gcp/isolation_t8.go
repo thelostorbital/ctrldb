@@ -41,7 +41,7 @@ func (client *RunClient) verifyGlobalIsolationForT8(
 	configuration config.HarnessConfiguration,
 	preflight observation.HarnessPreflight,
 ) (isolationT8Evidence, error) {
-	if client == nil || client.boundary == nil && client.googleIdentity == nil || ctx == nil {
+	if client == nil || client.googleIdentity == nil || ctx == nil {
 		return isolationT8Evidence{}, runError(RunFailureInvalid, "T8 isolation client")
 	}
 	execution, err := bindVerifiedClaim(claim, envelope, client.account)

@@ -34,9 +34,6 @@ func (c *ReadClient) googleSchedulerJobs(ctx context.Context, common commandCont
 	if c == nil || ctx == nil || ctx.Err() != nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout || !networkRegionPattern.MatchString(common.region) {
 		return nil, googleSchedulerJobsFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, schemaSchedulerJobs, globalArguments(common, "scheduler", "jobs", "list", "--location="+common.region, "--format=json(name)"))
-	}
 	target := googleIdentityTarget{common.account, common.project, common.projectNumber}
 	result, err := c.reusedReadFor(ctx, "google-scheduler-jobs", struct {
 		Identity googleIdentityTarget

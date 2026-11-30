@@ -693,20 +693,6 @@ stale, or mismatched evidence returns exit code 3 without a success document.
 Keep real inventory output private. Ctrl-C cancels active provider reads and
 terminates the SDK process group through the process boundary.
 
-With `CTRLDB_SDK_WORKERS=1` set (opt-in until a live apply has used it end to
-end), once the pinned SDK's interpreter is discovered, provider reads run in up
-to three long-lived worker processes of that interpreter, each executing gcloud
-or a fixed embedded SDK program per read, instead of one new process per
-read; each read still returns its own output, exit status and limits, and a
-timed-out read ends its worker. Writes always run as one process each, and so
-do gcloud storage commands other than bucket and object metadata reads
-(`buckets describe`, `buckets get-iam-policy`, `buckets list`, `objects
-describe`, `objects list`); object content reads such as `storage cat` stay
-separate processes. A
-worker that cannot answer is not used again, and reads then run as separate
-processes. Request deadlines include waiting for an available worker and any
-process fallback; cancellation while queued prevents dispatch.
-
 With `CTRLDB_PROVIDER_TRACE=<new file>` set, every provider call appends one
 JSON line to that file (created with mode 0600 when absent; an existing file
 must be a private regular file, not a symlink, and is appended to so plan,

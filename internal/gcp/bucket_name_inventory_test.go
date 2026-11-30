@@ -109,37 +109,3 @@ func TestBucketNameAbsenceObservation(t *testing.T) {
 		})
 	}
 }
-
-func TestBucketNameInventoryBridgeRefusesInvalidScopeAndRuntime(t *testing.T) {
-	c, runtime, request := pricingBridgeFixture(t, "printf '%s' '{}'\n")
-	target := bucketNameTargetFixture()
-	if _, err := c.boundary.runSDKBucketNameInventory(context.Background(), request, runtime, target); err != nil {
-		t.Fatal(err)
-	}
-	for _, change := range []func(*bucketNameInventoryTarget){
-		func(t *bucketNameInventoryTarget) { t.Account = "" },
-		func(t *bucketNameInventoryTarget) { t.Project = "../foreign" },
-		func(t *bucketNameInventoryTarget) { t.ProjectNumber = "0" },
-		func(t *bucketNameInventoryTarget) { t.Name = "example-*" },
-	} {
-		bad := target
-		change(&bad)
-		if _, err := c.boundary.runSDKBucketNameInventory(context.Background(), request, runtime, bad); err == nil {
-			t.Fatal("invalid target reached process")
-		}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := c.boundary.runSDKBucketNameInventory(ctx, request, runtime, target); err == nil {
-		t.Fatal("canceled request admitted")
-	}
-	if err := os.WriteFile(runtime.python+"-replacement", []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(runtime.python+"-replacement", runtime.python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.boundary.runSDKBucketNameInventory(context.Background(), request, runtime, target); err == nil {
-		t.Fatal("replacement runtime admitted")
-	}
-}

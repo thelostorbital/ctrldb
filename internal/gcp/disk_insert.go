@@ -4,15 +4,12 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"regexp"
 	"strconv"
 )
 
-//go:embed disk_insert.py
-var diskInsertProgram string
 var errDiskInsert = errors.New("disk insertion outcome unknown; preserve original intent and investigate before retrying")
 var diskLabelKey = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
 var diskLabelValue = regexp.MustCompile(`^[a-z0-9_-]{0,63}$`)

@@ -38,9 +38,6 @@ func (c *ReadClient) readTrustedImagePolicy(ctx context.Context, common commandC
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "trusted image policy", append(globalArguments(common, "resource-manager", "org-policies", "describe", "compute.trustedImageProjects"), "--effective", "--format=json"))
-	}
 	raw, err := c.googleIdentity.trustedImagesPolicy(bounded, target)
 	if err != nil {
 		return nil, failure

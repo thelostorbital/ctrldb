@@ -42,13 +42,6 @@ func (c *ReadClient) googlePendingOperations(ctx context.Context, common command
 	if _, ok := scope.path(); !ok {
 		return nil, googlePendingOperationsFailure()
 	}
-	if c.googleIdentity == nil {
-		flag := "--global"
-		if scope.kind != "global" {
-			flag = "--" + scope.kind + "=" + scope.location
-		}
-		return c.run(ctx, bootstrapActivitySchema, globalArguments(common, "compute", "operations", "list", flag, "--filter=status!=DONE", "--format=json(id,name,status)"))
-	}
 	if ctx == nil || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googlePendingOperationsFailure()
 	}

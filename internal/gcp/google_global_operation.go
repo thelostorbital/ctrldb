@@ -75,9 +75,6 @@ func (c *ReadClient) readGlobalOperationProjection(ctx context.Context, common c
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, source, globalArguments(common, "compute", "operations", "describe", name, "--global", "--format=json("+kind.fields()+")"))
-	}
 	raw, err := c.googleIdentity.globalOperation(bounded, target)
 	if err != nil {
 		return nil, failure

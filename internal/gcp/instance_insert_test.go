@@ -4,11 +4,7 @@ package gcp
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/thelostorbital/ctrldb/internal/provision"
@@ -55,59 +51,6 @@ func TestInstanceInsertTargetRefusesUnsafeBody(t *testing.T) {
 				t.Fatal("unsafe instance request accepted")
 			}
 		})
-	}
-}
-
-func TestInstanceInsertBridgeSingleDispatchAndAmbiguousResponse(t *testing.T) {
-	boundary := mustProcessBoundary(t, helperExecutable(t))
-	target := instanceInsertTargetFixture(t)
-	dir := t.TempDir()
-	python, calls := filepath.Join(dir, "python"), filepath.Join(dir, "calls")
-	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
-	script := "#!/bin/sh\n[ \"$1\" = -I ] || exit 10\n[ \"$2\" = -S ] || exit 10\n[ \"$3\" = -c ] || exit 10\nprintf '%s\\n' \"$4\" \"$5\" \"$6\" >> " + quote(calls) + "\nprintf '%s' '{\"id\":\"3001\",\"status\":\"RUNNING\"}'\n"
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	raw, err := boundary.insertProvisionedInstance(context.Background(), runtime, target)
-	if err != nil || string(raw) != `{"id":"3001","status":"RUNNING"}` {
-		t.Fatal("original VM operation missing", err)
-	}
-	encoded, _ := json.Marshal(target)
-	expected := instanceInsertProgram + "\n" + runtime.root + "\n" + string(encoded) + "\n"
-	actual, err := os.ReadFile(calls)
-	if err != nil || string(actual) != expected {
-		t.Fatal("VM insert program or target changed", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := boundary.insertProvisionedInstance(ctx, runtime, target); err == nil {
-		t.Fatal("canceled VM insert dispatched")
-	}
-	bad := target
-	bad.RequestID = "invalid"
-	if _, err := boundary.insertProvisionedInstance(context.Background(), runtime, bad); err == nil {
-		t.Fatal("invalid VM insert dispatched")
-	}
-	actual, _ = os.ReadFile(calls)
-	if string(actual) != expected {
-		t.Fatal("rejected VM request reached provider process")
-	}
-	script = "#!/bin/sh\nprintf x >> " + quote(calls) + "\nprintf '%s' '{\"id\":\"3001\",\"status\":\"RUNNING\"}'\nprintf synthetic-failure >&2\nexit 23\n"
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	partial, err := boundary.insertProvisionedInstance(context.Background(), runtime, target)
-	if err != errInstanceInsert || string(partial) != `{"id":"3001","status":"RUNNING"}` {
-		t.Fatal("ambiguous original operation lost or promoted", err)
-	}
-	actual, _ = os.ReadFile(calls)
-	if string(actual) != expected+"x" {
-		t.Fatal("ambiguous VM insert was retried")
 	}
 }
 

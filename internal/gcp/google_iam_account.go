@@ -36,9 +36,6 @@ var errGoogleIAMAccount = errors.New("google IAM account observation unavailable
 // Preserve exact account metadata for the existing incarnation and disabled
 // checks. User-managed key verification remains a separate read.
 func (client *IAMClient) readAccountDocument(ctx context.Context, common commandContext, email string) ([]byte, error) {
-	if client.googleIdentity == nil {
-		return client.run(ctx, iamServiceAccountDescribeArguments(common, email), true)
-	}
 	target := googleIAMAccountTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Email: email}
 	if ctx == nil || ctx.Err() != nil || !target.valid() || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return nil, iamError(IAMFailureInvalid, iamSchemaServiceAccountDescribe)

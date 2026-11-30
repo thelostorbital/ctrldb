@@ -42,9 +42,6 @@ func (client *IAMClient) subnetPolicyReader(common commandContext, subnet, regio
 }
 
 func (client *IAMClient) readSubnetPolicy(ctx context.Context, common commandContext, subnet, region string) (iamPolicy, error) {
-	if client.googleIdentity == nil {
-		return client.readPolicy(ctx, iamSubnetworkPolicyGetArguments(common, subnet, region))
-	}
 	target := googleIAMSubnetTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Subnet: subnet, Region: region}
 	if ctx == nil || ctx.Err() != nil || !target.valid() || client.commandTimeout <= 0 || client.commandTimeout > iamMaxCommandTimeout {
 		return iamPolicy{}, iamError(IAMFailureInvalid, iamSchemaSubnetworkPolicyGet)

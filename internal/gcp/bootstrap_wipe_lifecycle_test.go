@@ -5,8 +5,11 @@ package gcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"hash/crc32"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -16,11 +19,10 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/isolation"
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 	"github.com/thelostorbital/ctrldb/internal/isolation/cleanup"
-	"github.com/thelostorbital/ctrldb/internal/redact"
-	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
 type wipeLifecycleRunFake struct {
+	t                *testing.T
 	mutex            sync.Mutex
 	storage          *gcloudStorageFake
 	jobSpec          RunJobSpec
@@ -31,26 +33,44 @@ type wipeLifecycleRunFake struct {
 	calls            []string
 }
 
-func (fake *wipeLifecycleRunFake) Run(_ context.Context, request runner.Request) (runner.Result, error) {
+// RoundTrip is Cloud Run v1 and Cloud Scheduler v1 for the wipe lifecycle.
+// Each request is recorded as the equivalent command line; executing the
+// job writes the first wipe plan record into the control bucket fake.
+func (fake *wipeLifecycleRunFake) RoundTrip(req *http.Request) (*http.Response, error) {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()
-	line := strings.Join(request.Arguments, " ")
-	fake.calls = append(fake.calls, line)
-	output := `{}`
-	switch {
-	case strings.HasPrefix(line, "run jobs list "):
-		output = `[]`
-		if fake.jobPresent {
-			output = jobIdentityJSON(runTestJobUID)
+	reply := func(status int, body string) (*http.Response, error) {
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	}
+	var body []byte
+	if req.Body != nil {
+		body, _ = io.ReadAll(req.Body)
+	}
+	record := func(line string) { fake.calls = append(fake.calls, line) }
+	schedulerName := schedulerAPI[4:] + "/ctrldb-test-wipe-schedule"
+	switch req.URL.Host + " " + req.Method + " " + req.URL.Path {
+	case "us-central1-run.googleapis.com GET " + runAPIJobs:
+		record("run jobs list")
+		if !fake.jobPresent {
+			return reply(200, `{}`)
 		}
-	case strings.HasPrefix(line, "run jobs describe "):
-		output = jobJSON(fake.jobSpec.ImageDigest, fake.jobSpec.Args, 1, 1)
-	case strings.HasPrefix(line, "run jobs create "):
+		return reply(200, `{"items":[{"metadata":{"name":"`+runTestJob+`","uid":"`+runTestJobUID+`"}}]}`)
+	case "us-central1-run.googleapis.com GET " + runAPIJob:
+		record("run jobs describe")
+		if !fake.jobPresent {
+			return reply(404, `{"error":{"code":404}}`)
+		}
+		return reply(200, jobJSON(fake.jobSpec.ImageDigest, fake.jobSpec.Args, 1, 1))
+	case "us-central1-run.googleapis.com POST " + runAPIJobs:
+		record("run jobs create")
 		fake.jobPresent = true
-	case strings.HasPrefix(line, "run jobs execute "):
+		raw, _ := json.Marshal(runAPIJobDocument(fake.t, body))
+		return reply(200, string(raw))
+	case "us-central1-run.googleapis.com POST " + runAPIJob + ":run":
+		record("run jobs execute")
 		encoded, err := fake.firstRecord.CanonicalJSON()
 		if err != nil {
-			return runner.Result{}, err
+			return nil, err
 		}
 		fake.storage.mutex.Lock()
 		fake.storage.generation++
@@ -58,20 +78,56 @@ func (fake *wipeLifecycleRunFake) Run(_ context.Context, request runner.Request)
 			generation: fake.storage.generation, content: encoded,
 		}
 		fake.storage.mutex.Unlock()
-		output = `{"metadata":{"name":"ctrldb-test-wipe-abcde","uid":"01234567-89ab-cdef-0123-456789abcdef","generation":1},"spec":{"taskCount":1,"parallelism":1},"status":{"observedGeneration":1,"runningCount":0,"succeededCount":1,"failedCount":0,"cancelledCount":0,"retriedCount":0,"startTime":"2026-09-09T20:00:00Z","completionTime":"2026-09-09T20:00:30Z","conditions":[{"type":"Completed","status":"True"}]}}`
-	case strings.HasPrefix(line, "scheduler jobs list "):
-		output = `[]`
-		if fake.schedulerPresent {
-			output = schedulerIdentityJSON()
+		return reply(200, `{"metadata":{"name":"ctrldb-test-wipe-x7k2p","namespace":"`+runTestProject+`"}}`)
+	case "us-central1-run.googleapis.com GET " + runAPIExecution:
+		record("run executions describe")
+		return reply(200, `{"apiVersion":"run.googleapis.com/v1","kind":"Execution","metadata":{"name":"ctrldb-test-wipe-x7k2p","uid":"abcdef01-2345-6789-abcd-ef0123456789","generation":1,"labels":{"run.googleapis.com/job":"`+runTestJob+`"}},"spec":{"taskCount":1,"parallelism":1},"status":{"observedGeneration":1,"succeededCount":1,"startTime":"2026-09-09T20:00:00Z","completionTime":"2026-09-09T20:00:30Z","conditions":[{"type":"Completed","status":"True"}]}}`)
+	case "cloudscheduler.googleapis.com GET " + schedulerAPI:
+		record("scheduler jobs list")
+		if !fake.schedulerPresent {
+			return reply(200, `{}`)
 		}
-	case strings.HasPrefix(line, "scheduler jobs describe "):
-		output = schedulerJSON(fake.schedulerSpec.TargetURI(storageTestProject), schedulerOAuth)
-	case strings.HasPrefix(line, "scheduler jobs create http "):
+		return reply(200, `{"jobs":[{"name":"`+schedulerName+`"}]}`)
+	case "cloudscheduler.googleapis.com GET " + schedulerAPI + "/ctrldb-test-wipe-schedule":
+		record("scheduler jobs describe")
+		if !fake.schedulerPresent {
+			return reply(404, `{"error":{"code":404}}`)
+		}
+		return reply(200, schedulerJSON(fake.schedulerSpec.TargetURI(storageTestProject), schedulerOAuth))
+	case "cloudscheduler.googleapis.com POST " + schedulerAPI:
+		record("scheduler jobs create http")
 		fake.schedulerPresent = true
-	default:
-		return runner.Result{}, bootstrapWipeLifecycleError("unexpected fake command")
+		var created map[string]any
+		_ = json.Unmarshal(body, &created)
+		created["state"], created["userUpdateTime"] = "ENABLED", "2026-09-09T20:00:00Z"
+		if retry, ok := created["retryConfig"].(map[string]any); ok {
+			delete(retry, "retryCount")
+			retry["maxDoublings"] = 5
+		}
+		raw, _ := json.Marshal(created)
+		return reply(200, string(raw))
 	}
-	return runner.Result{Stdout: []byte(output), Stderr: redact.Sanitize("")}, nil
+	fake.t.Errorf("unexpected provider request %s %s", req.Method, req.URL)
+	return nil, errors.New("unbound")
+}
+
+// attachWipeLifecycleRunFake serves the Run client's official clients from
+// fake through the ADC identity fixture.
+func attachWipeLifecycleRunFake(t *testing.T, client *RunClient, fake *wipeLifecycleRunFake) {
+	t.Helper()
+	fake.t = t
+	saved := runBootstrapPollInterval
+	runBootstrapPollInterval = time.Millisecond
+	t.Cleanup(func() { runBootstrapPollInterval = saved })
+	r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", runTestAccount), identityProjectFixture, 200)
+	base := r.base
+	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "us-central1-run.googleapis.com" || req.URL.Host == "cloudscheduler.googleapis.com" {
+			return fake.RoundTrip(req)
+		}
+		return base.RoundTrip(req)
+	})
+	client.googleIdentity = r
 }
 
 func TestBootstrapWipeLifecycleCreatesRunsVerifiesThenSchedules(t *testing.T) {
@@ -108,7 +164,7 @@ func TestBootstrapWipeLifecycleCreatesRunsVerifiesThenSchedules(t *testing.T) {
 	firstRecord, _ := firstPlan.Record()
 	runClient, _ := testRunClientWithClock(t, func() time.Time { return now })
 	runFake := &wipeLifecycleRunFake{storage: storageFake, jobSpec: jobSpec, schedulerSpec: schedulerSpec, firstRecord: firstRecord}
-	runClient.boundary = runFake
+	attachWipeLifecycleRunFake(t, runClient, runFake)
 	delegate := &lifecycleDelegate{}
 	port, err := NewBootstrapWipeLifecyclePort(BootstrapWipeLifecyclePortOptions{
 		Envelope: envelope, Configuration: configuration, Run: runClient, Storage: storageClient, Delegate: delegate, Clock: func() time.Time { return now },
@@ -131,7 +187,8 @@ func TestBootstrapWipeLifecycleCreatesRunsVerifiesThenSchedules(t *testing.T) {
 	}
 	joined := strings.Join(runFake.calls, "\n")
 	executeAt, schedulerAt := strings.Index(joined, "run jobs execute"), strings.Index(joined, "scheduler jobs create http")
-	if executeAt < 0 || schedulerAt < 0 || executeAt >= schedulerAt || !strings.Contains(joined, " --wait ") {
+	waitedAt := strings.Index(joined, "run executions describe")
+	if executeAt < 0 || schedulerAt < 0 || executeAt >= schedulerAt || waitedAt < executeAt || waitedAt > schedulerAt {
 		t.Fatalf("T7 call order = %s", joined)
 	}
 

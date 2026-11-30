@@ -45,9 +45,6 @@ func (c *ReadClient) readRegionalOperation(ctx context.Context, common commandCo
 	}
 	bounded, cancel := context.WithTimeout(withFreshReads(ctx), c.commandTimeout)
 	defer cancel()
-	if c.googleIdentity == nil {
-		return c.run(bounded, "original subnet operation", globalArguments(common, "compute", "operations", "describe", name, "--region="+common.region, "--format=json("+googleRegionalOperationFields+")"))
-	}
 	raw, err := c.googleIdentity.regionalOperation(bounded, target)
 	if err != nil {
 		return nil, failure

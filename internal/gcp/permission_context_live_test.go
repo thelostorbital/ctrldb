@@ -59,7 +59,7 @@ func TestLivePermissionContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	iam, err := NewIAMClient(IAMClientOptions{GcloudPath: executable, SearchPath: search, Home: home, CloudSDKConfig: sdk, Locale: "C.UTF-8", CommandTimeout: 30 * time.Second, ScratchDirectory: privateTempDir(t), Clock: clock})
+	iam, err := NewIAMClient(IAMClientOptions{CommandTimeout: 30 * time.Second, ScratchDirectory: privateTempDir(t), Clock: clock})
 	if err != nil {
 		t.Fatal("IAM client rejected")
 	}

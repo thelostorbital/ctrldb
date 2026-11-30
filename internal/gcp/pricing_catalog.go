@@ -6,7 +6,6 @@ package gcp
 import (
 	"context"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
@@ -17,9 +16,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
-
-//go:embed pricing_catalog.py
-var sdkPricingCatalogProgram string
 
 var catalogServicePattern = regexp.MustCompile(`^services/[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$`)
 
@@ -176,12 +172,6 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 	processRequest := runner.Request{Executable: client.executable, Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
 	// Official-client pages need no gcloud or Python runtime.
 	var runtime sdkRuntime
-	if client.googleIdentity == nil {
-		runtime, err = client.sdkRuntime(ctx)
-		if err != nil {
-			return nil, catalogReadError(ReadFailureProcess)
-		}
-	}
 	parsed := make(map[PricingCatalogRequest]pricing.Catalog, len(requests))
 	var last time.Time
 	for _, request := range requests {
@@ -228,13 +218,10 @@ func (client *ReadClient) readPricingPages(ctx context.Context, request runner.R
 		request.Timeout = min(sdkCallTimeout, until.Sub(at))
 		var result runner.Result
 		var err error
-		if client.googleIdentity != nil {
-			bounded, cancel := context.WithTimeout(ctx, request.Timeout)
-			result.Stdout, err = client.googleIdentity.pricingPage(bounded, target)
-			cancel()
-		} else {
-			result, err = client.boundary.runSDKPricingCatalog(ctx, request, runtime, target)
-		}
+		bounded, cancel := context.WithTimeout(ctx, request.Timeout)
+		result.Stdout, err = client.googleIdentity.pricingPage(bounded, target)
+		cancel()
+
 		if err != nil || result.Stderr.String() != "" {
 			return nil, catalogReadError(ReadFailureProcess)
 		}

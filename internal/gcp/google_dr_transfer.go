@@ -202,6 +202,7 @@ func (r *googleIdentityReader) drTransferMutation(ctx context.Context, t drTrans
 		if json.Unmarshal(t.Body, &body) != nil || decodeReviewedBody(body.Policy, &policy) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "policy", body.Policy)
 		resource := "projects/" + t.Project + "/serviceAccounts/" + t.Name
 		return r.singleDispatchWrite(ctx, identity, http.MethodPost, "iam.googleapis.com", "/v1/"+resource+":setIamPolicy", schema, "transfer", func(hc *http.Client, logger *slog.Logger) error {
 			api, err := iam.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://iam.googleapis.com/"), option.WithLogger(logger))
@@ -216,6 +217,7 @@ func (r *googleIdentityReader) drTransferMutation(ctx context.Context, t drTrans
 		if decodeReviewedBody(t.Body, &job) != nil {
 			return nil, errGoogleComputeDelete
 		}
+		ctx = withReviewedBody(ctx, "", t.Body)
 		return r.singleDispatchWrite(ctx, identity, http.MethodPost, "storagetransfer.googleapis.com", "/v1/transferJobs", schema, "transfer", func(hc *http.Client, logger *slog.Logger) error {
 			api, err := storagetransfer.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://storagetransfer.googleapis.com/"), option.WithLogger(logger))
 			if err != nil {
@@ -231,23 +233,15 @@ func (r *googleIdentityReader) drTransferMutation(ctx context.Context, t drTrans
 // readDRTransfer and mutateDRTransfer choose the official clients under
 // explicit ADC and the legacy programs otherwise.
 func (c *ReadClient) readDRTransfer(ctx context.Context, request runner.Request, runtime sdkRuntime, t drTransferReadTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		return c.googleIdentity.drTransferRead(ctx, t)
-	}
-	out, err := c.boundary.runSDKStorageTransferRead(ctx, request, runtime, t)
-	if err != nil || out.Stderr.String() != "" {
-		return nil, errDeploymentDRTransfer
-	}
-	return out.Stdout, nil
+	return c.googleIdentity.drTransferRead(ctx, t)
+
 }
 
 func (c *ReadClient) mutateDRTransfer(ctx context.Context, runtime sdkRuntime, t drTransferWriteTarget) ([]byte, error) {
-	if c.googleIdentity != nil {
-		raw, err := c.googleIdentity.drTransferMutation(ctx, t)
-		if err != nil {
-			return raw, errDeploymentDRTransfer
-		}
-		return raw, nil
+	raw, err := c.googleIdentity.drTransferMutation(ctx, t)
+	if err != nil {
+		return raw, errDeploymentDRTransfer
 	}
-	return c.boundary.mutateStorageTransfer(ctx, runtime, t)
+	return raw, nil
+
 }

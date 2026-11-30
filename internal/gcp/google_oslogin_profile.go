@@ -29,9 +29,6 @@ func (c *ReadClient) readOSLoginProfile(ctx context.Context, common commandConte
 	if c == nil || ctx == nil || ctx.Err() != nil || !iamHumanAccountPattern.MatchString(common.account) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleOSLoginProfileFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "OS Login POSIX profile", globalArguments(common, "compute", "os-login", "describe-profile", "--format=json(name,posixAccounts)"))
-	}
 	target := googleIdentityTarget{common.account, common.project, common.projectNumber}
 	result, err := c.reusedReadFor(ctx, "google-oslogin-profile", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)

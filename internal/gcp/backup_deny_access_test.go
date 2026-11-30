@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"context"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -74,109 +73,6 @@ func backupDenyProofFixture(t *testing.T) (sdkBackupDenyAccessTarget, BackupDeny
 	original.Tags = BackupTagObservation{KeyID: r.TagKeyID, ValueID: r.TagValueID, KeyEtag: "key-etag", ValueEtag: "value-etag", BindingName: "tagBindings/" + url.PathEscape(parent) + "/" + r.TagValueID, Parent: parent, Location: scope.location, SHA256: backupHash([]byte("tag fixture"))}
 	return target, r, original, raw, now
 }
-func TestBackupTagBoundDenyRequiresCompletePositiveProof(t *testing.T) {
-	target, r, original, raw, now := backupDenyProofFixture(t)
-	d, p, err := parseBackupTagBoundDeny([]byte(raw), target, r, original, now)
-	if err != nil || d.Deny != "DENY_ACCESS_STATE_UNKNOWN_INFO" || d.Allow != "ALLOW_ACCESS_STATE_UNKNOWN_INFO" || !p.ConditionValue || p.Policy != original || p.Source != "recorded-policy-and-regional-tag-v1" {
-		t.Fatal("missing independently bound proof", err)
-	}
-	// The generic matrix still refuses this unknown result, even though the
-	// backup-only path can establish a separate positive deny rule proof.
-	if backupAccessMatches(d.Evaluation.Decision, backupAccessDenied) {
-		t.Fatal("generic unknown accepted")
-	}
-	for _, fault := range []string{"missing policy", "replacement", "etag", "policy body", "resource", "wrong tuple", "allow invalid", "boundary unknown", "provider allows", "rule allows", "permission unknown", "principal unknown", "exception matches", "condition false", "condition unknown errors", "condition extent", "condition state false", "condition state errors", "different condition", "wrong index", "null index", "missing index", "case alias", "extra field", "duplicate", "trailing", "tag missing", "tag wrong", "tag location", "tag binding", "time regression", "writer exception"} {
-		t.Run(fault, func(t *testing.T) {
-			var w map[string]any
-			if json.Unmarshal([]byte(raw), &w) != nil {
-				t.Fatal("fixture")
-			}
-			expected := original
-			input := target
-			at := now
-			rule := w["rule"].(map[string]any)
-			policy := w["policy"].(map[string]any)
-			eval := w["evaluation"].(map[string]any)
-			decision := eval["decision"].(map[string]any)
-			switch fault {
-			case "missing policy":
-				delete(w, "policy")
-			case "replacement":
-				policy["uid"] = "replacement"
-			case "etag":
-				policy["etag"] = "different-etag"
-			case "policy body":
-				policy["displayName"] = "foreign"
-			case "resource":
-				w["resource"] = "//cloudresourcemanager.googleapis.com/projects/987654321"
-			case "wrong tuple":
-				decision["accessTuple"].(map[string]any)["principal"] = "foreign@example.invalid"
-			case "allow invalid":
-				decision["allow"] = "ALLOW_ACCESS_STATE_UNRECOGNIZED"
-			case "boundary unknown":
-				decision["boundary"] = "PAB_ACCESS_STATE_UNKNOWN_INFO"
-			case "provider allows":
-				decision["overall"] = "CAN_ACCESS"
-				decision["deny"] = "DENY_ACCESS_STATE_NOT_DENIED"
-			case "rule allows":
-				rule["deny"] = "DENY_ACCESS_STATE_NOT_DENIED"
-			case "permission unknown":
-				rule["permission"] = "PERMISSION_PATTERN_UNKNOWN_INFO"
-			case "principal unknown":
-				rule["principal"] = "MEMBERSHIP_UNKNOWN_INFO"
-			case "exception matches":
-				rule["exceptionPrincipal"] = "MEMBERSHIP_MATCHED"
-			case "condition false":
-				rule["conditionExplanation"].(map[string]any)["value"] = false
-			case "condition unknown errors":
-				rule["conditionExplanation"].(map[string]any)["errors"] = []any{map[string]any{"code": 7}}
-			case "condition extent":
-				rule["conditionExplanation"].(map[string]any)["evaluationStates"].([]any)[0].(map[string]any)["end"] = len(rule["condition"].(string)) - 1
-			case "condition state false":
-				rule["conditionExplanation"].(map[string]any)["evaluationStates"].([]any)[0].(map[string]any)["value"] = false
-			case "condition state errors":
-				rule["conditionExplanation"].(map[string]any)["evaluationStates"].([]any)[0].(map[string]any)["errors"] = []any{map[string]any{"code": 7}}
-			case "different condition":
-				rule["condition"] = "true"
-			case "wrong index":
-				w["ruleIndex"] = 8
-			case "null index":
-				w["ruleIndex"] = nil
-			case "missing index":
-				delete(w, "ruleIndex")
-			case "case alias":
-				rule["Permission"] = rule["permission"]
-				delete(rule, "permission")
-			case "extra field":
-				rule["unexpected"] = true
-			case "tag missing":
-				expected.Tags = BackupTagObservation{}
-			case "tag wrong":
-				expected.Tags.ValueID = "tagValues/999"
-			case "tag location":
-				expected.Tags.Location = "foreign-region"
-			case "tag binding":
-				expected.Tags.BindingName = "foreign"
-			case "time regression":
-				at = now.Add(-time.Second)
-			case "writer exception":
-				input.Probe.Principal = r.Writer.Email
-				decision["accessTuple"].(map[string]any)["principal"] = r.Writer.Email
-			}
-			bad := backupBucketJSON(t, w)
-			if fault == "duplicate" {
-				bad = append([]byte(`{"ruleIndex":0,`), bad[1:]...)
-			}
-			if fault == "trailing" {
-				bad = append(bad, []byte(`{}`)...)
-			}
-			got, proof, err := parseBackupTagBoundDeny(bad, input, r, expected, at)
-			if err == nil || got != (backupAccessDecision{}) || proof.Source != "" {
-				t.Fatal("unsafe or partial proof", fault, err)
-			}
-		})
-	}
-}
 
 func installBackupDenyAccessSDK(t *testing.T, python string, requests BackupConfigurationRequest, rows []backupAccessSDKFixture) {
 	t.Helper()
@@ -244,46 +140,4 @@ func seedBackupDenySDKRow(t *testing.T, state *storageFactorySDKState, requests 
 		t.Fatal(err)
 	}
 	state.GrowthIAM[backupHash(key)] = value
-}
-
-func TestBackupTagBoundDenyReaderRefusesTransportFailures(t *testing.T) {
-	target, r, original, raw, now := backupDenyProofFixture(t)
-	for _, fault := range []string{"none", "warning", "failure", "canceled", "replacement", "output limit"} {
-		t.Run(fault, func(t *testing.T) {
-			quoted := "'" + strings.ReplaceAll(raw, "'", "'\"'\"'") + "'"
-			script := "printf '%s' " + quoted + "\n"
-			if fault == "warning" {
-				script += "printf 'SYNTHETIC_SECRET' >&2\n"
-			}
-			if fault == "failure" {
-				script += "exit 1\n"
-			}
-			c, runtime, request := pricingBridgeFixture(t, script)
-			if fault != "output limit" {
-				request.StdoutLimitBytes = 128 << 10
-			}
-			c.clock = func() time.Time { return now }
-			if fault == "replacement" {
-				if err := os.WriteFile(runtime.python+"-replacement", []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Rename(runtime.python+"-replacement", runtime.python); err != nil {
-					t.Fatal(err)
-				}
-			}
-			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: request}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			if fault == "canceled" {
-				cancel()
-			}
-			d, p, err := reader.readBackupTagBoundDeny(ctx, backupAccessProbe{target.Probe, backupAccessDenied}, r, original)
-			if (err == nil) != (fault == "none") {
-				t.Fatal(fault, err)
-			}
-			if err != nil && (d != (backupAccessDecision{}) || p.Source != "" || strings.Contains(err.Error(), "SYNTHETIC_SECRET")) {
-				t.Fatal("partial or private response escaped")
-			}
-		})
-	}
 }

@@ -4,14 +4,11 @@ package gcp
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"regexp"
 )
 
-//go:embed control_bucket_insert.py
-var controlBucketInsertProgram string
 var errControlBucketInsert = errors.New("control bucket insertion outcome unknown; preserve original intent and investigate before retrying")
 
 // Private transport only. The caller must bind the exact saved request to

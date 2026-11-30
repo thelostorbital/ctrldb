@@ -12,9 +12,6 @@ func (client *NetworkClient) readCurrentSubnetInventory(ctx context.Context, exp
 	if client == nil || ctx == nil || ctx.Err() != nil || client.commandTimeout <= 0 || client.commandTimeout > networkStepTimeout {
 		return nil, networkError(NetworkFailureProcess, source)
 	}
-	if client.googleIdentity == nil {
-		return client.run(ctx, allSubnetObserveArguments(expected.command), source)
-	}
 	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
 	defer cancel()
 	target := googleIdentityTarget{Account: expected.command.account, Project: expected.command.project, ProjectNumber: expected.command.projectNumber}

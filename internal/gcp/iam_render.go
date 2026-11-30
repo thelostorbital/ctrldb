@@ -46,10 +46,6 @@ type iamCommand struct {
 	write *iamGoogleWrite
 }
 
-func iamServiceAccountDescribeArguments(ctx commandContext, email string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountDescribe, globalArguments(ctx, "iam", "service-accounts", "describe", email, iamServiceAccountFields), nil}
-}
-
 func iamServiceAccountCreateArguments(ctx commandContext, accountID, displayName, description string) iamCommand {
 	return iamCommand{iamSchemaServiceAccountCreate, globalArguments(ctx, "iam", "service-accounts", "create", accountID,
 		"--display-name="+displayName, "--description="+description, iamServiceAccountFields),
@@ -66,22 +62,9 @@ func iamServiceAccountDeleteArguments(ctx commandContext, uniqueID string) (iamC
 		&iamGoogleWrite{kind: iamWriteAccountDelete, common: ctx, uniqueID: uniqueID}}, nil
 }
 
-func iamServiceAccountKeysArguments(ctx commandContext, email string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountKeys, globalArguments(ctx, "iam", "service-accounts", "keys", "list",
-		"--iam-account="+email, "--managed-by=user", iamKeyFields), nil}
-}
-
-func iamServiceAccountPolicyGetArguments(ctx commandContext, email string) iamCommand {
-	return iamCommand{iamSchemaServiceAccountPolicyGet, globalArguments(ctx, "iam", "service-accounts", "get-iam-policy", email, iamPolicyFields), nil}
-}
-
 func iamServiceAccountPolicySetArguments(ctx commandContext, email, policyPath string) iamCommand {
 	return iamCommand{iamSchemaServiceAccountPolicySet, globalArguments(ctx, "iam", "service-accounts", "set-iam-policy", email, policyPath, iamPolicyFields),
 		&iamGoogleWrite{kind: iamWriteAccountPolicy, common: ctx, email: email}}
-}
-
-func iamRoleDescribeArguments(ctx commandContext, roleID string) iamCommand {
-	return iamCommand{iamSchemaRoleDescribe, globalArguments(ctx, "iam", "roles", "describe", roleID, iamRoleFields), nil}
 }
 
 func iamRoleCreateArguments(ctx commandContext, roleID, rolePath string) iamCommand {
@@ -99,18 +82,9 @@ func iamRoleDeleteArguments(ctx commandContext, roleID, etag string) iamCommand 
 		&iamGoogleWrite{kind: iamWriteRoleDelete, common: ctx, roleID: roleID, etag: etag}}
 }
 
-func iamProjectPolicyGetArguments(ctx commandContext) iamCommand {
-	return iamCommand{iamSchemaProjectPolicyGet, globalArguments(ctx, "projects", "get-iam-policy", ctx.project, iamPolicyFields), nil}
-}
-
 func iamProjectPolicySetArguments(ctx commandContext, policyPath string) iamCommand {
 	return iamCommand{iamSchemaProjectPolicySet, globalArguments(ctx, "projects", "set-iam-policy", ctx.project, policyPath, iamPolicyFields),
 		&iamGoogleWrite{kind: iamWriteProjectPolicy, common: ctx}}
-}
-
-func iamSubnetworkPolicyGetArguments(ctx commandContext, subnet, region string) iamCommand {
-	return iamCommand{iamSchemaSubnetworkPolicyGet, globalArguments(ctx, "compute", "networks", "subnets", "get-iam-policy", subnet,
-		"--region="+region, iamPolicyFields), nil}
 }
 
 func iamSubnetworkPolicySetArguments(ctx commandContext, subnet, region, policyPath string) iamCommand {

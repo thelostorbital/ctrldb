@@ -34,11 +34,6 @@ type networkRouteWire struct {
 	Tags              []string  `json:"tags"`
 }
 
-func networkRoutesArguments(expected expectedNetworkResource) []string {
-	return globalArguments(expected.command, "compute", "routes", "list",
-		"--filter=network=https://www.googleapis.com/compute/v1/"+expected.resource.ProviderID, networkRoutesFormat)
-}
-
 func (client *NetworkClient) readNetworkRouteInventory(ctx context.Context, expected expectedNetworkResource, source, invalidSource string) ([]byte, error) {
 	return client.readRouteInventory(ctx, expected, source, invalidSource, false)
 }

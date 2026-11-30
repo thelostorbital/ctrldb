@@ -7,13 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/thelostorbital/ctrldb/internal/runner"
 	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -370,8 +370,7 @@ func (e *gcloudEmulation) recordMetadata(r *http.Request, bucket, object string)
 	}
 	target, _ := json.Marshal(sdkRecordReadTarget{Account: account, Project: r.Header.Get("X-Goog-User-Project"), Bucket: bucket, Object: name, Mode: "get"})
 	out, ok, err := e.runFixtureProgram(r, sdkRecordReadProgram, target)
-	var exit *exec.ExitError
-	if !ok || (errors.As(err, &exit) && exit.ExitCode() == 9) {
+	if !ok || fixtureExitCode(err) == 9 {
 		return 0, nil, false
 	}
 	if log, logErr := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); logErr == nil {
@@ -870,15 +869,25 @@ func (e *gcloudEmulation) runFixtureProgram(r *http.Request, program string, tar
 	if err != nil || json.Unmarshal(raw, &info) != nil || info.Basic.PythonLocation == "" {
 		return nil, false, nil
 	}
-	command := exec.CommandContext(r.Context(), info.Basic.PythonLocation, "-I", "-S", "-c", program, info.Installation.SDKRoot, string(target))
-	command.Env = []string{"CLOUDSDK_CONFIG=" + e.config, "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8"}
-	var stderr strings.Builder
-	command.Stderr = &stderr
-	out, err := command.Output()
-	if err == nil && stderr.Len() != 0 {
+	// The fixture interpreter runs through the package's process boundary.
+	result, err := runPinnedProcess(r.Context(), runner.Request{
+		Arguments: []string{"-I", "-S", "-c", program, info.Installation.SDKRoot, string(target)},
+		Timeout:   time.Minute, StdoutLimitBytes: 16 << 20, StderrLimitBytes: 64 << 10,
+	}, info.Basic.PythonLocation, []string{"CLOUDSDK_CONFIG=" + e.config, "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8"})
+	if err == nil && result.Stderr.String() != "" {
 		err = errors.New("fixture program wrote to stderr")
 	}
-	return out, true, err
+	return result.Stdout, true, err
+}
+
+// fixtureExitCode is the exit status of a fixture program that ran and
+// failed, or -1.
+func fixtureExitCode(err error) int {
+	var failure *processFailure
+	if errors.As(err, &failure) && failure.kind == processFailureExit {
+		return failure.exitCode
+	}
+	return -1
 }
 
 // pricingPage serves one Cloud Billing SKU page from the fixture's catalog

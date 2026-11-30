@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -157,7 +156,7 @@ func sameTeardownRequestJSON(a, b []byte) bool {
 		return false
 	}
 	right, ok := decode(b)
-	return ok && reflect.DeepEqual(left, right)
+	return ok && jsonValuesEqual(left, right)
 }
 
 func (c *ReadClient) deleteTeardownGoogleResource(ctx context.Context, runtime sdkRuntime, target teardownTarget) ([]byte, error) {

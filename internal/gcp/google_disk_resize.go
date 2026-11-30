@@ -27,9 +27,6 @@ func (c *ReadClient) resizeDiskByID(ctx context.Context, runtime sdkRuntime, tar
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || !target.valid() {
 		return nil, errGoogleDiskResize
 	}
-	if c.googleIdentity == nil {
-		return c.boundary.resizeDiskByID(ctx, runtime, target)
-	}
 	return c.googleIdentity.resizeDiskByID(ctx, target)
 }
 

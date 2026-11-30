@@ -4,12 +4,9 @@
 package gcp
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -107,76 +104,5 @@ func TestOSLoginCertificateResponseStrictAndBoundToLoginKey(t *testing.T) {
 		if _, err := parseOSLoginCertificate(data); err == nil {
 			t.Fatal("non-certificate response accepted")
 		}
-	}
-}
-
-func TestOSLoginCertificateBridgeFixedProgramAndNoRetry(t *testing.T) {
-	executable := helperExecutable(t)
-	boundary := mustProcessBoundary(t, executable)
-	target, _, cert := certificateTarget(t)
-	raw, _ := json.Marshal(map[string]string{"signedSshPublicKey": cert})
-	directory := t.TempDir()
-	python := filepath.Join(directory, "python")
-	calls := filepath.Join(directory, "calls")
-	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'" }
-	script := "#!/bin/sh\n[ \"$1\" = -I ] || exit 10\n[ \"$2\" = -S ] || exit 10\n[ \"$3\" = -c ] || exit 10\nprintf '%s\\n' \"$4\" \"$5\" \"$6\" >> " + quote(calls) + "\nprintf '%s' " + quote(string(raw)) + "\n"
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	result, err := boundary.signOSLoginCertificate(context.Background(), runtime, target)
-	if err != nil || string(result) != cert {
-		t.Fatal("certificate bridge failed", err)
-	}
-	targetJSON, _ := json.Marshal(target)
-	wantCalls := osloginCertificateProgram + "\n" + runtime.root + "\n" + string(targetJSON) + "\n"
-	recorded, err := os.ReadFile(calls)
-	if err != nil || string(recorded) != wantCalls {
-		t.Fatal("program/target changed", err)
-	}
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := boundary.signOSLoginCertificate(canceled, runtime, target); err == nil {
-		t.Fatal("canceled request dispatched")
-	}
-	invalid := target
-	invalid.InstanceID = "named-vm"
-	if _, err := boundary.signOSLoginCertificate(context.Background(), runtime, invalid); err == nil {
-		t.Fatal("invalid request dispatched")
-	}
-	recorded, _ = os.ReadFile(calls)
-	if string(recorded) != wantCalls {
-		t.Fatal("invalid request ran")
-	}
-	replacement := python + "-replacement"
-	if err := os.WriteFile(replacement, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(replacement, python); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := boundary.signOSLoginCertificate(context.Background(), runtime, target); err == nil {
-		t.Fatal("replaced runtime dispatched")
-	}
-	// Pin the replacement as a new test runtime, then model an ambiguous failure.
-	info, err = os.Stat(python)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtime.pythonInfo = info
-	script = "#!/bin/sh\nprintf x >> " + quote(calls) + "\nprintf sensitive-provider-text >&2\nexit 23\n"
-	if err := os.WriteFile(python, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := boundary.signOSLoginCertificate(context.Background(), runtime, target); err != errOSLoginCertificate {
-		t.Fatal("failure not sanitized", err)
-	}
-	recorded, _ = os.ReadFile(calls)
-	if string(recorded) != wantCalls+"x" {
-		t.Fatal("failed issuance was retried")
 	}
 }

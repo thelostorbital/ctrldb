@@ -5,7 +5,6 @@ package gcp
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,9 +18,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
-
-//go:embed escrow_insert.py
-var escrowInsertProgram string
 
 var escrowSecretIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
 
@@ -403,11 +399,8 @@ func (p *approvedPrivateNetwork) escrowSecretAbsent(ctx context.Context, common 
 	reader := p.owner.store.read
 	var raw []byte
 	var err error
-	if reader.googleIdentity != nil {
-		raw, err = reader.googleSecrets(ctx, common)
-	} else {
-		raw, err = reader.run(ctx, "escrow secret absence", globalArguments(common, "secrets", "list", "--format=json(name)"))
-	}
+	raw, err = reader.googleSecrets(ctx, common)
+
 	var rows []struct {
 		Name string `json:"name"`
 	}
@@ -428,11 +421,8 @@ func (p *approvedPrivateNetwork) readOriginalEscrowRoleUncached(ctx context.Cont
 	reader := p.owner.store.read
 	var raw []byte
 	var err error
-	if reader.googleIdentity != nil {
-		raw, err = reader.googleCustomRole(ctx, common, s.definition.ID)
-	} else {
-		raw, err = reader.run(ctx, "original escrow writer role", iamRoleDescribeArguments(common, s.definition.ID).arguments)
-	}
+	raw, err = reader.googleCustomRole(ctx, common, s.definition.ID)
+
 	if err != nil {
 		return nil, err
 	}
@@ -544,13 +534,9 @@ func (p *approvedPrivateNetwork) InsertEscrow(ctx context.Context, r provision.R
 		return nil, errDeploymentEscrow
 	}
 	p.phase, p.stage = r.ResourceID+"-sent", r.ResourceID+" single dispatch"
-	if c := p.owner.store.read; c.googleIdentity != nil {
-		raw, err = c.googleIdentity.insertEscrow(ctx, s.target)
-		if err != nil {
-			err = errDeploymentEscrow
-		}
-	} else {
-		raw, err = c.boundary.insertEscrow(ctx, p.owner.store.runtime, s.target)
+	raw, err = p.owner.store.read.googleIdentity.insertEscrow(ctx, s.target)
+	if err != nil {
+		err = errDeploymentEscrow
 	}
 	s.response = bytes.Clone(raw)
 	return raw, err

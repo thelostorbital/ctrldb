@@ -24,6 +24,7 @@ func (r *googleIdentityReader) insertReviewedBucket(ctx context.Context, target 
 	if !target.validSoftDelete(softDeleteSeconds) || decodeReviewedBody(target.Body, &bucket) != nil {
 		return nil, errGoogleComputeDelete
 	}
+	ctx = withReviewedBody(ctx, "", target.Body)
 	return r.singleDispatchWrite(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
 		http.MethodPost, "storage.googleapis.com", "/storage/v1/b", schema, "control",
 		func(hc *http.Client, logger *slog.Logger) error {

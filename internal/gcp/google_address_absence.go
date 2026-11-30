@@ -50,9 +50,6 @@ func (c *ReadClient) readAddressAbsence(ctx context.Context, common commandConte
 	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return nil, googleAddressAbsenceFailure()
 	}
-	if c.googleIdentity == nil {
-		return c.run(ctx, "address absence", globalArguments(common, "compute", "addresses", "list", "--regions="+region, exactNameFilter(name), "--format=json(id,name,selfLink)"))
-	}
 	result, err := c.reusedReadFor(ctx, "google-address-absence", target, nil, readDedupWindow, func() (runner.Result, error) {
 		bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
 		defer cancel()

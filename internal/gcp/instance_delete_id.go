@@ -3,12 +3,8 @@
 package gcp
 
 import (
-	_ "embed"
 	"errors"
 )
-
-//go:embed instance_delete_id.py
-var instanceDeleteIDProgram string
 
 var errInstanceDeleteID = errors.New("numeric VM deletion outcome unknown; preserve the original response and investigate before retrying")
 

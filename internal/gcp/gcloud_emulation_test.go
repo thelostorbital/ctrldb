@@ -2522,7 +2522,7 @@ func (e *gcloudEmulation) storageInventoryRead(r *http.Request, replies map[stri
 }
 
 var (
-	osloginSignPath     = regexp.MustCompile(`^/v1beta/projects/([a-z0-9-]+)/locations/([a-z0-9-]+):signSshPublicKey$`)
+	osloginSignPath     = regexp.MustCompile(`^/v1/projects/([a-z0-9-]+)/locations/([a-z0-9-]+):signSshPublicKey$`)
 	osloginInstancePath = regexp.MustCompile(`^projects/([a-z0-9-]+)/zones/([a-z0-9-]+)/instances/([0-9]+)$`)
 )
 

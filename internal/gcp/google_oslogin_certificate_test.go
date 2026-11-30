@@ -19,7 +19,7 @@ func TestGoogleOSLoginCertificateSignsOnceWithTheReviewedRequest(t *testing.T) {
 		t.Fatal("certificate", err)
 	}
 	r := (*requests)[0]
-	if r.Method != "POST" || r.URL.EscapedPath() != "/v1beta/projects/example-project/locations/us-central1:signSshPublicKey" {
+	if r.Method != "POST" || r.URL.EscapedPath() != "/v1/projects/example-project/locations/us-central1:signSshPublicKey" {
 		t.Fatal("request changed", r.Method, r.URL)
 	}
 	var sent map[string]string

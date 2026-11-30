@@ -9,25 +9,25 @@ import (
 	"net/http"
 
 	"google.golang.org/api/option"
-	oslogin "google.golang.org/api/oslogin/v1beta"
+	oslogin "google.golang.org/api/oslogin/v1"
 )
 
 // osloginCertificate requests one OS Login certificate for the reviewed VM
-// and service account through the official client, once and without retry.
-// As with the legacy program, only the signed key leaves this function and a
-// failure carries no provider text: issuance may have occurred.
+// and service account through the official OS Login v1 client, once and
+// without retry. Only the signed key leaves this function and a failure
+// carries no provider text: issuance may have occurred.
 func (r *googleIdentityReader) osloginCertificate(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
 	if !target.valid() {
 		return nil, errOSLoginCertificate
 	}
 	parent := "projects/" + target.Project + "/locations/" + target.Region
-	request := &oslogin.GoogleCloudOsloginControlplaneRegionalV1betaSignSshPublicKeyRequest{
+	request := &oslogin.SignSshPublicKeyRequest{
 		SshPublicKey:    target.PublicKey,
 		ServiceAccount:  target.ServiceAccount,
 		ComputeInstance: "projects/" + target.Project + "/zones/" + target.Zone + "/instances/" + target.InstanceID,
 	}
 	raw, err := r.singleDispatchWrite(ctx, googleIdentityTarget{Account: target.Account, Project: target.Project},
-		http.MethodPost, "oslogin.googleapis.com", "/v1beta/"+parent+":signSshPublicKey", "OSLoginCertificateFailureV1", "",
+		http.MethodPost, "oslogin.googleapis.com", "/v1/"+parent+":signSshPublicKey", "OSLoginCertificateFailureV1", "",
 		func(hc *http.Client, logger *slog.Logger) error {
 			api, err := oslogin.NewService(ctx, option.WithHTTPClient(hc), option.WithEndpoint("https://oslogin.googleapis.com/"), option.WithLogger(logger))
 			if err != nil {

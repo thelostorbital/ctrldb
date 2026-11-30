@@ -72,7 +72,7 @@ func TestGoogleTeardownFirewallDeleteSDKCompatibility(t *testing.T) {
 	}
 	for i, tc := range cases {
 		r, calls := teardownFirewallDeleteFixtureReader(t, string(tc.Input), 200)
-		got, err := r.deleteTeardownFirewall(context.Background(), teardownFirewallDeleteTarget())
+		got, err := r.deleteTeardownCompute(context.Background(), teardownFirewallDeleteTarget())
 		if tc.Rejected != "" || tc.StrictReject {
 			if err == nil || len(got) != 0 {
 				t.Fatalf("case%d accepted malformed response", i)
@@ -199,7 +199,8 @@ func TestGoogleTeardownFirewallDeleteRejectsUnboundRequests(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			target := teardownFirewallDeleteTarget()
 			calls := 0
-			tr := &googleTeardownFirewallDeleteHTTP{target: target, base: identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			expected, _ := googleTeardownComputeRequestFor(target)
+			tr := &googleTeardownComputeDeleteHTTP{target: target, expected: expected, base: identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				calls++
 				return inheritedRoleHTTPResponse(req, teardownFirewallDeleteFixture, 200), nil
 			})}

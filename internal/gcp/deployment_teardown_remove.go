@@ -15,8 +15,8 @@ func (c *ReadClient) deleteTeardownResource(ctx context.Context, runtime sdkRunt
 	if c == nil || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) || !target.validDelete() {
 		return nil, errTeardown
 	}
-	if c.googleIdentity != nil && target.Kind == "compute-firewall" {
-		return c.deleteTeardownFirewall(ctx, runtime, target)
+	if _, compute := teardownComputeScope[target.Kind]; compute && c.googleIdentity != nil {
+		return c.deleteTeardownCompute(ctx, runtime, target)
 	}
 	return c.boundary.deleteTeardownResource(ctx, runtime, target)
 }

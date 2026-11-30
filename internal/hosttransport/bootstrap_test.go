@@ -183,7 +183,7 @@ func bootstrapSSH(t *testing.T, digest string, mode string, reply ...func(string
 		}
 		if strings.HasPrefix(mode, "verify-") {
 			args := strings.Fields(command.Command)
-			result := BootstrapVerification{"HostInstallationVerificationV1", commandFlag(args, "--bundle-sha256"), commandFlag(args, "--key-sha256"), commandFlag(args, "--signature-sha256"), commandFlag(args, "--result-sha256"), 3, strings.Repeat("e", 64)}
+			result := BootstrapVerification{Schema: "HostInstallationVerificationV1", ManifestSHA256: commandFlag(args, "--bundle-sha256"), PublicKeySHA256: commandFlag(args, "--key-sha256"), SignatureSHA256: commandFlag(args, "--signature-sha256"), ResultSHA256: commandFlag(args, "--result-sha256"), Files: 3, SnapshotSHA256: strings.Repeat("e", 64)}
 			if mode == "verify-wrong-hash" {
 				result.ResultSHA256 = strings.Repeat("f", 64)
 			}

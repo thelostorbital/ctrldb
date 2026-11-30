@@ -20,7 +20,7 @@ func TestObserveGuestIdentity(t *testing.T) {
 				if command != expected {
 					t.Error("unexpected identity command")
 				}
-				v := GuestIdentity{"HostGuestIdentityV1", "example-project", "projects/12345/zones/us-central1-a", "12345", "example-db", "10.20.0.2", "example-db.us-central1-a.c.example-project.internal"}
+				v := GuestIdentity{Schema: "HostGuestIdentityV1", Project: "example-project", Zone: "projects/12345/zones/us-central1-a", InstanceID: "12345", Instance: "example-db", PrivateAddress: "10.20.0.2", Hostname: "example-db.us-central1-a.c.example-project.internal"}
 				switch mode {
 				case "global":
 					v.Hostname = "example-db.c.example-project.internal"

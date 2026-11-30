@@ -49,7 +49,7 @@ func TestEnrollmentReadbackRequiresExactIndependentEvidence(t *testing.T) {
 			intent := receipt
 			intent.Schema = "HostSessionEnrollmentIntentV1"
 			intentRaw, _ := json.Marshal(intent)
-			report = EnrollmentVerification{"HostEnrollmentVerificationV1", r.SSH.SessionKeySHA256, receipt.InputSHA256, intentRaw, result}
+			report = EnrollmentVerification{Schema: "HostEnrollmentVerificationV1", SessionKeySHA256: r.SSH.SessionKeySHA256, InputSHA256: receipt.InputSHA256, Intent: intentRaw, Result: result}
 			switch fault {
 			case "bad-receipt":
 				receipt.OperationID = "op-ffffffffffffffff"

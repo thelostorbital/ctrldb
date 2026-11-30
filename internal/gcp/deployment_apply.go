@@ -72,6 +72,12 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 	if _, err := controllerkey.Sign(o.ControllerKey, o.ControllerKeySHA256, proof); err != nil || ctx.Err() != nil {
 		return result, errDeploymentApply
 	}
+	// Host installation, enrollment and the host session each open an IAP
+	// tunnel. Check the local gcloud before control storage, the lock or any
+	// journal exists, so an unusable installation leaves nothing behind.
+	if err := c.boundary.pinTunnelAtEntry(ctx); err != nil {
+		return result, fmt.Errorf("%w: local gcloud check: %w", errDeploymentApply, err)
+	}
 	progress := func(stage string) {
 		if o.Progress != nil {
 			o.Progress(stage)

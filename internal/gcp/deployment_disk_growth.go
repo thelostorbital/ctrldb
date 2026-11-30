@@ -76,6 +76,11 @@ func (c *ReadClient) GrowDeploymentDisk(ctx context.Context, o DeploymentDiskGro
 	if !target.valid() {
 		return result, errDiskResize
 	}
+	// Guest checks and the filesystem growth run over IAP tunnels. Check the
+	// local gcloud before the lock, the credential journal or the certificate.
+	if err := c.boundary.pinTunnelAtEntry(ctx); err != nil {
+		return result, fmt.Errorf("%w: %w", errDiskResize, err)
+	}
 	progress := func(stage string) {
 		if o.Progress != nil {
 			o.Progress(stage)

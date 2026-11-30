@@ -105,6 +105,11 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 	if network.ID == "" || subnet.ID == "" || subnet.Name != target.Subnet {
 		return result, errRestoreRehearsal
 	}
+	// The target host is prepared and restored over IAP tunnels. Check the
+	// local gcloud before the lock, any journal or any target resource exists.
+	if err := c.boundary.pinTunnelAtEntry(ctx); err != nil {
+		return result, fmt.Errorf("%w: %w", errRestoreRehearsal, err)
+	}
 	progress("control storage and environment ownership")
 	storage, err := openReleasedDeploymentStorage(c, o.Approval, o.Directory)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"crypto"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -117,6 +118,11 @@ func (c *ReadClient) restartOriginalVMLifecycle(ctx context.Context, o OriginalV
 	if _, err := originalMaintenanceApprovedWorkload(h, o.Admission.Approval,
 		o.Admission.RunningForecastJSON, o.Admission.RetainedForecastJSON, now); err != nil {
 		return result, err
+	}
+	// Admission, the maintenance session and recovery run over IAP tunnels.
+	// Check the local gcloud before the lock, any credential or any journal.
+	if err := c.boundary.pinTunnelAtEntry(ctx); err != nil {
+		return result, fmt.Errorf("%w: %w", errVMMaintenanceSession, err)
 	}
 	c.reuseIdentities()
 	storage, err := openReleasedDeploymentStorage(c, o.Admission.Approval, o.Admission.Directory)

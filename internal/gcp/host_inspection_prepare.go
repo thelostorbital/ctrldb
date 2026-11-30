@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -105,6 +106,11 @@ func (c *ReadClient) PrepareOriginalVMMaintenanceReview(ctx context.Context, o O
 	checked := c.clock().UTC()
 	if ctx.Err() != nil || checked.Before(started) || !h.current(checked) || !basis.current(checked) {
 		return result, errHostInspectionPrepare
+	}
+	// The inspection reads the host over an IAP tunnel. Check the local gcloud
+	// before the intent record, the lock or the certificate.
+	if err := c.boundary.pinTunnelAtEntry(ctx); err != nil {
+		return result, fmt.Errorf("%w: %w", errHostInspectionPrepare, err)
 	}
 	info, err := os.Lstat(o.Directory.Path())
 	if err != nil {

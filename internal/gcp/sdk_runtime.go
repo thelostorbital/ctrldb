@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -14,9 +15,10 @@ import (
 )
 
 // sdkRuntime pins the interpreter selected by the supported Google Cloud CLI
-// installation. Only the IAP tunnel executes gcloud, so only the tunnel runs
-// this local, read-only discovery, immediately before it starts. API reads and
-// writes use official Go clients and need no Cloud SDK at all.
+// installation. Only the IAP tunnel executes gcloud, so this local, read-only
+// discovery runs only for flows that open a tunnel: once at the flow's entry
+// (pinTunnelAtEntry) and again immediately before each tunnel starts. API
+// reads and writes use official Go clients and need no Cloud SDK at all.
 type sdkRuntime struct {
 	root, python string
 	version      string
@@ -91,4 +93,17 @@ func (boundary *processBoundary) pinTunnelSDK(ctx context.Context) error {
 	}
 	_, err := discoverSDKRuntime(ctx, boundary, request)
 	return err
+}
+
+// pinTunnelAtEntry runs pinTunnelSDK at the entry of a flow that will open an
+// IAP tunnel, before the flow's first durable record, provider mutation, OS
+// Login certificate or access grant. A missing, foreign or unsupported
+// installation then stops the flow before it has anything to investigate.
+// startIAP still repeats the check immediately before the tunnel starts,
+// because the installation can change in between.
+func (boundary *processBoundary) pinTunnelAtEntry(ctx context.Context) error {
+	if err := boundary.pinTunnelSDK(ctx); err != nil {
+		return fmt.Errorf("the local gcloud installation needed for the IAP tunnel is missing, unsupported or not the configured one: %w", err)
+	}
+	return nil
 }

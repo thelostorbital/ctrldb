@@ -92,6 +92,31 @@ The Cloud Run wipe job (`ctrldb-wipe`) is separate. Its image contains no
 Google Cloud CLI; it acts only as the job's attached service account through
 the metadata server and refuses an ADC file.
 
+### Troubleshooting access
+
+Error wording depends on the command; look for these parts:
+
+- `--gcloud must be an absolute path`: pass the full path to `gcloud`.
+- `read client: gcp read failed (invalid): process boundary`: the `--gcloud`
+  path is not a clean absolute path, is not named `gcloud`, or is not
+  executable.
+- `read client: gcp read failed (invalid): Google credentials selection`:
+  `CLOUDSDK_CONFIG` is set to a relative path.
+- `sdk runtime`: `gcloud info` failed or reported an unsupported version, or
+  the installation root or Python interpreter it reports is missing or does not
+  contain the selected executable. Check `gcloud --version` with the same path.
+- `SDKIdentitySnapshotV1` or `GoogleProjectIdentityV1`: the identity check
+  failed. Check that the ADC file exists for `--account`, that its quota project
+  is the manifest's project, that `GOOGLE_APPLICATION_CREDENTIALS` and
+  `GOOGLE_CLOUD_QUOTA_PROJECT` are unset, and that the project is active. A
+  refresh rejected because Google requires sign-in again also appears here;
+  rerun the ADC setup above for the same account. A gcloud installation that
+  changed during the command also fails this check.
+- `IAP controller stream failed; preserve remote operation state`: the tunnel
+  failed during a VM session. Do not rerun the command; follow the
+  [incident procedure](incident-recovery.md), which includes restoring the
+  tunnel's gcloud sign-in.
+
 ### Transport exceptions and known limitations
 
 Only two uses of the Google Cloud CLI remain, both approved on 28 Oct 2026:

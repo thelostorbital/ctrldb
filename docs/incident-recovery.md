@@ -85,11 +85,22 @@ process's exit and preserve its records before investigating. If it is still
 running, continue observing that process; do not launch another apply.
 
 1. Check the retained provider failure without copying tokens or credential
-    material. If Google Cloud requires interactive reauthentication, the operator
-    must restore sign-in using the same gcloud installation and configuration
-    (including `CLOUDSDK_CONFIG`, if set) used by the interrupted command. For
-    Google user credentials, replace the fictional account below with the
-    original approved account:
+    material. CtrlDB uses two separate sign-ins, and either can expire (see
+    [Google Cloud access](distribution.md#google-cloud-access)). Restore the one
+    that failed using the same gcloud installation and configuration (including
+    `CLOUDSDK_CONFIG`, if set) used by the interrupted command, and the original
+    approved account. Replace the fictional account and project below.
+
+    API calls use the Application Default Credentials (ADC) file. Choose the
+    original account in the browser sign-in, then set the quota project again;
+    CtrlDB refuses the file if either differs:
+
+    ```sh
+    gcloud auth application-default login
+    gcloud auth application-default set-quota-project example-project
+    ```
+
+    The IAP tunnel to the VM uses gcloud's own sign-in:
 
     ```sh
     gcloud auth login operator@example.com --no-activate
@@ -101,8 +112,9 @@ running, continue observing that process; do not launch another apply.
     failure.
 2. Verify access with fresh, read-only observations using the original explicit
     account and project, then reconcile the lock, original provider operations
-    and resource identities as described above. `gcloud auth list` lists stored
-    accounts; it does not replace those provider observations. Restored sign-in
+    and resource identities as described above. `gcloud auth list` lists the
+    tunnel's stored accounts, not the ADC account; neither replaces those
+    provider observations. Restored sign-in
     does not restore a failed CtrlDB operation's ownership, approval or authority
     to resume.
 3. Remove only the exact temporary grants covered by the reviewed cleanup plan,

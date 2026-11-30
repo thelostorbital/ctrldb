@@ -90,33 +90,34 @@ func newProcessBoundary(executable string, environment []runner.EnvironmentVaria
 	if !filepath.IsAbs(executable) || filepath.Clean(executable) != executable || filepath.Base(executable) != "gcloud" {
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
-
-	resolved, err := filepath.EvalSymlinks(executable)
-	if err != nil || !filepath.IsAbs(resolved) || filepath.Clean(resolved) != resolved {
-		return nil, &processFailure{kind: processFailureInvalid}
-	}
-	resolvedRequest := validationRequest
-	resolvedRequest.Executable = resolved
-	if err := runner.ValidateRequest(resolvedRequest); err != nil || filepath.Base(resolved) != "gcloud" {
-		return nil, &processFailure{kind: processFailureInvalid}
-	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return nil, &processFailure{kind: processFailureInvalid}
-	}
-
 	environmentStrings, err := runner.EnvironmentStrings(validationRequest)
 	if err != nil {
 		return nil, &processFailure{kind: processFailureInvalid}
 	}
-
-	return &processBoundary{
+	boundary := &processBoundary{
 		configuredExecutable: executable,
-		resolvedExecutable:   resolved,
-		executableInfo:       info,
 		environment:          append([]string(nil), environmentStrings...),
 		variables:            append([]runner.EnvironmentVariable(nil), environment...),
-	}, nil
+	}
+
+	// Only the IAP tunnel runs gcloud. A missing or invalid installation does
+	// not stop commands that never open a tunnel: the boundary stays unpinned
+	// and every process start through it fails closed.
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil || !filepath.IsAbs(resolved) || filepath.Clean(resolved) != resolved {
+		return boundary, nil
+	}
+	resolvedRequest := validationRequest
+	resolvedRequest.Executable = resolved
+	if err := runner.ValidateRequest(resolvedRequest); err != nil || filepath.Base(resolved) != "gcloud" {
+		return boundary, nil
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return boundary, nil
+	}
+	boundary.resolvedExecutable, boundary.executableInfo = resolved, info
+	return boundary, nil
 }
 
 func (boundary *processBoundary) Run(ctx context.Context, request runner.Request) (runner.Result, error) {
@@ -240,6 +241,9 @@ func runPinnedProcessTraced(ctx context.Context, request runner.Request, executa
 }
 
 func (boundary *processBoundary) executableIdentityMatches() bool {
+	if boundary.executableInfo == nil || boundary.resolvedExecutable == "" {
+		return false
+	}
 	resolved, err := filepath.EvalSymlinks(boundary.configuredExecutable)
 	if err != nil || resolved != boundary.resolvedExecutable {
 		return false

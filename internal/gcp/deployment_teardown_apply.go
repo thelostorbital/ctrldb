@@ -272,34 +272,11 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 	}()
 	journal := storage.journal
 	ops := teardownOperations{
-		now:   func() time.Time { return c.clock().UTC() },
-		wait:  waitMonitoring,
-		stage: progress,
-		read:  c.teardownReader(ctx, runtime),
-		remove: func(step string, target teardownTarget) ([]byte, error) {
-			if !o.Approval.ValidAt(c.clock().UTC()) || !target.validDelete() {
-				return nil, errTeardown
-			}
-			ownership, err := owner.binding.Observe(ctx)
-			if err != nil {
-				return nil, errTeardown
-			}
-			if journal.write(step+"-intent", struct {
-				Schema    string
-				Target    teardownTarget
-				Ownership json.RawMessage
-			}{"DeploymentTeardownIntentV1", target, ownership.JSON()}) != nil {
-				return nil, errTeardown
-			}
-			raw, err := c.boundary.deleteTeardownResource(ctx, runtime, target)
-			if recordErr := journal.write(step+"-result", struct {
-				Response  json.RawMessage
-				Succeeded bool
-			}{json.RawMessage(validJSONOrNull(raw)), err == nil}); recordErr != nil || err != nil {
-				return nil, errTeardown
-			}
-			return raw, nil
-		},
+		now:    func() time.Time { return c.clock().UTC() },
+		wait:   waitMonitoring,
+		stage:  progress,
+		read:   c.teardownReader(ctx, runtime),
+		remove: c.teardownRemover(ctx, runtime, o.Approval, owner.binding.Observe, journal.write, "DeploymentTeardownIntentV1"),
 		record: journal.write,
 	}
 	result.Outcomes, err = runTeardown(ctx, ops, review)

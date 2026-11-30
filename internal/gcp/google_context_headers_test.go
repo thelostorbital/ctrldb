@@ -98,3 +98,23 @@ func TestGoogleIdentityContextPreservesOrdinaryValuesAndDeadlines(t *testing.T) 
 		}
 	}
 }
+
+func TestGoogleIdentityProviderHeadersBlockMutation(t *testing.T) {
+	for _, ctx := range []context.Context{
+		callctx.SetHeaders(context.Background(), "authorization", "fictional-override"),
+		callctx.SetHeaders(context.Background(), "x-http-method-override", "POST"),
+		metadata.NewOutgoingContext(context.Background(), metadata.Pairs("x-goog-user-project", "foreign-project")),
+	} {
+		r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+		base, calls := r.base, 0
+		r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			return base.RoundTrip(req)
+		})
+		client, runtime, sdk := googleSnapshotClientFixture(t, r)
+		before := len(commandLog(t, sdk))
+		if raw, err := client.deleteTeardownResource(ctx, runtime, teardownFirewallDeleteTarget()); err == nil || len(raw) != 0 || calls != 0 || len(commandLog(t, sdk)) != before {
+			t.Fatal("rejected headers reached a mutation or legacy fallback", calls)
+		}
+	}
+}

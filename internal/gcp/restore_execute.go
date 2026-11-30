@@ -145,30 +145,7 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 	// Delete whatever was created, by recorded identity, even after a stop.
 	progress("deleting the restore target")
 	teardown := ops.teardown()
-	teardown.remove = func(step string, t teardownTarget) ([]byte, error) {
-		if !o.Approval.ValidAt(c.clock().UTC()) || !t.validDelete() {
-			return nil, errTeardown
-		}
-		ownership, err := owner.binding.Observe(ctx)
-		if err != nil {
-			return nil, errTeardown
-		}
-		if journal.write(step+"-intent", struct {
-			Schema    string
-			Target    teardownTarget
-			Ownership json.RawMessage
-		}{"RestoreCleanupIntentV1", t, ownership.JSON()}) != nil {
-			return nil, errTeardown
-		}
-		raw, err := c.boundary.deleteTeardownResource(ctx, runtime, t)
-		if recordErr := journal.write(step+"-result", struct {
-			Response  json.RawMessage
-			Succeeded bool
-		}{json.RawMessage(validJSONOrNull(raw)), err == nil}); recordErr != nil || err != nil {
-			return nil, errTeardown
-		}
-		return raw, nil
-	}
+	teardown.remove = c.teardownRemover(ctx, runtime, o.Approval, owner.binding.Observe, journal.write, "RestoreCleanupIntentV1")
 	cleanup := provision.TeardownReview{Account: scope.Account, Project: scope.Project, Resources: restoreCleanupOrder(state.Inventory)}
 	for i := range cleanup.Resources {
 		cleanup.Resources[i].Step = "cleanup-" + cleanup.Resources[i].Step

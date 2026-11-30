@@ -180,13 +180,10 @@ func TestGoogleReplicationIAMMatrixHashAndFreshness(t *testing.T) {
 			if err != nil || len(probes) != 8 {
 				t.Fatal(err)
 			}
-			// The baseline matrix is read through the emulated provider, which
-			// serves the same recorded decisions to the official client.
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
 			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			responses := map[string][]string{}
 			provider := make([]string, len(probes))
 			for i, p := range probes {
 				target := sdkReplicationIAMTarget{operator, request.Home.Configuration.Project(), p.Principal, p.Permission, p.Resource}
@@ -194,22 +191,38 @@ func TestGoogleReplicationIAMMatrixHashAndFreshness(t *testing.T) {
 				if p.Expected == backupAccessNoGrant {
 					overall, allow = "CANNOT_ACCESS", "NOT_GRANTED"
 				}
-				key, _ := json.Marshal(target)
-				responses[string(key)] = []string{replicationIAMFixture(t, target, backupAccessWire(overall, allow, "NOT_DENIED"), "PAB_ACCESS_STATE_ALLOWED")}
 				provider[i] = googleReplicationProvider(t, target, overall, allow, "NOT_DENIED", "PAB_ACCESS_STATE_ALLOWED")
 			}
-			installReplicationIAMSDK(t, c, sdk, responses)
 			common := commandContext{account: operator, project: request.Home.Configuration.Project(), projectNumber: request.Home.ProjectNumber}
 			reader, err := c.prepareBackupAccessReader(context.Background(), common)
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The baseline hash is one ordered read of the unmodified provider
+			// decisions through a separate official-client fixture.
+			user := strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid")
+			project := strings.ReplaceAll(identityProjectFixture, "123456789", common.projectNumber)
+			baseline, _ := identityReaderFixture(t, user, project, 200)
+			baselineBase := baseline.base
+			baselineCalls := 0
+			baseline.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "policytroubleshooter.googleapis.com" {
+					return baselineBase.RoundTrip(req)
+				}
+				if baselineCalls >= len(probes) {
+					t.Fatal("baseline replay")
+				}
+				raw := provider[baselineCalls]
+				baselineCalls++
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
+			})
+			c.googleIdentity = baseline
 			expected := backupReplicationExpectation{operator: operator, runGrant: enabled}
 			want, err := reader.readBackupReplicationAccess(context.Background(), request, expected)
-			if err != nil {
-				t.Fatal("emulated baseline", err)
+			if err != nil || baselineCalls != len(probes) {
+				t.Fatal("baseline", err, baselineCalls)
 			}
-			identity, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), strings.ReplaceAll(identityProjectFixture, "123456789", common.projectNumber), 200)
+			identity, _ := identityReaderFixture(t, user, project, 200)
 			c.googleIdentity = identity
 			c.reuseIdentities()
 			base := identity.base

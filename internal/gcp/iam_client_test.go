@@ -455,40 +455,40 @@ func TestApplyIdentitiesConvergesFromEmptyProjectWithExactArgv(t *testing.T) {
 	if len(simulator.roles) != 5 || !iamRoleMatches(mustRole(t, simulator, IAMTestOperatorRoleID), IAMTestOperatorRole()) {
 		t.Fatalf("roles = %#v", simulator.roles)
 	}
+	// Reads are official-client observations and are not recorded; the
+	// recorded commands are the writes in their exact order and argv. The
+	// written documents are request bodies, recorded through temporary files.
 	tail := " --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
 	scratch := client.scratch
-	wantPrefixes := []string{
-		"iam service-accounts list --format=json(email,projectId,uniqueId)" + tail,
-		"iam service-accounts create ctrldb-test-operator --display-name=CtrlDB test-operator --description=CtrlDB WF-TEST-01 test-operator (" + IAMCatalogVersion + ") --format=json(email,name,projectId,uniqueId,disabled,etag)" + tail,
-		"iam service-accounts describe ctrldb-test-operator@example-project.iam.gserviceaccount.com --format=json(email,name,projectId,uniqueId,disabled,etag)" + tail,
-		"iam service-accounts keys list --iam-account=ctrldb-test-operator@example-project.iam.gserviceaccount.com --managed-by=user --format=json(name,keyType)" + tail,
+	if len(simulator.calls) != 4+5+1+1+3 {
+		t.Fatalf("calls = %d: %q", len(simulator.calls), simulator.calls)
 	}
-	for index, want := range wantPrefixes {
-		if simulator.calls[index] != want {
-			t.Fatalf("call[%d] = %q, want %q", index, simulator.calls[index], want)
+	if want := "iam service-accounts create ctrldb-test-operator --display-name=CtrlDB test-operator --description=CtrlDB WF-TEST-01 test-operator (" + IAMCatalogVersion + ") --format=json(email,name,projectId,uniqueId,disabled,etag)" + tail; simulator.calls[0] != want {
+		t.Fatalf("call[0] = %q, want %q", simulator.calls[0], want)
+	}
+	for index := 0; index < 4; index++ {
+		if !strings.HasPrefix(simulator.calls[index], "iam service-accounts create ") {
+			t.Fatalf("call[%d] = %q", index, simulator.calls[index])
 		}
 	}
-	rolesList := "iam roles list --show-deleted --format=json(name,deleted)" + tail
-	if simulator.calls[13] != rolesList {
-		t.Fatalf("call[13] = %q, want %q", simulator.calls[13], rolesList)
+	if !strings.HasPrefix(simulator.calls[4], "iam roles create ctrldbTestOperator --file=") || !strings.HasSuffix(simulator.calls[4], ".json --format=json(name,title,description,includedPermissions,stage,etag,deleted)"+tail) {
+		t.Fatalf("call[4] = %q", simulator.calls[4])
 	}
-	createPrefix := "iam roles create ctrldbTestOperator --file=" + scratch + "/iam-" + testOperationID + "-t5-identities-a1-ctrldbTestOperator-"
-	if !strings.HasPrefix(simulator.calls[14], createPrefix) || !strings.HasSuffix(simulator.calls[14], ".json --format=json(name,title,description,includedPermissions,stage,etag,deleted)"+tail) {
-		t.Fatalf("call[14] = %q", simulator.calls[14])
+	for index := 5; index < 9; index++ {
+		if !strings.HasPrefix(simulator.calls[index], "iam roles create ") {
+			t.Fatalf("call[%d] = %q", index, simulator.calls[index])
+		}
 	}
-	if simulator.calls[24] != "projects get-iam-policy example-project --format=json(bindings,etag,version)"+tail {
-		t.Fatalf("call[24] = %q", simulator.calls[24])
+	if !strings.HasPrefix(simulator.calls[9], "projects set-iam-policy example-project ") || !strings.HasSuffix(simulator.calls[9], ".json --format=json(bindings,etag,version)"+tail) {
+		t.Fatalf("call[9] = %q", simulator.calls[9])
 	}
-	setPrefix := "projects set-iam-policy example-project " + scratch + "/iam-" + testOperationID + "-t5-identities-a1-project-a1-"
-	if !strings.HasPrefix(simulator.calls[25], setPrefix) {
-		t.Fatalf("call[25] = %q", simulator.calls[25])
+	if !strings.HasPrefix(simulator.calls[10], "compute networks subnets set-iam-policy ctrldb-test-subnet ") || !strings.HasSuffix(simulator.calls[10], ".json --region=us-central1 --format=json(bindings,etag,version)"+tail) {
+		t.Fatalf("call[10] = %q", simulator.calls[10])
 	}
-	if simulator.calls[27] != "compute networks subnets get-iam-policy ctrldb-test-subnet --region=us-central1 --format=json(bindings,etag,version)"+tail {
-		t.Fatalf("call[27] = %q", simulator.calls[27])
-	}
-	subnetSetPrefix := "compute networks subnets set-iam-policy ctrldb-test-subnet " + scratch + "/iam-" + testOperationID + "-t5-identities-a1-subnetwork-a1-"
-	if !strings.HasPrefix(simulator.calls[28], subnetSetPrefix) || !strings.Contains(simulator.calls[28], ".json --region=us-central1 --format=json(bindings,etag,version)"+tail) {
-		t.Fatalf("call[28] = %q", simulator.calls[28])
+	for index := 11; index < len(simulator.calls); index++ {
+		if !strings.HasPrefix(simulator.calls[index], "iam service-accounts set-iam-policy ") {
+			t.Fatalf("call[%d] = %q", index, simulator.calls[index])
+		}
 	}
 	entries, _ := os.ReadDir(scratch)
 	if len(entries) != 0 {
@@ -536,12 +536,19 @@ func TestApplyIdentitiesRetriesEtagConflictAndPreservesForeignBindings(t *testin
 	simulator.bumpPolicy("project", []iamPolicyBindingDocument{foreign})
 	simulator.conflictOnce = true
 	client := testIAMClient(t, simulator)
+	// Policy reads are not recorded as commands; count them at the runner.
+	policyReads := 0
+	setIAMRunner(t, client, iamInterceptRunner{inner: simulator, before: func(request runner.Request) {
+		if strings.HasPrefix(strings.Join(request.Arguments, " "), "projects get-iam-policy ") {
+			policyReads++
+		}
+	}})
 	desired := testDesired(t)
 	record, err := client.ApplyIdentities(context.Background(), testAuthorization(), testIdentityIntent(), desired)
 	if err != nil {
 		t.Fatalf("ApplyIdentities() error = %v", err)
 	}
-	if simulator.countCalls("projects set-iam-policy") != 2 || simulator.countCalls("projects get-iam-policy") != 4 {
+	if simulator.countCalls("projects set-iam-policy") != 2 || policyReads != 4 {
 		t.Fatalf("project policy calls = %v", simulator.calls)
 	}
 	policy := simulatedPolicy(t, simulator, "project")

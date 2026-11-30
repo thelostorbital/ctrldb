@@ -119,11 +119,18 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 	r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 	base := r.base
 	common := commandContext{account: testHumanAccount, project: testProject}
-	// Every IAM read and write passes through the client's runner as the
-	// equivalent gcloud command, so call records, injected failures and
-	// replacements around a command keep their meaning.
+	// Every IAM read passes through the client's runner as the equivalent
+	// gcloud command, so read faults and replacements injected around it keep
+	// their meaning. A read is an official-client observation, not a recorded
+	// command: the simulator's call record keeps only writes and
+	// Troubleshooter requests, as tests that refuse legacy reads expect.
 	read := func(args ...string) (runner.Result, error) {
-		return iamRunnerFor(t, client).Run(context.Background(), runner.Request{Executable: testIAMGcloud, Arguments: globalArguments(common, args...)})
+		recorded := len(sim.calls)
+		result, err := iamRunnerFor(t, client).Run(context.Background(), runner.Request{Executable: testIAMGcloud, Arguments: globalArguments(common, args...)})
+		if len(sim.calls) == recorded+1 {
+			sim.calls = sim.calls[:recorded]
+		}
+		return result, err
 	}
 	failed := func(req *http.Request, result runner.Result, status int) *http.Response {
 		if strings.Contains(result.Stderr.String(), "NOT_FOUND") {

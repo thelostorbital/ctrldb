@@ -65,6 +65,9 @@ func policyReadbackFixture(t *testing.T, mode string) (policyJournalFixture, *Re
 	if mode == "media-corruption" {
 		content += " "
 	}
+	if err := os.MkdirAll(filepath.Join(sdk, "responses"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	scriptResponse(t, sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), content, 0)
 	return f, c, sdk, filepath.Join(sdk, "metadata-calls")
 }

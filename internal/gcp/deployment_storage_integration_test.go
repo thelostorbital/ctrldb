@@ -20,9 +20,10 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-// Actual controllers mint custody. The owner/control adapters then use the SDK
-// process boundary. Only the spending/cleanup gate is
-// synthetic: this fixture does not establish complete production admission.
+// Actual controllers mint custody. The owner/control adapters then use the
+// official clients, served by the emulation from this fixture's provider
+// programs. Only the spending/cleanup gate is synthetic: this fixture does not
+// establish complete production admission.
 type storageAdapterFixture struct {
 	ownerContent       []byte
 	t                  *testing.T
@@ -109,8 +110,8 @@ func (f *storageAdapterFixture) installSDK(content []byte) {
 		absent := strings.Replace(bucketNameEmptyFixture, "example-audit", name, 1)
 		script += "*" + quote(name) + "*) printf '%s' " + quote(absent) + "; exit 0;;\n"
 	}
-	script += "*) exit 9;; esac;; esac\ncase \"$6\" in\n"
-	script += "esac\nprintf '%s' " + quote(string(row)) + "\n"
+	script += "*) exit 9;; esac;; esac\n"
+	script += "printf '%s' " + quote(string(row)) + "\n"
 	if err := os.WriteFile(f.python, []byte(script), 0700); err != nil {
 		f.t.Fatal(err)
 	}
@@ -219,13 +220,9 @@ func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T)
 			if err := os.WriteFile(f.python, []byte("#!/bin/sh\nexit 9\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			info, err := os.Stat(f.python)
-			if err != nil {
-				t.Fatal(err)
-			}
-			runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: f.python, pythonInfo: info}
-			sdkInfo := marshalAuditCustody(t, map[string]any{"basic": map[string]string{"python_location": f.python, "version": "586.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
-			scriptResponse(t, sdk, "info", string(sdkInfo), 0)
+			// The runtime is discovered as production discovers it, so the
+			// identity snapshots that revalidate it see a supported release.
+			runtime := discoverFixtureRuntime(t, c, sdk, f.python)
 			f.installSDK(nil)
 			auditProvider, err := newDeploymentAuditBucketProvider(c, runtime, f)
 			if err != nil {

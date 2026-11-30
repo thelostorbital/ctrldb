@@ -265,11 +265,12 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 			calls := commandLog(t, sdk)[count:]
 			if fault == "none" {
 				// The official clients verify the identity before each call;
-				// the bracket is the order of the provider reads.
-				joined := strings.Join(calls, "\n")
+				// the bracket is the order of the provider reads. The local
+				// `gcloud info` runtime rediscovery in identity snapshots is not
+				// a provider read.
 				order := providerReadOrder(calls)
-				if strings.Count(joined, "info --format=") > 1 || strings.Count(order, "C") != len(probes)+1 || strings.Count(order, "B") != 2 || !unguardedAccessOrder.MatchString(order) || lockPermissionReads(c) != 1 {
-					t.Fatal("expected at most one runtime discovery, identity-bracketed original bucket reads around one IAM matrix and one direct Storage permission read", order, calls)
+				if strings.Count(order, "C") != len(probes)+1 || strings.Count(order, "B") != 2 || !unguardedAccessOrder.MatchString(order) || lockPermissionReads(c) != 1 {
+					t.Fatal("expected identity-bracketed original bucket reads around one IAM matrix and one direct Storage permission read", order, calls)
 				}
 			}
 			if (fault == "expired" || fault == "canceled" || fault == "missing approval" || fault == "wrong original") && len(calls) != 0 {

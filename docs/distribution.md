@@ -40,34 +40,87 @@ only `linux/amd64`; the four operator CLI targets do not expand host support.
 Development bundles are marked `development-only`. They expose only the commands
 implemented in that source revision. They are not v0.1.1 release candidates.
 
-Commands that access Google Cloud accept Cloud SDK 560.0.0, 565.0.0, and
-586.0.0 with existing authentication. Pass the SDK executable and account
-explicitly as documented for each command. CtrlDB does not change the global
-`gcloud` account or project. Other SDK versions fail closed until their
-machine-readable provider behavior is verified; see
-[supported command behavior](commands.md#inspect-a-disposable-harness).
+## Google Cloud access
 
-Identity, region-discovery, and enabled-service reads now also require
-authorized-user Application Default Credentials
-(ADC) for the same explicitly selected account. Set up ADC with
-`gcloud auth application-default login` and select the same account in the login
-flow; set its quota project with `gcloud auth application-default set-quota-project
-PROJECT_ID`. These commands are authentication setup, not a runtime fallback.
-CtrlDB reads `application_default_credentials.json` inside `CLOUDSDK_CONFIG`, or
-`~/.config/gcloud` when that variable is unset. It verifies the authenticated
-email, quota project and active project's numeric identity through official Go
-clients before accepting evidence. Enabled-service discovery follows every page
-and rejects incomplete or interrupted lists before reporting an API as disabled.
-Missing or mismatched ADC stops the
-read. Ambient `GOOGLE_APPLICATION_CREDENTIALS` and `GOOGLE_CLOUD_QUOTA_PROJECT`
-overrides are rejected for this boundary; impersonated and service-account ADC
-are not accepted by the existing human-operator workflow.
+The `ctrldb` CLI makes every Google Cloud API call through the official Google
+Go client libraries. It does not run `gcloud` API commands or Cloud SDK Python
+programs, so the operator machine needs no separate Python installation for
+API calls. Two operator-side requirements remain.
 
-Migration is incremental: other Google Cloud operations, including guarded
-identity snapshots that read an IAM deny policy, still use the pinned SDK.
-The CLI selects the Go boundary before dispatch and never retries a failed Go
-read through the SDK. Existing saved evidence and SDK version checks
-remain in force during this transition.
+**Application Default Credentials (ADC).** Every API call acts through one
+authorized-user ADC file: `application_default_credentials.json` inside
+`CLOUDSDK_CONFIG`, or inside `~/.config/gcloud` when that variable is unset.
+No flag selects another file, and a relative `CLOUDSDK_CONFIG` is refused.
+Create the file for the same account you pass with `--account`, choosing that
+account in the browser sign-in, and set its quota project to the manifest's
+project:
+
+```sh
+gcloud auth application-default login
+gcloud auth application-default set-quota-project PROJECT_ID
+```
+
+You run these setup commands yourself; CtrlDB never runs them and never falls
+back to them. CtrlDB accepts the file only when its type is `authorized_user`,
+its `quota_project_id` equals the selected project, any `account` field equals
+`--account`, any `universe_domain` is `googleapis.com`, and it has no other
+fields. Before relying on it, CtrlDB confirms through official API reads that
+the authenticated email is the verified `--account` and that the project is
+`ACTIVE` with the expected numeric ID. Service-account, impersonated and other
+credential types are refused. `GOOGLE_APPLICATION_CREDENTIALS` and
+`GOOGLE_CLOUD_QUOTA_PROJECT` must be unset. Because the quota project must
+match, run `set-quota-project` again before working in another project.
+
+**A pinned Google Cloud CLI for the IAP tunnel.** Every command that reaches
+Google Cloud takes `--gcloud`: an absolute path to an executable named
+`gcloud`. `PATH` lookup is not permitted; symbolic links are resolved. CtrlDB
+runs `gcloud info` locally to pin that installation (the resolved executable,
+its installation root and the Python interpreter it reports) and repeats the
+check with every identity check, even in commands that never open a tunnel. A
+changed installation stops the command. This check accepts only Google Cloud
+CLI 560.0.0, 565.0.0 and 586.0.0; other versions fail closed. CtrlDB uses the
+same installation to run `gcloud compute start-iap-tunnel` when it opens an
+SSH session to the database VM. The tunnel uses gcloud's own stored sign-in for
+`--account` (`gcloud auth login ACCOUNT --no-activate`), not the ADC file.
+
+CtrlDB does not change the global `gcloud` account or project. Each API method
+dispatches once through its Go client; a failed call is never retried through
+`gcloud`. Enabled-service discovery follows every page and rejects incomplete
+or interrupted lists before reporting an API as disabled.
+
+The Cloud Run wipe job (`ctrldb-wipe`) is separate. Its image contains no
+Google Cloud CLI; it acts only as the job's attached service account through
+the metadata server and refuses an ADC file.
+
+### Transport exceptions and known limitations
+
+Only two uses of the Google Cloud CLI remain, both approved on 28 Oct 2026:
+
+1. **IAP TCP tunnel.** `gcloud compute start-iap-tunnel INSTANCE 22
+   --listen-on-stdin` carries CtrlDB's SSH session to the VM, because the Go
+   client libraries cover the IAP management API but not the IAP TCP data
+   stream. CtrlDB opens only port 22 and passes explicit `--account`,
+   `--project` and `--zone`. Each tunnel ends when its SSH access expires
+   (which must be within 30 minutes of opening) or on cancellation, which
+   stops its whole process group. The tunnel's diagnostic output is discarded,
+   never stored. The SSH layer above it still checks host-key trust and VM
+   custody. The local `gcloud info` pin check verifies the installation that
+   runs this tunnel.
+2. **ADC sign-in.** `gcloud auth application-default login` creates the ADC
+   file. It is a setup step you run; CtrlDB does not export or store tokens.
+
+Known limitations:
+
+- The supported Google Cloud CLI versions above apply to every command that
+  reaches Google Cloud, because identity checks repeat `gcloud info`. Updating
+  the CLI to another version stops these commands until that version is
+  supported.
+- One ADC file serves one quota project at a time.
+- When Google requires you to sign in again, the ADC refresh or the tunnel fails
+  and the command stops; it does not prompt. See
+  [operator sign-in expiry](incident-recovery.md#operator-sign-in-expires-during-an-operation).
+- `CTRLDB_PROVIDER_TRACE` does not record every call; see
+  [harness inspection](commands.md#inspect-a-disposable-harness).
 
 ## Check and install a local build
 
@@ -91,6 +144,26 @@ install -m 755 ctrldb "$HOME/.local/bin/ctrldb"
 Keep the previous binary when replacing an installation. Do not use a binary
 rollback to bypass an operation lock or a record-schema compatibility check.
 For interrupted operations, follow [the recovery precautions](commands.md#cleanup-and-interrupted-operations).
+
+### Rollback limits
+
+Replacing the binary does not roll back anything in Google Cloud:
+
+- Provider changes are dispatched once and never replayed. An older binary
+  cannot undo them, and an unknown outcome stays unresolved until fresh
+  provider evidence shows what happened.
+- There is no command to resume or take over an interrupted operation. Preserve
+  its records and follow the [incident procedure](incident-recovery.md); do not
+  rerun apply or renew approvals to make a new invocation pass.
+- CtrlDB deletes only resources it recorded creating, by numeric identity,
+  for example through the reviewed
+  [teardown of a disposable deployment](commands.md#delete-a-disposable-deployment).
+  Name-only deletion is not supported.
+- Some changes cannot be reversed at all: the audit bucket's retention lock and
+  data-disk growth (see [disk growth](commands.md#data-disk-growth-review-consent-and-execution)).
+- An older development build that still sends API calls through the Cloud SDK
+  also needs that SDK's own sign-in and runtime; the ADC setup above does not
+  replace them.
 
 ## Release candidates
 

@@ -27,8 +27,8 @@ Default builds refuse live mutations. Explicitly enabled development builds
 include guarded provisioning, isolated recovery rehearsals and original VM
 restart, with full live acceptance still pending. See the
 [development quick start](docs/quick-start.md) for the workflow and limits, and
-[local distribution builds](docs/distribution.md) for archives, checksums and
-installation instructions.
+[local distribution builds](docs/distribution.md) for archives, checksums,
+installation and [Google Cloud access](docs/distribution.md#google-cloud-access).
 The [incident and recovery procedure](docs/incident-recovery.md) records the
 manual investigation and isolated-backup recovery steps being prepared for
 the first release; they have not passed live acceptance in this development build.

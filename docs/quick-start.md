@@ -8,6 +8,8 @@ workflow map, not approval to create infrastructure.
 ## Check the build and inputs
 
 Install and verify a development archive using [distribution](distribution.md).
+Set up Application Default Credentials and a supported Google Cloud CLI as
+described in [Google Cloud access](distribution.md#google-cloud-access).
 Check the binary's version and validate your complete manifest locally:
 
 ```sh

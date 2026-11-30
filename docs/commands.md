@@ -244,12 +244,12 @@ ctrldb provision preflight --manifest environment.yaml \
 ```
 
 This read-only command accepts the single-node provisioning configuration above.
-It verifies the selected SDK/account/project, observes region and zone
+It verifies the pinned gcloud installation, the ADC account and the project,
+observes region and zone
 availability
 and machine types, and inventories networks, subnets, routers/NAT, firewalls,
 instances, disks, addresses, service accounts, buckets, and secret metadata.
-It does not read secret payloads. SDK authentication and configuration
-safeguards
+It does not read secret payloads. Authentication and configuration safeguards
 are the same as for harness discovery; global account/project settings are not
 changed.
 
@@ -323,7 +323,7 @@ inspection.
 Planning also reads both project and zonal inherited metadata twice. Unknown
 keys, startup hooks, changed fingerprints, denied reads, or stale observations
 stop planning. Only keys disabled or overridden by the explicit instance profile
-are accepted. The SDK outputs key names/counts and fingerprints to CtrlDB, not
+are accepted. Only key names, counts and fingerprints reach these checks, never
 metadata values. These checks must still be fresh when the plan is written.
 They are transient planning checks, not a provider fence or execution authority;
 execution must repeat them immediately before creating the VM. Saved review
@@ -678,10 +678,10 @@ ctrldb test-harness preflight --manifest environment.yaml \
 ```
 
 This command requires a disposable harness manifest. It uses the same sealed
-read-only provider client as planning, independently of pricing evidence. The
-client currently supports Google Cloud SDK 560.0.0, 565.0.0, and 586.0.0
-with existing authentication. Other SDK versions fail closed until their
-machine-readable output has been verified.
+read-only provider client as planning, independently of pricing evidence. Its
+API reads use the Application Default Credentials file and official Go clients;
+`--gcloud` names the pinned Google Cloud CLI, which must be version 560.0.0,
+565.0.0 or 586.0.0. See [Google Cloud access](distribution.md#google-cloud-access).
 It does not select or change the global account or project. The project, region,
 and zone come from the manifest; the account is explicit.
 
@@ -691,17 +691,19 @@ successful read is an inventory observation, not permission to mutate or proof
 of database health. Disabled APIs remain visible in the inventory. Failed,
 stale, or mismatched evidence returns exit code 3 without a success document.
 Keep real inventory output private. Ctrl-C cancels active provider reads and
-terminates the SDK process group through the process boundary.
+stops any local `gcloud` process it started.
 
 With `CTRLDB_PROVIDER_TRACE=<new file>` set, every provider call appends one
 JSON line to that file (created with mode 0600 when absent; an existing file
 must be a private regular file, not a symlink, and is appended to so plan,
 cost, approval and apply share it): command,
-worker or process path, start time, duration, exit status, failure kind,
-redacted stderr and the output digest and length. Output bytes are kept only
-for compute reads and the subnet permission decision; embedded SDK programs
-and their arguments are recorded by digest. The account is replaced with
-`<account>`. The trace is forensic only and never changes a call's outcome.
+path (`process` or `google-client`), start time, duration, exit status,
+failure kind, redacted stderr and the output digest and length. Only the local
+`gcloud info` checks and the official-client region, zone, machine-type and
+enabled-service reads are traced; other API calls and the IAP tunnel write no
+trace line. Output bytes are kept only for the region, zone and machine-type
+reads. The account is replaced with `<account>`. The trace is forensic only
+and never changes a call's outcome.
 
 Bucket inventory includes the provider generation as an exact decimal
 `immutableId`. A same-name bucket with a different generation changes the
@@ -811,9 +813,8 @@ precondition failure with no success JSON. Successful JSON is the complete
 `PermissionEvidenceV2` record, bound to the explicit account and configuration.
 This short-lived proof does not authorize apply or replace dispatch-time checks.
 
-Permission evaluation uses the SDK's GA
-`policy-intelligence troubleshoot-policy iam` command and its combined
-allow/deny
+Permission evaluation calls the Policy Troubleshooter v3beta API through the
+official Go client and uses its combined allow/deny
 result. CtrlDB rejects contradictory or
 incomplete responses. With `--initial-permissions`, it verifies only the exact
 project-scoped requirements and emits `PermissionEvidenceV3`, which lists all
@@ -828,8 +829,8 @@ claim.
 For staged plans, confirmation must occur within the initial evidence window.
 Once started, the coordinator renews observations and step permission evidence
 without extending the reviewed plan expiry or changing approval. Permission
-refresh verifies the SDK, selected account, effective configuration, project and
-permission API separately from resource inventory. This narrow evidence never
+refresh verifies the pinned gcloud installation, selected account, ADC, project
+and permission API separately from resource inventory. This narrow evidence never
 replaces the lifecycle’s resource-state observations. Each observation
 and permission window remains bounded to five minutes; the continuous lock's
 authorization is capped by approval and plan expiry. Expired or missing evidence
@@ -844,9 +845,8 @@ also refuses a bucket generation that differs from fresh discovery or changes
 during retention configuration. Retention configuration requires an empty policy
 and an atomic metadata-version precondition; a concurrent change stops the step
 without overwriting the policy or proceeding to its irreversible lock. These
-conditional retention requests use the pinned SDK’s typed Storage API; its
-bucket
-update CLI does not expose the required precondition flag.
+conditional retention requests use the Cloud Storage JSON API through the
+official Go client with an `ifMetagenerationMatch` precondition.
 A parent-project decision never substitutes for that proof. Live apply remains
 disabled while staged execution and creation boundaries are being connected.
 
@@ -860,9 +860,9 @@ A same-email replacement is a different account. Investigation must use the
 recorded numeric ID and fresh provider evidence before any cleanup. Older
 results without creation evidence cannot establish ownership of an account.
 
-Bucket provisioning uses a fixed Cloud SDK insert adapter to capture the
-original bucket generation and creation time. Authentication stays inside the
-SDK; insert retries are disabled. A later same-name lookup cannot establish
+Bucket provisioning sends one Cloud Storage JSON API insert through the
+official Go client to capture the original bucket generation and creation
+time; insert retries are disabled. A later same-name lookup cannot establish
 creation ownership. The adapter writes a private creation intent before dispatch
 and an exclusive receipt before any subsequent provider action. Preserve these
 files in the configured work directory during interruption recovery; they are
@@ -888,7 +888,7 @@ object generation. A canceled request stops waiting even when another request
 is refreshing permissions. Runtime composition and live bootstrap acceptance
 are still incomplete.
 
-Record metadata reads use an exact current-object SDK request; typed audit
+Record metadata reads use an exact current-object Cloud Storage request; typed audit
 listings use a recursive prefix with noncurrent versions excluded. Pagination
 continues through empty pages with a continuation token. Repeated tokens or the
 bounded page limit fail without claiming complete evidence. This avoids

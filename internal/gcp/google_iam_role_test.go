@@ -386,8 +386,14 @@ func googleIAMSimulatedTroubleshoot(t *testing.T, client *IAMClient, req *http.R
 		// Malformed simulator decisions reach the client unchanged.
 		return inheritedRoleHTTPResponse(req, string(result.Stdout), 200), nil
 	}
+	// Echo the simulator's tuple and condition context, so a decision for
+	// another principal or resource reaches the client as the provider sent it.
+	echoed := map[string]any{"principal": wire.Decision.Tuple.Principal, "fullResourceName": wire.Decision.Tuple.Resource, "permission": wire.Decision.Tuple.Permission}
+	if tuple.ConditionContext != nil {
+		echoed["conditionContext"] = map[string]any{"resource": wire.Context.Resource}
+	}
 	out, _ := json.Marshal(map[string]any{
-		"accessTuple":            input.AccessTuple,
+		"accessTuple":            echoed,
 		"overallAccessState":     wire.Decision.Overall,
 		"allowPolicyExplanation": map[string]any{"allowAccessState": wire.Decision.Allow},
 		"denyPolicyExplanation":  map[string]any{"denyAccessState": wire.Decision.Deny},

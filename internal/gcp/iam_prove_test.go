@@ -236,9 +236,12 @@ func TestProvePermissionsProducesValidatingMatrixWithExactArgv(t *testing.T) {
 		t.Fatalf("matrix validUntil = %s; want claim/preflight deadline %s", matrix.ValidUntil, request.Preflight.ValidUntil())
 	}
 	first := matrix.Rows[0].IAMProbe
+	// The Troubleshooter request is recorded as its exact access tuple and
+	// condition context; the production transport itself refuses any field
+	// mask other than the contextual decision projection.
 	want := "policy-intelligence troubleshoot-policy iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
 		" --resource-name=" + first.ResourceName + " --resource-type=" + first.ResourceType + " --resource-service=" + first.ResourceService +
-		" " + iamContextFields + " --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
+		" --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
 	if simulator.calls[0] != want {
 		t.Fatalf("call[0] = %q\nwant      %q", simulator.calls[0], want)
 	}
@@ -293,7 +296,7 @@ func TestProveBootstrapPermissionsProducesExactCompilerOwnedEvidence(t *testing.
 	first := probes[0]
 	want := "policy-intelligence troubleshoot-policy iam " + first.FullResourceName + " --principal-email=" + first.Principal + " --permission=" + first.Permission +
 		" --resource-name=" + first.ResourceName + " --resource-type=" + first.ResourceType + " --resource-service=" + first.ResourceService +
-		" " + iamContextFields + " --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
+		" --account=" + testHumanAccount + " --project=" + testProject + " --quiet --verbosity=error"
 	if simulator.calls[0] != want || simulator.mutations != 0 {
 		t.Fatalf("first call/mutations = %q/%d", simulator.calls[0], simulator.mutations)
 	}
@@ -518,12 +521,21 @@ func TestProvePermissionsFailsClosedWithoutRunningCommands(t *testing.T) {
 			t.Fatalf("unknown state: %v %#v", err, matrix.Rows[0])
 		}
 		assertIAMFailure(t, "unknown row", ValidateIAMPermissionMatrix(probes, matrix, testHumanAccount, testProject, fixedClock().Add(time.Minute)), IAMFailureVerification)
+		// The Troubleshooter transport validates the whole response against the
+		// requested tuple before the decision is parsed, so evaluation errors and
+		// unknown enums are refused there as a failed provider read.
 		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "ERRORS"
-		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
-		assertIAMFailure(t, "evaluation errors", err, IAMFailureSchema)
+		matrix, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
+		assertIAMFailure(t, "evaluation errors", err, IAMFailureProcess)
+		if len(matrix.Rows) != 0 {
+			t.Fatal("evaluation errors produced a matrix")
+		}
 		simulator.oracle[oracleKey(probes[0].Principal, probes[0].Permission, probes[0].ResourceName)] = "GARBAGE"
-		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
-		assertIAMFailure(t, "unknown enum", err, IAMFailureSchema)
+		matrix, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
+		assertIAMFailure(t, "unknown enum", err, IAMFailureProcess)
+		if len(matrix.Rows) != 0 {
+			t.Fatal("unknown enum produced a matrix")
+		}
 		simulator.failCommand = "policy-intelligence troubleshoot-policy iam"
 		_, err = client.ProvePermissions(context.Background(), testGateAuthorization(valid), testGateIntent(), valid)
 		assertIAMFailure(t, "process failure", err, IAMFailureProcess)

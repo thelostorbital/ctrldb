@@ -42,7 +42,9 @@ func TestPlannedDiskReadiness(t *testing.T) {
 				label = diskLabelFixture(t, target, "CANNOT_ACCESS", "NOT_GRANTED", "NOT_DENIED", "ALLOWED")
 			}
 			python := filepath.Join(t.TempDir(), "python")
-			script := "#!/bin/sh\ncase \"$6\" in *'\"zone\":'*) printf '%s' '" + label + "';; *) printf '%s' '" + project + "';; esac\n"
+			// The contextual label check receives the probe target; the project
+			// creation check receives the closed project request.
+			script := "#!/bin/sh\ncase \"$6\" in *'\"probe\":'*) printf '%s' '" + label + "';; *) printf '%s' '" + project + "';; esac\n"
 			if err := os.WriteFile(python, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}

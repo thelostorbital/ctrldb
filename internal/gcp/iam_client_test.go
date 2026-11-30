@@ -357,6 +357,13 @@ func testIAMClient(t *testing.T, simulator *iamSimulator) *IAMClient {
 	client := &IAMClient{commandTimeout: time.Second, scratch: scratch, clock: fixedClock}
 	setIAMRunner(t, client, simulator)
 	connectGoogleIAMRole(t, client, simulator)
+	// The simulated Troubleshooter has no quota. The shared pacer would carry
+	// grants across tests and queue a proof matrix past the one-second probe
+	// limit; its own behaviour is covered by the quota tests. Callers of this
+	// helper are never parallel, so the swap is not shared with a running test.
+	saved := sharedTroubleshooterPacer
+	sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: 1 << 20}
+	t.Cleanup(func() { sharedTroubleshooterPacer = saved })
 	return client
 }
 

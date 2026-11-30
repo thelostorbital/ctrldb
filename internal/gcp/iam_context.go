@@ -10,7 +10,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
 
-const iamContextFields = "--format=json(accessTuple,overallAccessState,allowPolicyExplanation.allowAccessState,denyPolicyExplanation.denyAccessState,pabPolicyExplanation.principalAccessBoundaryAccessState)"
 const iamContextSchema = "gcloud-560/policytroubleshooter-iam-v3beta"
 
 type sdkIAMContextTarget struct {

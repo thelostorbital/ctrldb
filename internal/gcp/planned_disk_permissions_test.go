@@ -82,14 +82,18 @@ func TestPlannedDiskPermissions(t *testing.T) {
 			if fault == "unknown" {
 				labelRaw = diskLabelFixture(t, target, "UNKNOWN_INFO", "UNKNOWN_INFO", "NOT_DENIED", "ALLOWED")
 			}
-			labelProgram := "printf '%s' '" + labelRaw + "'\n"
+			// The label branch leaves a marker so a refused project prerequisite
+			// can be shown to stop before the contextual label check.
+			labelProgram := "touch \"$CLOUDSDK_CONFIG/label-checked\"\nprintf '%s' '" + labelRaw + "'\n"
 			if fault == "provider failure" {
-				labelProgram = "printf 'SYNTHETIC_SECRET' >&2\nexit 1\n"
+				labelProgram = "touch \"$CLOUDSDK_CONFIG/label-checked\"\nprintf 'SYNTHETIC_SECRET' >&2\nexit 1\n"
 			}
 			if fault == "drift" {
-				labelProgram = "if [ -f \"$CLOUDSDK_CONFIG/label-once\" ]; then printf '%s' '" + diskLabelFixture(t, target, "UNKNOWN_INFO", "GRANTED", "NOT_DENIED", "UNKNOWN_INFO") + "'; else touch \"$CLOUDSDK_CONFIG/label-once\"; printf '%s' '" + labelRaw + "'; fi\n"
+				labelProgram = "touch \"$CLOUDSDK_CONFIG/label-checked\"\nif [ -f \"$CLOUDSDK_CONFIG/label-once\" ]; then printf '%s' '" + diskLabelFixture(t, target, "UNKNOWN_INFO", "GRANTED", "NOT_DENIED", "UNKNOWN_INFO") + "'; else touch \"$CLOUDSDK_CONFIG/label-once\"; printf '%s' '" + labelRaw + "'; fi\n"
 			}
-			program = "#!/bin/sh\ncase \"$6\" in *'\"zone\":'*) \n" + labelProgram + ";;\n*)\n" + strings.TrimPrefix(program, "#!/bin/sh\n") + ";;\nesac\n"
+			// The contextual label check receives the probe target; the project
+			// creation check receives the closed project request.
+			program = "#!/bin/sh\ncase \"$6\" in *'\"probe\":'*) \n" + labelProgram + ";;\n*)\n" + strings.TrimPrefix(program, "#!/bin/sh\n") + ";;\nesac\n"
 			if err := os.WriteFile(python, []byte(program), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -130,24 +134,14 @@ func TestPlannedDiskPermissions(t *testing.T) {
 				t.Fatal("provider output leaked")
 			}
 			calls := commandLog(t, sdk)[before:]
-			if strings.HasPrefix(fault, "boundary ") {
-				for _, call := range calls {
-					if strings.Contains(call, "policy-intelligence troubleshoot-policy") {
-						t.Fatal("legacy check ran after failed boundary prerequisite")
-					}
-				}
+			if _, statErr := os.Stat(filepath.Join(sdk, "label-checked")); strings.HasPrefix(fault, "boundary ") && statErr == nil {
+				t.Fatal("label check ran after failed boundary prerequisite")
 			}
 			if fault == "missing source" || fault == "missing absence" || fault == "wrong disk absence" || fault == "expired" || fault == "canceled" {
 				if len(calls) != 0 {
 					t.Fatal("invalid prerequisite dispatched")
 				}
 			}
-			for _, call := range calls {
-				if strings.Contains(call, "policy-intelligence troubleshoot-policy") {
-					t.Fatal("legacy allow/deny-only transport used")
-				}
-			}
-
 		})
 	}
 }

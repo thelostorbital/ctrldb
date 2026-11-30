@@ -5,6 +5,8 @@ package gcp
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -131,41 +133,42 @@ func installReplicationIAMSDK(t *testing.T, c *ReadClient, sdk string, responses
 	return python
 }
 
+// A failed, hung or forbidden Troubleshooter response yields no decision and
+// none of the provider's text. A provider warning on stderr existed only for
+// the retired SDK program and has no official-client equivalent.
 func TestReplicationIAMReaderRefusesProviderFailure(t *testing.T) {
-	for _, fault := range []string{"warning", "failure", "timeout"} {
+	fastGoogleContextQuota(t)
+	for _, fault := range []string{"failure", "forbidden", "timeout"} {
 		t.Run(fault, func(t *testing.T) {
-			// Runtime discovery launches the fixture gcloud, which alone can take
-			// about a second; the hung program below still outlasts this limit.
-			c, sdk := testReadClient(t, "valid", 2*time.Second)
-			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-				t.Fatal(err)
-			}
 			target := replicationIAMFixtureTarget()
-			key, _ := json.Marshal(target)
-			raw := replicationIAMFixture(t, target, backupAccessWire("CAN_ACCESS", "GRANTED", "NOT_DENIED"), "PAB_ACCESS_STATE_ALLOWED")
-			python := installReplicationIAMSDK(t, c, sdk, map[string][]string{string(key): {raw}})
-			script, _ := os.ReadFile(python)
-			switch fault {
-			case "warning":
-				script = append(script, []byte("printf 'SYNTHETIC_SECRET' >&2\n")...)
-			case "failure":
-				script = append(script, []byte("exit 1\n")...)
-			case "timeout":
-				script = append(script, []byte("exec sleep 3\n")...)
-			}
-			if err := os.WriteFile(python, script, 0700); err != nil {
-				t.Fatal(err)
-			}
-			reader, err := c.prepareBackupAccessReader(context.Background(), commandContext{account: target.Account, project: target.Project, projectNumber: "123456789"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "example.com", "example.invalid"), identityProjectFixture, 200)
+			c, runtime, _ := googleSnapshotClientFixture(t, r)
+			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: "123456789"}, runtime: runtime, request: c.identitySnapshotRequest()}
 			if fault == "timeout" {
-				reader.request.Timeout = 20 * time.Millisecond
+				// Long enough for the in-memory identity reads to reach the hung
+				// Troubleshooter request on a loaded race-enabled builder.
+				reader.request.Timeout = 250 * time.Millisecond
 			}
+			base := r.base
+			calls := 0
+			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "policytroubleshooter.googleapis.com" {
+					return base.RoundTrip(req)
+				}
+				calls++
+				status := http.StatusServiceUnavailable
+				switch fault {
+				case "forbidden":
+					status = http.StatusForbidden
+				case "timeout":
+					<-req.Context().Done()
+					return nil, req.Context().Err()
+				}
+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"message":"SYNTHETIC_SECRET"}}`)), Request: req}, nil
+			})
 			d, err := reader.readReplicationDecision(context.Background(), backupReplicationProbe{target.Principal, target.Permission, target.Resource, backupAccessGranted})
-			if err == nil || d != (projectIAMDecision{}) || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
-				t.Fatal("unsafe provider result", err)
+			if err == nil || d != (projectIAMDecision{}) || strings.Contains(err.Error(), "SYNTHETIC_SECRET") || calls != 1 {
+				t.Fatal("unsafe provider result", err, calls)
 			}
 		})
 	}

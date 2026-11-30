@@ -62,7 +62,9 @@ func TestProjectIAMRequiresPrincipalBoundary(t *testing.T) {
 	}
 }
 func TestProjectIAMObservation(t *testing.T) {
-	for _, fault := range []string{"grant", "unknown boundary", "warning", "failed", "drift", "expires", "rollback", "canceled", "identity drift"} {
+	// A provider warning on stderr existed only for the retired SDK program;
+	// the official client's failures are covered by "failed".
+	for _, fault := range []string{"grant", "unknown boundary", "failed", "drift", "expires", "rollback", "canceled", "identity drift"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, _, _ := publicBootSourceClient(t)
 			c.evidenceTTL = 30 * time.Second
@@ -73,8 +75,6 @@ func TestProjectIAMObservation(t *testing.T) {
 			python := filepath.Join(t.TempDir(), "python")
 			body := "#!/bin/sh\n[ \"$1\" = '-I' ] || exit 9\n[ \"$2\" = '-S' ] || exit 9\n[ \"$3\" = '-c' ] || exit 9\nprintf '%s' '" + raw + "'\n"
 			switch fault {
-			case "warning":
-				body += "printf 'SYNTHETIC_SECRET' >&2\n"
 			case "failed":
 				body += "exit 1\n"
 			case "drift":

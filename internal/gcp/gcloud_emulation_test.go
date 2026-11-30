@@ -1065,6 +1065,18 @@ func (e *gcloudEmulation) troubleshoot(r *http.Request) (int, any) {
 		}
 		return 200, contextDecisionResponse(row.Response)
 	}
+	// Fixtures that answer project-level checks from one program are called
+	// with the closed request the legacy project IAM program received; its
+	// recorded tuple reaches the reader unchanged.
+	if project, ok := strings.CutPrefix(tuple.FullResourceName, "//cloudresourcemanager.googleapis.com/projects/"); ok && tuple.ConditionContext == nil {
+		target, _ := json.Marshal(ProjectIAMRequest{Account: tuple.Principal, Project: project, Permission: tuple.Permission})
+		if out, ok, err := e.runFixtureProgram(r, sdkProjectIAMProgram, target); ok {
+			if err != nil {
+				return 503, compositeGoogleError(503, "fixture provider failure")
+			}
+			return 200, recordedDecision(string(out))
+		}
+	}
 	// Fixtures that answer every contextual check from one program (rather than
 	// exact registered rows) are called as the legacy context program was.
 	if tuple.ConditionContext != nil {

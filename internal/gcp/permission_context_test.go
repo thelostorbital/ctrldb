@@ -59,6 +59,21 @@ func TestPermissionContextRejectsIdentityAPIAndClockFailures(t *testing.T) {
 	for _, fault := range []string{"unsupported-version", "cross-account", "ambient-impersonation", "configuration-project-mismatch", "disabled API", "malformed API", "expired", "clock regression", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			read, sdk := testReadClient(t, fault, 5*time.Second)
+			// The official clients use only the explicit ADC file. Impersonation
+			// or a foreign quota project there replaces the former ambient gcloud
+			// configuration faults.
+			adc := ""
+			switch fault {
+			case "ambient-impersonation":
+				adc = `{"type":"impersonated_service_account","service_account_impersonation_url":"https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/impersonated@example-project.iam.gserviceaccount.com:generateAccessToken","source_credentials":` + identityADCFixture + `,"quota_project_id":"example-project"}`
+			case "configuration-project-mismatch":
+				adc = strings.Replace(identityADCFixture, `"quota_project_id":"example-project"`, `"quota_project_id":"foreign-project"`, 1)
+			}
+			if adc != "" {
+				if err := os.WriteFile(read.googleIdentity.filename, []byte(adc), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			output := `[{"config":{"name":"policytroubleshooter.googleapis.com"},"state":"ENABLED"}]`
 			if fault == "disabled API" {
 				output = `[]`

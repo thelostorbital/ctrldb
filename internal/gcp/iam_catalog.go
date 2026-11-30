@@ -95,14 +95,28 @@ var iamTestDestructivePermissions = [...]string{
 	"compute.instances.get",
 }
 
+// The wipe runs as the destructive identity and lists addresses, resource
+// policies and snapshots only to refuse an inventory that holds test-namespace
+// members of those unsupported kinds. D-159 withholds create and delete for
+// them; these exact read-only lists are the only members of their families
+// any test role may hold.
 var iamTestDestructiveSupportPermissions = [...]string{
+	"compute.addresses.list",
 	"compute.disks.list",
 	"compute.firewalls.list",
 	"compute.globalOperations.get",
 	"compute.instances.list",
 	"compute.networks.updatePolicy",
 	"compute.regionOperations.get",
+	"compute.resourcePolicies.list",
+	"compute.snapshots.list",
 	"compute.zoneOperations.get",
+}
+
+// iamExcludedFamilyReads are the only permissions admitted from an excluded
+// family: the wipe's read-only listings of the kinds it must refuse.
+var iamExcludedFamilyReads = map[string]bool{
+	"compute.addresses.list": true, "compute.resourcePolicies.list": true, "compute.snapshots.list": true,
 }
 
 // V-089: the predefined secretVersionAdder role also grants
@@ -222,6 +236,9 @@ func IAMExcludedPermissionFamilies() []string {
 // IAMPermissionExcluded reports whether a permission belongs to an explicitly
 // excluded family.
 func IAMPermissionExcluded(permission string) bool {
+	if iamExcludedFamilyReads[permission] {
+		return false
+	}
 	for _, family := range iamExcludedPermissionFamilies {
 		if strings.HasPrefix(permission, family) {
 			return true

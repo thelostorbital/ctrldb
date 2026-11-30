@@ -29,9 +29,9 @@ var iamDestructivePermissions = []string{
 }
 
 var iamDestructiveSupportPermissions = []string{
-	"compute.disks.list", "compute.firewalls.list", "compute.globalOperations.get",
+	"compute.addresses.list", "compute.disks.list", "compute.firewalls.list", "compute.globalOperations.get",
 	"compute.instances.list", "compute.networks.updatePolicy", "compute.regionOperations.get",
-	"compute.zoneOperations.get",
+	"compute.resourcePolicies.list", "compute.snapshots.list", "compute.zoneOperations.get",
 }
 
 func iamIdentitiesDesiredState(desired HarnessDesiredState) IAMIdentitiesDesiredState {

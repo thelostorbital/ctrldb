@@ -219,10 +219,10 @@ func (client *ReadClient) ObserveBackupIAM(ctx context.Context, account string, 
 	if err != nil {
 		return BackupIAMObservation{}, err
 	}
-	common := commandContext{account: account, project: r.Configuration.Project()}
+	common := commandContext{account: account, project: r.Configuration.Project(), projectNumber: r.ProjectNumber}
 	var result BackupIAMObservation
 	for i := 0; i < 2; i++ {
-		raw, err := client.run(ctx, "BackupBucketIAM", globalArguments(common, "storage", "buckets", "get-iam-policy", "gs://"+target.bucket, "--format=json"))
+		raw, err := client.readBackupBucketPolicy(ctx, common, target.bucket)
 		if err != nil {
 			return BackupIAMObservation{}, errBackupDeny
 		}

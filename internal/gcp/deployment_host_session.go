@@ -466,7 +466,7 @@ func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCusto
 		if err != nil {
 			return backupCustodyCheck{}, err
 		}
-		raw, err := c.run(ctx, "protected bucket policy", globalArguments(common, "storage", "buckets", "get-iam-policy", "gs://"+p.backup.buckets[class].Identity.Name, "--format=json"))
+		raw, err := c.readBackupBucketPolicy(ctx, common, p.backup.buckets[class].Identity.Name)
 		if err != nil {
 			return backupCustodyCheck{}, err
 		}

@@ -300,7 +300,7 @@ func (p *approvedPrivateNetwork) prepareBackupTarget(ctx context.Context, common
 		if _, err := p.readOriginalBackupBucket(ctx, common, class); err != nil {
 			return err
 		}
-		raw, err := c.run(ctx, "backup bucket prior policy", globalArguments(common, "storage", "buckets", "get-iam-policy", "gs://"+body.Bucket, "--format=json"))
+		raw, err := c.readBackupBucketPolicy(ctx, common, body.Bucket)
 		if err != nil {
 			return err
 		}
@@ -584,7 +584,7 @@ func (p *approvedPrivateNetwork) verifyBackupTarget(ctx context.Context, common 
 			if _, err := p.readOriginalBackupBucket(ctx, common, class); err != nil {
 				return nil, err
 			}
-			raw, err := c.run(ctx, "backup bucket policy readback", globalArguments(common, "storage", "buckets", "get-iam-policy", "gs://"+s.buckets[class].Identity.Name, "--format=json"))
+			raw, err := c.readBackupBucketPolicy(ctx, common, s.buckets[class].Identity.Name)
 			if err != nil {
 				return nil, err
 			}

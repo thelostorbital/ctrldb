@@ -112,11 +112,19 @@ func (client *NetworkClient) deleteRecordedNetwork(ctx context.Context, item com
 		collection = "firewall-rules"
 	}
 	started := client.clock().UTC()
-	result, err := client.boundary.Run(ctx, runner.Request{Executable: client.executable,
-		Arguments:   globalArguments(expected.command, "compute", collection, "delete", proof.IncarnationID, "--format=json"),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout,
-		StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit})
-	if err != nil || result.ExitCode != 0 {
+	var dispatchErr error
+	if client.googleIdentity != nil {
+		_, dispatchErr = client.googleNetworkMutate(ctx, googleNetworkDelete, expected, proof.IncarnationID)
+	} else {
+		result, runErr := client.boundary.Run(ctx, runner.Request{Executable: client.executable,
+			Arguments:   globalArguments(expected.command, "compute", collection, "delete", proof.IncarnationID, "--format=json"),
+			Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout,
+			StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit})
+		if runErr != nil || result.ExitCode != 0 {
+			dispatchErr = errGoogleNetworkMutation
+		}
+	}
+	if dispatchErr != nil {
 		return nil, networkMutationError(NetworkFailureProcess, "network delete outcome requires investigation", domain.MutationUnknown)
 	}
 	data, err := client.readDeletionOperations(ctx, expected, proof.IncarnationID)

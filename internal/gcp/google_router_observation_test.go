@@ -106,6 +106,9 @@ func TestGoogleRouterObservationPostCreateCustody(t *testing.T) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
 				}
+				if res, ok := simulateNativeNetworkWrite(t, req, fake); ok {
+					return res, nil
+				}
 				switch {
 				case strings.HasSuffix(req.URL.Path, "/routers"):
 					reads++

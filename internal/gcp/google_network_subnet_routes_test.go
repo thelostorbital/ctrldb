@@ -191,6 +191,9 @@ func TestGoogleNetworkSubnetRouteApplyCustody(t *testing.T) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
 				}
+				if res, ok := simulateNativeNetworkWrite(t, req, fake); ok {
+					return res, nil
+				}
 				if strings.HasSuffix(req.URL.Path, "/aggregated/subnetworks") {
 					return inheritedRoleHTTPResponse(req, `{"items":{}}`, 200), nil
 				}

@@ -19,7 +19,7 @@ func TestGoogleNetworkDeletionOperation(t *testing.T) {
 			c.googleIdentity = r
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			base, calls, inventories := r.base, 0, 0
+			base, calls, inventories, deletes, approvals := r.base, 0, 0, 0, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host == "cloudresourcemanager.googleapis.com" && ((calls > 0 && fault == "identity drift") || (inventories > 0 && fault == "inventory drift") || (inventories > 1 && fault == "route drift")) {
 					return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
@@ -27,12 +27,24 @@ func TestGoogleNetworkDeletionOperation(t *testing.T) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
 				}
+				// The selected client deletes through the official client and
+				// waits for the operation, as the pinned command did.
+				if req.Method == "DELETE" {
+					deletes++
+					if deletes != 1 || req.URL.Path != "/compute/v1/projects/example-project/global/networks/1001" || req.URL.RawQuery != "" || approvals != 1 {
+						t.Fatal("unexpected native mutation")
+					}
+					return inheritedRoleHTTPResponse(req, `{"name":"operation-delete-1001","targetId":"1001","status":"RUNNING"}`, 200), nil
+				}
 				if req.Method != "GET" {
 					t.Fatal("unexpected native mutation")
 				}
+				if req.URL.Path == "/compute/v1/projects/example-project/global/operations/operation-delete-1001" {
+					return inheritedRoleHTTPResponse(req, `{"name":"operation-delete-1001","targetId":"1001","status":"DONE"}`, 200), nil
+				}
 				if req.URL.Query().Get("fields") == googleNetworkFirewallDependenciesProjection && (req.URL.Query().Get("filter") == "id eq "+item.record.IncarnationID || req.URL.Query().Get("filter") == "id eq "+item.record.CreationEvidence.Routes[0].IncarnationID) {
 					inventories++
-					if len(fake.calls) != 1 || calls == 0 {
+					if deletes != 1 || calls == 0 {
 						t.Fatal("inventory before verified deletion")
 					}
 					collection, id := "networks", item.record.IncarnationID
@@ -74,7 +86,7 @@ func TestGoogleNetworkDeletionOperation(t *testing.T) {
 				if req.URL.Path != "/compute/v1/projects/example-project/global/operations" || req.URL.Query().Get("filter") != `(targetId eq 1001)(operationType eq ".*\bdelete\b.*")` || req.URL.Query().Get("fields") != googleInsertionOperationsProjection {
 					t.Fatal("unsafe deletion read")
 				}
-				if len(fake.calls) != 1 || strings.Join(fake.calls[0][:4], " ") != "compute networks delete 1001" {
+				if deletes != 1 {
 					t.Fatal("read before exact single deletion")
 				}
 				rows, status := networkDeletionFixture(), 200
@@ -117,7 +129,6 @@ func TestGoogleNetworkDeletionOperation(t *testing.T) {
 				}
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
-			approvals := 0
 			receipt, err := c.deleteRecordedNetwork(ctx, item, func() error {
 				approvals++
 				if fault == "approval" {
@@ -153,8 +164,8 @@ func TestGoogleNetworkDeletionOperation(t *testing.T) {
 			} else if strings.HasPrefix(fault, "inventory ") {
 				wantInventories = 1
 			}
-			if calls != want || len(fake.calls) != wantLegacy || approvals != 1 || inventories != wantInventories {
-				t.Fatal("retry or fallback", calls, len(fake.calls), approvals)
+			if calls != want || deletes != wantLegacy || len(fake.calls) != 0 || approvals != 1 || inventories != wantInventories {
+				t.Fatal("retry or fallback", calls, deletes, len(fake.calls), approvals)
 			}
 		})
 	}

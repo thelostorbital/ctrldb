@@ -83,20 +83,32 @@ func (client *NetworkClient) createNetworkResource(ctx context.Context, expected
 		return nil, err
 	}
 	started := client.clock().UTC()
-	result, err := client.boundary.Run(ctx, runner.Request{
-		Executable: client.executable, Arguments: expected.createArguments(),
-		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
-		Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
-	})
+	// The transport is selected before dispatch. A configured identity uses the
+	// official client, which waits for the insertion as the command did.
+	var stdout []byte
+	if client.googleIdentity != nil {
+		stdout, err = client.googleNetworkMutate(ctx, googleNetworkInsert, expected, "")
+	} else {
+		var result runner.Result
+		result, err = client.boundary.Run(ctx, runner.Request{
+			Executable: client.executable, Arguments: expected.createArguments(),
+			Environment: append([]runner.EnvironmentVariable(nil), client.environment...),
+			Timeout:     client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit,
+		})
+		if err == nil && result.ExitCode != 0 {
+			err = errGoogleNetworkMutation
+		}
+		stdout = result.Stdout
+	}
 	// gcloud emits a creation notice on stderr even with --verbosity=error.
 	// Never parse or expose that text; only bounded structured stdout and the
 	// independently verified operation establish creation. Failed dispatches
 	// remain ambiguous and are never retried here.
-	if err != nil || result.ExitCode != 0 {
+	if err != nil {
 		return nil, networkMutationError(NetworkFailureProcess, expected.resource.ID+" create", domain.MutationUnknown)
 	}
 	var created []networkCreationWire
-	if err := decodeNetworkProviderJSON(result.Stdout, &created); err != nil || len(created) != 1 {
+	if err := decodeNetworkProviderJSON(stdout, &created); err != nil || len(created) != 1 {
 		return nil, networkMutationError(NetworkFailureUnverified, expected.resource.ID+" creation response", domain.MutationUnknown)
 	}
 	item := created[0]

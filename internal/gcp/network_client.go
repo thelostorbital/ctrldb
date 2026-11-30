@@ -502,7 +502,12 @@ func (client *NetworkClient) create(ctx context.Context, expected expectedNetwor
 	if expected.resource.Kind == bootstrap.ResourceNetwork || expected.resource.Kind == bootstrap.ResourceFirewall || expected.resource.Kind == bootstrap.ResourceSubnetwork || expected.resource.Kind == bootstrap.ResourceRouter {
 		return client.createNetworkResource(ctx, expected, authorizeMutation)
 	}
-	_, err := client.run(ctx, expected.createArguments(), expected.resource.ID+" create")
+	var err error
+	if client.googleIdentity != nil {
+		_, err = client.googleNetworkMutate(ctx, googleNetworkNAT, expected, expected.parentIncarnationID)
+	} else {
+		_, err = client.run(ctx, expected.createArguments(), expected.resource.ID+" create")
+	}
 	if err == nil {
 		return nil, nil
 	}
@@ -514,6 +519,11 @@ func (client *NetworkClient) create(ctx context.Context, expected expectedNetwor
 }
 
 func (client *NetworkClient) run(ctx context.Context, arguments []string, source string) ([]byte, error) {
+	// With a configured identity every read and mutation has its own official
+	// client path; nothing may reach the SDK command.
+	if client.googleIdentity != nil {
+		return nil, networkError(NetworkFailureProcess, source)
+	}
 	result, err := client.boundary.Run(ctx, runner.Request{
 		Executable: client.executable, Arguments: append([]string(nil), arguments...),
 		Environment: append([]runner.EnvironmentVariable(nil), client.environment...),

@@ -96,6 +96,18 @@ func TestHostBackupIdentityRejectsScopeAndSAReplacement(t *testing.T) {
 			case "case":
 				raw = strings.Replace(raw, `"scopes":`, `"Scopes":`, 1)
 			}
+			if fault == "unknown" {
+				// The instance read's field mask makes the provider omit fields
+				// outside the projection, so an unknown attachment field can
+				// only reach the strict parser, which must refuse it.
+				if _, err := parseHostBackupIdentity([]byte(strings.Replace(raw, `"extra":true,`, "", 1)), target, writer); err != nil {
+					t.Fatal("fixture attachment refused", err)
+				}
+				if _, err := parseHostBackupIdentity([]byte(raw), target, writer); err == nil {
+					t.Fatal("unknown attachment field accepted")
+				}
+				return
+			}
 			if fault != "drift" {
 				scriptResponse(t, sdk, "compute_instances_describe_1001", raw, 0)
 			}

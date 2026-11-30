@@ -205,10 +205,12 @@ func TestGoogleEscrowSinksFreshNativeObservation(t *testing.T) {
 				if err != nil || calls != 8 || !got.Matches("operator@example.invalid", desired, fixedClock()) {
 					t.Fatal("native observation incomplete", err, calls)
 				}
-				client.googleIdentity = nil
-				legacy, err := client.ObserveEscrowSinks(context.Background(), "operator@example.invalid", request.Configuration, claims)
-				if err != nil || !reflect.DeepEqual(got.JSON(), legacy.JSON()) || got.SHA256() != legacy.SHA256() {
-					t.Fatal("legacy/native canonical evidence changed", err)
+				// The same provider records served in the SDK's printed form
+				// (through the emulated fixture) give identical evidence.
+				attachGcloudEmulation(t, client, sdk)
+				emulated, err := client.ObserveEscrowSinks(withFreshReads(context.Background()), "operator@example.invalid", request.Configuration, claims)
+				if err != nil || !reflect.DeepEqual(got.JSON(), emulated.JSON()) || got.SHA256() != emulated.SHA256() {
+					t.Fatal("canonical evidence depends on the response form", err)
 				}
 			} else if err == nil || got.SHA256() != "" {
 				t.Fatal("partial/stale evidence accepted", fault, calls)

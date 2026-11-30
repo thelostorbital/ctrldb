@@ -15,83 +15,70 @@ import (
 )
 
 func TestGoogleEscrowSecretAbsence(t *testing.T) {
-	for _, native := range []bool{true, false} {
-		for _, fault := range []string{"empty", "unrelated", "present", "project ID", "foreign", "null", "null row", "malformed", "denied", "canceled"} {
-			t.Run(map[bool]string{true: "native", false: "legacy"}[native]+"/"+fault, func(t *testing.T) {
-				rows := `[]`
-				switch fault {
-				case "unrelated":
-					rows = `[{"name":"projects/123456789/secrets/unrelated-secret"}]`
-				case "present":
-					rows = `[{"name":"projects/123456789/secrets/example-secret"}]`
-				case "project ID":
-					rows = `[{"name":"projects/example-project/secrets/unrelated-secret"}]`
-				case "foreign":
-					rows = `[{"name":"projects/987654321/secrets/unrelated-secret"}]`
-				case "null":
-					rows = `null`
-				case "null row":
-					rows = `[null]`
-				case "malformed":
-					rows = `{`
+	for _, fault := range []string{"empty", "unrelated", "present", "project ID", "foreign", "null", "null row", "malformed", "denied", "canceled"} {
+		t.Run(fault, func(t *testing.T) {
+			rows := `[]`
+			switch fault {
+			case "unrelated":
+				rows = `[{"name":"projects/123456789/secrets/unrelated-secret"}]`
+			case "present":
+				rows = `[{"name":"projects/123456789/secrets/example-secret"}]`
+			case "project ID":
+				rows = `[{"name":"projects/example-project/secrets/unrelated-secret"}]`
+			case "foreign":
+				rows = `[{"name":"projects/987654321/secrets/unrelated-secret"}]`
+			case "null":
+				rows = `null`
+			case "null row":
+				rows = `[null]`
+			case "malformed":
+				rows = `{`
+			}
+			calls := 0
+			reader := googleEscrowSecretReaderFixture(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.Method != "GET" || req.URL.Host != "secretmanager.googleapis.com" || req.URL.Path != "/v1/projects/example-project/secrets" || req.URL.Query().Get("fields") != googleSecretsProjection || req.URL.Query().Get("pageSize") != "100" {
+					t.Fatal("secret scope")
 				}
-				calls := 0
-				reader := googleEscrowSecretReaderFixture(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					calls++
-					if req.Method != "GET" || req.URL.Host != "secretmanager.googleapis.com" || req.URL.Path != "/v1/projects/example-project/secrets" || req.URL.Query().Get("fields") != googleSecretsProjection || req.URL.Query().Get("pageSize") != "100" {
-						t.Fatal("secret scope")
-					}
-					body, status := `{"secrets":[]}`, 200
-					if calls > 1 {
-						body = `{"secrets":` + rows + `}`
-						if fault == "denied" {
-							body, status = `{"error":{"message":"sensitive"}}`, 403
-						}
-					}
-					return inheritedRoleHTTPResponse(req, body, status), nil
-				}))
-				c, _, sdk := googleSnapshotClientFixture(t, reader)
-				if !native {
-					c.googleIdentity = nil
-				}
-				scriptResponseSequence(t, sdk, "secrets_list", `[]`, rows)
-				if fault == "denied" {
-					scriptResponse(t, sdk, "secrets_list.2", "denied", 23)
-				}
-				c.reuseIdentities()
-				p, _ := googleEscrowRoleFixture(t, c)
-				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-				if err := p.escrowSecretAbsent(context.Background(), common, "example-secret"); err != nil {
-					t.Fatal("initial absence", err)
-				}
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				if fault == "canceled" {
-					cancel()
-				}
-				err := p.escrowSecretAbsent(withFreshReads(ctx), common, "example-secret")
-				if (err == nil) != (fault == "empty" || fault == "unrelated") {
-					t.Fatal("absence boundary", err)
-				}
-				want := 2
-				if fault == "canceled" {
-					want = 1
-				}
-				log := strings.Join(providerCommandLog(t, sdk), "\n")
-				if native {
-					if calls != want || strings.Contains(log, "secrets list") {
-						t.Fatal("native fallback/retry", calls, want)
-					}
-				} else if strings.Count(log, "secrets list") != want {
-					t.Fatal("legacy count", log)
-				}
-				for _, verb := range []string{" create ", " update ", " delete ", "versions access", " set-iam-policy "} {
-					if strings.Contains(log, verb) {
-						t.Fatal("absence gained mutation or payload access")
+				body, status := `{"secrets":[]}`, 200
+				if calls > 1 {
+					body = `{"secrets":` + rows + `}`
+					if fault == "denied" {
+						body, status = `{"error":{"message":"sensitive"}}`, 403
 					}
 				}
-			})
-		}
+				return inheritedRoleHTTPResponse(req, body, status), nil
+			}))
+			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c.reuseIdentities()
+			p, _ := googleEscrowRoleFixture(t, c)
+			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+			if err := p.escrowSecretAbsent(context.Background(), common, "example-secret"); err != nil {
+				t.Fatal("initial absence", err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if fault == "canceled" {
+				cancel()
+			}
+			err := p.escrowSecretAbsent(withFreshReads(ctx), common, "example-secret")
+			if (err == nil) != (fault == "empty" || fault == "unrelated") {
+				t.Fatal("absence boundary", err)
+			}
+			want := 2
+			if fault == "canceled" {
+				want = 1
+			}
+			log := strings.Join(providerCommandLog(t, sdk), "\n")
+			if calls != want || strings.Contains(log, "secrets list") {
+				t.Fatal("native fallback/retry", calls, want)
+			}
+			for _, verb := range []string{" create ", " update ", " delete ", "versions access", " set-iam-policy "} {
+				if strings.Contains(log, verb) {
+					t.Fatal("absence gained mutation or payload access")
+				}
+			}
+		})
 	}
 }
 

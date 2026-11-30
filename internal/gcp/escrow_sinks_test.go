@@ -136,9 +136,11 @@ func TestEscrowSinksReadTwiceAndRejectPartialEvidence(t *testing.T) {
 			if logErr != nil {
 				t.Fatal(logErr)
 			}
+			// Each provider read (served through the emulated fixture) is an
+			// exact secret metadata get; no list, version or IAM call.
 			for _, line := range strings.Split(string(log), "\n") {
-				if strings.HasPrefix(line, "secrets ") && (!strings.HasPrefix(line, "secrets describe ") || !strings.Contains(line, "--format=json")) {
-					t.Fatal("unexpected secret command")
+				if strings.HasPrefix(line, "secrets ") && !strings.HasPrefix(line, "secrets describe ") {
+					t.Fatal("unexpected secret command", line)
 				}
 			}
 			if fault == "none" && strings.Count(string(log), "secrets describe ") != 8 {

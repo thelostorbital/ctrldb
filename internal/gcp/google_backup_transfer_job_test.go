@@ -358,32 +358,3 @@ func TestGoogleBackupTransferJobReuseAndFreshness(t *testing.T) {
 	common.projectNumber = "987654321"
 	check(ctx, 7, true)
 }
-
-func TestGoogleBackupTransferJobLegacyParity(t *testing.T) {
-	plan, good, created := backupTransferJobNativeFixture(t)
-	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
-	c, _, sdk := googleSnapshotClientFixture(t, r)
-	base := r.base
-	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Host == "storagetransfer.googleapis.com" {
-			return inheritedRoleHTTPResponse(req, good, 200), nil
-		}
-		return base.RoundTrip(req)
-	})
-	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-	native, err := c.googleBackupTransferJob(context.Background(), common, "ctrldb-example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.googleIdentity = nil
-	scriptResponse(t, sdk, "transfer_jobs_describe_transferJobs_ctrldb-example", good, 0)
-	legacy, err := c.googleBackupTransferJob(context.Background(), common, "ctrldb-example")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, ae := plan.CompareJob(native, created, runTestNow, "DISABLED")
-	b, be := plan.CompareJob(legacy, created, runTestNow, "DISABLED")
-	if ae != nil || be != nil || a != b {
-		t.Fatal("transport changed canonical observation", ae, be)
-	}
-}

@@ -5,9 +5,8 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +19,6 @@ func TestGoogleOriginalBackupBucket(t *testing.T) {
 		for _, fault := range []string{"none", "replacement", "project", "location", "unsafe retention", "alias", "absent", "denied", "quota", "unavailable", "canceled", "missing custody"} {
 			t.Run(class+"/"+fault, func(t *testing.T) {
 				c, sdk := testReadClient(t, "valid", 5*time.Second)
-				legacyTransport(c)
-				if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-					t.Fatal(err)
-				}
 				now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
 				c.clock = func() time.Time { return now }
 				desired, bucket, wire := backupBucketFixture(t, class)
@@ -34,14 +29,18 @@ func TestGoogleOriginalBackupBucket(t *testing.T) {
 				}
 				p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, backup: &deploymentBackupStage{configuration: desired.Configuration, number: desired.ProjectNumber, tagKey: desired.TagKeyID, tagValues: map[string]string{class: desired.TagValueID}, buckets: map[string]control.BucketDescriptor{class: bucket}}, identities: map[string]provisionedIdentityWire{writer: {IAMServiceAccountObservation: desired.Writer}}}
 				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-				scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+bucket.Identity.Name, string(backupBucketJSON(t, wire)), 0)
 				var expected []byte
 				if fault == "none" {
-					var err error
-					expected, err = p.readOriginalBackupBucketUncached(context.Background(), common, class)
+					// The canonical settings digest of the original bucket.
+					request, err := p.denyRequest(class, "")
 					if err != nil {
-						t.Fatal("legacy observation", err)
+						t.Fatal(err)
 					}
+					observed, err := compareBackupBucket(backupBucketJSON(t, wire), request, bucket, now)
+					if err != nil {
+						t.Fatal("original observation", err)
+					}
+					expected, _ = json.Marshal(struct{ Settings string }{observed.SettingsSHA256})
 				}
 				switch fault {
 				case "replacement":

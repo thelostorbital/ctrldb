@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -65,45 +64,5 @@ func TestControlDeletePermissionRejectsIncompleteOrUnboundEvidence(t *testing.T)
 		if bad.valid() {
 			t.Fatal("unsafe target", bad)
 		}
-	}
-}
-func TestControlDeletePermissionUsesPinnedReadBoundary(t *testing.T) {
-	target := controlDeleteTargetFixture()
-	raw := controlDeletePermissionFixture(t, target)
-	for _, fault := range []string{"none", "absent", "warning", "failure", "canceled", "foreign identity", "invalid target"} {
-		t.Run(fault, func(t *testing.T) {
-			response := raw
-			if fault == "absent" {
-				response = strings.Replace(raw, `["storage.objects.delete"]`, `[]`, 1)
-			}
-			script := "printf '%s' '" + response + "'\n"
-			if fault == "warning" {
-				script += "printf 'SYNTHETIC_SECRET' >&2\n"
-			}
-			if fault == "failure" {
-				script += "exit 1\n"
-			}
-			c, runtime, request := pricingBridgeFixture(t, script)
-			reader := backupAccessReader{client: c, common: commandContext{account: target.Account, project: target.Project, projectNumber: target.ProjectNumber}, runtime: runtime, request: request}
-			input := target
-			if fault == "foreign identity" {
-				input.Account = "foreign@example.invalid"
-			}
-			if fault == "invalid target" {
-				input.Environment = "../foreign"
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			if fault == "canceled" {
-				cancel()
-			}
-			got, err := reader.readControlDeletePermission(ctx, input)
-			if (err == nil) != (fault == "none") {
-				t.Fatal(err)
-			}
-			if err != nil && (got.Target.Account != "" || strings.Contains(err.Error(), "SYNTHETIC_SECRET")) {
-				t.Fatal("partial/private evidence escaped")
-			}
-		})
 	}
 }

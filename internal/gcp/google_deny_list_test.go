@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -112,42 +111,28 @@ func TestGoogleDenyListFailureAndCancellation(t *testing.T) {
 }
 
 func TestDenyListAbsenceIsFresh(t *testing.T) {
-	for _, native := range []bool{false, true} {
-		t.Run(map[bool]string{false: "legacy", true: "google"}[native], func(t *testing.T) {
-			present := `{"policies":[{"name":"` + denyPolicyListParent("123456789") + `/wanted-policy"}]}`
-			c, sdk := testReadClient(t, "valid", 5*time.Second)
-			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			scriptResponseSequence(t, sdk, "iam_policies_list", `{}`, present)
-			calls := 0
-			if native {
-				n := inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					calls++
-					raw := `{}`
-					if calls > 1 {
-						raw = present
-					}
-					return inheritedRoleHTTPResponse(req, raw, 200), nil
-				}))
-				c.googleIdentity = n.googleIdentity
-			}
-			c.reuseIdentities()
-			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-			if err := c.verifyBackupDenyPolicyAbsent(context.Background(), common, "wanted-policy"); err != nil {
-				t.Fatal(err)
-			}
-			if err := c.verifyBackupDenyPolicyAbsent(context.Background(), common, "wanted-policy"); err == nil {
-				t.Fatal("cached absence hid existing policy")
-			}
-			log := strings.Join(providerCommandLog(t, sdk), "\n")
-			if native && (calls != 2 || strings.Contains(log, "iam policies list")) {
-				t.Fatal("fallback or cache changed")
-			}
-			if !native && strings.Count(log, "iam policies list") != 2 {
-				t.Fatal("legacy absence reused")
-			}
-		})
+	present := `{"policies":[{"name":"` + denyPolicyListParent("123456789") + `/wanted-policy"}]}`
+	c, sdk := testReadClient(t, "valid", 5*time.Second)
+	calls := 0
+	n := inheritedRoleClient(t, identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		raw := `{}`
+		if calls > 1 {
+			raw = present
+		}
+		return inheritedRoleHTTPResponse(req, raw, 200), nil
+	}))
+	c.googleIdentity = n.googleIdentity
+	c.reuseIdentities()
+	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+	if err := c.verifyBackupDenyPolicyAbsent(context.Background(), common, "wanted-policy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.verifyBackupDenyPolicyAbsent(context.Background(), common, "wanted-policy"); err == nil {
+		t.Fatal("cached absence hid existing policy")
+	}
+	if calls != 2 || strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "iam policies list") {
+		t.Fatal("fallback or cache changed")
 	}
 }
 

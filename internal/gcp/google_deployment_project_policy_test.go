@@ -9,7 +9,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,111 +48,87 @@ func TestGoogleHostBindingPreparationCanonicalAndFresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var baseline []byte
-	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "etag", "binding", "version", "malformed", "denied", "canceled"} {
-			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
-				first := legacy
-				if native {
-					first = api
+	for _, fault := range []string{"none", "etag", "binding", "version", "malformed", "denied", "canceled"} {
+		t.Run(fault, func(t *testing.T) {
+			first := api
+			second := append([]byte(nil), first...)
+			var policy map[string]any
+			if json.Unmarshal(second, &policy) != nil {
+				t.Fatal("policy fixture")
+			}
+			switch fault {
+			case "etag":
+				policy["etag"] = "ACAB"
+			case "binding":
+				policy["bindings"] = append(policy["bindings"].([]any), map[string]any{"role": "roles/browser", "members": []string{"user:new@example.invalid"}})
+			case "version":
+				policy["version"] = 1
+			}
+			if fault == "etag" || fault == "binding" || fault == "version" {
+				second, _ = json.Marshal(policy)
+			}
+			if fault == "malformed" {
+				second = []byte(`{`)
+			}
+			var role string
+			reader := deploymentIdentityReaderFixture(t, "operator@example.com", identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method != "GET" || !strings.HasPrefix(req.URL.Path, "/v1/projects/example-project/roles/") {
+					t.Fatal("original role scope")
 				}
-				second := append([]byte(nil), first...)
-				var policy map[string]any
-				if json.Unmarshal(second, &policy) != nil {
-					t.Fatal("policy fixture")
+				return inheritedRoleHTTPResponse(req, role, 200), nil
+			}))
+			codes := []int{200, 200}
+			if fault == "denied" {
+				codes[1] = 403
+				second = []byte(`{"error":{"message":"sensitive detail"}}`)
+			}
+			calls := projectPolicyResponses(t, reader, projectPolicyBindings, []string{string(first), string(second)}, codes)
+			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			c.reuseIdentities()
+			p, request, roleBody := hostBindingPreparationFixture(t, c)
+			role = roleBody
+			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
+			target := sdkHostAccessTarget{Account: common.account, Project: common.project, Kind: "host-read-binding", RequestID: "11111111-2222-4333-8444-555555555555"}
+			if err := p.prepareHostBinding(context.Background(), common, request, 0, &target); err != nil {
+				t.Fatal("initial preparation", err)
+			}
+			// The prior policy keeps the SDK printer's representation.
+			if !bytes.Equal(target.PriorPolicy, legacy) || !target.valid() {
+				t.Fatal("original representation or target validity")
+			}
+			baseline, _ := json.Marshal(target)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if fault == "canceled" {
+				cancel()
+			}
+			err := p.prepareHostBinding(ctx, common, request, 1, &target)
+			if (err == nil) != (fault == "none") {
+				t.Fatal("fresh preparation decision", err)
+			}
+			if fault == "none" {
+				serialized, _ := json.Marshal(target)
+				if !bytes.Equal(serialized, baseline) {
+					t.Fatal("canonical target changed")
 				}
-				switch fault {
-				case "etag":
-					policy["etag"] = "ACAB"
-				case "binding":
-					policy["bindings"] = append(policy["bindings"].([]any), map[string]any{"role": "roles/browser", "members": []string{"user:new@example.invalid"}})
-				case "version":
-					policy["version"] = 1
+				if len(p.hostAccess.priorPolicy.Bindings) != 45 || len(p.hostAccess.wantedPolicy.Bindings) != 46 || p.hostAccess.wantedPolicy.Version != 3 {
+					t.Fatal("unrelated bindings or version lost")
 				}
-				if fault == "etag" || fault == "binding" || fault == "version" {
-					second, _ = json.Marshal(policy)
+			}
+			log := strings.Join(providerCommandLog(t, sdk), "\n")
+			want := 2
+			if fault == "canceled" {
+				want = 1
+			}
+			if *calls != want || strings.Contains(log, "projects get-iam-policy") {
+				t.Fatal("count or fallback", *calls, want)
+			}
+			for _, verb := range []string{" set-iam-policy ", " create ", " delete "} {
+				if strings.Contains(log, verb) {
+					t.Fatal("preparation mutated")
 				}
-				if fault == "malformed" {
-					second = []byte(`{`)
-				}
-				var role string
-				reader := deploymentIdentityReaderFixture(t, "operator@example.com", identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					if req.Method != "GET" || !strings.HasPrefix(req.URL.Path, "/v1/projects/example-project/roles/") {
-						t.Fatal("original role scope")
-					}
-					return inheritedRoleHTTPResponse(req, role, 200), nil
-				}))
-				codes := []int{200, 200}
-				if fault == "denied" {
-					codes[1] = 403
-					second = []byte(`{"error":{"message":"sensitive detail"}}`)
-				}
-				calls := projectPolicyResponses(t, reader, projectPolicyBindings, []string{string(first), string(second)}, codes)
-				var c *ReadClient
-				var sdk string
-				if native {
-					c, _, sdk = googleSnapshotClientFixture(t, reader)
-				} else {
-					c, sdk = testReadClient(t, "valid", 5*time.Second)
-					if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-						t.Fatal(err)
-					}
-				}
-				c.reuseIdentities()
-				p, request, roleBody := hostBindingPreparationFixture(t, c)
-				role = roleBody
-				scriptResponse(t, sdk, "iam_roles_describe_"+p.hostAccess.roleRequest.RoleID, role, 0)
-				scriptResponseSequence(t, sdk, "projects_get-iam-policy_example-project", string(first), string(second))
-				if fault == "denied" {
-					scriptResponse(t, sdk, "projects_get-iam-policy_example-project.2", `denied`, 23)
-				}
-				common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
-				target := sdkHostAccessTarget{Account: common.account, Project: common.project, Kind: "host-read-binding", RequestID: "11111111-2222-4333-8444-555555555555"}
-				if err := p.prepareHostBinding(context.Background(), common, request, 0, &target); err != nil {
-					t.Fatal("initial preparation", err)
-				}
-				if !bytes.Equal(target.PriorPolicy, legacy) || !target.valid() {
-					t.Fatal("original representation or target validity")
-				}
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				if fault == "canceled" {
-					cancel()
-				}
-				err := p.prepareHostBinding(ctx, common, request, 1, &target)
-				if (err == nil) != (fault == "none") {
-					t.Fatal("fresh preparation decision", err)
-				}
-				if fault == "none" {
-					serialized, _ := json.Marshal(target)
-					if !native {
-						baseline = serialized
-					} else if !bytes.Equal(serialized, baseline) {
-						t.Fatal("canonical target changed")
-					}
-					if len(p.hostAccess.priorPolicy.Bindings) != 45 || len(p.hostAccess.wantedPolicy.Bindings) != 46 || p.hostAccess.wantedPolicy.Version != 3 {
-						t.Fatal("unrelated bindings or version lost")
-					}
-				}
-				log := strings.Join(providerCommandLog(t, sdk), "\n")
-				want := 2
-				if fault == "canceled" {
-					want = 1
-				}
-				if native {
-					if *calls != want || strings.Contains(log, "projects get-iam-policy") {
-						t.Fatal("count or fallback", *calls, want)
-					}
-				} else if strings.Count(log, "projects get-iam-policy") != want {
-					t.Fatal("legacy freshness", log)
-				}
-				for _, verb := range []string{" set-iam-policy ", " create ", " delete "} {
-					if strings.Contains(log, verb) {
-						t.Fatal("preparation mutated")
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 

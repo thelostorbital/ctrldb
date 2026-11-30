@@ -151,10 +151,22 @@ func TestGoogleBackupWriterAccountStopsBeforeUnsafeKeys(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			policy, err := os.ReadFile(filepath.Join(sdk, "responses", "storage_buckets_get-iam-policy_gs:__"+request.HomeBucket.Identity.Name))
+			if err != nil {
+				t.Fatal(err)
+			}
 			base, bucketCalls := c.googleIdentity.base, 0
 			c.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Host != "storage.googleapis.com" {
 					return base.RoundTrip(req)
+				}
+				// The bucket's allow policy is read after its metadata and
+				// before the writer checks.
+				if req.URL.Path == "/storage/v1/b/"+request.HomeBucket.Identity.Name+"/iam" {
+					if req.Method != http.MethodGet || bucketCalls != 1 || calls != 0 || keyCalls != 0 {
+						t.Fatal("bucket policy scope or writer ordering changed")
+					}
+					return inheritedRoleHTTPResponse(req, string(policy), http.StatusOK), nil
 				}
 				bucketCalls++
 				if req.Method != http.MethodGet || req.URL.Path != "/storage/v1/b/"+request.HomeBucket.Identity.Name || req.URL.Query().Get("fields") != bucketMetadataFields() || req.Header.Get("X-Goog-User-Project") != "example-project" || calls != 0 || keyCalls != 0 || bucketCalls != 1 {

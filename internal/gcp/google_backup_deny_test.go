@@ -9,8 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -213,12 +211,10 @@ func TestGoogleBackupDenyHTTPSCancellationAndRedirect(t *testing.T) {
 	}
 }
 
+// The caller reads the provider's exact policy through the official client and
+// never falls back after a provider failure.
 func TestGoogleBackupDenyCallerNeverFallsBack(t *testing.T) {
 	c, sdk := testReadClient(t, "valid", 5*time.Second)
-	legacyTransport(c)
-	if os.Mkdir(filepath.Join(sdk, "responses"), 0700) != nil {
-		t.Fatal("setup")
-	}
 	request := backupDenyFixture(t, BackupHome)
 	request.ProjectNumber = "123456789"
 	request.PolicyID = googleDenyTarget().PolicyID
@@ -227,26 +223,20 @@ func TestGoogleBackupDenyCallerNeverFallsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(backupPolicyResponse(t, policy))
-	scriptResponse(t, sdk, "iam_policies_get_"+request.PolicyID, string(raw), 0)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: request.ProjectNumber}
-	original, err := c.readBackupDenyPolicy(context.Background(), common, request.PolicyID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	r, calls := googleDenyFixture(t, string(raw), 200)
 	c.googleIdentity = r
 	got, err := c.readBackupDenyPolicy(context.Background(), common, request.PolicyID)
-	if err != nil || string(got) != string(original) || *calls != 1 {
+	if err != nil || string(got) != string(raw) || *calls != 1 {
 		t.Fatal("caller projection changed", err)
 	}
 	failed, dispatches := googleDenyFixture(t, `{"error":{"message":"sensitive"}}`, 503)
 	c.googleIdentity = failed
 	got, err = c.readBackupDenyPolicy(context.Background(), common, request.PolicyID)
-	if err == nil || len(got) != 0 || *dispatches != 1 {
-		t.Fatal("provider failure hidden")
+	if err == nil || len(got) != 0 || *dispatches != 1 || strings.Contains(err.Error(), "sensitive") {
+		t.Fatal("provider failure hidden or leaked")
 	}
-	log, err := os.ReadFile(filepath.Join(sdk, "commands.log"))
-	if err != nil || strings.Count(string(log), "iam policies get ") != 1 {
-		t.Fatal("legacy fallback dispatched", err)
+	if strings.Contains(strings.Join(commandLog(t, sdk), "\n"), "iam policies get ") {
+		t.Fatal("legacy fallback dispatched")
 	}
 }

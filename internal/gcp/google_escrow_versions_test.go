@@ -242,9 +242,11 @@ func TestGoogleEscrowVersionsConnected(t *testing.T) {
 					if err != nil || calls != 2*len(request.Versions) {
 						t.Fatal("incomplete native reads", err, calls)
 					}
-					c.googleIdentity = nil
-					legacy, err := observe(context.Background(), "operator@example.invalid", request)
-					if err != nil || !bytes.Equal(got.JSON(), legacy.JSON()) || got.SHA256() != legacy.SHA256() {
+					// The same provider records served in the SDK's printed
+					// form (through the emulated fixture) give identical evidence.
+					attachGcloudEmulation(t, c, sdk)
+					emulated, err := observe(withFreshReads(context.Background()), "operator@example.invalid", request)
+					if err != nil || !bytes.Equal(got.JSON(), emulated.JSON()) || got.SHA256() != emulated.SHA256() {
 						t.Fatal("canonical evidence differs", err)
 					}
 				} else if err == nil || got.SHA256() != "" {

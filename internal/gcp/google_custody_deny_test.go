@@ -22,7 +22,6 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 	for _, fault := range []string{"none", "home replacement", "dr replacement", "home denied", "dr denied", "missing rules", "bucket replacement", "IAM drift", "tag class", "missing binding", "expired", "canceled", "missing custody"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 5*time.Second)
-			legacyTransport(c)
 			if os.Mkdir(filepath.Join(sdk, "responses"), 0700) != nil {
 				t.Fatal("setup")
 			}
@@ -36,6 +35,7 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 			records := map[string]string{}
 			bindings := map[string]any{}
 			policyClass := map[string]string{}
+			bucketPolicies := map[string]string{}
 			for i, class := range []string{BackupHome, BackupDR} {
 				desired, err := p.denyRequest(class, "")
 				if err != nil {
@@ -46,8 +46,7 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 					bucket, wire = db, dw
 				}
 				wire["projectNumber"] = "123456789"
-				scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+bucket.Identity.Name, string(backupBucketJSON(t, wire)), 0)
-				scriptResponse(t, sdk, "storage_buckets_get-iam-policy_gs:__"+bucket.Identity.Name, string(backupBucketJSON(t, backupIAMFixture(desired))), 0)
+				bucketPolicies["/storage/v1/b/"+bucket.Identity.Name+"/iam"] = string(backupBucketJSON(t, backupIAMFixture(desired)))
 				policy, err := RenderBackupDenyPolicy(desired)
 				if err != nil {
 					t.Fatal(err)
@@ -55,7 +54,6 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 				body := backupPolicyResponse(t, policy)
 				body["uid"] = p.backup.deny[class]
 				raw := string(backupBucketJSON(t, body))
-				scriptResponse(t, sdk, "iam_policies_get_"+desired.PolicyID, raw, 0)
 				records["/v2/"+policy.Name()] = raw
 				policyClass["/v2/"+policy.Name()] = class
 				backupTagResponses(t, sdk, desired, "none")
@@ -68,21 +66,22 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 				}
 				parent := "//storage.googleapis.com/projects/_/buckets/" + bucket.Identity.Name
 				rows := []map[string]string{{"name": "tagBindings/" + url.PathEscape(parent) + "/" + desired.TagValueID, "parent": parent, "tagValue": desired.TagValueID}}
-				encoded, _ := json.Marshal(rows)
-				scriptParentResponse(t, sdk, "resource-manager_tags_bindings_list", parent, string(encoded))
 				bindings[parent] = rows
 			}
-			before, err := session.observeCustody(context.Background())
-			if err != nil || before.digest == "" {
-				t.Fatal("legacy baseline rejected", err)
-			}
-			p.checks = dependencyChecks{}
+			// Faults apply only after the unfaulted baseline observation.
+			armed := false
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			base := r.base
 			policyCalls := 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if policy, ok := bucketPolicies[req.URL.Path]; ok && req.URL.Host == "storage.googleapis.com" && req.Method == "GET" {
+					if armed && fault == "IAM drift" && req.URL.Path == "/storage/v1/b/"+hb.Identity.Name+"/iam" {
+						policy = strings.Replace(policy, `"CAE="`, `"CAI="`, 1)
+					}
+					return inheritedRoleHTTPResponse(req, policy, 200), nil
+				}
 				if req.URL.Host == "storage.googleapis.com" {
 					if req.Method != "GET" || req.URL.Query().Get("fields") != bucketMetadataFields() {
 						t.Fatal("unbound bucket read")
@@ -98,6 +97,16 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 				}
 				raw, ok := records[req.URL.Path]
 				status := 200
+				if !armed {
+					if !ok && req.URL.Path == "/v3/tagBindings" {
+						encoded, _ := json.Marshal(map[string]any{"tagBindings": bindings[req.URL.Query().Get("parent")]})
+						raw, ok = string(encoded), true
+					}
+					if !ok {
+						return base.RoundTrip(req)
+					}
+					return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
+				}
 				if req.URL.Host == "iam.googleapis.com" {
 					policyCalls++
 					class := policyClass[req.URL.Path]
@@ -143,14 +152,15 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw)), Request: req}, nil
 			})
 			c.googleIdentity = r
+			before, err := session.observeCustody(context.Background())
+			if err != nil || before.digest == "" || policyCalls != 0 {
+				t.Fatal("unfaulted baseline rejected", err)
+			}
+			p.checks = dependencyChecks{}
+			armed = true
 			switch fault {
 			case "bucket replacement":
 				hw["generation"] = "1234567890123457"
-				scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+hb.Identity.Name, string(backupBucketJSON(t, hw)), 0)
-			case "IAM drift":
-				wire := backupIAMFixture(home)
-				wire["etag"] = "CAI="
-				scriptResponse(t, sdk, "storage_buckets_get-iam-policy_gs:__"+hb.Identity.Name, string(backupBucketJSON(t, wire)), 0)
 			case "missing custody":
 				delete(p.backup.deny, BackupDR)
 			}
@@ -171,7 +181,7 @@ func TestGoogleCustodyDenyPreservesDigestAndSafetyChecks(t *testing.T) {
 				t.Fatal("policy retried")
 			}
 			log := strings.Join(commandLog(t, sdk), "\n")
-			if strings.Count(log, "iam policies get ") != 2 || strings.Count(log, "storage buckets describe ") != 2 {
+			if strings.Contains(log, "iam policies get ") || strings.Contains(log, "storage buckets") || strings.Contains(log, "resource-manager tags") {
 				t.Fatal("legacy policy fallback")
 			}
 			for _, verb := range []string{" create ", " update ", " delete ", " set-iam-policy "} {

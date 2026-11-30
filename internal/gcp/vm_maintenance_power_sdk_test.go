@@ -35,7 +35,8 @@ func maintenancePowerSDKReply(t *testing.T, s *storageFactorySDKState, raw []byt
 		t.Fatal("repeated or out of order maintenance power action")
 	}
 	key := "compute_instances_describe_" + target.InstanceID
-	projection := "--format=json(" + instancePowerProjection + ")"
+	// The emulated read carries the official request's fields mask.
+	projection := "--format=json(" + googleInstancePower.fields() + ")"
 	powerKey := key + "." + backupHash([]byte(projection))
 	vmRaw, err := os.ReadFile(filepath.Join(s.SDK, "responses", powerKey))
 	var vm map[string]any
@@ -84,7 +85,7 @@ func installMaintenancePowerSDK(t *testing.T, path string, expected instancePowe
 	}
 	vm["deletionProtection"] = true
 	vm["machineType"] = "https://www.googleapis.com/compute/v1/projects/" + h.Project + "/zones/" + h.Zone + "/machineTypes/" + expected.machineType
-	projection := "--format=json(" + instancePowerProjection + ")"
+	projection := "--format=json(" + googleInstancePower.fields() + ")"
 	scriptResponse(t, state.SDK, key+"."+backupHash([]byte(projection)), string(growthSourceJSON(t, vm)), 0)
 	state.MaintenancePower = &maintenancePowerSDKFixture{Target: sdkInstancePowerIDTarget{
 		Account: h.Account, Project: h.Project, Zone: h.Zone, InstanceID: h.Instance.ID}}

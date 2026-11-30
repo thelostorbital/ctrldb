@@ -5,151 +5,126 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestGoogleSubmittedDiskReadback(t *testing.T) {
-	var baselineDisk, baselineOperation []byte
-	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "zero", "request", "replacement", "attached", "pending", "changed", "canceled", "expired", "unknown", "duplicate", "malformed", "denied"} {
-			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
-				a, op, disk := diskInsertionFixture(t)
-				reader, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", a.Account), identityProjectFixture, 200)
-				var c *ReadClient
-				var sdk string
-				if native {
-					c, _, sdk = googleSnapshotClientFixture(t, reader)
-				} else {
-					c, sdk = testReadClient(t, "valid", 30*time.Second)
-					if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-						t.Fatal(err)
-					}
-				}
-				raw := strings.Replace(op, `"id":"3001"`, `"kind":"compute#operation","id":"3001"`, 1)
-				target := sdkDiskInsertTarget{Account: a.Account, Project: a.Request.Project, Zone: a.Request.Zone, RequestID: a.RequestID, Body: a.Request.Body}
-				s, err := parseDiskSubmission([]byte(raw), target, a.DispatchedAt, fixedClock())
-				if err != nil {
-					t.Fatal(err)
-				}
-				initial := disk
-				switch fault {
-				case "unknown":
-					initial = strings.TrimSuffix(initial, "}") + `,"unexpected":true}`
-				case "duplicate":
-					initial = strings.TrimSuffix(initial, "}") + `,"id":"2001"}`
-				case "malformed":
-					initial = `{`
-				case "zero":
-					s = diskSubmission{}
-				case "request":
-					a.Request.Project = "foreign-project"
-				case "replacement":
-					initial = strings.Replace(initial, `"id":"2001"`, `"id":"2999"`, 1)
-				case "attached":
-					initial = strings.Replace(initial, `"id":"2001"`, `"users":["foreign-instance"],"id":"2001"`, 1)
-				case "pending":
-					op = strings.Replace(op, `"status":"DONE"`, `"status":"RUNNING"`, 1)
-				case "changed":
-					disk = strings.Replace(disk, `"https://www.googleapis.com/compute/v1/`, `"https://compute.googleapis.com/compute/v1/`, 1)
-				case "expired":
-					calls := 0
-					c.clock = func() time.Time {
-						calls++
-						if calls > 3 {
-							return fixedClock().Add(time.Hour)
-						}
-						return fixedClock()
-					}
-				}
-				calls, base := 0, reader.base
-				reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					if req.URL.Host != "compute.googleapis.com" {
-						return base.RoundTrip(req)
-					}
-					if strings.Contains(req.URL.Path, "/operations/") {
-						if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/operations/operation-example" || req.URL.Query().Get("fields") != diskInsertionProjection || len(req.URL.Query()) != 1 {
-							t.Fatal("original operation request scope")
-						}
-						return inheritedRoleHTTPResponse(req, op, 200), nil
-					}
+	for _, fault := range []string{"none", "zero", "request", "replacement", "attached", "pending", "changed", "canceled", "expired", "unknown", "duplicate", "malformed", "denied"} {
+		t.Run("google/"+fault, func(t *testing.T) {
+			a, op, disk := diskInsertionFixture(t)
+			reader, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", a.Account), identityProjectFixture, 200)
+			c, _, sdk := googleSnapshotClientFixture(t, reader)
+			raw := strings.Replace(op, `"id":"3001"`, `"kind":"compute#operation","id":"3001"`, 1)
+			target := sdkDiskInsertTarget{Account: a.Account, Project: a.Request.Project, Zone: a.Request.Zone, RequestID: a.RequestID, Body: a.Request.Body}
+			s, err := parseDiskSubmission([]byte(raw), target, a.DispatchedAt, fixedClock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			initial := disk
+			switch fault {
+			case "unknown":
+				initial = strings.TrimSuffix(initial, "}") + `,"unexpected":true}`
+			case "duplicate":
+				initial = strings.TrimSuffix(initial, "}") + `,"id":"2001"}`
+			case "malformed":
+				initial = `{`
+			case "zero":
+				s = diskSubmission{}
+			case "request":
+				a.Request.Project = "foreign-project"
+			case "replacement":
+				initial = strings.Replace(initial, `"id":"2001"`, `"id":"2999"`, 1)
+			case "attached":
+				initial = strings.Replace(initial, `"id":"2001"`, `"users":["foreign-instance"],"id":"2001"`, 1)
+			case "pending":
+				op = strings.Replace(op, `"status":"DONE"`, `"status":"RUNNING"`, 1)
+			case "changed":
+				disk = strings.Replace(disk, `"https://www.googleapis.com/compute/v1/`, `"https://compute.googleapis.com/compute/v1/`, 1)
+			case "expired":
+				calls := 0
+				c.clock = func() time.Time {
 					calls++
-					if calls > 3 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/disks/2001" || req.URL.Query().Get("fields") != provisionedDiskProjection || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" {
-						t.Fatal("original disk request scope")
+					if calls > 3 {
+						return fixedClock().Add(time.Hour)
 					}
-					body, status := initial, 200
-					if calls > 1 {
-						body = disk
-					}
-					if fault == "denied" {
-						body, status = `{"error":{"message":"sensitive detail"}}`, 403
-					}
-					return inheritedRoleHTTPResponse(req, body, status), nil
-				})
-				if !native {
-					scriptResponseSequence(t, sdk, "compute_disks_describe_2001", initial, disk, disk)
-					if fault == "denied" {
-						scriptResponse(t, sdk, "compute_disks_describe_2001.1", "denied", 23)
-					}
+					return fixedClock()
 				}
-
-				scriptResponse(t, sdk, "compute_operations_describe_operation-example", op, 0)
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				if fault == "canceled" {
-					cancel()
+			}
+			calls, base := 0, reader.base
+			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "compute.googleapis.com" {
+					return base.RoundTrip(req)
 				}
-				beforeCommands := len(commandLog(t, sdk))
-				got, err := c.observeSubmittedDisk(ctx, s, a.Request)
-				if fault == "none" {
-					if err != nil || got.observedAt.IsZero() || !got.disk.Matches(a.Account, a.Request, a.Disk, fixedClock()) {
-						t.Fatal("missing completed original readback", err)
+				if strings.Contains(req.URL.Path, "/operations/") {
+					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/operations/operation-example" || req.URL.Query().Get("fields") != diskInsertionProjection || len(req.URL.Query()) != 1 {
+						t.Fatal("original operation request scope")
 					}
-					if !native {
-						baselineDisk, baselineOperation = got.disk.JSON(), bytes.Clone(got.operation)
-					} else if !bytes.Equal(baselineDisk, got.disk.JSON()) || !bytes.Equal(baselineOperation, got.operation) {
-						t.Fatal("transport changed canonical disk or operation proof")
-					}
-				} else if err == nil || !got.observedAt.IsZero() {
-					t.Fatal("unsafe completion", fault)
+					return inheritedRoleHTTPResponse(req, op, 200), nil
 				}
-				if native {
-					want := 1
-					if fault == "none" || fault == "changed" || fault == "expired" {
-						want = 3
-					}
-					if fault == "zero" || fault == "request" || fault == "canceled" {
-						want = 0
-					}
-					if calls != want {
-						t.Fatal("native dispatch or fallback", calls, want)
-					}
+				calls++
+				if calls > 3 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/zones/us-central1-a/disks/2001" || req.URL.Query().Get("fields") != provisionedDiskProjection || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" {
+					t.Fatal("original disk request scope")
 				}
-				if err != nil && strings.Contains(err.Error(), "sensitive") {
-					t.Fatal("provider details leaked")
+				body, status := initial, 200
+				if calls > 1 {
+					body = disk
 				}
-				log := commandLog(t, sdk)[beforeCommands:]
-				if (fault == "zero" || fault == "request" || fault == "canceled") && len(log) != 0 {
-					t.Fatal("invalid input reached provider", log)
+				if fault == "denied" {
+					body, status = `{"error":{"message":"sensitive detail"}}`, 403
 				}
-				for _, line := range log {
-					if native && (strings.Contains(line, "disks describe") || strings.Contains(line, "operations describe")) {
-						t.Fatal("legacy disk fallback", line)
-					}
-					if strings.Contains(line, "disks describe") && !strings.Contains(line, "disks describe 2001 ") {
-						t.Fatal("name fallback", line)
-					}
-					if strings.Contains(line, "operations list") || strings.Contains(line, " create ") || strings.Contains(line, " delete ") {
-						t.Fatal("unexpected search/mutation", line)
-					}
-				}
+				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
-		}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if fault == "canceled" {
+				cancel()
+			}
+			beforeCommands := len(commandLog(t, sdk))
+			got, err := c.observeSubmittedDisk(ctx, s, a.Request)
+			if fault == "none" {
+				if err != nil || got.observedAt.IsZero() || !got.disk.Matches(a.Account, a.Request, a.Disk, fixedClock()) {
+					t.Fatal("missing completed original readback", err)
+				}
+				if !json.Valid(got.disk.JSON()) || !json.Valid(got.operation) || bytes.Contains(got.operation, []byte("sensitive")) {
+					t.Fatal("canonical disk or operation proof missing")
+				}
+			} else if err == nil || !got.observedAt.IsZero() {
+				t.Fatal("unsafe completion", fault)
+			}
+			want := 1
+			if fault == "none" || fault == "changed" || fault == "expired" {
+				want = 3
+			}
+			if fault == "zero" || fault == "request" || fault == "canceled" {
+				want = 0
+			}
+			if calls != want {
+				t.Fatal("native dispatch or fallback", calls, want)
+			}
+			if err != nil && strings.Contains(err.Error(), "sensitive") {
+				t.Fatal("provider details leaked")
+			}
+			log := commandLog(t, sdk)[beforeCommands:]
+			if (fault == "zero" || fault == "request" || fault == "canceled") && len(log) != 0 {
+				t.Fatal("invalid input reached provider", log)
+			}
+			for _, line := range log {
+				if strings.Contains(line, "disks describe") || strings.Contains(line, "operations describe") {
+					t.Fatal("process disk fallback", line)
+				}
+				if strings.Contains(line, "disks describe") && !strings.Contains(line, "disks describe 2001 ") {
+					t.Fatal("name fallback", line)
+				}
+				if strings.Contains(line, "operations list") || strings.Contains(line, " create ") || strings.Contains(line, " delete ") {
+					t.Fatal("unexpected search/mutation", line)
+				}
+			}
+		})
 	}
 }
 

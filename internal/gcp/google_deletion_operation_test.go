@@ -14,7 +14,7 @@ import (
 
 func TestGoogleInstanceDeletionOperationPolling(t *testing.T) {
 	target, completed, dispatched, received := instanceDeletionFixture(t)
-	for _, fault := range []string{"none", "legacy", "first denied", "denied", "absent", "quota", "unavailable", "id", "target", "request", "zone", "insert time", "start time", "unknown", "duplicate", "null", "malformed", "provider error", "oversized", "canceled", "expired", "backward", "initial canceled", "initial expired", "project", "unbounded", "interval", "submission"} {
+	for _, fault := range []string{"none", "first denied", "denied", "absent", "quota", "unavailable", "id", "target", "request", "zone", "insert time", "start time", "unknown", "duplicate", "null", "malformed", "provider error", "oversized", "canceled", "expired", "backward", "initial canceled", "initial expired", "project", "unbounded", "interval", "submission"} {
 		t.Run(fault, func(t *testing.T) {
 			var fields map[string]any
 			if json.Unmarshal(completed, &fields) != nil {
@@ -32,11 +32,6 @@ func TestGoogleInstanceDeletionOperationPolling(t *testing.T) {
 
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
 			c, _, sdk := googleSnapshotClientFixture(t, r)
-			if fault == "legacy" {
-				c.googleIdentity = nil
-				installIdentitySnapshotSDK(t, c, sdk, "none")
-				scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example", string(initial), string(done))
-			}
 			c.reuseIdentities()
 			at := received
 			c.clock = func() time.Time { return at }
@@ -124,17 +119,13 @@ func TestGoogleInstanceDeletionOperationPolling(t *testing.T) {
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
 			got, err := c.waitOriginalInstanceDeletionOperation(ctx, submitted, project, until, interval)
-			if fault == "none" || fault == "legacy" {
-				expected := done
-				if fault == "none" {
-					var b bytes.Buffer
-					if json.Indent(&b, done, "", "  ") != nil {
-						t.Fatal("fixture")
-					}
-					b.WriteByte('\n')
-					expected = b.Bytes()
+			if fault == "none" {
+				var b bytes.Buffer
+				if json.Indent(&b, done, "", "  ") != nil {
+					t.Fatal("fixture")
 				}
-				if err != nil || !bytes.Equal(got, expected) {
+				b.WriteByte('\n')
+				if err != nil || !bytes.Equal(got, b.Bytes()) {
 					t.Fatal("original completed operation bytes", err)
 				}
 			} else if err == nil || len(got) != 0 || strings.Contains(err.Error(), "sensitive") {
@@ -144,19 +135,15 @@ func TestGoogleInstanceDeletionOperationPolling(t *testing.T) {
 			if fault == "first denied" {
 				want = 1
 			}
-			if fault == "initial canceled" || fault == "initial expired" || fault == "project" || fault == "unbounded" || fault == "interval" || fault == "submission" || fault == "legacy" {
+			if fault == "initial canceled" || fault == "initial expired" || fault == "project" || fault == "unbounded" || fault == "interval" || fault == "submission" {
 				want = 0
 			}
 			if calls != want {
 				t.Fatal("poll reused, retried or bypassed precondition", calls, want)
 			}
 			log := strings.Join(providerCommandLog(t, sdk), "\n")
-			if fault == "legacy" {
-				if strings.Count(log, "operations describe operation-example") != 2 {
-					t.Fatal("legacy poll freshness")
-				}
-			} else if strings.Contains(log, "compute operations") {
-				t.Fatal("legacy fallback")
+			if strings.Contains(log, "compute operations") {
+				t.Fatal("process fallback")
 			}
 			if strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("poll mutation")
@@ -167,7 +154,7 @@ func TestGoogleInstanceDeletionOperationPolling(t *testing.T) {
 
 func TestGoogleDiskDeletionOperationPolling(t *testing.T) {
 	target, completed, dispatched, received := diskDeletionFixture(t)
-	for _, fault := range []string{"none", "legacy", "first denied", "denied", "absent", "quota", "unavailable", "id", "target", "request", "zone", "insert time", "start time", "unknown", "duplicate", "null", "malformed", "provider error", "oversized", "canceled", "expired", "backward", "initial canceled", "initial expired", "project", "unbounded", "interval", "submission"} {
+	for _, fault := range []string{"none", "first denied", "denied", "absent", "quota", "unavailable", "id", "target", "request", "zone", "insert time", "start time", "unknown", "duplicate", "null", "malformed", "provider error", "oversized", "canceled", "expired", "backward", "initial canceled", "initial expired", "project", "unbounded", "interval", "submission"} {
 		t.Run(fault, func(t *testing.T) {
 			var fields map[string]any
 			if json.Unmarshal(completed, &fields) != nil {
@@ -185,11 +172,6 @@ func TestGoogleDiskDeletionOperationPolling(t *testing.T) {
 
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
 			c, _, sdk := googleSnapshotClientFixture(t, r)
-			if fault == "legacy" {
-				c.googleIdentity = nil
-				installIdentitySnapshotSDK(t, c, sdk, "none")
-				scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example", string(initial), string(done))
-			}
 			c.reuseIdentities()
 			at := received
 			c.clock = func() time.Time { return at }
@@ -277,17 +259,13 @@ func TestGoogleDiskDeletionOperationPolling(t *testing.T) {
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
 			got, err := c.waitOriginalDiskDeletionOperation(ctx, submitted, project, until, interval)
-			if fault == "none" || fault == "legacy" {
-				expected := done
-				if fault == "none" {
-					var b bytes.Buffer
-					if json.Indent(&b, done, "", "  ") != nil {
-						t.Fatal("fixture")
-					}
-					b.WriteByte('\n')
-					expected = b.Bytes()
+			if fault == "none" {
+				var b bytes.Buffer
+				if json.Indent(&b, done, "", "  ") != nil {
+					t.Fatal("fixture")
 				}
-				if err != nil || !bytes.Equal(got, expected) {
+				b.WriteByte('\n')
+				if err != nil || !bytes.Equal(got, b.Bytes()) {
 					t.Fatal("original completed operation bytes", err)
 				}
 			} else if err == nil || len(got) != 0 || strings.Contains(err.Error(), "sensitive") {
@@ -297,19 +275,15 @@ func TestGoogleDiskDeletionOperationPolling(t *testing.T) {
 			if fault == "first denied" {
 				want = 1
 			}
-			if fault == "initial canceled" || fault == "initial expired" || fault == "project" || fault == "unbounded" || fault == "interval" || fault == "submission" || fault == "legacy" {
+			if fault == "initial canceled" || fault == "initial expired" || fault == "project" || fault == "unbounded" || fault == "interval" || fault == "submission" {
 				want = 0
 			}
 			if calls != want {
 				t.Fatal("poll reused, retried or bypassed precondition", calls, want)
 			}
 			log := strings.Join(providerCommandLog(t, sdk), "\n")
-			if fault == "legacy" {
-				if strings.Count(log, "operations describe operation-example") != 2 {
-					t.Fatal("legacy poll freshness")
-				}
-			} else if strings.Contains(log, "compute operations") {
-				t.Fatal("legacy fallback")
+			if strings.Contains(log, "compute operations") {
+				t.Fatal("process fallback")
 			}
 			if strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("poll mutation")

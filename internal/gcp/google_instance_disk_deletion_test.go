@@ -18,7 +18,7 @@ func TestGoogleInstanceDiskDeletionReadback(t *testing.T) {
 		calls, retained int
 		success         bool
 	}{
-		{"none", 4, 15, true}, {"legacy", 0, 15, true}, {"other zone", 4, 15, true},
+		{"none", 4, 15, true}, {"other zone", 4, 15, true},
 		{"VM replacement", 1, 0, false}, {"VM denied", 1, 0, false}, {"VM partial", 1, 0, false},
 		{"boot retained", 2, 1, false}, {"data retained", 2, 1, false}, {"data replacement", 2, 1, false}, {"disk denied", 2, 1, false}, {"disk partial", 2, 1, false},
 		{"second VM replacement", 3, 3, false}, {"second disk replacement", 4, 7, false}, {"late denied", 4, 7, false},
@@ -57,12 +57,6 @@ func TestGoogleInstanceDiskDeletionReadback(t *testing.T) {
 				until = vm.observedAt.Add(16 * time.Minute)
 			case "interval":
 				interval = 2 * time.Second
-			}
-			if tc.name == "legacy" {
-				c.googleIdentity = nil
-				installIdentitySnapshotSDK(t, c, sdk, "none")
-				scriptResponseSequence(t, sdk, "compute_instances_list", "[]\n", "[]\n")
-				scriptResponseSequence(t, sdk, "compute_disks_list", "[]\n", "[]\n")
 			}
 			base, calls := r.base, 0
 			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -168,12 +162,8 @@ func TestGoogleInstanceDiskDeletionReadback(t *testing.T) {
 				}
 			}
 			log := strings.Join(providerCommandLog(t, sdk), "\n")
-			if tc.name == "legacy" {
-				if strings.Count(log, "instances list") != 2 || strings.Count(log, "disks list") != 2 {
-					t.Fatal("legacy freshness")
-				}
-			} else if strings.Contains(log, "instances list") || strings.Contains(log, "disks list") {
-				t.Fatal("legacy fallback")
+			if strings.Contains(log, "instances list") || strings.Contains(log, "disks list") {
+				t.Fatal("process fallback")
 			}
 			if strings.Contains(log, " create ") || strings.Contains(log, " delete ") || strings.Contains(log, " insert ") {
 				t.Fatal("readback mutation")

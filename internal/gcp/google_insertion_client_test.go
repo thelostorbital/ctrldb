@@ -35,6 +35,11 @@ func TestGoogleInsertionClientAmbiguity(t *testing.T) {
 				if req.URL.Host != "compute.googleapis.com" {
 					return base.RoundTrip(req)
 				}
+				// The one insertion reaches the scripted network fake through the
+				// official client; reads below stay scripted per fault.
+				if res, ok := simulateNativeNetworkWrite(t, req, fake); ok {
+					return res, nil
+				}
 				if strings.HasSuffix(req.URL.Path, "/routes") {
 					if insertions == 0 {
 						return inheritedRoleHTTPResponse(req, `{"items":[]}`, 200), nil

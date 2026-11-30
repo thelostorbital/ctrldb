@@ -5,6 +5,7 @@ package gcp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -20,163 +21,145 @@ import (
 
 func TestGoogleSubmittedInstanceReadback(t *testing.T) {
 	original, originalRequest, originalVM, originalOperation, observedAt := instanceReadbackFixture(t)
-	var legacy instanceInsertionObservation
-	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "replacement", "unknown", "duplicate", "external IPv6", "denied", "operation drift", "wrong request", "canceled", "operation first denied", "operation denied", "operation malformed", "operation canceled", "operation expired"} {
-			if !native && (fault == "operation canceled" || fault == "operation expired") {
-				continue
+	// The "none" case runs first and records the original operation evidence
+	// every later case must retain.
+	var baseline instanceInsertionObservation
+	for _, fault := range []string{"none", "replacement", "unknown", "duplicate", "external IPv6", "denied", "operation drift", "wrong request", "canceled", "operation first denied", "operation denied", "operation malformed", "operation canceled", "operation expired"} {
+		t.Run("google/"+fault, func(t *testing.T) {
+			s, request, now := original, originalRequest, observedAt
+			s.response, s.target.Body = bytes.Clone(original.response), bytes.Clone(original.target.Body)
+			request.Body = bytes.Clone(originalRequest.Body)
+			vm, op := bytes.Clone(originalVM), bytes.Clone(originalOperation)
+			c, sdk := testReadClient(t, "valid", 30*time.Second)
+			if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
+				t.Fatal(err)
 			}
-			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
-				s, request, now := original, originalRequest, observedAt
-				s.response, s.target.Body = bytes.Clone(original.response), bytes.Clone(original.target.Body)
-				request.Body = bytes.Clone(originalRequest.Body)
-				vm, op := bytes.Clone(originalVM), bytes.Clone(originalOperation)
-				c, sdk := testReadClient(t, "valid", 30*time.Second)
-				if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-					t.Fatal(err)
+			c.clock = func() time.Time { return now }
+			c.reuseIdentities()
+			changed := string(vm)
+			switch fault {
+			case "replacement":
+				changed = strings.Replace(changed, `"id":"4001"`, `"id":"4002"`, 1)
+			case "unknown":
+				changed = strings.TrimSuffix(changed, "}") + `,"unexpected":true}`
+			case "duplicate":
+				changed = strings.TrimSuffix(changed, "}") + `,"id":"4001"}`
+			case "external IPv6":
+				changed = strings.Replace(changed, `"networkInterfaces":[{`, `"networkInterfaces":[{"ipv6AccessConfigs":[{"externalIpv6":"2001:db8::1"}],`, 1)
+			}
+			if (fault == "replacement" || fault == "external IPv6") && changed == string(vm) {
+				t.Fatal("fixture did not change")
+			}
+			secondOp := string(op)
+			if fault == "operation drift" {
+				secondOp = strings.Replace(secondOp, `"id":"3001"`, `"id":"3002"`, 1)
+			}
+			if fault == "operation malformed" {
+				secondOp = `{`
+			}
+			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls, operations, base := 0, 0, r.base
+			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "compute.googleapis.com" {
+					return base.RoundTrip(req)
 				}
-				c.clock = func() time.Time { return now }
-				c.reuseIdentities()
-				changed := string(vm)
-				switch fault {
-				case "replacement":
-					changed = strings.Replace(changed, `"id":"4001"`, `"id":"4002"`, 1)
-				case "unknown":
-					changed = strings.TrimSuffix(changed, "}") + `,"unexpected":true}`
-				case "duplicate":
-					changed = strings.TrimSuffix(changed, "}") + `,"id":"4001"}`
-				case "external IPv6":
-					changed = strings.Replace(changed, `"networkInterfaces":[{`, `"networkInterfaces":[{"ipv6AccessConfigs":[{"externalIpv6":"2001:db8::1"}],`, 1)
-				}
-				if (fault == "replacement" || fault == "external IPv6") && changed == string(vm) {
-					t.Fatal("fixture did not change")
-				}
-				scriptResponseSequence(t, sdk, "compute_instances_describe_"+s.instanceID, string(vm), changed)
-				if !native && fault == "denied" {
-					scriptResponse(t, sdk, "compute_instances_describe_"+s.instanceID+".2", "sensitive detail", 23)
-				}
-				secondOp := string(op)
-				if fault == "operation drift" {
-					secondOp = strings.Replace(secondOp, `"id":"3001"`, `"id":"3002"`, 1)
-				}
-				if fault == "operation malformed" {
-					secondOp = `{`
-				}
-				scriptResponseSequence(t, sdk, "compute_operations_describe_"+s.operationName, string(op), secondOp)
-				if !native && fault == "operation denied" {
-					scriptResponse(t, sdk, "compute_operations_describe_"+s.operationName+".2", "sensitive detail", 23)
-				}
-				if !native && fault == "operation first denied" {
-					scriptResponse(t, sdk, "compute_operations_describe_"+s.operationName+".1", "sensitive detail", 23)
-				}
-				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				calls, operations, base := 0, 0, r.base
-				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					if req.URL.Host != "compute.googleapis.com" {
-						return base.RoundTrip(req)
+				if strings.Contains(req.URL.Path, "/operations/") {
+					operations++
+					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.target.Project+"/zones/"+s.target.Zone+"/operations/"+s.operationName || req.URL.Query().Get("fields") != instanceOperationProjection || len(req.URL.Query()) != 1 || operations != calls || operations > 2 {
+						t.Fatal("operation scope/order/retry")
 					}
-					if strings.Contains(req.URL.Path, "/operations/") {
-						operations++
-						if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.target.Project+"/zones/"+s.target.Zone+"/operations/"+s.operationName || req.URL.Query().Get("fields") != instanceOperationProjection || len(req.URL.Query()) != 1 || operations != calls || operations > 2 {
-							t.Fatal("operation scope/order/retry")
-						}
-						raw, status := string(op), 200
-						if operations == 2 {
-							raw = secondOp
-							switch fault {
-							case "operation denied":
-								status = 403
-							case "operation canceled":
-								cancel()
-							case "operation expired":
-								now = now.Add(time.Hour)
-							}
-						}
-						if fault == "operation first denied" {
+					raw, status := string(op), 200
+					if operations == 2 {
+						raw = secondOp
+						switch fault {
+						case "operation denied":
 							status = 403
+						case "operation canceled":
+							cancel()
+						case "operation expired":
+							now = now.Add(time.Hour)
 						}
-						if status != 200 {
-							raw = `{"error":{"message":"sensitive detail"}}`
-						}
-						return inheritedRoleHTTPResponse(req, raw, status), nil
-					}
-					calls++
-					if operations != calls-1 || calls > 2 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.target.Project+"/zones/"+s.target.Zone+"/instances/"+s.instanceID || req.URL.Query().Get("fields") != googleInstanceReadbackFields || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != s.target.Project {
-						t.Fatal("instance request scope/order")
-					}
-					raw, status := string(vm), 200
-					if calls == 2 {
-						raw = changed
-						if fault == "denied" {
-							raw, status = `{"error":{"message":"sensitive detail"}}`, 403
-						}
-					}
-					return inheritedRoleHTTPResponse(req, raw, status), nil
-				})
-				if native {
-					c.googleIdentity = r
-				}
-				if fault == "wrong request" {
-					request.Project = "foreign-project"
-				}
-				if fault == "canceled" {
-					cancel()
-				}
-				before := len(commandLog(t, sdk))
-				got, err := c.observeSubmittedInstance(ctx, s, request)
-				if fault == "none" {
-					if err != nil || !got.matches(s, now) {
-						t.Fatal("original instance proof", err)
-					}
-					if native && !reflect.DeepEqual(got, legacy) {
-						t.Fatal("canonical instance evidence changed")
-					}
-					legacy = got
-				} else if err == nil || !got.observedAt.IsZero() || strings.Contains(err.Error(), "sensitive") {
-					t.Fatal("unsafe instance proof", err)
-				}
-				want := 2
-				if fault == "wrong request" || fault == "canceled" {
-					want = 0
-					if len(commandLog(t, sdk)) != before {
-						t.Fatal("invalid admission dispatched")
-					}
-				} else if fault != "operation first denied" && !bytes.Equal(got.operation, legacy.operation) {
-					t.Fatal("original operation evidence lost")
-				}
-				if fault == "operation first denied" {
-					want = 1
-					if len(got.operation) != 0 {
-						t.Fatal("invented operation evidence")
-					}
-				}
-				if native && calls != want {
-					t.Fatal("native dispatch or retry", calls, want)
-				}
-				if native {
-					wantOps := 1
-					if fault == "none" || strings.HasPrefix(fault, "operation ") {
-						wantOps = 2
 					}
 					if fault == "operation first denied" {
-						wantOps = 1
+						status = 403
 					}
-					if fault == "wrong request" || fault == "canceled" {
-						wantOps = 0
+					if status != 200 {
+						raw = `{"error":{"message":"sensitive detail"}}`
 					}
-					if operations != wantOps {
-						t.Fatal("operation freshness/order", operations, wantOps)
-					}
-					for _, cmd := range commandLog(t, sdk)[before:] {
-						if strings.Contains(cmd, "compute instances describe") || strings.Contains(cmd, "compute operations describe") {
-							t.Fatal("legacy fallback")
-						}
+					return inheritedRoleHTTPResponse(req, raw, status), nil
+				}
+				calls++
+				if operations != calls-1 || calls > 2 || req.Method != "GET" || req.URL.Path != "/compute/v1/projects/"+s.target.Project+"/zones/"+s.target.Zone+"/instances/"+s.instanceID || req.URL.Query().Get("fields") != googleInstanceReadbackFields || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != s.target.Project {
+					t.Fatal("instance request scope/order")
+				}
+				raw, status := string(vm), 200
+				if calls == 2 {
+					raw = changed
+					if fault == "denied" {
+						raw, status = `{"error":{"message":"sensitive detail"}}`, 403
 					}
 				}
+				return inheritedRoleHTTPResponse(req, raw, status), nil
 			})
-		}
+			c.googleIdentity = r
+			if fault == "wrong request" {
+				request.Project = "foreign-project"
+			}
+			if fault == "canceled" {
+				cancel()
+			}
+			before := len(commandLog(t, sdk))
+			got, err := c.observeSubmittedInstance(ctx, s, request)
+			if fault == "none" {
+				if err != nil || !got.matches(s, now) {
+					t.Fatal("original instance proof", err)
+				}
+				if !json.Valid(got.operation) || !json.Valid(got.instance) || got.identity.ID != s.instanceID {
+					t.Fatal("canonical instance evidence changed")
+				}
+				baseline = got
+			} else if err == nil || !got.observedAt.IsZero() || strings.Contains(err.Error(), "sensitive") {
+				t.Fatal("unsafe instance proof", err)
+			}
+			want := 2
+			if fault == "wrong request" || fault == "canceled" {
+				want = 0
+				if len(commandLog(t, sdk)) != before {
+					t.Fatal("invalid admission dispatched")
+				}
+			} else if fault != "operation first denied" && (len(baseline.operation) == 0 || !bytes.Equal(got.operation, baseline.operation)) {
+				t.Fatal("original operation evidence lost")
+			}
+			if fault == "operation first denied" {
+				want = 1
+				if len(got.operation) != 0 {
+					t.Fatal("invented operation evidence")
+				}
+			}
+			if calls != want {
+				t.Fatal("native dispatch or retry", calls, want)
+			}
+			wantOps := 1
+			if fault == "none" || strings.HasPrefix(fault, "operation ") {
+				wantOps = 2
+			}
+			if fault == "operation first denied" {
+				wantOps = 1
+			}
+			if fault == "wrong request" || fault == "canceled" {
+				wantOps = 0
+			}
+			if operations != wantOps {
+				t.Fatal("operation freshness/order", operations, wantOps)
+			}
+			for _, cmd := range commandLog(t, sdk)[before:] {
+				if strings.Contains(cmd, "compute instances describe") || strings.Contains(cmd, "compute operations describe") {
+					t.Fatal("process fallback")
+				}
+			}
+		})
 	}
 }
 

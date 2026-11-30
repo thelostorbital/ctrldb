@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -14,18 +13,10 @@ import (
 
 func TestGooglePowerInstanceReadback(t *testing.T) {
 	for _, action := range []string{"stop", "start"} {
-		for _, fault := range []string{"none", "replacement", "protection", "missing protection", "machine", "state", "unknown", "duplicate", "malformed", "denied", "absent", "cancel", "expiry", "invalid"} {
+		for _, fault := range []string{"none", "replacement", "protection", "missing protection", "machine", "state", "unknown", "unknown null", "duplicate", "malformed", "denied", "absent", "cancel", "expiry", "invalid"} {
 			t.Run(action+"/"+fault, func(t *testing.T) {
 				c, sdk, submission, expected, instance, boot, data := powerReadbackFixture(t, action)
 				googlePowerOperationFixture(t, sdk, &submission)
-				var legacy instancePowerReadback
-				if fault == "none" {
-					var err error
-					legacy, err = c.observeOriginalInstancePower(context.Background(), submission, expected, "123456789", fixedClock().Add(20*time.Second), time.Millisecond)
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
 				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", expected.host.Account), identityProjectFixture, 200)
 				base := r.base
 				ctx, cancel := context.WithCancel(context.Background())
@@ -65,6 +56,10 @@ func TestGooglePowerInstanceReadback(t *testing.T) {
 								body = strings.ReplaceAll(strings.ReplaceAll(body, `"status":"RUNNING"`, `"status":"STOPPING"`), `"status":"TERMINATED"`, `"status":"STOPPING"`)
 							case "unknown":
 								body = `{"extra":true,` + body[1:]
+							case "unknown null":
+								// The emulated fixture projects fields away; only the
+								// official-client fake can deliver an unrequested key.
+								body = strings.TrimSuffix(body, "}") + `,"futureField":null}`
 							case "duplicate":
 								body = `{"id":"1001",` + body[1:]
 							case "malformed":
@@ -99,15 +94,25 @@ func TestGooglePowerInstanceReadback(t *testing.T) {
 				}
 				got, err := c.observeOriginalInstancePower(ctx, submission, expected, "123456789", fixedClock().Add(20*time.Second), time.Millisecond)
 				if fault == "none" {
-					if err != nil || !reflect.DeepEqual(got, legacy) || !got.current(expected, action, fixedClock()) {
+					if err != nil || !got.current(expected, action, fixedClock()) || !got.observedAt.Equal(fixedClock()) {
 						t.Fatal("canonical/raw power evidence changed", err)
+					}
+					for pass, raw := range got.instances {
+						if !bytes.Equal(raw, []byte(instance)) {
+							t.Fatal("raw power VM evidence changed", pass)
+						}
+					}
+					for _, pass := range got.disks {
+						if !bytes.Equal(pass[0], []byte(boot)) || !bytes.Equal(pass[1], []byte(data)) {
+							t.Fatal("raw power disk evidence changed")
+						}
 					}
 				} else if err == nil || !got.observedAt.IsZero() || got.current(expected, action, fixedClock()) || strings.Contains(err.Error(), "sensitive") {
 					t.Fatal("unsafe power proof", err)
 				}
 				log := strings.Join(commandLog(t, sdk)[before:], "\n")
 				if strings.Contains(log, "compute ") {
-					t.Fatal("legacy VM/disk fallback")
+					t.Fatal("process VM/disk fallback")
 				}
 				if fault == "invalid" {
 					if operations != 0 || instances != 0 || disks != 0 || log != "" || len(got.operation) != 0 {

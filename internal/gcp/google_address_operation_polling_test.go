@@ -19,7 +19,7 @@ func TestGoogleAddressOperationPolling(t *testing.T) {
 	scope := "https://www.googleapis.com/compute/v1/projects/example-project/regions/us-central1"
 	completed := map[string]any{"kind": "compute#operation", "id": "9005", "name": "operation-example-address", "selfLink": scope + "/operations/operation-example-address", "targetId": "5001", "targetLink": scope + "/addresses/ctrldb-example-address", "operationType": "insert", "status": "DONE", "user": target.Account, "insertTime": dispatched, "clientOperationId": target.RequestID, "region": scope, "progress": 100, "startTime": dispatched.Add(500 * time.Millisecond), "endTime": dispatched.Add(time.Second)}
 	done, _ := json.Marshal(completed)
-	for _, fault := range []string{"none", "repeated", "legacy", "first denied", "denied", "absent", "quota", "unavailable", "id", "name", "target", "request", "scope", "action", "insert time", "start time", "unknown", "duplicate", "null", "malformed", "provider error", "oversized", "canceled", "expired", "backward", "initial canceled", "initial expired", "project", "captured name", "captured address"} {
+	for _, fault := range []string{"none", "repeated", "first denied", "denied", "absent", "quota", "unavailable", "id", "name", "target", "request", "scope", "action", "insert time", "start time", "unknown", "duplicate", "null", "malformed", "provider error", "oversized", "canceled", "expired", "backward", "initial canceled", "initial expired", "project", "captured name", "captured address"} {
 		t.Run(fault, func(t *testing.T) {
 			var fields map[string]any
 			if json.Unmarshal(done, &fields) != nil {
@@ -41,11 +41,6 @@ func TestGoogleAddressOperationPolling(t *testing.T) {
 			}
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
 			c, _, sdk := googleSnapshotClientFixture(t, r)
-			if fault == "legacy" {
-				c.googleIdentity = nil
-				installIdentitySnapshotSDK(t, c, sdk, "none")
-				scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example-address", string(initial), string(done))
-			}
 			c.reuseIdentities()
 			at := received
 			c.clock = func() time.Time { return at }
@@ -134,17 +129,13 @@ func TestGoogleAddressOperationPolling(t *testing.T) {
 					t.Fatal("original operation byte continuity")
 				}
 			}
-			if fault == "none" || fault == "repeated" || fault == "legacy" {
+			if fault == "none" || fault == "repeated" {
 				var b bytes.Buffer
 				if json.Indent(&b, done, "", "  ") != nil {
 					t.Fatal("fixture")
 				}
 				b.WriteByte('\n')
-				expected := b.Bytes()
-				if fault == "legacy" {
-					expected = done
-				}
-				if err != nil || !bytes.Equal(got, expected) {
+				if err != nil || !bytes.Equal(got, b.Bytes()) {
 					t.Fatal("original completed operation bytes", err)
 				}
 			} else if err == nil || len(got) != 0 || strings.Contains(err.Error(), "sensitive") {
@@ -157,19 +148,15 @@ func TestGoogleAddressOperationPolling(t *testing.T) {
 			if fault == "first denied" {
 				want = 1
 			}
-			if fault == "initial canceled" || fault == "initial expired" || fault == "project" || fault == "legacy" || fault == "captured name" || fault == "captured address" {
+			if fault == "initial canceled" || fault == "initial expired" || fault == "project" || fault == "captured name" || fault == "captured address" {
 				want = 0
 			}
 			if calls != want {
 				t.Fatal("poll reused, retried or bypassed precondition", calls, want)
 			}
 			log := strings.Join(providerCommandLog(t, sdk), "\n")
-			if fault == "legacy" {
-				if strings.Count(log, "operations describe operation-example-address") != 2 {
-					t.Fatal("legacy poll freshness")
-				}
-			} else if strings.Contains(log, "compute ") {
-				t.Fatal("legacy fallback or mutation")
+			if strings.Contains(log, "compute ") {
+				t.Fatal("process fallback or mutation")
 			}
 			if strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("poll mutation")

@@ -19,7 +19,7 @@ import (
 
 func TestGoogleApplicationFirewallOperation(t *testing.T) {
 	body, _, _ := applicationFirewallFixture(t)
-	for _, fault := range []string{"none", "null error", "legacy", "existing", "uncertain insert", "denied", "absent", "quota", "unavailable", "name", "malformed", "provider error", "oversized", "canceled", "timeout", "project"} {
+	for _, fault := range []string{"none", "null error", "existing", "uncertain insert", "denied", "absent", "quota", "unavailable", "name", "malformed", "provider error", "oversized", "canceled", "timeout", "project"} {
 		t.Run(fault, func(t *testing.T) {
 			m := &appFirewallProvider{now: fixedClock(), doneAfter: 2}
 			if fault == "existing" {
@@ -34,10 +34,6 @@ func TestGoogleApplicationFirewallOperation(t *testing.T) {
 			common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 			if fault == "project" {
 				common.projectNumber = "987654321"
-			}
-			if fault == "legacy" {
-				c.googleIdentity = nil
-				scriptResponseSequence(t, sdk, "compute_operations_describe_operation-1", `{"name":"operation-1","status":"RUNNING"}`, `{"name":"operation-1","status":"DONE"}`)
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -92,7 +88,7 @@ func TestGoogleApplicationFirewallOperation(t *testing.T) {
 				return c.readApplicationFirewallOperation(ctx, common, name)
 			}
 			got, err := installApplicationFirewall(ctx, ops, body, "example-project")
-			success := fault == "none" || fault == "null error" || fault == "legacy"
+			success := fault == "none" || fault == "null error"
 			if success {
 				baseline := &appFirewallProvider{now: fixedClock(), doneAfter: 2}
 				want, e := installApplicationFirewall(context.Background(), baseline.ops(), body, "example-project")
@@ -103,7 +99,7 @@ func TestGoogleApplicationFirewallOperation(t *testing.T) {
 				t.Fatal("unsafe application firewall result", err)
 			}
 			wantCalls := 2
-			if fault == "existing" || fault == "uncertain insert" || fault == "project" || fault == "legacy" {
+			if fault == "existing" || fault == "uncertain insert" || fault == "project" {
 				wantCalls = 0
 			}
 			if calls != wantCalls {
@@ -125,12 +121,8 @@ func TestGoogleApplicationFirewallOperation(t *testing.T) {
 				t.Fatal("readback after failed operation", log)
 			}
 			commandLog := strings.Join(providerCommandLog(t, sdk), "\n")
-			if fault == "legacy" {
-				if strings.Count(commandLog, "operations describe operation-1") != 2 || !strings.Contains(commandLog, "--format=json(name,status,error)") {
-					t.Fatal("legacy exact projection/freshness")
-				}
-			} else if strings.Contains(commandLog, "compute ") {
-				t.Fatal("legacy fallback")
+			if strings.Contains(commandLog, "compute ") {
+				t.Fatal("process fallback")
 			}
 		})
 	}

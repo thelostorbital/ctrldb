@@ -11,7 +11,7 @@ import (
 )
 
 func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
-	for _, fault := range []string{"none", "legacy", "pages", "existing", "late existing", "late denied", "denied", "absent", "quota", "transient", "malformed", "null", "null items", "duplicate", "wrong projection", "warning", "cycle", "oversized", "canceled", "deadline", "project", "name", "pending", "late pending", "pending denied", "pending malformed"} {
+	for _, fault := range []string{"none", "pages", "existing", "late existing", "late denied", "denied", "absent", "quota", "transient", "malformed", "null", "null items", "duplicate", "wrong projection", "warning", "cycle", "oversized", "canceled", "deadline", "project", "name", "pending", "late pending", "pending denied", "pending malformed"} {
 		t.Run(fault, func(t *testing.T) {
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 			c, _, sdk := googleSnapshotClientFixture(t, r)
@@ -28,21 +28,6 @@ func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
 			}
 			if fault == "deadline" {
 				c.commandTimeout = 100 * time.Millisecond
-			}
-			if fault == "legacy" {
-				c.googleIdentity = nil
-				scriptResponseSequence(t, sdk, "compute_firewall-rules_list", `[]`, `[]`)
-			}
-			scriptResponseSequence(t, sdk, "compute_operations_list", `[]`, `[]`)
-			switch fault {
-			case "pending":
-				scriptResponseSequence(t, sdk, "compute_operations_list", `[{"id":"1","status":"RUNNING"}]`)
-			case "late pending":
-				scriptResponseSequence(t, sdk, "compute_operations_list", `[]`, `[{"id":"1","status":"RUNNING"}]`)
-			case "pending denied":
-				scriptResponse(t, sdk, "compute_operations_list.1", "sensitive detail", 23)
-			case "pending malformed":
-				scriptResponseSequence(t, sdk, "compute_operations_list", `{`)
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -150,7 +135,7 @@ func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
 					break
 				}
 			}
-			success := fault == "none" || fault == "legacy" || fault == "pages"
+			success := fault == "none" || fault == "pages"
 			if success && err != nil || !success && err == nil {
 				t.Fatal("incorrect absence decision", err)
 			}
@@ -161,8 +146,6 @@ func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
 			switch fault {
 			case "none":
 				wantCalls, wantPending = 2, 2
-			case "legacy":
-				wantCalls, wantPending = 0, 2
 			case "pages":
 				wantCalls, wantPending = 4, 2
 			case "late existing", "late denied":
@@ -177,22 +160,11 @@ func TestGoogleAdministrativeFirewallAbsence(t *testing.T) {
 				wantCalls, wantPending = 2, 2
 			}
 			commands := strings.Join(providerCommandLog(t, sdk), "\n")
-			observedPending := pending
-			if fault == "legacy" {
-				observedPending = strings.Count(commands, "compute operations list")
-			}
-			if calls != wantCalls || observedPending != wantPending {
+			if calls != wantCalls || pending != wantPending {
 				t.Fatal("retry or work after failed absence", calls, wantCalls, commands)
 			}
-			if fault == "legacy" {
-				if strings.Count(commands, "compute firewall-rules list") != 2 || !strings.Contains(commands, "--format=json(id,name,selfLink)") {
-					t.Fatal("legacy projection/freshness")
-				}
-			} else if strings.Contains(commands, "compute ") {
-				t.Fatal("legacy fallback")
-			}
-			if fault == "legacy" && wantPending > 0 && !strings.Contains(commands, "--filter=targetLink=https://www.googleapis.com/compute/v1/projects/example-project/global/firewalls/example-firewall AND status!=DONE") {
-				t.Fatal("pending operation scope changed")
+			if strings.Contains(commands, "compute ") {
+				t.Fatal("process fallback")
 			}
 			for _, command := range providerCommandLog(t, sdk) {
 				if strings.Contains(command, "compute ") && !strings.Contains(command, " list ") {
@@ -229,7 +201,7 @@ func TestGoogleAdministrativeFirewallAbsenceProjection(t *testing.T) {
 }
 
 // The resource list is fresh; pending-operation reads retain the original
-// short duplicate window with both supported and legacy transports.
+// short duplicate window.
 func TestGoogleAdministrativeFirewallPendingReuseWindow(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _, sdk := googleSnapshotClientFixture(t, r)

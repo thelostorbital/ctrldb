@@ -154,7 +154,7 @@ func TestNumericInstancePowerReadbackRefusesDriftAndAmbiguousMetadata(t *testing
 	for _, fault := range []string{
 		"operation failed", "replacement VM", "wrong state", "machine changed",
 		"unprotected", "missing protection", "null protection", "auto delete",
-		"replacement attachment", "duplicate", "alias", "unknown", "trailing",
+		"replacement attachment", "duplicate", "alias", "trailing",
 		"replacement disk", "detached disk", "disk resized", "type changed",
 		"disk drift between passes", "VM drift at final bracket", "provider denied",
 		"expired during read", "clock reversal", "canceled during read",
@@ -187,8 +187,6 @@ func TestNumericInstancePowerReadbackRefusesDriftAndAmbiguousMetadata(t *testing
 				changedVM = strings.Replace(vm, `"id":`, `"id":"1001","id":`, 1)
 			case "alias":
 				changedVM = strings.Replace(vm, "deletionProtection", "DeletionProtection", 1)
-			case "unknown":
-				changedVM = strings.TrimSuffix(vm, "}") + `,"futureField":null}`
 			case "trailing":
 				changedVM += "{}"
 			case "replacement disk":

@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,121 +24,86 @@ func originalFirewallFixture(t *testing.T) (firewallSubmission, []byte, []byte) 
 }
 
 func TestGoogleOriginalFirewallCanonicalAndFresh(t *testing.T) {
-	var baseline []byte
-	for _, native := range []bool{false, true} {
-		for _, fault := range []string{"none", "late ID", "late source range", "late logging", "late unknown", "late duplicate", "late malformed", "late denied", "dependencies", "expired", "canceled"} {
-			t.Run(map[bool]string{false: "legacy", true: "google"}[native]+"/"+fault, func(t *testing.T) {
-				s, good, op := originalFirewallFixture(t)
-				second := string(good)
-				switch fault {
-				case "late ID":
-					second = strings.Replace(second, `"id":"7001"`, `"id":"7999"`, 1)
-				case "late source range":
-					second = strings.Replace(second, "35.235.240.0/20", "0.0.0.0/0", 1)
-				case "late logging":
-					second = strings.Replace(second, `"enable":true`, `"enable":false`, 1)
-				case "late unknown":
-					second = strings.TrimSuffix(second, "}") + `,"unknown":true}`
-				case "late duplicate":
-					second = strings.TrimSuffix(second, "}") + `,"id":"7001"}`
-				case "late malformed":
-					second = `{`
+	for _, fault := range []string{"none", "late ID", "late source range", "late logging", "late unknown", "late duplicate", "late malformed", "late denied", "dependencies", "expired", "canceled"} {
+		t.Run("google/"+fault, func(t *testing.T) {
+			s, good, op := originalFirewallFixture(t)
+			second := string(good)
+			switch fault {
+			case "late ID":
+				second = strings.Replace(second, `"id":"7001"`, `"id":"7999"`, 1)
+			case "late source range":
+				second = strings.Replace(second, "35.235.240.0/20", "0.0.0.0/0", 1)
+			case "late logging":
+				second = strings.Replace(second, `"enable":true`, `"enable":false`, 1)
+			case "late unknown":
+				second = strings.TrimSuffix(second, "}") + `,"unknown":true}`
+			case "late duplicate":
+				second = strings.TrimSuffix(second, "}") + `,"id":"7001"}`
+			case "late malformed":
+				second = `{`
+			}
+			calls := 0
+			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
+			base := r.base
+			r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Host != "compute.googleapis.com" {
+					return base.RoundTrip(req)
 				}
-				calls := 0
-				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
-				base := r.base
-				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-					if req.URL.Host != "compute.googleapis.com" {
-						return base.RoundTrip(req)
-					}
-					calls++
-					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/global/firewalls/7001" || req.URL.Query().Get("fields") != provisionedFirewallFields || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" || req.Header.Get("Authorization") != "Bearer fictional-access" || calls > 2 {
-						t.Fatal("firewall request scope or dispatch count changed")
-					}
-					body, status := string(good), 200
-					if calls == 2 {
-						body = second
-						if fault == "late denied" {
-							body, status = `{"error":{"message":"sensitive detail"}}`, 403
-						}
-					}
-					return inheritedRoleHTTPResponse(req, body, status), nil
-				})
-				var c *ReadClient
-				var sdk string
-				var runtime sdkRuntime
-				if native {
-					c, runtime, sdk = googleSnapshotClientFixture(t, r)
-				} else {
-					c, sdk = testReadClient(t, "valid", 5*time.Second)
-					if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-						t.Fatal(err)
-					}
-					installIdentitySnapshotSDK(t, c, sdk, "")
-					var runtimeErr error
-					runtime, runtimeErr = discoverSDKRuntime(context.Background(), c.boundary, c.identitySnapshotRequest())
-					if runtimeErr != nil {
-						t.Fatal(runtimeErr)
+				calls++
+				if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/global/firewalls/7001" || req.URL.Query().Get("fields") != provisionedFirewallFields || len(req.URL.Query()) != 1 || req.Header.Get("X-Goog-User-Project") != "example-project" || req.Header.Get("Authorization") != "Bearer fictional-access" || calls > 2 {
+					t.Fatal("firewall request scope or dispatch count changed")
+				}
+				body, status := string(good), 200
+				if calls == 2 {
+					body = second
+					if fault == "late denied" {
+						body, status = `{"error":{"message":"sensitive detail"}}`, 403
 					}
 				}
-				c.reuseIdentities()
-				scriptResponseSequence(t, sdk, "compute_firewall-rules_describe_7001", string(good), second)
-				// Deny only the second observation on both transports.
-				if !native && fault == "late denied" {
-					scriptResponse(t, sdk, "compute_firewall-rules_describe_7001.2", "denied", 23)
-				}
-				p := &approvedPrivateNetwork{until: fixedClock().Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c, runtime: runtime}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}
-				// Exercise the existing verified-dependency reuse boundary. Removing
-				// its entry below forces the real dependency custody rejection.
-				dependencies := []byte(`{"originalRouter":"verified"}`)
-				p.checks.entries = map[string]dependencyCheck{"firewall": {raw: dependencies, at: fixedClock(), mutations: mutationVersion(firewallKinds)}}
-				if fault == "dependencies" {
-					p.checks.entries = nil
-				}
-				if fault == "expired" {
-					p.until = fixedClock()
-				}
-				ctx, cancel := context.WithCancel(context.Background())
-				defer cancel()
-				if fault == "canceled" {
-					cancel()
-				}
-				proof, err := p.verifyFirewallReadback(ctx, s, op)
-				if (err == nil) != (fault == "none") || (err != nil && (len(proof) != 0 || strings.Contains(err.Error(), "sensitive"))) {
-					t.Fatal("firewall readback decision changed", err)
-				}
-				if fault == "none" {
-					var operation networkSubmissionWire
-					_ = json.Unmarshal(op, &operation)
-					canonical, matchErr := matchProvisionedFirewall(good, s, operation)
-					wanted, _ := json.Marshal(struct {
-						Firewall, Dependencies json.RawMessage
-					}{canonical, dependencies})
-					if matchErr != nil || !bytes.Equal(wanted, proof) {
-						t.Fatal("canonical proof changed")
-					}
-					if !native {
-						baseline = proof
-					} else if !bytes.Equal(baseline, proof) {
-						t.Fatal("transport changed proof bytes")
-					}
-				}
-				want := 2
-				if fault == "expired" || fault == "canceled" || fault == "dependencies" {
-					want = 0
-				}
-				log := strings.Join(providerCommandLog(t, sdk), "\n")
-				if native {
-					if calls != want || strings.Contains(log, "compute firewall-rules describe") {
-						t.Fatal("fresh reads or no-fallback boundary changed", calls, want)
-					}
-				} else {
-					if strings.Count(log, "compute firewall-rules describe 7001") != want {
-						t.Fatal("legacy freshness changed", log)
-					}
-				}
+				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
-		}
+			c, runtime, sdk := googleSnapshotClientFixture(t, r)
+			c.reuseIdentities()
+			p := &approvedPrivateNetwork{until: fixedClock().Add(time.Minute), owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c, runtime: runtime}, storage: approvedDeploymentStorage{gate: &approvedDeploymentStorageGate{guard: deploymentDeletionGuardRequest{ProjectNumber: "123456789"}}}}}
+			// Exercise the existing verified-dependency reuse boundary. Removing
+			// its entry below forces the real dependency custody rejection.
+			dependencies := []byte(`{"originalRouter":"verified"}`)
+			p.checks.entries = map[string]dependencyCheck{"firewall": {raw: dependencies, at: fixedClock(), mutations: mutationVersion(firewallKinds)}}
+			if fault == "dependencies" {
+				p.checks.entries = nil
+			}
+			if fault == "expired" {
+				p.until = fixedClock()
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if fault == "canceled" {
+				cancel()
+			}
+			proof, err := p.verifyFirewallReadback(ctx, s, op)
+			if (err == nil) != (fault == "none") || (err != nil && (len(proof) != 0 || strings.Contains(err.Error(), "sensitive"))) {
+				t.Fatal("firewall readback decision changed", err)
+			}
+			if fault == "none" {
+				var operation networkSubmissionWire
+				_ = json.Unmarshal(op, &operation)
+				canonical, matchErr := matchProvisionedFirewall(good, s, operation)
+				wanted, _ := json.Marshal(struct {
+					Firewall, Dependencies json.RawMessage
+				}{canonical, dependencies})
+				if matchErr != nil || !bytes.Equal(wanted, proof) {
+					t.Fatal("canonical proof changed")
+				}
+			}
+			want := 2
+			if fault == "expired" || fault == "canceled" || fault == "dependencies" {
+				want = 0
+			}
+			log := strings.Join(providerCommandLog(t, sdk), "\n")
+			if calls != want || strings.Contains(log, "compute firewall-rules describe") {
+				t.Fatal("fresh reads or no-fallback boundary changed", calls, want)
+			}
+		})
 	}
 }
 

@@ -19,7 +19,7 @@ func TestGoogleDiskDeletionReadback(t *testing.T) {
 		t.Fatal("fixture")
 	}
 	canonical.WriteByte('\n')
-	for _, fault := range []string{"none", "legacy", "other zone", "first replacement", "replacement", "original", "denied", "late denied", "partial", "regional", "operation", "creation", "canceled", "cancel page", "expired", "backward"} {
+	for _, fault := range []string{"none", "other zone", "first replacement", "replacement", "original", "denied", "late denied", "partial", "regional", "operation", "creation", "canceled", "cancel page", "expired", "backward"} {
 		t.Run(fault, func(t *testing.T) {
 			creation, deletion := creationFixture, deletionFixture
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", deletion.target.Account), identityProjectFixture, 200)
@@ -35,12 +35,6 @@ func TestGoogleDiskDeletionReadback(t *testing.T) {
 			}
 			if fault == "creation" {
 				creation.diskID = "4999"
-			}
-			if fault == "legacy" {
-				c.googleIdentity = nil
-				installIdentitySnapshotSDK(t, c, sdk, "none")
-				scriptResponse(t, sdk, "compute_operations_describe_operation-delete-example", canonical.String(), 0)
-				scriptResponseSequence(t, sdk, "compute_disks_list", "[]\n", "[]\n")
 			}
 			base := r.base
 			opCalls, inventoryCalls := 0, 0
@@ -101,7 +95,7 @@ func TestGoogleDiskDeletionReadback(t *testing.T) {
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
 			got, err := c.observeOriginalDiskDeletion(ctx, deletion, creation, "123456789", until, time.Millisecond)
-			success := fault == "none" || fault == "legacy" || fault == "other zone"
+			success := fault == "none" || fault == "other zone"
 			if success {
 				if err != nil || !bytes.Equal(got.operation, canonical.Bytes()) || len(got.inventory[0]) == 0 || len(got.inventory[1]) == 0 || !got.observedAt.Equal(at) {
 					t.Fatal("complete readback changed", err)
@@ -116,7 +110,7 @@ func TestGoogleDiskDeletionReadback(t *testing.T) {
 			switch fault {
 			case "none", "other zone", "replacement", "original", "late denied":
 				wantInventories = 2
-			case "legacy", "creation", "canceled":
+			case "creation", "canceled":
 				wantOps, wantInventories = 0, 0
 			case "operation":
 				wantInventories = 0
@@ -130,12 +124,8 @@ func TestGoogleDiskDeletionReadback(t *testing.T) {
 				}
 			}
 			log := strings.Join(providerCommandLog(t, sdk), "\n")
-			if fault == "legacy" {
-				if strings.Count(log, "disks list") != 2 {
-					t.Fatal("legacy inventory freshness")
-				}
-			} else if strings.Contains(log, "disks list") || strings.Contains(log, "operations describe") {
-				t.Fatal("legacy fallback")
+			if strings.Contains(log, "disks list") || strings.Contains(log, "operations describe") {
+				t.Fatal("process fallback")
 			}
 			if strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("readback mutation")

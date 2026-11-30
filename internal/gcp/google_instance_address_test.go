@@ -15,118 +15,106 @@ import (
 )
 
 func TestGoogleInstanceAddressDependency(t *testing.T) {
-	for _, native := range []bool{false, true} {
-		for _, attached := range []bool{false, true} {
-			for _, fault := range []string{"none", "ID", "foreign user", "multiple users", "status", "unknown", "duplicate", "malformed", "denied", "operation", "canceled"} {
-				label := map[bool]string{false: "legacy", true: "google"}[native] + "/" + map[bool]string{false: "unused", true: "attached"}[attached] + "/" + fault
-				t.Run(label, func(t *testing.T) {
-					s, raw, op := originalAddressFixture(t)
-					vm := &instanceSubmission{target: sdkInstanceInsertTarget{Project: "example-project", Zone: "us-central1-a"}, instanceName: "ctrldb-example-vm", instanceID: "8101"}
-					user := "https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/instances/ctrldb-example-vm"
-					if attached {
-						var fields map[string]json.RawMessage
-						if json.Unmarshal(raw, &fields) != nil {
-							t.Fatal("fixture")
-						}
-						fields["status"] = json.RawMessage(`"IN_USE"`)
-						fields["users"], _ = json.Marshal([]string{user})
-						raw, _ = json.Marshal(fields)
+	for _, attached := range []bool{false, true} {
+		for _, fault := range []string{"none", "ID", "foreign user", "multiple users", "status", "unknown", "duplicate", "malformed", "denied", "operation", "canceled"} {
+			label := "google/" + map[bool]string{false: "unused", true: "attached"}[attached] + "/" + fault
+			t.Run(label, func(t *testing.T) {
+				s, raw, op := originalAddressFixture(t)
+				vm := &instanceSubmission{target: sdkInstanceInsertTarget{Project: "example-project", Zone: "us-central1-a"}, instanceName: "ctrldb-example-vm", instanceID: "8101"}
+				user := "https://www.googleapis.com/compute/v1/projects/example-project/zones/us-central1-a/instances/ctrldb-example-vm"
+				if attached {
+					var fields map[string]json.RawMessage
+					if json.Unmarshal(raw, &fields) != nil {
+						t.Fatal("fixture")
+					}
+					fields["status"] = json.RawMessage(`"IN_USE"`)
+					fields["users"], _ = json.Marshal([]string{user})
+					raw, _ = json.Marshal(fields)
+				} else {
+					vm = nil
+				}
+				second := string(raw)
+				switch fault {
+				case "ID":
+					second = strings.Replace(second, `"id":"5001"`, `"id":"5999"`, 1)
+				case "foreign user", "multiple users", "status":
+					var fields map[string]json.RawMessage
+					if json.Unmarshal(raw, &fields) != nil {
+						t.Fatal("fixture")
+					}
+					if fault == "status" {
+						fields["status"] = json.RawMessage(`"RESERVING"`)
 					} else {
-						vm = nil
-					}
-					second := string(raw)
-					switch fault {
-					case "ID":
-						second = strings.Replace(second, `"id":"5001"`, `"id":"5999"`, 1)
-					case "foreign user", "multiple users", "status":
-						var fields map[string]json.RawMessage
-						if json.Unmarshal(raw, &fields) != nil {
-							t.Fatal("fixture")
+						users := []string{strings.Replace(user, "ctrldb-example-vm", "foreign-vm", 1)}
+						if fault == "multiple users" {
+							users = append(users, user)
 						}
-						if fault == "status" {
-							fields["status"] = json.RawMessage(`"RESERVING"`)
-						} else {
-							users := []string{strings.Replace(user, "ctrldb-example-vm", "foreign-vm", 1)}
-							if fault == "multiple users" {
-								users = append(users, user)
-							}
-							fields["users"], _ = json.Marshal(users)
+						fields["users"], _ = json.Marshal(users)
+					}
+					b, _ := json.Marshal(fields)
+					second = string(b)
+				case "unknown":
+					second = strings.TrimSuffix(second, "}") + `,"unexpected":true}`
+				case "duplicate":
+					second = strings.TrimSuffix(second, "}") + `,"id":"5001"}`
+				case "malformed":
+					second = `{`
+				}
+				r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
+				base, calls := r.base, 0
+				r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if req.URL.Host != "compute.googleapis.com" {
+						return base.RoundTrip(req)
+					}
+					calls++
+					if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/regions/us-central1/addresses/5001" || req.URL.Query().Get("fields") != provisionedAddressFields || len(req.URL.Query()) != 1 || calls > 2 {
+						t.Fatal("address scope or retries")
+					}
+					body, status := string(raw), 200
+					if calls == 2 {
+						body = second
+						if fault == "denied" {
+							body, status = `{"error":{"message":"sensitive detail"}}`, 403
 						}
-						b, _ := json.Marshal(fields)
-						second = string(b)
-					case "unknown":
-						second = strings.TrimSuffix(second, "}") + `,"unexpected":true}`
-					case "duplicate":
-						second = strings.TrimSuffix(second, "}") + `,"id":"5001"}`
-					case "malformed":
-						second = `{`
 					}
-					r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", s.target.Account), identityProjectFixture, 200)
-					base, calls := r.base, 0
-					r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-						if req.URL.Host != "compute.googleapis.com" {
-							return base.RoundTrip(req)
-						}
-						calls++
-						if req.Method != "GET" || req.URL.Path != "/compute/v1/projects/example-project/regions/us-central1/addresses/5001" || req.URL.Query().Get("fields") != provisionedAddressFields || len(req.URL.Query()) != 1 || calls > 2 {
-							t.Fatal("address scope or retries")
-						}
-						body, status := string(raw), 200
-						if calls == 2 {
-							body = second
-							if fault == "denied" {
-								body, status = `{"error":{"message":"sensitive detail"}}`, 403
-							}
-						}
-						return inheritedRoleHTTPResponse(req, body, status), nil
-					})
-					c, sdk := testReadClient(t, "valid", 5*time.Second)
-					if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
-						t.Fatal(err)
-					}
-					if native {
-						c.googleIdentity = r
-					}
-					c.reuseIdentities()
-					scriptResponseSequence(t, sdk, "compute_addresses_describe_5001", string(raw), second)
-					if !native && fault == "denied" {
-						scriptResponse(t, sdk, "compute_addresses_describe_5001.2", "denied", 23)
-					}
-					p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, addressSubmission: s, addressTarget: s.target, addressOperation: op}
-					common := commandContext{account: s.target.Account, project: s.target.Project, projectNumber: "123456789"}
-					first, err := p.instanceAddressDependency(context.Background(), common, vm)
-					if err != nil || !bytes.Equal(first, raw) {
-						t.Fatal("original dependency bytes", err)
-					}
-					ctx, cancel := context.WithCancel(context.Background())
-					defer cancel()
-					if fault == "canceled" {
-						cancel()
-					}
-					if fault == "operation" {
-						p.addressOperation = []byte(`{`)
-					}
-					last, err := p.instanceAddressDependency(ctx, common, vm)
-					if (err == nil) != (fault == "none") || err != nil && (len(last) != 0 || strings.Contains(err.Error(), "sensitive")) {
-						t.Fatal("unsafe dependency decision", err)
-					}
-					if fault == "none" && !bytes.Equal(last, raw) {
-						t.Fatal("raw attachment evidence changed")
-					}
-					want := 2
-					if fault == "canceled" {
-						want = 1
-					}
-					log := strings.Join(providerCommandLog(t, sdk), "\n")
-					if native {
-						if calls != want || strings.Contains(log, "compute addresses describe") {
-							t.Fatal("native freshness or fallback", calls)
-						}
-					} else if strings.Count(log, "compute addresses describe 5001") != want {
-						t.Fatal("legacy freshness")
-					}
+					return inheritedRoleHTTPResponse(req, body, status), nil
 				})
-			}
+				c, sdk := testReadClient(t, "valid", 5*time.Second)
+				if err := os.Mkdir(filepath.Join(sdk, "responses"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				c.googleIdentity = r
+				c.reuseIdentities()
+				p := &approvedPrivateNetwork{owner: &approvedDeploymentOwnership{store: &deploymentLockStore{read: c}}, addressSubmission: s, addressTarget: s.target, addressOperation: op}
+				common := commandContext{account: s.target.Account, project: s.target.Project, projectNumber: "123456789"}
+				first, err := p.instanceAddressDependency(context.Background(), common, vm)
+				if err != nil || !bytes.Equal(first, raw) {
+					t.Fatal("original dependency bytes", err)
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				if fault == "canceled" {
+					cancel()
+				}
+				if fault == "operation" {
+					p.addressOperation = []byte(`{`)
+				}
+				last, err := p.instanceAddressDependency(ctx, common, vm)
+				if (err == nil) != (fault == "none") || err != nil && (len(last) != 0 || strings.Contains(err.Error(), "sensitive")) {
+					t.Fatal("unsafe dependency decision", err)
+				}
+				if fault == "none" && !bytes.Equal(last, raw) {
+					t.Fatal("raw attachment evidence changed")
+				}
+				want := 2
+				if fault == "canceled" {
+					want = 1
+				}
+				log := strings.Join(providerCommandLog(t, sdk), "\n")
+				if calls != want || strings.Contains(log, "compute addresses describe") {
+					t.Fatal("native freshness or fallback", calls)
+				}
+			})
 		}
 	}
 }

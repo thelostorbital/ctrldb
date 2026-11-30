@@ -13,7 +13,7 @@ import (
 
 func TestGoogleApplicationFirewallAbsence(t *testing.T) {
 	body, _, _ := applicationFirewallFixture(t)
-	for _, fault := range []string{"none", "legacy", "pages", "existing", "late existing", "empty row", "denied", "quota", "transient", "late denied", "cycle", "malformed", "null", "null items", "unknown", "duplicate", "wrong projection", "warning", "oversized", "canceled", "deadline", "project", "name", "identity", "timeout bound", "pre-canceled"} {
+	for _, fault := range []string{"none", "pages", "existing", "late existing", "empty row", "denied", "quota", "transient", "late denied", "cycle", "malformed", "null", "null items", "unknown", "duplicate", "wrong projection", "warning", "oversized", "canceled", "deadline", "project", "name", "identity", "timeout bound", "pre-canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			m := &appFirewallProvider{now: fixedClock(), doneAfter: 2}
 			r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
@@ -28,10 +28,6 @@ func TestGoogleApplicationFirewallAbsence(t *testing.T) {
 			}
 			if fault == "project" {
 				common.projectNumber = "987654321"
-			}
-			if fault == "legacy" {
-				c.googleIdentity = nil
-				scriptResponseSequence(t, sdk, "compute_firewall-rules_list", `[]`)
 			}
 			if fault == "deadline" {
 				c.commandTimeout = 100 * time.Millisecond
@@ -112,7 +108,7 @@ func TestGoogleApplicationFirewallAbsence(t *testing.T) {
 				return c.readApplicationFirewallAbsence(ctx, common, name)
 			}
 			got, err := installApplicationFirewall(ctx, ops, body, "example-project")
-			success := fault == "none" || fault == "legacy" || fault == "pages"
+			success := fault == "none" || fault == "pages"
 			if success {
 				baseline := &appFirewallProvider{now: fixedClock(), doneAfter: 2}
 				want, e := installApplicationFirewall(context.Background(), baseline.ops(), body, "example-project")
@@ -124,7 +120,7 @@ func TestGoogleApplicationFirewallAbsence(t *testing.T) {
 			}
 			wantCalls := 1
 			switch fault {
-			case "legacy", "project", "name", "identity", "timeout bound", "pre-canceled":
+			case "project", "name", "identity", "timeout bound", "pre-canceled":
 				wantCalls = 0
 			case "pages", "late existing", "late denied", "cycle":
 				wantCalls = 2
@@ -141,12 +137,8 @@ func TestGoogleApplicationFirewallAbsence(t *testing.T) {
 				t.Fatal("absence failure allowed subsequent effects", log)
 			}
 			commands := strings.Join(providerCommandLog(t, sdk), "\n")
-			if fault == "legacy" {
-				if strings.Count(commands, "firewall-rules list") != 1 || !strings.Contains(commands, "--format=json(id,name)") {
-					t.Fatal("legacy scope")
-				}
-			} else if strings.Contains(commands, "compute ") {
-				t.Fatal("legacy fallback")
+			if strings.Contains(commands, "compute ") {
+				t.Fatal("process fallback")
 			}
 		})
 	}

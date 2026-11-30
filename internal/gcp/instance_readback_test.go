@@ -92,8 +92,10 @@ func TestInstanceReadbackBindsPrivateProtectedVM(t *testing.T) {
 	for _, call := range commandLog(t, sdk) {
 		if strings.Contains(call, "compute instances describe ") {
 			vmReads++
-			if !strings.Contains(call, "describe "+s.instanceID+" ") || !strings.Contains(call, "networkInterfaces[].accessConfigs") ||
-				!strings.Contains(call, "scheduling.terminationTime") || !strings.Contains(call, "resourceStatus.scheduling.terminationTimestamp") {
+			// The emulated command carries the official request's fields mask.
+			if !strings.Contains(call, "describe "+s.instanceID+" ") || !strings.Contains(call, "--format=json("+googleInstanceReadbackFields+")") ||
+				!strings.Contains(googleInstanceReadbackFields, "networkInterfaces(network,subnetwork,networkIP,stackType,accessConfigs,ipv6AccessConfigs)") ||
+				!strings.Contains(googleInstanceReadbackFields, ",terminationTime,") || !strings.Contains(googleInstanceReadbackFields, "resourceStatus(scheduling(terminationTimestamp))") {
 				t.Fatal("VM read used name or truncated projection", call)
 			}
 		}

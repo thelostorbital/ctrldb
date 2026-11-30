@@ -14,7 +14,7 @@ import (
 
 func TestGoogleApplicationFirewallReadback(t *testing.T) {
 	body, _, _ := applicationFirewallFixture(t)
-	for _, fault := range []string{"none", "all native", "legacy", "existing", "uncertain insert", "operation error", "first denied", "denied", "absent", "quota", "transient", "id", "name", "network", "source range", "source account", "target account", "target tag", "logging", "port", "disabled", "priority", "unstable", "malformed", "oversized", "canceled", "deadline", "project", "invalid name"} {
+	for _, fault := range []string{"none", "all native", "existing", "uncertain insert", "operation error", "first denied", "denied", "absent", "quota", "transient", "id", "name", "network", "source range", "source account", "target account", "target tag", "logging", "port", "disabled", "priority", "unstable", "malformed", "oversized", "canceled", "deadline", "project", "invalid name"} {
 		t.Run(fault, func(t *testing.T) {
 			m := &appFirewallProvider{now: fixedClock(), doneAfter: 2}
 			m.existing = fault == "existing"
@@ -29,9 +29,6 @@ func TestGoogleApplicationFirewallReadback(t *testing.T) {
 			}
 			if fault == "deadline" {
 				c.commandTimeout = 100 * time.Millisecond
-			}
-			if fault == "legacy" {
-				c.googleIdentity = nil
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -141,14 +138,10 @@ func TestGoogleApplicationFirewallReadback(t *testing.T) {
 				if fault == "invalid name" {
 					name = "../foreign"
 				}
-				if fault == "legacy" {
-					raw, _ := json.Marshal(m.rule)
-					scriptResponse(t, sdk, "compute_firewall-rules_describe_"+name, string(raw), 0)
-				}
 				return c.readApplicationFirewall(ctx, common, name)
 			}
 			got, err := installApplicationFirewall(ctx, ops, body, "example-project")
-			success := fault == "none" || fault == "all native" || fault == "legacy"
+			success := fault == "none" || fault == "all native"
 			if success {
 				baseline := &appFirewallProvider{now: fixedClock(), doneAfter: 2}
 				want, e := installApplicationFirewall(context.Background(), baseline.ops(), body, "example-project")
@@ -160,7 +153,7 @@ func TestGoogleApplicationFirewallReadback(t *testing.T) {
 			}
 			want := 2
 			switch fault {
-			case "legacy", "existing", "uncertain insert", "operation error", "project", "invalid name":
+			case "existing", "uncertain insert", "operation error", "project", "invalid name":
 				want = 0
 			case "first denied":
 				want = 1
@@ -177,12 +170,8 @@ func TestGoogleApplicationFirewallReadback(t *testing.T) {
 				t.Fatal("insertion ordering changed", log)
 			}
 			commands := strings.Join(providerCommandLog(t, sdk), "\n")
-			if fault == "legacy" {
-				if strings.Count(commands, "firewall-rules describe "+body.Name) != 2 || !strings.Contains(commands, "--format=json("+applicationFirewallReadbackFields+")") {
-					t.Fatal("legacy readback scope/freshness")
-				}
-			} else if strings.Contains(commands, "compute ") {
-				t.Fatal("legacy fallback")
+			if strings.Contains(commands, "compute ") {
+				t.Fatal("process fallback")
 			}
 		})
 	}

@@ -22,7 +22,7 @@ func TestGoogleFirewallOperationPolling(t *testing.T) {
 	completed["startTime"] = dispatched.Add(500 * time.Millisecond).Format(time.RFC3339Nano)
 	completed["endTime"] = dispatched.Add(time.Second).Format(time.RFC3339Nano)
 	done, _ := json.Marshal(completed)
-	for _, fault := range []string{"none", "legacy", "first denied", "denied", "absent", "quota", "unavailable", "id", "target", "request", "scope", "action", "insert time", "start time", "unknown", "duplicate", "null", "malformed", "provider error", "oversized", "canceled", "expired", "backward", "initial canceled", "initial expired", "project"} {
+	for _, fault := range []string{"none", "first denied", "denied", "absent", "quota", "unavailable", "id", "target", "request", "scope", "action", "insert time", "start time", "unknown", "duplicate", "null", "malformed", "provider error", "oversized", "canceled", "expired", "backward", "initial canceled", "initial expired", "project"} {
 		t.Run(fault, func(t *testing.T) {
 			var fields map[string]any
 			if json.Unmarshal(done, &fields) != nil {
@@ -38,11 +38,6 @@ func TestGoogleFirewallOperationPolling(t *testing.T) {
 
 			r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", target.Account), identityProjectFixture, 200)
 			c, _, sdk := googleSnapshotClientFixture(t, r)
-			if fault == "legacy" {
-				c.googleIdentity = nil
-				installIdentitySnapshotSDK(t, c, sdk, "none")
-				scriptResponseSequence(t, sdk, "compute_operations_describe_operation-example-firewall", string(initial), string(done))
-			}
 			c.reuseIdentities()
 			at := received
 			c.clock = func() time.Time { return at }
@@ -122,17 +117,13 @@ func TestGoogleFirewallOperationPolling(t *testing.T) {
 				return inheritedRoleHTTPResponse(req, body, status), nil
 			})
 			got, err := c.waitOriginalFirewallOperation(ctx, submission, project, until, time.Millisecond)
-			if fault == "none" || fault == "legacy" {
+			if fault == "none" {
 				var b bytes.Buffer
 				if json.Indent(&b, done, "", "  ") != nil {
 					t.Fatal("fixture")
 				}
 				b.WriteByte('\n')
-				expected := b.Bytes()
-				if fault == "legacy" {
-					expected = done
-				}
-				if err != nil || !bytes.Equal(got, expected) {
+				if err != nil || !bytes.Equal(got, b.Bytes()) {
 					t.Fatal("original completed operation bytes", err)
 				}
 			} else if err == nil || len(got) != 0 || strings.Contains(err.Error(), "sensitive") {
@@ -142,19 +133,15 @@ func TestGoogleFirewallOperationPolling(t *testing.T) {
 			if fault == "first denied" {
 				want = 1
 			}
-			if fault == "initial canceled" || fault == "initial expired" || fault == "project" || fault == "legacy" {
+			if fault == "initial canceled" || fault == "initial expired" || fault == "project" {
 				want = 0
 			}
 			if calls != want {
 				t.Fatal("poll reused, retried or bypassed precondition", calls, want)
 			}
 			log := strings.Join(providerCommandLog(t, sdk), "\n")
-			if fault == "legacy" {
-				if strings.Count(log, "operations describe operation-example-firewall") != 2 {
-					t.Fatal("legacy poll freshness")
-				}
-			} else if strings.Contains(log, "compute ") {
-				t.Fatal("legacy fallback or mutation")
+			if strings.Contains(log, "compute ") {
+				t.Fatal("process fallback or mutation")
 			}
 			if strings.Contains(log, " create ") || strings.Contains(log, " delete ") {
 				t.Fatal("poll mutation")

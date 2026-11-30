@@ -82,9 +82,26 @@ func TestReadProvisioningUsesClosedInventoryWithoutDeferredServices(t *testing.T
 	}
 }
 
+// scriptProvisioningSDKVersion makes the locally discovered Cloud SDK
+// runtime (gcloud info) report version; the inventory's SDK version is that
+// discovery's.
+func scriptProvisioningSDKVersion(t *testing.T, client *ReadClient, sdk, version string) {
+	t.Helper()
+	info, err := json.Marshal(map[string]any{"basic": map[string]string{"python_location": filepath.Join(t.TempDir(), "python"), "version": version},
+		"installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(client.boundary.resolvedExecutable))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sdk, "responses"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	scriptResponse(t, sdk, "info", string(info), 0)
+}
+
 func TestLatestStableSDKCompletesProvisioningInventory(t *testing.T) {
 	const version = "586.0.0"
-	client, _ := testReadClient(t, "supported-version-"+version, 5*time.Second)
+	client, sdk := testReadClient(t, "supported-version-"+version, 5*time.Second)
+	scriptProvisioningSDKVersion(t, client, sdk, version)
 	request := provisioningReadRequest(t)
 	inventory, err := client.ObserveProvisioning(context.Background(), request)
 	if err != nil {
@@ -130,12 +147,7 @@ func TestReadProvisioningRejectsPartialForeignAndExpiredEvidence(t *testing.T) {
 			case "unsupported-version":
 				// The Cloud SDK runtime discovered locally reports a release
 				// outside the supported set.
-				info, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": filepath.Join(t.TempDir(), "python"), "version": "561.0.0"},
-					"installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(client.boundary.resolvedExecutable))}})
-				if err := os.MkdirAll(filepath.Join(sdk, "responses"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				scriptResponse(t, sdk, "info", string(info), 0)
+				scriptProvisioningSDKVersion(t, client, sdk, "561.0.0")
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

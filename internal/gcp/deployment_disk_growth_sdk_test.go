@@ -21,7 +21,6 @@ import (
 // evaluation, ownership acquisition and durable journals use production paths.
 func growthControllerStorageSDK(t *testing.T, f growthReviewFixtureInputs) (*ReadClient, sdkRuntime, string) {
 	t.Helper()
-	t.Setenv("CTRLDB_EMULATION_LOG", "1") // DIAGNOSTIC: temporary
 	c, sdk, _ := hostDiskReadFixture(t)
 	clock := storageFactorySDKState{ClockStart: f.now, WallStart: time.Now()}
 	c.clock = clock.now

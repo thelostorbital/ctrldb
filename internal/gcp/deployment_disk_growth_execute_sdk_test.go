@@ -252,6 +252,7 @@ func runGrowthCompleteSDK(t *testing.T, fault string) {
 	workload := growthSourceJSON(t, growthWorkloadInput{"DiskGrowthWorkloadInputV1", s.inputs.Account, s.inputs.Project, s.approval.Scope().OperationID, f.month, workloadUsage})
 	proposal, err := c.ReviewDiskGrowth(context.Background(), DiskGrowthPreviewOptions{Directory: s.directory, Account: s.inputs.Account, Project: s.inputs.Project, ApplyOperationID: s.approval.Scope().OperationID, RecoveryOperationID: f.basis.recovery.review.OperationID, OperationID: f.operation, NewSizeGiB: f.next, WorkloadJSON: workload})
 	if err != nil {
+		diagnoseGrowthPreview(t, c, f, workloadUsage)
 		t.Fatal("review", err)
 	}
 	digest, err := proposal.value.review.SHA256()

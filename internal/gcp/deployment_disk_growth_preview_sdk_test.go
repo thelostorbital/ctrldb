@@ -61,6 +61,7 @@ func TestDeploymentDiskGrowthPublicReviewThroughSDK(t *testing.T) {
 	workload := growthSourceJSON(t, growthWorkloadInput{"DiskGrowthWorkloadInputV1", source.inputs.Account, source.inputs.Project, source.approval.Scope().OperationID, f.month, u})
 	proposal, err := c.ReviewDiskGrowth(context.Background(), DiskGrowthPreviewOptions{Directory: source.directory, Account: source.inputs.Account, Project: source.inputs.Project, ApplyOperationID: source.approval.Scope().OperationID, RecoveryOperationID: f.basis.recovery.review.OperationID, OperationID: f.operation, NewSizeGiB: f.next, WorkloadJSON: workload})
 	if err != nil {
+		diagnoseGrowthPreview(t, c, f, u)
 		t.Fatal("public growth review", err)
 	}
 	digest, err := proposal.value.review.SHA256()

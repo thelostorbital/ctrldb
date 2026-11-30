@@ -85,8 +85,15 @@ func (client *RunClient) ExecuteJobFirstRun(
 	if err := client.revalidateAuthorization(authorization); err != nil {
 		return RunExecutionObservation{}, cleanup.WipeRecordV1{}, err
 	}
-	data, err := client.run(stepContext, schemaRunJobExecute, client.arguments(runExecutionFormat,
-		"run", "jobs", "execute", spec.Name, "--region="+spec.Region, "--wait"))
+	var data []byte
+	if client.googleIdentity != nil {
+		data, err = client.googleRun(stepContext, schemaRunJobExecute, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return client.googleIdentity.runJobExecute(ctx, target, spec.Region, spec.Name)
+		})
+	} else {
+		data, err = client.run(stepContext, schemaRunJobExecute, client.arguments(runExecutionFormat,
+			"run", "jobs", "execute", spec.Name, "--region="+spec.Region, "--wait"))
+	}
 	if err != nil {
 		return RunExecutionObservation{}, cleanup.WipeRecordV1{}, runMutationError(err, RunFailureProcess, schemaRunJobExecute, domain.MutationUnknown)
 	}

@@ -45,7 +45,7 @@ func (client *RunClient) verifyWipeForT8(
 	preflight observation.HarnessPreflight,
 	store *WipeRuntimeStore,
 ) (runT8Evidence, error) {
-	if client == nil || client.boundary == nil || ctx == nil || store == nil {
+	if client == nil || client.boundary == nil && client.googleIdentity == nil || ctx == nil || store == nil {
 		return runT8Evidence{}, runError(RunFailureInvalid, "T8 wipe client")
 	}
 	execution, err := bindVerifiedClaim(claim, envelope, client.account)

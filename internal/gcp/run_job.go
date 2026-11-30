@@ -137,7 +137,7 @@ func (client *RunClient) DescribeJob(ctx context.Context, authorization RunMutat
 // ObserveJobForBootstrap is the read-only pre-claim observation surface. It
 // validates the complete sealed specification but issues no mutation.
 func (client *RunClient) ObserveJobForBootstrap(ctx context.Context, spec RunJobSpec) (RunJobObservation, error) {
-	if client == nil || client.boundary == nil || ctx == nil {
+	if client == nil || client.boundary == nil && client.googleIdentity == nil || ctx == nil {
 		return RunJobObservation{}, runError(RunFailureInvalid, "job observation")
 	}
 	if err := client.validateJobSpec(spec); err != nil {
@@ -159,7 +159,7 @@ func (client *RunClient) UpdateJob(ctx context.Context, authorization RunMutatio
 }
 
 func (client *RunClient) prepareJob(authorization RunMutationAuthorization, intent bootstrap.StepIntent, resource bootstrap.DesiredResource, spec RunJobSpec) error {
-	if client == nil || client.boundary == nil {
+	if client == nil || client.boundary == nil && client.googleIdentity == nil {
 		return runError(RunFailureInvalid, "client")
 	}
 	if err := client.authorize(authorization, intent, []bootstrap.DesiredResource{resource}, bootstrap.ResourceRunJob); err != nil {
@@ -200,7 +200,14 @@ func (client *RunClient) writeJob(ctx context.Context, authorization RunMutation
 	if err := client.revalidateAuthorization(authorization); err != nil {
 		return RunJobObservation{}, err
 	}
-	_, mutationErr := client.run(stepContext, source, client.arguments(runJobFormat, jobWriteArguments(verb, spec)...))
+	var mutationErr error
+	if client.googleIdentity != nil {
+		_, mutationErr = client.googleRun(stepContext, source, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return nil, client.googleIdentity.runJobWrite(ctx, target, verb, spec)
+		})
+	} else {
+		_, mutationErr = client.run(stepContext, source, client.arguments(runJobFormat, jobWriteArguments(verb, spec)...))
+	}
 	observed, err := client.observeJob(stepContext, spec)
 	if err != nil {
 		if mutationErr != nil {
@@ -219,8 +226,16 @@ func (client *RunClient) writeJob(ctx context.Context, authorization RunMutation
 }
 
 func (client *RunClient) observeJob(ctx context.Context, spec RunJobSpec) (RunJobObservation, error) {
-	data, err := client.run(ctx, schemaRunJobList, client.arguments(runJobIdentityFormat,
-		"run", "jobs", "list", "--region="+spec.Region, "--filter=metadata.name="+spec.Name))
+	var data []byte
+	var err error
+	if client.googleIdentity != nil {
+		data, err = client.googleRun(ctx, schemaRunJobList, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return client.googleIdentity.runJobIdentities(ctx, target, spec.Region, spec.Name)
+		})
+	} else {
+		data, err = client.run(ctx, schemaRunJobList, client.arguments(runJobIdentityFormat,
+			"run", "jobs", "list", "--region="+spec.Region, "--filter=metadata.name="+spec.Name))
+	}
 	if err != nil {
 		return RunJobObservation{}, err
 	}
@@ -250,7 +265,15 @@ func (client *RunClient) observeJob(ctx context.Context, spec RunJobSpec) (RunJo
 }
 
 func (client *RunClient) readJob(ctx context.Context, spec RunJobSpec, source string) (RunJobObservation, error) {
-	data, err := client.run(ctx, source, client.arguments(runJobFormat, "run", "jobs", "describe", spec.Name, "--region="+spec.Region))
+	var data []byte
+	var err error
+	if client.googleIdentity != nil {
+		data, err = client.googleRun(ctx, source, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+			return client.googleIdentity.runJobDescribe(ctx, target, spec.Region, spec.Name)
+		})
+	} else {
+		data, err = client.run(ctx, source, client.arguments(runJobFormat, "run", "jobs", "describe", spec.Name, "--region="+spec.Region))
+	}
 	if err != nil {
 		return RunJobObservation{}, err
 	}

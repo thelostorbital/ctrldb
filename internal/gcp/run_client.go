@@ -6,6 +6,7 @@ package gcp
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -121,15 +122,19 @@ type RunClientOptions struct {
 	// workload's attached service account (the Cloud Run wipe job). It
 	// requires no gcloud executable; SDK-only operations are refused.
 	GoogleMetadataIdentity bool
-	GcloudPath             string
-	SearchPath             string
-	Home                   string
-	CloudSDKConfig         string
-	Locale                 string
-	Account                string
-	Project                string
-	CommandTimeout         time.Duration
-	Clock                  func() time.Time
+	// GoogleCredentialsFile selects official Go clients acting through the
+	// explicit ADC file (the bootstrap). An empty path keeps the SDK command,
+	// selected before dispatch and never on failure.
+	GoogleCredentialsFile string
+	GcloudPath            string
+	SearchPath            string
+	Home                  string
+	CloudSDKConfig        string
+	Locale                string
+	Account               string
+	Project               string
+	CommandTimeout        time.Duration
+	Clock                 func() time.Time
 }
 
 // RunClient exposes typed T7 operations and a blocked wipe deletion boundary.
@@ -158,7 +163,7 @@ func NewRunClient(options RunClientOptions) (*RunClient, error) {
 		return nil, runError(RunFailureInvalid, "client identity")
 	}
 	if options.GoogleMetadataIdentity {
-		if options.GcloudPath != "" {
+		if options.GcloudPath != "" || options.GoogleCredentialsFile != "" {
 			return nil, runError(RunFailureInvalid, "client options")
 		}
 		return &RunClient{
@@ -180,8 +185,16 @@ func NewRunClient(options RunClientOptions) (*RunClient, error) {
 	if err != nil {
 		return nil, runError(RunFailureInvalid, "process boundary")
 	}
+	var identity *googleIdentityReader
+	if options.GoogleCredentialsFile != "" {
+		if !filepath.IsAbs(options.GoogleCredentialsFile) {
+			return nil, runError(RunFailureInvalid, "Google credentials selection")
+		}
+		identity = newGoogleIdentityReader(options.GoogleCredentialsFile)
+	}
 	return &RunClient{
-		boundary: boundary, executable: options.GcloudPath,
+		googleIdentity: identity,
+		boundary:       boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
 		account:     options.Account, project: options.Project,
 		commandTimeout: options.CommandTimeout, clock: options.Clock,
@@ -328,6 +341,22 @@ func (client *RunClient) run(ctx context.Context, source string, arguments []str
 		return nil, runError(RunFailureProcess, source)
 	}
 	return append([]byte(nil), result.Stdout...), nil
+}
+
+// googleRun runs one official-client operation under the command timeout and
+// reports any failure as a process failure of the closed source, as the SDK
+// command's failure was.
+func (client *RunClient) googleRun(ctx context.Context, source string, op func(context.Context, googleIdentityTarget) ([]byte, error)) ([]byte, error) {
+	if client == nil || client.googleIdentity == nil || ctx == nil || client.commandTimeout <= 0 || client.commandTimeout > runCommandTimeout {
+		return nil, runError(RunFailureInvalid, source)
+	}
+	bounded, cancel := context.WithTimeout(ctx, client.commandTimeout)
+	defer cancel()
+	raw, err := op(bounded, googleIdentityTarget{Account: client.account, Project: client.project})
+	if err != nil || bounded.Err() != nil {
+		return nil, runError(RunFailureProcess, source)
+	}
+	return raw, nil
 }
 
 // arguments appends the fixed identity flags every argv carries and the exact

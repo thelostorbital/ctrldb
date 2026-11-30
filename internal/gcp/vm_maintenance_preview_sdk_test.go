@@ -111,14 +111,6 @@ func installMaintenancePreviewRecoverySDK(t *testing.T, f growthReviewFixtureInp
 		state.GrowthReadReplies[key(sdkRestoreStorageProgram, request)] = growthSourceJSON(t, restoreStorageReply{
 			restoreStorageTarget: request, Schema: "RestoreStorageV1", Object: &object, Content: base64.StdEncoding.EncodeToString(metadata)})
 	}
-	readTarget := teardownTarget{Account: h.review.Account, Project: h.review.Project, Kind: "compute-instance",
-		Name: h.review.Instance.ID, Scope: h.review.Zone}
-	projection := "--format=json(" + instancePowerProjection + ")"
-	vm, err := os.ReadFile(filepath.Join(state.SDK, "responses", "compute_instances_describe_"+h.review.Instance.ID+"."+backupHash([]byte(projection))))
-	if err != nil {
-		t.Fatal("maintenance protected VM", err)
-	}
-	state.GrowthReadReplies[key(sdkTeardownReadProgram, readTarget)] = growthSourceJSON(t, teardownObservation{Exists: true, Resource: vm})
 	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -118,16 +118,27 @@ func TestOriginalVMMaintenanceRecoveryUsesPinnedSDKReads(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &state) != nil || len(state.Events) != 0 || state.GrowthReadCounts[listingKey] != 2 || state.GrowthReadCounts[objectKey] != 1 || state.GrowthReadCounts[drListingKey] != 2 || state.GrowthReadCounts[drObjectKey] != 1 {
 		t.Fatal("unexpected provider writes or incomplete bracketed reads", err)
 	}
-	homeReply := state.GrowthReadReplies[listingKey]
-	delete(state.GrowthReadReplies, listingKey)
+	// A listing the provider cannot serve: the reply stays visible to the
+	// emulated bucket and listing routes, but no longer under the closed
+	// target production asks for, so the provider fails that request.
+	unavailable := func(key string) func() {
+		reply := state.GrowthReadReplies[key]
+		delete(state.GrowthReadReplies, key)
+		state.GrowthReadReplies[key+":unavailable"] = reply
+		return func() {
+			delete(state.GrowthReadReplies, key+":unavailable")
+			state.GrowthReadReplies[key] = reply
+		}
+	}
+	restore := unavailable(listingKey)
 	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.readOriginalVMMaintenanceRecovery(context.Background(), h); err == nil {
 		t.Fatal("missing rehearsed backup listing accepted")
 	}
-	state.GrowthReadReplies[listingKey] = homeReply
-	delete(state.GrowthReadReplies, drListingKey)
+	restore()
+	unavailable(drListingKey)
 	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {
 		t.Fatal(err)
 	}

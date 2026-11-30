@@ -35,6 +35,9 @@ func growthControllerCapacitySDK(t *testing.T, f growthReviewFixtureInputs, path
 	scriptResponse(t, state.SDK, "compute_instances_describe_"+target.Instance.ID, string(growthSourceJSON(t, instance)), 0)
 	projection := "--format=json(" + instanceReadbackProjection + ")"
 	scriptResponse(t, state.SDK, "compute_instances_describe_"+target.Instance.ID+"."+backupHash([]byte(projection)), string(growthLoginVMFixture(t, source)), 0)
+	// The official client sends its own field mask for the same readback.
+	googleProjection := "--format=json(" + googleInstanceReadbackFields + ")"
+	scriptResponse(t, state.SDK, "compute_instances_describe_"+target.Instance.ID+"."+backupHash([]byte(googleProjection)), string(growthLoginVMFixture(t, source)), 0)
 	for i, id := range []ComputeIdentity{target.Boot.ComputeIdentity, target.Data.ComputeIdentity} {
 		capacity := source.boot
 		if i == 1 {

@@ -49,9 +49,8 @@ func maintenancePowerSDKReply(t *testing.T, s *storageFactorySDKState, raw []byt
 	}
 	vm["status"] = after
 	scriptResponse(t, s.SDK, powerKey, string(growthSourceJSON(t, vm)), 0)
-	// The basic attachment projection must see the same provider state.
-	delete(vm, "deletionProtection")
-	delete(vm, "machineType")
+	// Every official-client instance read (masked attachment and power
+	// projections, unmasked teardown reads) sees this same provider document.
 	scriptResponse(t, s.SDK, key, string(growthSourceJSON(t, vm)), 0)
 	zone := "https://www.googleapis.com/compute/v1/projects/" + target.Project + "/zones/" + target.Zone
 	name, id := "operation-maintenance-stop", "3101"
@@ -87,6 +86,9 @@ func installMaintenancePowerSDK(t *testing.T, path string, expected instancePowe
 	vm["machineType"] = "https://www.googleapis.com/compute/v1/projects/" + h.Project + "/zones/" + h.Zone + "/machineTypes/" + expected.machineType
 	projection := "--format=json(" + googleInstancePower.fields() + ")"
 	scriptResponse(t, state.SDK, key+"."+backupHash([]byte(projection)), string(growthSourceJSON(t, vm)), 0)
+	// Official-client reads apply their own field masks to the one provider
+	// document, so it carries the protection and machine type too.
+	scriptResponse(t, state.SDK, key, string(growthSourceJSON(t, vm)), 0)
 	state.MaintenancePower = &maintenancePowerSDKFixture{Target: sdkInstancePowerIDTarget{
 		Account: h.Account, Project: h.Project, Zone: h.Zone, InstanceID: h.Instance.ID}}
 	if err := os.WriteFile(path, growthSourceJSON(t, state), 0600); err != nil {

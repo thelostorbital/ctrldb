@@ -198,8 +198,10 @@ func TestGoogleControlDeletePermissionHTTPS(t *testing.T) {
 
 func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
 	fastGoogleContextQuota(t)
-	var legacy []byte
-	for _, mode := range []string{"legacy", "google", "missing permission", "kind alias", "permissions alias"} {
+	// "fixture" observes through the fixture provider behind the emulated
+	// official clients; "google" through an exact Storage permission adapter.
+	var baseline []byte
+	for _, mode := range []string{"fixture", "google", "missing permission", "kind alias", "permissions alias"} {
 		t.Run(mode, func(t *testing.T) {
 			c, sdk, a, original, bucket := deploymentControlAccessFixture(t)
 			_, probes, err := deploymentControlTarget(a, original, fixedClock())
@@ -214,7 +216,7 @@ func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
 			installBackupAccessSDK(t, c, sdk, rows)
 			scriptResponse(t, sdk, "storage_buckets_describe_gs:__"+original.Identity.Name, string(backupBucketJSON(t, bucket)), 0)
 			calls := 0
-			if mode != "legacy" {
+			if mode != "fixture" {
 				user, _ := json.Marshal(map[string]any{"email": a.Scope().Account, "verified_email": true})
 				r, _ := identityReaderFixture(t, string(user), identityProjectFixture, 200)
 				base := r.base
@@ -260,13 +262,13 @@ func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
 				c.googleIdentity = r
 			}
 			got, err := c.observeDeploymentControlAccess(context.Background(), a, original)
-			if (err == nil) != (mode == "legacy" || mode == "google") {
+			if (err == nil) != (mode == "fixture" || mode == "google") {
 				t.Fatal("caller admission changed", err)
 			}
 			if err == nil {
-				if mode == "legacy" {
-					legacy = bytes.Clone(got.JSON())
-				} else if !bytes.Equal(legacy, got.JSON()) {
+				if mode == "fixture" {
+					baseline = bytes.Clone(got.JSON())
+				} else if !bytes.Equal(baseline, got.JSON()) {
 					t.Fatal("complete control access evidence changed")
 				}
 				var document struct{ LockDeletePermission controlDeletePermission }
@@ -276,7 +278,7 @@ func TestGoogleControlDeletePermissionCallerProjection(t *testing.T) {
 			} else if len(got.JSON()) != 0 {
 				t.Fatal("partial admission escaped")
 			}
-			if mode != "legacy" && calls != 1 {
+			if mode != "fixture" && calls != 1 || mode == "fixture" && lockPermissionReads(c) != 1 {
 				t.Fatal("caller did not use exact permission adapter")
 			}
 		})

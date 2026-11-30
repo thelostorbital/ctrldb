@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -318,25 +317,28 @@ func TestGoogleBucketsPreserveUnknownGeneration(t *testing.T) {
 	}
 }
 
-func TestGoogleBucketsNoFallbackAndLegacyParity(t *testing.T) {
+func TestGoogleBucketsNoFallback(t *testing.T) {
 	r, _ := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 	bucketPagesFixture(t, r, []string{`{"items":[` + googleBucketItem("example-project-ctrldb-state") + `]}`, `{"error":{"message":"sensitive detail"}}`}, []int{200, 403})
 	got, err := c.readBuckets(context.Background(), common)
-	if err != nil {
+	if err != nil || len(got) != 1 {
 		t.Fatal(err)
 	}
-	if _, err = c.readBuckets(withFreshReads(context.Background()), common); err == nil {
-		t.Fatal("denial accepted")
+	if _, err = c.readBuckets(withFreshReads(context.Background()), common); err == nil || strings.Contains(err.Error(), "sensitive detail") {
+		t.Fatal("denial accepted or leaked", err)
 	}
 	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "storage ") {
 		t.Fatal("native fallback")
 	}
+	// Without the official identity the read is refused; there is no legacy path.
 	c.googleIdentity = nil
-	legacy, err := c.readBuckets(context.Background(), common)
-	if err != nil || !reflect.DeepEqual(got, legacy) {
-		t.Fatal("legacy resource identity changed", err)
+	if buckets, err := c.readBuckets(withFreshReads(context.Background()), common); err == nil || len(buckets) != 0 {
+		t.Fatal("read without the official identity", err)
+	}
+	if strings.Contains(strings.Join(providerCommandLog(t, sdk), "\n"), "storage ") {
+		t.Fatal("legacy fallback")
 	}
 }
 

@@ -76,9 +76,12 @@ func TestGuardedControlAccessBindsGuardAndExplicitDeletionDenial(t *testing.T) {
 				if got.guardedFor(a, original, altered, fixedClock()) {
 					t.Fatal("different guard admitted")
 				}
-				calls := strings.Join(commandLog(t, sdk)[before:], "\n")
-				if strings.Count(calls, "iam policies get ") != 2 || strings.Count(calls, "sdk-context") != 4 {
-					t.Fatal("expected two guard reads, two identity snapshots, one permission matrix and one direct Storage check", calls)
+				// Every Troubleshooter decision and the direct Storage check run
+				// once, between the guard- and identity-bracketed bucket reads.
+				calls := commandLog(t, sdk)[before:]
+				order := providerReadOrder(calls)
+				if strings.Count(order, "G") != 2 || strings.Count(order, "B") != 2 || strings.Count(order, "C") != len(probes)+1 || !guardedAccessOrder.MatchString(order) || lockPermissionReads(c) != 1 {
+					t.Fatal("expected two guard reads, identity-bracketed bucket reads, one permission matrix and one direct Storage check", order, calls)
 				}
 			} else if len(got.JSON()) != 0 || got.guardSHA256 != "" {
 				t.Fatal("partial protection evidence escaped")

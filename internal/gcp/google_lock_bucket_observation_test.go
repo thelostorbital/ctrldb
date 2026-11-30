@@ -55,14 +55,13 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 			case "labels-alias":
 				after = strings.Replace(after, `"labels":`, `"Labels":`, 1)
 			}
+			// The baseline is the same observation served by the fixture
+			// provider through the emulated official clients.
 			var baseline deploymentLockObservation
 			if valid {
 				baseline, err = c.observeDeploymentLock(context.Background(), runtime, a, access)
 				if err != nil {
-					t.Fatal("legacy baseline", err)
-				}
-				if err = os.Remove(python + ".once"); err != nil {
-					t.Fatal(err)
+					t.Fatal("fixture baseline", err)
 				}
 			}
 			sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})

@@ -43,6 +43,9 @@ type gcloudEmulation struct {
 	unhandled []string
 	requests  []*http.Request
 	routes    []gcloudEmulationRoute
+	// projectNumber is the number in the last emulated project read; the
+	// legacy lock-object permission target carried it.
+	projectNumber string
 }
 
 // sent returns every API request production sent, in order.
@@ -1209,7 +1212,17 @@ func (e *gcloudEmulation) register() {
 	})
 	e.route(http.MethodGet, "cloudresourcemanager.googleapis.com", `/v1/projects/([a-z0-9-]+)`, func(m []string, _ *http.Request) []string {
 		return []string{"projects", "describe", m[1]}
-	}, gcloudObject)
+	}, func(output []byte) (any, error) {
+		var project struct {
+			ProjectNumber string `json:"projectNumber"`
+		}
+		if json.Unmarshal(output, &project) == nil {
+			e.mu.Lock()
+			e.projectNumber = project.ProjectNumber
+			e.mu.Unlock()
+		}
+		return gcloudObject(output)
+	})
 	e.route(http.MethodGet, "compute.googleapis.com", compute+`/zones/([a-z0-9-]+)/instanceSettings`, func(m []string, r *http.Request) []string {
 		return withFormat(r, "compute", "project-zonal-metadata", "describe", "--zone="+m[2])
 	}, zonalSettings)
@@ -1462,6 +1475,9 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return respond(status, body)
 	}
+	if status, body, ok := e.controlDeletePermission(r); ok {
+		return respond(status, body)
+	}
 	// Object downloads are the legacy pinned `storage cat`; its output is the
 	// raw object content, served with Cloud Storage's media headers.
 	if r.URL.Host == "storage.googleapis.com" && r.Method == http.MethodGet && r.URL.Query().Get("alt") == "media" {
@@ -1538,6 +1554,37 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	e.unhandled = append(e.unhandled, r.Method+" "+r.URL.Host+r.URL.Path+"?"+r.URL.RawQuery)
 	e.mu.Unlock()
 	return respond(501, compositeGoogleError(501, "gcloud emulation has no translation"))
+}
+
+var lockPermissionPath = regexp.MustCompile(`^/storage/v1/b/([a-z0-9._-]+)/o/locks/([^/]+)\.json/iam/testPermissions$`)
+
+// controlDeletePermission answers the exact lock-object permission test from
+// the fixture's legacy permission program, called with the closed target the
+// legacy reader used (account, quota project, the project number of the last
+// identity read, bucket and environment). The program's envelope carries the
+// Storage response; a failed program is a provider failure. ok is false for
+// any other request.
+func (e *gcloudEmulation) controlDeletePermission(r *http.Request) (int, any, bool) {
+	m := lockPermissionPath.FindStringSubmatch(r.URL.Path)
+	if m == nil || r.URL.Host != "storage.googleapis.com" || r.Method != http.MethodGet {
+		return 0, nil, false
+	}
+	e.mu.Lock()
+	number := e.projectNumber
+	e.mu.Unlock()
+	target, _ := json.Marshal(sdkControlDeletePermissionTarget{Account: e.emulationAccount(), Project: r.Header.Get("X-Goog-User-Project"), ProjectNumber: number, Bucket: m[1], Environment: m[2]})
+	out, ok, err := e.runFixtureProgram(r, sdkControlDeletePermissionProgram, target)
+	if !ok || err != nil {
+		return 503, compositeGoogleError(503, "fixture provider failure"), true
+	}
+	var envelope struct {
+		Response json.RawMessage `json:"response"`
+	}
+	if json.Unmarshal(out, &envelope) != nil || len(envelope.Response) == 0 {
+		// Malformed program output reaches the client unchanged.
+		return 200, string(out), true
+	}
+	return 200, envelope.Response, true
 }
 
 func (e *gcloudEmulation) requireHandled(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,5 +59,12 @@ func policyReadbackFixture(t *testing.T, mode string) (policyJournalFixture, *Re
 			t.Fatal(err)
 		}
 	}
+	// The generation-pinned media read is the original upload's content.
+	pinned := objectURL(f.journal.target.Bucket, f.journal.target.Object) + "#124"
+	content := string(f.journal.target.Content)
+	if mode == "media-corruption" {
+		content += " "
+	}
+	scriptResponse(t, sdk, "storage_cat_"+strings.ReplaceAll(pinned, "/", "_"), content, 0)
 	return f, c, sdk, filepath.Join(sdk, "metadata-calls")
 }

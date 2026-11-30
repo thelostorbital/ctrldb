@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -263,9 +264,12 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 			}
 			calls := commandLog(t, sdk)[count:]
 			if fault == "none" {
+				// The official clients verify the identity before each call;
+				// the bracket is the order of the provider reads.
 				joined := strings.Join(calls, "\n")
-				if strings.Count(joined, "info --format=") > 1 || strings.Count(joined, "sdk-context") != 4 || strings.Count(joined, "projects describe ") != 2 {
-					t.Fatal("expected at most one runtime discovery, two identity snapshots, one IAM matrix and one direct Storage permission read", strings.Count(joined, "sdk-context"), strings.Count(joined, "projects describe "), calls)
+				order := providerReadOrder(calls)
+				if strings.Count(joined, "info --format=") > 1 || strings.Count(order, "C") != len(probes)+1 || strings.Count(order, "B") != 2 || !unguardedAccessOrder.MatchString(order) || lockPermissionReads(c) != 1 {
+					t.Fatal("expected at most one runtime discovery, identity-bracketed original bucket reads around one IAM matrix and one direct Storage permission read", order, calls)
 				}
 			}
 			if (fault == "expired" || fault == "canceled" || fault == "missing approval" || fault == "wrong original") && len(calls) != 0 {
@@ -278,4 +282,53 @@ func TestDeploymentControlAccessUsesExactLockAndOriginalBucket(t *testing.T) {
 			}
 		})
 	}
+}
+
+// providerReadOrder reduces an access observation's fixture command log to
+// its provider reads: I identity (project read), B original bucket metadata,
+// G deletion guard, C one fixture permission program call (Troubleshooter
+// decision or the direct lock-object permission test); ? anything else. The
+// local runtime discovery and account listing are not provider reads.
+func providerReadOrder(calls []string) string {
+	var order strings.Builder
+	for _, call := range calls {
+		switch {
+		case strings.HasPrefix(call, "info "), strings.HasPrefix(call, "auth list"):
+		case strings.HasPrefix(call, "projects describe "):
+			order.WriteByte('I')
+		case strings.HasPrefix(call, "storage buckets describe "):
+			order.WriteByte('B')
+		case strings.HasPrefix(call, "iam policies get "):
+			order.WriteByte('G')
+		case call == "sdk-context":
+			order.WriteByte('C')
+		default:
+			order.WriteByte('?')
+		}
+	}
+	return order.String()
+}
+
+// Identity first and last; every permission read lies between the two
+// original bucket reads; a guarded observation reads the guard with the
+// first and the last identity.
+var (
+	unguardedAccessOrder = regexp.MustCompile(`^I+B[IC]*C[IC]*BI+$`)
+	guardedAccessOrder   = regexp.MustCompile(`^I+GI*B[IC]*C[IC]*BI+G$`)
+)
+
+// lockPermissionReads counts the exact lock-object permission tests a client
+// sent through its emulated official clients.
+func lockPermissionReads(c *ReadClient) int {
+	e, ok := c.googleIdentity.base.(*gcloudEmulation)
+	if !ok {
+		return -1
+	}
+	n := 0
+	for _, r := range e.sent() {
+		if lockPermissionPath.MatchString(r.URL.Path) {
+			n++
+		}
+	}
+	return n
 }

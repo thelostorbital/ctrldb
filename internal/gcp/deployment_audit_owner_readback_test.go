@@ -3,7 +3,6 @@
 package gcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -19,14 +18,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 )
 
-func TestAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
-	testAuditOwnerReadback(t, false)
-}
 func TestGoogleAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.T) {
-	testAuditOwnerReadback(t, true)
-}
-func testAuditOwnerReadback(t *testing.T, native bool) {
-	t.Helper()
 	for _, fault := range []string{"none", "refreshed-access", "changed-refresh-guard", "expired-refresh", "original-expired-during-insert", "replacement", "disappeared", "metadata-change", "corrupt-media", "bucket-replacement", "guard-drift", "guard-missing", "identity-drift", "denied", "response-substitution", "content-substitution", "expired", "clock-regression", "access-after-dispatch", "missing-access", "missing-custody", "canceled", "bucket-forbidden", "bucket-absent", "bucket-quota", "bucket-unavailable", "labels-alias", "metadata-quota", "metadata-unavailable", "metadata-canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, a, bucket, _ := auditCreationRecordFixture(t)
@@ -154,20 +146,16 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 			if fault == "canceled" {
 				cancel()
 			}
-			var baselineDescriptor control.ObjectDescriptor
-			var baselineProof []byte
-			var baselineUntil time.Time
 			bucketCalls, guardCalls, metadataCalls := 0, 0, 0
-			if native {
-				if fault == "none" {
-					baselineDescriptor, baselineProof, baselineUntil, err = c.readSubmittedAuditOwner(ctx, runtime, a, bucket, originalAccess, access, object, content, response, dispatched, received)
-					if err != nil {
-						t.Fatal("legacy baseline", err)
-					}
-					if err := os.Remove(marker); err != nil {
-						t.Fatal(err)
-					}
+			// Provider errors carry a synthetic secret that must never reach
+			// the caller's error.
+			failure := func(status int, raw string) string {
+				if status == 200 {
+					return raw
 				}
+				return `{"error":{"code":` + strconv.Itoa(status) + `,"message":"SYNTHETIC_SECRET"}}`
+			}
+			{
 				// Native identity revalidates the discovered interpreter. Route that
 				// interpreter to this same synthetic metadata program.
 				sdkInfo, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": python, "version": "560.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
@@ -212,7 +200,7 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 						case "metadata-canceled":
 							cancel()
 						}
-						return inheritedRoleHTTPResponse(req, raw, status), nil
+						return inheritedRoleHTTPResponse(req, failure(status, raw), status), nil
 					}
 					if req.URL.Host == "storage.googleapis.com" {
 						bucketCalls++
@@ -240,7 +228,7 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 						case "bucket-unavailable":
 							status = 503
 						}
-						return inheritedRoleHTTPResponse(req, raw, status), nil
+						return inheritedRoleHTTPResponse(req, failure(status, raw), status), nil
 					}
 					if req.URL.Host == "iam.googleapis.com" {
 						guardCalls++
@@ -255,7 +243,7 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 						if fault == "guard-missing" {
 							status = 404
 						}
-						return inheritedRoleHTTPResponse(req, raw, status), nil
+						return inheritedRoleHTTPResponse(req, failure(status, raw), status), nil
 					}
 					if fault == "identity-drift" && bucketCalls == 2 && req.URL.Host == "cloudresourcemanager.googleapis.com" {
 						return inheritedRoleHTTPResponse(req, strings.ReplaceAll(identityProjectFixture, "123456789", "987654321"), 200), nil
@@ -278,15 +266,16 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 				if err != nil || descriptor.Generation != 124 || !descriptor.MatchesContent(content) || !until.Equal(access.validUntil) {
 					t.Fatal("readback failed", err)
 				}
-				if native && fault == "none" && (descriptor != baselineDescriptor || !bytes.Equal(proof, baselineProof) || until != baselineUntil) {
-					t.Fatal("canonical readback proof changed")
-				}
 				var saved struct {
 					ResponseSHA256, ContentSHA256, GuardSHA256 string
 					Before, After, BucketBefore, BucketAfter   json.RawMessage
 				}
 				if json.Unmarshal(proof, &saved) != nil || saved.ResponseSHA256 != backupHash(response) || saved.ContentSHA256 != backupHash(content) || saved.GuardSHA256 != access.guardSHA256 || len(saved.Before) == 0 || len(saved.After) == 0 || len(saved.BucketBefore) == 0 || len(saved.BucketAfter) == 0 {
 					t.Fatal("incomplete proof")
+				}
+				var bound struct{ Descriptor control.ObjectDescriptor }
+				if json.Unmarshal(proof, &bound) != nil || bound.Descriptor != descriptor {
+					t.Fatal("proof not bound to the original object")
 				}
 			} else if err == nil || descriptor.Generation != 0 || len(proof) != 0 || !until.IsZero() {
 				t.Fatal("invalid readback accepted", fault, err)
@@ -296,16 +285,8 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 			}
 			calls := commandLog(t, sdk)[count:]
 			if fault == "none" || fault == "refreshed-access" {
-				joined := strings.Join(calls, "\n")
-				expectedLegacy := 2
-				if native {
-					expectedLegacy = 0
-				}
-				if native && (bucketCalls != 2 || guardCalls != 2 || metadataCalls != 2) {
+				if bucketCalls != 2 || guardCalls != 2 || metadataCalls != 2 {
 					t.Fatal("native bracket missing")
-				}
-				if strings.Count(joined, "sdk-lock-identity") != expectedLegacy || strings.Count(joined, "sdk-owner-metadata") != expectedLegacy || strings.Count(joined, "storage buckets describe ") != expectedLegacy {
-					t.Fatal("missing read brackets", joined)
 				}
 				cats := 0
 				for _, line := range calls {
@@ -323,7 +304,7 @@ func testAuditOwnerReadback(t *testing.T, native bool) {
 			if (fault == "original-expired-during-insert" || fault == "changed-refresh-guard" || fault == "expired-refresh" || fault == "missing-custody" || fault == "missing-access" || fault == "access-after-dispatch" || fault == "content-substitution" || fault == "expired" || fault == "canceled") && len(calls) != 0 {
 				t.Fatal("invalid input dispatched")
 			}
-			if native {
+			{
 				joined := strings.Join(calls, "\n")
 				if strings.Contains(joined, "storage buckets describe ") || strings.Contains(joined, "sdk-lock-identity") || strings.Contains(joined, "sdk-owner-metadata") {
 					t.Fatal("legacy bucket, object or guard fallback")

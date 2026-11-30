@@ -110,10 +110,6 @@ func (f *storageAdapterFixture) installSDK(content []byte) {
 		script += "*" + quote(name) + "*) printf '%s' " + quote(absent) + "; exit 0;;\n"
 	}
 	script += "*) exit 9;; esac;; esac\ncase \"$6\" in\n"
-	for _, permission := range []string{"storage.buckets.create", "storage.buckets.list", "serviceusage.services.use"} {
-		reply := strings.Replace(projectIAMResult("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED"), "compute.networks.create", permission, 1)
-		script += "*" + permission + "*) printf '%s' " + quote(reply) + "; exit 0;;\n"
-	}
 	script += "esac\nprintf '%s' " + quote(string(row)) + "\n"
 	if err := os.WriteFile(f.python, []byte(script), 0700); err != nil {
 		f.t.Fatal(err)
@@ -190,6 +186,14 @@ func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T)
 		t.Run(fault, func(t *testing.T) {
 			c, sdk, a, bucket, _ := auditCreationRecordFixture(t)
 			f := &storageAdapterFixture{t: t, c: c, sdk: sdk, a: a, bucket: bucket, now: fixedClock(), guard: deletionGuardFixture(t), fault: fault}
+			// The official Troubleshooter answers the project creation checks
+			// and the IAM API the deletion guard, both from the fixture.
+			decisions := map[string]string{}
+			for _, permission := range []string{"storage.buckets.create", "storage.buckets.list", "serviceusage.services.use"} {
+				decisions[permission] = strings.Replace(projectIAMResult("CAN_ACCESS", "GRANTED", "NOT_DENIED", "ALLOWED"), "compute.networks.create", permission, 1)
+			}
+			registerProjectIAMDecisions(t, sdk, decisions)
+			scriptResponse(t, sdk, "iam_policies_get_"+f.guard.PolicyID, string(f.guard.Original), 0)
 			c.clock = func() time.Time { return f.now }
 			c.evidenceTTL = 2 * time.Minute
 			plan, err := provision.Parse(a.PlanJSON())
@@ -263,10 +267,12 @@ func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T)
 					t.Fatal("denied creation continued")
 				}
 			default:
+				// The provider failed the insert (503): its outcome is unknown,
+				// and the original failure record is preserved, not a guess.
 				var original interface{ OriginalResponse() []byte }
-				expected := f.controlResponse
+				expected := []byte(`{"category":"http","httpStatus":503,"outcome":"unknown","schema":"ControlBucketInsertFailureV1"}`)
 				if fault == "uncertain-audit" {
-					expected = f.bucket.response
+					expected = []byte(`{"category":"http","httpStatus":503,"outcome":"unknown","schema":"AuditBucketInsertFailureV1"}`)
 				}
 				if err == nil || len(got.JSON()) != 0 || !errors.As(err, &original) || !bytes.Equal(original.OriginalResponse(), expected) {
 					t.Fatal("uncertain insertion lost or accepted", err, auditProvider.state, controlProvider.state, election.state)

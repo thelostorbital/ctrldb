@@ -167,8 +167,11 @@ func TestGuardedAuditOwnerAccessBracketsPermissionsAndRefusesDrift(t *testing.T)
 				t.Fatal("invalid input contacted provider")
 			}
 			joined := strings.Join(calls, "\n")
-			if fault == "none" && (strings.Count(joined, "iam policies get ") != 2 || strings.Count(joined, "sdk-context") != 3 || strings.Count(joined, "storage buckets describe ") != 2) {
-				t.Fatal("missing observation brackets", joined)
+			// The official clients verify the identity before each call; every
+			// Troubleshooter decision runs once between the guarded bucket reads.
+			order := providerReadOrder(calls)
+			if fault == "none" && (strings.Count(order, "G") != 2 || strings.Count(order, "C") != len(probes) || strings.Count(order, "B") != 2 || !guardedAccessOrder.MatchString(order)) {
+				t.Fatal("missing observation brackets", order, joined)
 			}
 			for _, verb := range []string{" create ", " update ", " delete ", " cp ", " set-iam-policy "} {
 				if strings.Contains(joined, verb) {

@@ -39,11 +39,13 @@ func TestGoogleControlAccessBucketBracket(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The expected evidence is the same observation served by the
+			// fixture provider through the emulated official clients.
 			var expected deploymentControlAccess
 			if fault == "none" {
 				expected, err = c.observeDeploymentControlAccess(context.Background(), a, original)
 				if err != nil {
-					t.Fatal("legacy evidence", err)
+					t.Fatal("fixture evidence", err)
 				}
 			}
 			user, _ := json.Marshal(map[string]any{"email": a.Scope().Account, "verified_email": true})

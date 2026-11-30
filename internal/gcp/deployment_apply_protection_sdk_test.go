@@ -251,11 +251,34 @@ func serveProtectedHostSessionThen(conn net.Conn, server *ssh.ServerConfig, enro
 					Succeeded bool            `json:"succeeded"`
 					Terminal  bool            `json:"terminal"`
 				}{"HostControllerProtectionResultV1", "escrow", receiptRaw, true, false})
+				if len(publishers) == 0 {
+					// The escrow disconnect leaves the write unpublished and
+					// stops after one ownership renewal. The controller may
+					// dispatch the first step in either ownership window,
+					// depending on when its escrow evidence is collected, so
+					// hold the report until proof 2 is acknowledged.
+					for sequence < 2 {
+						renewal, err := readTestControllerFrame(channel)
+						if err != nil {
+							return fmt.Errorf("escrow peer awaiting proof %d: %w", sequence+1, err)
+						}
+						if renewal.Kind != "ownership" || len(renewal.Signature) != ed25519.SignatureSize || !ed25519.Verify(public, renewal.Document, renewal.Signature) {
+							return errors.New("escrow peer: unexpected frame before ownership renewal")
+						}
+						sequence++
+						var proof hostoperation.ControllerOwnershipProof
+						if json.Unmarshal(renewal.Document, &proof) != nil || proof.ClaimSHA256 != claim || proof.Sequence != sequence {
+							return errors.New("ownership binding")
+						}
+						ack, _ := json.Marshal(hostoperation.ControllerOwnershipAcknowledgement{Schema: "HostControllerOwnershipRecordedV1", ClaimSHA256: claim, Sequence: sequence, ProofSHA256: backupHash(renewal.Document)})
+						if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "ownership-recorded", Document: ack}); err != nil {
+							return err
+						}
+					}
+					return writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "protection-result", Document: result})
+				}
 				if err := writeTestControllerFrame(channel, hostoperation.ControllerFrame{Kind: "protection-result", Document: result}); err != nil {
 					return err
-				}
-				if len(publishers) == 0 {
-					return nil
 				}
 				if escrowChain.Complete() {
 					completed++

@@ -19,10 +19,10 @@ import (
 
 var errGoogleDiskResize = errors.New("disk resize outcome unknown; preserve the original response and investigate")
 
-// resizeDiskByID dispatches the closed numeric-ID resize once. With explicit
-// ADC it uses the official Compute client (disks.resize with the caller's
-// request ID, no retry); without it, the legacy SDK program. The raw
-// operation is returned even when the outcome is unknown.
+// resizeDiskByID dispatches the closed numeric-ID resize once through the
+// official Compute client (disks.resize with the caller's request ID, no
+// retry). On an unknown outcome it returns the closed failure diagnostic
+// with the error.
 func (c *ReadClient) resizeDiskByID(ctx context.Context, runtime sdkRuntime, target sdkDiskResizeTarget) ([]byte, error) {
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || !target.valid() {
 		return nil, errGoogleDiskResize

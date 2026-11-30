@@ -102,8 +102,7 @@ func TestSDKRuntimeInstalled(t *testing.T) {
 	request.Environment = c.environment
 	request.Timeout = 30 * time.Second
 	request.StdoutLimitBytes = 64 << 10
-	runtime, err := discoverSDKRuntime(context.Background(), c.boundary, request)
-	if err != nil {
+	if _, err := discoverSDKRuntime(context.Background(), c.boundary, request); err != nil {
 		t.Fatal("installed SDK discovery failed", err)
 	}
 }

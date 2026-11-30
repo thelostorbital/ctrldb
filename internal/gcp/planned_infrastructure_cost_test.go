@@ -182,13 +182,15 @@ func TestPlannedInfrastructureCostExplainsInventoryRejectionBeforePricing(t *tes
 		t.Fatal("rejected inventory returned pricing")
 	}
 	commands, err := os.ReadFile(filepath.Join(sdk, "commands.log"))
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !strings.Contains(string(commands), "compute instances list") {
+		t.Fatal("inventory was not observed", err)
 	}
-	// The inventory rejection above is returned before any catalog program
-	// (which the default fake interpreter would refuse); identity ran once.
-	if strings.Count(string(commands), "projects describe") != 1 {
-		t.Fatal("rejected inventory reached pricing catalog", strings.Count(string(commands), "projects describe"))
+	// The inventory rejection above is returned before any pricing catalog
+	// page is requested.
+	for _, request := range client.googleIdentity.base.(*gcloudEmulation).sent() {
+		if request.URL.Host == "cloudbilling.googleapis.com" {
+			t.Fatal("rejected inventory reached pricing catalog", request.URL.Path)
+		}
 	}
 }
 

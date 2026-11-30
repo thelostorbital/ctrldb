@@ -9,8 +9,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,20 +44,46 @@ func pricingBridgeTarget() sdkPricingCatalogTarget {
 	return sdkPricingCatalogTarget{Account: "operator@example.invalid", Project: "example-project", Service: "services/AAAA-BBBB-CCCC"}
 }
 
+// pricingPagesFixture is a read client whose official pricing client is
+// served by serve behind the identity fixture; dispatched counts the catalog
+// page requests that reached the provider.
+func pricingPagesFixture(t *testing.T, serve func(*http.Request) (int, string)) (*ReadClient, *atomic.Int32) {
+	t.Helper()
+	r, _ := identityReaderFixture(t, strings.ReplaceAll(identityUserFixture, "operator@example.com", "operator@example.invalid"), identityProjectFixture, 200)
+	base := r.base
+	dispatched := new(atomic.Int32)
+	r.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "cloudbilling.googleapis.com" {
+			return base.RoundTrip(req)
+		}
+		dispatched.Add(1)
+		status, body := serve(req)
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, ContentLength: int64(len(body)),
+			Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	return &ReadClient{googleIdentity: r, clock: func() time.Time { return now }}, dispatched
+}
+
+func pricingPagesBody(body string) func(*http.Request) (int, string) {
+	return func(*http.Request) (int, string) { return http.StatusOK, body }
+}
+
 func TestPricingCatalogPagesNoPartialSuccess(t *testing.T) {
-	for name, body := range map[string]string{
-		"loop":      "printf '%s' '{\"skus\":[],\"nextPageToken\":\"again\"}'\n",
-		"warning":   "printf '%s' '{\"skus\":[]}'\nprintf '%s' 'warning' >&2\n",
-		"failed":    "printf '%s' '{\"skus\":[]}'\nexit 1\n",
-		"malformed": "printf '%s' '{'\n",
-		"unknown":   "printf '%s' '{\"skus\":[],\"partial\":true}'\n",
-		"duplicate": "printf '%s' '{\"skus\":[],\"skus\":[]}'\n",
+	for name, serve := range map[string]func(*http.Request) (int, string){
+		"loop": pricingPagesBody(`{"skus":[],"nextPageToken":"again"}`),
+		"failed": func(*http.Request) (int, string) {
+			return http.StatusServiceUnavailable, `{"skus":[]}`
+		},
+		"malformed": pricingPagesBody(`{`),
+		"unknown":   pricingPagesBody(`{"skus":[],"partial":true}`),
+		"duplicate": pricingPagesBody(`{"skus":[],"skus":[]}`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			client, runtime, request := pricingBridgeFixture(t, body)
+			client, dispatched := pricingPagesFixture(t, serve)
 			now := client.clock()
-			pages, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now.Add(time.Minute))
-			if err == nil || pages != nil {
+			pages, err := client.readPricingPages(context.Background(), runner.Request{}, sdkRuntime{}, pricingBridgeTarget(), now, now.Add(time.Minute))
+			if err == nil || pages != nil || dispatched.Load() == 0 {
 				t.Fatal("partial evidence escaped", err)
 			}
 		})
@@ -61,28 +91,30 @@ func TestPricingCatalogPagesNoPartialSuccess(t *testing.T) {
 }
 
 func TestPricingCatalogPagesTokenAndTimeBinding(t *testing.T) {
-	body := `case "$6" in
- *'"pageToken":""'*) printf '%s' '{"skus":[],"nextPageToken":"next"}' ;;
- *'"pageToken":"next"'*) printf '%s' '{"skus":[]}' ;;
- *) exit 9 ;;
-esac
-`
-	client, runtime, request := pricingBridgeFixture(t, body)
+	client, dispatched := pricingPagesFixture(t, func(req *http.Request) (int, string) {
+		switch token := req.URL.Query().Get("pageToken"); {
+		case !req.URL.Query().Has("pageToken") || token == "":
+			return http.StatusOK, `{"skus":[],"nextPageToken":"next"}`
+		case token == "next":
+			return http.StatusOK, `{"skus":[]}`
+		}
+		return http.StatusBadRequest, `{"error":{"code":400}}`
+	})
 	now := client.clock()
-	pages, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now.Add(time.Minute))
-	if err != nil || len(pages) != 2 || pages[0].RequestedToken != "" || pages[1].RequestedToken != "next" || !pages[0].ObservedAt.Equal(now) {
+	pages, err := client.readPricingPages(context.Background(), runner.Request{}, sdkRuntime{}, pricingBridgeTarget(), now, now.Add(time.Minute))
+	if err != nil || len(pages) != 2 || pages[0].RequestedToken != "" || pages[1].RequestedToken != "next" || !pages[0].ObservedAt.Equal(now) || dispatched.Load() != 2 {
 		t.Fatal("pagination mismatch", err)
 	}
-	if _, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now); err == nil {
+	if _, err := client.readPricingPages(context.Background(), runner.Request{}, sdkRuntime{}, pricingBridgeTarget(), now, now); err == nil || dispatched.Load() != 2 {
 		t.Fatal("expired read dispatched")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := client.readPricingPages(ctx, request, runtime, pricingBridgeTarget(), now, now.Add(time.Minute)); err == nil {
+	if _, err := client.readPricingPages(ctx, runner.Request{}, sdkRuntime{}, pricingBridgeTarget(), now, now.Add(time.Minute)); err == nil || dispatched.Load() != 2 {
 		t.Fatal("canceled read accepted")
 	}
 	client.clock = func() time.Time { return now.Add(-time.Second) }
-	if _, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now.Add(time.Minute)); err == nil {
+	if _, err := client.readPricingPages(context.Background(), runner.Request{}, sdkRuntime{}, pricingBridgeTarget(), now, now.Add(time.Minute)); err == nil || dispatched.Load() != 2 {
 		t.Fatal("clock rollback accepted")
 	}
 }
@@ -158,22 +190,30 @@ func TestPricingCatalogQuotesExpireAndKeepScope(t *testing.T) {
 }
 
 func TestPricingCatalogTimedOutPageIsDiscarded(t *testing.T) {
-	client, runtime, request := pricingBridgeFixture(t, "printf '%s' '{\"skus\":[]}'\nexec sleep 5\n")
-	// The page process is bounded by the remaining evidence window, not by
-	// the general read timeout the request arrived with.
-	request.Timeout = time.Minute
+	client, dispatched := pricingPagesFixture(t, func(req *http.Request) (int, string) {
+		select {
+		case <-req.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+		return http.StatusOK, `{"skus":[]}`
+	})
+	// The page is bounded by the remaining evidence window, not by the
+	// general read timeout the request arrived with.
 	now := client.clock()
-	pages, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now.Add(20*time.Millisecond))
-	if err == nil || pages != nil {
+	started := time.Now()
+	pages, err := client.readPricingPages(context.Background(), runner.Request{Timeout: time.Minute}, sdkRuntime{}, pricingBridgeTarget(), now, now.Add(500*time.Millisecond))
+	if err == nil || pages != nil || dispatched.Load() != 1 || time.Since(started) >= 5*time.Second {
 		t.Fatal("timed-out page escaped", err)
 	}
 }
 
 func TestPricingCatalogPageMayOutlastGeneralReadTimeout(t *testing.T) {
-	client, runtime, request := pricingBridgeFixture(t, "sleep 1\nprintf '%s' '{\"skus\":[]}'\n")
-	request.Timeout = 100 * time.Millisecond
+	client, _ := pricingPagesFixture(t, func(*http.Request) (int, string) {
+		time.Sleep(300 * time.Millisecond)
+		return http.StatusOK, `{"skus":[]}`
+	})
 	now := client.clock()
-	pages, err := client.readPricingPages(context.Background(), request, runtime, pricingBridgeTarget(), now, now.Add(time.Minute))
+	pages, err := client.readPricingPages(context.Background(), runner.Request{Timeout: 100 * time.Millisecond}, sdkRuntime{}, pricingBridgeTarget(), now, now.Add(time.Minute))
 	if err != nil || len(pages) != 1 {
 		t.Fatal("slow page inside the evidence window refused", err)
 	}

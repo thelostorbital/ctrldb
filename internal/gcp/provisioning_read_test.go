@@ -4,7 +4,12 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,10 +61,24 @@ func TestReadProvisioningUsesClosedInventoryWithoutDeferredServices(t *testing.T
 			t.Fatal("discovery invoked deferred source or mutation", forbidden)
 		}
 	}
-	for _, required := range []string{"compute instances list", "compute disks list", "storage buckets list", "secrets list", "iam service-accounts list", "iam roles list --show-deleted"} {
+	for _, required := range []string{"compute instances list", "compute disks list", "storage buckets list", "secrets list", "iam service-accounts list", "iam roles list"} {
 		if !strings.Contains(string(commands), required) {
 			t.Fatal("missing inventory source", required)
 		}
+	}
+	// Deleted custom roles still reserve their IDs: the role inventory must
+	// include them. Every inventory request is a read.
+	deletedRoles := false
+	for _, sent := range client.googleIdentity.base.(*gcloudEmulation).sent() {
+		if sent.Method != http.MethodGet && !strings.HasSuffix(sent.URL.Path, ":getIamPolicy") {
+			t.Fatal("discovery sent a mutation", sent.Method, sent.URL.Path)
+		}
+		if sent.URL.Host == "iam.googleapis.com" && strings.HasSuffix(sent.URL.Path, "/roles") && sent.URL.Query().Get("showDeleted") == "true" {
+			deletedRoles = true
+		}
+	}
+	if !deletedRoles {
+		t.Fatal("missing inventory source iam roles list with deleted roles")
 	}
 }
 
@@ -78,14 +97,46 @@ func TestLatestStableSDKCompletesProvisioningInventory(t *testing.T) {
 }
 
 func TestReadProvisioningRejectsPartialForeignAndExpiredEvidence(t *testing.T) {
-	for _, fault := range []string{"missing-page", "partial-success-diagnostic", "cross-project", "cross-account", "unsupported-version", "expired", "cancelled"} {
+	for _, fault := range []string{"missing-page", "partial-success", "cross-project", "cross-account", "unsupported-version", "expired", "cancelled"} {
 		t.Run(fault, func(t *testing.T) {
 			scenario := fault
-			if fault == "expired" || fault == "cancelled" {
+			if fault == "expired" || fault == "cancelled" || fault == "partial-success" || fault == "unsupported-version" {
 				scenario = "valid"
 			}
 			client, sdk := testReadClient(t, scenario, 5*time.Second)
 			request := provisioningReadRequest(t)
+			switch fault {
+			case "partial-success":
+				// The instance inventory reports an unreachable zone: the
+				// listing is incomplete and must not yield an inventory.
+				emulation := client.googleIdentity.base
+				client.googleIdentity.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+					res, err := emulation.RoundTrip(req)
+					if err != nil || req.URL.Host != "compute.googleapis.com" || !strings.HasSuffix(req.URL.Path, "/aggregated/instances") || res.StatusCode != http.StatusOK {
+						return res, err
+					}
+					var page map[string]any
+					raw, err := io.ReadAll(res.Body)
+					_ = res.Body.Close()
+					if err != nil || json.Unmarshal(raw, &page) != nil {
+						t.Error("instance inventory fixture", err)
+						return nil, errors.New("instance inventory fixture")
+					}
+					page["unreachables"] = []any{"zones/us-east1-b"}
+					raw, _ = json.Marshal(page)
+					res.Body, res.ContentLength = io.NopCloser(bytes.NewReader(raw)), int64(len(raw))
+					return res, nil
+				})
+			case "unsupported-version":
+				// The Cloud SDK runtime discovered locally reports a release
+				// outside the supported set.
+				info, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": filepath.Join(t.TempDir(), "python"), "version": "561.0.0"},
+					"installation": map[string]string{"sdk_root": filepath.Dir(filepath.Dir(client.boundary.resolvedExecutable))}})
+				if err := os.MkdirAll(filepath.Join(sdk, "responses"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				scriptResponse(t, sdk, "info", string(info), 0)
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if fault == "cancelled" {

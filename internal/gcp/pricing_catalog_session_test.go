@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,22 +251,25 @@ func TestPricingCatalogBatchSharesOneIdentityBracket(t *testing.T) {
 	c, sdk, r := pricingSessionFixture(t)
 	other := r
 	other.Region = "us-east1"
-	count := func(prefix string) int {
-		n := 0
-		for _, line := range commandLog(t, sdk) {
-			if strings.HasPrefix(line, prefix) {
-				n++
-			}
-		}
-		return n
-	}
 	catalogs, err := c.observePricingCatalogs(context.Background(), []PricingCatalogRequest{r, other})
 	if err != nil || len(catalogs) != 2 {
 		t.Fatal("batch refused", err)
 	}
-	// One identity check before and one after the whole batch, one discovery.
-	if count("projects describe") != 2 || count("auth list") != 2 || count("info") != 1 {
-		t.Fatal("identity not bracketed once", commandLog(t, sdk))
+	// The batch's identity checks bracket all of its catalog pages: an
+	// identity read comes first and the final project read follows the last
+	// page. (The official client also confirms identity before each page.)
+	sent := c.googleIdentity.base.(*gcloudEmulation).sent()
+	project := func(request *http.Request) bool {
+		return request.URL.Host == "cloudresourcemanager.googleapis.com" && request.URL.Path == "/v1/projects/"+r.Project
+	}
+	pages, last := 0, -1
+	for index, request := range sent {
+		if request.URL.Host == "cloudbilling.googleapis.com" {
+			pages, last = pages+1, index
+		}
+	}
+	if pages != 2 || last < 0 || sent[0].URL.Host == "cloudbilling.googleapis.com" || last >= len(sent)-1 || !project(sent[len(sent)-1]) {
+		t.Fatal("identity not bracketed once", len(sent), pages, last)
 	}
 	a, b := catalogs[r], catalogs[other]
 	if a.request != r || b.request != other || !a.observedAt.Equal(b.observedAt) || !a.validUntil.Equal(b.validUntil) || !a.validUntil.Equal(fixedClock().Add(c.evidenceTTL)) {

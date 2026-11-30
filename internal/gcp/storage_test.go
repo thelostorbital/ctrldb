@@ -882,18 +882,14 @@ func TestStorageCreateConflictIsAnExplicitPreconditionFailureNeverAbsence(t *tes
 	}
 	err = session.CreateAuditBucket(ctx, auditIdentity())
 	var failure *StorageError
-	// gcloud exposes no machine-readable conflict signal, so the refusal is
-	// reported as the process failure with sanitized diagnostics: it blocks,
-	// it is never relabelled as a name conflict, and it never claims absence.
+	// The refusal is reported as the process failure: it blocks, it is never
+	// relabelled as a name conflict, and it never claims absence.
 	if !errors.As(err, &failure) || failure.Kind() != StorageFailureProcess || !errors.Is(err, ErrStorageRejected) ||
 		errors.Is(err, control.ErrBucketNameConflict) || errors.Is(err, control.ErrObjectNotFound) {
 		t.Fatalf("create refusal error = %v", err)
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "absent") || strings.Contains(strings.ToLower(err.Error()), "not found") {
 		t.Fatalf("refusal error claims absence: %v", err)
-	}
-	if failure.Diagnostics().String() == "" {
-		t.Fatal("sanitized diagnostics were dropped")
 	}
 	argv := fake.argv()
 	if len(argv) != 4 || !strings.HasPrefix(argv[1], "storage buckets list") || !strings.HasPrefix(argv[2], "storage buckets create") || !strings.HasPrefix(argv[3], "storage buckets list") {

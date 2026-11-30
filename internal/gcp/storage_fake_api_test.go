@@ -153,6 +153,17 @@ func storageFakeBucket(row map[string]any) map[string]any {
 			bucket[key] = storageFakeString(value)
 		}
 	}
+	// The JSON API sends the int64 soft-delete duration as a decimal string.
+	if policy, ok := row["soft_delete_policy"].(map[string]any); ok {
+		converted := map[string]any{}
+		for key, value := range policy {
+			converted[key] = value
+		}
+		if value, ok := policy["retentionDurationSeconds"]; ok {
+			converted["retentionDurationSeconds"] = storageFakeString(value)
+		}
+		bucket["softDeletePolicy"] = converted
+	}
 	if created, ok := row["creation_time"].(string); ok {
 		if at, err := time.Parse("2006-01-02T15:04:05-0700", created); err == nil {
 			created = at.UTC().Format(time.RFC3339Nano)

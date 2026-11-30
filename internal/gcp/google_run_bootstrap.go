@@ -166,10 +166,13 @@ type googleRunGuardHTTP struct {
 	expect  []byte
 	// noBody admits one bodiless write (a retention lock) instead.
 	noBody bool
-	writes int
-	raw    []byte
-	status int
-	bytes  int64
+	// keepLate keeps a complete successful response that arrived after the
+	// request was canceled as raw evidence; the request still fails.
+	keepLate bool
+	writes   int
+	raw      []byte
+	status   int
+	bytes    int64
 }
 
 func (t *googleRunGuardHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -214,7 +217,13 @@ func (t *googleRunGuardHTTP) RoundTrip(req *http.Request) (*http.Response, error
 	raw, err := io.ReadAll(io.LimitReader(res.Body, runStdoutLimit-t.bytes+1))
 	closeErr := res.Body.Close()
 	t.bytes += int64(len(raw))
-	if err != nil || closeErr != nil || t.bytes > runStdoutLimit || req.Context().Err() != nil {
+	if err != nil || closeErr != nil || t.bytes > runStdoutLimit {
+		return nil, errGoogleRunBootstrap
+	}
+	if req.Context().Err() != nil {
+		if t.keepLate && res.StatusCode == http.StatusOK {
+			t.status, t.raw = res.StatusCode, bytes.Clone(raw)
+		}
 		return nil, errGoogleRunBootstrap
 	}
 	t.status = res.StatusCode

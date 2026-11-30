@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,8 +56,25 @@ func TestObserveOSLoginProfileUsesReadOnlyProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	if strings.Count(text, "compute os-login describe-profile") != 2 || !strings.Contains(text, "--format=json(name,posixAccounts)") {
+	if strings.Count(text, "compute os-login describe-profile") != 2 {
 		t.Fatal("profile not repeated or wrong projection")
+	}
+	// Both profile reads are the read-only login profile with the name and
+	// POSIX account projection; every request is a read.
+	profiles := 0
+	for _, sent := range client.googleIdentity.base.(*gcloudEmulation).sent() {
+		if sent.Method != http.MethodGet {
+			t.Fatal("profile reader invoked mutation", sent.Method, sent.URL.Path)
+		}
+		if sent.URL.Host == "oslogin.googleapis.com" {
+			if sent.URL.Path != "/v1/users/operator@example.invalid/loginProfile" || sent.URL.Query().Get("fields") != "name,posixAccounts" {
+				t.Fatal("profile not repeated or wrong projection", sent.URL)
+			}
+			profiles++
+		}
+	}
+	if profiles != 2 {
+		t.Fatal("profile not repeated or wrong projection", profiles)
 	}
 	for _, verb := range []string{"ssh-keys", "import", "provision-posix", "sign-ssh", " create ", " delete ", " update "} {
 		if strings.Contains(text, verb) {

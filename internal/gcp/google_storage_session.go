@@ -172,9 +172,11 @@ func googleBucketState(raw []byte, expectedName, projectNumber string) (control.
 }
 
 // storageBucketInsert is `storage buckets create` with the session's fixed
-// flags. It returns the original insert response.
+// flags. It returns the original insert response, also alongside the error
+// when the provider answered and the call then failed (cancellation or
+// deadline after the response): it is the creation evidence either way.
 func (r *googleIdentityReader) storageBucketInsert(ctx context.Context, target googleIdentityTarget, bucket *storage.Bucket, expect []byte) ([]byte, error) {
-	guard := &googleRunGuardHTTP{expect: expect, allowed: func(method, p string, q url.Values) bool {
+	guard := &googleRunGuardHTTP{expect: expect, keepLate: true, allowed: func(method, p string, q url.Values) bool {
 		return method == http.MethodPost && p == "/storage/v1/b" && runPlainQuery(q, "project", "fields") && q.Get("project") == target.Project && q.Get("fields") == storageSessionBucketFields
 	}}
 	api, err := r.storageSessionAPI(ctx, target, guard)
@@ -183,13 +185,14 @@ func (r *googleIdentityReader) storageBucketInsert(ctx context.Context, target g
 	}
 	defer r.closeIdle()
 	noteProviderMutation("storage")
-	if _, err := api.Buckets.Insert(target.Project, bucket).Fields(googleapi.Field(storageSessionBucketFields)).Context(ctx).Do(); err != nil {
+	_, err = api.Buckets.Insert(target.Project, bucket).Fields(googleapi.Field(storageSessionBucketFields)).Context(ctx).Do()
+	if guard.raw == nil {
+		if err == nil {
+			err = errGoogleStorageSession
+		}
 		return nil, err
 	}
-	if guard.raw == nil {
-		return nil, errGoogleStorageSession
-	}
-	return guard.raw, nil
+	return guard.raw, err
 }
 
 func storageSessionBucketDocument(identity control.BucketIdentity, operationID string, softDeleteSeconds int64) (*storage.Bucket, []byte, error) {
@@ -447,15 +450,21 @@ func (session *StorageSession) googleCreateBucket(ctx context.Context, operation
 	if err != nil {
 		return storageError(StorageFailureInvalid, string(operation))
 	}
-	raw, err := session.googleCall(ctx, operation, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
-		return session.client.googleIdentity.storageBucketInsert(ctx, target, bucket, expect)
+	// The insert's original response is kept even when the call fails after
+	// the provider answered (cancellation or deadline): it is recorded as
+	// the creation evidence, and nothing further runs.
+	var raw []byte
+	_, callErr := session.googleCall(ctx, operation, func(ctx context.Context, target googleIdentityTarget) ([]byte, error) {
+		response, err := session.client.googleIdentity.storageBucketInsert(ctx, target, bucket, expect)
+		raw = response
+		return response, err
 	})
-	if err != nil {
-		_, _, _ = session.DescribeBucket(ctx, identity.Name)
-		return err
-	}
 	created, exists, err := googleBucketState(raw, identity.Name, session.projectNumber)
-	if err != nil || !exists || session.bindProject(created).Identity != identity {
+	if raw == nil || err != nil || !exists || session.bindProject(created).Identity != identity {
+		if callErr != nil {
+			_, _, _ = session.DescribeBucket(ctx, identity.Name)
+			return callErr
+		}
 		return storageError(StorageFailureVerification, "original bucket creation response unavailable")
 	}
 	if err := session.recordBucketCreationReceipt(identity, created, raw, intentHash); err != nil {
@@ -466,6 +475,9 @@ func (session *StorageSession) googleCreateBucket(ctx context.Context, operation
 	}
 	if original != nil {
 		*original = session.bindProject(created)
+	}
+	if callErr != nil {
+		return callErr
 	}
 	observed, exists, err := session.DescribeBucket(ctx, identity.Name)
 	if err != nil {

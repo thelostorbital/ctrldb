@@ -36,13 +36,27 @@ func TestPublicBootSourceCombinesExactImageAndDestinationPolicy(t *testing.T) {
 	if string(p.JSON()) != original {
 		t.Fatal("mutable evidence")
 	}
-	calls := providerCommandLog(t, sdk)
-	if len(calls) != 14 {
-		t.Fatal("missing combined reads", len(calls))
+	// Resource reads, without the official client's per-call identity
+	// confirmations: the family pin (family, numeric, family), the effective
+	// policy twice, then a fresh numeric read of the original image.
+	reads := providerReads(t, sdk)
+	count := func(prefix string) int {
+		n := 0
+		for _, line := range reads {
+			if strings.HasPrefix(line, prefix) {
+				n++
+			}
+		}
+		return n
 	}
-	if !strings.Contains(calls[len(calls)-1], "compute images describe 12345") || !strings.Contains(calls[len(calls)-1], "--project=ubuntu-os-cloud") {
+	if len(reads) != 6 || count("compute images describe-from-family ubuntu-2204-lts") != 2 || count("compute images describe 12345") != 2 ||
+		count("resource-manager org-policies describe compute.trustedImageProjects") != 2 {
+		t.Fatal("missing combined reads", reads)
+	}
+	if !strings.HasPrefix(reads[len(reads)-1], "compute images describe 12345") || !strings.Contains(reads[len(reads)-1], "--project=ubuntu-os-cloud") {
 		t.Fatal("final original-image read missing")
 	}
+	calls := providerCommandLog(t, sdk)
 	for _, line := range calls {
 		if strings.Contains(line, "test-iam-permissions") || strings.Contains(line, "get-iam-policy") || strings.Contains(line, " create ") {
 			t.Fatal("unexpected authority fallback", line)

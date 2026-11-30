@@ -102,11 +102,16 @@ func TestProvisionedDiskReadback(t *testing.T) {
 			if got.JSON()[0] == '!' {
 				t.Fatal("mutable evidence")
 			}
-			log := providerCommandLog(t, sdk)
-			if len(log) != 6 {
-				t.Fatal("missing repeated read", log)
+			// An identity read precedes the two numeric disk reads; per-call
+			// identity confirmations of the official client are not counted.
+			if log := providerCommandLog(t, sdk); len(log) == 0 || !strings.HasPrefix(log[0], "auth list") {
+				t.Fatal("disk read before identity", log)
 			}
-			for _, line := range log[4:] {
+			reads := providerReads(t, sdk)
+			if len(reads) != 2 {
+				t.Fatal("missing repeated read", reads)
+			}
+			for _, line := range reads {
 				if !strings.Contains(line, "disks describe 2001") || !strings.Contains(line, "--zone=us-central1-a") || !strings.Contains(line, "--project=example-project") || !strings.Contains(line, "--account=operator@example.invalid") {
 					t.Fatal("unbound read", line)
 				}

@@ -692,14 +692,11 @@ func (p *approvedPrivateNetwork) verifyEscrowBinding(ctx context.Context, common
 // omits version and bindings for a new secret, so only etag (and an optional
 // version 1) may be present; any other field or binding refuses the grant.
 func parseEmptySecretPolicy(raw []byte) (iamPolicy, error) {
-	var wire struct {
-		Etag    string `json:"etag"`
-		Version int64  `json:"version"`
-	}
-	if decodeNetworkProviderJSON(raw, &wire) != nil || !iamEtagPattern.MatchString(wire.Etag) || (wire.Version != 0 && wire.Version != 1) {
+	policy, err := iamParseUnboundPolicy(raw)
+	if err != nil {
 		return iamPolicy{}, errDeploymentEscrow
 	}
-	return iamPolicy{Etag: wire.Etag, Version: 1}, nil
+	return policy, nil
 }
 
 // sinkPurpose is the label each host-written secret carries.

@@ -149,6 +149,31 @@ type iamPolicyWire struct {
 	Version  int64            `json:"version"`
 }
 
+// iamParseProviderPolicy parses an allow policy read from a provider. A
+// resource without bindings is returned as its etag alone (version absent or
+// 1); that shape is an empty version 1 policy. Everything else must satisfy
+// iamParsePolicy.
+func iamParseProviderPolicy(data []byte) (iamPolicy, error) {
+	if policy, err := iamParsePolicy(data); err == nil {
+		return policy, nil
+	}
+	return iamParseUnboundPolicy(data)
+}
+
+// iamParseUnboundPolicy accepts only the provider's empty-policy shape: a
+// valid etag and an optional version 1. Bindings (even an empty array) or any
+// other field are refused.
+func iamParseUnboundPolicy(data []byte) (iamPolicy, error) {
+	var wire struct {
+		Etag    string `json:"etag"`
+		Version int64  `json:"version"`
+	}
+	if decodeNetworkProviderJSON(data, &wire) != nil || !iamEtagPattern.MatchString(wire.Etag) || (wire.Version != 0 && wire.Version != 1) {
+		return iamPolicy{}, errIAMParse
+	}
+	return iamPolicy{Etag: wire.Etag, Version: 1}, nil
+}
+
 // iamParsePolicy accepts a version 1 or 3 allow policy with a non-empty
 // etag. Duplicate (role, condition) bindings, duplicate members, malformed
 // roles or members, and conditions without an expression are rejected.

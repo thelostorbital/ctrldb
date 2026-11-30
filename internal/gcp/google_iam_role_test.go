@@ -128,10 +128,33 @@ func connectGoogleIAMRole(t *testing.T, client *IAMClient, sim *iamSimulator) {
 			}
 			return inheritedRoleHTTPResponse(req, sim.policyJSON("project"), 200), nil
 		}
+		if req.URL.Host == "compute.googleapis.com" && strings.HasSuffix(req.URL.Path, "/getIamPolicy") {
+			parts := strings.Split(req.URL.Path, "/")
+			if req.Method != "GET" || len(parts) != 10 || parts[4] != testProject || parts[5] != "regions" || parts[7] != "subnetworks" || req.URL.RawQuery != "fields=bindings%2Cetag%2Cversion" || (req.Body != nil && req.Body != http.NoBody) {
+				t.Fatal("subnet policy request changed")
+			}
+			if sim.failCommand == "compute networks subnets get-iam-policy" {
+				return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+			}
+			return inheritedRoleHTTPResponse(req, sim.policyJSON("subnetwork:"+parts[6]+"/"+parts[8]), 200), nil
+		}
 		if req.URL.Host != "iam.googleapis.com" {
 			return base.RoundTrip(req)
 		}
 		accountPrefix := "/v1/projects/" + testProject + "/serviceAccounts/"
+		if req.Method == "POST" && strings.HasPrefix(req.URL.Path, accountPrefix) && strings.HasSuffix(req.URL.Path, ":getIamPolicy") {
+			email := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, accountPrefix), ":getIamPolicy")
+			if req.URL.Query().Get("fields") != googleIAMAccountPolicyProjection || req.URL.Query().Get("options.requestedPolicyVersion") != "3" || (req.Body != nil && req.Body != http.NoBody) {
+				t.Fatal("account policy request changed")
+			}
+			if sim.failCommand == "iam service-accounts get-iam-policy" {
+				return inheritedRoleHTTPResponse(req, `{}`, 403), nil
+			}
+			if _, ok := sim.accounts[email]; !ok {
+				return inheritedRoleHTTPResponse(req, `{}`, 404), nil
+			}
+			return inheritedRoleHTTPResponse(req, sim.policyJSON(email), 200), nil
+		}
 		if req.Method == "GET" && strings.HasPrefix(req.URL.Path, accountPrefix) {
 			email := strings.TrimPrefix(req.URL.Path, accountPrefix)
 			if strings.HasSuffix(email, "/keys") {

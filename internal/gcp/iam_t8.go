@@ -163,7 +163,7 @@ func (client *IAMClient) observeT8IdentityState(ctx context.Context, desired IAM
 		return iamT8StatePayload{}, err
 	}
 	state.Policies = append(state.Policies, iamT8PolicySnapshot(IAMBindingTargetProject, command.project, "", project))
-	subnetwork, err := client.readPolicy(ctx, iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region()))
+	subnetwork, err := client.readSubnetPolicy(ctx, command, desired.configuration.Subnet(), desired.configuration.Region())
 	if err != nil {
 		return iamT8StatePayload{}, err
 	}
@@ -174,7 +174,7 @@ func (client *IAMClient) observeT8IdentityState(ctx context.Context, desired IAM
 	serviceAccountRoles := iamT8RoleSet(desired.ServiceAccountBindings)
 	for _, account := range desired.Principals.ServiceAccounts() {
 		expected := iamBindingsForResource(desired.ServiceAccountBindings, account.Email)
-		policy, readErr := client.readPolicy(ctx, iamServiceAccountPolicyGetArguments(command, account.Email))
+		policy, readErr := client.readServiceAccountPolicy(ctx, command, account.Email)
 		if readErr != nil {
 			return iamT8StatePayload{}, readErr
 		}

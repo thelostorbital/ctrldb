@@ -557,7 +557,7 @@ func (client *IAMClient) ApplyIdentities(ctx context.Context, authorization IAMM
 	}
 	record.AddedBindings = append(record.AddedBindings, added...)
 	added, err = client.applyPolicy(ctx, command,
-		client.legacyPolicyReader(iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region())),
+		client.subnetPolicyReader(command, desired.configuration.Subnet(), desired.configuration.Region()),
 		func(path string) iamCommand {
 			return iamSubnetworkPolicySetArguments(command, desired.configuration.Subnet(), desired.configuration.Region(), path)
 		}, documentPrefix+"-subnetwork", desired.SubnetBindings, authorize)
@@ -571,7 +571,7 @@ func (client *IAMClient) ApplyIdentities(ctx context.Context, authorization IAMM
 			continue
 		}
 		email := account.Email
-		added, err := client.applyPolicy(ctx, command, client.legacyPolicyReader(iamServiceAccountPolicyGetArguments(command, email)), func(path string) iamCommand {
+		added, err := client.applyPolicy(ctx, command, client.serviceAccountPolicyReader(command, email), func(path string) iamCommand {
 			return iamServiceAccountPolicySetArguments(command, email, path)
 		}, documentPrefix+"-"+iamDocumentToken(email), specs, authorize)
 		if err != nil {
@@ -1325,7 +1325,7 @@ func (client *IAMClient) rollbackBindings(ctx context.Context, command commandCo
 			continue
 		}
 		email := account.Email
-		removed, err := client.removePolicyBindings(ctx, client.legacyPolicyReader(iamServiceAccountPolicyGetArguments(command, email)), func(path string) iamCommand {
+		removed, err := client.removePolicyBindings(ctx, client.serviceAccountPolicyReader(command, email), func(path string) iamCommand {
 			return iamServiceAccountPolicySetArguments(command, email, path)
 		}, documentPrefix+"-"+iamDocumentToken(email), specs, authorize)
 		if err != nil {
@@ -1336,7 +1336,7 @@ func (client *IAMClient) rollbackBindings(ctx context.Context, command commandCo
 	subnetSpecs := iamBindingsForTarget(record.AddedBindings, IAMBindingTargetSubnetwork)
 	if len(subnetSpecs) > 0 {
 		removed, err := client.removePolicyBindings(ctx,
-			client.legacyPolicyReader(iamSubnetworkPolicyGetArguments(command, desired.configuration.Subnet(), desired.configuration.Region())),
+			client.subnetPolicyReader(command, desired.configuration.Subnet(), desired.configuration.Region()),
 			func(path string) iamCommand {
 				return iamSubnetworkPolicySetArguments(command, desired.configuration.Subnet(), desired.configuration.Region(), path)
 			}, documentPrefix+"-subnetwork", subnetSpecs, authorize)

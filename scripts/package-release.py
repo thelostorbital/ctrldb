@@ -269,10 +269,13 @@ def main():
             binary = Path(temporary) / name
             command(["go", "build", "-p=1", "-trimpath", "-buildvcs=false", host_flags, "-o", str(binary), "./cmd/" + name],
                     cwd=tree, env=dict(environment, GOOS="linux", GOARCH="amd64"))
+            data = binary.read_bytes()
+            if release_key is not None and base64.b64encode(release_key) not in data:
+                parser.error(name + " was built without the release key; a linker variable may have changed")
             if name == "ctrldb-bootstrap":
-                artifacts[f"ctrldb-bootstrap_{args.version}_linux_amd64"] = binary.read_bytes()
+                artifacts[f"ctrldb-bootstrap_{args.version}_linux_amd64"] = data
             else:
-                host_binaries[name] = binary.read_bytes()
+                host_binaries[name] = data
         fixed_scripts = {name: (tree / "internal/hostcatalog/scripts" / name).read_bytes()
                          for name in ("mdb-rs-init.js", "mdb-root-init.js", "mdb-pbm-init.js")}
         host_entries = host_release_entries(args.version, host_binaries, fixed_scripts)

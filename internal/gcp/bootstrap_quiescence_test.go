@@ -98,7 +98,11 @@ func TestBootstrapActivityUsesCompleteExplicitReadPath(t *testing.T) {
 						t.Fatalf("forbidden command: %s", command)
 					}
 				}
-				if !strings.HasPrefix(command, "version ") && !strings.HasPrefix(command, "info ") && (!strings.Contains(command, "--project=example-project") || !strings.Contains(command, "--account=operator@example.invalid")) {
+				// The official clients confirm the account (the emulated
+				// `auth list`) before each call; that read names no project.
+				identityRead := strings.HasPrefix(command, "auth list ")
+				if !strings.HasPrefix(command, "version ") && !strings.HasPrefix(command, "info ") &&
+					(!identityRead && !strings.Contains(command, "--project=example-project") || !strings.Contains(command, "--account=operator@example.invalid")) {
 					t.Fatalf("implicit identity: %s", command)
 				}
 			}

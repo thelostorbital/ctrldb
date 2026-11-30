@@ -222,16 +222,16 @@ func observeGrowthAvailability(ctx context.Context, source *diskGrowthSource, r 
 	return diskGrowthAvailability{r.digest, backupHash(files), route, started, until}, nil
 }
 
-func (c *ReadClient) readDiskGrowthAvailability(ctx context.Context, runtime sdkRuntime, source *diskGrowthSource, r *diskGrowthRecovery) (diskGrowthAvailability, error) {
+func (c *ReadClient) readDiskGrowthAvailability(ctx context.Context, source *diskGrowthSource, r *diskGrowthRecovery) (diskGrowthAvailability, error) {
 	if c == nil || c.boundary == nil || r == nil {
 		return diskGrowthAvailability{}, errGrowthAvailability
 	}
 	return observeGrowthAvailability(ctx, source, r, c.clock, c.evidenceTTL, growthAvailabilityReads{
 		storage: func(ctx context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
-			return c.readGrowthStorage(ctx, runtime, target)
+			return c.readGrowthStorage(ctx, target)
 		},
 		metadata: func(ctx context.Context, object RestoreObject) ([]byte, error) {
-			return c.readRestoreObject(ctx, runtime, r.review.Account, r.review.Project, r.bucket.Identity.Name, strings.TrimSuffix(r.review.Source.Prefix, "/")+"/", object)
+			return c.readRestoreObject(ctx, r.review.Account, r.review.Project, r.bucket.Identity.Name, strings.TrimSuffix(r.review.Source.Prefix, "/")+"/", object)
 		},
 	})
 }

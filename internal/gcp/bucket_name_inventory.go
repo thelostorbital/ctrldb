@@ -62,15 +62,11 @@ func (c *ReadClient) observeBucketNameAbsence(ctx context.Context, target bucket
 	until := started.Add(c.evidenceTTL)
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
 	if err != nil || common.projectNumber != target.ProjectNumber {
 		return fail()
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: readStderrLimit}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return fail()
-	}
 	previous := started
 	var document []byte
 	for i := 0; i < 2; i++ {
@@ -79,13 +75,13 @@ func (c *ReadClient) observeBucketNameAbsence(ctx context.Context, target bucket
 			return fail()
 		}
 		previous = at
-		stdout, err := c.readBucketNameInventory(ctx, request, runtime, target)
+		stdout, err := c.readBucketNameInventory(ctx, request, target)
 		if err != nil || parseBucketNameAbsence(stdout, target) != nil {
 			return fail()
 		}
 		document = bytes.Clone(stdout)
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	ended := c.clock().UTC()
 	if err != nil || final != common || ctx.Err() != nil || ended.Before(previous) || !ended.Before(until) {
 		return fail()

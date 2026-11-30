@@ -199,7 +199,7 @@ func observeGrowthRetained(ctx context.Context, source *diskGrowthSource, target
 	return v, nil
 }
 
-func (c *ReadClient) readDiskGrowthRetained(ctx context.Context, runtime sdkRuntime, source *diskGrowthSource) (diskGrowthRetained, error) {
+func (c *ReadClient) readDiskGrowthRetained(ctx context.Context, source *diskGrowthSource) (diskGrowthRetained, error) {
 	if c == nil || c.boundary == nil || c.clock == nil || source == nil {
 		return diskGrowthRetained{}, errRetention
 	}
@@ -209,11 +209,11 @@ func (c *ReadClient) readDiskGrowthRetained(ctx context.Context, runtime sdkRunt
 	}
 	return observeGrowthRetained(ctx, source, targets, c.clock, c.evidenceTTL, growthRetainedReads{
 		identity: func(ctx context.Context) (string, error) {
-			identity, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: source.inputs.Account, project: source.inputs.Project})
+			identity, err := c.readSDKIdentity(ctx, commandContext{account: source.inputs.Account, project: source.inputs.Project})
 			return identity.projectNumber, err
 		},
 		storage: func(ctx context.Context, t retentionStorageTarget) (retentionStorage, error) {
-			return c.readRetentionStorage(ctx, runtime, t)
+			return c.readRetentionStorage(ctx, t)
 		},
 	})
 }

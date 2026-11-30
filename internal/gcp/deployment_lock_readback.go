@@ -31,7 +31,7 @@ func (j *deploymentLockWriteJournal) verifyReadback(ctx context.Context, c *Read
 		return fail()
 	}
 	j.readbackAttempted = true
-	if ctx == nil || ctx.Err() != nil || c == nil || c.clock == nil || c.evidenceTTL <= 0 || c.commandTimeout <= 0 || j.submitted == nil || c.boundary != j.writeBoundary || !j.writeRuntime.matches(c.boundary) || (len(j.records) != 3 && (len(j.records) != 4 || len(j.records["admission"].data) == 0)) || !j.unchanged() {
+	if ctx == nil || ctx.Err() != nil || c == nil || c.clock == nil || c.evidenceTTL <= 0 || c.commandTimeout <= 0 || j.submitted == nil || c.boundary != j.writeBoundary || (len(j.records) != 3 && (len(j.records) != 4 || len(j.records["admission"].data) == 0)) || !j.unchanged() {
 		return fail()
 	}
 	started := c.clock().UTC()
@@ -52,12 +52,12 @@ func (j *deploymentLockWriteJournal) verifyReadback(ctx context.Context, c *Read
 		return ok
 	}
 	target := j.target
-	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
 	if err != nil || !fresh() {
 		return fail()
 	}
 	readMetadata := func() ([]byte, error) {
-		raw, observed, exists, err := c.readCurrentDeploymentLockMetadata(ctx, j.writeRuntime, sdkRecordReadTarget{Account: target.Account, Project: target.Project, Bucket: target.Bucket, Object: target.Object, Mode: "get"}, common.projectNumber)
+		raw, observed, exists, err := c.readCurrentDeploymentLockMetadata(ctx, sdkRecordReadTarget{Account: target.Account, Project: target.Project, Bucket: target.Bucket, Object: target.Object, Mode: "get"}, common.projectNumber)
 		if err != nil || !fresh() || !exists || observed != *j.submitted {
 			return nil, errDeploymentLockInsert
 		}
@@ -67,7 +67,7 @@ func (j *deploymentLockWriteJournal) verifyReadback(ctx context.Context, c *Read
 	if err != nil {
 		return fail()
 	}
-	content, err := c.readDeploymentLockMedia(ctx, j.writeRuntime, googleLockMediaTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Bucket: target.Bucket, Object: target.Object, Generation: int64(j.submitted.Generation)})
+	content, err := c.readDeploymentLockMedia(ctx, googleLockMediaTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Bucket: target.Bucket, Object: target.Object, Generation: int64(j.submitted.Generation)})
 	if err != nil || !fresh() || !j.submitted.MatchesContent(content) || !bytes.Equal(content, target.Content) {
 		return fail()
 	}
@@ -79,7 +79,7 @@ func (j *deploymentLockWriteJournal) verifyReadback(ctx context.Context, c *Read
 	if err != nil {
 		return fail()
 	}
-	identity, _, err := c.readIdentity(ctx, common)
+	identity, err := c.readIdentity(ctx, common)
 	if err != nil || identity != common || !fresh() {
 		return fail()
 	}

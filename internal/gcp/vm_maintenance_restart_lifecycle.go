@@ -119,15 +119,11 @@ func (c *ReadClient) restartOriginalVMLifecycle(ctx context.Context, o OriginalV
 		return result, err
 	}
 	c.reuseIdentities()
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return result, err
-	}
 	storage, err := openReleasedDeploymentStorage(c, o.Admission.Approval, o.Admission.Directory)
 	if err != nil {
 		return result, err
 	}
-	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, runtime, o.Holder, o.Version)
+	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, o.Holder, o.Version)
 	if err != nil {
 		return result, err
 	}

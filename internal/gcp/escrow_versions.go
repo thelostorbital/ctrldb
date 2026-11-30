@@ -114,7 +114,7 @@ func (client *ReadClient) observeEscrowVersions(ctx context.Context, account str
 	}
 	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
 	defer cancel()
-	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: request.Configuration.Project()})
+	common, err := client.readIdentity(ctx, commandContext{account: account, project: request.Configuration.Project()})
 	if err != nil {
 		return EscrowVersionObservation{}, err
 	}

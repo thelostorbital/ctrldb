@@ -14,7 +14,7 @@ import (
 // These inputs must come from the provider's one admitted insertion. This
 // reader never imports saved object-creation custody or elects/adopts an owner.
 // The controller must already have durably preserved the direct response.
-func (c *ReadClient) verifyCreatedAuditOwnerReadback(ctx context.Context, runtime sdkRuntime, target sdkDeploymentAuditOwnerInsertTarget, access deploymentAuditOwnerAccess, response []byte, dispatched, received time.Time) (control.ObjectDescriptor, []byte, time.Time, error) {
+func (c *ReadClient) verifyCreatedAuditOwnerReadback(ctx context.Context, target sdkDeploymentAuditOwnerInsertTarget, access deploymentAuditOwnerAccess, response []byte, dispatched, received time.Time) (control.ObjectDescriptor, []byte, time.Time, error) {
 	fail := func() (control.ObjectDescriptor, []byte, time.Time, error) {
 		return control.ObjectDescriptor{}, nil, time.Time{}, errDeploymentAuditOwnerInsert
 	}
@@ -30,7 +30,7 @@ func (c *ReadClient) verifyCreatedAuditOwnerReadback(ctx context.Context, runtim
 	if err != nil || bucket.original.Identity.Name != target.Bucket {
 		return fail()
 	}
-	return c.readSubmittedAuditOwner(ctx, runtime, target.Approval, bucket, access, access, target.Object, target.Content, response, dispatched, received)
+	return c.readSubmittedAuditOwner(ctx, target.Approval, bucket, access, access, target.Object, target.Content, response, dispatched, received)
 }
 
 // Provider readback only. The wrapper above binds opaque controller custody;
@@ -39,11 +39,11 @@ func (c *ReadClient) verifyCreatedAuditOwnerReadback(ctx context.Context, runtim
 // this read. Refreshing access never changes creation time or the original guard.
 // Both current metadata reads must identify the original generation, even if an
 // older generation remains readable after an intervening replacement/deletion.
-func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, bucket auditBucketSubmission, originalAccess, access deploymentAuditOwnerAccess, object string, content, response []byte, dispatched, received time.Time) (control.ObjectDescriptor, []byte, time.Time, error) {
+func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, a control.DeploymentApproval, bucket auditBucketSubmission, originalAccess, access deploymentAuditOwnerAccess, object string, content, response []byte, dispatched, received time.Time) (control.ObjectDescriptor, []byte, time.Time, error) {
 	fail := func() (control.ObjectDescriptor, []byte, time.Time, error) {
 		return control.ObjectDescriptor{}, nil, time.Time{}, errDeploymentAuditOwnerInsert
 	}
-	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) {
+	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
 	started := c.clock().UTC()
@@ -85,7 +85,7 @@ func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRun
 		if !fresh() {
 			return commandContext{}, errDeploymentAuditOwnerInsert
 		}
-		identity, guard, err := c.readSDKGuardedIdentity(ctx, runtime, expected, access.guard)
+		identity, guard, err := c.readSDKGuardedIdentity(ctx, expected, access.guard)
 		if err != nil || backupHash(guard) != access.guardSHA256 || !fresh() {
 			return commandContext{}, errDeploymentAuditOwnerInsert
 		}
@@ -117,7 +117,7 @@ func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRun
 		if !fresh() {
 			return nil, errDeploymentAuditOwnerInsert
 		}
-		raw, observed, exists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: object, Mode: "get"}, common.projectNumber)
+		raw, observed, exists, err := c.readCurrentDeploymentLockMetadata(ctx, sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: object, Mode: "get"}, common.projectNumber)
 		if err != nil || !fresh() || !exists || observed != descriptor {
 			return nil, errDeploymentAuditOwnerInsert
 		}
@@ -128,7 +128,7 @@ func (c *ReadClient) readSubmittedAuditOwner(ctx context.Context, runtime sdkRun
 		return fail()
 	}
 	// Pinned to the submitted generation; official client under ADC.
-	media, err := c.readDeploymentLockMedia(ctx, runtime, googleLockMediaTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Bucket: profile.Name, Object: object, Generation: int64(descriptor.Generation)})
+	media, err := c.readDeploymentLockMedia(ctx, googleLockMediaTarget{Identity: googleIdentityTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber}, Bucket: profile.Name, Object: object, Generation: int64(descriptor.Generation)})
 	if err != nil || !fresh() || !descriptor.MatchesContent(media) || !bytes.Equal(content, media) {
 		return fail()
 	}

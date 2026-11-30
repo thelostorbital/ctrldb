@@ -51,7 +51,7 @@ func TestGoogleRecordMetadataFreshCanonical(t *testing.T) {
 	before := len(commandLog(t, sdk))
 	target := sdkRecordReadTarget{Account: "operator@example.com", Project: "example-project", Bucket: "example-bucket", Object: "locks/example.json", Mode: "get"}
 	for range 2 {
-		got, err := c.readCurrentRecordMetadata(context.Background(), runtime, target, "123456789")
+		got, err := c.readCurrentRecordMetadata(context.Background(), target, "123456789")
 		if err != nil || string(got) != googleRecordMetadataExpected {
 			t.Fatal("SDK projection changed", err, string(got))
 		}
@@ -158,7 +158,7 @@ func TestGoogleRecordMetadataIdentityAndSession(t *testing.T) {
 				})
 			}
 			before := len(commandLog(t, sdk))
-			got, err := c.readCurrentRecordMetadata(ctx, runtime, target, number)
+			got, err := c.readCurrentRecordMetadata(ctx, target, number)
 			if fault == "credential-replacement" {
 				if err != nil || string(got) != googleRecordMetadataExpected || *calls != 1 {
 					t.Fatal("verified credential object not retained", err)
@@ -351,7 +351,7 @@ func TestGoogleRecordMetadataNoLegacyFallback(t *testing.T) {
 		c, runtime, sdk := googleSnapshotClientFixture(t, r)
 		target := sdkRecordReadTarget{Account: "operator@example.com", Project: "example-project", Bucket: "example-bucket", Object: "locks/example.json", Mode: "get"}
 		before := len(commandLog(t, sdk))
-		got, err := c.readCurrentRecordMetadata(context.Background(), runtime, target, "123456789")
+		got, err := c.readCurrentRecordMetadata(context.Background(), target, "123456789")
 		if status == 404 {
 			if err != nil || string(got) != "[]\n" {
 				t.Fatal("native absence changed", err)

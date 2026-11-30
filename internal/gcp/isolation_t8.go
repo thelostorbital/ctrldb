@@ -52,7 +52,7 @@ func (client *RunClient) verifyGlobalIsolationForT8(
 		return isolationT8Evidence{}, runError(RunFailureCrossProject, "T8 isolation target")
 	}
 	now := client.clock().UTC()
-	if !preflight.Exhaustive() || !observation.IsSupportedGcloudVersion(preflight.GcloudVersion()) ||
+	if !preflight.Exhaustive() ||
 		preflight.Account() != client.account || preflight.Project() != client.project ||
 		preflight.Region() != configuration.Region() || preflight.Zone() != configuration.Zone() ||
 		preflight.Revision() != claim.Record.ObservationRevision ||

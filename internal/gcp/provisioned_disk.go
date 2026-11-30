@@ -160,7 +160,7 @@ func (c *ReadClient) ObserveProvisionedDisk(ctx context.Context, account string,
 	until := started.Add(c.evidenceTTL)
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: r.Project, zone: r.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: r.Project, zone: r.Zone})
 	if err != nil {
 		return fail()
 	}

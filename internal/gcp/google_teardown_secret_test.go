@@ -43,7 +43,7 @@ func TestGoogleTeardownSecretFullFreshObservation(t *testing.T) {
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
-		got, err := c.teardownReader(context.Background(), runtime)(teardownSecretTarget())
+		got, err := c.teardownReader(context.Background())(teardownSecretTarget())
 		var resource map[string]any
 		if err != nil || !got.Exists || decodeVersionJSON(got.Resource, &resource) != nil || resource["name"] != "projects/example-project/secrets/fixture-secret" || resource["futureField"] != "fictional" {
 			t.Fatal("full response changed", err)
@@ -111,7 +111,7 @@ func TestGoogleTeardownSecretInterruption(t *testing.T) {
 			case "runtime":
 				runtime.root += "-foreign"
 			}
-			got, err := c.teardownReader(ctx, runtime)(target)
+			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
 				t.Fatal("failure accepted or fallback", err)
 			}
@@ -270,7 +270,7 @@ func TestGoogleTeardownSecretIdentityAndEtag(t *testing.T) {
 			})
 			c, runtime, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
-			ops.read = c.teardownReader(context.Background(), runtime)
+			ops.read = c.teardownReader(context.Background())
 			state, err := teardownResource(context.Background(), ops, teardownTarget{Account: review.Account, Project: review.Project}, resource, review.Resources)
 			removes := strings.Count(strings.Join(model.log, "\n"), "remove:")
 			switch mode {

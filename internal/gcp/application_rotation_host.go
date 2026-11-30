@@ -388,14 +388,10 @@ func (c *ReadClient) OpenOriginalApplicationRotation(ctx context.Context, h *App
 	public, signed = bytes.Clone(public), bytes.Clone(signed)
 	target := *access.ControlRead
 	access.ControlRead = &target
-	runtime, err := c.sdkRuntime(withFreshReads(ctx))
-	if err != nil {
-		return nil, errApplicationHistory
-	}
 	s := h.source
 	return openOriginalApplicationRotation(ctx, h, access, public, signed, c.clock, growthGuestReads{
 		identity: func(ctx context.Context) (string, error) {
-			identity, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project})
+			identity, err := c.readSDKIdentity(ctx, commandContext{account: s.inputs.Account, project: s.inputs.Project})
 			return identity.projectNumber, err
 		},
 		profile: func(ctx context.Context) (OSLoginIdentity, error) {

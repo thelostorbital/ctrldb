@@ -45,7 +45,7 @@ func TestAuditOwnerProviderRejectsMissingCustodyBeforeGateOrTransport(t *testing
 	}
 	for _, fault := range []string{"missing-custody", "canceled", "nil-context", "insert-first", "verify-first", "refresh-without-election"} {
 		t.Run(fault, func(t *testing.T) {
-			p, err := newDeploymentAuditOwnerProvider(c, runtime, gate)
+			p, err := newDeploymentAuditOwnerProvider(c, gate)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,7 +98,7 @@ func TestAuditOwnerProviderRejectsMissingCustodyBeforeGateOrTransport(t *testing
 	for _, fault := range []string{"custody", "content", "receipt", "expired", "clock-regression", "concurrent"} {
 		t.Run(fault, func(t *testing.T) {
 			at := c.clock()
-			p, err := newDeploymentAuditOwnerProvider(c, runtime, gate)
+			p, err := newDeploymentAuditOwnerProvider(c, gate)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -144,17 +144,17 @@ func TestAuditOwnerProviderRejectsMissingCustodyBeforeGateOrTransport(t *testing
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("invalid request executed transport")
 	}
-	if _, err := newDeploymentAuditOwnerProvider(nil, runtime, gate); err == nil {
+	if _, err := newDeploymentAuditOwnerProvider(nil, gate); err == nil {
 		t.Fatal("nil client")
 	}
-	if _, err := newDeploymentAuditOwnerProvider(c, sdkRuntime{}, gate); err == nil {
+	if _, err := newDeploymentAuditOwnerProvider(c, gate); err == nil {
 		t.Fatal("unpinned runtime")
 	}
-	if _, err := newDeploymentAuditOwnerProvider(c, runtime, nil); err == nil {
+	if _, err := newDeploymentAuditOwnerProvider(c, nil); err == nil {
 		t.Fatal("nil gate")
 	}
 	target := sdkDeploymentAuditOwnerInsertTarget{Approval: a, Bucket: bucket.original.Identity.Name, Object: name.String(), Content: content}
-	if raw, err := c.insertDeploymentAuditOwner(context.Background(), runtime, target, c.clock()); err == nil || len(raw) > 0 {
+	if raw, err := c.insertDeploymentAuditOwner(context.Background(), target, c.clock()); err == nil || len(raw) > 0 {
 		t.Fatal("transport accepted missing custody")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {

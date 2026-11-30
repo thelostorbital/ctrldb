@@ -37,12 +37,12 @@ func installIdentitySnapshotSDK(t *testing.T, c *ReadClient, sdk string, fault s
 }
 func TestSDKIdentitySnapshotRejectsUnboundResults(t *testing.T) {
 	common := commandContext{account: "operator@example.invalid", project: "example-project", projectNumber: "123456789"}
-	got, version, err := parseSDKIdentitySnapshot([]byte(identitySnapshotFixture), common)
+	got, err := parseSDKIdentitySnapshot([]byte(identitySnapshotFixture), common)
 	if err != nil || got != common || version != "586.0.0" {
 		t.Fatal("valid identity rejected", err)
 	}
 	for _, bad := range []string{"null", identitySnapshotFixture + "{}", strings.Replace(identitySnapshotFixture, `"version":`, `"Version":`, 1), strings.ReplaceAll(identitySnapshotFixture, "operator@example.invalid", "foreign@example.invalid"), strings.ReplaceAll(identitySnapshotFixture, "example-project", "foreign-project"), strings.ReplaceAll(identitySnapshotFixture, "123456789", "987654321"), strings.ReplaceAll(identitySnapshotFixture, "ACTIVE", "DELETE_REQUESTED"), strings.ReplaceAll(identitySnapshotFixture, "586.0.0", "1.0.0"), strings.Replace(identitySnapshotFixture, `"impersonate_service_account":""`, `"impersonate_service_account":"foreign@example.invalid"`, 1), strings.Replace(identitySnapshotFixture, `"accounts":[{"account":"operator@example.invalid"}]`, `"accounts":[]`, 1)} {
-		got, v, err := parseSDKIdentitySnapshot([]byte(bad), common)
+		got, err := parseSDKIdentitySnapshot([]byte(bad), common)
 		if err == nil || got != (commandContext{}) || v != "" {
 			t.Fatal("unbound identity accepted")
 		}
@@ -90,7 +90,7 @@ func TestSDKIdentitySnapshotProcessRefusesFaults(t *testing.T) {
 				cancel()
 			}
 			common := commandContext{account: "operator@example.invalid", project: "example-project", projectNumber: "123456789"}
-			got, version, err := c.readSDKIdentity(ctx, runtime, common)
+			got, err := c.readSDKIdentity(ctx, common)
 			if (err == nil) != (fault == "none") {
 				t.Fatal(fault, err)
 			}

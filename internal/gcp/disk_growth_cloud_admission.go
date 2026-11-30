@@ -177,10 +177,6 @@ func (c *ReadClient) readDiskGrowthCloudAdmission(ctx context.Context, b *diskGr
 	if err != nil {
 		return fail()
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return fail()
-	}
 	return observeDiskGrowthCloudAdmission(ctx, b, a, monthly, increment, c.clock, c.evidenceTTL, growthPreviewReads{
 		monthly: func(ctx context.Context) (diskGrowthMonthlyCost, error) {
 			return c.readDiskGrowthMonthlyCost(ctx, b.source, input.Workload, r.OldSizeGiB, r.NewSizeGiB, input.Month)
@@ -189,7 +185,7 @@ func (c *ReadClient) readDiskGrowthCloudAdmission(ctx context.Context, b *diskGr
 			return c.readDiskGrowthProtection(ctx, b.source)
 		},
 		availability: func(ctx context.Context) (diskGrowthAvailability, error) {
-			return c.readDiskGrowthAvailability(ctx, runtime, b.source, b.recovery)
+			return c.readDiskGrowthAvailability(ctx, b.source, b.recovery)
 		},
 		capacity: func(ctx context.Context) (HostDiskCapacityBinding, error) {
 			return c.ObserveHostDiskCapacity(ctx, b.source.host)

@@ -26,7 +26,7 @@ func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context,
 		return nil, errRouterInsert
 	}
 	p.stage = "network dependency identity"
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: p.parent.target.Account, project: p.parent.target.Project, region: p.restore.submission.target.Region})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: p.parent.target.Account, project: p.parent.target.Project, region: p.restore.submission.target.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errRouterInsert
 	}
@@ -127,7 +127,7 @@ func (p *approvedPrivateNetwork) routerDependenciesUncached(ctx context.Context,
 		previous = encoded
 	}
 	p.stage = "network dependency final identity"
-	final, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, common)
+	final, err := c.readSDKIdentity(ctx, common)
 	if err != nil || final != common || ctx.Err() != nil || !c.clock().UTC().Before(until) || len(p.routerParents.JSON()) == 0 {
 		return nil, errRouterInsert
 	}
@@ -164,7 +164,7 @@ func (p *approvedPrivateNetwork) PrepareRouter(ctx context.Context, scope contro
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project, region: r.Region})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project, region: r.Region})
 	if err != nil {
 		return nil, time.Time{}, err
 	}

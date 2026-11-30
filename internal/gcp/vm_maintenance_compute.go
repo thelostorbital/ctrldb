@@ -143,17 +143,13 @@ func (c *ReadClient) readOriginalVMMaintenanceCompute(ctx context.Context, h *or
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || h == nil || !h.current(c.clock().UTC()) {
 		return originalVMMaintenanceCompute{}, errVMMaintenanceCompute
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return originalVMMaintenanceCompute{}, errVMMaintenanceCompute
-	}
 	ttl := c.evidenceTTL
 	if ttl > time.Minute {
 		ttl = time.Minute
 	}
 	return observeOriginalVMMaintenanceCompute(ctx, h, c.clock, ttl, vmMaintenanceComputeReads{
 		instance: func(readCtx context.Context, target teardownTarget) (teardownObservation, error) {
-			return c.teardownReader(readCtx, runtime)(target)
+			return c.teardownReader(readCtx)(target)
 		},
 		capacity: c.ObserveHostDiskCapacity,
 	})

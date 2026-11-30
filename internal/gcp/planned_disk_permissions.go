@@ -75,7 +75,7 @@ func (c *ReadClient) ObservePlannedDiskPermissions(ctx context.Context, plan pro
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: review.Account, project: request.Project, zone: request.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: review.Account, project: request.Project, zone: request.Zone})
 	if err != nil {
 		return PlannedDiskPermissions{}, err
 	}

@@ -77,7 +77,7 @@ func (client *ReadClient) ObserveEscrowSinks(ctx context.Context, account string
 	}
 	ctx, cancel := context.WithTimeout(withFreshReads(ctx), client.evidenceTTL)
 	defer cancel()
-	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project()})
+	common, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project()})
 	if err != nil {
 		return EscrowSinkObservation{}, err
 	}

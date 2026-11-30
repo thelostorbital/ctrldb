@@ -242,11 +242,11 @@ type releasedDeploymentOwnership struct {
 	binding *control.DeploymentOwnership
 }
 
-func acquireReleasedDeploymentOwnership(ctx context.Context, s *releasedDeploymentStorage, runtime sdkRuntime, holder control.BootstrapHolderV1, version string) (*releasedDeploymentOwnership, error) {
-	if s == nil || s.read == nil || !runtime.matches(s.read.boundary) {
+func acquireReleasedDeploymentOwnership(ctx context.Context, s *releasedDeploymentStorage, holder control.BootstrapHolderV1, version string) (*releasedDeploymentOwnership, error) {
+	if s == nil || s.read == nil {
 		return nil, errReleasedDeploymentStorage
 	}
-	store, err := newDeploymentLockStore(s.read, runtime, s.approval, s.journal.directory, s)
+	store, err := newDeploymentLockStore(s.read, s.approval, s.journal.directory, s)
 	if err != nil {
 		return nil, err
 	}

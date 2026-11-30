@@ -36,18 +36,18 @@ func deploymentControlDeletionProbes(guard deploymentDeletionGuardRequest, origi
 // Carry the admitted original guard through subsequent lock reads, including
 // the store's post-write readback. A partial guard binding cannot downgrade to
 // an ordinary identity snapshot. This does not renew permission evidence.
-func (c *ReadClient) readControlAccessIdentity(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess, common commandContext) (commandContext, error) {
+func (c *ReadClient) readControlAccessIdentity(ctx context.Context, a control.DeploymentApproval, access deploymentControlAccess, common commandContext) (commandContext, error) {
 	if access.guardSHA256 == "" {
 		if access.guard.Account != "" || access.guard.Project != "" || access.guard.ProjectNumber != "" || access.guard.PolicyID != "" || len(access.guard.Original) != 0 {
 			return commandContext{}, errDeploymentLockInsert
 		}
-		identity, _, err := c.readSDKIdentity(ctx, runtime, common)
+		identity, err := c.readSDKIdentity(ctx, common)
 		return identity, err
 	}
 	if !access.guardedFor(a, access.original, access.guard, c.clock().UTC()) {
 		return commandContext{}, errDeploymentLockInsert
 	}
-	identity, current, err := c.readSDKGuardedIdentity(ctx, runtime, common, access.guard)
+	identity, current, err := c.readSDKGuardedIdentity(ctx, common, access.guard)
 	if err != nil || backupHash(current) != access.guardSHA256 {
 		return commandContext{}, errDeploymentLockInsert
 	}

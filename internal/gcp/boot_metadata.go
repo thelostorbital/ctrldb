@@ -129,7 +129,7 @@ func (c *ReadClient) ObserveBootMetadata(ctx context.Context, account, project, 
 	until := start.Add(ttl)
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: project, zone: zone})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: project, zone: zone})
 	if err != nil {
 		return BootMetadataEvidence{}, err
 	}

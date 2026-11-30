@@ -287,7 +287,7 @@ func (p *approvedPrivateNetwork) PrepareEscrow(ctx context.Context, scope contro
 		return nil, time.Time{}, err
 	}
 	c := p.owner.store.read
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project, zone: p.instanceTarget.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project, zone: p.instanceTarget.Zone})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, time.Time{}, errDeploymentEscrow
 	}
@@ -551,7 +551,7 @@ func (p *approvedPrivateNetwork) VerifyEscrow(ctx context.Context, r provision.R
 	if s == nil || p.failed || p.phase != r.ResourceID+"-sent" || id != s.target.RequestID || !bytes.Equal(preparation, s.preparation) || !bytes.Equal(response, s.response) || !p.matchesEscrow(r) || received.Before(sent) {
 		return nil, errDeploymentEscrow
 	}
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.target.Account, project: s.target.Project, zone: p.instanceTarget.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, zone: p.instanceTarget.Zone})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errDeploymentEscrow
 	}

@@ -219,7 +219,7 @@ func (c *ReadClient) ObserveEscrowInheritance(ctx context.Context, account strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: configuration.Project()})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: configuration.Project()})
 	if err != nil {
 		return EscrowInheritanceObservation{}, err
 	}

@@ -367,7 +367,7 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 					t.Fatal("original maintenance storage", err)
 				}
 				acquisitionStarted := time.Now()
-				owner, err = acquireReleasedDeploymentOwnership(context.Background(), storage, runtime, holder, "v0.0.0-test")
+				owner, err = acquireReleasedDeploymentOwnership(context.Background(), storage, holder, "v0.0.0-test")
 				t.Log("maintenance acquisition elapsed:", time.Since(acquisitionStarted))
 				if err != nil {
 					t.Fatal("original maintenance ownership", err)

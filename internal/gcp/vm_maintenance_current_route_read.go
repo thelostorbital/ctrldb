@@ -198,23 +198,19 @@ func (c *ReadClient) readOriginalVMMaintenanceCurrentRoute(ctx context.Context, 
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || h == nil || !h.current(c.clock().UTC()) {
 		return CurrentVMMaintenanceRouteObservation{}, errVMMaintenanceCurrentRouteRead
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return CurrentVMMaintenanceRouteObservation{}, errVMMaintenanceCurrentRouteRead
-	}
 	return observeOriginalVMMaintenanceCurrentRoute(ctx, h, input, receipt, c.clock, c.evidenceTTL, maintenanceCurrentRouteReads{
 		homeStorage: func(ctx context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
-			return c.readGrowthStorage(ctx, runtime, target)
+			return c.readGrowthStorage(ctx, target)
 		},
 		homeMetadata: func(ctx context.Context, object RestoreObject) ([]byte, error) {
-			return c.readRestoreObject(ctx, runtime, h.review.Account, h.review.Project, object.Bucket,
+			return c.readRestoreObject(ctx, h.review.Account, h.review.Project, object.Bucket,
 				h.basis.recovery.storageTarget(h.basis.source).Prefix, object)
 		},
 		drStorage: func(ctx context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
-			return c.readGrowthStorage(ctx, runtime, target)
+			return c.readGrowthStorage(ctx, target)
 		},
 		drMetadata: func(ctx context.Context, object RestoreObject) ([]byte, error) {
-			return c.readRestoreObject(ctx, runtime, h.review.Account, h.review.Project, object.Bucket,
+			return c.readRestoreObject(ctx, h.review.Account, h.review.Project, object.Bucket,
 				h.basis.recovery.storageTarget(h.basis.source).Prefix, object)
 		},
 	})

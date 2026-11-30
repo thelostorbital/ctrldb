@@ -124,7 +124,7 @@ func runMaintenancePowerSDK(t *testing.T, fault string) {
 			InstanceID: expected.host.Instance.ID, Action: action,
 			RequestID: []string{"11111111-2222-4333-8444-555555555555", "11111111-2222-4333-8444-666666666666"}[index]}
 		at := c.clock().UTC()
-		raw, err := c.changeOriginalInstancePowerByID(context.Background(), runtime, target)
+		raw, err := c.changeOriginalInstancePowerByID(context.Background(), target)
 		if fault == "maintenance-power-uncertain" {
 			if err != errInstancePowerID || !json.Valid(raw) {
 				t.Fatal("uncertain power response lost", err)

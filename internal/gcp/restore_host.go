@@ -32,7 +32,6 @@ var errRestoreHost = errors.New("restore target host preparation stopped; preser
 type restoreHostEnvironment struct {
 	mu            sync.Mutex
 	read          *ReadClient
-	runtime       sdkRuntime
 	approval      control.DeploymentApproval
 	review        provision.RestoreReview
 	plan          provision.Plan
@@ -53,7 +52,7 @@ type restoreHostEnvironment struct {
 	journals map[string]*deploymentWriteJournalFiles
 }
 
-func (e *restoreHostEnvironment) stageClient() (*ReadClient, sdkRuntime) { return e.read, e.runtime }
+func (e *restoreHostEnvironment) stageClient() *ReadClient { return e.read }
 func (e *restoreHostEnvironment) stageOperation() control.DeploymentOwnershipScope {
 	return e.approval.Scope()
 }
@@ -136,7 +135,7 @@ func (e *restoreHostEnvironment) stageRevalidate(ctx context.Context, s *deploym
 	if err != nil {
 		return time.Time{}, err
 	}
-	common, _, err := c.readSDKIdentity(ctx, e.runtime, commandContext{account: e.inputs.Account, project: e.inputs.Project, zone: e.inputs.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: e.inputs.Account, project: e.inputs.Project, zone: e.inputs.Zone})
 	if err != nil || common.projectNumber != e.projectNumber {
 		return time.Time{}, errRestoreHost
 	}
@@ -198,7 +197,7 @@ func (e *restoreHostEnvironment) observeTarget(ctx context.Context) ([]byte, err
 }
 
 func (e *restoreHostEnvironment) reader(ctx context.Context) restoreOperations {
-	return restoreOperations{read: e.read.teardownReader(ctx, e.runtime)}
+	return restoreOperations{read: e.read.teardownReader(ctx)}
 }
 
 var _ hostStageEnvironment = (*restoreHostEnvironment)(nil)

@@ -102,7 +102,7 @@ func TestGoogleTeardownResourceDeleteEveryKind(t *testing.T) {
 			c, runtime, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			version := mutationVersion([]string{"storage"})
-			got, err := c.deleteTeardownResource(context.Background(), runtime, tc.target)
+			got, err := c.deleteTeardownResource(context.Background(), tc.target)
 			want := tc.journal
 			if want == "" {
 				normalized, nerr := teardownDeleteSDKJSON([]byte(tc.reply))
@@ -127,7 +127,7 @@ func TestGoogleTeardownResourceDeleteFailureIsUnknown(t *testing.T) {
 			r, calls := teardownResourceDeleteReader(t, tc, status, `{"error":"SYNTHETIC_SECRET"}`)
 			c, runtime, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
-			got, err := c.deleteTeardownResource(context.Background(), runtime, tc.target)
+			got, err := c.deleteTeardownResource(context.Background(), tc.target)
 			if err == nil || len(got) != 0 || strings.Contains(err.Error(), "SYNTHETIC_SECRET") || *calls != 1 || len(commandLog(t, sdk)) != before {
 				t.Fatal("failure accepted, retried, leaked or fell back", tc.target.Kind, status, err, *calls)
 			}
@@ -187,7 +187,7 @@ func TestGoogleTeardownResourceDeleteRefusesBeforeDispatch(t *testing.T) {
 			if name == "canceled" {
 				cancel()
 			}
-			got, err := c.deleteTeardownResource(ctx, runtime, tc.target)
+			got, err := c.deleteTeardownResource(ctx, tc.target)
 			if err == nil || len(got) != 0 || *calls != 0 || len(commandLog(t, sdk)) != before {
 				t.Fatal("unsafe target dispatched or fell back", *calls, err)
 			}

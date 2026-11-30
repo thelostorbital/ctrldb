@@ -173,7 +173,7 @@ func TestDeploymentDiskGrowthFreshCostAndRecoveryThroughSDK(t *testing.T) {
 	if _, err := prepareDiskGrowthCostReview(f.basis.source, monthly, f.basis.source.data.SizeGiB, f.next, c.clock().UTC()); err != nil {
 		t.Fatal("unusable concrete cost", err)
 	}
-	available, err := c.readDiskGrowthAvailability(context.Background(), runtime, f.basis.source, f.basis.recovery)
+	available, err := c.readDiskGrowthAvailability(context.Background(), f.basis.source, f.basis.recovery)
 	if err != nil || available.RecoverySHA256 != f.basis.recovery.digest || len(available.Route.Files) == 0 {
 		t.Fatal("concrete recovery availability", err)
 	}

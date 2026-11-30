@@ -175,7 +175,7 @@ func TestCurrentDeploymentLockDistinguishesAbsentReleasedAndExpiredHeld(t *testi
 	for _, mode := range []string{"absent", "released", "held-expired"} {
 		t.Run(mode, func(t *testing.T) {
 			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
-			result, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
+			result, err := c.observeDeploymentLock(context.Background(), a, access)
 			if err != nil || !result.freshFor(a, access.original, fixedClock()) || result.validUntil != access.validUntil {
 				t.Fatal("observation", err)
 			}
@@ -239,7 +239,7 @@ func TestCurrentDeploymentLockRejectsDriftAndMissingEvidence(t *testing.T) {
 				// authorize lock reads bound to the current identity.
 				access.projectNumber = "987654321"
 			}
-			result, err := c.observeDeploymentLock(ctx, runtime, a, access)
+			result, err := c.observeDeploymentLock(ctx, a, access)
 			if err == nil || result.exists || len(result.document) != 0 || len(result.handle.Bytes) != 0 {
 				t.Fatal("ambiguous baseline accepted", err)
 			}
@@ -253,7 +253,7 @@ func TestCurrentDeploymentLockRejectsLegacyWireRecords(t *testing.T) {
 			// Metadata size and CRC are computed from the complete V1 payload,
 			// so refusal must not depend on a corrupt provider response.
 			c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
-			result, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
+			result, err := c.observeDeploymentLock(context.Background(), a, access)
 			if err == nil || result.exists || len(result.document) != 0 || len(result.handle.Bytes) != 0 {
 				t.Fatal("legacy cloud record accepted", err)
 			}
@@ -314,7 +314,7 @@ func TestCurrentDeploymentLockPreservesGuardBinding(t *testing.T) {
 			}
 			_ = sdk
 			sentBefore := len(c.googleIdentity.base.(*gcloudEmulation).sent())
-			got, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
+			got, err := c.observeDeploymentLock(context.Background(), a, access)
 			if (err == nil) != (mode == "guard-valid") {
 				t.Fatal("guard result", err)
 			}
@@ -356,7 +356,7 @@ func TestDeploymentLockObjectRequiresAccessProjectNumber(t *testing.T) {
 			before := len(commandLog(t, sdk))
 			scope := a.Scope()
 			common := commandContext{account: scope.Account, project: scope.Project, projectNumber: number}
-			object, err := c.readDeploymentLockObject(context.Background(), runtime, a, access, common, access.original.Identity.Name, func() bool { return true })
+			object, err := c.readDeploymentLockObject(context.Background(), a, access, common, access.original.Identity.Name, func() bool { return true })
 			if err == nil || object.exists || len(object.handle.Bytes) != 0 {
 				t.Fatal("lock read accepted without the verified project number", err)
 			}
@@ -368,7 +368,7 @@ func TestDeploymentLockObjectRequiresAccessProjectNumber(t *testing.T) {
 	c, runtime, a, access, _ := currentDeploymentLockFixture(t, "released")
 	scope := a.Scope()
 	common := commandContext{account: scope.Account, project: scope.Project, projectNumber: access.projectNumber}
-	if _, err := c.readDeploymentLockObject(context.Background(), runtime, a, access, common, access.original.Identity.Name, func() bool { return true }); err != nil {
+	if _, err := c.readDeploymentLockObject(context.Background(), a, access, common, access.original.Identity.Name, func() bool { return true }); err != nil {
 		t.Fatal("verified project number refused", err)
 	}
 }

@@ -141,14 +141,10 @@ func (c *ReadClient) readOriginalVMMaintenanceQuiescence(ctx context.Context, b 
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || b == nil || !b.current(c.clock().UTC()) {
 		return originalVMMaintenanceQuiescence{}, errVMMaintenanceQuiescence
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return originalVMMaintenanceQuiescence{}, errVMMaintenanceQuiescence
-	}
 	s := b.source
 	return observeOriginalVMMaintenanceQuiescence(ctx, b, access, c.clock, growthGuestReads{
 		identity: func(ctx context.Context) (string, error) {
-			identity, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project})
+			identity, err := c.readSDKIdentity(ctx, commandContext{account: s.inputs.Account, project: s.inputs.Project})
 			return identity.projectNumber, err
 		},
 		profile: func(ctx context.Context) (OSLoginIdentity, error) {

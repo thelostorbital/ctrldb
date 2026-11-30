@@ -54,7 +54,7 @@ func TestLiveGoogleDeploymentDeletionGuard(t *testing.T) {
 		t.Fatal("SDK runtime unavailable")
 	}
 	common := commandContext{account: r.Account, project: r.Project, projectNumber: r.ProjectNumber}
-	identity, policy, err := c.readSDKGuardedIdentity(withFreshReads(ctx), runtime, common, r)
+	identity, policy, err := c.readSDKGuardedIdentity(withFreshReads(ctx), common, r)
 	if err != nil || identity != common || !bytes.Equal(policy, observation.original) {
 		t.Fatal("combined guarded snapshot differs from original observation")
 	}

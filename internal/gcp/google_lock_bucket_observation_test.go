@@ -59,7 +59,7 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 			// provider through the emulated official clients.
 			var baseline deploymentLockObservation
 			if valid {
-				baseline, err = c.observeDeploymentLock(context.Background(), runtime, a, access)
+				baseline, err = c.observeDeploymentLock(context.Background(), a, access)
 				if err != nil {
 					t.Fatal("fixture baseline", err)
 				}
@@ -189,7 +189,7 @@ func TestGoogleLockBucketObservation(t *testing.T) {
 			case "guard-tampered":
 				access.guard.Original = []byte(strings.ReplaceAll(string(access.guard.Original), "YWJj", "ZGVm"))
 			}
-			got, err := c.observeDeploymentLock(ctx, runtime, a, access)
+			got, err := c.observeDeploymentLock(ctx, a, access)
 			if valid {
 				if err != nil || !bytes.Equal(got.document, baseline.document) || got.validUntil != baseline.validUntil || got.exists != baseline.exists || buckets != 2 {
 					t.Fatal("canonical lock observation changed", err)

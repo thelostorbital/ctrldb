@@ -101,7 +101,7 @@ func (c *ReadClient) ObserveProjectBootMetadata(ctx context.Context, account, pr
 	until := start.Add(ttl)
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: project})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: project})
 	if err != nil {
 		return ProjectBootMetadata{}, err
 	}

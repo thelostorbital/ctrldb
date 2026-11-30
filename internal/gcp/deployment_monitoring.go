@@ -395,7 +395,7 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 	config := p.escrow.configuration
 	scope := g.approval.Scope()
 	p.stage = "monitoring identity and permissions"
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project, zone: p.instanceTarget.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project, zone: p.instanceTarget.Zone})
 	if err != nil || common.projectNumber != g.guard.ProjectNumber {
 		return result, errDeploymentMonitoring
 	}
@@ -465,7 +465,7 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 		stage: func(stage string) { p.stage = stage },
 		published: func() (monitoringPublication, error) {
 			request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 256 << 10, StderrLimitBytes: readStderrLimit}
-			out, err := c.readMonitoringPublished(ctx, request, p.owner.store.runtime, publishedTarget)
+			out, err := c.readMonitoringPublished(ctx, request, publishedTarget)
 			if err != nil {
 				return monitoringPublication{}, errDeploymentMonitoring
 			}
@@ -477,7 +477,7 @@ func (r *approvedDeploymentPrerequisites) installMonitoring(ctx context.Context)
 		},
 		policies: func() ([]map[string]any, error) {
 			request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 2 << 20, StderrLimitBytes: readStderrLimit}
-			out, err := c.readMonitoringPolicies(ctx, request, p.owner.store.runtime, policyTarget)
+			out, err := c.readMonitoringPolicies(ctx, request, policyTarget)
 			if err != nil {
 				return nil, errDeploymentMonitoring
 			}

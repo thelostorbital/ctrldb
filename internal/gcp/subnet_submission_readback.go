@@ -125,7 +125,7 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 		previous = now
 		return true
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
+	common, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
 	if err != nil || common.projectNumber != baseline.projectNumber || !fresh() {
 		return fail()
 	}
@@ -186,7 +186,7 @@ func (c *ReadClient) observeSubmittedSubnet(ctx context.Context, s subnetSubmiss
 	if err != nil || !bytes.Equal(after, op) {
 		return fail()
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}

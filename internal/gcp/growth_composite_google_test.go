@@ -118,12 +118,12 @@ func diagnoseGrowthPreview(t *testing.T, c *ReadClient, f growthReviewFixtureInp
 	runtime, err := c.sdkRuntime(ctx)
 	t.Log("growth preview diagnosis: runtime:", err)
 	if err == nil {
-		_, err = c.readDiskGrowthAvailability(ctx, runtime, s, f.basis.recovery)
+		_, err = c.readDiskGrowthAvailability(ctx, s, f.basis.recovery)
 		t.Log("growth preview diagnosis: availability (fixture basis):", err)
 		b, err := readDiskGrowthBasis(s.directory, s.approval.Scope().OperationID, f.basis.recovery.review.OperationID, c.clock().UTC())
 		t.Log("growth preview diagnosis: basis re-read:", err)
 		if err == nil {
-			_, err = c.readDiskGrowthAvailability(ctx, runtime, b.source, b.recovery)
+			_, err = c.readDiskGrowthAvailability(ctx, b.source, b.recovery)
 			t.Log("growth preview diagnosis: availability (re-read basis):", err)
 		}
 	}

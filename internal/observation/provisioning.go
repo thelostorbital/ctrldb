@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const ProvisioningInventorySchema = "ProvisioningInventoryV1"
+const ProvisioningInventorySchema = "ProvisioningInventoryV2"
 
 var provisioningSchemas = []string{
 	"gcloud-560/apis-enabled-v1", "gcloud-560/auth-list-v1",
@@ -23,7 +23,7 @@ var provisioningSchemas = []string{
 	"gcloud-560/compute-subnetworks-v1", "gcloud-560/compute-zones-v1",
 	"gcloud-560/config-list-v1", "gcloud-560/iam-roles-v1", "gcloud-560/iam-service-accounts-v1",
 	"gcloud-560/project-describe-v1", "gcloud-560/secrets-v1",
-	"gcloud-560/storage-buckets-v2", "gcloud-560/version-v1",
+	"gcloud-560/storage-buckets-v2",
 }
 
 var provisioningAPIs = []string{"compute.googleapis.com", "iam.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com"}
@@ -57,7 +57,6 @@ func NewProvisioningInventory(seed Seed, manifestSHA256 string) (ProvisioningInv
 	}
 	payload := preflightPayload{
 		Account: seed.Account, Project: seed.Project, Region: seed.Region, Zone: seed.Zone,
-		GcloudVersion: seed.GcloudVersion, CompletenessPolicy: seed.CompletenessPolicy,
 		ObservedAt: seed.ObservedAt, ValidUntil: seed.ValidUntil, Exhaustive: seed.Exhaustive,
 		Schemas: append([]string(nil), seed.Schemas...), Regions: append([]Region(nil), seed.Regions...),
 		Zones: append([]Zone(nil), seed.Zones...), MachineTypes: append([]MachineType(nil), seed.MachineTypes...),
@@ -100,7 +99,6 @@ func (v ProvisioningInventory) Account() string        { return v.payload.Accoun
 func (v ProvisioningInventory) Project() string        { return v.payload.Project }
 func (v ProvisioningInventory) Region() string         { return v.payload.Region }
 func (v ProvisioningInventory) Zone() string           { return v.payload.Zone }
-func (v ProvisioningInventory) GcloudVersion() string  { return v.payload.GcloudVersion }
 func (v ProvisioningInventory) ManifestSHA256() string { return v.manifestSHA256 }
 func (v ProvisioningInventory) Revision() string       { return v.revision }
 func (v ProvisioningInventory) ObservedAt() time.Time  { return v.payload.ObservedAt }

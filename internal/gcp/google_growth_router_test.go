@@ -43,7 +43,7 @@ func TestGoogleGrowthRouterPreservesInventory(t *testing.T) {
 			scriptResponse(t, sdk, "compute_routers_get-nat-ip-info_"+target.submission.routerID, string(ips), 0)
 			var legacy diskGrowthNAT
 			if fault == "none" {
-				legacy, err = c.readDiskGrowthNAT(context.Background(), runtime, &s)
+				legacy, err = c.readDiskGrowthNAT(context.Background(), &s)
 				if err != nil {
 					t.Fatal("legacy reference", err)
 				}
@@ -124,7 +124,7 @@ func TestGoogleGrowthRouterPreservesInventory(t *testing.T) {
 				scriptResponseSequence(t, sdk, "compute_routers_get-nat-ip-info_"+target.submission.routerID, string(ips), strings.ReplaceAll(string(ips), "203.0.113.12", "203.0.113.13"))
 			}
 			before := len(commandLog(t, sdk))
-			got, err := c.readDiskGrowthNAT(ctx, runtime, &s)
+			got, err := c.readDiskGrowthNAT(ctx, &s)
 			if fault == "none" {
 				if err != nil || !bytes.Equal(got.JSON(), legacy.JSON()) || got.externalIPs != 2 || !got.coveredBy(&s, 2, now) || got.coveredBy(&s, 1, now) {
 					t.Fatal("growth cost inventory changed", err)

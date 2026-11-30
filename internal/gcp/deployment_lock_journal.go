@@ -31,7 +31,6 @@ type deploymentLockWriteJournal struct {
 	submitted         *control.ObjectDescriptor
 	submittedAt       time.Time
 	writeBoundary     *processBoundary
-	writeRuntime      sdkRuntime
 	readbackAttempted bool
 }
 
@@ -147,7 +146,7 @@ func (j *deploymentWriteJournalFiles) write(kind string, value any) error {
 // returned byte BEFORE parsing or testing time/context/transport success. On
 // persistence failure, raw bytes are still returned for the caller to preserve.
 // A submission result proves no readback, ownership, renewal or safe release.
-func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport deploymentObjectTransport, runtime sdkRuntime, clock func() time.Time) ([]byte, control.ObjectDescriptor, error) {
+func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport deploymentObjectTransport, clock func() time.Time) ([]byte, control.ObjectDescriptor, error) {
 	fail := func(raw []byte) ([]byte, control.ObjectDescriptor, error) {
 		return bytes.Clone(raw), control.ObjectDescriptor{}, errDeploymentLockInsert
 	}
@@ -183,7 +182,7 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport depl
 		dispatchUntil = j.until
 	}
 	callCtx, cancel := context.WithTimeout(ctx, dispatchUntil.Sub(dispatched))
-	raw, transportErr := transport.insertDeploymentLock(callCtx, runtime, j.target)
+	raw, transportErr := transport.insertDeploymentLock(callCtx, j.target)
 	canceled := callCtx.Err() != nil
 	cancel()
 	received := clock().UTC()
@@ -222,6 +221,6 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport depl
 	}
 	j.submitted = &descriptor
 	j.submittedAt = finished
-	j.writeBoundary, j.writeRuntime = transportBoundary(transport), runtime
+	j.writeBoundary = transportBoundary(transport)
 	return bytes.Clone(raw), descriptor, nil
 }

@@ -96,7 +96,7 @@ func (c *ReadClient) observeProvisionedDiskInsertion(ctx context.Context, a disk
 	until := started.Add(c.evidenceTTL)
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: a.Account, project: a.Request.Project, zone: a.Request.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: a.Account, project: a.Request.Project, zone: a.Request.Zone})
 	if err != nil {
 		return fail()
 	}

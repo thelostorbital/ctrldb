@@ -135,7 +135,7 @@ func (c *ReadClient) ObserveProjectIAM(ctx context.Context, r ProjectIAMRequest)
 	until := started.Add(c.evidenceTTL)
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: r.Account, project: r.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: r.Account, project: r.Project})
 	if err != nil {
 		return ProjectIAMObservation{}, err
 	}
@@ -165,7 +165,7 @@ func (c *ReadClient) ObserveProjectIAM(ctx context.Context, r ProjectIAMRequest)
 		}
 		decision = got
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil {
 		return ProjectIAMObservation{}, err
 	}

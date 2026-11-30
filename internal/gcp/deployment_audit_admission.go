@@ -101,7 +101,7 @@ func (c *ReadClient) observeBucketCreationPrerequisites(ctx context.Context, a c
 		previous = at
 		return ok
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
 	if err != nil {
 		return deploymentBucketCreationPrerequisites{}, err
 	}
@@ -161,7 +161,7 @@ func (c *ReadClient) observeBucketCreationPrerequisites(ctx context.Context, a c
 	if !checkAPIs() {
 		return fail()
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil {
 		return deploymentBucketCreationPrerequisites{}, err
 	}

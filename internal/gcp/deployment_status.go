@@ -196,17 +196,13 @@ func (c *ReadClient) StatusDeployment(ctx context.Context, options VerifyOptions
 		return fail()
 	}
 	scope := records.verify.approval.Scope()
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return fail()
-	}
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != records.verify.number {
 		return fail()
 	}
 	target := statusMetricsTarget{Account: scope.Account, Project: scope.Project, ProjectNumber: records.verify.number, Instance: records.instance.Name, InstanceID: records.instance.ID, Zone: records.verify.configuration.Zone(), At: c.clock().UTC().Format(time.RFC3339Nano)}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: 3 * time.Minute, StdoutLimitBytes: 256 << 10, StderrLimitBytes: readStderrLimit}
-	out, err := c.readStatusObservation(ctx, request, runtime, target)
+	out, err := c.readStatusObservation(ctx, request, target)
 	if err != nil {
 		return fail()
 	}
@@ -218,7 +214,7 @@ func (c *ReadClient) StatusDeployment(ctx context.Context, options VerifyOptions
 	if err != nil {
 		return fail()
 	}
-	common, _, err = c.readSDKIdentity(ctx, runtime, common)
+	common, err = c.readSDKIdentity(ctx, common)
 	now := c.clock().UTC()
 	until := started.Add(c.evidenceTTL)
 	if err != nil || common.projectNumber != records.verify.number || ctx.Err() != nil || now.Before(started) || !now.Before(until) || !records.unchanged(options.Directory) {

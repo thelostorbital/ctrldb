@@ -43,7 +43,7 @@ func (c *ReadClient) observeOriginalDiskDeletion(ctx context.Context, deletion d
 		if ctx.Err() != nil || previous.Before(deletion.receivedAt) || !previous.Before(until) {
 			return fail(result)
 		}
-		common, _, err := c.readIdentity(ctx, commandContext{account: deletion.target.Account, project: deletion.target.Project, zone: deletion.target.Zone})
+		common, err := c.readIdentity(ctx, commandContext{account: deletion.target.Account, project: deletion.target.Project, zone: deletion.target.Zone})
 		if err != nil || common.projectNumber != projectNumber {
 			return fail(result)
 		}

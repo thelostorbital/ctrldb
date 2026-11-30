@@ -110,9 +110,9 @@ func (o RestoreObject) validIn(bucket, prefix string) bool {
 }
 
 // listRestoreObjects reads every live object under one backup prefix.
-func (c *ReadClient) listRestoreObjects(ctx context.Context, runtime sdkRuntime, account, project, bucket, prefix string) ([]RestoreObject, error) {
+func (c *ReadClient) listRestoreObjects(ctx context.Context, account, project, bucket, prefix string) ([]RestoreObject, error) {
 	target := restoreStorageTarget{Account: account, Project: project, Kind: "objects", Bucket: bucket, Prefix: prefix}
-	reply, err := c.restoreStorage(ctx, runtime, target)
+	reply, err := c.restoreStorage(ctx, target)
 	if err != nil {
 		return nil, err
 	}
@@ -125,9 +125,9 @@ func (c *ReadClient) listRestoreObjects(ctx context.Context, runtime sdkRuntime,
 }
 
 // readRestoreObject reads one small object of an exact generation.
-func (c *ReadClient) readRestoreObject(ctx context.Context, runtime sdkRuntime, account, project, bucket, prefix string, o RestoreObject) ([]byte, error) {
+func (c *ReadClient) readRestoreObject(ctx context.Context, account, project, bucket, prefix string, o RestoreObject) ([]byte, error) {
 	target := restoreStorageTarget{Account: account, Project: project, Kind: "object", Bucket: bucket, Prefix: prefix, Name: o.Name, Generation: o.Generation}
-	reply, err := c.restoreStorage(ctx, runtime, target)
+	reply, err := c.restoreStorage(ctx, target)
 	if err != nil || reply.Object == nil || *reply.Object != o {
 		return nil, errRestoreStorage
 	}
@@ -138,7 +138,7 @@ func (c *ReadClient) readRestoreObject(ctx context.Context, runtime sdkRuntime, 
 	return data, nil
 }
 
-func (c *ReadClient) restoreStorage(ctx context.Context, runtime sdkRuntime, target restoreStorageTarget) (restoreStorageReply, error) {
+func (c *ReadClient) restoreStorage(ctx context.Context, target restoreStorageTarget) (restoreStorageReply, error) {
 	var reply restoreStorageReply
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || !target.valid() || (target.Kind != "objects" && target.Kind != "object") {
 		return reply, errRestoreStorage
@@ -159,11 +159,11 @@ func (c *ReadClient) restoreStorage(ctx context.Context, runtime sdkRuntime, tar
 // mutateRestoreStorage dispatches one restore storage mutation (bucket
 // creation or the restore identity's grant) and returns its raw response for
 // the operation records. It is never retried.
-func (c *ReadClient) mutateRestoreStorage(ctx context.Context, runtime sdkRuntime, target restoreStorageTarget) ([]byte, restoreStorageReply, error) {
+func (c *ReadClient) mutateRestoreStorage(ctx context.Context, target restoreStorageTarget) ([]byte, restoreStorageReply, error) {
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || (target.Kind != "bucket" && target.Kind != "grant") || !target.valid() {
 		return nil, restoreStorageReply{}, errRestoreStorage
 	}
-	raw, err := c.restoreStorageMutation(ctx, runtime, target)
+	raw, err := c.restoreStorageMutation(ctx, target)
 	var reply restoreStorageReply
 	if err != nil || decodeProviderJSON(raw, &reply, false) != nil || reply.Schema != "RestoreStorageV1" || !sameRestoreTarget(reply.restoreStorageTarget, target) || (target.Kind == "bucket") != (len(reply.Created) != 0) || (target.Kind == "grant") != (len(reply.Policy) != 0) {
 		return raw, restoreStorageReply{}, errRestoreStorage
@@ -179,11 +179,11 @@ func sameRestoreTarget(a, b restoreStorageTarget) bool {
 
 // copyRestoreObject dispatches one create-only server-side copy of an exact
 // source generation into the operation's bucket. It is never retried.
-func (c *ReadClient) copyRestoreObject(ctx context.Context, runtime sdkRuntime, target restoreStorageTarget) ([]byte, RestoreObject, error) {
+func (c *ReadClient) copyRestoreObject(ctx context.Context, target restoreStorageTarget) ([]byte, RestoreObject, error) {
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || target.Kind != "copy" || !target.valid() {
 		return nil, RestoreObject{}, errRestoreStorage
 	}
-	raw, err := c.restoreStorageMutation(ctx, runtime, target)
+	raw, err := c.restoreStorageMutation(ctx, target)
 	var reply restoreStorageReply
 	if err != nil || decodeProviderJSON(raw, &reply, false) != nil || reply.Schema != "RestoreStorageV1" || !sameRestoreTarget(reply.restoreStorageTarget, target) || reply.Copy == nil || !reply.Copy.validIn(target.Destination, target.Prefix) || reply.Copy.Name != target.Name {
 		return raw, RestoreObject{}, errRestoreStorage
@@ -193,7 +193,7 @@ func (c *ReadClient) copyRestoreObject(ctx context.Context, runtime sdkRuntime, 
 
 // restoreStorageMutation dispatches one bucket creation, grant or copy through
 // the official client under explicit ADC, or the legacy program otherwise.
-func (c *ReadClient) restoreStorageMutation(ctx context.Context, runtime sdkRuntime, target restoreStorageTarget) ([]byte, error) {
+func (c *ReadClient) restoreStorageMutation(ctx context.Context, target restoreStorageTarget) ([]byte, error) {
 	return c.googleIdentity.restoreStorage(ctx, target)
 
 }

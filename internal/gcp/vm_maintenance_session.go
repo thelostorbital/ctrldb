@@ -135,14 +135,10 @@ func (c *ReadClient) duringOriginalVMMaintenanceStream(ctx context.Context, h *o
 	if c == nil || c.boundary == nil || c.clock == nil || h == nil || ctx == nil || ctx.Err() != nil || !h.current(c.clock().UTC()) {
 		return errVMMaintenanceSession
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return errVMMaintenanceSession
-	}
 	s := h.basis.source
 	return duringOriginalVMMaintenanceStream(ctx, h, access, public, signed, c.clock, growthGuestReads{
 		identity: func(ctx context.Context) (string, error) {
-			identity, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project})
+			identity, err := c.readSDKIdentity(ctx, commandContext{account: s.inputs.Account, project: s.inputs.Project})
 			return identity.projectNumber, err
 		},
 		profile: func(ctx context.Context) (OSLoginIdentity, error) {

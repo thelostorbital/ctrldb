@@ -55,9 +55,9 @@ func parseDeploymentLockMetadata(raw []byte, target sdkRecordReadTarget) ([]byte
 	return bytes.Clone(raw), descriptor, exists, nil
 }
 
-func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess) (deploymentLockObservation, error) {
+func (c *ReadClient) observeDeploymentLock(ctx context.Context, a control.DeploymentApproval, access deploymentControlAccess) (deploymentLockObservation, error) {
 	fail := func() (deploymentLockObservation, error) { return deploymentLockObservation{}, errDeploymentLockInsert }
-	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) {
+	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
 	started := c.clock().UTC()
@@ -96,7 +96,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if json.Unmarshal(access.document, &admission) != nil || !storageSHA256Pattern.MatchString(admission.BucketSettingsSHA256) {
 		return fail()
 	}
-	common, err := c.readControlAccessIdentity(ctx, runtime, a, access, commandContext{account: a.Scope().Account, project: a.Scope().Project})
+	common, err := c.readControlAccessIdentity(ctx, a, access, commandContext{account: a.Scope().Account, project: a.Scope().Project})
 	if err != nil || !fresh() || common.projectNumber != access.projectNumber {
 		return fail()
 	}
@@ -115,7 +115,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if err != nil {
 		return fail()
 	}
-	object, err := c.readDeploymentLockObject(ctx, runtime, a, access, common, profile.Name, fresh)
+	object, err := c.readDeploymentLockObject(ctx, a, access, common, profile.Name, fresh)
 	if err != nil {
 		return fail()
 	}
@@ -124,7 +124,7 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, runtime sdkRunti
 	if err != nil {
 		return fail()
 	}
-	final, err := c.readControlAccessIdentity(ctx, runtime, a, access, common)
+	final, err := c.readControlAccessIdentity(ctx, a, access, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}
@@ -155,7 +155,7 @@ type deploymentLockObject struct {
 // readDeploymentLockObject reads only the lock object under the caller's
 // still-valid control access; fresh is checked after every provider call.
 // The full observation brackets it with identity and bucket reads.
-func (c *ReadClient) readDeploymentLockObject(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess, common commandContext, bucket string, fresh func() bool) (deploymentLockObject, error) {
+func (c *ReadClient) readDeploymentLockObject(ctx context.Context, a control.DeploymentApproval, access deploymentControlAccess, common commandContext, bucket string, fresh func() bool) (deploymentLockObject, error) {
 	fail := func() (deploymentLockObject, error) { return deploymentLockObject{}, errDeploymentLockInsert }
 	// Every read is bound to the project number verified by the same control
 	// access evidence; the native metadata reader requires it.
@@ -167,7 +167,7 @@ func (c *ReadClient) readDeploymentLockObject(ctx context.Context, runtime sdkRu
 		return fail()
 	}
 	target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: bucket, Object: name.String(), Mode: "get"}
-	before, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, target, common.projectNumber)
+	before, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, target, common.projectNumber)
 	if err != nil || !fresh() {
 		return fail()
 	}
@@ -190,7 +190,7 @@ func (c *ReadClient) readDeploymentLockObject(ctx context.Context, runtime sdkRu
 		}
 		handle = control.BootstrapLockHandleV2{Record: record, Bytes: bytes.Clone(content), SHA256: record.RecordSHA256, Descriptor: control.ProviderDescriptor(descriptor)}
 	}
-	after, second, stillExists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, target, common.projectNumber)
+	after, second, stillExists, err := c.readCurrentDeploymentLockMetadata(ctx, target, common.projectNumber)
 	if err != nil || !fresh() || stillExists != exists || second != descriptor {
 		return fail()
 	}

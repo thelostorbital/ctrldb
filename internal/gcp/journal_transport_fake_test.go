@@ -41,14 +41,14 @@ func (f *journalTransportFake) dispatch(ctx context.Context) ([]byte, error) {
 	return f.raw, nil
 }
 
-func (f *journalTransportFake) insertDeploymentLock(ctx context.Context, _ sdkRuntime, _ sdkDeploymentLockInsertTarget) ([]byte, error) {
+func (f *journalTransportFake) insertDeploymentLock(ctx context.Context, _ sdkDeploymentLockInsertTarget) ([]byte, error) {
 	return f.dispatch(ctx)
 }
 
-func (f *journalTransportFake) insertDeploymentPolicy(ctx context.Context, _ sdkRuntime, _ sdkDeploymentPolicyInsertTarget, _ time.Time) ([]byte, error) {
+func (f *journalTransportFake) insertDeploymentPolicy(ctx context.Context, _ sdkDeploymentPolicyInsertTarget, _ time.Time) ([]byte, error) {
 	return f.dispatch(ctx)
 }
 
-func (f *journalTransportFake) insertDeploymentAuditOwner(ctx context.Context, _ sdkRuntime, _ sdkDeploymentAuditOwnerInsertTarget, _ time.Time) ([]byte, error) {
+func (f *journalTransportFake) insertDeploymentAuditOwner(ctx context.Context, _ sdkDeploymentAuditOwnerInsertTarget, _ time.Time) ([]byte, error) {
 	return f.dispatch(ctx)
 }

@@ -77,18 +77,14 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 			o.Progress(stage)
 		}
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return result, errDeploymentApply
-	}
 	progress("control storage")
-	storage, err := createApprovedDeploymentStorage(ctx, c, runtime, o.Approval, o.Cost, o.Seconds, o.Directory, o.Holder)
+	storage, err := createApprovedDeploymentStorage(ctx, c, o.Approval, o.Cost, o.Seconds, o.Directory, o.Holder)
 	if err != nil {
 		return result, fmt.Errorf("%w: control storage: %w", errDeploymentApply, err)
 	}
 	result.Completed = append(result.Completed, "control storage")
 	progress("environment ownership")
-	owner, err := acquireApprovedStorageOwnership(ctx, storage, runtime, o.Holder, o.Version)
+	owner, err := acquireApprovedStorageOwnership(ctx, storage, o.Holder, o.Version)
 	if err != nil {
 		return result, fmt.Errorf("%w: environment ownership: %w", errDeploymentApply, err)
 	}

@@ -71,6 +71,7 @@ type processBoundary struct {
 	resolvedExecutable   string
 	executableInfo       os.FileInfo
 	environment          []string
+	variables            []runner.EnvironmentVariable
 }
 
 var _ runner.Runner = (*processBoundary)(nil)
@@ -114,6 +115,7 @@ func newProcessBoundary(executable string, environment []runner.EnvironmentVaria
 		resolvedExecutable:   resolved,
 		executableInfo:       info,
 		environment:          append([]string(nil), environmentStrings...),
+		variables:            append([]runner.EnvironmentVariable(nil), environment...),
 	}, nil
 }
 
@@ -353,9 +355,15 @@ func (capture *boundedCapture) digest() string {
 // modify metadata, import keys, select another port, or run a remote command.
 // No public adapter exposes this until provider custody/permission admission is
 // connected. Pipe deadlines support the native pinned SSH layer above it.
+// Each start first runs the local `gcloud info` pin check (pinTunnelSDK).
 func (boundary *processBoundary) startIAP(parent context.Context, target iapTarget, expires time.Time) (*iapStream, error) {
 	now := time.Now()
 	if boundary == nil || parent == nil || parent.Err() != nil || !target.valid() || expires.Location() != time.UTC || !now.Before(expires) || expires.Sub(now) > 30*time.Minute || !boundary.executableIdentityMatches() {
+		return nil, errIAPStream
+	}
+	// The tunnel is the only gcloud command CtrlDB runs: pin and version-check
+	// the installation here, immediately before it starts.
+	if boundary.pinTunnelSDK(parent) != nil || parent.Err() != nil || !time.Now().Before(expires) {
 		return nil, errIAPStream
 	}
 	ctx, cancel := context.WithDeadline(parent, expires)

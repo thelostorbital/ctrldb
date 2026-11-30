@@ -202,9 +202,9 @@ func testDeploymentPolicyReads(t *testing.T, native bool) {
 
 			observe := func() (deploymentPolicyObservation, error) {
 				if initial {
-					return c.observeDeploymentPolicySeedState(ctx, runtime, a, access, 123)
+					return c.observeDeploymentPolicySeedState(ctx, a, access, 123)
 				}
-				return c.observeDeploymentPolicy(ctx, runtime, a, access)
+				return c.observeDeploymentPolicy(ctx, a, access)
 			}
 			validSeed := fault == "seed-empty" || fault == "seed-policy-only" || fault == "seed-ceiling-only" || fault == "seed-complete"
 			var baseline deploymentPolicyObservation

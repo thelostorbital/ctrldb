@@ -217,15 +217,15 @@ func (t *googleDeploymentObjectHTTP) RoundTrip(req *http.Request) (*http.Respons
 // uploads; journals and providers depend only on this single-dispatch
 // contract.
 type deploymentObjectTransport interface {
-	insertDeploymentLock(ctx context.Context, runtime sdkRuntime, target sdkDeploymentLockInsertTarget) ([]byte, error)
-	insertDeploymentPolicy(ctx context.Context, runtime sdkRuntime, target sdkDeploymentPolicyInsertTarget, at time.Time) ([]byte, error)
-	insertDeploymentAuditOwner(ctx context.Context, runtime sdkRuntime, target sdkDeploymentAuditOwnerInsertTarget, at time.Time) ([]byte, error)
+	insertDeploymentLock(ctx context.Context, target sdkDeploymentLockInsertTarget) ([]byte, error)
+	insertDeploymentPolicy(ctx context.Context, target sdkDeploymentPolicyInsertTarget, at time.Time) ([]byte, error)
+	insertDeploymentAuditOwner(ctx context.Context, target sdkDeploymentAuditOwnerInsertTarget, at time.Time) ([]byte, error)
 }
 
 var _ deploymentObjectTransport = (*ReadClient)(nil)
 
 // Uploads use the official client; the runtime is unused.
-func (c *ReadClient) insertDeploymentLock(ctx context.Context, runtime sdkRuntime, target sdkDeploymentLockInsertTarget) ([]byte, error) {
+func (c *ReadClient) insertDeploymentLock(ctx context.Context, target sdkDeploymentLockInsertTarget) ([]byte, error) {
 	if c == nil || c.googleIdentity == nil {
 		return nil, errDeploymentLockInsert
 	}
@@ -239,7 +239,7 @@ func (c *ReadClient) insertDeploymentLock(ctx context.Context, runtime sdkRuntim
 	return c.googleIdentity.insertDeploymentObject(ctx, data, "lock")
 }
 
-func (c *ReadClient) insertDeploymentPolicy(ctx context.Context, runtime sdkRuntime, target sdkDeploymentPolicyInsertTarget, at time.Time) ([]byte, error) {
+func (c *ReadClient) insertDeploymentPolicy(ctx context.Context, target sdkDeploymentPolicyInsertTarget, at time.Time) ([]byte, error) {
 	if c == nil || c.googleIdentity == nil {
 		return nil, errDeploymentPolicyInsert
 	}
@@ -254,7 +254,7 @@ func (c *ReadClient) insertDeploymentPolicy(ctx context.Context, runtime sdkRunt
 	return raw, nil
 }
 
-func (c *ReadClient) insertDeploymentAuditOwner(ctx context.Context, runtime sdkRuntime, target sdkDeploymentAuditOwnerInsertTarget, at time.Time) ([]byte, error) {
+func (c *ReadClient) insertDeploymentAuditOwner(ctx context.Context, target sdkDeploymentAuditOwnerInsertTarget, at time.Time) ([]byte, error) {
 	if c == nil || c.googleIdentity == nil {
 		return nil, errDeploymentAuditOwnerInsert
 	}

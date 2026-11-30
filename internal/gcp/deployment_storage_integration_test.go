@@ -224,11 +224,11 @@ func TestDeploymentStorageControllersUseOwnerAndControlSDKAdapters(t *testing.T)
 			// identity snapshots that revalidate it see a supported release.
 			runtime := discoverFixtureRuntime(t, c, sdk, f.python)
 			f.installSDK(nil)
-			auditProvider, err := newDeploymentAuditBucketProvider(c, runtime, f)
+			auditProvider, err := newDeploymentAuditBucketProvider(c, f)
 			if err != nil {
 				t.Fatal(err)
 			}
-			election, err := newDeploymentAuditOwnerProvider(c, runtime, f)
+			election, err := newDeploymentAuditOwnerProvider(c, f)
 			if err != nil {
 				t.Fatal(err)
 			}

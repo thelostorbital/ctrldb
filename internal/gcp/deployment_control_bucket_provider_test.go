@@ -25,7 +25,7 @@ func TestControlBucketProviderRejectsMissingElectionBeforeIO(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := sdkRuntime{root: filepath.Dir(filepath.Dir(c.boundary.resolvedExecutable)), python: python, pythonInfo: info}
-	election, err := newDeploymentAuditOwnerProvider(c, runtime, &auditOwnerGateProbe{})
+	election, err := newDeploymentAuditOwnerProvider(c, &auditOwnerGateProbe{})
 	if err != nil {
 		t.Fatal(err)
 	}

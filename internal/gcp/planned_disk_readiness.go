@@ -70,7 +70,7 @@ func (c *ReadClient) ObservePlannedDiskReadiness(ctx context.Context, plan provi
 		previous = now
 		return true
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: review.Account, project: request.Project, zone: request.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: review.Account, project: request.Project, zone: request.Zone})
 	if err != nil || !accept(until) {
 		return fail()
 	}
@@ -95,7 +95,7 @@ func (c *ReadClient) ObservePlannedDiskReadiness(ctx context.Context, plan provi
 			return fail()
 		}
 	}
-	current, _, err := c.readIdentity(ctx, common)
+	current, err := c.readIdentity(ctx, common)
 	if err != nil || current != common || permissions.creation.projectNumber != common.projectNumber || !accept(until) {
 		return fail()
 	}

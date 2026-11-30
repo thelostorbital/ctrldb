@@ -93,7 +93,7 @@ func (p *approvedPrivateNetwork) revalidateHostStage(ctx context.Context, s *dep
 	if err != nil {
 		return time.Time{}, err
 	}
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project, zone: s.inputs.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: s.inputs.Account, project: s.inputs.Project, zone: s.inputs.Zone})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return time.Time{}, errDeploymentHostInstallation
 	}

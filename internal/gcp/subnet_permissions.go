@@ -119,7 +119,7 @@ func (c *ReadClient) readSubnetPermissions(ctx context.Context, common commandCo
 		}
 		result = got
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}

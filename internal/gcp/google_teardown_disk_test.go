@@ -44,7 +44,7 @@ func TestGoogleTeardownDiskFullFreshObservation(t *testing.T) {
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
-		got, err := c.teardownReader(context.Background(), runtime)(teardownDiskTarget())
+		got, err := c.teardownReader(context.Background())(teardownDiskTarget())
 		var resource map[string]any
 		if err != nil || !got.Exists || decodeVersionJSON(got.Resource, &resource) != nil || resource["id"] != "9007199254740993" || resource["futureField"] != "fictional" || resource["sizeGb"] != "100" {
 			t.Fatal("full response changed", err)
@@ -136,7 +136,7 @@ func TestGoogleTeardownDiskInterruption(t *testing.T) {
 			case "runtime":
 				runtime.root += "-foreign"
 			}
-			got, err := c.teardownReader(ctx, runtime)(target)
+			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
 				t.Fatal("failure accepted or fallback", err)
 			}
@@ -256,7 +256,7 @@ func TestGoogleTeardownDiskInstanceRejectsDrift(t *testing.T) {
 			oldRead := ops.read
 			ops.read = func(target teardownTarget) (teardownObservation, error) {
 				if target.Kind == "compute-disk" {
-					return client.teardownReader(context.Background(), runtime)(target)
+					return client.teardownReader(context.Background())(target)
 				}
 				return oldRead(target)
 			}

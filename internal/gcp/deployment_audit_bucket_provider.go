@@ -20,7 +20,6 @@ import (
 type deploymentAuditBucketProvider struct {
 	mu                                sync.Mutex
 	read                              *ReadClient
-	runtime                           sdkRuntime
 	gate                              deploymentStorageGate
 	state                             string
 	approval                          control.DeploymentApproval
@@ -31,11 +30,11 @@ type deploymentAuditBucketProvider struct {
 	last, until, dispatched, received time.Time
 }
 
-func newDeploymentAuditBucketProvider(c *ReadClient, runtime sdkRuntime, gate deploymentStorageGate) (*deploymentAuditBucketProvider, error) {
-	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || gate == nil || !runtime.matches(c.boundary) {
+func newDeploymentAuditBucketProvider(c *ReadClient, gate deploymentStorageGate) (*deploymentAuditBucketProvider, error) {
+	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || gate == nil {
 		return nil, errAuditBucketInsert
 	}
-	return &deploymentAuditBucketProvider{read: c, runtime: runtime, gate: gate, state: "new"}, nil
+	return &deploymentAuditBucketProvider{read: c, gate: gate, state: "new"}, nil
 }
 
 func (p *deploymentAuditBucketProvider) fresh(ctx context.Context) bool {
@@ -59,7 +58,7 @@ func (p *deploymentAuditBucketProvider) RevalidateAuditBucket(ctx context.Contex
 	defer p.mu.Unlock()
 	prior := p.state
 	p.state = "failed"
-	if prior != "new" || ctx == nil || ctx.Err() != nil || p.read == nil || p.read.clock == nil || p.gate == nil || !p.runtime.matches(p.read.boundary) {
+	if prior != "new" || ctx == nil || ctx.Err() != nil || p.read == nil || p.read.clock == nil || p.gate == nil {
 		return fail()
 	}
 	started := p.read.clock().UTC()

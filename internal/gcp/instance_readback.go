@@ -241,7 +241,7 @@ func (c *ReadClient) observeSubmittedInstance(ctx context.Context, s instanceSub
 		previous = now
 		return now, true
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, zone: s.target.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, zone: s.target.Zone})
 	if err != nil {
 		return fail()
 	}

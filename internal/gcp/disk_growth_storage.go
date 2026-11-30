@@ -91,12 +91,12 @@ func growthStorageExactKeys(raw []byte) bool {
 	return walk(value)
 }
 
-func (c *ReadClient) readGrowthStorage(ctx context.Context, runtime sdkRuntime, target growthStorageTarget) (growthStorageSnapshot, error) {
+func (c *ReadClient) readGrowthStorage(ctx context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || !target.valid() {
 		return growthStorageSnapshot{}, errGrowthAvailability
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: 3 * time.Minute, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	stdout, err := c.readGrowthStorageRaw(ctx, request, runtime, target)
+	stdout, err := c.readGrowthStorageRaw(ctx, request, target)
 	if err != nil {
 		return growthStorageSnapshot{}, errGrowthAvailability
 	}

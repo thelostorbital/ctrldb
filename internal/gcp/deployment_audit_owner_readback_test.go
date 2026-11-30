@@ -258,9 +258,9 @@ func TestGoogleAuditOwnerReadbackRequiresExactOriginalObjectAndGuard(t *testing.
 			var until time.Time
 			if fault == "missing-custody" {
 				target := sdkDeploymentAuditOwnerInsertTarget{Approval: a, Bucket: bucket.original.Identity.Name, Object: object, Content: content}
-				descriptor, proof, until, err = c.verifyCreatedAuditOwnerReadback(ctx, runtime, target, access, response, dispatched, received)
+				descriptor, proof, until, err = c.verifyCreatedAuditOwnerReadback(ctx, target, access, response, dispatched, received)
 			} else {
-				descriptor, proof, until, err = c.readSubmittedAuditOwner(ctx, runtime, a, bucket, originalAccess, access, object, content, response, dispatched, received)
+				descriptor, proof, until, err = c.readSubmittedAuditOwner(ctx, a, bucket, originalAccess, access, object, content, response, dispatched, received)
 			}
 			if fault == "none" || fault == "refreshed-access" {
 				if err != nil || descriptor.Generation != 124 || !descriptor.MatchesContent(content) || !until.Equal(access.validUntil) {

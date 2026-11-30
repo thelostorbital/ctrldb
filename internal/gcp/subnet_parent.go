@@ -117,7 +117,7 @@ func (c *ReadClient) observeSubnetParent(ctx context.Context, parent networkSubm
 		previous = now
 		return true
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: parent.target.Account, project: parent.target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: parent.target.Account, project: parent.target.Project})
 	if err != nil || !fresh() || (len(children) == 1 && common.projectNumber != children[0].proof.projectNumber) {
 		return fail()
 	}
@@ -171,7 +171,7 @@ func (c *ReadClient) observeSubnetParent(ctx context.Context, parent networkSubm
 	if err != nil || !bytes.Equal(after, operation) {
 		return fail()
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}

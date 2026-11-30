@@ -87,7 +87,7 @@ func prepareDiskResizeJournal(directory control.StateDirectory, approval control
 // old capacity under the live approved owner, then invokes one provider write.
 // Response bytes are persisted before interpreting success, even on timeout.
 // A returned submission still requires operation and exact-capacity readback.
-func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, runtime sdkRuntime, owner *control.DeploymentOwnership, gate diskGrowthRevalidator) (raw []byte, submission diskResizeSubmission, err error) {
+func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, owner *control.DeploymentOwnership, gate diskGrowthRevalidator) (raw []byte, submission diskResizeSubmission, err error) {
 	fail := func() ([]byte, diskResizeSubmission, error) {
 		return bytes.Clone(raw), diskResizeSubmission{}, errDiskResize
 	}
@@ -100,7 +100,7 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, runtime 
 		return fail()
 	}
 	j.consumed = true
-	if c == nil || c.clock == nil || !runtime.matches(c.boundary) || gate == nil || owner == nil || ctx == nil || ctx.Err() != nil || !j.unchanged() {
+	if c == nil || c.clock == nil || gate == nil || owner == nil || ctx == nil || ctx.Err() != nil || !j.unchanged() {
 		return fail()
 	}
 	for _, kind := range []string{"admission", "dispatch", "response", "submission", "outcome-intent", "outcome", "verified"} {
@@ -159,7 +159,7 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, runtime 
 		}
 		dispatched = beforeCall
 		dispatchCtx, cancel := context.WithTimeout(callCtx, dispatchUntil.Sub(dispatched))
-		response, transportErr := c.resizeDiskByID(dispatchCtx, runtime, j.target)
+		response, transportErr := c.resizeDiskByID(dispatchCtx, j.target)
 		ended := dispatchCtx.Err() != nil
 		cancel()
 		raw = bytes.Clone(response)

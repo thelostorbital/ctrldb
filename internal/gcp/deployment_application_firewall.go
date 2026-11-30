@@ -113,7 +113,7 @@ func (r *approvedDeploymentPrerequisites) createApplicationFirewall(ctx context.
 	if err := applicationFirewallMatchesAccess(body, p.escrow.access, p.identities["host-identity"].Email, scope.Project, p.parent.networkName); err != nil {
 		return result, err
 	}
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != g.guard.ProjectNumber {
 		return result, errApplicationFirewall
 	}

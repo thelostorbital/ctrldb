@@ -76,7 +76,7 @@ func TestGoogleRestorePolicyPreservesBindingTargetAndAdmission(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			actual := c.restoreOperations(ctx, runtime, candidate, nil, nil, in, func(string) {}, func() { t.Fatal("read marked mutation ambiguous") })
+			actual := c.restoreOperations(ctx, candidate, nil, nil, in, func(string) {}, func() { t.Fatal("read marked mutation ambiguous") })
 			initialAllowed := fault != "identity" && fault != "approval"
 			if initialAllowed {
 				got, err := actual.policy()

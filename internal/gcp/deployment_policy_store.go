@@ -107,7 +107,7 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 	// These probes concern bucket/policy custody, not a particular lock
 	// generation. Allow same-acquisition renewals while they run, then check
 	// the exact current owned generation before any dispatch.
-	read, approval, original, runtime := l.read, l.approval, l.original, l.runtime
+	read, approval, original := l.read, l.approval, l.original
 	l.mu.Unlock()
 	relocked := false
 	defer func() {
@@ -126,7 +126,7 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 	previous = checked
 	callCtx, policyDone := context.WithTimeout(callCtx, until.Sub(checked))
 	defer policyDone()
-	state, err := read.observeDeploymentPolicySeedState(callCtx, runtime, approval, access, s.estimate)
+	state, err := read.observeDeploymentPolicySeedState(callCtx, approval, access, s.estimate)
 	at := read.clock().UTC()
 	if err != nil || callCtx.Err() != nil || at.Before(previous) || state.observedAt.Before(previous) || !state.freshForSeedState(approval, original, at) || !at.Before(until) || len(state.records) != 2 {
 		return fail()
@@ -155,7 +155,7 @@ func (s *deploymentPolicyStore) inspect(ctx context.Context) (deploymentPolicyOb
 		now := l.read.clock().UTC()
 		return callCtx.Err() == nil && !now.Before(at) && now.Before(until) && access.freshFor(l.approval, l.original, now)
 	}
-	after, err := l.read.readDeploymentLockObject(callCtx, l.runtime, l.approval, access, commandContext{account: scope.Account, project: scope.Project, projectNumber: access.projectNumber}, l.original.Identity.Name, fresh)
+	after, err := l.read.readDeploymentLockObject(callCtx, l.approval, access, commandContext{account: scope.Account, project: scope.Project, projectNumber: access.projectNumber}, l.original.Identity.Name, fresh)
 	if err != nil || callCtx.Err() != nil || !s.alive() || !after.exists || after.handle.Descriptor != owned.Descriptor || !bytes.Equal(after.handle.Bytes, owned.Bytes) {
 		return fail()
 	}
@@ -295,7 +295,7 @@ func (s *deploymentPolicyStore) Create(ctx context.Context, name control.Control
 		return fail()
 	}
 	dispatched = true
-	response, _, err = journal.execute(ctx, l.read, l.runtime, l.read.clock)
+	response, _, err = journal.execute(ctx, l.read, l.read.clock)
 	if err != nil {
 		return fail()
 	}

@@ -204,9 +204,9 @@ func (c *ReadClient) reuseIdentities() {
 	}
 }
 
-func (c *ReadClient) identitySnapshot(ctx context.Context, runtime sdkRuntime, target sdkIdentitySnapshotTarget) (runner.Result, error) {
+func (c *ReadClient) identitySnapshot(ctx context.Context, target sdkIdentitySnapshotTarget) (runner.Result, error) {
 	return c.reusedRead(ctx, "identity", target, identityKinds, func() (runner.Result, error) {
-		return c.googleIdentitySnapshot(ctx, runtime, target)
+		return c.googleIdentitySnapshot(ctx, target)
 
 	})
 }

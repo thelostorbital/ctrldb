@@ -30,7 +30,6 @@ type deploymentStorageGate interface {
 type deploymentAuditOwnerProvider struct {
 	mu                                sync.Mutex
 	read                              *ReadClient
-	runtime                           sdkRuntime
 	gate                              deploymentStorageGate
 	state                             string
 	target                            sdkDeploymentAuditOwnerInsertTarget
@@ -39,11 +38,11 @@ type deploymentAuditOwnerProvider struct {
 	last, until, dispatched, received time.Time
 }
 
-func newDeploymentAuditOwnerProvider(c *ReadClient, runtime sdkRuntime, gate deploymentStorageGate) (*deploymentAuditOwnerProvider, error) {
-	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || !runtime.matches(c.boundary) || gate == nil {
+func newDeploymentAuditOwnerProvider(c *ReadClient, gate deploymentStorageGate) (*deploymentAuditOwnerProvider, error) {
+	if c == nil || c.clock == nil || c.evidenceTTL <= 0 || gate == nil {
 		return nil, errDeploymentAuditOwnerInsert
 	}
-	return &deploymentAuditOwnerProvider{read: c, runtime: runtime, gate: gate, state: "new"}, nil
+	return &deploymentAuditOwnerProvider{read: c, gate: gate, state: "new"}, nil
 }
 
 func (p *deploymentAuditOwnerProvider) fresh(ctx context.Context) bool {
@@ -67,7 +66,7 @@ func (p *deploymentAuditOwnerProvider) RevalidateOwner(ctx context.Context, a co
 	defer p.mu.Unlock()
 	prior := p.state
 	p.state = "failed"
-	if prior != "new" || p.read == nil || p.read.clock == nil || p.gate == nil || ctx == nil || ctx.Err() != nil || !p.runtime.matches(p.read.boundary) {
+	if prior != "new" || p.read == nil || p.read.clock == nil || p.gate == nil || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
 	started := p.read.clock().UTC()
@@ -154,7 +153,7 @@ func (p *deploymentAuditOwnerProvider) InsertOwner(ctx context.Context, name con
 	}
 	call, cancel := context.WithTimeout(ctx, until.Sub(p.dispatched))
 	defer cancel()
-	response, err := p.read.insertDeploymentAuditOwner(call, p.runtime, p.target, p.dispatched)
+	response, err := p.read.insertDeploymentAuditOwner(call, p.target, p.dispatched)
 	p.response = bytes.Clone(response)
 	p.received = p.read.clock().UTC()
 	if err != nil || call.Err() != nil || p.received.Before(p.dispatched) || !p.received.Before(until) || !p.fresh(call) || p.last.Before(p.received) || len(response) == 0 || len(response) > 128<<10 {
@@ -182,7 +181,7 @@ func (p *deploymentAuditOwnerProvider) VerifyOwner(ctx context.Context, name con
 	defer cancel()
 	// Use our actual dispatch interval, never caller-supplied timing to widen
 	// the acceptable creation window of the original provider response.
-	descriptor, proof, until, err := p.read.verifyCreatedAuditOwnerReadback(call, p.runtime, p.target, p.access, bytes.Clone(p.response), p.dispatched, p.received)
+	descriptor, proof, until, err := p.read.verifyCreatedAuditOwnerReadback(call, p.target, p.access, bytes.Clone(p.response), p.dispatched, p.received)
 	if err != nil || !p.fresh(call) || !iamValidUTC(until) || !p.last.Before(until) || len(proof) == 0 || len(proof) > 128<<10 || !json.Valid(proof) {
 		return fail()
 	}
@@ -207,7 +206,7 @@ func (p *deploymentAuditOwnerProvider) RevalidateElectedOwner(ctx context.Contex
 	defer p.mu.Unlock()
 	prior := p.state
 	p.state = "failed"
-	if prior != "verified" || p.read == nil || p.read.clock == nil || p.gate == nil || ctx == nil || ctx.Err() != nil || !p.runtime.matches(p.read.boundary) {
+	if prior != "verified" || p.read == nil || p.read.clock == nil || p.gate == nil || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
 	started := p.read.clock().UTC()
@@ -248,7 +247,7 @@ func (p *deploymentAuditOwnerProvider) RevalidateElectedOwner(ctx context.Contex
 	}
 	readCtx, cancelRead := context.WithTimeout(call, until.Sub(observed))
 	defer cancelRead()
-	current, proof, readUntil, err := p.read.readSubmittedAuditOwner(readCtx, p.runtime, a, bucket, p.access, access, name.String(), content, bytes.Clone(p.response), p.dispatched, p.received)
+	current, proof, readUntil, err := p.read.readSubmittedAuditOwner(readCtx, a, bucket, p.access, access, name.String(), content, bytes.Clone(p.response), p.dispatched, p.received)
 	finished := p.read.clock().UTC()
 	if err != nil || readCtx.Err() != nil || finished.Before(observed) || !finished.Before(until) || !iamValidUTC(readUntil) || !finished.Before(readUntil) || current != descriptor {
 		return fail()

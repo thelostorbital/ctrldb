@@ -197,7 +197,7 @@ func (client *ReadClient) ObserveBackupBucket(ctx context.Context, account strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
 	defer cancel()
-	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: r.Configuration.Project(), region: r.Configuration.Region(), zone: r.Configuration.Zone()})
+	common, err := client.readIdentity(ctx, commandContext{account: account, project: r.Configuration.Project(), region: r.Configuration.Region(), zone: r.Configuration.Zone()})
 	if err != nil || common.projectNumber != r.ProjectNumber {
 		return BackupBucketObservation{}, errBackupDeny
 	}

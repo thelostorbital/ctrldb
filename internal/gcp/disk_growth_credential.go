@@ -241,10 +241,6 @@ func (c *ReadClient) issueDiskGrowthCredential(ctx context.Context, j *diskGrowt
 	if c == nil || c.boundary == nil || c.clock == nil || j == nil {
 		return diskGrowthCredential{}, errOSLoginCertificate
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return diskGrowthCredential{}, err
-	}
 	s := j.basis.source
 	return j.issue(ctx, owner, c.clock, growthCredentialCalls{
 		cloud: func(ctx context.Context) (diskGrowthCloudAdmission, error) {
@@ -258,7 +254,7 @@ func (c *ReadClient) issueDiskGrowthCredential(ctx context.Context, j *diskGrowt
 		},
 		pin: c.ObserveBootstrapHostKey,
 		sign: func(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
-			return c.signOSLoginCertificate(ctx, runtime, target)
+			return c.signOSLoginCertificate(ctx, target)
 		},
 	})
 }

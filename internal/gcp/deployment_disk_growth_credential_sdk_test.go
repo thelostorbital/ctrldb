@@ -134,7 +134,7 @@ func runGrowthCredentialSDK(t *testing.T, fault string) {
 		t.Fatal(err)
 	}
 	holder := control.BootstrapHolderV1{Account: a.Scope().Account, WorkstationID: "ws-" + strings.Repeat("3", 32), Hostname: "worker.example.invalid", PID: 4242, SessionID: strings.Repeat("1", 32)}
-	owner, err := acquireReleasedDeploymentOwnership(context.Background(), storage, runtime, holder, "v0.0.0-test")
+	owner, err := acquireReleasedDeploymentOwnership(context.Background(), storage, holder, "v0.0.0-test")
 	if err != nil {
 		t.Fatal(err)
 	}

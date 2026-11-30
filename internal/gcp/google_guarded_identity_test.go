@@ -71,7 +71,7 @@ func TestGoogleGuardedIdentityPreservesEvidenceAndRejections(t *testing.T) {
 				common.account = guard.Account
 			}
 			c.reuseIdentities()
-			got, policy, err := c.readSDKGuardedIdentity(ctx, runtime, common, guard)
+			got, policy, err := c.readSDKGuardedIdentity(ctx, common, guard)
 			success := fault == "none" || fault == "credential replacement" || fault == "replacement" || fault == "etag"
 			if (err == nil) != success {
 				t.Fatal("unexpected guarded decision", fault, err)
@@ -121,7 +121,7 @@ func TestGoogleGuardedIdentityReuseFreshnessAndEnvelope(t *testing.T) {
 	c.reuseIdentities()
 	check := func(ctx context.Context) {
 		t.Helper()
-		result, err := c.identitySnapshot(ctx, runtime, target)
+		result, err := c.identitySnapshot(ctx, target)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +130,7 @@ func TestGoogleGuardedIdentityReuseFreshnessAndEnvelope(t *testing.T) {
 			t.Fatal("combined envelope changed")
 		}
 		common := commandContext{account: guard.Account, project: guard.Project, projectNumber: guard.ProjectNumber}
-		got, version, err := parseSDKIdentitySnapshot(envelope["identity"], common)
+		got, err := parseSDKIdentitySnapshot(envelope["identity"], common)
 		if err != nil || got != common || version != runtime.version {
 			t.Fatal("identity envelope changed", err)
 		}

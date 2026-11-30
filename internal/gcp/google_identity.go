@@ -22,9 +22,9 @@ import (
 	"cloud.google.com/go/auth"
 	"cloud.google.com/go/auth/credentials"
 	"cloud.google.com/go/auth/httptransport"
-	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 	resourcemanager "google.golang.org/api/cloudresourcemanager/v1"
+	"google.golang.org/api/googleapi"
 	oauth "google.golang.org/api/oauth2/v2"
 	"google.golang.org/api/option"
 )
@@ -69,6 +69,22 @@ func googleIdentityFailure(kind ReadFailureKind) error {
 	return &ReadError{kind: kind, source: "GoogleProjectIdentityV1"}
 }
 
+// googleIdentityCallFailure classifies a failed identity API call. A provider
+// answer (an HTTP error status or a rejected credential) is an identity
+// failure; cancellation, timeouts and transport failures stay process
+// failures so that they are not reported as a foreign identity.
+func googleIdentityCallFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return googleIdentityFailure(ReadFailureProcess)
+	}
+	var apiErr *googleapi.Error
+	var authErr *auth.Error
+	if errors.As(err, &apiErr) || errors.As(err, &authErr) {
+		return googleIdentityFailure(ReadFailureIdentity)
+	}
+	return googleIdentityFailure(ReadFailureProcess)
+}
+
 // Userinfo is an OAuth API, not a quota-consuming Cloud API. It shares the
 // selected token provider but must not receive the Cloud quota-project header.
 func (r *googleIdentityReader) Read(ctx context.Context, target googleIdentityTarget) (googleProjectIdentity, error) {
@@ -91,9 +107,15 @@ func (r *googleIdentityReader) identityCredentials(ctx context.Context, target g
 		(target.ProjectNumber != "" && !iamUniqueIDPattern.MatchString(target.ProjectNumber)) {
 		return nil, googleIdentityFailure(ReadFailureIdentity)
 	}
+	if ctx.Err() != nil {
+		return nil, googleIdentityFailure(ReadFailureProcess)
+	}
 	creds, err := r.credentials(target)
-	if err != nil || ctx.Err() != nil {
+	if err != nil {
 		return nil, googleIdentityFailure(ReadFailureIdentity)
+	}
+	if ctx.Err() != nil {
+		return nil, googleIdentityFailure(ReadFailureProcess)
 	}
 	return creds, nil
 }
@@ -137,7 +159,7 @@ func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target g
 	}
 	who, err := identity.Userinfo.Get().Fields("email,verified_email").Context(ctx).Do()
 	if err != nil || ctx.Err() != nil {
-		return fail(ReadFailureIdentity)
+		return googleProjectIdentity{}, googleIdentityCallFailure(ctx, err)
 	}
 	if who == nil || who.Email != target.Account || who.VerifiedEmail == nil || !*who.VerifiedEmail {
 		return fail(ReadFailureIdentity)
@@ -151,7 +173,10 @@ func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target g
 		return fail(ReadFailureIdentity)
 	}
 	project, err := resource.Projects.Get(target.Project).Fields("projectId,projectNumber,lifecycleState").Context(ctx).Do()
-	if err != nil || ctx.Err() != nil || project == nil || project.ProjectId != target.Project || project.ProjectNumber <= 0 || project.LifecycleState != "ACTIVE" {
+	if err != nil || ctx.Err() != nil {
+		return googleProjectIdentity{}, googleIdentityCallFailure(ctx, err)
+	}
+	if project == nil || project.ProjectId != target.Project || project.ProjectNumber <= 0 || project.LifecycleState != "ACTIVE" {
 		return fail(ReadFailureIdentity)
 	}
 	number := strconv.FormatInt(project.ProjectNumber, 10)
@@ -310,24 +335,16 @@ func (t googleIdentityHTTP) RoundTrip(request *http.Request) (*http.Response, er
 	return response, nil
 }
 
-// googleIdentitySnapshot preserves the canonical internal identity envelope.
-// Its version remains the actually discovered SDK version while other reads
-// still use that SDK. Account/project fields are backed by official API reads.
-// Guard-bearing snapshots use the same verified credentials for both reads.
-func (c *ReadClient) googleIdentitySnapshot(ctx context.Context, runtime sdkRuntime, target sdkIdentitySnapshotTarget) (runner.Result, error) {
-	if c == nil || c.googleIdentity == nil || ctx == nil || !target.valid() || !observation.IsSupportedGcloudVersion(runtime.version) || !runtime.matches(c.boundary) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+// googleIdentitySnapshot builds the internal identity envelope from official
+// API reads only. It runs no local Cloud SDK process and records no SDK
+// version. Guard-bearing snapshots use the same verified credentials for both
+// reads.
+func (c *ReadClient) googleIdentitySnapshot(ctx context.Context, target sdkIdentitySnapshotTarget) (runner.Result, error) {
+	if c == nil || c.googleIdentity == nil || ctx == nil || !target.valid() || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return runner.Result{}, googleIdentityFailure(ReadFailureInvalid)
 	}
 	bounded, cancel := context.WithTimeout(ctx, c.commandTimeout)
 	defer cancel()
-	// SDK files can be updated without replacing the launcher or interpreter.
-	// The former Python snapshot read its version afresh; preserve that evidence
-	// until all remaining SDK callers migrate. This is local runtime discovery,
-	// not a legacy API fallback.
-	currentRuntime, err := discoverSDKRuntime(bounded, c.boundary, c.identitySnapshotRequest())
-	if err != nil || currentRuntime.root != runtime.root || currentRuntime.python != runtime.python || !os.SameFile(currentRuntime.pythonInfo, runtime.pythonInfo) {
-		return runner.Result{}, googleIdentityFailure(ReadFailureUnsupported)
-	}
 	selected := googleIdentityTarget{Account: target.Account, Project: target.Project}
 	if target.Guard != nil {
 		selected.ProjectNumber = target.Guard.ProjectNumber
@@ -342,13 +359,15 @@ func (c *ReadClient) googleIdentitySnapshot(ctx context.Context, runtime sdkRunt
 		return runner.Result{}, err
 	}
 	raw, err := json.Marshal(map[string]any{
-		"version":       map[string]string{"Google Cloud SDK": currentRuntime.version},
 		"accounts":      []map[string]string{{"account": identity.Account}},
 		"configuration": map[string]any{"core": map[string]string{"account": identity.Account, "project": identity.Project}, "auth": map[string]string{"impersonate_service_account": ""}},
 		"project":       projectWire{ProjectID: identity.Project, ProjectNumber: identity.ProjectNumber, LifecycleState: "ACTIVE"},
 	})
-	if err != nil || bounded.Err() != nil {
+	if err != nil {
 		return runner.Result{}, googleIdentityFailure(ReadFailureIdentity)
+	}
+	if bounded.Err() != nil {
+		return runner.Result{}, googleIdentityFailure(ReadFailureProcess)
 	}
 	if target.Guard != nil {
 		policy, err := c.googleIdentity.backupDenyPolicyWithCredentials(bounded, googleBackupDenyTarget{Identity: selected, PolicyID: target.Guard.PolicyID}, creds)
@@ -360,7 +379,10 @@ func (c *ReadClient) googleIdentitySnapshot(ctx context.Context, runtime sdkRunt
 			return runner.Result{}, googleIdentityFailure(ReadFailureIdentity)
 		}
 	}
-	if len(raw) > googleIdentityLimit || bounded.Err() != nil {
+	if bounded.Err() != nil {
+		return runner.Result{}, googleIdentityFailure(ReadFailureProcess)
+	}
+	if len(raw) > googleIdentityLimit {
 		return runner.Result{}, googleIdentityFailure(ReadFailureIdentity)
 	}
 	return runner.Result{Stdout: raw}, nil

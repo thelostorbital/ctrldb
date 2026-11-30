@@ -78,7 +78,7 @@ func TestGooglePricingPagesRejectCyclesAndPartialEvidence(t *testing.T) {
 		r, calls := googlePricingFixture(t, raw, 200)
 		c := &ReadClient{googleIdentity: r, clock: runTestClock}
 		now := runTestClock()
-		pages, err := c.readPricingPages(context.Background(), runner.Request{}, sdkRuntime{}, sdkPricingCatalogTarget{Account: "operator@example.com", Project: "example-project", Service: "services/AAAA-BBBB-CCCC"}, now, now.Add(time.Minute))
+		pages, err := c.readPricingPages(context.Background(), runner.Request{}, sdkPricingCatalogTarget{Account: "operator@example.com", Project: "example-project", Service: "services/AAAA-BBBB-CCCC"}, now, now.Add(time.Minute))
 		if err == nil || len(pages) != 0 || *calls > 2 {
 			t.Fatal("partial evidence accepted", err)
 		}
@@ -139,7 +139,7 @@ func TestGooglePricingInstalled(t *testing.T) {
 	}
 	c := &ReadClient{googleIdentity: r, clock: time.Now, evidenceTTL: time.Minute, pricingTTL: observation.MaxPricingEvidenceLifetime}
 	started := time.Now().UTC()
-	pages, err := c.readPricingPages(ctx, runner.Request{}, sdkRuntime{}, sdkPricingCatalogTarget{Account: account, Project: project, Service: pricing.ComputeCatalogService}, started, started.Add(c.pricingLifetime()))
+	pages, err := c.readPricingPages(ctx, runner.Request{}, sdkPricingCatalogTarget{Account: account, Project: project, Service: pricing.ComputeCatalogService}, started, started.Add(c.pricingLifetime()))
 	if err != nil {
 		t.Fatal("official pricing compatibility failed", err)
 	}

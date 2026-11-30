@@ -56,7 +56,7 @@ func (p *approvedPrivateNetwork) identityDependenciesUncached(ctx context.Contex
 // Scoped grants are a later step; creation accepts no direct bindings or keys.
 func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Context, target sdkIdentityInsertTarget, original provisionedIdentityWire) ([]byte, error) {
 	c := p.owner.store.read
-	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errIdentityInsert
 	}
@@ -93,7 +93,7 @@ func (p *approvedPrivateNetwork) readIdentityIncarnationUncached(ctx context.Con
 		}
 		previous = current
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || ctx.Err() != nil || !c.clock().UTC().Before(p.until) {
 		return nil, errIdentityInsert
 	}
@@ -132,7 +132,7 @@ func (p *approvedPrivateNetwork) PrepareIdentity(ctx context.Context, scope cont
 		return nil, time.Time{}, err
 	}
 	p.stage = r.ResourceID + " creation permission and absence"
-	common, _, err := c.readIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, time.Time{}, errIdentityInsert
 	}

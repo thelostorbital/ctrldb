@@ -148,7 +148,7 @@ func TestReadIdentityAcceptsOnlyVerifiedSDKReleases(t *testing.T) {
 	for _, version := range []string{"565.0.0", "586.0.0"} {
 		t.Run(version, func(t *testing.T) {
 			client, _ := testReadClient(t, "supported-version-"+version, 30*time.Second)
-			_, actual, err := client.readIdentity(context.Background(), commandContext{account: "operator@example.invalid", project: "example-project"})
+			_, err := client.readIdentity(context.Background(), commandContext{account: "operator@example.invalid", project: "example-project"})
 			if err != nil || actual != version {
 				t.Fatalf("SDK %s identity read failed: %v, %s", version, err, actual)
 			}

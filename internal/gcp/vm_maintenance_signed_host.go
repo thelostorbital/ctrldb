@@ -115,14 +115,10 @@ func (c *ReadClient) readOriginalVMMaintenanceSignedHost(ctx context.Context, h 
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || h == nil || !h.current(c.clock().UTC()) {
 		return hosttransport.MaintenanceAdmissionInspection{}, errVMMaintenanceSignedHost
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return hosttransport.MaintenanceAdmissionInspection{}, errVMMaintenanceSignedHost
-	}
 	s := h.basis.source
 	return observeOriginalVMMaintenanceSignedHost(ctx, h, access, public, signed, c.clock, growthGuestReads{
 		identity: func(ctx context.Context) (string, error) {
-			identity, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project})
+			identity, err := c.readSDKIdentity(ctx, commandContext{account: s.inputs.Account, project: s.inputs.Project})
 			return identity.projectNumber, err
 		},
 		profile: func(ctx context.Context) (OSLoginIdentity, error) {

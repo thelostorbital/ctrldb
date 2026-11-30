@@ -40,7 +40,7 @@ func (p *approvedPrivateNetwork) instanceDependenciesUncached(ctx context.Contex
 	if err != nil {
 		return nil, err
 	}
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: p.instanceTarget.Account, project: p.instanceTarget.Project, zone: p.instanceTarget.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: p.instanceTarget.Account, project: p.instanceTarget.Project, zone: p.instanceTarget.Zone})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errInstanceInsert
 	}

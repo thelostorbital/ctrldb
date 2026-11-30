@@ -103,14 +103,14 @@ func observeGrowthSecrets(ctx context.Context, source *diskGrowthSource, clock f
 	return v, nil
 }
 
-func (c *ReadClient) readDiskGrowthSecrets(ctx context.Context, runtime sdkRuntime, source *diskGrowthSource) (diskGrowthSecrets, error) {
+func (c *ReadClient) readDiskGrowthSecrets(ctx context.Context, source *diskGrowthSource) (diskGrowthSecrets, error) {
 	if c == nil || c.boundary == nil || c.clock == nil || source == nil {
 		return diskGrowthSecrets{}, errEscrowVersions
 	}
 	common := commandContext{account: source.inputs.Account, project: source.inputs.Project}
 	return observeGrowthSecrets(ctx, source, c.clock, c.evidenceTTL, growthSecretReads{
 		identity: func(ctx context.Context) (string, error) {
-			identity, _, err := c.readSDKIdentity(ctx, runtime, common)
+			identity, err := c.readSDKIdentity(ctx, common)
 			if err == nil {
 				// The secret readers bind each response to the verified number.
 				common.projectNumber = identity.projectNumber

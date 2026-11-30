@@ -280,7 +280,7 @@ func statusProjectSeries(page map[string]any, metric string, t statusMetricsTarg
 
 // readStatusObservation chooses the official client under explicit ADC and
 // the legacy program otherwise; both return the same closed projection.
-func (c *ReadClient) readStatusObservation(ctx context.Context, request runner.Request, runtime sdkRuntime, target statusMetricsTarget) ([]byte, error) {
+func (c *ReadClient) readStatusObservation(ctx context.Context, request runner.Request, target statusMetricsTarget) ([]byte, error) {
 	return c.googleIdentity.statusObservation(ctx, target)
 
 }

@@ -15,16 +15,16 @@ import (
 // deliberately private and cannot be converted into exhaustive inventory.
 // State discovery remains the responsibility of the lifecycle observation.
 type permissionProofContext struct {
-	account, project, region, zone, version string
-	observedAt, validUntil                  time.Time
-	troubleshooterEnabled                   bool
+	account, project, region, zone string
+	observedAt, validUntil         time.Time
+	troubleshooterEnabled          bool
 }
 
 func (proof permissionProofContext) validFor(account string, configuration config.HarnessConfiguration, now time.Time) bool {
 	return iamHumanAccountPattern.MatchString(account) && iamProjectIDPattern.MatchString(configuration.Project()) &&
 		proof.account == account && proof.project == configuration.Project() &&
 		proof.region == configuration.Region() && proof.zone == configuration.Zone() &&
-		proof.region != "" && proof.zone != "" && observation.IsSupportedGcloudVersion(proof.version) &&
+		proof.region != "" && proof.zone != "" &&
 		iamValidUTC(now) && iamValidUTC(proof.observedAt) && iamValidUTC(proof.validUntil) &&
 		!now.Before(proof.observedAt) && now.Before(proof.validUntil) &&
 		proof.validUntil.Sub(proof.observedAt) <= observation.MaxEvidenceLifetime && proof.troubleshooterEnabled
@@ -40,7 +40,7 @@ func (client *ReadClient) observePermissionContext(ctx context.Context, account 
 		return permissionProofContext{}, &ReadError{kind: ReadFailureInvalid, source: "permission clock"}
 	}
 	common := commandContext{account: account, project: configuration.Project(), region: configuration.Region(), zone: configuration.Zone()}
-	common, version, err := client.readIdentity(ctx, common)
+	common, err := client.readIdentity(ctx, common)
 	if err != nil {
 		return permissionProofContext{}, err
 	}
@@ -48,7 +48,7 @@ func (client *ReadClient) observePermissionContext(ctx context.Context, account 
 	if err != nil {
 		return permissionProofContext{}, err
 	}
-	proof := permissionProofContext{account: account, project: common.project, region: common.region, zone: common.zone, version: version,
+	proof := permissionProofContext{account: account, project: common.project, region: common.region, zone: common.zone,
 		observedAt: observedAt, validUntil: observedAt.Add(client.evidenceTTL)}
 	for _, api := range apis {
 		if api.Name == IAMTroubleshooterAPI && api.State == observation.APIEnabled {

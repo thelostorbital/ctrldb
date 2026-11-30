@@ -45,7 +45,7 @@ func (c *ReadClient) ObserveTrustedImagePolicy(ctx context.Context, account, pro
 	until := started.Add(c.evidenceTTL)
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: project})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: project})
 	if err != nil {
 		return TrustedImagePolicy{}, err
 	}

@@ -83,11 +83,10 @@ func (c *ReadClient) observeDeploymentPolicyAccess(ctx context.Context, a contro
 		previous = at
 		return ok
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil || !fresh() {
+	if !fresh() {
 		return fail()
 	}
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: a.Scope().Account, project: profile.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: a.Scope().Account, project: profile.Project})
 	if err != nil || !fresh() {
 		return fail()
 	}
@@ -110,7 +109,7 @@ func (c *ReadClient) observeDeploymentPolicyAccess(ctx context.Context, a contro
 	if err != nil {
 		return fail()
 	}
-	access := backupAccessReader{client: c, common: common, runtime: runtime, request: c.identitySnapshotRequest()}
+	access := backupAccessReader{client: c, common: common, request: c.identitySnapshotRequest()}
 	type row struct {
 		Probe    IAMProbe
 		Decision backupAccessDecision
@@ -127,7 +126,7 @@ func (c *ReadClient) observeDeploymentPolicyAccess(ctx context.Context, a contro
 	if err != nil || before != after {
 		return fail()
 	}
-	identity, _, err := c.readSDKIdentity(ctx, runtime, common)
+	identity, err := c.readSDKIdentity(ctx, common)
 	if err != nil || identity != common || !fresh() {
 		return fail()
 	}

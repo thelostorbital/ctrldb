@@ -27,8 +27,8 @@ import (
 
 // The explicitly selected SDK mode still uses legacy metadata reads.
 // Native and legacy modes share the unchanged domain parser.
-func (c *ReadClient) readCurrentDeploymentLockMetadata(ctx context.Context, runtime sdkRuntime, target sdkRecordReadTarget, projectNumber string) ([]byte, control.ObjectDescriptor, bool, error) {
-	raw, err := c.readCurrentRecordMetadata(ctx, runtime, target, projectNumber)
+func (c *ReadClient) readCurrentDeploymentLockMetadata(ctx context.Context, target sdkRecordReadTarget, projectNumber string) ([]byte, control.ObjectDescriptor, bool, error) {
+	raw, err := c.readCurrentRecordMetadata(ctx, target, projectNumber)
 	if err != nil {
 		return nil, control.ObjectDescriptor{}, false, errDeploymentLockInsert
 	}
@@ -40,8 +40,8 @@ const recordMetadataFields = "bucket,name,generation,metageneration,size,crc32c,
 
 // Keep the existing process/session binding during incremental migration. The
 // selected native branch never retries through the SDK after a failed read.
-func (c *ReadClient) readCurrentRecordMetadata(ctx context.Context, runtime sdkRuntime, target sdkRecordReadTarget, projectNumber string) ([]byte, error) {
-	if c == nil || ctx == nil || ctx.Err() != nil || target.Mode != "get" || !target.valid() || !runtime.matches(c.boundary) {
+func (c *ReadClient) readCurrentRecordMetadata(ctx context.Context, target sdkRecordReadTarget, projectNumber string) ([]byte, error) {
+	if c == nil || ctx == nil || ctx.Err() != nil || target.Mode != "get" || !target.valid() {
 		return nil, errDeploymentLockInsert
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: recordMetadataLimit, StderrLimitBytes: 1024}

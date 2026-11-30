@@ -78,7 +78,7 @@ func (c *ReadClient) observeEscrowWriteAccess(ctx context.Context, account strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: configuration.Project()})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: configuration.Project()})
 	if err != nil {
 		return fail()
 	}

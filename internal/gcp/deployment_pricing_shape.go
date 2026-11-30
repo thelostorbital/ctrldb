@@ -68,7 +68,7 @@ func (c *ReadClient) observeDeploymentPricingShape(ctx context.Context, p provis
 		return fail()
 	}
 	expected := commandContext{account: review.Account, project: review.Project, region: original.inventory.Region(), zone: original.inventory.Zone()}
-	common, _, err := c.readIdentity(ctx, expected)
+	common, err := c.readIdentity(ctx, expected)
 	if err != nil || common.projectNumber != original.costs[0].quote.catalog.projectNumber {
 		return fail()
 	}
@@ -91,7 +91,7 @@ func (c *ReadClient) observeDeploymentPricingShape(ctx context.Context, p provis
 		}
 		selected = current
 	}
-	after, _, err := c.readIdentity(ctx, expected)
+	after, err := c.readIdentity(ctx, expected)
 	now := c.clock().UTC()
 	if err != nil || after != common || now.Before(at) || !now.Before(until) || ctx.Err() != nil {
 		return fail()

@@ -182,22 +182,18 @@ func (c *ReadClient) readOriginalVMMaintenanceRecovery(ctx context.Context, h *o
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || h == nil || !h.current(c.clock().UTC()) {
 		return originalVMMaintenanceRecovery{}, errVMMaintenanceRecovery
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return originalVMMaintenanceRecovery{}, errVMMaintenanceRecovery
-	}
 	return observeOriginalVMMaintenanceRecovery(ctx, h, c.clock, c.evidenceTTL, vmMaintenanceRecoveryReads{
 		protection: func(ctx context.Context) (diskGrowthProtection, error) {
 			return c.readDiskGrowthProtection(ctx, h.basis.source)
 		},
 		availability: func(ctx context.Context) (diskGrowthAvailability, error) {
-			return c.readDiskGrowthAvailability(ctx, runtime, h.basis.source, h.basis.recovery)
+			return c.readDiskGrowthAvailability(ctx, h.basis.source, h.basis.recovery)
 		},
 		drStorage: func(ctx context.Context, target growthStorageTarget) (growthStorageSnapshot, error) {
-			return c.readGrowthStorage(ctx, runtime, target)
+			return c.readGrowthStorage(ctx, target)
 		},
 		drMetadata: func(ctx context.Context, object RestoreObject) ([]byte, error) {
-			return c.readRestoreObject(ctx, runtime, h.review.Account, h.review.Project, object.Bucket,
+			return c.readRestoreObject(ctx, h.review.Account, h.review.Project, object.Bucket,
 				strings.TrimSuffix(h.basis.recovery.review.Source.Prefix, "/")+"/", object)
 		},
 	})

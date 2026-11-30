@@ -46,7 +46,7 @@ func TestGoogleTeardownComputeDeleteEveryKind(t *testing.T) {
 			c, runtime, sdk := googleSnapshotClientFixture(t, r)
 			before := len(commandLog(t, sdk))
 			version := mutationVersion([]string{"network"})
-			got, err := c.deleteTeardownResource(context.Background(), runtime, target)
+			got, err := c.deleteTeardownResource(context.Background(), target)
 			want, _ := googleTeardownDeleteOperationJSON([]byte(teardownFirewallDeleteFixture))
 			if err != nil || string(got) != string(want) || calls != 1 || len(commandLog(t, sdk)) != before || mutationVersion([]string{"network"}) != version+1 {
 				t.Fatal("mutation, journal response, fallback or invalidation changed", err, calls)
@@ -61,7 +61,7 @@ func TestGoogleTeardownComputeDeleteEveryKind(t *testing.T) {
 			default:
 				wrong.Scope = "us-central1"
 			}
-			if raw, err := c.deleteTeardownResource(context.Background(), runtime, wrong); err == nil || len(raw) != 0 || calls != 1 || len(commandLog(t, sdk)) != before {
+			if raw, err := c.deleteTeardownResource(context.Background(), wrong); err == nil || len(raw) != 0 || calls != 1 || len(commandLog(t, sdk)) != before {
 				t.Fatal("mislocated target dispatched or fell back", calls)
 			}
 		})

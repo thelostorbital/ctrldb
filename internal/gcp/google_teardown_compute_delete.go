@@ -60,8 +60,8 @@ func googleTeardownComputeRequestFor(target teardownTarget) (googleTeardownCompu
 	return request, true
 }
 
-func (c *ReadClient) deleteTeardownCompute(ctx context.Context, runtime sdkRuntime, target teardownTarget) ([]byte, error) {
-	if c == nil || c.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) || sdkCallTimeout <= 0 || sdkCallTimeout > defaultSDKCallTimeout {
+func (c *ReadClient) deleteTeardownCompute(ctx context.Context, target teardownTarget) ([]byte, error) {
+	if c == nil || c.googleIdentity == nil || ctx == nil || ctx.Err() != nil || sdkCallTimeout <= 0 || sdkCallTimeout > defaultSDKCallTimeout {
 		return nil, errTeardown
 	}
 	if _, ok := googleTeardownComputeRequestFor(target); !ok {

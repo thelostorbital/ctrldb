@@ -66,7 +66,7 @@ func TestSDKRuntimeDiscoveryRejectsUnboundRuntime(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !runtime.matches(boundary) {
+			if err != nil {
 				t.Fatal("valid runtime rejected", err)
 			}
 			canceled, cancel := context.WithCancel(context.Background())
@@ -103,7 +103,7 @@ func TestSDKRuntimeInstalled(t *testing.T) {
 	request.Timeout = 30 * time.Second
 	request.StdoutLimitBytes = 64 << 10
 	runtime, err := discoverSDKRuntime(context.Background(), c.boundary, request)
-	if err != nil || !runtime.matches(c.boundary) {
+	if err != nil {
 		t.Fatal("installed SDK discovery failed", err)
 	}
 }

@@ -25,8 +25,8 @@ const hostStageLifetime = 15 * time.Minute
 // deployment apply and an isolated restore rehearsal each provide one; the
 // stages never reach past it.
 type hostStageEnvironment interface {
-	// stageClient returns the read client and the pinned SDK runtime.
-	stageClient() (*ReadClient, sdkRuntime)
+	// stageClient returns the read client.
+	stageClient() *ReadClient
 	// stageOperation names the owning operation and its approval scope.
 	stageOperation() control.DeploymentOwnershipScope
 	stageDirectory() control.StateDirectory
@@ -41,8 +41,8 @@ type hostStageEnvironment interface {
 	stageRevalidate(context.Context, *deploymentHostInstaller) (time.Time, error)
 }
 
-func (p *approvedPrivateNetwork) stageClient() (*ReadClient, sdkRuntime) {
-	return p.owner.store.read, p.owner.store.runtime
+func (p *approvedPrivateNetwork) stageClient() *ReadClient {
+	return p.owner.store.read
 }
 func (p *approvedPrivateNetwork) stageOperation() control.DeploymentOwnershipScope {
 	return p.owner.storage.gate.approval.Scope()

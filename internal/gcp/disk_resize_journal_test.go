@@ -176,7 +176,7 @@ func TestDiskResizeJournalRequiresAdmissionAndNeverRedispatches(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			raw, submission, err := j.execute(ctx, c, runtime, owner, gate)
+			raw, submission, err := j.execute(ctx, c, owner, gate)
 			if fault == "none" {
 				if err != nil || submission.operationID != "3001" || len(raw) == 0 {
 					t.Fatal("valid resize dispatch", err)
@@ -196,7 +196,7 @@ func TestDiskResizeJournalRequiresAdmissionAndNeverRedispatches(t *testing.T) {
 					t.Fatal("response not persisted", err)
 				}
 			}
-			if _, _, err := j.execute(context.Background(), c, runtime, owner, gate); err == nil {
+			if _, _, err := j.execute(context.Background(), c, owner, gate); err == nil {
 				t.Fatal("same journal redispatched")
 			}
 			again, _ := os.ReadFile(calls)

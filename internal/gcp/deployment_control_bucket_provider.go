@@ -31,7 +31,7 @@ type deploymentControlBucketProvider struct {
 }
 
 func newDeploymentControlBucketProvider(election *deploymentAuditOwnerProvider) (*deploymentControlBucketProvider, error) {
-	if election == nil || election.read == nil || election.read.clock == nil || election.gate == nil || !election.runtime.matches(election.read.boundary) {
+	if election == nil || election.read == nil || election.read.clock == nil || election.gate == nil {
 		return nil, errControlBucketInsert
 	}
 	return &deploymentControlBucketProvider{election: election, state: "new"}, nil

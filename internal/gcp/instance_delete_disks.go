@@ -75,7 +75,7 @@ func (c *ReadClient) observeOriginalInstanceDisksDeleted(ctx context.Context, de
 		if ctx.Err() != nil || !previous.Before(until) {
 			return fail(result)
 		}
-		common, _, err := c.readIdentity(ctx, commandContext{account: disks.Account, project: disks.Project, zone: disks.Zone})
+		common, err := c.readIdentity(ctx, commandContext{account: disks.Account, project: disks.Project, zone: disks.Zone})
 		if err != nil || common.projectNumber != projectNumber {
 			return fail(result)
 		}

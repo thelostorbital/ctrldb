@@ -232,19 +232,15 @@ func (c *ReadClient) readDiskGrowthMonthlyCost(ctx context.Context, source *disk
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return fail()
-	}
-	retained, err := c.readDiskGrowthRetained(ctx, runtime, source)
+	retained, err := c.readDiskGrowthRetained(ctx, source)
 	if err != nil || !retained.coveredBy(source, u, c.clock().UTC()) {
 		return fail()
 	}
-	secrets, err := c.readDiskGrowthSecrets(ctx, runtime, source)
+	secrets, err := c.readDiskGrowthSecrets(ctx, source)
 	if err != nil || !secrets.coveredBy(source, u.Services.Protection.ActiveVersionReplicas, c.clock().UTC()) {
 		return fail()
 	}
-	nat, err := c.readDiskGrowthNAT(ctx, runtime, source)
+	nat, err := c.readDiskGrowthNAT(ctx, source)
 	if err != nil || !nat.coveredBy(source, u.Network.NAT.ExternalIPs, c.clock().UTC()) {
 		return fail()
 	}

@@ -23,8 +23,8 @@ import (
 	"google.golang.org/api/option"
 )
 
-func (c *ReadClient) readTeardownTransferJob(ctx context.Context, runtime sdkRuntime, target teardownTarget) (teardownObservation, error) {
-	if c == nil || c.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) || !validGoogleTeardownTransferJobTarget(target) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+func (c *ReadClient) readTeardownTransferJob(ctx context.Context, target teardownTarget) (teardownObservation, error) {
+	if c == nil || c.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !validGoogleTeardownTransferJobTarget(target) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return teardownObservation{}, errTeardown
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}

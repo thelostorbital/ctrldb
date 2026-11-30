@@ -82,16 +82,12 @@ func (c *ReadClient) GrowDeploymentDisk(ctx context.Context, o DeploymentDiskGro
 		}
 	}
 	c.reuseIdentities()
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return result, err
-	}
 	progress("control storage and environment ownership")
 	storage, err := openReleasedDeploymentStorage(c, o.Approval, o.Directory)
 	if err != nil {
 		return result, err
 	}
-	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, runtime, o.Holder, o.Version)
+	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, o.Holder, o.Version)
 	if err != nil {
 		return result, err
 	}
@@ -124,7 +120,7 @@ func (c *ReadClient) GrowDeploymentDisk(ctx context.Context, o DeploymentDiskGro
 	if err != nil {
 		return result, err
 	}
-	if _, _, err = resize.execute(ctx, c, runtime, owner.binding, gate); err != nil {
+	if _, _, err = resize.execute(ctx, c, owner.binding, gate); err != nil {
 		return result, err
 	}
 	progress("original resize operation and new cloud capacity")

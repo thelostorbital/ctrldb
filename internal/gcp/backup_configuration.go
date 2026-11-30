@@ -122,7 +122,7 @@ func (client *ReadClient) ObserveBackupConfiguration(ctx context.Context, accoun
 	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
 	defer cancel()
 	c := r.Home.Configuration
-	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project(), region: c.Region(), zone: c.Zone()})
+	common, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project(), region: c.Region(), zone: c.Zone()})
 	if err != nil || common.projectNumber != r.Home.ProjectNumber {
 		return BackupConfigurationObservation{}, errBackupDeny
 	}

@@ -23,7 +23,7 @@ var errGoogleDiskResize = errors.New("disk resize outcome unknown; preserve the 
 // official Compute client (disks.resize with the caller's request ID, no
 // retry). On an unknown outcome it returns the closed failure diagnostic
 // with the error.
-func (c *ReadClient) resizeDiskByID(ctx context.Context, runtime sdkRuntime, target sdkDiskResizeTarget) ([]byte, error) {
+func (c *ReadClient) resizeDiskByID(ctx context.Context, target sdkDiskResizeTarget) ([]byte, error) {
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || !target.valid() {
 		return nil, errGoogleDiskResize
 	}

@@ -171,12 +171,12 @@ func parseRetentionStorage(raw []byte, t retentionStorageTarget, now time.Time) 
 	}
 	return s, nil
 }
-func (c *ReadClient) readRetentionStorage(ctx context.Context, runtime sdkRuntime, target retentionStorageTarget) (retentionStorage, error) {
+func (c *ReadClient) readRetentionStorage(ctx context.Context, target retentionStorageTarget) (retentionStorage, error) {
 	if c == nil || c.boundary == nil || ctx == nil || ctx.Err() != nil || !target.valid() {
 		return retentionStorage{}, errRetention
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: 3 * time.Minute, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	stdout, err := c.readRetentionStorageRaw(ctx, request, runtime, target)
+	stdout, err := c.readRetentionStorageRaw(ctx, request, target)
 	if err != nil {
 		return retentionStorage{}, errRetention
 	}

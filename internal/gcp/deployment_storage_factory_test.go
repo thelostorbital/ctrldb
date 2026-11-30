@@ -629,7 +629,7 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 				providerLatency = latency
 				t.Cleanup(func() { providerLatency = saved })
 			}
-			value, err := createApprovedDeploymentStorage(context.Background(), c, runtime, a, parts, 2592000, directory, holder)
+			value, err := createApprovedDeploymentStorage(context.Background(), c, a, parts, 2592000, directory, holder)
 			raw, readErr := os.ReadFile(path)
 			if readErr != nil || json.Unmarshal(raw, &state) != nil {
 				t.Fatal("read state")
@@ -684,7 +684,7 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 						acquisitionAccessRetryDelay = 50 * time.Millisecond
 						defer func() { acquisitionAccessRetryDelay = saved }()
 					}
-					ownership, err := acquireApprovedStorageOwnership(context.Background(), value, runtime, holder, "0.1.1")
+					ownership, err := acquireApprovedStorageOwnership(context.Background(), value, holder, "0.1.1")
 					if err != nil {
 						t.Fatal("ownership factory", err)
 					}
@@ -916,7 +916,7 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 					}
 					return
 				}
-				store, gate, e := newApprovedDeploymentLockStore(value, runtime)
+				store, gate, e := newApprovedDeploymentLockStore(value)
 				if e != nil {
 					t.Fatal("lock factory", e)
 				}

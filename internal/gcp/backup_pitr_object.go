@@ -148,7 +148,7 @@ func (c *ReadClient) observeBackupPITRSelectedObject(ctx context.Context, accoun
 		previous = now
 		return ok
 	}
-	common, _, e := c.readIdentity(ctx, commandContext{account: account, project: r.Configuration.Project()})
+	common, e := c.readIdentity(ctx, commandContext{account: account, project: r.Configuration.Project()})
 	if e != nil || common.projectNumber != r.ProjectNumber || !fresh() {
 		return fail()
 	}
@@ -181,7 +181,7 @@ func (c *ReadClient) observeBackupPITRSelectedObject(ctx context.Context, accoun
 	if e != nil || before != after {
 		return fail()
 	}
-	final, _, e := c.readIdentity(ctx, common)
+	final, e := c.readIdentity(ctx, common)
 	if e != nil || final != common || !fresh() {
 		return fail()
 	}

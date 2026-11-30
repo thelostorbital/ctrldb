@@ -90,7 +90,7 @@ func (c *ReadClient) observeHostDisks(ctx context.Context, target HostDiskTarget
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
 	// Use the existing explicit credential/configuration and SDK-version gate.
-	command, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project, zone: target.Zone})
+	command, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project, zone: target.Zone})
 	if err != nil {
 		return HostDiskBinding{}, hostDiskSnapshot{}, err
 	}

@@ -45,7 +45,7 @@ func TestGoogleTeardownRegionalOperationFullFreshObservation(t *testing.T) {
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
-		got, err := c.teardownReader(context.Background(), runtime)(teardownRegionalOperationTarget())
+		got, err := c.teardownReader(context.Background())(teardownRegionalOperationTarget())
 		var resource map[string]any
 		if err != nil || !got.Exists || decodeVersionJSON(got.Resource, &resource) != nil || resource["id"] != "9007199254740993" || resource["futureField"] != "fictional" {
 			t.Fatal("full response changed", err)
@@ -113,7 +113,7 @@ func TestGoogleTeardownRegionalOperationInterruption(t *testing.T) {
 			case "runtime":
 				runtime.root += "-foreign"
 			}
-			got, err := c.teardownReader(ctx, runtime)(target)
+			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
 				t.Fatal("failure accepted or fallback", err)
 			}
@@ -317,7 +317,7 @@ func TestGoogleTeardownRegionalOperationPolling(t *testing.T) {
 			}
 			now := time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC)
 			waits := 0
-			ops := teardownOperations{read: c.teardownReader(ctx, runtime), now: func() time.Time { return now }, wait: func(ctx context.Context, _ time.Duration) error {
+			ops := teardownOperations{read: c.teardownReader(ctx), now: func() time.Time { return now }, wait: func(ctx context.Context, _ time.Duration) error {
 				waits++
 				now = now.Add(teardownOperationT)
 				return ctx.Err()

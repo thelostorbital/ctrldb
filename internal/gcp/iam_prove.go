@@ -338,7 +338,7 @@ func (client *IAMClient) proveBootstrapGrants(ctx context.Context, request Boots
 		return bootstrap.PermissionEvidence{}, iamError(IAMFailureAuthorization, "bootstrap proof context")
 	}
 	proof := permissionProofContext{account: request.Account, project: project,
-		region: request.Preflight.Region(), zone: request.Preflight.Zone(), version: request.Preflight.GcloudVersion(),
+		region: request.Preflight.Region(), zone: request.Preflight.Zone(),
 		observedAt: request.Preflight.ObservedAt(), validUntil: request.Preflight.ValidUntil(), troubleshooterEnabled: true}
 	return client.proveBootstrapGrantsWithContext(ctx, request.Account, request.Configuration, proof, expected)
 }

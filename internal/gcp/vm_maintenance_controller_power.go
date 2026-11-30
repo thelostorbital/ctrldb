@@ -139,16 +139,12 @@ func (s *maintenanceControllerSession) changeOriginalPower(c *ReadClient, action
 	if c == nil || c.boundary == nil || c.clock == nil {
 		return s.refuseReceiptCommand()
 	}
-	var runtime sdkRuntime
 	return s.changePower(action, requestID, until, maintenancePowerIO{
-		prepare: func(ctx context.Context) error {
-			var err error
-			runtime, err = c.sdkRuntime(ctx)
-			return err
-		},
-		before: c.observeOriginalInstancePowerPrecondition,
+		// The power change uses official clients only; no local SDK is pinned.
+		prepare: func(ctx context.Context) error { return ctx.Err() },
+		before:  c.observeOriginalInstancePowerPrecondition,
 		dispatch: func(ctx context.Context, target sdkInstancePowerIDTarget) ([]byte, error) {
-			return c.changeOriginalInstancePowerByID(ctx, runtime, target)
+			return c.changeOriginalInstancePowerByID(ctx, target)
 		},
 		after: func(ctx context.Context, submission instancePowerSubmission, expected instancePowerExpectation, number string, until time.Time) (instancePowerReadback, error) {
 			return c.observeOriginalInstancePower(ctx, submission, expected, number, until, time.Second)

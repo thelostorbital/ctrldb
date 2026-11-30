@@ -113,7 +113,7 @@ func runHostInspectionPreparationSDK(t *testing.T, b *diskGrowthBasis, original 
 		if err != nil {
 			t.Fatal(err)
 		}
-		owned, err := acquireReleasedDeploymentOwnership(context.Background(), storage, runtime, holder, "v0.0.0-test")
+		owned, err := acquireReleasedDeploymentOwnership(context.Background(), storage, holder, "v0.0.0-test")
 		if err != nil {
 			t.Fatal(err)
 		}

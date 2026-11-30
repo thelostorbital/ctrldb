@@ -7,13 +7,16 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
-// sdkRuntime pins the interpreter selected by the supported SDK. Discovery is
-// local and read-only; it must finish before mutation admission/revalidation.
+// sdkRuntime pins the interpreter selected by the supported Google Cloud CLI
+// installation. Only the IAP tunnel executes gcloud, so only the tunnel runs
+// this local, read-only discovery, immediately before it starts. API reads and
+// writes use official Go clients and need no Cloud SDK at all.
 type sdkRuntime struct {
 	root, python string
 	version      string
@@ -65,4 +68,27 @@ func discoverSDKRuntime(ctx context.Context, boundary *processBoundary, request 
 		return fail()
 	}
 	return runtime, nil
+}
+
+// pinTunnelSDK runs `gcloud info` through the sealed boundary and requires a
+// supported release whose installation root and interpreter belong to the
+// resolved executable. It is bounded by the caller's deadline.
+func (boundary *processBoundary) pinTunnelSDK(ctx context.Context) error {
+	if boundary == nil || ctx == nil || ctx.Err() != nil {
+		return &processFailure{kind: processFailureInvalid}
+	}
+	timeout := sdkCallTimeout
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < timeout {
+		timeout = time.Until(deadline)
+	}
+	if timeout <= 0 {
+		return &processFailure{kind: processFailureTimeout}
+	}
+	request := runner.Request{
+		Executable:  boundary.configuredExecutable,
+		Environment: append([]runner.EnvironmentVariable(nil), boundary.variables...),
+		Timeout:     timeout, StdoutLimitBytes: 64 << 10, StderrLimitBytes: readStderrLimit,
+	}
+	_, err := discoverSDKRuntime(ctx, boundary, request)
+	return err
 }

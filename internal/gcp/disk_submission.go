@@ -126,7 +126,7 @@ func (c *ReadClient) observeSubmittedDisk(ctx context.Context, s diskSubmission,
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, zone: s.target.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, zone: s.target.Zone})
 	if err != nil {
 		return fail()
 	}

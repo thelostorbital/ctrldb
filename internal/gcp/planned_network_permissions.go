@@ -93,7 +93,7 @@ func (c *ReadClient) ObservePlannedNetworkPermissions(ctx context.Context, plan 
 		previous = now
 		return true
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: review.Account, project: review.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: review.Account, project: review.Project})
 	if err != nil || !accept(until) {
 		return fail()
 	}
@@ -109,7 +109,7 @@ func (c *ReadClient) ObservePlannedNetworkPermissions(ctx context.Context, plan 
 	if err != nil || current.projectNumber != common.projectNumber || !accept(current.validUntil) {
 		return fail()
 	}
-	identity, _, err := c.readIdentity(ctx, common)
+	identity, err := c.readIdentity(ctx, common)
 	if err != nil || identity != common || !accept(until) {
 		return fail()
 	}

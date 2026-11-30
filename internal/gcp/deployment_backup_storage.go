@@ -171,7 +171,7 @@ func (p *approvedPrivateNetwork) PrepareBackupStorage(ctx context.Context, scope
 	}
 	p.stage = r.ResourceID + " SDK identity"
 	c := p.owner.store.read
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project, zone: p.instanceTarget.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project, zone: p.instanceTarget.Zone})
 	if err != nil || common.projectNumber != s.number {
 		return nil, time.Time{}, errDeploymentBackupStorage
 	}
@@ -429,7 +429,7 @@ func (p *approvedPrivateNetwork) VerifyBackupStorage(ctx context.Context, r prov
 	if s == nil || p.failed || p.phase != r.ResourceID+"-sent" || id != s.target.RequestID || !bytes.Equal(preparation, s.preparation) || !bytes.Equal(response, s.response) || !p.matchesBackupStorage(r) || received.Before(sent) {
 		return nil, errDeploymentBackupStorage
 	}
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.target.Account, project: s.target.Project, zone: p.instanceTarget.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, zone: p.instanceTarget.Zone})
 	if err != nil || common.projectNumber != s.number {
 		return nil, errDeploymentBackupStorage
 	}

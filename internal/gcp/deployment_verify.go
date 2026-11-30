@@ -118,11 +118,7 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 	if err != nil {
 		return v, errDeploymentVerify
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return v, errDeploymentVerify
-	}
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != records.number {
 		return v, errDeploymentVerify
 	}
@@ -135,7 +131,7 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 		stage: func(string) {},
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			t.Account, t.Project, t.ProjectNumber = scope.Account, scope.Project, common.projectNumber
-			out, err := c.readDRTransfer(ctx, request(4<<20), runtime, t)
+			out, err := c.readDRTransfer(ctx, request(4<<20), t)
 			if err != nil {
 				return nil, errDeploymentVerify
 			}
@@ -146,7 +142,7 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 		return v, errDeploymentVerify
 	}
 	published := monitoringPublishedTarget{Account: common.account, Project: common.project, ProjectNumber: common.projectNumber, VM: records.monitoring.VM}
-	raw, err := c.readMonitoringPublished(ctx, request(256<<10), runtime, published)
+	raw, err := c.readMonitoringPublished(ctx, request(256<<10), published)
 	if err != nil {
 		return v, errDeploymentVerify
 	}
@@ -156,7 +152,7 @@ func (c *ReadClient) VerifyDeployment(ctx context.Context, o VerifyOptions) (Dep
 	}
 	v.Heartbeat = heartbeatCheck(seen.heartbeat, records.completedAt, c.clock().UTC())
 	policies := monitoringPoliciesTarget{Account: scope.Account, Project: scope.Project, ProjectNumber: common.projectNumber, Environment: records.configuration.Environment()}
-	raw, err = c.readMonitoringPolicies(ctx, request(2<<20), runtime, policies)
+	raw, err = c.readMonitoringPolicies(ctx, request(2<<20), policies)
 	if err != nil {
 		return v, errDeploymentVerify
 	}

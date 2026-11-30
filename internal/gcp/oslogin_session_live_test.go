@@ -144,7 +144,7 @@ func runLiveOSLoginCertificateIAP(t *testing.T, install bool) {
 		PublicKeySHA256 string
 		At              time.Time
 	}{request, hex.EncodeToString(digest[:]), now})
-	certificate, err := c.signOSLoginCertificate(ctx, runtime, request)
+	certificate, err := c.signOSLoginCertificate(ctx, request)
 	if err != nil {
 		write("sign-ambiguous.json", map[string]any{"at": time.Now().UTC(), "mayHaveIssued": true, "automaticRetry": false})
 		t.Fatal("certificate request failed; inspect provider outcome before another attempt")

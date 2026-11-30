@@ -85,7 +85,7 @@ func (c *ReadClient) ObserveBootImage(ctx context.Context, r BootImageRequest) (
 	until := started.Add(c.evidenceTTL)
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: r.Account, project: r.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: r.Account, project: r.Project})
 	if err != nil {
 		return BootImagePin{}, err
 	}

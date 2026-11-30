@@ -165,18 +165,16 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 	if started.IsZero() {
 		return invalid()
 	}
-	common, _, err := client.readIdentity(ctx, commandContext{account: requests[0].Account, project: requests[0].Project, region: requests[0].Region})
+	common, err := client.readIdentity(ctx, commandContext{account: requests[0].Account, project: requests[0].Project, region: requests[0].Region})
 	if err != nil {
 		return nil, err
 	}
 	processRequest := runner.Request{Executable: client.executable, Environment: append([]runner.EnvironmentVariable(nil), client.environment...), Timeout: client.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	// Official-client pages need no gcloud or Python runtime.
-	var runtime sdkRuntime
 	parsed := make(map[PricingCatalogRequest]pricing.Catalog, len(requests))
 	var last time.Time
 	for _, request := range requests {
 		target := sdkPricingCatalogTarget{Account: request.Account, Project: request.Project, Service: request.Service}
-		pages, err := client.readPricingPages(ctx, processRequest, runtime, target, started, until)
+		pages, err := client.readPricingPages(ctx, processRequest, target, started, until)
 		if err != nil {
 			return nil, err
 		}
@@ -187,7 +185,7 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 		parsed[request] = catalog
 		last = pages[len(pages)-1].ObservedAt
 	}
-	final, _, err := client.readIdentity(ctx, common)
+	final, err := client.readIdentity(ctx, common)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +200,7 @@ func (client *ReadClient) observePricingCatalogs(ctx context.Context, requests [
 	return catalogs, nil
 }
 
-func (client *ReadClient) readPricingPages(ctx context.Context, request runner.Request, runtime sdkRuntime, target sdkPricingCatalogTarget, started, until time.Time) ([]pricing.CatalogPage, error) {
+func (client *ReadClient) readPricingPages(ctx context.Context, request runner.Request, target sdkPricingCatalogTarget, started, until time.Time) ([]pricing.CatalogPage, error) {
 	pages := []pricing.CatalogPage{}
 	seen := map[string]bool{}
 	total := 0

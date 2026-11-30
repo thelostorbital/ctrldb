@@ -119,12 +119,8 @@ func (c *ReadClient) observeDeploymentAuditOwnerAccess(ctx context.Context, a co
 	if !fresh() {
 		return fail()
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil || !fresh() {
-		return fail()
-	}
 	readIdentity := func(common commandContext) (commandContext, error) {
-		identity, current, err := c.readSDKGuardedIdentity(ctx, runtime, common, guard)
+		identity, current, err := c.readSDKGuardedIdentity(ctx, common, guard)
 		if err != nil || !bytes.Equal(current, policy) {
 			return commandContext{}, errDeploymentAuditOwnerInsert
 		}
@@ -149,7 +145,7 @@ func (c *ReadClient) observeDeploymentAuditOwnerAccess(ctx context.Context, a co
 	if err != nil {
 		return fail()
 	}
-	reader := backupAccessReader{client: c, common: common, runtime: runtime, request: c.identitySnapshotRequest()}
+	reader := backupAccessReader{client: c, common: common, request: c.identitySnapshotRequest()}
 	decisions, err := reader.readDecisions(ctx, probes)
 	if err != nil || !fresh() {
 		return fail()

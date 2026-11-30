@@ -105,16 +105,12 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 	if network.ID == "" || subnet.ID == "" || subnet.Name != target.Subnet {
 		return result, errRestoreRehearsal
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return result, errRestoreRehearsal
-	}
 	progress("control storage and environment ownership")
 	storage, err := openReleasedDeploymentStorage(c, o.Approval, o.Directory)
 	if err != nil {
 		return result, err
 	}
-	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, runtime, o.Holder, o.Version)
+	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, o.Holder, o.Version)
 	if err != nil {
 		return result, err
 	}
@@ -130,22 +126,22 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 	}
 	var ambiguous bool
 	var mu sync.Mutex
-	ops := c.restoreOperations(ctx, runtime, o.Approval, owner, journal, in, progress, func() { mu.Lock(); ambiguous = true; mu.Unlock() })
+	ops := c.restoreOperations(ctx, o.Approval, owner, journal, in, progress, func() { mu.Lock(); ambiguous = true; mu.Unlock() })
 	// Creation and the rehearsal itself stop at the cleanup reserve; deletion
 	// below keeps the operation's own context.
 	workCtx, stopWork := context.WithDeadline(ctx, workUntil)
-	workOps := c.restoreOperations(workCtx, runtime, o.Approval, owner, journal, in, progress, func() { mu.Lock(); ambiguous = true; mu.Unlock() })
+	workOps := c.restoreOperations(workCtx, o.Approval, owner, journal, in, progress, func() { mu.Lock(); ambiguous = true; mu.Unlock() })
 	progress("isolated restore target")
 	state, createErr := createRestoreTarget(workCtx, workOps, in)
 	var sessionErr error
 	if createErr == nil {
-		result.Restores, sessionErr = c.rehearseOnTarget(workCtx, o, review, plan, target.Configuration, inputs, owner, in, state, runtime, progress)
+		result.Restores, sessionErr = c.rehearseOnTarget(workCtx, o, review, plan, target.Configuration, inputs, owner, in, state, progress)
 	}
 	stopWork()
 	// Delete whatever was created, by recorded identity, even after a stop.
 	progress("deleting the restore target")
 	teardown := ops.teardown()
-	teardown.remove = c.teardownRemover(ctx, runtime, o.Approval, owner.binding.Observe, journal.write, "RestoreCleanupIntentV1")
+	teardown.remove = c.teardownRemover(ctx, o.Approval, owner.binding.Observe, journal.write, "RestoreCleanupIntentV1")
 	cleanup := provision.TeardownReview{Account: scope.Account, Project: scope.Project, Resources: restoreCleanupOrder(state.Inventory)}
 	for i := range cleanup.Resources {
 		cleanup.Resources[i].Step = "cleanup-" + cleanup.Resources[i].Step
@@ -195,18 +191,18 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 // restoreOperations binds the rehearsal's provider effects to its owner and
 // journal. Every creation is intent-recorded under fresh ownership evidence,
 // dispatched exactly once and result-recorded; an error marks it ambiguous.
-func (c *ReadClient) restoreOperations(ctx context.Context, runtime sdkRuntime, approval control.DeploymentApproval, owner *releasedDeploymentOwnership, journal *deploymentWriteJournalFiles, in restoreCreateInput, progress func(string), uncertain func()) restoreOperations {
+func (c *ReadClient) restoreOperations(ctx context.Context, approval control.DeploymentApproval, owner *releasedDeploymentOwnership, journal *deploymentWriteJournalFiles, in restoreCreateInput, progress func(string), uncertain func()) restoreOperations {
 	scope := approval.Scope()
 	return restoreOperations{
 		now:   func() time.Time { return c.clock().UTC() },
 		wait:  waitMonitoring,
 		stage: progress,
-		read:  c.teardownReader(ctx, runtime),
+		read:  c.teardownReader(ctx),
 		list: func() ([]RestoreObject, error) {
-			return c.listRestoreObjects(ctx, runtime, scope.Account, scope.Project, in.home, in.prefix)
+			return c.listRestoreObjects(ctx, scope.Account, scope.Project, in.home, in.prefix)
 		},
 		policy: func() ([]byte, error) {
-			common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: scope.Account, project: scope.Project})
+			common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 			if err != nil {
 				return nil, err
 			}
@@ -228,7 +224,7 @@ func (c *ReadClient) restoreOperations(ctx context.Context, runtime sdkRuntime, 
 				return nil, time.Time{}, time.Time{}, errRestoreCreate
 			}
 			sent := c.clock().UTC()
-			raw, err := c.dispatchRestoreInsert(ctx, runtime, insert)
+			raw, err := c.dispatchRestoreInsert(ctx, insert)
 			received := c.clock().UTC()
 			if recordErr := journal.write(step+"-result", struct {
 				Response       json.RawMessage
@@ -247,7 +243,7 @@ func (c *ReadClient) restoreOperations(ctx context.Context, runtime sdkRuntime, 
 
 // dispatchRestoreInsert sends one validated insertion once through its
 // official Go client.
-func (c *ReadClient) dispatchRestoreInsert(ctx context.Context, runtime sdkRuntime, i restoreInsert) ([]byte, error) {
+func (c *ReadClient) dispatchRestoreInsert(ctx context.Context, i restoreInsert) ([]byte, error) {
 	if c.googleIdentity == nil {
 		return nil, errRestoreCreate
 	}
@@ -267,10 +263,10 @@ func (c *ReadClient) dispatchRestoreInsert(ctx context.Context, runtime sdkRunti
 	case i.Instance != nil:
 		return g.insertInstance(ctx, *i.Instance)
 	case i.Storage != nil && i.Storage.Kind == "copy":
-		raw, _, err := c.copyRestoreObject(ctx, runtime, *i.Storage)
+		raw, _, err := c.copyRestoreObject(ctx, *i.Storage)
 		return raw, err
 	case i.Storage != nil:
-		raw, _, err := c.mutateRestoreStorage(ctx, runtime, *i.Storage)
+		raw, _, err := c.mutateRestoreStorage(ctx, *i.Storage)
 		return raw, err
 	}
 	return nil, errRestoreCreate
@@ -278,12 +274,12 @@ func (c *ReadClient) dispatchRestoreInsert(ctx context.Context, runtime sdkRunti
 
 // rehearseOnTarget prepares the verified target host and runs its restore
 // session to both verified restores.
-func (c *ReadClient) rehearseOnTarget(ctx context.Context, o RestoreRehearsalOptions, review provision.RestoreReview, plan provision.Plan, configuration config.ProvisioningConfiguration, inputs provision.HostBootstrapInputs, owner *releasedDeploymentOwnership, in restoreCreateInput, state restoreTargetState, runtime sdkRuntime, progress func(string)) ([]hostoperation.RestoreRehearsalReceipt, error) {
+func (c *ReadClient) rehearseOnTarget(ctx context.Context, o RestoreRehearsalOptions, review provision.RestoreReview, plan provision.Plan, configuration config.ProvisioningConfiguration, inputs provision.HostBootstrapInputs, owner *releasedDeploymentOwnership, in restoreCreateInput, state restoreTargetState, progress func(string)) ([]hostoperation.RestoreRehearsalReceipt, error) {
 	created, err := time.Parse(time.RFC3339Nano, state.Instance.Created)
 	if err != nil {
 		return nil, errRestoreRehearsal
 	}
-	env := &restoreHostEnvironment{read: c, runtime: runtime, approval: o.Approval, review: review, plan: plan, configuration: configuration, inputs: inputs, binding: owner.binding, directory: o.Directory, base: in.base, in: in, target: state, vm: ComputeIdentity{Name: state.Instance.Name, ID: state.Instance.ID, CreatedAt: created.UTC()}, projectNumber: review.ProjectNumber, stages: map[*deploymentHostInstaller]string{}, verified: map[string][]byte{}, journals: map[string]*deploymentWriteJournalFiles{}}
+	env := &restoreHostEnvironment{read: c, approval: o.Approval, review: review, plan: plan, configuration: configuration, inputs: inputs, binding: owner.binding, directory: o.Directory, base: in.base, in: in, target: state, vm: ComputeIdentity{Name: state.Instance.Name, ID: state.Instance.ID, CreatedAt: created.UTC()}, projectNumber: review.ProjectNumber, stages: map[*deploymentHostInstaller]string{}, verified: map[string][]byte{}, journals: map[string]*deploymentWriteJournalFiles{}}
 	progress("target host installation")
 	installed, err := env.restoreInstallHost(ctx, o.Executable, o.Archive, o.Key)
 	if err != nil {

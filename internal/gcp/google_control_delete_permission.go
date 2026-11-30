@@ -23,7 +23,7 @@ import (
 
 func (r backupAccessReader) readGoogleControlDeletePermission(ctx context.Context, target sdkControlDeletePermissionTarget) (controlDeletePermission, error) {
 	fail := func() (controlDeletePermission, error) { return controlDeletePermission{}, errBackupDeny }
-	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.valid() || runner.ValidateRequest(r.request) != nil || !r.runtime.matches(r.client.boundary) {
+	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.valid() || runner.ValidateRequest(r.request) != nil {
 		return fail()
 	}
 	environment, err := runner.EnvironmentStrings(r.request)

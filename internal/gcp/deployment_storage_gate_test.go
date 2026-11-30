@@ -88,7 +88,7 @@ func TestApprovedStorageFactoryRefusesIncompleteConfiguration(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for _, contextValue := range []context.Context{nil, ctx, context.Background()} {
-		value, err := createApprovedDeploymentStorage(contextValue, nil, sdkRuntime{}, control.DeploymentApproval{}, DeploymentCostComponents{}, 0, control.StateDirectory{}, control.BootstrapHolderV1{})
+		value, err := createApprovedDeploymentStorage(contextValue, nil, control.DeploymentApproval{}, DeploymentCostComponents{}, 0, control.StateDirectory{}, control.BootstrapHolderV1{})
 		if err == nil || len(value.JSON()) != 0 {
 			t.Fatal("incomplete configuration reached execution")
 		}

@@ -230,7 +230,7 @@ func (p *approvedPrivateNetwork) VerifyDisk(ctx context.Context, r provision.Dis
 // identity remain fixed. A timeout never authorizes a second insertion.
 func (p *approvedPrivateNetwork) waitDiskOperation(ctx context.Context, s diskSubmission) ([]byte, error) {
 	c := p.owner.store.read
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.target.Account, project: s.target.Project, zone: s.target.Zone})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, zone: s.target.Zone})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errDiskInsert
 	}

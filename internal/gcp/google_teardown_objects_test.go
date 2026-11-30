@@ -43,7 +43,7 @@ func TestGoogleTeardownObjectsFullFreshObservation(t *testing.T) {
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
-		got, err := c.teardownReader(context.Background(), runtime)(teardownObjectsTarget())
+		got, err := c.teardownReader(context.Background())(teardownObjectsTarget())
 		var resource map[string]any
 		if err != nil || !got.Exists || decodeVersionJSON(got.Resource, &resource) != nil || resource["objects"] == nil {
 			t.Fatal("full response changed", err)
@@ -111,7 +111,7 @@ func TestGoogleTeardownObjectsInterruption(t *testing.T) {
 			case "runtime":
 				runtime.root += "-foreign"
 			}
-			got, err := c.teardownReader(ctx, runtime)(target)
+			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
 				t.Fatal("failure accepted or fallback", err)
 			}
@@ -384,7 +384,7 @@ func TestGoogleTeardownObjectsNoDeletionOnPartialInventory(t *testing.T) {
 			modelRead := ops.read
 			ops.read = func(target teardownTarget) (teardownObservation, error) {
 				if target.Kind == "objects" {
-					return c.teardownReader(context.Background(), runtime)(target)
+					return c.teardownReader(context.Background())(target)
 				}
 				return modelRead(target)
 			}

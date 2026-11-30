@@ -33,7 +33,7 @@ func (c *ReadClient) waitOriginalDiskResizeOperation(ctx context.Context, submis
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(previous))
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project, zone: submission.target.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project, zone: submission.target.Zone})
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}

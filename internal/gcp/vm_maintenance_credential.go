@@ -296,10 +296,6 @@ func (c *ReadClient) issueVMMaintenanceCredential(ctx context.Context, j *vmMain
 	if c == nil || c.boundary == nil || c.clock == nil || j == nil || ctx == nil || ctx.Err() != nil || owner == nil || !originalMaintenanceLoginMatches(j.history, j.approval, c.clock().UTC()) {
 		return vmMaintenanceCredential{}, errOSLoginCertificate
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return vmMaintenanceCredential{}, err
-	}
 	s := j.history.basis.source
 	return j.issue(ctx, owner, c.clock, maintenanceCredentialCalls{
 		compute: func(ctx context.Context) (originalVMMaintenanceCompute, error) {
@@ -316,7 +312,7 @@ func (c *ReadClient) issueVMMaintenanceCredential(ctx context.Context, j *vmMain
 		},
 		pin: c.ObserveBootstrapHostKey,
 		sign: func(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
-			return c.signOSLoginCertificate(ctx, runtime, target)
+			return c.signOSLoginCertificate(ctx, target)
 		},
 	})
 }

@@ -100,7 +100,7 @@ func (c *ReadClient) ObserveBootstrapHostKey(ctx context.Context, t BootstrapHos
 	until := start.Add(ttl)
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: t.Account, project: t.Project, zone: t.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: t.Account, project: t.Project, zone: t.Zone})
 	if err != nil {
 		return BootstrapHostKeyObservation{}, err
 	}

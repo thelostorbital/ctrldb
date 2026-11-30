@@ -146,8 +146,7 @@ func (c *ReadClient) ReviewDiskGrowth(ctx context.Context, o DiskGrowthPreviewOp
 	if _, err := checkGrowthMonthlyWorkload(b.source, input.Workload, input.Month, started); err != nil {
 		return fail()
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil || ctx.Err() != nil || c.clock().UTC().Before(started) {
+	if ctx.Err() != nil || c.clock().UTC().Before(started) {
 		return fail()
 	}
 	result, err := observeDiskGrowthPreview(ctx, b, o.OperationID, o.NewSizeGiB, input.Workload, input.Month, c.clock, c.evidenceTTL, growthPreviewReads{
@@ -158,7 +157,7 @@ func (c *ReadClient) ReviewDiskGrowth(ctx context.Context, o DiskGrowthPreviewOp
 			return c.readDiskGrowthProtection(ctx, b.source)
 		},
 		availability: func(ctx context.Context) (diskGrowthAvailability, error) {
-			return c.readDiskGrowthAvailability(ctx, runtime, b.source, b.recovery)
+			return c.readDiskGrowthAvailability(ctx, b.source, b.recovery)
 		},
 		capacity: func(ctx context.Context) (HostDiskCapacityBinding, error) {
 			return c.ObserveHostDiskCapacity(ctx, b.source.host)

@@ -66,7 +66,7 @@ func TestGoogleTeardownFirewallDeleteAdmissionAndJournal(t *testing.T) {
 					}
 					return control.OwnershipEvidence{}, nil
 				}
-				remove := c.teardownRemover(ctx, runtime, approval, observe, journal.write, schema)
+				remove := c.teardownRemover(ctx, approval, observe, journal.write, schema)
 				got, err := remove("rule", teardownFirewallDeleteTarget())
 				wantCalls := 0
 				if mode == "success-replay" || mode == "result" || mode == "canceled-result" {
@@ -175,9 +175,9 @@ func TestGoogleTeardownFirewallDeleteConnectedReadback(t *testing.T) {
 			})
 			c, runtime, sdk := googleSnapshotClientFixture(t, reader)
 			before := len(commandLog(t, sdk))
-			ops.read = c.teardownReader(context.Background(), runtime)
+			ops.read = c.teardownReader(context.Background())
 			ops.remove = func(_ string, target teardownTarget) ([]byte, error) {
-				return c.deleteTeardownResource(context.Background(), runtime, target)
+				return c.deleteTeardownResource(context.Background(), target)
 			}
 			state, err := teardownResource(context.Background(), ops, teardownTarget{Account: review.Account, Project: review.Project}, resource, []provision.TeardownResource{resource})
 			switch mode {

@@ -24,7 +24,7 @@ func (client *ReadClient) ObserveBackupDeny(ctx context.Context, account string,
 	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
 	defer cancel()
 	c := request.Configuration
-	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project(), region: c.Region(), zone: c.Zone()})
+	common, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project(), region: c.Region(), zone: c.Zone()})
 	if err != nil || common.projectNumber != request.ProjectNumber {
 		return BackupDenyObservation{}, errBackupDeny
 	}

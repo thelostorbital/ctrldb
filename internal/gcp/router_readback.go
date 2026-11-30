@@ -116,7 +116,7 @@ func (p *approvedPrivateNetwork) verifyRouterReadbackUncached(ctx context.Contex
 		return nil, errRouterInsert
 	}
 	p.stage = "router dependency identity"
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project, region: s.target.Region})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errRouterInsert
 	}
@@ -155,7 +155,7 @@ func (p *approvedPrivateNetwork) verifyRouterReadbackUncached(ctx context.Contex
 		return nil, err
 	}
 	p.stage = "router dependency final identity"
-	final, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, common)
+	final, err := c.readSDKIdentity(ctx, common)
 	if err != nil {
 		p.stage += ": read failed"
 		if ctx.Err() != nil {

@@ -99,7 +99,7 @@ func (r *googleIdentityReader) bucketNameInventory(ctx context.Context, t bucket
 
 // readBucketNameInventory chooses the official client under explicit ADC and
 // the legacy program otherwise.
-func (c *ReadClient) readBucketNameInventory(ctx context.Context, request runner.Request, runtime sdkRuntime, target bucketNameInventoryTarget) ([]byte, error) {
+func (c *ReadClient) readBucketNameInventory(ctx context.Context, request runner.Request, target bucketNameInventoryTarget) ([]byte, error) {
 	return c.googleIdentity.bucketNameInventory(ctx, target)
 
 }

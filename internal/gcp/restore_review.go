@@ -200,16 +200,12 @@ func (c *ReadClient) ReviewRestoreRehearsal(ctx context.Context, o RestoreReview
 	if err != nil {
 		return fail()
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return fail()
-	}
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != records.number {
 		return fail()
 	}
 	s := records.source
-	objects, err := c.listRestoreObjects(ctx, runtime, scope.Account, scope.Project, s.Bucket, s.Prefix+"/")
+	objects, err := c.listRestoreObjects(ctx, scope.Account, scope.Project, s.Bucket, s.Prefix+"/")
 	if err != nil {
 		return fail()
 	}
@@ -222,7 +218,7 @@ func (c *ReadClient) ReviewRestoreRehearsal(ctx context.Context, o RestoreReview
 		total += size
 	}
 	backup, err := chooseRestoreBackup(objects, s.Prefix, func(object RestoreObject) ([]byte, error) {
-		return c.readRestoreObject(ctx, runtime, scope.Account, scope.Project, s.Bucket, s.Prefix+"/", object)
+		return c.readRestoreObject(ctx, scope.Account, scope.Project, s.Bucket, s.Prefix+"/", object)
 	})
 	if err != nil || total <= 0 {
 		return fail()

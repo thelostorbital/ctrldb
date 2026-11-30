@@ -14,13 +14,13 @@ type sdkIdentityGuardTarget struct {
 
 // Read both resources using the same selected credential context. The caller
 // still brackets its permission checks with two independent fresh snapshots.
-func (c *ReadClient) readSDKGuardedIdentity(ctx context.Context, runtime sdkRuntime, common commandContext, guard deploymentDeletionGuardRequest) (commandContext, []byte, error) {
+func (c *ReadClient) readSDKGuardedIdentity(ctx context.Context, common commandContext, guard deploymentDeletionGuardRequest) (commandContext, []byte, error) {
 	fail := func() (commandContext, []byte, error) { return commandContext{}, nil, errBackupDeny }
 	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || common.account != guard.Account || common.project != guard.Project {
 		return fail()
 	}
 	target := sdkIdentitySnapshotTarget{Account: common.account, Project: common.project, Guard: &sdkIdentityGuardTarget{ProjectNumber: guard.ProjectNumber, PolicyID: guard.PolicyID}}
-	raw, err := c.identitySnapshot(ctx, runtime, target)
+	raw, err := c.identitySnapshot(ctx, target)
 	if err != nil || ctx.Err() != nil || raw.Stderr.String() != "" {
 		return fail()
 	}
@@ -35,7 +35,7 @@ func (c *ReadClient) readSDKGuardedIdentity(ctx context.Context, runtime sdkRunt
 	if json.Unmarshal(raw.Stdout, &fields) != nil || len(fields) != 2 || fields["identity"] == nil || fields["guard"] == nil {
 		return fail()
 	}
-	identity, _, err := parseSDKIdentitySnapshot(wire.Identity, common)
+	identity, err := parseSDKIdentitySnapshot(wire.Identity, common)
 	if err != nil || identity.projectNumber != guard.ProjectNumber {
 		return fail()
 	}

@@ -141,7 +141,7 @@ func (p *approvedPrivateNetwork) enableDeploymentServices(ctx context.Context) (
 	c := p.owner.store.read
 	scope := g.approval.Scope()
 	p.stage = "deployment API identity"
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != g.guard.ProjectNumber {
 		return evidence, errDeploymentServices
 	}

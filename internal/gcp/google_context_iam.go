@@ -36,7 +36,7 @@ type googleContextIAMTuple struct {
 }
 
 func (r backupAccessReader) googleContextIAM(ctx context.Context, target sdkIAMContextTarget) (runner.Result, error) {
-	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.valid() || runner.ValidateRequest(r.request) != nil || !r.runtime.matches(r.client.boundary) {
+	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.valid() || runner.ValidateRequest(r.request) != nil {
 		return runner.Result{}, errBackupDeny
 	}
 	environment, err := runner.EnvironmentStrings(r.request)

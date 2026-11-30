@@ -51,7 +51,7 @@ func (client *ReadClient) ObserveEscrowResourceIAM(ctx context.Context, account 
 	}
 	ctx, cancel := context.WithDeadline(withFreshReads(ctx), time.Now().Add(until.Sub(started)))
 	defer cancel()
-	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project()})
+	common, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project()})
 	if err != nil {
 		return EscrowResourceIAMObservation{}, err
 	}

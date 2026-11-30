@@ -73,7 +73,7 @@ func (c *ReadClient) ObserveHostBackupIdentity(ctx context.Context, target HostD
 	}
 	ctx, cancel := context.WithTimeout(ctx, until.Sub(started))
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project, zone: target.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project, zone: target.Zone})
 	if err != nil {
 		return HostBackupIdentity{}, err
 	}

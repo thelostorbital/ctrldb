@@ -69,11 +69,7 @@ func (c *ReadClient) ReviewDisposableTeardown(ctx context.Context, o TeardownRev
 	if err != nil {
 		return fail()
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return fail()
-	}
-	read := c.teardownReader(ctx, runtime)
+	read := c.teardownReader(ctx)
 	base := teardownTarget{Account: scope.Account, Project: scope.Project}
 	var observed []TeardownReviewObservation
 	for _, r := range inventory {
@@ -137,67 +133,67 @@ func approvedAt(a control.DeploymentApproval) time.Time {
 	return record.ApprovedAt.UTC()
 }
 
-func (c *ReadClient) teardownReader(ctx context.Context, runtime sdkRuntime) func(teardownTarget) (teardownObservation, error) {
+func (c *ReadClient) teardownReader(ctx context.Context) func(teardownTarget) (teardownObservation, error) {
 	return func(t teardownTarget) (teardownObservation, error) {
 		if t.Kind == "metric-descriptor" {
-			return c.readTeardownMetricDescriptor(ctx, runtime, t)
+			return c.readTeardownMetricDescriptor(ctx, t)
 		}
 		if t.Kind == "alert-channel" {
-			return c.readTeardownAlertChannel(ctx, runtime, t)
+			return c.readTeardownAlertChannel(ctx, t)
 		}
 		if t.Kind == "alert-policy" {
-			return c.readTeardownAlertPolicy(ctx, runtime, t)
+			return c.readTeardownAlertPolicy(ctx, t)
 		}
 		if t.Kind == "transfer-job" {
-			return c.readTeardownTransferJob(ctx, runtime, t)
+			return c.readTeardownTransferJob(ctx, t)
 		}
 		if t.Kind == "project-policy" {
-			return c.readTeardownProjectPolicy(ctx, runtime, t)
+			return c.readTeardownProjectPolicy(ctx, t)
 		}
 		if t.Kind == "objects" {
-			return c.readTeardownObjects(ctx, runtime, t)
+			return c.readTeardownObjects(ctx, t)
 		}
 		if t.Kind == "bucket" {
-			return c.readTeardownBucket(ctx, runtime, t)
+			return c.readTeardownBucket(ctx, t)
 		}
 		if t.Kind == "secret" {
-			return c.readTeardownSecret(ctx, runtime, t)
+			return c.readTeardownSecret(ctx, t)
 		}
 		if t.Kind == "iam-role" {
-			return c.readTeardownRole(ctx, runtime, t)
+			return c.readTeardownRole(ctx, t)
 		}
 		if t.Kind == "service-account" {
-			return c.readTeardownAccount(ctx, runtime, t)
+			return c.readTeardownAccount(ctx, t)
 		}
 		if t.Kind == "compute-firewall" {
-			return c.readTeardownFirewall(ctx, runtime, t)
+			return c.readTeardownFirewall(ctx, t)
 		}
 		if t.Kind == "compute-disk" {
-			return c.readTeardownDisk(ctx, runtime, t)
+			return c.readTeardownDisk(ctx, t)
 		}
 		if t.Kind == "compute-network" {
-			return c.readTeardownNetwork(ctx, runtime, t)
+			return c.readTeardownNetwork(ctx, t)
 		}
 		if t.Kind == "compute-subnetwork" {
-			return c.readTeardownSubnet(ctx, runtime, t)
+			return c.readTeardownSubnet(ctx, t)
 		}
 		if t.Kind == "compute-router" {
-			return c.readTeardownRouter(ctx, runtime, t)
+			return c.readTeardownRouter(ctx, t)
 		}
 		if t.Kind == "compute-address" {
-			return c.readTeardownAddress(ctx, runtime, t)
+			return c.readTeardownAddress(ctx, t)
 		}
 		if t.Kind == "compute-instance" {
-			return c.readTeardownInstance(ctx, runtime, t)
+			return c.readTeardownInstance(ctx, t)
 		}
 		if t.Kind == "compute-operation" && t.ScopeKind == "" {
-			return c.readTeardownGlobalOperation(ctx, runtime, t)
+			return c.readTeardownGlobalOperation(ctx, t)
 		}
 		if t.Kind == "compute-operation" && t.ScopeKind == "region" {
-			return c.readTeardownRegionalOperation(ctx, runtime, t)
+			return c.readTeardownRegionalOperation(ctx, t)
 		}
 		if t.Kind == "compute-operation" && t.ScopeKind == "zone" {
-			return c.readTeardownZonalOperation(ctx, runtime, t)
+			return c.readTeardownZonalOperation(ctx, t)
 		}
 		// Every teardown kind has an official-client reader; any other
 		// kind is refused.
@@ -247,16 +243,12 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 	if err != nil || !bytes.Equal(left, right) {
 		return result, errTeardown
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return result, errTeardown
-	}
 	progress("control storage and environment ownership")
 	storage, err := openReleasedDeploymentStorage(c, o.Approval, o.Directory)
 	if err != nil {
 		return result, err
 	}
-	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, runtime, o.Holder, o.Version)
+	owner, err := acquireReleasedDeploymentOwnership(ctx, storage, o.Holder, o.Version)
 	if err != nil {
 		return result, err
 	}
@@ -270,8 +262,8 @@ func (c *ReadClient) TeardownDisposableDeployment(ctx context.Context, o Deploym
 		now:    func() time.Time { return c.clock().UTC() },
 		wait:   waitMonitoring,
 		stage:  progress,
-		read:   c.teardownReader(ctx, runtime),
-		remove: c.teardownRemover(ctx, runtime, o.Approval, owner.binding.Observe, journal.write, "DeploymentTeardownIntentV1"),
+		read:   c.teardownReader(ctx),
+		remove: c.teardownRemover(ctx, o.Approval, owner.binding.Observe, journal.write, "DeploymentTeardownIntentV1"),
 		record: journal.write,
 	}
 	result.Outcomes, err = runTeardown(ctx, ops, review)

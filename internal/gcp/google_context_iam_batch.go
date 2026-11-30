@@ -10,7 +10,7 @@ import (
 )
 
 func (r backupAccessReader) googleContextIAMBatch(ctx context.Context, target sdkIAMContextBatchTarget) (runner.Result, error) {
-	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.valid() || runner.ValidateRequest(r.request) != nil || !r.runtime.matches(r.client.boundary) {
+	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.valid() || runner.ValidateRequest(r.request) != nil {
 		return runner.Result{}, errBackupDeny
 	}
 	environment, err := runner.EnvironmentStrings(r.request)

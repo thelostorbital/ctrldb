@@ -12,7 +12,7 @@ import (
 func (run *invocation) printInventory(observed observation.ProvisioningInventory) {
 	run.outputf("Project inventory: %s; account %s", observed.Project(), observed.Account())
 	run.outputf("Manifest locations: region %s; zone %s", observed.Region(), observed.Zone())
-	run.outputf("Observed %s; valid until %s; Cloud SDK %s", observed.ObservedAt().Format(time.RFC3339), observed.ValidUntil().Format(time.RFC3339), observed.GcloudVersion())
+	run.outputf("Observed %s; valid until %s", observed.ObservedAt().Format(time.RFC3339), observed.ValidUntil().Format(time.RFC3339))
 	run.outputf("Scope: %d resource kinds across the project; includes resources outside this environment.", len(observation.ProvisioningResourceKinds()))
 	run.outputf("Ownership, deletion authority and database health are unverified.")
 	resources := observed.Resources()

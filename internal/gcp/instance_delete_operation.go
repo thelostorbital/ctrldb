@@ -32,7 +32,7 @@ func (c *ReadClient) waitOriginalInstanceDeletionOperation(ctx context.Context, 
 	if previous.Before(submission.receivedAt) || !previous.Before(until) {
 		return fail()
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project, zone: submission.target.Zone})
+	common, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project, zone: submission.target.Zone})
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}

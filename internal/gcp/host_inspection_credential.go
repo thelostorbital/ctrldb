@@ -241,10 +241,6 @@ func (c *ReadClient) issueHostInspectionCredential(ctx context.Context, j *hostI
 	if c == nil || c.boundary == nil || c.clock == nil || j == nil || ctx == nil || ctx.Err() != nil || owner == nil || !hostInspectionApprovalMatches(j.history, j.approval, c.clock().UTC()) {
 		return hostInspectionCredential{}, errOSLoginCertificate
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return hostInspectionCredential{}, err
-	}
 	s := j.history.source
 	return j.issue(ctx, owner, c.clock, inspectionCredentialCalls{
 		login: func(ctx context.Context) (hostInspectionLoginAdmission, error) {
@@ -255,7 +251,7 @@ func (c *ReadClient) issueHostInspectionCredential(ctx context.Context, j *hostI
 		},
 		pin: c.ObserveBootstrapHostKey,
 		sign: func(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
-			return c.signOSLoginCertificate(ctx, runtime, target)
+			return c.signOSLoginCertificate(ctx, target)
 		},
 	})
 }

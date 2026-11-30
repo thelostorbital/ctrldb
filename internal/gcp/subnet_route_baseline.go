@@ -61,7 +61,7 @@ func (c *ReadClient) observeSubnetRouteBaseline(ctx context.Context, target sdkS
 		previous = now
 		return true
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project, region: target.Region})
+	common, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project, region: target.Region})
 	if err != nil || !fresh() {
 		return fail()
 	}
@@ -95,7 +95,7 @@ func (c *ReadClient) observeSubnetRouteBaseline(ctx context.Context, target sdkS
 		}
 		result.routes = encoded
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}

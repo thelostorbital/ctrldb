@@ -197,7 +197,7 @@ func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix strin
 	if prefix != "" && prefix != "readback-" {
 		return errDeploymentHostInstallation
 	}
-	c, runtime := s.env.stageClient()
+	c := s.env.stageClient()
 	controlRead, err := s.env.stageControlRead(s)
 	if err != nil {
 		return err
@@ -238,7 +238,7 @@ func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix strin
 	if !s.journal.unchanged() || !s.env.stageCurrent(ctx) {
 		return errDeploymentHostInstallation
 	}
-	certificate, signErr := c.signOSLoginCertificate(ctx, runtime, target)
+	certificate, signErr := c.signOSLoginCertificate(ctx, target)
 	if err = s.journal.write(prefix+"sign-result", struct {
 		Schema            string
 		Succeeded         bool
@@ -270,7 +270,7 @@ func (s *deploymentHostInstaller) connect(ctx context.Context) (net.Conn, error)
 	if err := s.revalidate(ctx); err != nil {
 		return nil, err
 	}
-	c, _ := s.env.stageClient()
+	c := s.env.stageClient()
 	current, err := c.ObserveBootstrapHostKey(ctx, s.pin)
 	if err != nil {
 		return nil, err

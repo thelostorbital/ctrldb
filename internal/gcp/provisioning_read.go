@@ -29,7 +29,7 @@ func (client *ReadClient) ObserveProvisioning(ctx context.Context, request Provi
 		return observation.ProvisioningInventory{}, &ReadError{kind: ReadFailureInvalid, source: "observation clock"}
 	}
 	common := commandContext{account: request.Account, project: c.Project(), region: c.Region(), zone: c.Zone()}
-	common, version, err := client.readIdentity(ctx, common)
+	common, err := client.readIdentity(ctx, common)
 	if err != nil {
 		return observation.ProvisioningInventory{}, err
 	}
@@ -71,7 +71,6 @@ func (client *ReadClient) ObserveProvisioning(ctx context.Context, request Provi
 	}
 	inventory, err := observation.NewProvisioningInventory(observation.Seed{
 		Account: request.Account, Project: c.Project(), Region: c.Region(), Zone: c.Zone(),
-		GcloudVersion: version, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: observedAt, ValidUntil: observedAt.Add(client.evidenceTTL),
 		Schemas: observation.ProvisioningSchemas(), Regions: regions, Zones: zones, MachineTypes: machines,
 		SubnetRanges: subnets, Resources: resources, APIs: apis, Firewalls: firewalls, Exhaustive: true,

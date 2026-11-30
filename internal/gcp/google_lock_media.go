@@ -69,8 +69,8 @@ func (t googleLockMediaTarget) valid() bool {
 
 // Preserve the existing process/session binding and short read reuse while
 // selecting the transport before dispatch. Native failures never use the SDK.
-func (c *ReadClient) readDeploymentLockMedia(ctx context.Context, runtime sdkRuntime, target googleLockMediaTarget) ([]byte, error) {
-	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() || !runtime.matches(c.boundary) {
+func (c *ReadClient) readDeploymentLockMedia(ctx context.Context, target googleLockMediaTarget) ([]byte, error) {
+	if c == nil || ctx == nil || ctx.Err() != nil || !target.valid() {
 		return nil, errDeploymentLockInsert
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}

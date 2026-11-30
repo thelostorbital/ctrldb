@@ -83,7 +83,7 @@ func (p *approvedPrivateNetwork) PrepareFirewall(ctx context.Context, scope cont
 		return nil, time.Time{}, err
 	}
 	c := p.owner.store.read
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, time.Time{}, errFirewallInsert
 	}
@@ -199,7 +199,7 @@ func (p *approvedPrivateNetwork) VerifyFirewall(ctx context.Context, r provision
 }
 func (p *approvedPrivateNetwork) verifyFirewallReadback(ctx context.Context, s firewallSubmission, operation []byte) ([]byte, error) {
 	c := p.owner.store.read
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: s.target.Account, project: s.target.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project})
 	if err != nil || common.projectNumber != p.owner.storage.gate.guard.ProjectNumber {
 		return nil, errFirewallInsert
 	}

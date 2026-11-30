@@ -61,7 +61,7 @@ func (c *ReadClient) ReadNotificationChannels(ctx context.Context, account, proj
 	until := started.Add(c.evidenceTTL)
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: project})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: project})
 	now := c.clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(started) || !now.Before(until) {
 		return fail()

@@ -27,7 +27,7 @@ func TestAuditBucketProviderRejectsInvalidInvocationBeforeIO(t *testing.T) {
 	before := len(commandLog(t, sdk))
 	for _, fault := range []string{"missing-approval", "nil-context", "canceled", "insert-first", "verify-first"} {
 		t.Run(fault, func(t *testing.T) {
-			p, err := newDeploymentAuditBucketProvider(c, runtime, gate)
+			p, err := newDeploymentAuditBucketProvider(c, gate)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,13 +58,13 @@ func TestAuditBucketProviderRejectsInvalidInvocationBeforeIO(t *testing.T) {
 	if gate.calls != 0 || len(commandLog(t, sdk)) != before {
 		t.Fatal("invalid invocation reached admission or provider")
 	}
-	if _, err := newDeploymentAuditBucketProvider(nil, runtime, gate); err == nil {
+	if _, err := newDeploymentAuditBucketProvider(nil, gate); err == nil {
 		t.Fatal("nil client accepted")
 	}
-	if _, err := newDeploymentAuditBucketProvider(c, sdkRuntime{}, gate); err == nil {
+	if _, err := newDeploymentAuditBucketProvider(c, gate); err == nil {
 		t.Fatal("unpinned SDK accepted")
 	}
-	if _, err := newDeploymentAuditBucketProvider(c, runtime, nil); err == nil {
+	if _, err := newDeploymentAuditBucketProvider(c, nil); err == nil {
 		t.Fatal("missing gate accepted")
 	}
 }

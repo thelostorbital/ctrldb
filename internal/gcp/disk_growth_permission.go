@@ -108,10 +108,6 @@ func (c *ReadClient) readDiskGrowthPermission(ctx context.Context, a control.Dep
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || c.evidenceTTL <= 0 || !a.ValidAt(c.clock().UTC()) {
 		return diskGrowthPermission{}, errDiskResize
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return diskGrowthPermission{}, errDiskResize
-	}
 	ttl := c.evidenceTTL
 	if ttl > time.Minute {
 		ttl = time.Minute
@@ -125,7 +121,7 @@ func (c *ReadClient) readDiskGrowthPermission(ctx context.Context, a control.Dep
 			// Deliberately bypass read reuse: both evaluations must be new reads.
 			var raw runner.Result
 			var err error
-			reader := backupAccessReader{client: c, request: request, runtime: runtime}
+			reader := backupAccessReader{client: c, request: request}
 			raw, err = reader.googleContextIAM(ctx, target)
 
 			if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {

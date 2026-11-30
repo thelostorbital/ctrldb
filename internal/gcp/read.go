@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/config"
@@ -101,7 +100,6 @@ type ReadClient struct {
 	environment    []runner.EnvironmentVariable
 	evidenceTTL    time.Duration
 	pricingTTL     time.Duration
-	runtimes       *sdkRuntimeCache
 	commandTimeout time.Duration
 	clock          func() time.Time
 	// identities, when set by a long operation, reuses recent identity
@@ -151,7 +149,7 @@ func NewReadClient(options ReadClientOptions) (*ReadClient, error) {
 		googleIdentity: identity,
 		boundary:       boundary, executable: options.GcloudPath,
 		environment: append([]runner.EnvironmentVariable(nil), environment...),
-		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, runtimes: &sdkRuntimeCache{}, commandTimeout: options.CommandTimeout, clock: options.Clock,
+		evidenceTTL: options.EvidenceTTL, pricingTTL: options.PricingEvidenceTTL, commandTimeout: options.CommandTimeout, clock: options.Clock,
 	}, nil
 }
 
@@ -181,7 +179,7 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 	}
 
 	common := commandContext{account: request.Account, project: configuration.Project(), region: configuration.Region(), zone: configuration.Zone()}
-	common, version, err := client.readIdentity(ctx, common)
+	common, err := client.readIdentity(ctx, common)
 	if err != nil {
 		return observation.HarnessPreflight{}, err
 	}
@@ -229,7 +227,6 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 
 	preflight, err := observation.NewHarnessPreflight(observation.Seed{
 		Account: request.Account, Project: configuration.Project(), Region: configuration.Region(), Zone: configuration.Zone(),
-		GcloudVersion: version, CompletenessPolicy: observation.GcloudCompletenessPolicy,
 		ObservedAt: observedAt, ValidUntil: observedAt.Add(client.evidenceTTL),
 		Schemas: observation.RequiredSchemas(), Regions: regions, Zones: zones, MachineTypes: machines,
 		SubnetRanges: subnets, Resources: resources, APIs: apis, Firewalls: firewalls, Exhaustive: true,
@@ -240,78 +237,36 @@ func (client *ReadClient) ObserveHarness(ctx context.Context, request HarnessRea
 	return preflight, nil
 }
 
-// readIdentity verifies SDK compatibility, selected credentials, effective
-// configuration and the authoritative project identity without inventory. One
-// selected transport reads the identity snapshot: official Go clients for the
-// CLI, or the legacy SDK boundary during migration. Identity reuse remains
-// explicit and operation-scoped; ordinary reads observe the provider afresh.
-func (client *ReadClient) readIdentity(ctx context.Context, common commandContext) (commandContext, string, error) {
-	runtime, err := client.sdkRuntime(ctx)
-	if err != nil {
-		return commandContext{}, "", err
+// readIdentity verifies the selected credentials, effective configuration and
+// the authoritative project identity without inventory, through official Go
+// clients only. Identity reuse remains explicit and operation-scoped;
+// ordinary reads observe the provider afresh. A mismatched account, project or
+// project number is an identity failure; transport failures, timeouts and
+// cancellation are process failures.
+func (client *ReadClient) readIdentity(ctx context.Context, common commandContext) (commandContext, error) {
+	if client == nil || ctx == nil || ctx.Err() != nil {
+		return commandContext{}, &ReadError{kind: ReadFailureProcess, source: schemaIdentity}
 	}
-	result, err := client.identitySnapshot(ctx, runtime, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
+	result, err := client.identitySnapshot(ctx, sdkIdentitySnapshotTarget{Account: common.account, Project: common.project})
 	if err != nil || result.Stderr.String() != "" {
-		failure := &ReadError{kind: ReadFailureProcess, source: schemaIdentity}
-		var processErr *processFailure
-		if errors.As(err, &processErr) {
-			failure.processReason = processErr.Error()
-		}
-		return commandContext{}, "", failure
+		return commandContext{}, identitySnapshotFailure(ctx, err)
 	}
 	var wire map[string]json.RawMessage
-	if decodeProviderJSON(result.Stdout, &wire, false) != nil || len(wire) != 4 {
-		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaIdentity}
-	}
-	version, err := parseVersion(wire["version"])
-	if err != nil || !observation.IsSupportedGcloudVersion(version) {
-		return commandContext{}, "", &ReadError{kind: ReadFailureUnsupported, source: schemaVersion}
+	if decodeProviderJSON(result.Stdout, &wire, false) != nil || len(wire) != 3 {
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: schemaIdentity}
 	}
 	if verifyAuth(wire["accounts"], common.account) != nil {
-		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaAuth}
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: schemaAuth}
 	}
 	if verifyConfiguration(wire["configuration"], common.account, common.project) != nil {
-		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaConfiguration}
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: schemaConfiguration}
 	}
 	projectNumber, err := verifiedProjectNumber(wire["project"], common.project)
 	if err != nil {
-		return commandContext{}, "", &ReadError{kind: ReadFailureIdentity, source: schemaProject}
+		return commandContext{}, &ReadError{kind: ReadFailureIdentity, source: schemaProject}
 	}
 	common.projectNumber = projectNumber
-	return common, version, nil
-}
-
-// sdkRuntime returns the pinned SDK runtime, discovered once per client and
-// re-verified (executable and interpreter identity) on every use.
-func (client *ReadClient) sdkRuntime(ctx context.Context) (sdkRuntime, error) {
-	fail := &ReadError{kind: ReadFailureProcess, source: "sdk runtime"}
-	if client == nil || client.boundary == nil || ctx == nil || ctx.Err() != nil {
-		return sdkRuntime{}, fail
-	}
-	if client.runtimes != nil {
-		client.runtimes.mu.Lock()
-		defer client.runtimes.mu.Unlock()
-		if client.runtimes.runtime != nil && client.runtimes.runtime.matches(client.boundary) {
-			return *client.runtimes.runtime, nil
-		}
-	}
-	runtime, err := discoverSDKRuntime(ctx, client.boundary, client.identitySnapshotRequest())
-	if err != nil {
-		var processErr *processFailure
-		if errors.As(err, &processErr) {
-			fail.processReason = processErr.Error()
-		}
-		return sdkRuntime{}, fail
-	}
-	if client.runtimes != nil {
-		client.runtimes.runtime = &runtime
-	}
-	return runtime, nil
-}
-
-type sdkRuntimeCache struct {
-	mu      sync.Mutex
-	runtime *sdkRuntime
+	return common, nil
 }
 
 // readDedupWindow collapses an identical read issued again shortly after,

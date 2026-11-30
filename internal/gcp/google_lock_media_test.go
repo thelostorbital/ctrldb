@@ -186,7 +186,7 @@ func TestGoogleLockMediaReuse(t *testing.T) {
 	before := len(commandLog(t, sdk))
 	check := func(ctx context.Context, want int) {
 		t.Helper()
-		data, err := c.readDeploymentLockMedia(ctx, runtime, target)
+		data, err := c.readDeploymentLockMedia(ctx, target)
 		if err != nil || string(data) != "{}" || calls != want {
 			t.Fatal("reuse changed", err, calls, want)
 		}
@@ -203,11 +203,11 @@ func TestGoogleLockMediaReuse(t *testing.T) {
 	check(context.Background(), 4)
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if data, err := c.readDeploymentLockMedia(canceled, runtime, target); err == nil || len(data) != 0 || calls != 4 {
+	if data, err := c.readDeploymentLockMedia(canceled, target); err == nil || len(data) != 0 || calls != 4 {
 		t.Fatal("canceled cache read")
 	}
 	c.commandTimeout = readTimeout + time.Second
-	if data, err := c.readDeploymentLockMedia(context.Background(), runtime, target); err == nil || len(data) != 0 || calls != 4 {
+	if data, err := c.readDeploymentLockMedia(context.Background(), target); err == nil || len(data) != 0 || calls != 4 {
 		t.Fatal("invalid timeout reused")
 	}
 	if len(commandLog(t, sdk)) != before {

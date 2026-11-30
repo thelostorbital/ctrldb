@@ -41,14 +41,14 @@ type deploymentPolicyRecord struct {
 	Before, After json.RawMessage
 }
 
-func (c *ReadClient) observeDeploymentPolicy(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess) (deploymentPolicyObservation, error) {
-	return c.readDeploymentPolicyState(ctx, runtime, a, access, nil)
+func (c *ReadClient) observeDeploymentPolicy(ctx context.Context, a control.DeploymentApproval, access deploymentControlAccess) (deploymentPolicyObservation, error) {
+	return c.readDeploymentPolicyState(ctx, a, access, nil)
 }
 
 // Initial seeding permits absent records, but never adopts them. Every present
 // record must have the exact approved initial bytes; callers must still refuse
 // preexisting objects before creation and bind later reads to their own uploads.
-func (c *ReadClient) observeDeploymentPolicySeedState(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess, estimate int64) (deploymentPolicyObservation, error) {
+func (c *ReadClient) observeDeploymentPolicySeedState(ctx context.Context, a control.DeploymentApproval, access deploymentControlAccess, estimate int64) (deploymentPolicyObservation, error) {
 	if c == nil || c.clock == nil {
 		return deploymentPolicyObservation{}, errDeploymentPolicy
 	}
@@ -56,12 +56,12 @@ func (c *ReadClient) observeDeploymentPolicySeedState(ctx context.Context, runti
 	if err != nil {
 		return deploymentPolicyObservation{}, errDeploymentPolicy
 	}
-	return c.readDeploymentPolicyState(ctx, runtime, a, access, seeds)
+	return c.readDeploymentPolicyState(ctx, a, access, seeds)
 }
 
-func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkRuntime, a control.DeploymentApproval, access deploymentControlAccess, seeds []control.SeedObject) (deploymentPolicyObservation, error) {
+func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, a control.DeploymentApproval, access deploymentControlAccess, seeds []control.SeedObject) (deploymentPolicyObservation, error) {
 	fail := func() (deploymentPolicyObservation, error) { return deploymentPolicyObservation{}, errDeploymentPolicy }
-	if (seeds != nil && len(seeds) != 2) || c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) {
+	if (seeds != nil && len(seeds) != 2) || c == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil {
 		return fail()
 	}
 	started := c.clock().UTC()
@@ -100,7 +100,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 	if json.Unmarshal(access.document, &admission) != nil || !storageSHA256Pattern.MatchString(admission.BucketSettingsSHA256) {
 		return fail()
 	}
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: a.Scope().Account, project: a.Scope().Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: a.Scope().Account, project: a.Scope().Project})
 	if err != nil || !fresh() || common.projectNumber != access.projectNumber {
 		return fail()
 	}
@@ -133,7 +133,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 	// all media reads to refuse changes across the policy/cost pair.
 	for i, name := range names {
 		target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: name, Mode: "get"}
-		before, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, target, common.projectNumber)
+		before, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, target, common.projectNumber)
 		if err != nil || !fresh() || (!exists && seeds == nil) || (exists && (descriptor.TimeCreated.Before(access.original.TimeCreated) || descriptor.TimeCreated.After(previous))) {
 			return fail()
 		}
@@ -164,7 +164,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 	for i := range records {
 		r := &records[i]
 		target := sdkRecordReadTarget{Account: common.account, Project: common.project, Bucket: profile.Name, Object: r.Name, Mode: "get"}
-		after, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, runtime, target, common.projectNumber)
+		after, descriptor, exists, err := c.readCurrentDeploymentLockMetadata(ctx, target, common.projectNumber)
 		if err != nil || !fresh() || exists != r.Exists || descriptor != r.Descriptor {
 			return fail()
 		}
@@ -174,7 +174,7 @@ func (c *ReadClient) readDeploymentPolicyState(ctx context.Context, runtime sdkR
 	if err != nil {
 		return fail()
 	}
-	final, _, err := c.readSDKIdentity(ctx, runtime, common)
+	final, err := c.readSDKIdentity(ctx, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}

@@ -65,7 +65,7 @@ func newPolicyJournalFixture(t *testing.T, mode string) policyJournalFixture {
 }
 
 func (f policyJournalFixture) execute(ctx context.Context) ([]byte, control.ObjectDescriptor, error) {
-	return f.journal.execute(ctx, f.transport, sdkRuntime{}, func() time.Time { return f.now })
+	return f.journal.execute(ctx, f.transport, func() time.Time { return f.now })
 }
 
 func TestDeploymentPolicyJournalPersistsOriginalSubmissionOnce(t *testing.T) {
@@ -183,7 +183,7 @@ func TestDeploymentPolicyJournalPreservesAmbiguityBeforeInterpretation(t *testin
 				return f.now
 			}
 			go func() {
-				raw, d, err := f.journal.execute(ctx, f.transport, sdkRuntime{}, clock)
+				raw, d, err := f.journal.execute(ctx, f.transport, clock)
 				done <- result{raw, d, err}
 			}()
 			if mode == "cancel" {

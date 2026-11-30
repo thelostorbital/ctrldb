@@ -19,18 +19,19 @@ import (
 )
 
 const (
-	SupportedGcloudVersion   = "560.0.0"
-	GcloudCompletenessPolicy = "gcloud-auto-pagination/unlimited"
-	MaxEvidenceLifetime      = 5 * time.Minute
+	SupportedGcloudVersion = "560.0.0"
+	MaxEvidenceLifetime    = 5 * time.Minute
 	// MaxPricingEvidenceLifetime bounds published-price quotes and the
 	// quantities derived for them (owner decision 2026-10-07). Resource and
 	// permission evidence keeps MaxEvidenceLifetime.
 	MaxPricingEvidenceLifetime = 60 * time.Minute
 )
 
-// SupportedGcloudVersion is the original verified baseline. Later SDK releases
-// are admitted individually after their machine-readable outputs are checked.
-// An unrecognized release must fail closed rather than inherit compatibility.
+// SupportedGcloudVersion is the original verified baseline of the Google Cloud
+// CLI that runs the IAP tunnel. Later releases are admitted individually after
+// the tunnel command is checked. An unrecognized release must fail closed
+// rather than inherit compatibility. Provider evidence records no CLI version:
+// every API read uses official Go clients.
 func IsSupportedGcloudVersion(version string) bool {
 	switch version {
 	case SupportedGcloudVersion, "565.0.0", "586.0.0":
@@ -130,7 +131,6 @@ var requiredSchemas = []string{
 	"gcloud-560/scheduler-jobs-v1",
 	"gcloud-560/secrets-v1",
 	"gcloud-560/storage-buckets-v2",
-	"gcloud-560/version-v1",
 }
 
 // RequiredSchemas returns the closed M1-03 source catalogue. Its completeness,
@@ -199,43 +199,39 @@ type Protocol struct {
 }
 
 type Seed struct {
-	Account            string
-	Project            string
-	Region             string
-	Zone               string
-	GcloudVersion      string
-	CompletenessPolicy string
-	ObservedAt         time.Time
-	ValidUntil         time.Time
-	Schemas            []string
-	Regions            []Region
-	Zones              []Zone
-	MachineTypes       []MachineType
-	SubnetRanges       []SubnetRange
-	Resources          []Resource
-	APIs               []APIService
-	Firewalls          []FirewallRule
-	Exhaustive         bool
+	Account      string
+	Project      string
+	Region       string
+	Zone         string
+	ObservedAt   time.Time
+	ValidUntil   time.Time
+	Schemas      []string
+	Regions      []Region
+	Zones        []Zone
+	MachineTypes []MachineType
+	SubnetRanges []SubnetRange
+	Resources    []Resource
+	APIs         []APIService
+	Firewalls    []FirewallRule
+	Exhaustive   bool
 }
 
 type preflightPayload struct {
-	Account            string         `json:"account"`
-	Project            string         `json:"project"`
-	Region             string         `json:"region"`
-	Zone               string         `json:"zone"`
-	GcloudVersion      string         `json:"gcloudVersion"`
-	CompletenessPolicy string         `json:"completenessPolicy"`
-	ObservedAt         time.Time      `json:"observedAt"`
-	ValidUntil         time.Time      `json:"validUntil"`
-	Schemas            []string       `json:"schemas"`
-	Regions            []Region       `json:"regions"`
-	Zones              []Zone         `json:"zones"`
-	MachineTypes       []MachineType  `json:"machineTypes"`
-	SubnetRanges       []SubnetRange  `json:"subnetRanges"`
-	Resources          []Resource     `json:"resources"`
-	APIs               []APIService   `json:"apis"`
-	Firewalls          []FirewallRule `json:"firewalls"`
-	Exhaustive         bool           `json:"exhaustive"`
+	Account      string         `json:"account"`
+	Project      string         `json:"project"`
+	Region       string         `json:"region"`
+	Zone         string         `json:"zone"`
+	ObservedAt   time.Time      `json:"observedAt"`
+	ValidUntil   time.Time      `json:"validUntil"`
+	Schemas      []string       `json:"schemas"`
+	Regions      []Region       `json:"regions"`
+	Zones        []Zone         `json:"zones"`
+	MachineTypes []MachineType  `json:"machineTypes"`
+	SubnetRanges []SubnetRange  `json:"subnetRanges"`
+	Resources    []Resource     `json:"resources"`
+	APIs         []APIService   `json:"apis"`
+	Firewalls    []FirewallRule `json:"firewalls"`
+	Exhaustive   bool           `json:"exhaustive"`
 }
 
 // HarnessPreflight is immutable, exhaustive evidence for WF-TEST-01 planning.
@@ -247,7 +243,6 @@ type HarnessPreflight struct {
 func NewHarnessPreflight(seed Seed) (HarnessPreflight, error) {
 	payload := preflightPayload{
 		Account: seed.Account, Project: seed.Project, Region: seed.Region, Zone: seed.Zone,
-		GcloudVersion: seed.GcloudVersion, CompletenessPolicy: seed.CompletenessPolicy,
 		ObservedAt: seed.ObservedAt, ValidUntil: seed.ValidUntil,
 		Schemas: append([]string(nil), seed.Schemas...), Regions: append([]Region(nil), seed.Regions...),
 		Zones: append([]Zone(nil), seed.Zones...), MachineTypes: append([]MachineType(nil), seed.MachineTypes...),
@@ -270,16 +265,14 @@ func NewHarnessPreflight(seed Seed) (HarnessPreflight, error) {
 	return HarnessPreflight{payload: payload, revision: hex.EncodeToString(digest[:])}, nil
 }
 
-func (value HarnessPreflight) Account() string            { return value.payload.Account }
-func (value HarnessPreflight) Project() string            { return value.payload.Project }
-func (value HarnessPreflight) Region() string             { return value.payload.Region }
-func (value HarnessPreflight) Zone() string               { return value.payload.Zone }
-func (value HarnessPreflight) GcloudVersion() string      { return value.payload.GcloudVersion }
-func (value HarnessPreflight) CompletenessPolicy() string { return value.payload.CompletenessPolicy }
-func (value HarnessPreflight) ObservedAt() time.Time      { return value.payload.ObservedAt }
-func (value HarnessPreflight) ValidUntil() time.Time      { return value.payload.ValidUntil }
-func (value HarnessPreflight) Exhaustive() bool           { return value.payload.Exhaustive }
-func (value HarnessPreflight) Revision() string           { return value.revision }
+func (value HarnessPreflight) Account() string       { return value.payload.Account }
+func (value HarnessPreflight) Project() string       { return value.payload.Project }
+func (value HarnessPreflight) Region() string        { return value.payload.Region }
+func (value HarnessPreflight) Zone() string          { return value.payload.Zone }
+func (value HarnessPreflight) ObservedAt() time.Time { return value.payload.ObservedAt }
+func (value HarnessPreflight) ValidUntil() time.Time { return value.payload.ValidUntil }
+func (value HarnessPreflight) Exhaustive() bool      { return value.payload.Exhaustive }
+func (value HarnessPreflight) Revision() string      { return value.revision }
 func (value HarnessPreflight) Schemas() []string {
 	return append([]string(nil), value.payload.Schemas...)
 }
@@ -422,12 +415,6 @@ func validatePayloadSchemas(value preflightPayload, catalogue []string) error {
 		!locationPattern.MatchString(value.Region) || !locationPattern.MatchString(value.Zone) ||
 		!strings.HasPrefix(value.Zone, value.Region+"-") {
 		return observationError("context", "must contain one explicit matching account, project, region, and zone")
-	}
-	if !IsSupportedGcloudVersion(value.GcloudVersion) {
-		return observationError("gcloudVersion", "is unsupported")
-	}
-	if value.CompletenessPolicy != GcloudCompletenessPolicy {
-		return observationError("completenessPolicy", "is unsupported")
 	}
 	if err := validateWindow(value.ObservedAt, value.ValidUntil); err != nil {
 		return err

@@ -22,7 +22,7 @@ import (
 
 // Preserve the existing caller's request, runtime and outer timeout bounds.
 func (r backupAccessReader) googleReplicationIAM(ctx context.Context, target sdkReplicationIAMTarget) (runner.Result, error) {
-	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.valid() || runner.ValidateRequest(r.request) != nil || !r.runtime.matches(r.client.boundary) {
+	if r.client == nil || r.client.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !target.valid() || runner.ValidateRequest(r.request) != nil {
 		return runner.Result{}, errBackupDeny
 	}
 	environment, err := runner.EnvironmentStrings(r.request)

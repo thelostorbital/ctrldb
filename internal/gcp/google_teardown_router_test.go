@@ -42,7 +42,7 @@ func TestGoogleTeardownRouterFullFreshObservation(t *testing.T) {
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	for range 2 {
-		got, err := c.teardownReader(context.Background(), runtime)(teardownRouterTarget())
+		got, err := c.teardownReader(context.Background())(teardownRouterTarget())
 		var resource map[string]any
 		if err != nil || !got.Exists || decodeVersionJSON(got.Resource, &resource) != nil || resource["id"] != "9007199254740993" || resource["futureField"] != "fictional" {
 			t.Fatal("full response changed", err)
@@ -110,7 +110,7 @@ func TestGoogleTeardownRouterInterruption(t *testing.T) {
 			case "runtime":
 				runtime.root += "-foreign"
 			}
-			got, err := c.teardownReader(ctx, runtime)(target)
+			got, err := c.teardownReader(ctx)(target)
 			if err == nil || got.Exists || len(got.Resource) != 0 || len(commandLog(t, sdk)) != before {
 				t.Fatal("failure accepted or fallback", err)
 			}
@@ -166,7 +166,7 @@ func TestGoogleTeardownRouterIdentityStopsDeletion(t *testing.T) {
 			before := len(commandLog(t, sdk))
 			ops.read = func(target teardownTarget) (teardownObservation, error) {
 				if target.Kind == "compute-router" {
-					return c.teardownReader(context.Background(), runtime)(target)
+					return c.teardownReader(context.Background())(target)
 				}
 				return oldRead(target)
 			}

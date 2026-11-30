@@ -46,7 +46,7 @@ func TestGoogleTeardownFirewallDeleteSingleDispatchAndInvalidation(t *testing.T)
 	c.reuseIdentities()
 	before := len(commandLog(t, sdk))
 	version := mutationVersion([]string{"storage", "iam"})
-	got, err := c.deleteTeardownResource(context.Background(), runtime, teardownFirewallDeleteTarget())
+	got, err := c.deleteTeardownResource(context.Background(), teardownFirewallDeleteTarget())
 	want, _ := googleTeardownDeleteOperationJSON([]byte(teardownFirewallDeleteFixture))
 	if err != nil || string(got) != string(want) || *calls != 1 || len(commandLog(t, sdk)) != before || mutationVersion([]string{"storage", "iam"}) != version+1 {
 		t.Fatal("mutation, journal response or cache invalidation changed", err)
@@ -92,7 +92,7 @@ func TestGoogleTeardownFirewallDeleteFailureIsUnknown(t *testing.T) {
 		c, runtime, sdk := googleSnapshotClientFixture(t, r)
 		before := len(commandLog(t, sdk))
 		version := mutationVersion([]string{"network"})
-		got, err := c.deleteTeardownResource(context.Background(), runtime, teardownFirewallDeleteTarget())
+		got, err := c.deleteTeardownResource(context.Background(), teardownFirewallDeleteTarget())
 		if err == nil || len(got) != 0 || strings.Contains(err.Error(), "SYNTHETIC_SECRET") || *calls != 1 || len(commandLog(t, sdk)) != before || mutationVersion([]string{"network"}) != version+1 {
 			t.Fatal("failure retried, hidden, leaked or fell back", status, err)
 		}
@@ -167,7 +167,7 @@ func TestGoogleTeardownFirewallDeleteInterruption(t *testing.T) {
 				ctx, stop = context.WithTimeout(ctx, 100*time.Millisecond)
 				defer stop()
 			}
-			got, err := c.deleteTeardownResource(ctx, runtime, target)
+			got, err := c.deleteTeardownResource(ctx, target)
 			if err == nil || strings.Contains(err.Error(), "SYNTHETIC_SECRET") || len(commandLog(t, sdk)) != before {
 				t.Fatal("failure accepted or fallback", err)
 			}

@@ -143,14 +143,10 @@ func (c *ReadClient) readDiskGrowthGuest(ctx context.Context, b *diskGrowthBasis
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || !b.matchesApproval(a, c.clock().UTC()) {
 		return diskGrowthGuestInspection{}, errDiskResize
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return diskGrowthGuestInspection{}, err
-	}
 	s := b.source
 	return observeGrowthGuest(ctx, b, a, access, c.clock, growthGuestReads{
 		identity: func(ctx context.Context) (string, error) {
-			identity, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: s.inputs.Account, project: s.inputs.Project})
+			identity, err := c.readSDKIdentity(ctx, commandContext{account: s.inputs.Account, project: s.inputs.Project})
 			return identity.projectNumber, err
 		},
 		profile: func(ctx context.Context) (OSLoginIdentity, error) {

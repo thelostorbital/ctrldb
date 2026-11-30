@@ -44,7 +44,7 @@ func (c *ReadClient) verifySubmittedControlBucket(ctx context.Context, s control
 	if err != nil {
 		return fail()
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project})
 	if err != nil || common.projectNumber != s.projectNumber || !fresh() {
 		return fail()
 	}
@@ -60,7 +60,7 @@ func (c *ReadClient) verifySubmittedControlBucket(ctx context.Context, s control
 		}
 		observations = append(observations, raw)
 	}
-	identity, _, err := c.readIdentity(ctx, common)
+	identity, err := c.readIdentity(ctx, common)
 	if err != nil || identity != common || !fresh() {
 		return fail()
 	}

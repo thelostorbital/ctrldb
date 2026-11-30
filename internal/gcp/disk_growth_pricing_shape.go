@@ -28,7 +28,7 @@ func (c *ReadClient) readDiskGrowthPricingShape(ctx context.Context, source *dis
 	}
 	return observeGrowthPricingShape(ctx, source, c.clock, c.evidenceTTL, growthPricingShapeReads{
 		identity: func(ctx context.Context, expected commandContext) (commandContext, error) {
-			got, _, err := c.readIdentity(ctx, expected)
+			got, err := c.readIdentity(ctx, expected)
 			return got, err
 		},
 		machines: c.readMachineTypes,

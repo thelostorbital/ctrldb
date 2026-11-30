@@ -99,14 +99,14 @@ func observeGrowthNAT(ctx context.Context, source *diskGrowthSource, clock func(
 	return diskGrowthNAT{digest, count, started, until, document}, nil
 }
 
-func (c *ReadClient) readDiskGrowthNAT(ctx context.Context, runtime sdkRuntime, source *diskGrowthSource) (diskGrowthNAT, error) {
+func (c *ReadClient) readDiskGrowthNAT(ctx context.Context, source *diskGrowthSource) (diskGrowthNAT, error) {
 	if c == nil || c.boundary == nil || c.clock == nil || source == nil {
 		return diskGrowthNAT{}, errRouterInsert
 	}
 	common := commandContext{account: source.inputs.Account, project: source.inputs.Project, projectNumber: source.number, region: source.inputs.Region}
 	return observeGrowthNAT(ctx, source, c.clock, c.evidenceTTL, growthNATReads{
 		identity: func(ctx context.Context) (string, error) {
-			identity, _, err := c.readSDKIdentity(ctx, runtime, common)
+			identity, err := c.readSDKIdentity(ctx, common)
 			return identity.projectNumber, err
 		},
 		router: func(ctx context.Context, t growthRouterTarget) ([]byte, error) {

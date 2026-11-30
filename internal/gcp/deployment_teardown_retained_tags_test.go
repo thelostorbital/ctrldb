@@ -25,7 +25,7 @@ func TestTeardownRetainedTagsNeverDispatch(t *testing.T) {
 		if target.validRead() {
 			t.Fatal("retained tag admitted for read", target.Kind)
 		}
-		observation, err := c.teardownReader(context.Background(), runtime)(target)
+		observation, err := c.teardownReader(context.Background())(target)
 		if err == nil || observation.Exists || len(observation.Resource) != 0 {
 			t.Fatal("retained tag read accepted", target.Kind)
 		}
@@ -35,7 +35,7 @@ func TestTeardownRetainedTagsNeverDispatch(t *testing.T) {
 		if target.validDelete() {
 			t.Fatal("retained tag admitted for deletion", target.Kind)
 		}
-		if raw, err := c.deleteTeardownResource(context.Background(), runtime, target); err == nil || len(raw) != 0 {
+		if raw, err := c.deleteTeardownResource(context.Background(), target); err == nil || len(raw) != 0 {
 			t.Fatal("retained tag delete dispatched", target.Kind, err)
 		}
 		if len(commandLog(t, sdk)) != before || *calls != [3]int{} {

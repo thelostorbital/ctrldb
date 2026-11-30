@@ -18,8 +18,8 @@ type approvedDeploymentLockGate struct {
 	original controlBucketSubmission
 }
 
-func newApprovedDeploymentLockStore(s approvedDeploymentStorage, runtime sdkRuntime) (*deploymentLockStore, *approvedDeploymentLockGate, error) {
-	if s.gate == nil || s.gate.read == nil || !runtime.matches(s.gate.read.boundary) || len(s.JSON()) == 0 {
+func newApprovedDeploymentLockStore(s approvedDeploymentStorage) (*deploymentLockStore, *approvedDeploymentLockGate, error) {
+	if s.gate == nil || s.gate.read == nil || len(s.JSON()) == 0 {
 		return nil, nil, errDeploymentLockInsert
 	}
 	g := s.gate
@@ -37,7 +37,7 @@ func newApprovedDeploymentLockStore(s approvedDeploymentStorage, runtime sdkRunt
 		return nil, nil, errDeploymentLockInsert
 	}
 	gate := &approvedDeploymentLockGate{storage: s, original: original}
-	store, err := newDeploymentLockStore(g.read, runtime, g.approval, g.journal.directory, gate)
+	store, err := newDeploymentLockStore(g.read, g.approval, g.journal.directory, gate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -187,14 +187,14 @@ type approvedDeploymentOwnership struct {
 	binding *control.DeploymentOwnership
 }
 
-func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentStorage, runtime sdkRuntime, holder control.BootstrapHolderV1, version string) (*approvedDeploymentOwnership, error) {
+func acquireApprovedStorageOwnership(ctx context.Context, s approvedDeploymentStorage, holder control.BootstrapHolderV1, version string) (*approvedDeploymentOwnership, error) {
 	if s.gate == nil {
 		return nil, errDeploymentLockInsert
 	}
 	if _, err := s.gate.refreshPrices(ctx, s.gate.approval, false); err != nil {
 		return nil, err
 	}
-	store, gate, err := newApprovedDeploymentLockStore(s, runtime)
+	store, gate, err := newApprovedDeploymentLockStore(s)
 	if err != nil {
 		return nil, err
 	}

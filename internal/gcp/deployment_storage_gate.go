@@ -20,7 +20,7 @@ var errDeploymentBackupPermissions = errors.New("deployment prerequisite failed:
 // Check this prerequisite before creating even the bootstrap buckets. Project
 // Owner does not itself grant deny-policy creation. The later per-operation
 // checks remain necessary because permissions can change during provisioning.
-func (g *approvedDeploymentStorageGate) verifyBackupPermissions(ctx context.Context, runtime sdkRuntime) error {
+func (g *approvedDeploymentStorageGate) verifyBackupPermissions(ctx context.Context) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	fail := func() error { g.failed = true; return errDeploymentBackupPermissions }
@@ -28,7 +28,7 @@ func (g *approvedDeploymentStorageGate) verifyBackupPermissions(ctx context.Cont
 		return fail()
 	}
 	scope := g.approval.Scope()
-	common, _, err := g.read.readSDKIdentity(ctx, runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := g.read.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != g.guard.ProjectNumber {
 		return fail()
 	}
@@ -231,27 +231,27 @@ type approvedDeploymentStorage struct {
 // controllers. Later provisioning/lease stages must be connected before any
 // public apply command can call this. No test or CLI can supply a permissive
 // replacement gate through this path.
-func createApprovedDeploymentStorage(ctx context.Context, c *ReadClient, runtime sdkRuntime, a control.DeploymentApproval, parts DeploymentCostComponents, seconds int64, directory control.StateDirectory, holder control.BootstrapHolderV1) (approvedDeploymentStorage, error) {
+func createApprovedDeploymentStorage(ctx context.Context, c *ReadClient, a control.DeploymentApproval, parts DeploymentCostComponents, seconds int64, directory control.StateDirectory, holder control.BootstrapHolderV1) (approvedDeploymentStorage, error) {
 	fail := func() (approvedDeploymentStorage, error) {
 		return approvedDeploymentStorage{}, errAuditBucketInsert
 	}
 	// Every apply starts here; it reuses recent identity checks from now on.
 	c.reuseIdentities()
-	if ctx == nil || ctx.Err() != nil || c == nil || !runtime.matches(c.boundary) {
+	if ctx == nil || ctx.Err() != nil || c == nil {
 		return fail()
 	}
 	gate, err := newApprovedDeploymentStorageGate(c, a, parts, seconds, directory)
 	if err != nil {
 		return fail()
 	}
-	if err := gate.verifyBackupPermissions(ctx, runtime); err != nil {
+	if err := gate.verifyBackupPermissions(ctx); err != nil {
 		return approvedDeploymentStorage{}, err
 	}
-	audit, err := newDeploymentAuditBucketProvider(c, runtime, gate)
+	audit, err := newDeploymentAuditBucketProvider(c, gate)
 	if err != nil {
 		return fail()
 	}
-	election, err := newDeploymentAuditOwnerProvider(c, runtime, gate)
+	election, err := newDeploymentAuditOwnerProvider(c, gate)
 	if err != nil {
 		return fail()
 	}

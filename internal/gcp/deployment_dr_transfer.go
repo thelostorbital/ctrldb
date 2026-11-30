@@ -318,7 +318,7 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 		return result, errDeploymentDRTransfer
 	}
 	p.stage = "DR copy identity and permissions"
-	common, _, err := c.readSDKIdentity(ctx, p.owner.store.runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != g.guard.ProjectNumber {
 		return result, errDeploymentDRTransfer
 	}
@@ -339,7 +339,7 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 		read: func(t drTransferReadTarget) (json.RawMessage, error) {
 			t.Account, t.Project, t.ProjectNumber = scope.Account, scope.Project, common.projectNumber
 			request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: 4 << 20, StderrLimitBytes: readStderrLimit}
-			out, err := c.readDRTransfer(ctx, request, p.owner.store.runtime, t)
+			out, err := c.readDRTransfer(ctx, request, t)
 			if err != nil {
 				return nil, errDeploymentDRTransfer
 			}
@@ -365,7 +365,7 @@ func (r *approvedDeploymentPrerequisites) createDRTransfer(ctx context.Context) 
 				return nil, errDeploymentDRTransfer
 			}
 			p.stage = name + " single dispatch"
-			raw, err := c.mutateDRTransfer(ctx, p.owner.store.runtime, target)
+			raw, err := c.mutateDRTransfer(ctx, target)
 			if recordErr := g.journal.write(name+"-result", struct {
 				Response  json.RawMessage
 				Succeeded bool

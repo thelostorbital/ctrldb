@@ -262,18 +262,14 @@ func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (
 	if err != nil {
 		return fail()
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return fail()
-	}
 	scope := r.status.verify.approval.Scope()
-	common, _, err := c.readSDKIdentity(ctx, runtime, commandContext{account: scope.Account, project: scope.Project})
+	common, err := c.readSDKIdentity(ctx, commandContext{account: scope.Account, project: scope.Project})
 	if err != nil || common.projectNumber != r.status.verify.number {
 		return fail()
 	}
 	var snapshots [2]retentionStorage
 	for i, t := range r.targets {
-		snapshots[i], err = c.readRetentionStorage(ctx, runtime, t)
+		snapshots[i], err = c.readRetentionStorage(ctx, t)
 		if err != nil {
 			return fail()
 		}
@@ -281,7 +277,7 @@ func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (
 	at := c.clock().UTC()
 	snapshot, unknown, err := classifyRetentionObjects(snapshots[0], r.prefix, r.replica, r.member, at, func(obj retentionObject) ([]byte, error) {
 		created, _ := retentionTime(obj.TimeCreated)
-		return c.readRestoreObject(ctx, runtime, scope.Account, scope.Project, r.targets[0].Bucket, r.prefix+"/", RestoreObject{Bucket: r.targets[0].Bucket, Name: obj.Name, Size: obj.Size, CRC32C: obj.CRC32C, Generation: obj.Generation, TimeCreated: created})
+		return c.readRestoreObject(ctx, scope.Account, scope.Project, r.targets[0].Bucket, r.prefix+"/", RestoreObject{Bucket: r.targets[0].Bucket, Name: obj.Name, Size: obj.Size, CRC32C: obj.CRC32C, Generation: obj.Generation, TimeCreated: created})
 	})
 	if err != nil {
 		return fail()
@@ -318,12 +314,12 @@ func (c *ReadClient) PreviewRetention(ctx context.Context, o RetentionOptions) (
 		report.Buckets = append(report.Buckets, summary)
 	}
 	for i, t := range r.targets {
-		after, err := c.readRetentionStorage(ctx, runtime, t)
+		after, err := c.readRetentionStorage(ctx, t)
 		if err != nil || !sameRetentionStorage(snapshots[i], after) {
 			return fail()
 		}
 	}
-	common, _, err = c.readSDKIdentity(ctx, runtime, common)
+	common, err = c.readSDKIdentity(ctx, common)
 	now := c.clock().UTC()
 	if err != nil || common.projectNumber != r.status.verify.number || ctx.Err() != nil || now.Before(started) || !now.Before(until) || !r.status.unchanged(o.Directory) {
 		return fail()

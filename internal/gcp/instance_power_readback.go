@@ -162,7 +162,7 @@ func (c *ReadClient) observeOriginalInstancePowerState(ctx context.Context, expe
 		previous = now
 		return ok
 	}
-	common, _, err := c.readIdentity(reads, commandContext{account: target.Account, project: target.Project, zone: target.Zone})
+	common, err := c.readIdentity(reads, commandContext{account: target.Account, project: target.Project, zone: target.Zone})
 	if err != nil || common.projectNumber != projectNumber || !current() {
 		return fail()
 	}

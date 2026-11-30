@@ -95,7 +95,7 @@ func (c *ReadClient) ObserveOSLoginProfile(ctx context.Context, account, project
 	until := start.Add(ttl)
 	ctx, cancel := context.WithTimeout(ctx, ttl)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: project})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: project})
 	if err != nil {
 		return OSLoginIdentity{}, err
 	}

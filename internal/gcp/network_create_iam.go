@@ -80,7 +80,7 @@ func (c *ReadClient) readNetworkCreateIAM(ctx context.Context, common commandCon
 		}
 		result = got
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil {
 		return diskLabelIAMWire{}, err
 	}

@@ -67,7 +67,7 @@ func newLockJournalFixture(t *testing.T, mode string) lockJournalFixture {
 }
 
 func (f lockJournalFixture) execute(ctx context.Context) ([]byte, control.ObjectDescriptor, error) {
-	return f.journal.execute(ctx, f.transport, sdkRuntime{}, func() time.Time { return f.now })
+	return f.journal.execute(ctx, f.transport, func() time.Time { return f.now })
 }
 
 func TestDeploymentLockJournalPersistsOriginalSubmissionOnce(t *testing.T) {
@@ -185,7 +185,7 @@ func TestDeploymentLockJournalPreservesAmbiguityBeforeInterpretation(t *testing.
 				return f.now
 			}
 			go func() {
-				raw, d, err := f.journal.execute(ctx, f.transport, sdkRuntime{}, clock)
+				raw, d, err := f.journal.execute(ctx, f.transport, clock)
 				done <- result{raw, d, err}
 			}()
 			if mode == "cancel" {

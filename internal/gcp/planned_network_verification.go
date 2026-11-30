@@ -58,7 +58,7 @@ func (c *ReadClient) waitOriginalNetworkOperation(ctx context.Context, submissio
 	if previous.Before(submission.receivedAt) || !previous.Before(until) {
 		return fail()
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: submission.target.Account, project: submission.target.Project})
 	if err != nil || common.projectNumber != projectNumber {
 		return fail()
 	}

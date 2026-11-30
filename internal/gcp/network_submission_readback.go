@@ -133,7 +133,7 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 		previous = now
 		return true
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: s.target.Account, project: s.target.Project})
 	if err != nil || !fresh() {
 		return fail()
 	}
@@ -189,7 +189,7 @@ func (c *ReadClient) observeSubmittedNetwork(ctx context.Context, s networkSubmi
 	if err != nil || !bytes.Equal(after, op) {
 		return fail()
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil || final != common || !fresh() {
 		return fail()
 	}

@@ -63,7 +63,7 @@ func (c *ReadClient) ObservePlannedNetworkAbsence(ctx context.Context, plan prov
 	defer cancel()
 	// Each absence pass and the final identity check must observe fresh state.
 	ctx = withFreshReads(ctx)
-	common, _, err := c.readIdentity(ctx, commandContext{account: review.Account, project: request.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: review.Account, project: request.Project})
 	if err != nil {
 		return PlannedNetworkAbsence{}, err
 	}
@@ -82,7 +82,7 @@ func (c *ReadClient) ObservePlannedNetworkAbsence(ctx context.Context, plan prov
 		}
 		previous = now
 	}
-	current, _, err := c.readIdentity(ctx, common)
+	current, err := c.readIdentity(ctx, common)
 	if err != nil {
 		return PlannedNetworkAbsence{}, err
 	}

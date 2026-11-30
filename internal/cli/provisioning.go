@@ -92,7 +92,7 @@ func (run *invocation) provisioning(args []string) int {
 	path := set.String("manifest", "", "single-node deployment manifest")
 	account := set.String("account", "", "explicit authenticated account")
 	executable := set.String("gcloud", "", "absolute gcloud executable path")
-	asJSON := set.Bool("json", false, "emit scoped ProvisioningInventoryV1 JSON")
+	asJSON := set.Bool("json", false, "emit scoped ProvisioningInventoryV2 JSON")
 	var planOutput string
 	var executorFlags hostExecutorFlags
 	if args[0] == "plan" {
@@ -197,7 +197,6 @@ func (run *invocation) provisioning(args []string) int {
 		return run.writeJSON(struct {
 			Schema         string                     `json:"schema"`
 			ManifestSHA256 string                     `json:"manifestSha256"`
-			GcloudVersion  string                     `json:"gcloudVersion"`
 			Project        string                     `json:"project"`
 			Region         string                     `json:"region"`
 			Zone           string                     `json:"zone"`
@@ -207,12 +206,12 @@ func (run *invocation) provisioning(args []string) int {
 			Scope          []observation.ResourceKind `json:"scope"`
 			Resources      []observation.Resource     `json:"resources"`
 			APIs           []observation.APIService   `json:"apis"`
-		}{observation.ProvisioningInventorySchema, target.Revision(), observed.GcloudVersion(), observed.Project(), observed.Region(), observed.Zone(), observed.ObservedAt(), observed.ValidUntil(), observed.Revision(), observation.ProvisioningResourceKinds(), observed.Resources(), observed.APIs()})
+		}{observation.ProvisioningInventorySchema, target.Revision(), observed.Project(), observed.Region(), observed.Zone(), observed.ObservedAt(), observed.ValidUntil(), observed.Revision(), observation.ProvisioningResourceKinds(), observed.Resources(), observed.APIs()})
 	}
 	if args[0] == "inventory" {
 		run.printInventory(observed)
 		return ExitOK
 	}
-	run.outputf("observed %d resources across %d inventory kinds in %s with Cloud SDK %s; valid until %s; readiness and mutation permission remain unverified", len(observed.Resources()), len(observation.ProvisioningResourceKinds()), observed.Project(), observed.GcloudVersion(), observed.ValidUntil().Format(time.RFC3339))
+	run.outputf("observed %d resources across %d inventory kinds in %s; valid until %s; readiness and mutation permission remain unverified", len(observed.Resources()), len(observation.ProvisioningResourceKinds()), observed.Project(), observed.ValidUntil().Format(time.RFC3339))
 	return ExitOK
 }

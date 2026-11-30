@@ -121,10 +121,6 @@ func (c *ReadClient) readHostInspectionLogin(ctx context.Context, h *hostInspect
 	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || ctx == nil || ctx.Err() != nil || !hostInspectionApprovalMatches(h, a, c.clock().UTC()) {
 		return hostInspectionLoginAdmission{}, errHostInspectionLogin
 	}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return hostInspectionLoginAdmission{}, err
-	}
 	s := h.source
 	common := commandContext{account: s.inputs.Account, project: s.inputs.Project, projectNumber: s.number, zone: s.host.Zone}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
@@ -132,7 +128,7 @@ func (c *ReadClient) readHostInspectionLogin(ctx context.Context, h *hostInspect
 	return observeHostInspectionLogin(withFreshReads(ctx), h, a, c.clock, min(c.evidenceTTL, time.Minute), growthLoginReads{
 		identity: func(ctx context.Context) (string, error) {
 			// Signing admission must not reuse a snapshot from earlier reads.
-			identity, _, err := c.readSDKIdentity(withFreshReads(ctx), runtime, common)
+			identity, err := c.readSDKIdentity(withFreshReads(ctx), common)
 			return identity.projectNumber, err
 		},
 		instance: func(ctx context.Context) ([]byte, error) {
@@ -142,7 +138,7 @@ func (c *ReadClient) readHostInspectionLogin(ctx context.Context, h *hostInspect
 			// Never reuse earlier IAM evaluations for signing admission.
 			var raw runner.Result
 			var err error
-			reader := backupAccessReader{client: c, request: request, runtime: runtime}
+			reader := backupAccessReader{client: c, request: request}
 			raw, err = reader.googleContextIAM(ctx, t)
 
 			if err != nil || raw.Stderr.String() != "" || ctx.Err() != nil {

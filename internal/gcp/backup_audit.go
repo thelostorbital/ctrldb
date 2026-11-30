@@ -237,7 +237,7 @@ func (client *ReadClient) ObserveBackupAudit(ctx context.Context, account string
 	ctx, cancel := context.WithTimeout(ctx, client.evidenceTTL)
 	defer cancel()
 	c := r.Configuration
-	common, _, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project(), region: c.Region(), zone: c.Zone()})
+	common, err := client.readIdentity(ctx, commandContext{account: account, project: c.Project(), region: c.Region(), zone: c.Zone()})
 	if err != nil || common.projectNumber != r.ProjectNumber {
 		return BackupAuditObservation{}, errBackupDeny
 	}

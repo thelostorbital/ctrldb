@@ -92,7 +92,7 @@ func (c *ReadClient) readDiskLabelIAM(ctx context.Context, common commandContext
 		}
 		result = got
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	if err != nil {
 		return diskLabelIAMWire{}, err
 	}

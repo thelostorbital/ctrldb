@@ -315,7 +315,7 @@ func TestGoogleIdentitySnapshotPreservesEvidenceAndReuse(t *testing.T) {
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
 	check := func(ctx context.Context) {
 		t.Helper()
-		got, version, err := c.readSDKIdentity(ctx, runtime, common)
+		got, err := c.readSDKIdentity(ctx, common)
 		if err != nil || got != common || version != runtime.version {
 			t.Fatalf("canonical identity rejected: %v", err)
 		}
@@ -341,7 +341,7 @@ func TestGoogleIdentitySnapshotPreservesEvidenceAndReuse(t *testing.T) {
 		t.Fatal("identity survived relevant mutation")
 	}
 	common.projectNumber = "987654321"
-	if _, _, err := c.readSDKIdentity(withFreshReads(context.Background()), runtime, common); err == nil {
+	if _, err := c.readSDKIdentity(withFreshReads(context.Background()), common); err == nil {
 		t.Fatal("changed project incarnation accepted")
 	}
 }
@@ -352,7 +352,7 @@ func TestGoogleIdentitySnapshotNeverFallsBackAfterFailure(t *testing.T) {
 	c.reuseIdentities()
 	target := sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"}
 	for range 2 {
-		if _, err := c.identitySnapshot(context.Background(), runtime, target); err == nil {
+		if _, err := c.identitySnapshot(context.Background(), target); err == nil {
 			t.Fatal("failed identity read accepted")
 		}
 	}
@@ -413,7 +413,7 @@ func TestGoogleIdentitySnapshotRejectsReplacedRuntimeBeforeAPI(t *testing.T) {
 	if err := os.Rename(replacement, runtime.python); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.googleIdentitySnapshot(context.Background(), runtime, sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"}); err == nil {
+	if _, err := c.googleIdentitySnapshot(context.Background(), sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"}); err == nil {
 		t.Fatal("replaced SDK runtime accepted")
 	}
 	if *counts != [3]int{} {
@@ -425,7 +425,7 @@ func TestGoogleIdentityReadClientUsesSelectedGoBoundary(t *testing.T) {
 	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _, sdk := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project"}
-	got, version, err := c.readIdentity(context.Background(), common)
+	got, err := c.readIdentity(context.Background(), common)
 	if err != nil || got.projectNumber != "123456789" || version != "586.0.0" {
 		t.Fatalf("read client identity: %v", err)
 	}
@@ -443,7 +443,7 @@ func TestGoogleIdentitySnapshotRejectsUnsupportedSDKVersionDrift(t *testing.T) {
 	c, runtime, sdk := googleSnapshotClientFixture(t, r)
 	info, _ := json.Marshal(map[string]any{"basic": map[string]string{"python_location": runtime.python, "version": "1.0.0"}, "installation": map[string]string{"sdk_root": runtime.root}})
 	scriptResponse(t, sdk, "info", string(info), 0)
-	if _, err := c.googleIdentitySnapshot(context.Background(), runtime, sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"}); err == nil {
+	if _, err := c.googleIdentitySnapshot(context.Background(), sdkIdentitySnapshotTarget{Account: "operator@example.com", Project: "example-project"}); err == nil {
 		t.Fatal("unsupported updated SDK accepted")
 	}
 	if *counts != [3]int{} {

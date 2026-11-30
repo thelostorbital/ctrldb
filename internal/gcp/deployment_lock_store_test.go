@@ -112,7 +112,7 @@ func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Du
 		mode = "absent"
 	}
 	c, runtime, a, access, sdk := currentDeploymentLockFixture(t, mode)
-	baseline, err := c.observeDeploymentLock(context.Background(), runtime, a, access)
+	baseline, err := c.observeDeploymentLock(context.Background(), a, access)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func newDeploymentStoreFixture(t *testing.T, absent bool, recordDelay ...time.Du
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := newDeploymentLockStore(c, runtime, a, directory, gate)
+	store, err := newDeploymentLockStore(c, a, directory, gate)
 	if err != nil {
 		t.Fatal(err)
 	}

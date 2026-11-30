@@ -254,7 +254,7 @@ func (c *ReadClient) ObserveApplicationSecretState(ctx context.Context, account 
 		last = now
 		return ok
 	}
-	common, _, err := c.readIdentity(ctx, commandContext{account: account, project: desired.Project()})
+	common, err := c.readIdentity(ctx, commandContext{account: account, project: desired.Project()})
 	if err != nil || !current() {
 		return fail()
 	}
@@ -305,7 +305,7 @@ func (c *ReadClient) ObserveApplicationSecretState(ctx context.Context, account 
 	if !readRole() {
 		return fail()
 	}
-	after, _, err := c.readIdentity(ctx, commandContext{account: account, project: desired.Project()})
+	after, err := c.readIdentity(ctx, commandContext{account: account, project: desired.Project()})
 	if err != nil || after.projectNumber != common.projectNumber || !current() {
 		return fail()
 	}

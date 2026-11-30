@@ -232,12 +232,12 @@ func (r *googleIdentityReader) drTransferMutation(ctx context.Context, t drTrans
 
 // readDRTransfer and mutateDRTransfer choose the official clients under
 // explicit ADC and the legacy programs otherwise.
-func (c *ReadClient) readDRTransfer(ctx context.Context, request runner.Request, runtime sdkRuntime, t drTransferReadTarget) ([]byte, error) {
+func (c *ReadClient) readDRTransfer(ctx context.Context, request runner.Request, t drTransferReadTarget) ([]byte, error) {
 	return c.googleIdentity.drTransferRead(ctx, t)
 
 }
 
-func (c *ReadClient) mutateDRTransfer(ctx context.Context, runtime sdkRuntime, t drTransferWriteTarget) ([]byte, error) {
+func (c *ReadClient) mutateDRTransfer(ctx context.Context, t drTransferWriteTarget) ([]byte, error) {
 	raw, err := c.googleIdentity.drTransferMutation(ctx, t)
 	if err != nil {
 		return raw, errDeploymentDRTransfer

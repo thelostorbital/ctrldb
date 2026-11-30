@@ -64,7 +64,7 @@ func (c *ReadClient) observeMonitoringChannels(ctx context.Context, target monit
 	until := started.Add(c.evidenceTTL)
 	ctx, cancel := context.WithTimeout(ctx, c.evidenceTTL)
 	defer cancel()
-	common, _, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
+	common, err := c.readIdentity(ctx, commandContext{account: target.Account, project: target.Project})
 	if err != nil || common.projectNumber != target.ProjectNumber {
 		return fail()
 	}
@@ -92,7 +92,7 @@ func (c *ReadClient) observeMonitoringChannels(ctx context.Context, target monit
 			return fail()
 		}
 	}
-	final, _, err := c.readIdentity(ctx, common)
+	final, err := c.readIdentity(ctx, common)
 	ended := c.clock().UTC()
 	if err != nil || final != common || ctx.Err() != nil || ended.Before(previous) || !ended.Before(until) {
 		return fail()

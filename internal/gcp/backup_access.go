@@ -123,13 +123,12 @@ func backupAccessProbes(account string, r BackupConfigurationRequest) ([]backupA
 	return probes, nil
 }
 
-// The shared reader pins one SDK runtime for the whole closed permission matrix.
+// The shared reader serves the whole closed permission matrix.
 // Callers bracket it with fresh identity/configuration reads and their original
 // deadline. It does not create resources or read secret/object payloads.
 type backupAccessReader struct {
 	client  *ReadClient
 	common  commandContext
-	runtime sdkRuntime
 	request runner.Request
 }
 
@@ -138,11 +137,7 @@ func (c *ReadClient) prepareBackupAccessReader(ctx context.Context, common comma
 		return backupAccessReader{}, errBackupDeny
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return backupAccessReader{}, errBackupDeny
-	}
-	return backupAccessReader{c, common, runtime, request}, nil
+	return backupAccessReader{c, common, request}, nil
 }
 func (r backupAccessReader) readDecisionWire(ctx context.Context, probe backupAccessProbe) (diskLabelIAMWire, error) {
 	if r.client == nil || ctx == nil || ctx.Err() != nil {

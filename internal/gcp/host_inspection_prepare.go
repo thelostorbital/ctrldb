@@ -118,15 +118,11 @@ func (c *ReadClient) PrepareOriginalVMMaintenanceReview(ctx context.Context, o O
 		return result, err
 	}
 	c.reuseIdentities()
-	runtime, err := c.sdkRuntime(ctx)
-	if err != nil {
-		return result, err
-	}
 	storage, err := openReleasedDeploymentStorage(c, a, o.Directory)
 	if err != nil {
 		return result, err
 	}
-	owned, err := acquireReleasedDeploymentOwnership(ctx, storage, runtime, o.Holder, o.Version)
+	owned, err := acquireReleasedDeploymentOwnership(ctx, storage, o.Holder, o.Version)
 	if err != nil {
 		return result, err
 	}

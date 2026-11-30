@@ -20,8 +20,8 @@ import (
 	secretmanager "google.golang.org/api/secretmanager/v1"
 )
 
-func (c *ReadClient) readTeardownSecret(ctx context.Context, runtime sdkRuntime, target teardownTarget) (teardownObservation, error) {
-	if c == nil || c.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !runtime.matches(c.boundary) || !validGoogleTeardownSecretTarget(target) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
+func (c *ReadClient) readTeardownSecret(ctx context.Context, target teardownTarget) (teardownObservation, error) {
+	if c == nil || c.googleIdentity == nil || ctx == nil || ctx.Err() != nil || !validGoogleTeardownSecretTarget(target) || c.commandTimeout <= 0 || c.commandTimeout > readTimeout {
 		return teardownObservation{}, errTeardown
 	}
 	request := runner.Request{Executable: c.executable, Environment: append([]runner.EnvironmentVariable(nil), c.environment...), Timeout: c.commandTimeout, StdoutLimitBytes: readStdoutLimit, StderrLimitBytes: readStderrLimit}

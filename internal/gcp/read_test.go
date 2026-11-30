@@ -592,9 +592,6 @@ func readHelperResponseLogged(config string, args []string, record bool) (string
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
-	if scenario == "timeout" && key == "version" {
-		time.Sleep(time.Second)
-	}
 	if scenario == "missing-page" && key == "compute regions list" {
 		return "", "", 18
 	}

@@ -1378,6 +1378,17 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	e.mu.Lock()
 	e.requests = append(e.requests, r.Clone(r.Context()))
 	e.mu.Unlock()
+	if filepath.Base(e.config) == "timeout" {
+		// A stalled provider: no answer arrives before the caller's bound
+		// ends. Production must report the expiry as a process failure.
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(time.Minute):
+			e.t.Errorf("stalled provider request carried no deadline: %s %s%s", r.Method, r.URL.Host, r.URL.Path)
+			return nil, errors.New("stalled provider request carried no deadline")
+		}
+	}
 	if p := e.lockFixture(); p != nil {
 		if status, body, ok := p.serve(r); ok {
 			if status == 200 {

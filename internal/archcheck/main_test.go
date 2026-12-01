@@ -55,6 +55,8 @@ func TestFindArchitectureViolations(t *testing.T) {
 		{name: "host volume unsafe outside XFS file", filename: "internal/hostvolumeprep/volume_linux.go", source: "package hostvolumeprep\nimport \"unsafe\"\nvar _ = unsafe.Sizeof(0)\n", want: 2},
 		{name: "host volume unsafe other selector", filename: "internal/hostvolumeprep/xfs_linux.go", source: "package hostvolumeprep\nimport \"unsafe\"\nvar _ = unsafe.Sizeof(0)\n", want: 1},
 		{name: "host volume unix in another file", filename: "internal/hostvolumeprep/helper_linux.go", source: "package hostvolumeprep\nimport \"golang.org/x/sys/unix\"\nvar _ = unix.Openat\n", want: 1},
+		{name: "host volume test uses unix", filename: "internal/hostvolumeprep/volume_linux_test.go", source: "package hostvolumeprep\nimport \"golang.org/x/sys/unix\"\nvar _ = unix.Mkdev\n", want: 0},
+		{name: "other test uses unix", filename: "internal/hostoperation/engine_test.go", source: "package hostoperation\nimport \"golang.org/x/sys/unix\"\nvar _ = unix.Mkdev\n", want: 1},
 		{name: "aliased host volume unix", filename: "internal/hostvolumeprep/volume_linux.go", source: "package hostvolumeprep\nimport sys \"golang.org/x/sys/unix\"\nvar _ = sys.Openat\n", want: 1},
 		{name: "raw syscall from metadata boundary", filename: "internal/hostfs/owner.go", source: "package hostfs\nimport \"golang.org/x/sys/unix\"\nvar _ = unix.Syscall\n", want: 1},
 		{name: "mutation from metadata boundary", filename: "internal/hostfs/owner.go", source: "package hostfs\nimport \"golang.org/x/sys/unix\"\nvar _ = unix.Fchmod\n", want: 1},

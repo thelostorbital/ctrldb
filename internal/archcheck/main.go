@@ -46,9 +46,12 @@ type sourcePolicy struct {
 	// allowlist. hostVolumeProcess (one file) may also run its fixed xfsprogs,
 	// udevadm and systemctl commands; allowXFSIoctl (one file) may use
 	// unsafe.Pointer for the two XFS ioctls. Owner decision 1 Dec 2026.
-	hostVolumeBoundary           bool
-	hostVolumeProcess            bool
-	allowXFSIoctl                bool
+	hostVolumeBoundary bool
+	hostVolumeProcess  bool
+	allowXFSIoctl      bool
+	// hostVolumeTest lets this package's tests use unix for real lock checks
+	// and synthetic Stat_t observations; they never format or mount.
+	hostVolumeTest               bool
 	allowRuntimeIntrospection    bool
 	allowSourceImporter          bool
 	allowTestInfrastructure      bool
@@ -1098,6 +1101,7 @@ func policyForSource(relativePath string) sourcePolicy {
 		hostVolumeBoundary:           hostVolumeBoundaryFiles[normalized],
 		hostVolumeProcess:            normalized == "internal/hostvolumeprep/volume_linux.go",
 		allowXFSIoctl:                normalized == "internal/hostvolumeprep/xfs_linux.go",
+		hostVolumeTest:               isTest && strings.HasPrefix(normalized, "internal/hostvolumeprep/"),
 		allowRuntimeIntrospection:    isTest,
 		allowSourceImporter:          normalized == "internal/archcheck/main.go",
 		allowTestInfrastructure:      isTest,
@@ -1213,7 +1217,7 @@ func forbiddenProcessImportMessage(importPath string, policy sourcePolicy) (stri
 	if policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall") {
 		return "", false
 	}
-	if (policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary || policy.hostVolumeBoundary) && importPath == "golang.org/x/sys/unix" {
+	if (policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary || policy.hostVolumeBoundary || policy.hostVolumeTest) && importPath == "golang.org/x/sys/unix" {
 		return "", false
 	}
 	if policy.hostVolumeProcess && (importPath == "os/exec" || importPath == "syscall") {

@@ -13,8 +13,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
-const provisionedIdentityFields = "--format=json(" + googleDeploymentIdentityProjection + ")"
-
 func (p *approvedPrivateNetwork) identityDependenciesUncached(ctx context.Context, kind string) ([]byte, error) {
 	if len(p.identityAddress.JSON()) == 0 || len(p.addressOperation) == 0 {
 		return nil, errIdentityInsert

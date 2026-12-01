@@ -192,7 +192,7 @@ type googleFirewallWorkloadsHTTP struct {
 }
 
 func (t *googleFirewallWorkloadsHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google firewall workload inventory transport rejected")
+	invalid := errors.New("google firewall workload inventory transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/aggregated/instances" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
 		return nil, invalid
@@ -215,7 +215,7 @@ func (t *googleFirewallWorkloadsHTTP) RoundTrip(request *http.Request) (*http.Re
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}

@@ -40,7 +40,7 @@ func TestInitializationFailureBeforeDisconnectIsPreserved(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			defer server.Close()
+			defer func() { _ = server.Close() }()
 			if _, err := readControllerFrame(server); err != nil {
 				return
 			}
@@ -87,8 +87,8 @@ func TestInitializationFailureReportRejectsUnboundOrUnrecognizedData(t *testing.
 func TestInitializationFailureSenderUsesOriginalClaimAndBoundedStage(t *testing.T) {
 	claim, _ := controllerClaimFixture(t)
 	server, client := net.Pipe()
-	defer server.Close()
-	defer client.Close()
+	defer func() { _ = server.Close() }()
+	defer func() { _ = client.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	channel := &ControllerChannel{ctx: ctx, cancel: cancel, conn: server, claim: claim}

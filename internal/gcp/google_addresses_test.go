@@ -276,7 +276,7 @@ func TestGoogleAddressesCapabilityAndAggregateBound(t *testing.T) {
 	if err != nil {
 		t.Fatal("first bounded address page failed")
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response, err = transport.RoundTrip(req); err == nil || response != nil || calls != 2 {
 		t.Fatal("address aggregate byte bound reset")
 	}

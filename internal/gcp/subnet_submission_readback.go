@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-const submittedSubnetFields = "id,name,selfLink,region,network,creationTimestamp,description,ipCidrRange,privateIpGoogleAccess,purpose,stackType,enableFlowLogs,logConfig.enable,secondaryIpRanges,privateIpv6GoogleAccess,ipv6CidrRange,internalIpv6Prefix,externalIpv6Prefix,ipv6AccessType,reservedInternalRange,allowSubnetCidrRoutesOverlap"
 const submittedSubnetParentFields = "id,name,selfLink,creationTimestamp"
 
 type subnetSubmissionReadback struct {

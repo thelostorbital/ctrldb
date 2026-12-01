@@ -40,8 +40,6 @@ type projectBootWire struct {
 	} `json:"commonInstanceMetadata"`
 }
 
-const projectBootProjection = "--format=json(id,name,commonInstanceMetadata.fingerprint,commonInstanceMetadata.items.key)"
-
 var metadataFingerprintPattern = regexp.MustCompile(`^[A-Za-z0-9+/_=-]{1,256}$`)
 
 func parseProjectBootMetadata(raw []byte, project string) ([]byte, error) {

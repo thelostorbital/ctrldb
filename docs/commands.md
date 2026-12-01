@@ -253,15 +253,14 @@ It does not read secret payloads. Authentication and configuration safeguards
 are the same as for harness discovery; global account/project settings are not
 changed.
 
-The `ProvisioningInventoryV2` output explicitly lists its resource-kind scope, and binds its revision to the complete
-manifest hash. Every required source must
+The `ProvisioningInventoryV2` output explicitly lists its resource-kind scope,
+and binds its revision to the complete manifest hash. Every required source must
 succeed; partial reads, expired observations, and foreign target evidence fail
 without a successful inventory. The reader does not query deferred
-Run/Scheduler,
-snapshot or resource-policy inventories. It includes project custom roles,
-including soft-deleted roles, to detect escrow-writer name collisions. API
-states
-cover inventory services, not the full deployment API enablement plan.
+Run/Scheduler, snapshot or resource-policy inventories. It includes project
+custom roles, including soft-deleted roles, to detect escrow-writer name
+collisions. API states cover inventory services, not the full deployment API
+enablement plan.
 
 This evidence does not establish software compatibility, creation permission,
 database health, safe deletion ownership, or global bucket-name availability.
@@ -694,16 +693,16 @@ Keep real inventory output private. Ctrl-C cancels active provider reads and
 stops any local `gcloud` process it started.
 
 With `CTRLDB_PROVIDER_TRACE=<new file>` set, each traced call (listed below)
-appends one JSON line to that file (created with mode 0600 when absent; an existing file
-must be a private regular file, not a symlink, and is appended to so plan,
-cost, approval and apply share it): command,
-path (`process` or `google-client`), start time, duration, exit status,
-failure kind, redacted stderr and the output digest and length. Only the local
-`gcloud info` pin checks of commands that open an IAP tunnel and the official-client region, zone, machine-type and
-enabled-service reads are traced; other API calls and the IAP tunnel write no
-trace line. Output bytes are kept only for the region, zone and machine-type
-reads. The account is replaced with `<account>`. The trace is forensic only
-and never changes a call's outcome.
+appends one JSON line to that file (created with mode 0600 when absent; an
+existing file must be a private regular file, not a symlink, and is appended to
+so plan, cost, approval and apply share it): command, path (`process` or
+`google-client`), start time, duration, exit status, failure kind, redacted
+stderr and the output digest and length. Only the local `gcloud info` pin checks
+of commands that open an IAP tunnel and the official-client region, zone,
+machine-type and enabled-service reads are traced; other API calls and the IAP
+tunnel write no trace line. Output bytes are kept only for the region, zone and
+machine-type reads. The account is replaced with `<account>`. The trace is
+forensic only and never changes a call's outcome.
 
 Bucket inventory includes the provider generation as an exact decimal
 `immutableId`. A same-name bucket with a different generation changes the

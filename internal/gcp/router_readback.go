@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-const provisionedRouterFields = "id,name,selfLink,creationTimestamp,region,network,description,nats,interfaces,bgpPeers,bgp,encryptedInterconnectRouter,nccGateway,md5AuthenticationKeys[].name"
-
 type provisionedRouterReadback struct {
 	ID          string                     `json:"id"`
 	Name        string                     `json:"name"`

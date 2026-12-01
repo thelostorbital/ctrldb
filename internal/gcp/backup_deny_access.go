@@ -41,27 +41,3 @@ type backupDenyRuleExplanation struct {
 	Condition            string                    `json:"condition"`
 	ConditionExplanation backupConditionEvaluation `json:"conditionExplanation"`
 }
-type backupDenyAccessWire struct {
-	Evaluation json.RawMessage           `json:"evaluation"`
-	Resource   string                    `json:"resource"`
-	Policy     json.RawMessage           `json:"policy"`
-	PolicyDeny string                    `json:"policyDeny"`
-	RuleIndex  int                       `json:"ruleIndex"`
-	Rule       backupDenyRuleExplanation `json:"rule"`
-}
-
-// A positive proof for one exact rendered backup deny rule. The simulator's
-// original decision is retained separately, including an unknown tag result.
-// This is not a general CEL evaluator, a grant proof or a live access probe.
-// Other deny rules cannot cancel a matching deny rule; no absent allow grant or
-// boundary restriction is used as a substitute for this positive policy proof.
-// https://docs.cloud.google.com/iam/docs/deny-overview
-// https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access
-// https://docs.cloud.google.com/storage/docs/tags-and-labels
-type backupTagBoundDeny struct {
-	Source         string
-	Policy         BackupDenyObservation
-	RuleIndex      int
-	ConditionValue bool
-	ProviderRule   backupDenyRuleExplanation
-}

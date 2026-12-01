@@ -66,8 +66,6 @@ func newGcloudStorageFake() *gcloudStorageFake {
 	return &gcloudStorageFake{globalTaken: map[string]bool{}, buckets: map[string]*fakeBucket{}, failNext: map[string]int{}}
 }
 
-func (*gcloudStorageFake) originalBucketResponseAvailable() bool { return true }
-
 func (fake *gcloudStorageFake) Run(_ context.Context, request runner.Request) (runner.Result, error) {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()

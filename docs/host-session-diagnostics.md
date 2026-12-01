@@ -6,8 +6,8 @@ recorded progress, provider trace and host receipts before planning a fresh
 attempt.
 
 An unsuccessful deployment host-session outcome includes optional diagnostic
-fields within `Progress`. They contain fixed local stage names, never provider errors, remote
-stderr, credentials or peer-controlled text:
+fields within `Progress`. They contain fixed local stage names, never provider
+errors, remote stderr, credentials or peer-controlled text:
 
 - `AdmissionFailure`: the initial admission check that failed.
 - `OwnershipFailure`: the ownership protocol stage that returned failure, such

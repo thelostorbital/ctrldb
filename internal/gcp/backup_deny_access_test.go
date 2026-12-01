@@ -4,13 +4,11 @@ package gcp
 
 import (
 	"encoding/json"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func backupDenyAccessFixture(t *testing.T, target sdkBackupDenyAccessTarget, request BackupDenyRequest, uid, evaluation string) string {
@@ -43,35 +41,6 @@ func backupDenyAccessFixture(t *testing.T, target sdkBackupDenyAccessTarget, req
 	output := map[string]any{"evaluation": json.RawMessage(evaluation), "resource": "//cloudresourcemanager.googleapis.com/projects/" + request.ProjectNumber, "policy": body, "policyDeny": d.Decision.Deny, "ruleIndex": index, "rule": map[string]any{
 		"deny": d.Decision.Deny, "permission": "PERMISSION_PATTERN_MATCHED", "principal": "MEMBERSHIP_MATCHED", "exceptionPermission": "PERMISSION_PATTERN_NOT_MATCHED", "exceptionPrincipal": "MEMBERSHIP_NOT_MATCHED", "condition": expression, "conditionExplanation": map[string]any{"evaluationStates": []any{map[string]any{"end": len(expression)}}}}}
 	return string(backupBucketJSON(t, output))
-}
-func backupDenyProofFixture(t *testing.T) (sdkBackupDenyAccessTarget, BackupDenyRequest, BackupDenyObservation, string, time.Time) {
-	t.Helper()
-	r, _, _ := backupBucketFixture(t, BackupHome)
-	scope, err := backupTarget(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bucket := "projects/_/buckets/" + scope.bucket
-	target := sdkBackupDenyAccessTarget{sdkIAMContextTarget: sdkIAMContextTarget{Account: "operator@example.invalid", Project: r.Configuration.Project(), ProjectNumber: r.ProjectNumber, Probe: IAMProbe{StepID: r.Class, Principal: "operator@example.invalid", Permission: "storage.objects.delete", FullResourceName: "//storage.googleapis.com/" + bucket, ResourceName: bucket + "/objects/staging/probe", ResourceService: "storage.googleapis.com", ResourceType: "storage.googleapis.com/Object"}}}
-	policy, err := RenderBackupDenyPolicy(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target.PolicyName = policy.Name()
-	now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
-	evaluation := iamContextFixture(t, target.sdkIAMContextTarget, "UNKNOWN_INFO", "ALLOW_ACCESS_STATE_UNKNOWN_INFO", "DENY_ACCESS_STATE_UNKNOWN_INFO", "PAB_ACCESS_STATE_ALLOWED")
-	raw := backupDenyAccessFixture(t, target, r, "original-policy", evaluation)
-	var w backupDenyAccessWire
-	if json.Unmarshal([]byte(raw), &w) != nil {
-		t.Fatal("wire")
-	}
-	original, err := policy.Compare(w.Policy, "original-policy", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parent := "//storage.googleapis.com/" + bucket
-	original.Tags = BackupTagObservation{KeyID: r.TagKeyID, ValueID: r.TagValueID, KeyEtag: "key-etag", ValueEtag: "value-etag", BindingName: "tagBindings/" + url.PathEscape(parent) + "/" + r.TagValueID, Parent: parent, Location: scope.location, SHA256: backupHash([]byte("tag fixture"))}
-	return target, r, original, raw, now
 }
 
 func installBackupDenyAccessSDK(t *testing.T, python string, requests BackupConfigurationRequest, rows []backupAccessSDKFixture) {

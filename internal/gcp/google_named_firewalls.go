@@ -129,7 +129,7 @@ func (r *googleIdentityReader) namedFirewalls(ctx context.Context, target google
 	if err != nil {
 		return nil, googleNamedFirewallsFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	pages := client.List(ctx, &computepb.ListFirewallsRequest{Project: identity.Project, Filter: &filter}, noRetry)
 
 	seenTokens := map[string]bool{"": true}

@@ -211,7 +211,7 @@ func (r *googleIdentityReader) monitoringChannels(ctx context.Context, t monitor
 	}
 	channels := []map[string]any{}
 	ids := map[string]bool{}
-	err := r.monitoringPages(ctx, googleIdentityTarget{t.Account, t.Project, t.ProjectNumber}, "notificationChannels", 100, []string{"notificationChannels", "nextPageToken", "totalSize"},
+	err := r.monitoringPages(ctx, googleIdentityTarget(t), "notificationChannels", 100, []string{"notificationChannels", "nextPageToken", "totalSize"},
 		func(api *monitoring.Service, token string) error {
 			call := api.Projects.NotificationChannels.List("projects/" + t.Project).PageSize(100)
 			if token != "" {

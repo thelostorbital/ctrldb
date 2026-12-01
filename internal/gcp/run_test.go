@@ -41,13 +41,6 @@ var runTestNow = time.Date(2026, 9, 9, 20, 0, 0, 0, time.UTC)
 
 func runTestClock() time.Time { return runTestNow }
 
-// scriptedHelperResponse serves a response file named after the positional
-// argv from CLOUDSDK_CONFIG/responses. A sibling ".exit" file sets the exit
-// status. Tests in this package prepare those files; read scenarios never do.
-func scriptedHelperResponse(args []string) (string, int, bool) {
-	return scriptedHelperResponseIn(os.Getenv("CLOUDSDK_CONFIG"), args)
-}
-
 // scriptedHelperResponseIn serves the same responses for an explicit SDK
 // config, so in-process provider fakes share them without process state.
 func scriptedHelperResponseIn(config string, args []string) (string, int, bool) {
@@ -294,10 +287,6 @@ func jobJSON(image string, args []string, generation, observed int64) string {
 		`","timeoutSeconds":180}},"taskCount":1,"parallelism":1}}},"status":{"observedGeneration":` + strconv.FormatInt(observed, 10) + `}}`
 }
 
-func jobIdentityJSON(uid string) string {
-	return `[{"metadata":{"name":"` + runTestJob + `","uid":"` + uid + `"}}]`
-}
-
 func jobJSONWithUID(uid string, image string, args []string, generation, observed int64) string {
 	return strings.Replace(jobJSON(image, args, generation, observed), `"uid":"`+runTestJobUID+`"`, `"uid":"`+uid+`"`, 1)
 }
@@ -318,10 +307,6 @@ func parsedJobObservation(t *testing.T, client *RunClient, spec RunJobSpec, data
 func schedulerJSON(uri, auth string) string {
 	return `{"name":"projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe-schedule","schedule":"0 20 * * *","timeZone":"UTC","attemptDeadline":"300s","state":"ENABLED","httpTarget":{"uri":"` +
 		uri + `","httpMethod":"POST",` + auth + `},"retryConfig":{"retryCount":0}}`
-}
-
-func schedulerIdentityJSON() string {
-	return `[{"name":"projects/example-project/locations/us-central1/jobs/ctrldb-test-wipe-schedule"}]`
 }
 
 func absentSchedulerObservation() SchedulerJobObservation {

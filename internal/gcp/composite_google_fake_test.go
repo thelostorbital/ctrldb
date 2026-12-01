@@ -452,7 +452,7 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 	}
 	// Service Usage batch get/enable and operations run the SDK fixture's own
 	// programs on the same state (enabled services, events, faults).
-	if r.URL.Host == "serviceusage.googleapis.com" && !(r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/services")) {
+	if r.URL.Host == "serviceusage.googleapis.com" && (r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/services")) {
 		var state storageFactorySDKState
 		raw, err := os.ReadFile(f.path)
 		if err != nil || json.Unmarshal(raw, &state) != nil || state.SDK == "" {

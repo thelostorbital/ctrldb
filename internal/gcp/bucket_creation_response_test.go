@@ -21,8 +21,6 @@ type bucketCreationResponseRunner struct {
 	cancel   context.CancelFunc
 }
 
-func (bucketCreationResponseRunner) originalBucketResponseAvailable() bool { return true }
-
 func (boundary bucketCreationResponseRunner) Run(ctx context.Context, request runner.Request) (runner.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return runner.Result{}, err

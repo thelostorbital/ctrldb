@@ -70,10 +70,6 @@ type objectWireV560 struct {
 	TimeCreated    string      `json:"timeCreated"`
 }
 
-type objectNameWireV560 struct {
-	Name string `json:"name"`
-}
-
 type iamPolicyWireV560 struct {
 	Bindings []iamBindingWireV560 `json:"bindings"`
 	Etag     string               `json:"etag"`

@@ -31,7 +31,8 @@ trimmed source paths, and no embedded local VCS paths. It includes:
 - `sbom.cdx.json`, a software bill of materials using
   [CycloneDX 1.6](https://cyclonedx.org/specification/overview/). It lists resolved
   Go modules and the standard library, not binary reachability.
-- `SHA256SUMS`, covering the archives, software bill of materials, notices and build manifest.
+- `SHA256SUMS`, covering the archives, software bill of materials, notices and
+  build manifest.
 
 The host payload deliberately contains no signature or trusted public key and
 cannot be installed as produced. The installer requires a P-256 signature over
@@ -148,18 +149,18 @@ Error wording depends on the command; look for these parts:
 Only two uses of the Google Cloud CLI remain, both approved on 28 Oct 2026:
 
 1. **IAP TCP tunnel.** `gcloud compute start-iap-tunnel INSTANCE 22
-   --listen-on-stdin` carries CtrlDB's SSH session to the VM, because the Go
-   client libraries cover the IAP management API but not the IAP TCP data
-   stream. CtrlDB opens only port 22 and passes explicit `--account`,
-   `--project` and `--zone`. Each tunnel ends when its SSH access expires
-   (which must be within 30 minutes of opening) or on cancellation, which
-   stops its whole process group. The tunnel's diagnostic output is discarded,
-   never stored. The SSH layer above it still checks host-key trust and VM
-   custody. The local `gcloud info` pin check, run when a tunnel command
-   starts and again immediately before each tunnel starts, verifies the
-   installation that runs it.
+    --listen-on-stdin` carries CtrlDB's SSH session to the VM, because the Go
+    client libraries cover the IAP management API but not the IAP TCP data
+    stream. CtrlDB opens only port 22 and passes explicit `--account`,
+    `--project` and `--zone`. Each tunnel ends when its SSH access expires
+    (which must be within 30 minutes of opening) or on cancellation, which
+    stops its whole process group. The tunnel's diagnostic output is discarded,
+    never stored. The SSH layer above it still checks host-key trust and VM
+    custody. The local `gcloud info` pin check, run when a tunnel command
+    starts and again immediately before each tunnel starts, verifies the
+    installation that runs it.
 2. **ADC sign-in.** `gcloud auth application-default login` creates the ADC
-   file. It is a setup step you run; CtrlDB does not export or store tokens.
+    file. It is a setup step you run; CtrlDB does not export or store tokens.
 
 Known limitations:
 
@@ -179,17 +180,17 @@ Known limitations:
 Signing is a separate step with a key the packager never sees:
 
 1. Extract `release-manifest.json` from
-   `ctrldb_<version>_host_linux_amd64_unsigned.tar.gz`.
+    `ctrldb_<version>_host_linux_amd64_unsigned.tar.gz`.
 2. Sign its exact bytes with the release key: ECDSA P-256 over SHA-256, written
-   as a DER signature `release-manifest.sig`.
+    as a DER signature `release-manifest.sig`.
 3. Assemble the installable archive:
 
-   ```sh
-   python3 scripts/assemble-host-release.py \
-     --unsigned ctrldb_<version>_host_linux_amd64_unsigned.tar.gz \
-     --signature release-manifest.sig --public-key release-public.pem \
-     --output host-release.tar
-   ```
+    ```sh
+    python3 scripts/assemble-host-release.py \
+      --unsigned ctrldb_<version>_host_linux_amd64_unsigned.tar.gz \
+      --signature release-manifest.sig --public-key release-public.pem \
+      --output host-release.tar
+    ```
 
 The tool checks that every file matches the manifest, verifies the signature
 with OpenSSL against the given public key, and writes the uncompressed, sorted

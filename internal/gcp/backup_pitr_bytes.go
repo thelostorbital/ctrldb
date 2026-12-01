@@ -75,21 +75,6 @@ func (w *backupObjectHasher) result(expected string) (backupObjectDigest, error)
 	return backupObjectDigest{w.count, crc, hex.EncodeToString(w.sha.Sum(nil))}, nil
 }
 
-// Reject diagnostics without retaining or exposing provider text or payload.
-type backupObjectDiagnostics struct {
-	cancel context.CancelFunc
-	seen   bool
-}
-
-func (w *backupObjectDiagnostics) Write(p []byte) (int, error) {
-	if len(p) > 0 {
-		w.seen = true
-		w.cancel()
-		return 0, errBackupDeny
-	}
-	return 0, nil
-}
-
 // BackupPITRBytesObservation verifies the bytes of one exact current object
 // generation. It does not prove PBM semantics, all recovery objects, DR or restore.
 type BackupPITRBytesObservation struct {

@@ -56,12 +56,24 @@ database readiness, terminal records, and verified resource cleanup.
 
 ## Programs that run on the VM
 
-Every program the controller runs on the VM is Go, except one fixed loader.
+Every program the controller runs on the VM is Go, except one fixed loader and
+two fixed Python programs not yet migrated: data-volume preparation
+(`internal/hosttransport/volume.py`) and filesystem growth (`volume_growth.py`),
+each run with `/usr/bin/python3 -I` through `sudo`. The VM's first-boot host-key
+announcement (`internal/provision/boot_announcement.py`) is also a Python
+startup script.
 
-| When | What runs | How its bytes are pinned |
-| --- | --- | --- |
-| Installation (no CtrlDB file exists yet) | A fixed `/bin/sh` loader, then `ctrldb-bootstrap install` | The controller uploads `ctrldb-bootstrap` over stdin. The loader reads exactly its size into a private file in a new `0700` directory under `/tmp`, removes the directory, checks the SHA-256 against the reviewed bootstrap digest and executes only that checked descriptor. The loader's own digest is recorded as `receiverSha256` in `HostBootstrapDispatchV1`. |
-| After installation | `<stack>/.release-<digest>/ctrldb-agent` subcommands `control-read`, `guest-identity`, `verify-installation`, `verify-enrollment` | The release manifest digest in the path; the manifest lists the agent's SHA-256 and installation readback checks it. |
+- **Installation (no CtrlDB file exists yet):** a fixed `/bin/sh` loader, then
+  `ctrldb-bootstrap install`. Pinning: the controller uploads `ctrldb-bootstrap`
+  over stdin. The loader reads exactly its size into a private file in a new
+  `0700` directory under `/tmp`, removes the directory, checks the SHA-256
+  against the reviewed bootstrap digest and executes only that checked
+  descriptor. The loader's own digest is recorded as `receiverSha256` in
+  `HostBootstrapDispatchV1`.
+- **After installation:** `<stack>/.release-<digest>/ctrldb-agent` subcommands
+  `control-read`, `guest-identity`, `verify-installation`, `verify-enrollment`.
+  Pinned by the release manifest digest in the path; the manifest lists the
+  agent's SHA-256 and installation readback checks it.
 
 `ctrldb-bootstrap install` now also receives `--project`, `--zone`,
 `--instance-id` and, when the request has a control-object target,
@@ -413,13 +425,14 @@ the reported checksum is provider metadata, not verified downloaded bytes. It
 also does not verify the base-backup archive, all PITR chunks or the DR copy.
 Connecting these object checks to final protection acceptance remains required.
 
-The PITR byte verifier adds an explicit maximum download size to that observation.
-It streams one generation-specific Cloud Storage download through the official
-Go client into CRC32C and SHA256 hashers, discards payload bytes, and checks the
-object and bucket metadata again afterward. Truncation, overflow, checksum
-mismatch, request failure, cancellation or changed metadata returns no verification evidence. The
-byte cap does not estimate transfer charges. This verifies one object's stored
-bytes; full backup/DR coverage and isolated restore acceptance remain required.
+The PITR byte verifier adds an explicit maximum download size to that
+observation. It streams one generation-specific Cloud Storage download through
+the official Go client into CRC32C and SHA256 hashers, discards payload bytes,
+and checks the object and bucket metadata again afterward. Truncation, overflow,
+checksum mismatch, request failure, cancellation or changed metadata returns no
+verification evidence. The byte cap does not estimate transfer charges. This
+verifies one object's stored bytes; full backup/DR coverage and isolated restore
+acceptance remain required.
 
 The controller can run that concrete provider verifier after the persisted host
 window report while continuing its ownership refreshes. It records a separate

@@ -51,7 +51,7 @@ func (r *googleIdentityReader) pricingPage(ctx context.Context, target sdkPricin
 	if err != nil {
 		return nil, catalogReadError(ReadFailureProcess)
 	}
-	defer catalog.Close()
+	defer func() { _ = catalog.Close() }()
 	pages := catalog.ListSkus(ctx, &billingpb.ListSkusRequest{Parent: target.Service, CurrencyCode: "USD", PageSize: 5000, PageToken: target.PageToken}, gax.WithRetry(func() gax.Retryer { return nil }))
 	if _, _, err := pages.InternalFetch(5000, target.PageToken); err != nil || ctx.Err() != nil || len(transport.raw) == 0 {
 		return nil, catalogReadError(ReadFailureProcess)

@@ -26,6 +26,7 @@ func TestRevalidateInstalledRetainsVerifiedBundle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	//nolint:staticcheck // Deliberately exercise an invalid nil caller context.
 	if (Bundle{}).RevalidateInstalled(context.Background(), root, b.publicKey) == nil || b.RevalidateInstalled(nil, root, b.publicKey) == nil || b.RevalidateInstalled(context.Background(), nil, b.publicKey) == nil || b.RevalidateInstalled(context.Background(), root, fixture(t).public) == nil {
 		t.Fatal("missing original bundle, context, root or trusted key accepted")
 	}

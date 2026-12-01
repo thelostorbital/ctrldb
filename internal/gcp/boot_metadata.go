@@ -30,9 +30,6 @@ func (p BootMetadataEvidence) FreshFor(account, project, zone string, now time.T
 
 var bootMetadataZonePattern = regexp.MustCompile(`^[a-z]+(?:-[a-z0-9]+)+[0-9]-[a-z]$`)
 
-const zonalBootKeysProjection = "--format=json(fingerprint,zone,metadata.items.list(show=keys))"
-const zonalBootCountProjection = "--format=json(fingerprint,zone,metadata.items.len())"
-
 type zonalBootWire struct {
 	Fingerprint string `json:"fingerprint"`
 	Zone        string `json:"zone"`

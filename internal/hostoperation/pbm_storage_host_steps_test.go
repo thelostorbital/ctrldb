@@ -30,6 +30,7 @@ func TestStorageHostStepFailureCannotReviveOrDiscardAcknowledgement(t *testing.T
 			var err error
 			switch fault {
 			case "nil-context":
+				//nolint:staticcheck // Deliberately exercise an invalid nil caller context.
 				got, err = service.ConfigureStorageStep(nil, host.PBMStorageConfiguration{}, nil)
 			case "cancelled":
 				cancel()

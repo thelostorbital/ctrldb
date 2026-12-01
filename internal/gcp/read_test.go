@@ -240,7 +240,7 @@ func TestReadClientFailsClosedOnHostileProviderOutput(t *testing.T) {
 				t.Fatalf("%s refused at %#v, want %q", test.scenario, err, test.source)
 			}
 			for _, sent := range emulation.sent() {
-				if sent.URL.Host != "www.googleapis.com" && !(sent.URL.Host == "cloudresourcemanager.googleapis.com" && sent.URL.Path == "/v1/projects/example-project") {
+				if sent.URL.Host != "www.googleapis.com" && (sent.URL.Host != "cloudresourcemanager.googleapis.com" || sent.URL.Path != "/v1/projects/example-project") {
 					t.Fatalf("%s reached inventory: %s %s", test.scenario, sent.URL.Host, sent.URL.Path)
 				}
 			}
@@ -388,41 +388,6 @@ func assertReadFailure(t *testing.T, name string, err error, kind ReadFailureKin
 	var failure *ReadError
 	if !errors.As(err, &failure) || failure.Kind() != kind {
 		t.Fatalf("%s error = %#v, want kind %q", name, err, kind)
-	}
-}
-
-func assertReadOnlyCommands(t *testing.T, log string, request HarnessReadRequest) {
-	t.Helper()
-	var lines []string
-	discoveries := 0
-	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
-		if strings.HasPrefix(line, "info ") {
-			discoveries++
-			continue
-		}
-		lines = append(lines, line)
-	}
-	if discoveries > 1 {
-		t.Fatalf("SDK runtime discovered %d times", discoveries)
-	}
-	if len(lines) != len(observation.RequiredSchemas())*2 { // the test performs two complete observations
-		t.Fatalf("command count = %d, want %d", len(lines), len(observation.RequiredSchemas())*2)
-	}
-	for _, line := range lines {
-		for _, forbidden := range []string{" create ", " update ", " delete ", " enable ", " disable ", " execute ", "jobs execute", " ssh ", "auth login", "print-access-token", "--async", "--limit", "--page-size", "--configuration", "--impersonate-service-account"} {
-			if strings.Contains(" "+line+" ", forbidden) {
-				t.Fatalf("command admitted forbidden token %q: %s", forbidden, line)
-			}
-		}
-		if strings.HasPrefix(line, "version ") || line == "version --format=json" {
-			continue
-		}
-		if !strings.Contains(line, "--account="+request.Account) || !strings.Contains(line, "--project="+request.Configuration.Project()) {
-			t.Fatalf("command lacks explicit identity/project: %s", line)
-		}
-		if strings.HasPrefix(line, "auth list ") && !strings.Contains(line, "--filter=account="+request.Account) {
-			t.Fatalf("auth command lacks the exact account filter: %s", line)
-		}
 	}
 }
 

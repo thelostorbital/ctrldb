@@ -128,7 +128,7 @@ type googleFirewallsHTTP struct {
 }
 
 func (t *googleFirewallsHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google firewalls transport rejected")
+	invalid := errors.New("google firewalls transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/global/firewalls" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {
 		return nil, invalid

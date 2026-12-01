@@ -383,7 +383,7 @@ func TestGoogleIdentityInstalled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	got, err := newGoogleIdentityReader(filename).Read(ctx, target)
-	if err != nil || got != (googleProjectIdentity{Account: target.Account, Project: target.Project, ProjectNumber: target.ProjectNumber}) {
+	if err != nil || got != googleProjectIdentity(target) {
 		t.Fatal("official Google identity compatibility check failed")
 	}
 }

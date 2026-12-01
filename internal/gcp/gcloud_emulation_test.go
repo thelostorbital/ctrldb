@@ -1826,13 +1826,6 @@ func zonalSettings(output []byte) (any, error) {
 	return settings, nil
 }
 
-// legacyTransport keeps a subtest on the explicit legacy SDK branch, which the
-// subtest exists to test. Such subtests are deleted together with that branch
-// (readiness row G1.10); their "google" siblings cover the production path.
-func legacyTransport(c *ReadClient) {
-	c.googleIdentity = nil
-}
-
 // reviewedInstanceBody mirrors the closed reviewed VM body
 // (provision.instanceInsertBody) so the emulation can restore its canonical
 // form, which the legacy program and fixture validate byte for byte.

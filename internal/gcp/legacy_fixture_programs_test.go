@@ -81,10 +81,6 @@ var (
 	sdkMonitoringPublishedProgram string
 	//go:embed service_usage_read.py
 	sdkServiceUsageReadProgram string
-	//go:embed deployment_status_read.py
-	sdkDeploymentStatusProgram string
-	//go:embed disk_delete_id.py
-	diskDeleteIDProgram string
 	//go:embed storage_transfer_read.py
 	sdkStorageTransferReadProgram string
 	//go:embed storage_transfer_write.py
@@ -99,8 +95,6 @@ var (
 	sdkRetentionStorageProgram string
 	//go:embed subnet_delete_id.py
 	subnetDeleteIDProgram string
-	//go:embed instance_delete_id.py
-	instanceDeleteIDProgram string
 	//go:embed network_delete_id.py
 	networkDeleteIDProgram string
 )

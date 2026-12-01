@@ -78,7 +78,7 @@ type googleAncestryHTTP struct {
 }
 
 func (t *googleAncestryHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google project ancestry transport rejected")
+	invalid := errors.New("google project ancestry transport rejected")
 	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host != "cloudresourcemanager.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v1/projects/"+t.common.project+":getAncestry" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil || !runProjectPattern.MatchString(t.common.project) || !iamUniqueIDPattern.MatchString(t.common.projectNumber) {
 		return nil, invalid
 	}

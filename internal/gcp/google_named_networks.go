@@ -77,7 +77,7 @@ func (r *googleIdentityReader) namedNetworks(ctx context.Context, target googleN
 	if err != nil {
 		return nil, googleNamedNetworksFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	pages := client.List(ctx, &computepb.ListNetworksRequest{Project: identity.Project, Filter: &filter}, noRetry)
 
 	seenTokens := map[string]bool{"": true}

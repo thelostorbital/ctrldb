@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-const subnetRoutesFormat = "--format=json(id,name,selfLink,network,creationTimestamp,destRange,nextHopGateway,nextHopNetwork,priority,tags)"
-
 func (client *NetworkClient) readSubnetRouteInventory(ctx context.Context, expected expectedNetworkResource, source, invalidSource string) ([]byte, error) {
 	return client.readRouteInventory(ctx, expected, source, invalidSource, true)
 }

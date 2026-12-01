@@ -38,7 +38,7 @@ func (r *googleIdentityReader) resizeDiskByID(ctx context.Context, target sdkDis
 	}
 	defer r.closeIdle()
 	if _, err = r.readWithCredentials(ctx, identity, creds); err != nil {
-		return providerWriteFailure(ctx, errGoogleDeploymentObjectCredentials, "DiskResizeFailureV1"), errGoogleDiskResize
+		return providerWriteFailure(ctx, errGoogleDeploymentObjectCredentials, "DiskResizeFailureV1"), errGoogleDiskResize // gitleaks:allow (an error identifier and record schema, not a secret)
 	}
 	transport := &googleSingleDispatchHTTP{base: r.base, method: http.MethodPost, host: "compute.googleapis.com", mutation: "all",
 		path: "/compute/v1/projects/" + target.Project + "/zones/" + target.Zone + "/disks/" + target.DiskID + "/resize"}

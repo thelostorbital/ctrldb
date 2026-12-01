@@ -274,38 +274,6 @@ func (client *ReadClient) readIdentity(ctx context.Context, common commandContex
 // operation. Polling loops still progress once the window passes.
 const readDedupWindow = 5 * time.Second
 
-// stableReads are resource reads a long operation may reuse until it mutates
-// a kind that changes the resource read: each resource is checked once and
-// then trusted (owner decision 2026-10-13). Every other read, including all
-// polling of instances and serial output, keeps the short duplicate window
-// only. Deletions ("all") invalidate every entry.
-var stableReads = []struct {
-	prefix []string
-	kinds  []string
-}{
-	{[]string{"resource-manager", "org-policies", "describe"}, []string{"services"}},
-	{[]string{"compute", "images"}, []string{"services"}},
-	{[]string{"compute", "machine-types"}, []string{"services"}},
-	{[]string{"iam", "roles", "describe"}, []string{"iam", "escrow"}},
-	// The transfer identity's own policy changes with the DR delegation.
-	{[]string{"iam", "service-accounts"}, []string{"identity", "transfer"}},
-	{[]string{"projects", "get-iam-policy"}, []string{"iam", "identity"}},
-	// Subnet inserts are network mutations; nothing else changes a network
-	// or subnet description.
-	{[]string{"compute", "networks"}, []string{"network"}},
-	// A VM can change a router's allocated NAT addresses.
-	{[]string{"compute", "routers"}, []string{"router", "instance"}},
-	{[]string{"compute", "routes"}, []string{"network", "router"}},
-	// A VM becomes an address's and a disk's user.
-	{[]string{"compute", "addresses", "describe"}, []string{"address", "instance"}},
-	{[]string{"compute", "firewall-rules", "describe"}, []string{"firewall"}},
-	{[]string{"compute", "disks", "describe"}, []string{"disk", "instance"}},
-	{[]string{"secrets", "describe"}, []string{"escrow", "iam"}},
-	{[]string{"secrets", "list"}, []string{"escrow"}},
-	// A finished operation never changes; see doneOperation.
-	{[]string{"compute", "operations", "describe"}, []string{"operation"}},
-}
-
 type commandContext struct{ account, project, projectNumber, region, zone string }
 
 func globalArguments(ctx commandContext, group ...string) []string {

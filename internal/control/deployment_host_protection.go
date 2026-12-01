@@ -328,7 +328,8 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		}
 		a.restoreReceipts = append(a.restoreReceipts, r)
 	}
-	if p.kind == "escrow" {
+	switch p.kind {
+	case "escrow":
 		var permit hostoperation.EscrowStepProtectionPermit
 		if json.Unmarshal(p.document, &permit) != nil {
 			return a.fail()
@@ -346,13 +347,13 @@ func (a *deploymentHostAdmission) recordProtectionResult(ctx context.Context, fr
 		if next.Complete() {
 			a.protectionCompleted++
 		}
-	} else if p.kind == "storage" {
+	case "storage":
 		a.storageChain = nextStorage
 		if nextStorage.Complete() {
 			a.storageReceipt = nextStorage.FinalStorageReceipt()
 			a.protectionCompleted++
 		}
-	} else {
+	default:
 		a.protectionCompleted++
 	}
 	a.protection = nil

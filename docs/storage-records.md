@@ -228,13 +228,14 @@ GCP acceptance.
 
 ## Control access and lock preparation
 
-Control access obtains fresh identity snapshots before and after the bucket/permission checks. Permission
-checks run as one bounded group of exact requests. Every response must match its requested tuple and
-provide known allow, deny and principal-boundary decisions. A missing, failed
-or mismatched row invalidates the entire group; no partial evidence is used.
-Grouping does not cache decisions or extend approval or freshness deadlines.
-Current lock readback also uses two fresh identity snapshots, bracketing the
-original bucket and generation-pinned object reads.
+Control access obtains fresh identity snapshots before and after the
+bucket/permission checks. Permission checks run as one bounded group of exact
+requests. Every response must match its requested tuple and provide known allow,
+deny and principal-boundary decisions. A missing, failed or mismatched row
+invalidates the entire group; no partial evidence is used. Grouping does not
+cache decisions or extend approval or freshness deadlines. Current lock readback
+also uses two fresh identity snapshots, bracketing the original bucket and
+generation-pinned object reads.
 
 Initial ownership discovery and any supported single-use acquisition preparation
 complete before the new acquisition timestamps are sealed into durable intent.

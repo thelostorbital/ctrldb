@@ -34,8 +34,6 @@ func (p BootImagePin) FreshFor(r BootImageRequest, now time.Time) bool {
 
 type bootImageWire = bootreview.Image
 
-const bootImageProjection = "--format=json(id,name,selfLink,family,creationTimestamp,status,architecture,diskSizeGb,deprecated,guestOsFeatures)"
-
 func parseBootImage(raw []byte, r BootImageRequest, now time.Time) (bootImageWire, error) {
 	var w bootImageWire
 	if decodeNetworkProviderJSON(raw, &w) != nil {

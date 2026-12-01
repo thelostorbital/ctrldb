@@ -11,14 +11,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/runner"
 )
 
-func splitWords(s string) []string {
-	var out []string
-	for _, w := range bytes.Fields([]byte(s)) {
-		out = append(out, string(w))
-	}
-	return out
-}
-
 func TestFreshReadsObserveAgainAndRefreshTheReusedResult(t *testing.T) {
 	now := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
 	c := &ReadClient{clock: func() time.Time { return now }}

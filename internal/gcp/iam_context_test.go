@@ -120,9 +120,3 @@ func TestBootstrapIAMBoundaryFaultsCannotProduceProof(t *testing.T) {
 		})
 	}
 }
-
-type iamContextTimeoutRunner struct{}
-
-func (iamContextTimeoutRunner) Run(context.Context, runner.Request) (runner.Result, error) {
-	return runner.Result{Stdout: []byte("SYNTHETIC_SECRET")}, &processFailure{kind: processFailureTimeout}
-}

@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-const networkRoutesFormat = "--format=json(id,name,selfLink,network,creationTimestamp,destRange,nextHopGateway,priority,tags)"
-
 // NetworkRouteEvidence records the automatically generated route removed by
 // network deletion. It is a dependency of the original network incarnation,
 // not permission to delete any later route that shares its name or network.

@@ -13,9 +13,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/isolation/bootstrap"
 )
 
-const networkCreationFormat = "--format=json(id,name,selfLink,creationTimestamp)"
-const networkInsertionFormat = "--format=json(id,name,selfLink,targetId,targetLink,operationType,status,user,insertTime,endTime,error)"
-
 // NetworkCreationEvidence binds the returned incarnation to an independently
 // observed, completed insertion inside this dispatch's time window. A later
 // same-name observation cannot replace this identity in the creation record.

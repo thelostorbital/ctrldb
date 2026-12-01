@@ -123,7 +123,7 @@ type googleProjectPolicyHTTP struct {
 }
 
 func (t *googleProjectPolicyHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google project policy transport rejected")
+	invalid := errors.New("google project policy transport rejected")
 	if (t.responseLimit != 0 && t.responseLimit != 256<<10 && t.responseLimit != iamStdoutLimit) || (t.responseLimit == iamStdoutLimit && t.view != projectPolicyBindings) || req == nil || req.URL == nil || !t.view.valid() || !runProjectPattern.MatchString(t.project) || req.URL.Scheme != "https" || req.URL.Host != "cloudresourcemanager.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v1/projects/"+t.project+":getIamPolicy" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil {
 		return nil, invalid
 	}

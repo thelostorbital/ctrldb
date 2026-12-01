@@ -88,7 +88,7 @@ type googleFolderPolicyHTTP struct {
 }
 
 func (t *googleFolderPolicyHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google folder policy transport rejected")
+	invalid := errors.New("google folder policy transport rejected")
 	if req == nil || req.URL == nil || !t.view.valid() || !iamUniqueIDPattern.MatchString(t.folder) || req.URL.Scheme != "https" || req.URL.Host != "cloudresourcemanager.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v2/folders/"+t.folder+":getIamPolicy" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil {
 		return nil, invalid
 	}

@@ -204,7 +204,7 @@ func TestGoogleProjectIAMObservationRequiresFreshMatchingPair(t *testing.T) {
 				if req.URL.Host == "cloudresourcemanager.googleapis.com" {
 					projectReads++
 					if fault == "identity drift" && projectReads == 4 {
-						response.Body.Close()
+						_ = response.Body.Close()
 						response.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(identityProjectFixture, "123456789", "987654321")))
 					}
 				}

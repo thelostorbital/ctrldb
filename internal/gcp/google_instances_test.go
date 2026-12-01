@@ -276,7 +276,7 @@ func TestGoogleInstancesCapabilityAndAggregateBound(t *testing.T) {
 	if err != nil {
 		t.Fatal("first bounded instance page failed")
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response, err = transport.RoundTrip(req); err == nil || response != nil || calls != 2 {
 		t.Fatal("instance aggregate byte bound reset")
 	}

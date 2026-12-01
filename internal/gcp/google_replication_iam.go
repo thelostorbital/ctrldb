@@ -92,7 +92,7 @@ type googleReplicationIAMHTTP struct {
 }
 
 func (t *googleReplicationIAMHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google replication IAM transport rejected")
+	invalid := errors.New("google replication IAM transport rejected")
 	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host != "policytroubleshooter.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v3beta/iam:troubleshoot" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil || !t.target.valid() {
 		return nil, invalid
 	}
@@ -118,12 +118,12 @@ func (t *googleReplicationIAMHTTP) RoundTrip(req *http.Request) (*http.Response,
 	response, err := t.base.RoundTrip(forwarded)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	if err != nil || len(raw) > readStdoutLimit || req.Context().Err() != nil {
 		return nil, invalid
 	}

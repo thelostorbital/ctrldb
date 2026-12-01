@@ -276,7 +276,7 @@ func TestGoogleResourcePoliciesCapabilityAndAggregateBound(t *testing.T) {
 	if err != nil {
 		t.Fatal("first bounded resource policy page failed")
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response, err = transport.RoundTrip(req); err == nil || response != nil || calls != 2 {
 		t.Fatal("resource policy aggregate byte bound reset")
 	}

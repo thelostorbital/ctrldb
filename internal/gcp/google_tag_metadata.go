@@ -117,7 +117,7 @@ type googleTagMetadataHTTP struct {
 }
 
 func (t *googleTagMetadataHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google tag metadata transport rejected")
+	invalid := errors.New("google tag metadata transport rejected")
 	if req == nil || req.URL == nil || !t.kind.validName(t.name) || req.URL.Scheme != "https" || req.URL.Host != "cloudresourcemanager.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v3/"+t.name || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) {
 		return nil, invalid
 	}

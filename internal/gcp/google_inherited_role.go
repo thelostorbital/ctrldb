@@ -101,7 +101,7 @@ type googleInheritedRoleHTTP struct {
 }
 
 func (t *googleInheritedRoleHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google inherited-role transport rejected")
+	invalid := errors.New("google inherited-role transport rejected")
 	if req == nil || req.URL == nil || !t.target.valid() || req.URL.Scheme != "https" || req.URL.Host != "iam.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v1/"+t.target.Name || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Header.Get("If-None-Match") != "" {
 		return nil, invalid
 	}

@@ -220,7 +220,7 @@ func (t *googleFirewallWorkloadsHTTP) RoundTrip(request *http.Request) (*http.Re
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid

@@ -276,7 +276,7 @@ func TestGoogleMachineTypesCapabilityAndAggregateBound(t *testing.T) {
 	if err != nil {
 		t.Fatal("first bounded machine-type page failed")
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response, err = transport.RoundTrip(req); err == nil || response != nil || calls != 2 {
 		t.Fatal("machine-type aggregate byte bound reset")
 	}

@@ -88,7 +88,7 @@ type googleOrganizationPolicyHTTP struct {
 }
 
 func (t *googleOrganizationPolicyHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google organization policy transport rejected")
+	invalid := errors.New("google organization policy transport rejected")
 	if req == nil || req.URL == nil || !t.view.valid() || !iamUniqueIDPattern.MatchString(t.organization) || req.URL.Scheme != "https" || req.URL.Host != "cloudresourcemanager.googleapis.com" || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v1/organizations/"+t.organization+":getIamPolicy" || req.Method != http.MethodPost || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || req.Body == nil {
 		return nil, invalid
 	}

@@ -113,7 +113,7 @@ type googleServiceAccountsHTTP struct {
 }
 
 func (t *googleServiceAccountsHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google service-account transport rejected")
+	invalid := errors.New("google service-account transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "iam.googleapis.com" ||
 		request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != "/v1/"+t.parent+"/serviceAccounts" || request.Method != http.MethodGet ||
 		(request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {
@@ -131,7 +131,7 @@ func (t *googleServiceAccountsHTTP) RoundTrip(request *http.Request) (*http.Resp
 	response, err := t.base.RoundTrip(request)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}

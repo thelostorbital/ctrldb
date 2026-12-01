@@ -343,7 +343,7 @@ func TestGoogleRouteInventoryCapabilityAndAggregateBound(t *testing.T) {
 	if err != nil {
 		t.Fatal("first bounded route page failed")
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response, err = transport.RoundTrip(req); err == nil || response != nil || calls != 2 {
 		t.Fatal("route aggregate byte bound reset")
 	}

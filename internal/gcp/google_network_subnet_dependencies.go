@@ -178,7 +178,7 @@ type googleNetworkSubnetDependenciesHTTP struct {
 }
 
 func (t *googleNetworkSubnetDependenciesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google subnet inventory transport rejected")
+	invalid := errors.New("google subnet inventory transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/aggregated/subnetworks" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
 		return nil, invalid
@@ -198,12 +198,12 @@ func (t *googleNetworkSubnetDependenciesHTTP) RoundTrip(request *http.Request) (
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid

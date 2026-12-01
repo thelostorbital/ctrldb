@@ -83,7 +83,7 @@ func (r *googleIdentityReader) namedRouters(ctx context.Context, target googleNa
 	if err != nil {
 		return nil, googleNamedRoutersFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	pages := client.List(ctx, &computepb.ListRoutersRequest{Project: identity.Project, Region: target.Region, Filter: &filter}, noRetry)
 
 	seenTokens := map[string]bool{"": true}
@@ -124,7 +124,7 @@ type googleNamedRoutersHTTP struct {
 }
 
 func (t *googleNamedRoutersHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google named routers transport rejected")
+	invalid := errors.New("google named routers transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/regions/"+t.region+"/routers" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
 		return nil, invalid
@@ -144,12 +144,12 @@ func (t *googleNamedRoutersHTTP) RoundTrip(request *http.Request) (*http.Respons
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid

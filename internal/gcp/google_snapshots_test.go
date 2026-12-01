@@ -269,7 +269,7 @@ func TestGoogleSnapshotsCapabilityAndAggregateBound(t *testing.T) {
 	if err != nil {
 		t.Fatal("first bounded snapshot page failed")
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response, err = transport.RoundTrip(req); err == nil || response != nil || calls != 2 {
 		t.Fatal("snapshot aggregate byte bound reset")
 	}

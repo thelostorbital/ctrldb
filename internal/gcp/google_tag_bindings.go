@@ -126,7 +126,7 @@ type googleTagBindingsHTTP struct {
 }
 
 func (t *googleTagBindingsHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google tag binding transport rejected")
+	invalid := errors.New("google tag binding transport rejected")
 	if req == nil || req.URL == nil || !t.target.valid() || req.URL.Scheme != "https" || req.URL.Host != t.target.host() || req.URL.User != nil || req.URL.Fragment != "" || req.URL.EscapedPath() != "/v3/tagBindings" || req.Method != http.MethodGet || (req.Host != "" && req.Host != req.URL.Host) || req.Context().Err() != nil || (req.Body != nil && req.Body != http.NoBody) {
 		return nil, invalid
 	}

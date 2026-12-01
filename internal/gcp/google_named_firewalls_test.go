@@ -139,7 +139,7 @@ func TestGoogleNamedFirewallsCapabilityAndBound(t *testing.T) {
 		if err != nil {
 			t.Fatal("bounded page rejected", err)
 		}
-		response.Body.Close()
+		_ = response.Body.Close()
 	}
 	if _, err := transport.RoundTrip(request()); err == nil || calls != 3 {
 		t.Fatal("aggregate bound reset between pages")

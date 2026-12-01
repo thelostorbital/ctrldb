@@ -81,7 +81,7 @@ func (r *googleIdentityReader) enabledServices(ctx context.Context, target googl
 	if err != nil {
 		return nil, googleServicesFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	// Explicitly disable retries; an error discards the entire observation.
 	pages := client.ListServices(ctx, &serviceusagepb.ListServicesRequest{Parent: parent, Filter: "state:ENABLED"}, gax.WithRetry(func() gax.Retryer { return nil }))
 	seenTokens := map[string]bool{"": true}
@@ -130,7 +130,7 @@ type googleServicesHTTP struct {
 }
 
 func (t *googleServicesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google services transport rejected")
+	invalid := errors.New("google services transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "serviceusage.googleapis.com" ||
 		request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != "/v1/"+t.parent+"/services" || request.Method != http.MethodGet ||
 		(request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {

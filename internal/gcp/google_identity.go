@@ -271,7 +271,7 @@ type googleIdentityHTTP struct {
 }
 
 func (t googleIdentityHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google identity transport rejected")
+	invalid := errors.New("google identity transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.User != nil || request.URL.Fragment != "" {
 		return nil, invalid
 	}

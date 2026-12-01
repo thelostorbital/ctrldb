@@ -269,7 +269,7 @@ func TestGoogleNetworksCapabilityAndAggregateBound(t *testing.T) {
 	if err != nil {
 		t.Fatal("first bounded network page failed")
 	}
-	response.Body.Close()
+	_ = response.Body.Close()
 	if response, err = transport.RoundTrip(req); err == nil || response != nil || calls != 2 {
 		t.Fatal("network aggregate byte bound reset")
 	}
@@ -316,7 +316,7 @@ func TestGoogleNetworksPlannedAbsenceFreshPasses(t *testing.T) {
 			reader.base = identityRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				response, err := base.RoundTrip(req)
 				if err == nil && fault == "final identity drift" && req.URL.Host == "cloudresourcemanager.googleapis.com" && counts[2] == 5 {
-					response.Body.Close()
+					_ = response.Body.Close()
 					response.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(identityProjectFixture, "123456789", "987654321")))
 				}
 				return response, err

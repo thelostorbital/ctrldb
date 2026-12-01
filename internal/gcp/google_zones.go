@@ -80,7 +80,7 @@ func (r *googleIdentityReader) zones(ctx context.Context, target googleIdentityT
 	if err != nil {
 		return nil, googleZonesFailure()
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	// No filter, partial-success opt-in, default retry, or new timeout. Every
 	// page belongs to the same verified project and caller-bounded operation.
 	pages := client.List(ctx, &computepb.ListZonesRequest{Project: identity.Project}, gax.WithRetry(func() gax.Retryer { return nil }))
@@ -141,7 +141,7 @@ type googleZonesHTTP struct {
 }
 
 func (t *googleZonesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google zones transport rejected")
+	invalid := errors.New("google zones transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "compute.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/compute/v1/projects/"+t.project+"/zones" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {
 		return nil, invalid
@@ -161,12 +161,12 @@ func (t *googleZonesHTTP) RoundTrip(request *http.Request) (*http.Response, erro
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit-t.bytes+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	t.bytes += int64(len(raw))
 	if err != nil || t.bytes > readStdoutLimit || request.Context().Err() != nil {
 		return nil, invalid

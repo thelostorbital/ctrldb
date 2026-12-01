@@ -149,7 +149,7 @@ func (t *googleRolesHTTP) projection() string {
 }
 
 func (t *googleRolesHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google custom-role transport rejected")
+	invalid := errors.New("google custom-role transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "iam.googleapis.com" ||
 		request.URL.User != nil || request.URL.Fragment != "" || request.URL.EscapedPath() != "/v1/"+t.parent+"/roles" || request.Method != http.MethodGet ||
 		(request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil || (request.Body != nil && request.Body != http.NoBody) || request.Header.Get("If-None-Match") != "" {
@@ -170,7 +170,7 @@ func (t *googleRolesHTTP) RoundTrip(request *http.Request) (*http.Response, erro
 	response, err := t.base.RoundTrip(request)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}

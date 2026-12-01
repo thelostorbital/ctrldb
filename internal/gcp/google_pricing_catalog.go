@@ -66,7 +66,7 @@ type googlePricingHTTP struct {
 }
 
 func (t *googlePricingHTTP) RoundTrip(request *http.Request) (*http.Response, error) {
-	invalid := errors.New("Google pricing transport rejected")
+	invalid := errors.New("google pricing transport rejected")
 	if request == nil || request.URL == nil || request.URL.Scheme != "https" || request.URL.Host != "cloudbilling.googleapis.com" || request.URL.User != nil || request.URL.Fragment != "" ||
 		request.URL.EscapedPath() != "/v1/"+t.target.Service+"/skus" || request.Method != http.MethodGet || (request.Host != "" && request.Host != request.URL.Host) || request.Context().Err() != nil {
 		return nil, invalid
@@ -89,12 +89,12 @@ func (t *googlePricingHTTP) RoundTrip(request *http.Request) (*http.Response, er
 	response, err := t.base.RoundTrip(projected)
 	if err != nil || response == nil || response.Body == nil {
 		if response != nil && response.Body != nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 		}
 		return nil, invalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, readStdoutLimit+1))
-	response.Body.Close()
+	_ = response.Body.Close()
 	if err != nil || len(raw) > readStdoutLimit || request.Context().Err() != nil || response.StatusCode != http.StatusOK {
 		return nil, invalid
 	}

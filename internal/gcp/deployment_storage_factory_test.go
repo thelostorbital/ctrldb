@@ -821,8 +821,10 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 					value.gate.until = at.Add(-time.Nanosecond)
 					value.gate.mu.Unlock()
 					// The next automatic renewal is due once the newest one is no
-					// longer reusable, checked on 30-second ticks.
-					deadline := time.Now().Add(2 * control.OwnershipEvidenceReuse)
+					// longer reusable, checked on heartbeat ticks: at most one reuse
+					// bound plus one tick after the snapshot above (taken right after
+					// a renewal), plus the renewal's own provider round trip.
+					deadline := time.Now().Add(control.OwnershipEvidenceReuse + control.BootstrapHeartbeatInterval + 10*time.Second)
 					var renewed control.BootstrapLockHandleV2
 					for time.Now().Before(deadline) {
 						renewed, _, _, err = manager.Snapshot(context.Background())

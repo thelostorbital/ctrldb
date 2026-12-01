@@ -4,6 +4,7 @@
 # Reachability scans remain enabled. Re-review this narrow exception monthly.
 [[IgnoredVulns]]
 id = "GO-2026-5932"
-# Revalidated all four target graphs, including tests, on 2026-10-24.
-ignoreUntil = 2026-11-24
+# Revalidated all four target graphs, including tests, on 2026-12-01
+# (scripts/check-go-dependencies.sh, cloud run 463d4b95 on fefe22c).
+ignoreUntil = 2027-01-01
 reason = "Unmaintained golang.org/x/crypto/openpgp and its subpackages are absent from all supported target dependency graphs; mandatory check-go-dependencies.sh and architecture checks reject their introduction. The MongoDB observer uses SCRAM/TLS, not OpenPGP."

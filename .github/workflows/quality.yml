@@ -124,7 +124,9 @@ jobs:
         run: go test -race -p=1 -parallel=8 -timeout=60m ./...
 
   cloud-sdk-compatibility:
-    name: Cloud SDK ${{ matrix.sdk-version }} request shapes
+    # gcloud runs only for the IAP tunnel; API calls use official Go clients.
+    # Each supported version must pass the tunnel's local runtime discovery.
+    name: Cloud SDK ${{ matrix.sdk-version }} tunnel runtime
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -139,55 +141,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Install supported Cloud SDK
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
           version: ${{ matrix.sdk-version }}
 
-      - name: Verify offline provider request shapes
+      - name: Verify the tunnel accepts the installed SDK
         shell: bash
-        env:
-          EXPECTED_SDK_VERSION: ${{ matrix.sdk-version }}
         run: |
           set -euo pipefail
-          sdk_info="$(gcloud info --format='json(basic.version,basic.python_location,installation.sdk_root)')"
-          sdk_root="$(python3 -c 'import json,sys; info=json.load(sys.stdin); assert info["basic"]["version"] == sys.argv[1]; print(info["installation"]["sdk_root"])' "$EXPECTED_SDK_VERSION" <<< "$sdk_info")"
-          sdk_python="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["basic"]["python_location"])' <<< "$sdk_info")"
-          test -d "$sdk_root/lib"
-          test -x "$sdk_python"
-          for check in \
-            internal/gcp/testdata/network_insert_sdk_test.py \
-            internal/gcp/testdata/control_bucket_insert_sdk_test.py \
-            internal/gcp/testdata/deployment_lock_insert_sdk_test.py \
-            internal/gcp/testdata/iam_context_batch_sdk_test.py \
-            internal/gcp/testdata/iam_quota_retry_sdk_test.py \
-            internal/gcp/testdata/bucket_name_inventory_sdk_test.py \
-            internal/gcp/testdata/network_delete_id_sdk_test.py \
-            internal/gcp/testdata/subnet_insert_sdk_test.py \
-            internal/gcp/testdata/subnet_delete_id_sdk_test.py \
-            internal/gcp/testdata/subnet_permissions_sdk_test.py \
-            internal/gcp/testdata/planned_iam_sdk_test.py \
-            internal/gcp/testdata/disk_insert_sdk_test.py \
-            internal/gcp/testdata/disk_delete_id_sdk_test.py \
-            internal/gcp/testdata/disk_resize_sdk_test.py \
-            internal/gcp/testdata/instance_insert_sdk_test.py \
-            internal/gcp/testdata/instance_delete_id_sdk_test.py \
-            internal/gcp/testdata/oslogin_certificate_sdk_test.py \
-            internal/gcp/testdata/storage_sdk_shape_test.py \
-            internal/gcp/testdata/host_access_sdk_test.py \
-            internal/gcp/testdata/escrow_insert_sdk_test.py \
-            internal/gcp/testdata/backup_storage_insert_sdk_test.py \
-            internal/gcp/testdata/monitoring_insert_sdk_test.py \
-            internal/gcp/testdata/monitoring_reads_sdk_test.py \
-            internal/gcp/testdata/deployment_status_sdk_test.py \
-            internal/gcp/testdata/retention_storage_sdk_test.py \
-            internal/gcp/testdata/disk_growth_storage_sdk_test.py \
-            internal/gcp/testdata/service_usage_sdk_test.py \
-            internal/gcp/testdata/storage_transfer_sdk_test.py \
-            internal/gcp/testdata/pricing_catalog_sdk_test.py \
-            internal/gcp/testdata/teardown_delete_sdk_test.py \
-            internal/gcp/testdata/teardown_read_sdk_test.py \
-            internal/gcp/testdata/restore_storage_sdk_test.py \
-            internal/gcp/testdata/sdk_worker_sdk_test.py; do
-            "$sdk_python" -I -S "$check" "$sdk_root"
-          done
+          sdk_path="$(command -v gcloud)"
+          # The test skips without CTRLDB_VERIFY_SDK_PATH; a skip must fail this step.
+          CTRLDB_VERIFY_SDK_PATH="$sdk_path" go test -count=1 -v -run '^TestSDKRuntimeInstalled$' ./internal/gcp | tee sdk-runtime.log
+          grep -q '^--- PASS: TestSDKRuntimeInstalled ' sdk-runtime.log

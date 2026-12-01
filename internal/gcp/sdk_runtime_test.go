@@ -94,7 +94,9 @@ func TestSDKRuntimeInstalled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := NewReadClient(ReadClientOptions{GcloudPath: executable, SearchPath: os.Getenv("PATH"), Home: home, CloudSDKConfig: filepath.Join(home, ".config", "gcloud"), Locale: "en_US.UTF-8", CommandTimeout: 30 * time.Second, EvidenceTTL: time.Minute, Clock: time.Now})
+	// The CLI's credentials path; discovery never reads the file.
+	config := filepath.Join(home, ".config", "gcloud")
+	c, err := NewReadClient(ReadClientOptions{GoogleCredentialsFile: filepath.Join(config, "application_default_credentials.json"), GcloudPath: executable, SearchPath: os.Getenv("PATH"), Home: home, CloudSDKConfig: config, Locale: "en_US.UTF-8", CommandTimeout: 30 * time.Second, EvidenceTTL: time.Minute, Clock: time.Now})
 	if err != nil {
 		t.Fatal(err)
 	}

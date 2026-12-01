@@ -118,6 +118,28 @@ jobs:
       - name: Run bounded race suite
         run: go test -race -p=1 -parallel=8 -timeout=60m ./...
 
+  macos:
+    # The CLI ships for darwin/amd64 and darwin/arm64; Linux-only VM packages
+    # build their non-Linux stubs here.
+    name: macOS tests
+    runs-on: macos-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run tests on macOS
+        run: go test -timeout=150m ./...
+
   cloud-sdk-compatibility:
     # gcloud runs only for the IAP tunnel; API calls use official Go clients.
     # Each supported version must pass the tunnel's local runtime discovery.

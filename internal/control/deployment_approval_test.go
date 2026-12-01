@@ -56,6 +56,9 @@ func deploymentApprovalFixture(t testing.TB, withImage ...bool) (provision.Plan,
 	request := provision.Request{Configuration: cfg, Inventory: inventory, Account: seed.Account, Now: fixtureNow}
 	if len(withImage) == 1 && withImage[0] {
 		request.BootImage = deploymentDiskImageFixture(t, request)
+		// The VM's first-boot script pins the reviewed ctrldb-bootstrap.
+		pin := func(c string) string { return strings.Repeat(c, 64) }
+		request.HostExecutor = &provision.HostExecutorReview{Schema: "HostExecutorReviewV1", Version: "0.1.1-dev", BootstrapSHA256: pin("c"), ArchiveSHA256: pin("d"), BundleSHA256: pin("e"), ReleaseKeySHA256: pin("f"), SignatureSHA256: pin("1"), Files: 3}
 	}
 	plan, err := provision.Compile(request)
 	if err != nil {

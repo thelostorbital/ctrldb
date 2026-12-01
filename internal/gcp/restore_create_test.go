@@ -90,6 +90,10 @@ func (p *restoreProvider) create(step string, i restoreInsert) ([]byte, time.Tim
 	sent := p.now
 	received := sent.Add(time.Second)
 	p.now = received
+	if b := i.Bootstrap; b != nil {
+		raw, _ := json.Marshal(bootstrapObjectObservation{Bucket: b.Bucket, Name: b.Object, Generation: "1700000000000009", Size: fmt.Sprint(b.Size), CRC32C: b.CRC32C, MD5Hash: b.MD5, ContentType: "application/octet-stream"})
+		return raw, sent, received, nil
+	}
 	name := func(body []byte) string {
 		var b struct {
 			Name string `json:"name"`
@@ -236,6 +240,7 @@ func restoreCreateFixture(t *testing.T) (*restoreProvider, restoreCreateInput) {
 		home:     "example-project-ctrldb-home", prefix: "r1/",
 		backup:       provision.RestoreBackup{Name: "ctrldb-0123456789abcdef01234567", MetadataObject: "r1/ctrldb-0123456789abcdef01234567.pbm.json", MetadataGeneration: "1700000000000001"},
 		maxCopyBytes: 1 << 20,
+		executable:   testBootstrapExecutable, projectNumber: "123456789012",
 	}
 	return p, in
 }
@@ -253,7 +258,7 @@ func TestRestoreTargetCreatesEachResourceOnceAndRecordsItsIncarnation(t *testing
 	if want := []string{"restore-identity", "restore-bucket", "restore-firewall", "restore-address", "restore-boot-disk", "restore-data-disk", "restore-instance", "restore-read-role", "restore-read-binding"}; !slices.Equal(steps, want) {
 		t.Fatal("inventory", steps)
 	}
-	wantCreates := []string{"restore-identity", "restore-bucket", "restore-copy-00001", "restore-copy-00002", "restore-copy-00003", "restore-firewall", "restore-address", "restore-boot-disk", "restore-data-disk", "restore-instance", "restore-read-role", "restore-read-binding", "restore-bucket-grant"}
+	wantCreates := []string{"restore-identity", "restore-bucket", "restore-copy-00001", "restore-copy-00002", "restore-copy-00003", "restore-firewall", "restore-address", "restore-boot-disk", "restore-data-disk", "restore-instance", "restore-bootstrap-object", "restore-read-role", "restore-read-binding", "restore-bucket-grant"}
 	if !slices.Equal(p.creates, wantCreates) {
 		t.Fatal("dispatch order", p.creates)
 	}

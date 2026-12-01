@@ -128,6 +128,7 @@ func (c *ReadClient) RehearseRestore(ctx context.Context, o RestoreRehearsalOpti
 		bucket: restoreStorageTarget{Account: scope.Account, Project: scope.Project, Kind: "bucket", Bucket: target.Bucket, Location: target.Configuration.Region(), Labels: map[string]string{"managed-by": "ctrldb", "purpose": "restore-rehearsal", "operation": scope.OperationID}},
 		home:   review.Source.Bucket, prefix: strings.TrimSuffix(review.Source.Prefix, "/") + "/",
 		backup: review.Backup, maxCopyBytes: review.MaxCopyBytes,
+		executable: o.Executable, projectNumber: review.ProjectNumber,
 	}
 	var ambiguous bool
 	var mu sync.Mutex
@@ -229,7 +230,7 @@ func (c *ReadClient) restoreOperations(ctx context.Context, approval control.Dep
 				return nil, time.Time{}, time.Time{}, errRestoreCreate
 			}
 			sent := c.clock().UTC()
-			raw, err := c.dispatchRestoreInsert(ctx, insert)
+			raw, err := c.dispatchRestoreInsert(ctx, insert, in.executable)
 			received := c.clock().UTC()
 			if recordErr := journal.write(step+"-result", struct {
 				Response       json.RawMessage
@@ -248,7 +249,7 @@ func (c *ReadClient) restoreOperations(ctx context.Context, approval control.Dep
 
 // dispatchRestoreInsert sends one validated insertion once through its
 // official Go client.
-func (c *ReadClient) dispatchRestoreInsert(ctx context.Context, i restoreInsert) ([]byte, error) {
+func (c *ReadClient) dispatchRestoreInsert(ctx context.Context, i restoreInsert, executable []byte) ([]byte, error) {
 	if c.googleIdentity == nil {
 		return nil, errRestoreCreate
 	}
@@ -256,6 +257,8 @@ func (c *ReadClient) dispatchRestoreInsert(ctx context.Context, i restoreInsert)
 	switch {
 	case i.Identity != nil:
 		return g.insertIdentity(ctx, *i.Identity)
+	case i.Bootstrap != nil:
+		return g.insertBootstrapObject(ctx, *i.Bootstrap, executable)
 	case i.HostAccess != nil:
 		return g.insertHostAccess(ctx, *i.HostAccess)
 	case i.Firewall != nil:

@@ -398,6 +398,7 @@ func (o *approvedDeploymentOwnership) createPrivateNetwork(ctx context.Context) 
 type approvedDeploymentPrerequisites struct {
 	HostInstallation, HostVolume, HostRuntime, HostEnrollment []byte
 	HostReadRole, HostReadBinding                             control.DeploymentHostAccessEvidence
+	BootstrapObject                                           control.DeploymentHostAccessEvidence
 	Escrow                                                    control.DeploymentEscrowEvidence
 	BackupStorage                                             control.DeploymentBackupStorageEvidence
 	HostMetrics                                               control.DeploymentHostMetricsEvidence
@@ -486,6 +487,8 @@ func (p *approvedPrivateNetwork) PrepareDeploymentResource(ctx context.Context, 
 		return p.PrepareBackupStorage(ctx, s, r, id, e, n)
 	case "escrow-writer", "escrow-root", "escrow-root-binding", "escrow-pbm", "escrow-pbm-binding", "escrow-keyfile", "escrow-keyfile-binding", "escrow-cakey", "escrow-cakey-binding":
 		return p.PrepareEscrow(ctx, s, r, id, e, n)
+	case "bootstrap-object":
+		return p.PrepareBootstrapObject(ctx, s, r, id, e, n)
 	case "host-read-role", "host-read-binding":
 		return p.PrepareHostAccess(ctx, s, r, id, e, n)
 	case "host-metrics-role", "host-metrics-binding":
@@ -512,6 +515,8 @@ func (p *approvedPrivateNetwork) InsertDeploymentResource(ctx context.Context, r
 		return p.InsertBackupStorage(ctx, r, id, b)
 	case "escrow-writer", "escrow-root", "escrow-root-binding", "escrow-pbm", "escrow-pbm-binding", "escrow-keyfile", "escrow-keyfile-binding", "escrow-cakey", "escrow-cakey-binding":
 		return p.InsertEscrow(ctx, r, id, b)
+	case "bootstrap-object":
+		return p.InsertBootstrapObject(ctx, r, id, b)
 	case "host-read-role", "host-read-binding":
 		return p.InsertHostAccess(ctx, r, id, b)
 	case "host-metrics-role", "host-metrics-binding":
@@ -558,6 +563,8 @@ func (p *approvedPrivateNetwork) VerifyDeploymentResource(ctx context.Context, r
 		return p.VerifyBackupStorage(ctx, r, id, b, v, s, e)
 	case "escrow-writer", "escrow-root", "escrow-root-binding", "escrow-pbm", "escrow-pbm-binding", "escrow-keyfile", "escrow-keyfile-binding", "escrow-cakey", "escrow-cakey-binding":
 		return p.VerifyEscrow(ctx, r, id, b, v, s, e)
+	case "bootstrap-object":
+		return p.VerifyBootstrapObject(ctx, r, id, b, v, s, e)
 	case "host-read-role", "host-read-binding":
 		return p.VerifyHostAccess(ctx, r, id, b, v, s, e)
 	case "host-metrics-role", "host-metrics-binding":

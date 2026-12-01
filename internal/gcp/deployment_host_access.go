@@ -20,10 +20,14 @@ type deploymentHostAccessStage struct {
 	roleJSON                  []byte
 	priorPolicy, wantedPolicy iamPolicy
 	binding                   provision.HostReadBindingBody
+	// executable is the reviewed ctrldb-bootstrap the VM fetches; object is
+	// its prepared upload target.
+	executable []byte
+	object     bootstrapObjectTarget
 }
 
-func (r *approvedDeploymentPrerequisites) createHostAccess(ctx context.Context) (response []byte, err error) {
-	if r == nil || r.provider == nil || ctx == nil || ctx.Err() != nil || len(r.Instance.JSON()) == 0 {
+func (r *approvedDeploymentPrerequisites) createHostAccess(ctx context.Context, executable []byte) (response []byte, err error) {
+	if r == nil || r.provider == nil || ctx == nil || ctx.Err() != nil || len(r.Instance.JSON()) == 0 || len(executable) == 0 {
 		return nil, errHostAccess
 	}
 	p := r.provider
@@ -32,7 +36,7 @@ func (r *approvedDeploymentPrerequisites) createHostAccess(ctx context.Context) 
 		p.mu.Unlock()
 		return nil, errHostAccess
 	}
-	p.hostAccess = &deploymentHostAccessStage{}
+	p.hostAccess = &deploymentHostAccessStage{executable: bytes.Clone(executable)}
 	p.hostVM = r.Instance
 	p.mu.Unlock()
 	defer func() {
@@ -43,7 +47,10 @@ func (r *approvedDeploymentPrerequisites) createHostAccess(ctx context.Context) 
 	}()
 	g := p.owner.storage.gate
 	o := control.DeploymentRouterOptions{Owner: p.owner.binding, Approval: g.approval, Provider: p, Directory: g.journal.directory, Clock: g.read.clock}
-	r.HostReadRole, response, err = control.CreateDeploymentHostReadRole(ctx, o, r.Instance)
+	r.BootstrapObject, response, err = control.UploadDeploymentBootstrapExecutable(ctx, o, r.Instance)
+	if err == nil {
+		r.HostReadRole, response, err = control.CreateDeploymentHostReadRole(ctx, o, r.BootstrapObject)
+	}
 	if err == nil {
 		r.HostReadBinding, response, err = control.GrantDeploymentHostReads(ctx, o, r.HostReadRole)
 	}
@@ -81,7 +88,7 @@ func (p *approvedPrivateNetwork) PrepareHostAccess(ctx context.Context, scope co
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer p.poison(&err)
-	expected := "instance-verified"
+	expected := "bootstrap-object-verified"
 	if r.ResourceID == "host-read-binding" {
 		expected = "host-read-role-verified"
 	}

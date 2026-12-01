@@ -67,9 +67,17 @@ func newDeploymentNetworkResourceStep(owner *DeploymentOwnership, parent Deploym
 		return fail()
 	}
 	switch request.ResourceID {
+	case "bootstrap-object":
+		// The pinned ctrldb-bootstrap executable for the VM's first-boot
+		// announcement, uploaded create-only to the control bucket after the
+		// original VM and before the host read grant that lets the VM fetch it.
+		if prior == nil || prior.schema != "DeploymentInstance" || prior.owner != owner || len(priorJSON) == 0 || !bytes.Equal(prior.parentJSON, parentJSON) || request.Collection != "objects" || request.Region != "" || !slices.Equal(request.DependsOn, []string{"instance"}) || len(request.IndirectResources) != 0 {
+			return fail()
+		}
+		schema = "DeploymentBootstrapObject"
 	case "host-read-role", "host-read-binding":
-		wantPrior, collection := "DeploymentInstance", "roles"
-		deps := []string{"instance", "host-identity"}
+		wantPrior, collection := "DeploymentBootstrapObject", "roles"
+		deps := []string{"bootstrap-object", "instance", "host-identity"}
 		indirect := []string{"Google-managed deleted-role metadata"}
 		if request.ResourceID == "host-read-binding" {
 			wantPrior, collection = "DeploymentHostReadRole", "projectIamPolicy"
@@ -523,7 +531,7 @@ func createDeploymentNetworkResource(ctx context.Context, o DeploymentRouterOpti
 		return fail(nil, err)
 	}
 	requests, err := plan.NetworkRequests(o.Clock().UTC())
-	if kind == "host-read-role" || kind == "host-read-binding" {
+	if kind == "bootstrap-object" || kind == "host-read-role" || kind == "host-read-binding" {
 		requests, err = plan.HostAccessRequests(o.Clock().UTC())
 	}
 	if kind == "host-identity" || kind == "transfer-identity" {

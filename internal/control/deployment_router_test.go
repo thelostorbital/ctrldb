@@ -22,7 +22,7 @@ type routerControllerProbe struct {
 }
 
 func (p *routerControllerProbe) PrepareDeploymentResource(ctx context.Context, scope DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, e OwnershipEvidence, parents DeploymentPrivateNetworkEvidence) ([]byte, time.Time, error) {
-	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || (r.ResourceID != "router" && r.ResourceID != "address" && r.ResourceID != "host-identity" && r.ResourceID != "transfer-identity" && r.ResourceID != "admin-firewall" && r.ResourceID != "instance" && r.ResourceID != "host-read-role" && r.ResourceID != "host-read-binding") || len(parents.JSON()) == 0 || !subnetStepUUID.MatchString(id) {
+	if ctx.Err() != nil || !e.FreshAt(p.clock.Now()) || (r.ResourceID != "router" && r.ResourceID != "address" && r.ResourceID != "host-identity" && r.ResourceID != "transfer-identity" && r.ResourceID != "admin-firewall" && r.ResourceID != "instance" && r.ResourceID != "bootstrap-object" && r.ResourceID != "host-read-role" && r.ResourceID != "host-read-binding") || len(parents.JSON()) == 0 || !subnetStepUUID.MatchString(id) {
 		return nil, time.Time{}, errors.New("invalid preparation")
 	}
 	if p.fault == "tamper-transfer" {

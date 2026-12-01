@@ -45,9 +45,6 @@ jobs:
       - name: Test fixed host scripts
         run: node --test tests/hostcatalog/*.test.mjs
 
-      - name: Test first-boot host identity producer
-        run: python3 internal/provision/boot_announcement_test.py
-
       - name: Test release source-archive boundary
         run: python3 -B scripts/package_release_test.py
 

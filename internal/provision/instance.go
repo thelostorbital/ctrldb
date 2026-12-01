@@ -70,9 +70,12 @@ func ValidateInstanceTransportBody(project, zone string, encoded []byte) bool {
 		metadata[item.Key] = item.Value
 	}
 	if len(metadata) != 5 || metadata["enable-oslogin"] != "TRUE" || metadata["block-project-ssh-keys"] != "TRUE" ||
-		metadata["disable-legacy-endpoints"] != "TRUE" || metadata["serial-port-enable"] != "FALSE" ||
-		!strings.HasPrefix(metadata["startup-script"], "#!/bin/sh\nset -eu\numask 077\nexec /usr/bin/python3 -I - <<'CTRLDB_BOOTSTRAP_PY'\n") ||
-		!strings.HasSuffix(metadata["startup-script"], "\nCTRLDB_BOOTSTRAP_PY\n") {
+		metadata["disable-legacy-endpoints"] != "TRUE" || metadata["serial-port-enable"] != "FALSE" {
+		return false
+	}
+	// Only the exact reviewed first-boot script for this VM is admitted.
+	announcement, ok := ParseBootAnnouncement(metadata["startup-script"])
+	if !ok || announcement.Project != project || announcement.Zone != zone || announcement.Name != body.Name {
 		return false
 	}
 	sa := body.ServiceAccounts[0]

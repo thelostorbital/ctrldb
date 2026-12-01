@@ -1266,9 +1266,7 @@ func isStandardLibraryImport(importPath string) bool {
 // pendingHostPython lists the only production files that may still embed a
 // Python program. Each runs on the database VM and is listed until its Go
 // replacement is decided; no other file may be added.
-var pendingHostPython = map[string]bool{
-	"internal/provision/boot_announcement.go": true,
-}
+var pendingHostPython = map[string]bool{}
 
 var hostVolumeBoundaryFiles = map[string]bool{
 	"internal/hostvolumeprep/volume_linux.go": true,

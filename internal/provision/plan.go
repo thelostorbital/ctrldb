@@ -289,11 +289,16 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 			return Plan{}, err
 		}
 		wire.DiskRequests = disks
-		announcement, err := bootAnnouncement(c, account, inventory, created)
+	}
+	if len(image) > 0 && executor == nil {
+		wire.Blockers = append(wire.Blockers, "the reviewed ctrldb-bootstrap pin is required to render the VM's first-boot announcement")
+	}
+	if len(image) > 0 && executor != nil {
+		announcement, err := bootAnnouncement(c, account, inventory, created, executor.BootstrapSHA256)
 		if err != nil {
 			return Plan{}, err
 		}
-		instance, err := renderInstanceRequest(c, disks)
+		instance, err := renderInstanceRequest(c, wire.DiskRequests)
 		if err != nil {
 			return Plan{}, err
 		}
@@ -306,7 +311,7 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 		if err != nil {
 			return Plan{}, rejected("bootstrap instance encoding")
 		}
-		instance.RequiredRevalidations = append(instance.RequiredRevalidations, "reviewed first-boot producer on a fresh trusted image before any untrusted workload; original numeric VM serial port 4 announcement")
+		instance.RequiredRevalidations = append(instance.RequiredRevalidations, "reviewed first-boot producer (pinned ctrldb-bootstrap fetched from the control bucket) on a fresh trusted image before any untrusted workload; original numeric VM serial port 4 announcement")
 		wire.InstanceRequest = instance
 	}
 	if executor != nil {
@@ -402,7 +407,7 @@ func encodeReview(c config.ProvisioningConfiguration, resources []Resource, acco
 	}
 	if hostAccessReview && wire.InstanceRequest != nil {
 		var err error
-		wire.HostAccessRequests, err = renderHostAccessRequests(c, wire.NetworkOwnership)
+		wire.HostAccessRequests, err = renderHostAccessRequests(c, wire.NetworkOwnership, executor.BootstrapSHA256)
 		if err != nil {
 			return Plan{}, err
 		}

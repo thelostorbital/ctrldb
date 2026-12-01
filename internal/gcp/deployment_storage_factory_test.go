@@ -523,12 +523,14 @@ func runApprovedStorageFactoryWithApply(t *testing.T, artifacts *deploymentHostF
 
 // A network observer test obtains actual controller custody before selecting its read adapter.
 func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHostFixture, faults []string, apply func(*testing.T, deploymentApplySDKFixture), owned func(*testing.T, *approvedDeploymentOwnership, *storageFactorySDKState, string)) {
-	var executor *provision.HostExecutorReview
+	// The VM's first-boot script pins the reviewed bootstrap, so every plan
+	// carries a release review; the synthetic one pins testBootstrapExecutable.
+	executor := testBootstrapReview()
 	if artifacts != nil {
 		executor = &artifacts.Review
 	}
 	p, parts, _, at := deploymentCostPartsFixtureConfigured(t, true, executor, 2592000)
-	if executor != nil {
+	if artifacts != nil {
 		if _, err := p.HostBootstrap(at); err != nil {
 			t.Fatal("host fixture plan", err)
 		}

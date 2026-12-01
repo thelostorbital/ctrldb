@@ -444,9 +444,11 @@ func useLocalProcessAPI() {
 			source:   "package gcp\nimport _ \"embed\"\n//go:embed fixture.py\nvar fixture string\n",
 		},
 		{
-			name:     "embedded pending host-side script",
+			name:     "embedded migrated first-boot script",
 			filename: "internal/provision/boot_announcement.go",
 			source:   "package provision\nimport _ \"embed\"\n//go:embed boot_announcement.py\nvar program string\n",
+			want:     1,
+			message:  "embedded Python",
 		},
 		{
 			name:     "embedded migrated volume script",

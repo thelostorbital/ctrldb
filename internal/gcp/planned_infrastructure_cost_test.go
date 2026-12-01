@@ -23,7 +23,16 @@ func plannedCostFixture(t *testing.T, mutate ...func(map[string]any)) (provision
 	return plannedCostFixtureOptions(t, false, mutate...)
 }
 func plannedCostFixtureOptions(t *testing.T, withMetadata bool, mutate ...func(map[string]any)) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
-	return plannedCostFixtureWithExecutor(t, withMetadata, nil, mutate...)
+	return plannedCostFixtureWithExecutor(t, withMetadata, testBootstrapReview(), mutate...)
+}
+
+// testBootstrapExecutable stands in for the reviewed ctrldb-bootstrap; the
+// VM's first-boot script and the upload stage pin its SHA-256.
+var testBootstrapExecutable = append([]byte{0x7f, 'E', 'L', 'F', 2, 1}, make([]byte, 58)...)
+
+func testBootstrapReview() *provision.HostExecutorReview {
+	pin := func(c string) string { return strings.Repeat(c, 64) }
+	return &provision.HostExecutorReview{Schema: "HostExecutorReviewV1", Version: "0.1.1-dev", BootstrapSHA256: backupHash(testBootstrapExecutable), ArchiveSHA256: pin("d"), BundleSHA256: pin("e"), ReleaseKeySHA256: pin("f"), SignatureSHA256: pin("1"), Files: 3}
 }
 func plannedCostFixtureWithExecutor(t *testing.T, withMetadata bool, executor *provision.HostExecutorReview, mutate ...func(map[string]any)) (provision.Plan, observation.ProvisioningInventory, PricingCatalog) {
 	t.Helper()

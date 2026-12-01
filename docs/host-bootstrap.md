@@ -56,12 +56,17 @@ database readiness, terminal records, and verified resource cleanup.
 
 ## Programs that run on the VM
 
-Every program the controller runs on the VM is Go, except one fixed loader. The
-VM's first-boot host-key announcement (`internal/provision/boot_announcement.py`)
-is still a Python startup script. Data-volume preparation and filesystem growth
-run as `ctrldb-agent volume` and `ctrldb-agent volume-growth` from the installed
+Every program the controller runs on the VM is Go, except one fixed loader and
+the fixed first-boot startup script. That script fetches the reviewed
+`ctrldb-bootstrap` executable from the control bucket object
+`bootstrap/<sha256>` with the VM's own access token (retrying until the host
+read grant exists), checks its SHA-256 against the plan, and runs
+`ctrldb-bootstrap announce`, which writes the SSH host key record to the serial
+console `/dev/ttyS3`. Data-volume preparation and filesystem growth run as
+`ctrldb-agent volume` and `ctrldb-agent volume-growth` from the installed
 release, through `sudo`; they call `mkfs.xfs`, `wipefs`, `udevadm`, `mount` and
-`systemctl` with fixed arguments and use XFS kernel calls to grow the filesystem.
+`systemctl` with fixed arguments and use XFS kernel calls to grow the
+filesystem.
 
 - **Installation (no CtrlDB file exists yet):** a fixed `/bin/sh` loader, then
   `ctrldb-bootstrap install`. Pinning: the controller uploads `ctrldb-bootstrap`
@@ -88,8 +93,7 @@ nothing, never retry and print only fixed diagnostics.
 
 The loader uses only `dash` and GNU coreutils by absolute path, contains no
 interpolated value and no single quote, and is checked byte-for-byte in tests.
-It calls no API. The first-boot host-key announcement has not been migrated yet
-and still runs Python.
+It calls no API.
 
 ## Independent installation verification
 

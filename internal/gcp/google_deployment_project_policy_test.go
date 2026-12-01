@@ -23,7 +23,7 @@ func hostBindingPreparationFixture(t *testing.T, c *ReadClient) (*approvedPrivat
 		t.Fatal(err)
 	}
 	stage := &deploymentHostAccessStage{}
-	if json.Unmarshal(requests[0].Body, &stage.roleRequest) != nil {
+	if json.Unmarshal(requests[1].Body, &stage.roleRequest) != nil {
 		t.Fatal("role request")
 	}
 	d := stage.roleRequest
@@ -36,7 +36,7 @@ func hostBindingPreparationFixture(t *testing.T, c *ReadClient) (*approvedPrivat
 		t.Fatal(err)
 	}
 	stage.roleJSON, _ = json.Marshal(stage.role)
-	return p, requests[1], string(raw)
+	return p, requests[2], string(raw)
 }
 
 func TestGoogleHostBindingPreparationCanonicalAndFresh(t *testing.T) {

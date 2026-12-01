@@ -193,6 +193,38 @@ func (s *deploymentHostInstaller) authorize(ctx context.Context) error {
 	return s.authorizeFor(ctx, "")
 }
 
+// The VM announces its host key only after it fetched the pinned
+// ctrldb-bootstrap, which needs the host read grant created just before this
+// stage. Bounded by wall time; tests shorten it.
+var (
+	bootstrapAnnouncementWait     = 20 * time.Minute
+	bootstrapAnnouncementInterval = 15 * time.Second
+)
+
+// awaitBootstrapHostKey repeats the full serial observation until the first
+// announcement is present, the stage's authority lapses, or the wait ends. It
+// never accepts a partial or changed record: each attempt is independent.
+func (s *deploymentHostInstaller) awaitBootstrapHostKey(ctx context.Context, t BootstrapHostKeyTarget) (BootstrapHostKeyObservation, error) {
+	return awaitAnnouncement(ctx, t, s.env.stageClient().ObserveBootstrapHostKey, s.env.stageCurrent, bootstrapAnnouncementWait, bootstrapAnnouncementInterval)
+}
+
+// awaitAnnouncement repeats observe until it succeeds, the context ends, the
+// stage's authority lapses (current), or the next attempt would start after wait.
+func awaitAnnouncement(ctx context.Context, t BootstrapHostKeyTarget, observe func(context.Context, BootstrapHostKeyTarget) (BootstrapHostKeyObservation, error), current func(context.Context) bool, wait, interval time.Duration) (BootstrapHostKeyObservation, error) {
+	until := time.Now().Add(wait)
+	for {
+		pin, err := observe(ctx, t)
+		if err == nil || ctx.Err() != nil || !current(ctx) || !time.Now().Add(interval).Before(until) {
+			return pin, err
+		}
+		select {
+		case <-ctx.Done():
+			return BootstrapHostKeyObservation{}, ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+}
+
 func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix string) error {
 	if prefix != "" && prefix != "readback-" {
 		return errDeploymentHostInstallation
@@ -206,7 +238,11 @@ func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix strin
 	if err != nil {
 		return err
 	}
-	pin, err := c.ObserveBootstrapHostKey(ctx, s.pin)
+	observe := c.ObserveBootstrapHostKey
+	if prefix == "" {
+		observe = s.awaitBootstrapHostKey
+	}
+	pin, err := observe(ctx, s.pin)
 	if err != nil {
 		return err
 	}

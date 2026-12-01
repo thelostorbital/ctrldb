@@ -31,6 +31,9 @@ type restoreInsert struct {
 	Disk       *sdkDiskInsertTarget     `json:"disk,omitempty"`
 	Instance   *sdkInstanceInsertTarget `json:"instance,omitempty"`
 	Storage    *restoreStorageTarget    `json:"storage,omitempty"`
+	// Bootstrap carries only the upload's metadata; the executable bytes come
+	// from the operator's release artifacts and never enter the journal.
+	Bootstrap *bootstrapObjectTarget `json:"bootstrap,omitempty"`
 }
 
 func (i restoreInsert) valid() bool {
@@ -50,6 +53,7 @@ func (i restoreInsert) valid() bool {
 	check(i.Address != nil, func() bool { return i.Address.valid() })
 	check(i.Disk != nil, func() bool { return i.Disk.valid() })
 	check(i.Instance != nil, func() bool { return i.Instance.valid() && i.Instance.NetworkID != "" })
+	check(i.Bootstrap != nil, func() bool { return i.Bootstrap.valid() })
 	check(i.Storage != nil, func() bool {
 		return i.Storage.valid() && (i.Storage.Kind == "bucket" || i.Storage.Kind == "grant" || i.Storage.Kind == "copy")
 	})
@@ -81,10 +85,10 @@ func (o restoreOperations) teardown() teardownOperations {
 
 // restoreRequests are the reviewed creation requests of the isolated target.
 type restoreRequests struct {
-	identity, role, binding provision.ResourceCreationRequest
-	firewall, address       provision.NetworkCreationRequest
-	boot, data              provision.DiskCreationRequest
-	instance                provision.InstanceCreationRequest
+	identity, bootstrap, role, binding provision.ResourceCreationRequest
+	firewall, address                  provision.NetworkCreationRequest
+	boot, data                         provision.DiskCreationRequest
+	instance                           provision.InstanceCreationRequest
 }
 
 // restoreTargetRequests selects the target's own requests from its compiled
@@ -115,7 +119,7 @@ func restoreTargetRequests(plan provision.Plan, at time.Time) (restoreRequests, 
 		}
 		return found == 1
 	}
-	if !pick(identities, "host-identity", &r.identity) || !pick(access, "host-read-role", &r.role) || !pick(access, "host-read-binding", &r.binding) || !pick(network, "admin-firewall", &r.firewall) || !pick(network, "address", &r.address) {
+	if !pick(identities, "host-identity", &r.identity) || !pick(access, "bootstrap-object", &r.bootstrap) || !pick(access, "host-read-role", &r.role) || !pick(access, "host-read-binding", &r.binding) || !pick(network, "admin-firewall", &r.firewall) || !pick(network, "address", &r.address) {
 		return fail()
 	}
 	if r.boot, err = plan.DiskRequest("boot-disk", at); err != nil {
@@ -143,6 +147,10 @@ type restoreCreateInput struct {
 	home, prefix    string
 	backup          provision.RestoreBackup
 	maxCopyBytes    int64
+	// executable is the reviewed ctrldb-bootstrap the target VM fetches at
+	// first boot; projectNumber binds its upload to the reviewed project.
+	executable    []byte
+	projectNumber string
 }
 
 // restoreTargetState is the verified result of target creation. Inventory
@@ -179,6 +187,7 @@ func createRestoreTarget(ctx context.Context, ops restoreOperations, in restoreC
 		{"restore-data-disk", func() error { return s.createCompute(ctx, ops, in, "restore-data-disk") }},
 		{"restore-dependencies-instance", func() error { return restoreDependencies(ops, in) }},
 		{"restore-instance", func() error { return s.createCompute(ctx, ops, in, "restore-instance") }},
+		{"restore-bootstrap-object", func() error { return s.uploadBootstrap(ops, in) }},
 		{"restore-read-role", func() error { return s.createRole(ops, in) }},
 		{"restore-read-binding", func() error { return s.createBinding(ops, in) }},
 		{"restore-bucket-grant", func() error { return s.grantBucket(ops, in) }},
@@ -528,6 +537,37 @@ func (s *restoreTargetState) computeProperties(step string, in restoreCreateInpu
 		return true
 	}
 	return true
+}
+
+// uploadBootstrap places the reviewed ctrldb-bootstrap in the control bucket
+// (or adopts the identical object already there) before the read grant lets
+// the target VM fetch it. The object stays with the retained control bucket and
+// is not part of the target's cleanup inventory.
+func (s *restoreTargetState) uploadBootstrap(ops restoreOperations, in restoreCreateInput) error {
+	id, err := ops.requestID()
+	if err != nil {
+		return errRestoreCreate
+	}
+	var body provision.BootstrapObjectBody
+	if json.Unmarshal(in.requests.bootstrap.Body, &body) != nil {
+		return errRestoreCreate
+	}
+	target, err := newBootstrapObjectTarget(in.base.Account, in.base.Project, in.projectNumber, id, body, in.executable)
+	if err != nil {
+		return errRestoreCreate
+	}
+	raw, _, _, err := ops.create("restore-bootstrap-object", restoreInsert{Bootstrap: &target})
+	if err != nil {
+		return errRestoreCreate
+	}
+	observed, err := parseBootstrapObjectObservation(raw)
+	if err != nil || !observed.matches(target) {
+		return errRestoreCreate
+	}
+	return ops.record("restore-bootstrap-object-verified", struct {
+		Schema string
+		Object bootstrapObjectObservation
+	}{"RestoreBootstrapObjectVerifiedV1", observed})
 }
 
 func (s *restoreTargetState) createRole(ops restoreOperations, in restoreCreateInput) error {

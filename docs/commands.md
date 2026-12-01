@@ -440,7 +440,10 @@ storage and ownership; enabling any missing reviewed Google APIs (Resource
 Manager, Compute, IAM, IAP, Monitoring, OS Login, Secret Manager, Storage and
 Storage Transfer; never disabled by CtrlDB); network, router, address and
 identities; administrative
-firewall; boot and data disks; private VM; host resource access; signed host
+firewall; boot and data disks; private VM; host resource access (upload of the
+reviewed `ctrldb-bootstrap` to the control bucket object `bootstrap/<sha256>`,
+or adoption of an identical existing object, then the host read role and its
+binding, which lets the VM fetch that object at first boot); signed host
 installation; data volume; host runtime; credential escrow; protected home and
 DR backup storage with deny policies; the host metric-writer grant; controller
 enrollment; initialization with escrow, storage, application access and backup
@@ -642,8 +645,11 @@ takes the environment lock as a new operation, then:
 3. Creates the IAP firewall rule, the address, both disks and the VM. The VM
     must be in the restore subnet, have no external address and run only as
     the restore service account.
-4. Adds the target's conditional host-read binding and grants the restore
-    account object administration on the copy bucket only.
+4. Uploads (or adopts the identical existing) reviewed `ctrldb-bootstrap` object
+    in the control bucket for the target VM's first boot, adds the target's
+    conditional host-read binding, and grants the restore account object
+    administration on the copy bucket only. The bootstrap object stays with the
+    retained control bucket and is not part of the target's cleanup.
 5. Installs, formats, stages and enrolls the target host in
     `restore-rehearsal` mode, with point-in-time slicing disabled.
 6. Configures PBM on the copy bucket, resynchronizes and restores the base

@@ -17,7 +17,7 @@ import (
 func hostBindingReadbackProbes(t *testing.T, p *approvedPrivateNetwork, common commandContext) []IAMProbe {
 	t.Helper()
 	matches := hostReadQuoted.FindAllStringSubmatch(p.hostAccess.binding.Condition.Expression, -1)
-	if len(matches) != 11 {
+	if len(matches) != 12 {
 		t.Fatal("binding fixture condition")
 	}
 	vm, boot, data, bucket := matches[2][1], matches[4][1], matches[5][1], matches[8][1]

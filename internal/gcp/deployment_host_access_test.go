@@ -87,7 +87,10 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 			err error
 		}
 		done := make(chan outcome, 1)
-		go func() { raw, e := result.createHostAccess(context.Background()); done <- outcome{raw, e} }()
+		go func() {
+			raw, e := result.createHostAccess(context.Background(), testBootstrapExecutable)
+			done <- outcome{raw, e}
+		}()
 		deadline := time.Now().Add(10 * time.Second)
 		for {
 			result.provider.mu.Lock()
@@ -101,13 +104,13 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 			}
 			time.Sleep(time.Millisecond)
 		}
-		if _, e := result.createHostAccess(context.Background()); e == nil {
+		if _, e := result.createHostAccess(context.Background(), testBootstrapExecutable); e == nil {
 			t.Fatal("concurrent host grant admitted")
 		}
 		finished := <-done
 		response, err = finished.raw, finished.err
 	} else {
-		response, err = result.createHostAccess(context.Background())
+		response, err = result.createHostAccess(context.Background(), testBootstrapExecutable)
 	}
 	if strings.HasPrefix(fault, "network-instance-access-install") {
 		if err != nil || len(result.HostReadBinding.JSON()) == 0 {
@@ -149,7 +152,7 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 			t.Fatal("failed transport evidence was not preserved", e)
 		}
 		before := fmt.Sprint(state.Events)
-		if _, e = result.createHostAccess(context.Background()); e == nil {
+		if _, e = result.createHostAccess(context.Background(), testBootstrapExecutable); e == nil {
 			t.Fatal("failed role replay admitted")
 		}
 		data, e = os.ReadFile(path)
@@ -181,7 +184,7 @@ func verifyHostAccessFactory(t *testing.T, owner *approvedDeploymentOwnership, r
 		}
 	}
 	before := fmt.Sprint(state.Events)
-	if _, err := result.createHostAccess(context.Background()); err == nil {
+	if _, err := result.createHostAccess(context.Background(), testBootstrapExecutable); err == nil {
 		t.Fatal("host access replay")
 	}
 	raw, readErr = os.ReadFile(path)
@@ -203,17 +206,17 @@ func TestHostReadPolicyMergePreservesUnrelatedGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, wanted, err := hostReadMergedPolicy("example-project", prior, requests[1].Body)
+	before, wanted, err := hostReadMergedPolicy("example-project", prior, requests[2].Body)
 	if err != nil || len(before.Bindings) != 45 || len(wanted.Bindings) != 46 || wanted.Version != 3 || before.Version != 1 || wanted.Etag != before.Etag {
 		t.Fatal("merge", err)
 	}
-	target := sdkHostAccessTarget{Account: "operator@example.invalid", Project: "example-project", Kind: "host-read-binding", RequestID: "11111111-2222-4333-8444-555555555555", PriorPolicy: prior, Binding: requests[1].Body}
+	target := sdkHostAccessTarget{Account: "operator@example.invalid", Project: "example-project", Kind: "host-read-binding", RequestID: "11111111-2222-4333-8444-555555555555", PriorPolicy: prior, Binding: requests[2].Body}
 	target.Body, _ = iamRenderPolicyDocument(wanted)
 	if !target.valid() {
 		t.Fatal("closed delta refused")
 	}
 	var b provision.HostReadBindingBody
-	_ = json.Unmarshal(requests[1].Body, &b)
+	_ = json.Unmarshal(requests[2].Body, &b)
 	for _, fault := range []string{"unconditional", "extra-member", "extra-permission", "remove-other", "stale-etag"} {
 		t.Run(fault, func(t *testing.T) {
 			changed := target
@@ -250,7 +253,7 @@ func TestHostReadConditionRestrictsControlAccessToOneLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	var binding provision.HostReadBindingBody
-	if json.Unmarshal(requests[1].Body, &binding) != nil {
+	if json.Unmarshal(requests[2].Body, &binding) != nil {
 		t.Fatal("binding")
 	}
 	expression := binding.Condition.Expression
@@ -258,11 +261,11 @@ func TestHostReadConditionRestrictsControlAccessToOneLock(t *testing.T) {
 		t.Fatal("reviewed condition refused")
 	}
 	matches := hostReadQuoted.FindAllStringSubmatch(expression, -1)
-	bucket, object := matches[8][1], matches[10][1]
+	bucket, object, executable := matches[8][1], matches[10][1], matches[11][1]
 	for name, changed := range map[string]string{
 		"unconditional":            expression + " || true",
 		"bucket-prefix":            strings.ReplaceAll(expression, "resource.name == '"+bucket+"'", "resource.name.startsWith('"+bucket+"')"),
-		"object-prefix":            strings.ReplaceAll(expression, "resource.name == '"+object+"'", "resource.name.startsWith('"+object+"')"),
+		"object-prefix":            strings.ReplaceAll(expression, "resource.name in ['"+object+"'", "resource.name.startsWith('"+object+"') || resource.name in ['"+object+"'"),
 		"other-object-bucket":      strings.ReplaceAll(expression, object, "projects/_/buckets/example-foreign/objects/locks/example.json"),
 		"policy-object":            strings.ReplaceAll(expression, "/objects/locks/", "/objects/policy/"),
 		"object-suffix":            strings.ReplaceAll(expression, object, object+"/extra"),
@@ -270,6 +273,9 @@ func TestHostReadConditionRestrictsControlAccessToOneLock(t *testing.T) {
 		"wrong-service":            strings.ReplaceAll(expression, "'storage.googleapis.com'", "'compute.googleapis.com'"),
 		"wrong-type":               strings.ReplaceAll(expression, "storage.googleapis.com/Object", "storage.googleapis.com/Bucket"),
 		"project-qualified-bucket": strings.ReplaceAll(expression, "projects/_/buckets/", "projects/example-project/buckets/"),
+		"executable-prefix":        strings.ReplaceAll(expression, executable, bucket+"/objects/bootstrap/"),
+		"other-executable":         strings.ReplaceAll(expression, executable, bucket+"/objects/policy/example.json"),
+		"foreign-executable":       strings.ReplaceAll(expression, executable, "projects/_/buckets/example-foreign/objects/bootstrap/"+strings.Repeat("a", 64)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if changed == expression || validHostReadCondition("example-project", changed) {

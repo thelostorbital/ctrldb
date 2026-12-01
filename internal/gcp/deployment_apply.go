@@ -108,7 +108,7 @@ func (c *ReadClient) ApplyApprovedDeployment(ctx context.Context, o DeploymentAp
 		{"administrative firewall", r.createAdminFirewall},
 		{"boot and data disks", r.createDisks},
 		{"private VM", r.createInstance},
-		{"host resource access", r.createHostAccess},
+		{"host resource access", func(ctx context.Context) ([]byte, error) { return r.createHostAccess(ctx, o.Executable) }},
 		{"signed host installation", func(ctx context.Context) ([]byte, error) {
 			return r.installHost(ctx, o.Executable, o.Archive, o.Key)
 		}},

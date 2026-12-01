@@ -208,10 +208,10 @@ var hostReadQuoted = regexp.MustCompile(`'([^']*)'`)
 
 func validHostReadCondition(project, expression string) bool {
 	matches := hostReadQuoted.FindAllStringSubmatch(expression, -1)
-	if len(matches) != 11 {
+	if len(matches) != 12 {
 		return false
 	}
-	values := make([]string, 11)
+	values := make([]string, 12)
 	for i, m := range matches {
 		values[i] = m[1]
 	}
@@ -246,6 +246,11 @@ func validHostReadCondition(project, expression string) bool {
 	if err != nil || values[10] != values[8]+"/objects/"+lock.String() {
 		return false
 	}
-	expected = "(" + expected + ") || (resource.service == 'storage.googleapis.com' && ((resource.type == 'storage.googleapis.com/Bucket' && resource.name == '" + values[8] + "') || (resource.type == 'storage.googleapis.com/Object' && resource.name == '" + values[10] + "')))"
+	// The only other readable object is the pinned first-boot executable.
+	pin, found := strings.CutPrefix(values[11], values[8]+"/objects/bootstrap/")
+	if !found || !iamSHA256Pattern.MatchString(pin) {
+		return false
+	}
+	expected = "(" + expected + ") || (resource.service == 'storage.googleapis.com' && ((resource.type == 'storage.googleapis.com/Bucket' && resource.name == '" + values[8] + "') || (resource.type == 'storage.googleapis.com/Object' && resource.name in ['" + values[10] + "', '" + values[11] + "'])))"
 	return expression == expected
 }

@@ -134,21 +134,28 @@ func TestDeploymentDiskPairRequiresOriginalFirewallAndBoot(t *testing.T) {
 						}
 						expired := opts
 						expired.Clock = func() time.Time { return seed.approval.ValidUntil() }
-						if _, _, e := CreateDeploymentHostReadRole(vmCtx, expired, vm); e == nil || probe.inserts != 1 {
-							t.Fatal("expired host role admission wrote")
+						if _, _, e := UploadDeploymentBootstrapExecutable(vmCtx, expired, vm); e == nil || probe.inserts != 1 {
+							t.Fatal("expired bootstrap upload admission wrote")
+						}
+						if _, _, e := CreateDeploymentHostReadRole(vmCtx, opts, DeploymentHostAccessEvidence{}); e == nil || probe.inserts != 1 {
+							t.Fatal("host role without the original upload wrote")
 						}
 						if _, _, e := GrantDeploymentHostReads(vmCtx, opts, DeploymentHostAccessEvidence{}); e == nil || probe.inserts != 1 {
 							t.Fatal("host binding without original role wrote")
 						}
-						role, _, roleErr := CreateDeploymentHostReadRole(vmCtx, opts, vm)
+						object, _, objectErr := UploadDeploymentBootstrapExecutable(vmCtx, opts, vm)
+						if objectErr != nil || len(object.JSON()) == 0 || probe.inserts != 2 {
+							t.Fatal("bootstrap upload", objectErr)
+						}
+						role, _, roleErr := CreateDeploymentHostReadRole(vmCtx, opts, object)
 						if roleErr != nil || len(role.JSON()) == 0 {
 							t.Fatal("host role", roleErr)
 						}
 						granted, _, grantErr := GrantDeploymentHostReads(vmCtx, opts, role)
-						if grantErr != nil || len(granted.JSON()) == 0 || probe.inserts != 3 {
+						if grantErr != nil || len(granted.JSON()) == 0 || probe.inserts != 4 {
 							t.Fatal("host read binding", grantErr)
 						}
-						if _, _, grantErr = GrantDeploymentHostReads(vmCtx, opts, role); grantErr == nil || probe.inserts != 3 {
+						if _, _, grantErr = GrantDeploymentHostReads(vmCtx, opts, role); grantErr == nil || probe.inserts != 4 {
 							t.Fatal("host binding replay")
 						}
 

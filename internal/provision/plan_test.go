@@ -57,7 +57,14 @@ func requestFixtureWith(t testing.TB, edit func(string) string) (Request, observ
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Request{Configuration: target, Inventory: inventory, Account: seed.Account, Now: now}, seed
+	return Request{Configuration: target, Inventory: inventory, Account: seed.Account, Now: now, HostExecutor: testHostExecutor()}, seed
+}
+
+// testHostExecutor is a synthetic, valid release review: the VM's first-boot
+// script pins its bootstrap SHA-256, so an appliable plan always carries one.
+func testHostExecutor() *HostExecutorReview {
+	pin := func(c string) string { return strings.Repeat(c, 64) }
+	return &HostExecutorReview{Schema: "HostExecutorReviewV1", Version: "0.1.1-dev", BootstrapSHA256: pin("c"), ArchiveSHA256: pin("d"), BundleSHA256: pin("e"), ReleaseKeySHA256: pin("f"), SignatureSHA256: pin("1"), Files: 3}
 }
 
 // prerequisiteIdentityResources are the existing manifest service

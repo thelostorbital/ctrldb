@@ -40,6 +40,8 @@ type compositeGoogleFake struct {
 	unhandled []string
 	calls     map[string]int
 	queries   []string
+	// bootstrap holds the uploaded first-boot executables by bucket/name.
+	bootstrap map[string]bootstrapObjectObservation
 }
 
 // compositeFakes finds a composite's fake from its provider state path, so
@@ -170,6 +172,9 @@ func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error)
 	}
 	if r.Header.Get("Authorization") != "Bearer fictional-access" {
 		return respond(401, compositeGoogleError(401, "missing credentials"))
+	}
+	if status, body, ok := f.bootstrapRoute(r); ok {
+		return respond(status, body)
 	}
 	if r.URL.Host == "cloudresourcemanager.googleapis.com" && r.Method == http.MethodGet && r.URL.Path == "/v1/projects/"+f.project {
 		return respond(200, map[string]any{"projectId": f.project, "projectNumber": f.number, "lifecycleState": "ACTIVE"})

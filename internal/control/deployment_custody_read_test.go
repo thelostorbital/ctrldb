@@ -74,7 +74,11 @@ func deploymentCustodyChainFixture(t *testing.T) (DeploymentHostAccessEvidence, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	role, _, err := CreateDeploymentHostReadRole(ctx, opts, instance)
+	object, _, err := UploadDeploymentBootstrapExecutable(ctx, opts, instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, _, err := CreateDeploymentHostReadRole(ctx, opts, object)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -137,7 +137,7 @@ func serveGrowthSDKHost(raw net.Conn, cfg *ssh.ServerConfig, f growthReviewFixtu
 			suffix = " verify " + backupHash(grown)
 			receipt.Schema = "HostVolumeGrowthVerifiedV1"
 		}
-		if !strings.HasPrefix(command.Command, "/usr/bin/sudo -n -- /usr/bin/python3 -I -c ") || !strings.HasSuffix(command.Command, suffix) {
+		if !strings.HasPrefix(command.Command, "/usr/bin/sudo -n -- /opt/") || !strings.Contains(command.Command, "/ctrldb-agent volume-growth ") || !strings.HasSuffix(command.Command, suffix) {
 			return errors.New("unexpected growth mode")
 		}
 		if pass == 2 && fault == "growth-filesystem-uncertain" {

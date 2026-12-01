@@ -22,6 +22,8 @@ __pycache__/
 *.p12
 *.pfx
 *.pem
+# The release public key is published on purpose; private keys never live here.
+!release/ctrldb-release-public.pem
 *credentials*.json
 *service-account*.json
 

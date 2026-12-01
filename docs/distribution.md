@@ -175,29 +175,46 @@ Known limitations:
 - `CTRLDB_PROVIDER_TRACE` does not record every call; see
   [harness inspection](commands.md#inspect-a-disposable-harness).
 
-## Sign and assemble the host release
+## Sign and assemble a release
 
-Signing is a separate step with a key the packager never sees:
+The release key is a non-exportable Cloud KMS key (ECDSA P-256 over SHA-256).
+Its public key is committed as `release/ctrldb-release-public.pem`, SHA-256
+`3a7817306fc2d7d172faba4d7df754ea6021e4dc7475552082e8084b3536fea5`, and
+release candidates embed it in the host commands. Publish this SHA-256 through
+a channel independent of the release files. Signing happens after packaging,
+with a key the packager never sees, and produces two DER signatures:
 
 1. Extract `release-manifest.json` from
-    `ctrldb_<version>_host_linux_amd64_unsigned.tar.gz`.
-2. Sign its exact bytes with the release key: ECDSA P-256 over SHA-256, written
-    as a DER signature `release-manifest.sig`.
-3. Assemble the installable archive:
+    `ctrldb_<version>_host_linux_amd64_unsigned.tar.gz` and sign its exact
+    bytes as `release-manifest.sig`, for example with
+    `gcloud kms asymmetric-sign --digest-algorithm sha256 --input-file release-manifest.json --signature-file release-manifest.sig`
+    and the key version.
+2. Build the release directory:
 
     ```sh
-    python3 scripts/assemble-host-release.py \
-      --unsigned ctrldb_<version>_host_linux_amd64_unsigned.tar.gz \
-      --signature release-manifest.sig --public-key release-public.pem \
-      --output host-release.tar
+    python3 scripts/finalize-release.py assemble --bundle BUNDLE \
+      --public-key release/ctrldb-release-public.pem \
+      --host-signature release-manifest.sig --output RELEASE
     ```
 
-The tool checks that every file matches the manifest, verifies the signature
-with OpenSSL against the given public key, and writes the uncompressed, sorted
-archive that `ctrldb-bootstrap` and `provision plan --host-release` read. It
-prints the archive, manifest, signature and public-key SHA-256 values. Publish
-the public key's SHA-256 and the bootstrap binary's SHA-256 through an
-independent channel; operators pass them to `provision plan`.
+    It checks the bundle against its `SHA256SUMS`, accepts only a clean release
+    candidate whose host commands embed this key, verifies the host signature
+    with OpenSSL, and writes `ctrldb_<version>_host_linux_amd64.tar` (the
+    uncompressed, sorted archive that `ctrldb-bootstrap` and
+    `provision plan --host-release` read) in place of the unsigned payload.
+    It adds `ctrldb-release-public.pem`, `release-signing.json` and a new
+    `SHA256SUMS` covering every file.
+3. Sign `RELEASE/SHA256SUMS` the same way as `SHA256SUMS.sig`, then store it
+    after verification:
+
+    ```sh
+    python3 scripts/finalize-release.py attach --release RELEASE \
+      --public-key release/ctrldb-release-public.pem --signature SHA256SUMS.sig
+    ```
+
+`scripts/assemble-host-release.py` performs step 2's host-archive part on its
+own. Operators pass the public key's SHA-256 and the bootstrap binary's SHA-256
+to `provision plan`.
 
 ## Check and install a local build
 
@@ -207,8 +224,17 @@ Inside the output directory:
 shasum -a 256 -c SHA256SUMS
 ```
 
-Checksums detect changed bytes; they do not authenticate the publisher. These
-local bundles are unsigned. Inspect `build-manifest.json` before installation.
+Checksums detect changed bytes; they do not authenticate the publisher. A
+packager bundle is unsigned. In a signed release, first check that the
+SHA-256 of `ctrldb-release-public.pem` is the published value above, then
+verify the checksum file before using it:
+
+```sh
+openssl dgst -sha256 -verify ctrldb-release-public.pem \
+  -signature SHA256SUMS.sig SHA256SUMS
+```
+
+Inspect `build-manifest.json` and `release-signing.json` before installation.
 Extract the archive matching your operating system and architecture into a new
 directory, then install its binary:
 

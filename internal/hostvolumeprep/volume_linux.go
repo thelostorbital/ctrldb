@@ -985,8 +985,16 @@ func RunVolume(args []string, input io.Reader, output io.Writer) int {
 	return 0
 }
 
+// validVolumeArgs accepts `prepare -` or `verify <sha256>`.
+func validVolumeArgs(args []string) bool {
+	if len(args) != 2 {
+		return false
+	}
+	return (args[0] == "prepare" && args[1] == "-") || (args[0] == "verify" && sha256Pattern.MatchString(args[1]))
+}
+
 func runVolume(args []string, input io.Reader, output io.Writer) error {
-	if len(args) != 2 || !((args[0] == "prepare" && args[1] == "-") || (args[0] == "verify" && sha256Pattern.MatchString(args[1]))) {
+	if !validVolumeArgs(args) {
 		return errPrecondition
 	}
 	rearm, err := guard(volumeFailure)

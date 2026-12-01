@@ -330,8 +330,16 @@ func RunVolumeGrowth(args []string, input io.Reader, output io.Writer) int {
 	return 0
 }
 
+// validGrowthArgs accepts `inspect -`, `grow -` or `verify <sha256>`.
+func validGrowthArgs(args []string) bool {
+	if len(args) != 2 {
+		return false
+	}
+	return ((args[0] == "grow" || args[0] == "inspect") && args[1] == "-") || (args[0] == "verify" && sha256Pattern.MatchString(args[1]))
+}
+
 func runVolumeGrowth(args []string, input io.Reader, output io.Writer) error {
-	if len(args) != 2 || !(((args[0] == "grow" || args[0] == "inspect") && args[1] == "-") || (args[0] == "verify" && sha256Pattern.MatchString(args[1]))) {
+	if !validGrowthArgs(args) {
 		return errPrecondition
 	}
 	rearm, err := guard(growthFailure)

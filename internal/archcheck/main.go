@@ -51,7 +51,10 @@ type sourcePolicy struct {
 	allowXFSIoctl      bool
 	// hostVolumeTest lets this package's tests use unix for real lock checks
 	// and synthetic Stat_t observations; they never format or mount.
-	hostVolumeTest               bool
+	hostVolumeTest bool
+	// hostAnnounceBoundary is the first-boot host-key producer's Linux host
+	// (one file): exact descriptor calls and the serial line's termios.
+	hostAnnounceBoundary         bool
 	allowRuntimeIntrospection    bool
 	allowSourceImporter          bool
 	allowTestInfrastructure      bool
@@ -512,7 +515,8 @@ func findArchitectureViolations(filename string, contents []byte, policy sourceP
 		}
 		var messages []string
 		if ((policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall")) || ((policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary) && importPath == "golang.org/x/sys/unix") ||
-			(policy.hostVolumeBoundary && (importPath == "os/exec" || importPath == "syscall" || importPath == "golang.org/x/sys/unix" || importPath == "unsafe"))) && imported.Name != nil {
+			(policy.hostVolumeBoundary && (importPath == "os/exec" || importPath == "syscall" || importPath == "golang.org/x/sys/unix" || importPath == "unsafe")) ||
+			(policy.hostAnnounceBoundary && importPath == "golang.org/x/sys/unix")) && imported.Name != nil {
 			messages = append(messages, "the process boundary must use the standard import name; aliases, dot imports, and blank imports are forbidden")
 		}
 		if message, forbidden := forbiddenProcessImportMessage(importPath, policy); forbidden {
@@ -553,6 +557,9 @@ func findArchitectureViolations(filename string, contents []byte, policy sourceP
 	}
 	if policy.hostVolumeBoundary {
 		findings = append(findings, findHostVolumeSelectorViolations(files, parsed, policy)...)
+	}
+	if policy.hostAnnounceBoundary {
+		findings = append(findings, findHostAnnounceSelectorViolations(files, parsed)...)
 	}
 
 	uses := make(map[*ast.Ident]types.Object)
@@ -1102,6 +1109,7 @@ func policyForSource(relativePath string) sourcePolicy {
 		hostVolumeProcess:            normalized == "internal/hostvolumeprep/volume_linux.go",
 		allowXFSIoctl:                normalized == "internal/hostvolumeprep/xfs_linux.go",
 		hostVolumeTest:               isTest && strings.HasPrefix(normalized, "internal/hostvolumeprep/"),
+		hostAnnounceBoundary:         normalized == "internal/hostannounce/host_linux.go",
 		allowRuntimeIntrospection:    isTest,
 		allowSourceImporter:          normalized == "internal/archcheck/main.go",
 		allowTestInfrastructure:      isTest,
@@ -1217,7 +1225,7 @@ func forbiddenProcessImportMessage(importPath string, policy sourcePolicy) (stri
 	if policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall") {
 		return "", false
 	}
-	if (policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary || policy.hostVolumeBoundary || policy.hostVolumeTest) && importPath == "golang.org/x/sys/unix" {
+	if (policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary || policy.hostVolumeBoundary || policy.hostVolumeTest || policy.hostAnnounceBoundary) && importPath == "golang.org/x/sys/unix" {
 		return "", false
 	}
 	if policy.hostVolumeProcess && (importPath == "os/exec" || importPath == "syscall") {
@@ -1281,6 +1289,31 @@ var hostVolumeUnixSelectors = map[string]bool{
 	"Fchmod": true, "Fsync": true, "Mkdirat": true, "Symlinkat": true, "Readlinkat": true,
 	"Flock": true, "LOCK_SH": true, "LOCK_EX": true, "LOCK_NB": true,
 	"Major": true, "Minor": true, "Geteuid": true,
+}
+
+// The first-boot producer's host may use only these unix selectors.
+var hostAnnounceUnixSelectors = map[string]bool{
+	"Stat_t": true, "Lstat": true, "Fstat": true, "Open": true, "Read": true, "Write": true, "Mkdir": true, "Fsync": true, "Close": true,
+	"O_RDONLY": true, "O_WRONLY": true, "O_CREAT": true, "O_EXCL": true, "O_DIRECTORY": true, "O_NOFOLLOW": true, "O_NONBLOCK": true,
+	"O_NOCTTY": true, "O_CLOEXEC": true, "S_IFMT": true, "S_IFDIR": true, "S_IFREG": true, "S_IFCHR": true,
+	"Major": true, "Minor": true, "Geteuid": true, "IoctlGetTermios": true, "IoctlSetTermios": true, "TCGETS": true, "TCSETS": true, "OPOST": true,
+}
+
+func findHostAnnounceSelectorViolations(files *token.FileSet, parsed *ast.File) []finding {
+	var findings []finding
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if qualifier, ok := selector.X.(*ast.Ident); ok && qualifier.Name == "unix" && !hostAnnounceUnixSelectors[selector.Sel.Name] {
+			position := files.Position(selector.Sel.Pos())
+			findings = append(findings, finding{filename: position.Filename, line: position.Line, column: position.Column,
+				message: "the first-boot announcement host may use only its exact descriptor and serial termios selectors"})
+		}
+		return true
+	})
+	return findings
 }
 
 func findHostVolumeSelectorViolations(files *token.FileSet, parsed *ast.File, policy sourcePolicy) []finding {

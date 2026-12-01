@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/hostannounce"
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostinstall"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
@@ -112,6 +113,11 @@ func entry() int {
 }
 func run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, env environment) int {
 	fail := func(message string) int { _, _ = io.WriteString(diagnostics, message+"\n"); return 1 }
+	// The first-boot host-key producer, run once by the VM's startup script
+	// after it checked this executable's SHA-256 against the reviewed plan.
+	if len(args) > 0 && args[0] == "announce" {
+		return hostannounce.Run(args[1:], diagnostics)
+	}
 	if len(args) == 0 || (args[0] != "verify" && args[0] != "install") {
 		return fail("expected verify or install")
 	}

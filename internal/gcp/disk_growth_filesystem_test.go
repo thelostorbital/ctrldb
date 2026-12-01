@@ -128,6 +128,9 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 	// cases under a slower build (the race detector).
 	approved := func(t *testing.T) (growthReviewFixtureInputs, control.DeploymentApproval) {
 		t.Helper()
+		// The fixture's time windows are anchored to this variable, so it
+		// moves with the case, not with the start of the whole test.
+		t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
 		f := growthReviewFixture(t)
 		f.capacity.attachment.validUntil = f.now.Add(time.Minute)
 		f.available.ValidUntil = f.now.Add(time.Minute)

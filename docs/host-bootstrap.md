@@ -56,12 +56,12 @@ database readiness, terminal records, and verified resource cleanup.
 
 ## Programs that run on the VM
 
-Every program the controller runs on the VM is Go, except one fixed loader and
-two fixed Python programs not yet migrated: data-volume preparation
-(`internal/hosttransport/volume.py`) and filesystem growth (`volume_growth.py`),
-each run with `/usr/bin/python3 -I` through `sudo`. The VM's first-boot host-key
-announcement (`internal/provision/boot_announcement.py`) is also a Python
-startup script.
+Every program the controller runs on the VM is Go, except one fixed loader. The
+VM's first-boot host-key announcement (`internal/provision/boot_announcement.py`)
+is still a Python startup script. Data-volume preparation and filesystem growth
+run as `ctrldb-agent volume` and `ctrldb-agent volume-growth` from the installed
+release, through `sudo`; they call `mkfs.xfs`, `wipefs`, `udevadm`, `mount` and
+`systemctl` with fixed arguments and use XFS kernel calls to grow the filesystem.
 
 - **Installation (no CtrlDB file exists yet):** a fixed `/bin/sh` loader, then
   `ctrldb-bootstrap install`. Pinning: the controller uploads `ctrldb-bootstrap`
@@ -88,8 +88,8 @@ nothing, never retry and print only fixed diagnostics.
 
 The loader uses only `dash` and GNU coreutils by absolute path, contains no
 interpolated value and no single quote, and is checked byte-for-byte in tests.
-It calls no API. Data-volume preparation, filesystem growth and the first-boot
-host-key announcement have not been migrated yet and still run Python.
+It calls no API. The first-boot host-key announcement has not been migrated yet
+and still runs Python.
 
 ## Independent installation verification
 

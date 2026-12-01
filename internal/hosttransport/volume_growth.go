@@ -6,25 +6,12 @@ package hosttransport
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"time"
 )
-
-//go:embed volume_growth.py
-var volumeGrowthBody []byte
-
-// Both programs are immutable inputs to the transport review. The shared
-// module's __main__ entry point is never executed by the grow receiver.
-var volumeGrowthProgram = []byte("import base64,sys,types\n" +
-	"volume=types.ModuleType('ctrldb_volume')\n" +
-	"exec(base64.b64decode('" + base64.StdEncoding.EncodeToString(volumeProgram) + "'),volume.__dict__)\n" +
-	"sys.modules['ctrldb_volume']=volume\n" +
-	"exec(base64.b64decode('" + base64.StdEncoding.EncodeToString(volumeGrowthBody) + "'))\n")
 
 var errHostVolumeGrowth = errors.New("host volume growth refused or incomplete; preserve original intent and investigate; do not retry")
 
@@ -42,6 +29,8 @@ type VolumeGrowthRequest struct {
 	ExpiresAt       time.Time     `json:"expiresAt"`
 }
 
+// VolumeGrowthReview is recorded before dispatch. ProgramSHA256 is the
+// installed release manifest digest pinning ctrldb-agent's `volume-growth`.
 type VolumeGrowthReview struct {
 	Request       VolumeGrowthRequest
 	ProgramSHA256 string
@@ -141,7 +130,7 @@ func GrowVolume(ctx context.Context, conn net.Conn, access Request, request Volu
 	if ctx == nil || ctx.Err() != nil || recorder == nil || !validVolumeGrowthAccess(access, request, now) {
 		return outcome, errHostVolumeGrowth
 	}
-	review := VolumeGrowthReview{request, bootstrapDigest(volumeGrowthProgram)}
+	review := VolumeGrowthReview{request, access.ReleaseSHA256}
 	if recorder.BeforeVolumeGrowth(ctx, review) != nil || ctx.Err() != nil || !request.valid(time.Now().UTC()) {
 		return outcome, errHostVolumeGrowth
 	}
@@ -211,8 +200,8 @@ func runVolumeGrowth(ctx context.Context, conn net.Conn, access Request, request
 	}
 	ctx, cancel := context.WithDeadline(ctx, request.ExpiresAt)
 	defer cancel()
-	access.SessionKeySHA256 = bootstrapDigest(volumeGrowthProgram)
-	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(volumeGrowthProgram) + `"))' ` + mode + " " + expected
+	command := volumeAgentCommand(access, "volume-growth", mode, expected)
+	access.SessionKeySHA256 = bootstrapDigest([]byte(command))
 	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return fail()

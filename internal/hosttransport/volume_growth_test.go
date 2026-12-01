@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -169,7 +168,7 @@ func TestVolumeGrowthInspectionUsesReadOnlyModeAndFreshOpaqueReceipt(t *testing.
 				t.Fatal("request changed")
 			}
 			command := <-commands
-			if !strings.Contains(command, base64.StdEncoding.EncodeToString(volumeGrowthProgram)) || !strings.HasSuffix(command, " inspect -") {
+			if command != "/usr/bin/sudo -n -- "+access.SSH.Stack+"/.release-"+access.SSH.ReleaseSHA256+"/ctrldb-agent volume-growth inspect -" {
 				t.Fatal("inspection command not pinned")
 			}
 			original := result.JSON()
@@ -220,7 +219,7 @@ func TestVolumeGrowthTransportPreservesPartialOutcome(t *testing.T) {
 			if !good {
 				return
 			}
-			if !outcome.DispatchAttempted || journal.before != 1 || journal.review.Request != request || journal.review.ProgramSHA256 != bootstrapDigest(volumeGrowthProgram) {
+			if !outcome.DispatchAttempted || journal.before != 1 || journal.review.Request != request || journal.review.ProgramSHA256 != access.SSH.ReleaseSHA256 {
 				t.Fatal("unbound growth dispatch")
 			}
 			raw, _ := json.Marshal(request)
@@ -228,7 +227,7 @@ func TestVolumeGrowthTransportPreservesPartialOutcome(t *testing.T) {
 				t.Fatal("request bytes changed")
 			}
 			command := <-commands
-			if !strings.Contains(command, base64.StdEncoding.EncodeToString(volumeGrowthProgram)) || !strings.HasSuffix(command, " grow -") {
+			if command != "/usr/bin/sudo -n -- "+access.SSH.Stack+"/.release-"+access.SSH.ReleaseSHA256+"/ctrldb-agent volume-growth grow -" {
 				t.Fatal("growth command was not pinned")
 			}
 		})

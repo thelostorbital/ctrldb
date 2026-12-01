@@ -24,6 +24,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostfs"
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/hostvolumeprep"
 )
 
 var releaseKeyBase64 string
@@ -37,6 +38,13 @@ func main() {
 func run(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer) int {
 	if len(args) > 0 && guestPrograms[args[0]] != nil {
 		return guestPrograms[args[0]](parent, args[1:], output, diagnostics)
+	}
+	// Root-only data-volume preparation and one-shot growth; see hostvolumeprep.
+	if len(args) > 0 && args[0] == "volume" {
+		return hostvolumeprep.RunVolume(args[1:], input, output)
+	}
+	if len(args) > 0 && args[0] == "volume-growth" {
+		return hostvolumeprep.RunVolumeGrowth(args[1:], input, output)
 	}
 	if len(args) > 0 && (args[0] == "stage-runtime" || args[0] == "verify-runtime") {
 		return runRuntimeTransfer(parent, args, input, output, diagnostics)

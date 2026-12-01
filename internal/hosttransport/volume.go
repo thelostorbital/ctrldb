@@ -6,8 +6,6 @@ package hosttransport
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,9 +17,6 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
 )
-
-//go:embed volume.py
-var volumeProgram []byte
 
 var errHostVolume = errors.New("host volume preparation refused or incomplete; preserve original intent and investigate; do not retry")
 
@@ -55,6 +50,9 @@ type VolumeRequest struct {
 	ExpiresAt      time.Time `json:"expiresAt"`
 }
 
+// VolumeReview is recorded before dispatch. ProgramSHA256 is the installed
+// release manifest digest; that release pins the ctrldb-agent binary whose
+// `volume` command performs the step (internal/hostvolumeprep).
 type VolumeReview struct {
 	Request       VolumeRequest
 	ProgramSHA256 string
@@ -106,7 +104,7 @@ func PrepareVolume(ctx context.Context, conn net.Conn, access Request, request V
 	if ctx == nil || ctx.Err() != nil || recorder == nil || !request.valid(now) || !validBootstrapSSH(access, now) || access.Stack != request.Stack || !access.ExpiresAt.Equal(request.ExpiresAt) {
 		return outcome, errHostVolume
 	}
-	review := VolumeReview{request, bootstrapDigest(volumeProgram)}
+	review := VolumeReview{request, access.ReleaseSHA256}
 	if recorder.BeforeVolume(ctx, review) != nil || ctx.Err() != nil || !request.valid(time.Now().UTC()) {
 		return outcome, errHostVolume
 	}
@@ -162,6 +160,12 @@ func ValidHistoricalVolume(request VolumeRequest, prepared, verified VolumeRecei
 	return verified == expected
 }
 
+// volumeAgentCommand runs the installed release's ctrldb-agent as root. The
+// session pin is the digest of this exact command line.
+func volumeAgentCommand(access Request, program, mode, expected string) string {
+	return "/usr/bin/sudo -n -- " + access.Stack + "/.release-" + access.ReleaseSHA256 + "/ctrldb-agent " + program + " " + mode + " " + expected
+}
+
 func runVolume(ctx context.Context, conn net.Conn, access Request, request VolumeRequest, mode, expected string) (VolumeReceipt, error) {
 	fail := func(stage string, cause error) (VolumeReceipt, error) {
 		return VolumeReceipt{}, volumeFailure(ctx, stage, cause)
@@ -172,8 +176,8 @@ func runVolume(ctx context.Context, conn net.Conn, access Request, request Volum
 	}
 	ctx, cancel := context.WithDeadline(ctx, request.ExpiresAt)
 	defer cancel()
-	access.SessionKeySHA256 = bootstrapDigest(volumeProgram)
-	command := `/usr/bin/sudo -n -- /usr/bin/python3 -I -c 'import base64;exec(base64.b64decode("` + base64.StdEncoding.EncodeToString(volumeProgram) + `"))' ` + mode + " " + expected
+	command := volumeAgentCommand(access, "volume", mode, expected)
+	access.SessionKeySHA256 = bootstrapDigest([]byte(command))
 	session, err := openCommand(ctx, conn, access, command)
 	if err != nil {
 		return fail("volume-session", err)

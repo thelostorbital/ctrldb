@@ -41,6 +41,14 @@ type sourcePolicy struct {
 	allowProcessBoundary         bool
 	allowFileMetadataBoundary    bool
 	allowPeerCredentialsBoundary bool
+	// hostVolumeBoundary covers the root-only data-volume program on the VM
+	// (internal/hostvolumeprep): raw descriptor calls through an exact unix
+	// allowlist. hostVolumeProcess (one file) may also run its fixed xfsprogs,
+	// udevadm and systemctl commands; allowXFSIoctl (one file) may use
+	// unsafe.Pointer for the two XFS ioctls. Owner decision 1 Dec 2026.
+	hostVolumeBoundary           bool
+	hostVolumeProcess            bool
+	allowXFSIoctl                bool
 	allowRuntimeIntrospection    bool
 	allowSourceImporter          bool
 	allowTestInfrastructure      bool
@@ -49,9 +57,8 @@ type sourcePolicy struct {
 	forbidSecretBuildConstraints bool
 	// allowEmbeddedPython admits //go:embed of .py files. Google API calls
 	// use the official Go clients; local SDK or Python programs are not a
-	// provider transport. Only tests (fixture programs) and the three host
-	// scripts awaiting an owner decision (volume preparation, filesystem
-	// growth and the first-boot announcement) may embed Python.
+	// provider transport. Only tests (fixture programs) and the first-boot
+	// announcement, until its Go replacement lands, may embed Python.
 	allowEmbeddedPython bool
 }
 
@@ -501,13 +508,14 @@ func findArchitectureViolations(filename string, contents []byte, policy sourceP
 			return nil, fmt.Errorf("decode import in %s: %w", filename, err)
 		}
 		var messages []string
-		if ((policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall")) || ((policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary) && importPath == "golang.org/x/sys/unix")) && imported.Name != nil {
+		if ((policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall")) || ((policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary) && importPath == "golang.org/x/sys/unix") ||
+			(policy.hostVolumeBoundary && (importPath == "os/exec" || importPath == "syscall" || importPath == "golang.org/x/sys/unix" || importPath == "unsafe"))) && imported.Name != nil {
 			messages = append(messages, "the process boundary must use the standard import name; aliases, dot imports, and blank imports are forbidden")
 		}
 		if message, forbidden := forbiddenProcessImportMessage(importPath, policy); forbidden {
 			messages = append(messages, message)
 		}
-		if !policy.allowRuntimeIntrospection && !policy.enforceVerifierBoundary && (importPath == "reflect" || importPath == "unsafe") {
+		if !policy.allowRuntimeIntrospection && !policy.enforceVerifierBoundary && (importPath == "reflect" || importPath == "unsafe") && (importPath != "unsafe" || !policy.allowXFSIoctl) {
 			messages = append(messages, "production code must not import reflect or unsafe; runtime introspection can bypass sealed data boundaries")
 		}
 		if isBubbleTeaImport(importPath) && !policy.allowBubbleTeaImport {
@@ -539,6 +547,9 @@ func findArchitectureViolations(filename string, contents []byte, policy sourceP
 	}
 	if policy.allowPeerCredentialsBoundary {
 		findings = append(findings, findPeerCredentialSelectorViolations(files, parsed)...)
+	}
+	if policy.hostVolumeBoundary {
+		findings = append(findings, findHostVolumeSelectorViolations(files, parsed, policy)...)
 	}
 
 	uses := make(map[*ast.Ident]types.Object)
@@ -1084,6 +1095,9 @@ func policyForSource(relativePath string) sourcePolicy {
 		allowProcessBoundary:         normalized == "internal/gcp/process.go",
 		allowFileMetadataBoundary:    normalized == "internal/hostfs/owner.go",
 		allowPeerCredentialsBoundary: normalized == "internal/hostpeer/peer_linux.go",
+		hostVolumeBoundary:           hostVolumeBoundaryFiles[normalized],
+		hostVolumeProcess:            normalized == "internal/hostvolumeprep/volume_linux.go",
+		allowXFSIoctl:                normalized == "internal/hostvolumeprep/xfs_linux.go",
 		allowRuntimeIntrospection:    isTest,
 		allowSourceImporter:          normalized == "internal/archcheck/main.go",
 		allowTestInfrastructure:      isTest,
@@ -1199,7 +1213,10 @@ func forbiddenProcessImportMessage(importPath string, policy sourcePolicy) (stri
 	if policy.allowProcessBoundary && (importPath == "os/exec" || importPath == "syscall") {
 		return "", false
 	}
-	if (policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary) && importPath == "golang.org/x/sys/unix" {
+	if (policy.allowFileMetadataBoundary || policy.allowPeerCredentialsBoundary || policy.hostVolumeBoundary) && importPath == "golang.org/x/sys/unix" {
+		return "", false
+	}
+	if policy.hostVolumeProcess && (importPath == "os/exec" || importPath == "syscall") {
 		return "", false
 	}
 	if message, forbidden := forbiddenProcessImports[importPath]; forbidden {
@@ -1238,9 +1255,59 @@ func isStandardLibraryImport(importPath string) bool {
 // Python program. Each runs on the database VM and is listed until its Go
 // replacement is decided; no other file may be added.
 var pendingHostPython = map[string]bool{
-	"internal/hosttransport/volume.go":        true,
-	"internal/hosttransport/volume_growth.go": true,
 	"internal/provision/boot_announcement.go": true,
+}
+
+var hostVolumeBoundaryFiles = map[string]bool{
+	"internal/hostvolumeprep/volume_linux.go": true,
+	"internal/hostvolumeprep/growth_linux.go": true,
+	"internal/hostvolumeprep/xfs_linux.go":    true,
+}
+
+// The host volume boundary may use only these unix selectors: descriptor-relative
+// opens, metadata, locks, bounded reads/writes, fsync, the mount directory and
+// unit link, and device numbers. The XFS file adds the raw ioctl syscall; the
+// process file adds process-group setup and the signals it handles.
+var hostVolumeUnixSelectors = map[string]bool{
+	"Stat_t": true, "Fstat": true, "Stat": true, "Fstatat": true, "AT_SYMLINK_NOFOLLOW": true,
+	"Open": true, "Openat": true, "Close": true, "Read": true, "Pread": true, "Write": true,
+	"O_RDONLY": true, "O_RDWR": true, "O_WRONLY": true, "O_CREAT": true, "O_EXCL": true,
+	"O_DIRECTORY": true, "O_NOFOLLOW": true, "O_NONBLOCK": true, "O_CLOEXEC": true,
+	"S_IFMT": true, "S_IFREG": true, "S_IFBLK": true, "ENOENT": true,
+	"Fchmod": true, "Fsync": true, "Mkdirat": true, "Symlinkat": true, "Readlinkat": true,
+	"Flock": true, "LOCK_SH": true, "LOCK_EX": true, "LOCK_NB": true,
+	"Major": true, "Minor": true, "Geteuid": true,
+}
+
+func findHostVolumeSelectorViolations(files *token.FileSet, parsed *ast.File, policy sourcePolicy) []finding {
+	var findings []finding
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		qualifier, ok := selector.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		name := selector.Sel.Name
+		allowed := true
+		switch qualifier.Name {
+		case "unix":
+			allowed = hostVolumeUnixSelectors[name] || (policy.allowXFSIoctl && (name == "Syscall" || name == "SYS_IOCTL"))
+		case "syscall":
+			allowed = policy.hostVolumeProcess && (name == "SysProcAttr" || name == "Kill" || name == "SIGKILL" || name == "SIGTERM" || name == "SIGHUP" || name == "SIGINT")
+		case "unsafe":
+			allowed = policy.allowXFSIoctl && name == "Pointer"
+		}
+		if !allowed {
+			position := files.Position(selector.Sel.Pos())
+			findings = append(findings, finding{filename: position.Filename, line: position.Line, column: position.Column,
+				message: "the host volume boundary may use only its exact descriptor, lock, XFS ioctl and process-group selectors"})
+		}
+		return true
+	})
+	return findings
 }
 
 func embedsPython(comment string) bool {

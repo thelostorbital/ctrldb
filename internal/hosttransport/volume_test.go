@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -134,7 +133,7 @@ func TestVolumeTransportBindsIntentAndPreservesUncertainResult(t *testing.T) {
 			if !good {
 				return
 			}
-			if !outcome.DispatchAttempted || journal.before != 1 || journal.review.Request != request || journal.review.ProgramSHA256 != bootstrapDigest(volumeProgram) {
+			if !outcome.DispatchAttempted || journal.before != 1 || journal.review.Request != request || journal.review.ProgramSHA256 != access.SSH.ReleaseSHA256 {
 				t.Fatal("unbound volume dispatch")
 			}
 			raw, _ := json.Marshal(request)
@@ -142,7 +141,7 @@ func TestVolumeTransportBindsIntentAndPreservesUncertainResult(t *testing.T) {
 				t.Fatal("request bytes changed")
 			}
 			command := <-commands
-			if !strings.Contains(command, base64.StdEncoding.EncodeToString(volumeProgram)) || !strings.HasSuffix(command, " prepare -") {
+			if command != "/usr/bin/sudo -n -- "+access.SSH.Stack+"/.release-"+access.SSH.ReleaseSHA256+"/ctrldb-agent volume prepare -" {
 				t.Fatal("formatter command was not pinned")
 			}
 		})

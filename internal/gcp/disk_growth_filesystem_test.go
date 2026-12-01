@@ -123,18 +123,25 @@ func growthFilesystemConnection(t *testing.T, signer ssh.Signer, mode, fault str
 
 func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *testing.T) {
 	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
-	f := growthReviewFixture(t)
-	f.capacity.attachment.validUntil = f.now.Add(time.Minute)
-	f.available.ValidUntil = f.now.Add(time.Minute)
-	f.protection.ValidUntil = f.now.Add(time.Minute)
-	proposal, err := assembleDiskGrowthReview(f.basis, f.operation, f.next, f.capacity, f.available, f.protection, f.monthly, f.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest, _ := proposal.review.SHA256()
-	a, err := control.PrepareDiskGrowthApproval(proposal.JSON(), f.operation, f.basis.source.inputs.Account, digest, proposal.review.Environment, f.now)
-	if err != nil {
-		t.Fatal(err)
+	// Each case gets its own review and approval: they are valid for one
+	// minute of wall time, which a shared fixture would outlive across all
+	// cases under a slower build (the race detector).
+	approved := func(t *testing.T) (growthReviewFixtureInputs, control.DeploymentApproval) {
+		t.Helper()
+		f := growthReviewFixture(t)
+		f.capacity.attachment.validUntil = f.now.Add(time.Minute)
+		f.available.ValidUntil = f.now.Add(time.Minute)
+		f.protection.ValidUntil = f.now.Add(time.Minute)
+		proposal, err := assembleDiskGrowthReview(f.basis, f.operation, f.next, f.capacity, f.available, f.protection, f.monthly, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest, _ := proposal.review.SHA256()
+		a, err := control.PrepareDiskGrowthApproval(proposal.JSON(), f.operation, f.basis.source.inputs.Account, digest, proposal.review.Environment, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f, a
 	}
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -146,6 +153,7 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 	}
 	for _, fault := range []string{"none", "cloud expired", "missing resize", "credential tampered", "no owner", "cancel before", "login refused", "profile changed", "host key changed", "old capacity", "capacity after grow", "connect refused", "lost grow response", "wrong grow geometry", "wrong verify geometry", "dispatch collision", "outcome collision", "cancel during grow", "owner lost during grow", "closure cancel", "closure owner stopped", "closure collision"} {
 		t.Run(fault, func(t *testing.T) {
+			f, a := approved(t)
 			b := *f.basis
 			now := time.Now().UTC()
 			until := a.ValidUntil().Truncate(time.Second)

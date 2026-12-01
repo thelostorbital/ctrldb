@@ -186,9 +186,16 @@ with a key the packager never sees, and produces two DER signatures:
 
 1. Extract `release-manifest.json` from
     `ctrldb_<version>_host_linux_amd64_unsigned.tar.gz` and sign its exact
-    bytes as `release-manifest.sig`, for example with
-    `gcloud kms asymmetric-sign --digest-algorithm sha256 --input-file release-manifest.json --signature-file release-manifest.sig`
-    and the key version.
+    bytes as `release-manifest.sig`, for example (key ring `ctrldb-release`,
+    location `global`, key `release-p256`, version 1):
+
+    ```sh
+    gcloud kms asymmetric-sign --digest-algorithm sha256 \
+      --version 1 --key release-p256 --keyring ctrldb-release \
+      --location global --input-file release-manifest.json \
+      --signature-file release-manifest.sig
+    ```
+
 2. Build the release directory:
 
     ```sh

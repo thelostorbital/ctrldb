@@ -48,13 +48,13 @@ meta='http://169.254.169.254/computeMetadata/v1/instance/service-accounts/defaul
 file=/run/ctrldb-bootstrap-announce
 attempt=0
 while :; do
-  token=$(/usr/bin/curl -fsS --max-time 10 -H 'Metadata-Flavor: Google' "$meta" | /usr/bin/sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p') || token=
-  if [ -n "$token" ] && printf 'Authorization: Bearer %%s\n' "$token" | /usr/bin/curl -fsS --proto =https --max-time 300 -H @- -o "$file" "$url"; then
-    break
-  fi
-  attempt=$((attempt + 1))
-  [ "$attempt" -lt 180 ] || exit 1
-  sleep 10
+	token=$(/usr/bin/curl -fsS --max-time 10 -H 'Metadata-Flavor: Google' "$meta" | /usr/bin/sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p') || token=
+	if [ -n "$token" ] && printf 'Authorization: Bearer %%s\n' "$token" | /usr/bin/curl -fsS --proto =https --max-time 300 -H @- -o "$file" "$url"; then
+		break
+	fi
+	attempt=$((attempt + 1))
+	[ "$attempt" -lt 180 ] || exit 1
+	sleep 10
 done
 token=
 echo '%[2]s  /run/ctrldb-bootstrap-announce' | /usr/bin/sha256sum -c --quiet -

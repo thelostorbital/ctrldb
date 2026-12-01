@@ -21,6 +21,8 @@ type ownershipExchangeAuthority struct {
 	key                                ed25519.PrivateKey
 	fault                              string
 	cancel                             context.CancelFunc
+	disconnect                         func()
+	durable                            bool
 	issued, before, recorded, observed int
 }
 
@@ -60,6 +62,17 @@ func (a *ownershipExchangeAuthority) BeforeOwnership(_ context.Context, document
 }
 func (a *ownershipExchangeAuthority) RecordOwnership(ctx context.Context, _ ControllerOwnershipAcknowledgement) error {
 	a.recorded++
+	if a.fault == "ack-then-disconnect" {
+		// The host disconnects right after acknowledging; the record of the
+		// acknowledged proof must still complete.
+		a.disconnect()
+		time.Sleep(300 * time.Millisecond)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		a.durable = true
+		return nil
+	}
 	if a.fault == "stalled-result" {
 		<-ctx.Done()
 		return ctx.Err()
@@ -77,7 +90,7 @@ func (a *ownershipExchangeAuthority) ObserveHostFrame(_ context.Context, _ Contr
 	return nil
 }
 func TestOwnershipExchangeRefreshesNativeClaimAndNeverResumes(t *testing.T) {
-	for _, fault := range []string{"valid", "denied", "wrong-origin", "wrong-sequence", "bad-signature", "intent-failed", "result-failed", "stalled-result", "stalled", "expired"} {
+	for _, fault := range []string{"valid", "denied", "wrong-origin", "wrong-sequence", "bad-signature", "intent-failed", "result-failed", "stalled-result", "ack-then-disconnect", "stalled", "expired"} {
 		t.Run(fault, func(t *testing.T) {
 			claim, key := controllerClaimFixture(t)
 			server, client := net.Pipe()
@@ -87,7 +100,7 @@ func TestOwnershipExchangeRefreshesNativeClaimAndNeverResumes(t *testing.T) {
 			go channel.receiveRefreshes()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			a := &ownershipExchangeAuthority{key: key, fault: fault, cancel: cancel}
+			a := &ownershipExchangeAuthority{key: key, fault: fault, cancel: cancel, disconnect: channel.Close}
 			admission := InitializationAdmission{Schema: "HostInitializationAdmissionV1", Request: claim.record.Request, OwnershipSHA256: claim.controller.origin, ObservedAt: claim.controller.observedAt, ValidUntil: claim.controller.until}
 			if fault == "stalled" {
 				admission.ValidUntil = time.Now().UTC().Add(100 * time.Millisecond)
@@ -108,7 +121,7 @@ func TestOwnershipExchangeRefreshesNativeClaimAndNeverResumes(t *testing.T) {
 			want := map[string]string{
 				"denied": "refresh-issue", "stalled": "refresh-issue",
 				"wrong-origin": "refresh-proof", "wrong-sequence": "refresh-proof", "bad-signature": "refresh-proof",
-				"intent-failed": "refresh-intent", "result-failed": "refresh-record", "stalled-result": "refresh-record", "expired": "refresh-state",
+				"intent-failed": "refresh-intent", "result-failed": "refresh-record", "stalled-result": "refresh-record", "ack-then-disconnect": "refresh-record", "expired": "refresh-state",
 			}[fault]
 			if got := OwnershipFailureStage(err); got == "" || want != "" && got != want {
 				t.Fatalf("failure stage=%q want=%q", got, want)
@@ -131,8 +144,11 @@ func TestOwnershipExchangeRefreshesNativeClaimAndNeverResumes(t *testing.T) {
 			if fault == "valid" {
 				expected = 2
 			}
-			if fault == "result-failed" || fault == "stalled-result" {
+			if fault == "result-failed" || fault == "stalled-result" || fault == "ack-then-disconnect" {
 				expected = 1
+			}
+			if fault == "ack-then-disconnect" && !a.durable {
+				t.Fatal("host disconnect cut short the record of an acknowledged proof")
 			}
 			if sequence != expected {
 				t.Fatalf("native durable sequence=%d want=%d", sequence, expected)

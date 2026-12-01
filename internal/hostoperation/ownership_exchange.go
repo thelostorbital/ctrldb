@@ -328,7 +328,7 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 				return fail()
 			}
 			stage = "refresh-record"
-			if a.RecordOwnership(ctx, ack) != nil || ctx.Err() != nil || !time.Now().Before(proof.ValidUntil) {
+			if recordAcknowledgement(ctx, a, ack, proof.ValidUntil) != nil || ctx.Err() != nil || !time.Now().Before(proof.ValidUntil) {
 				return fail()
 			}
 			stage = "refresh-completion"
@@ -338,6 +338,24 @@ func (c *controllerContinuity) refresh(parent context.Context, a OwnershipExchan
 			return proof, nil
 		}
 	}
+}
+
+// recordAcknowledgement durably records an acknowledgement the host already
+// sent. A host that disconnects right after acknowledging ends the stream and
+// cancels the session, but must not cut this record short: the acknowledged
+// proof is evidence either way (the cancellation branch of refresh preserves
+// it for the same reason). Operator cancellation, the session deadline and the
+// proof's own expiry still stop the write; the refresh fails afterwards.
+func recordAcknowledgement(ctx context.Context, a OwnershipExchangeAuthority, ack ControllerOwnershipAcknowledgement, expires time.Time) error {
+	record, cancel := context.WithDeadline(context.WithoutCancel(ctx), expires)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		if !errors.Is(context.Cause(ctx), errOwnershipStreamRead) {
+			cancel()
+		}
+	})
+	defer stop()
+	return a.RecordOwnership(record, ack)
 }
 
 func (c *controllerContinuity) observe(parent context.Context, a OwnershipExchangeAuthority, frame ControllerFrame, until time.Time) error {

@@ -6,6 +6,8 @@ package bootstrap
 import (
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func TestStepPermissionAdmissionRequiresExactFreshCatalogue(t *testing.T) {
@@ -32,7 +34,9 @@ func TestStepPermissionAdmissionRequiresExactFreshCatalogue(t *testing.T) {
 		"foreign project": func(e *PermissionEvidence) { e.Project = "foreign-project" },
 		"expired":         func(e *PermissionEvidence) { e.ObservedAt = now.Add(-5 * time.Minute); e.ValidUntil = now },
 		"future":          func(e *PermissionEvidence) { e.ObservedAt = now.Add(time.Second) },
-		"overlong":        func(e *PermissionEvidence) { e.ValidUntil = e.ObservedAt.Add(6 * time.Minute) },
+		"overlong": func(e *PermissionEvidence) {
+			e.ValidUntil = e.ObservedAt.Add(observation.MaxEvidenceLifetime + time.Minute)
+		},
 		"missing":         func(e *PermissionEvidence) { e.Grants = e.Grants[1:] },
 		"duplicate":       func(e *PermissionEvidence) { e.Grants = append(e.Grants, e.Grants[0]) },
 		"denied":          func(e *PermissionEvidence) { e.Grants[0].Granted = false },

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func initialCompileRequest(t *testing.T) CompileRequest {
@@ -156,7 +158,7 @@ func TestStagedEvidenceRenewalNeverRenewsApproval(t *testing.T) {
 			case "expired observation":
 				until = at
 			case "overlong observation":
-				until = at.Add(6 * time.Minute)
+				until = at.Add(observation.MaxEvidenceLifetime + time.Minute)
 			case "proof before observation":
 				observed = at.Add(time.Second)
 				claimed = observed

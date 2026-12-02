@@ -32,6 +32,14 @@ func (e OwnershipEvidence) FreshAt(now time.Time) bool {
 	return e.digest != "" && !now.Before(e.observedAt) && now.Before(e.validUntil)
 }
 
+// exactReadbackLockStore marks a lock store whose successful write returns
+// only the record it read back exactly from the provider, under the same
+// store mutex, after the write. Its result is the readback an immediate
+// ReadExact would reuse, so a renewal does not wait behind other store users
+// (such as a slow policy inspection) for a duplicate read: at live latency
+// that wait let the previous proof expire first (2026-12-02).
+type exactReadbackLockStore interface{ WriteReturnsExactReadback() }
+
 // ObserveOwnership serializes with renewals/release. It returns evidence of a
 // verified renewal and exact provider readback: the newest one while it is at
 // most OwnershipEvidenceReuse old, otherwise a new one. A caller queued behind
@@ -64,9 +72,12 @@ func (r *ownershipRuntime) observeOwnership(ctx context.Context, queuedAt time.T
 	if err != nil {
 		return OwnershipEvidence{}, err
 	}
-	observed, err := r.lockStore.ReadExact(ctx)
-	if err != nil {
-		return OwnershipEvidence{}, err
+	observed := renewed
+	if _, exact := r.lockStore.(exactReadbackLockStore); !exact {
+		observed, err = r.lockStore.ReadExact(ctx)
+		if err != nil {
+			return OwnershipEvidence{}, err
+		}
 	}
 	// Compare every representation, including the provider incarnation. Do not
 	// accept a matching acquisition ID with altered bytes or decoded fields.

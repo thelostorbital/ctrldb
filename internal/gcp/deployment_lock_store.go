@@ -638,6 +638,12 @@ func (s *deploymentLockStore) transition(current deploymentLockObservation, gene
 
 var _ control.EnvironmentLockStore = (*deploymentLockStore)(nil)
 
+// WriteReturnsExactReadback reports that write returns only the record it read
+// back exactly after the upload (generation-pinned media between two current
+// metadata reads, then the current lock object again), all under s.mu. The
+// ownership actor uses that result instead of a duplicate ReadExact.
+func (s *deploymentLockStore) WriteReturnsExactReadback() {}
+
 // observeOwned re-reads the held lock for a caller already holding s.mu. Within
 // the newest verified write's custody evidence it reads only the lock object;
 // otherwise it repeats the full gate and observation.

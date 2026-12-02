@@ -51,7 +51,7 @@ func TestHostSessionAdmissionRefreshContinuesDuringProtectionRead(t *testing.T) 
 	s.access.p.mu.Lock()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); s.collect(ctx) }()
+	go func() { defer close(done); s.collect(ctx, ctx) }()
 	defer func() {
 		cancel()
 		s.access.p.mu.Unlock()
@@ -89,7 +89,7 @@ func TestHostSessionAdmissionRefreshFailureClearsSnapshot(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan struct{})
-			go func() { defer close(done); s.collect(ctx) }()
+			go func() { defer close(done); s.collect(ctx, ctx) }()
 			select {
 			case <-started:
 			case <-time.After(5 * time.Second):
@@ -133,7 +133,7 @@ func TestHostSessionFinalAdmissionDoesNotSpin(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), until)
 	defer cancel()
 	done := make(chan struct{})
-	go func() { defer close(done); s.maintainAdmission(ctx) }()
+	go func() { defer close(done); s.maintainAdmission(ctx, ctx) }()
 	select {
 	case <-called:
 		t.Fatal("fully covered final session window triggered a redundant refresh")
@@ -143,5 +143,48 @@ func TestHostSessionFinalAdmissionDoesNotSpin(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("final admission wait ignored session expiry")
+	}
+}
+
+// A session that ends normally stops collection without interrupting a running
+// admission refresh: a cancelled refresh would poison the provider and refuse
+// the completed session. The refresh completes and its real outcome stands.
+func TestHostSessionEndDoesNotInterruptRunningRefresh(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	s := refreshSessionFixture(time.Now().UTC().Add(2*time.Second), func(ctx context.Context, a *deploymentHostInstaller) (time.Time, error) {
+		close(started)
+		<-release
+		if ctx.Err() != nil {
+			return time.Time{}, ctx.Err()
+		}
+		a.revalidations++
+		a.journal.records[fmt.Sprintf("host-session-%d", a.revalidations)] = deploymentLockJournalFile{data: []byte("fresh admission")}
+		return time.Now().UTC().Add(time.Minute), nil
+	})
+	session, end := context.WithCancel(context.Background())
+	defer end()
+	refresh, abort := context.WithCancel(context.Background())
+	defer abort()
+	done := make(chan struct{})
+	go func() { defer close(done); s.collect(session, refresh) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("renewal did not start")
+	}
+	end()
+	select {
+	case <-done:
+		t.Fatal("collector returned before the running refresh finished")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("collector did not join after the refresh finished")
+	}
+	if s.failed || s.admissionFailure != "" || s.until.IsZero() || s.budget == "" {
+		t.Fatal("orderly session end invalidated a successful refresh", s.failed, s.admissionFailure)
 	}
 }

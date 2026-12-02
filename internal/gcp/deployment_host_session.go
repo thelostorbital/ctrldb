@@ -145,8 +145,15 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 	}
 	sessionCtx, cancel := context.WithDeadline(ctx, access.ExpiresAt)
 	defer cancel()
+	// Ending the session stops collection, but it must not interrupt an
+	// admission refresh already in flight: a cancelled revalidation poisons
+	// this provider, so a completed session would be refused afterwards. Only
+	// a failed session or the caller's cancellation aborts a running refresh;
+	// otherwise it finishes within its own snapshot deadline.
+	refreshCtx, abortRefresh := context.WithCancel(ctx)
+	defer abortRefresh()
 	collected := make(chan struct{})
-	go func() { defer close(collected); s.collect(sessionCtx) }()
+	go func() { defer close(collected); s.collect(sessionCtx, refreshCtx) }()
 	// PITR objects are read back only from the original home bucket, with a
 	// fixed per-object cap so a corrupt listing cannot force unbounded reads.
 	p.mu.Lock()
@@ -164,6 +171,9 @@ func (r *approvedDeploymentPrerequisites) runHostSession(ctx context.Context) (p
 	}
 	key := e.controllerKey()
 	progress, err = control.RunDeploymentHostSession(sessionCtx, control.DeploymentHostSessionOptions{Owner: p.owner.binding, RunnerInput: e.runner, ControllerKey: key, Directory: directory, Gate: s, Clock: c.clock, Stream: stream, PITR: verifier})
+	if err != nil {
+		abortRefresh()
+	}
 	cancel()
 	<-collected
 	if err != nil {
@@ -226,15 +236,17 @@ func (s *deploymentHostSession) refresh(ctx context.Context) error {
 }
 
 // collect keeps admission renewal independent of potentially slow protection
-// reads. Both workers are canceled and joined before the outcome is recorded.
-func (s *deploymentHostSession) collect(ctx context.Context) {
+// reads. Both workers are stopped and joined before the outcome is recorded.
+// ctx ends both loops; refreshCtx alone bounds an admission refresh already
+// running, which completes (or fails on its own deadline) before the join.
+func (s *deploymentHostSession) collect(ctx, refreshCtx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	renewed := make(chan struct{})
 	go func() {
 		defer close(renewed)
 		defer cancel()
-		s.maintainAdmission(ctx)
+		s.maintainAdmission(ctx, refreshCtx)
 	}()
 	s.collectProtection(ctx)
 	cancel()
@@ -244,7 +256,8 @@ func (s *deploymentHostSession) collect(ctx context.Context) {
 // maintainAdmission refreshes at half the evidence lifetime, even while a
 // protection read is pending. A failed refresh clears the snapshot; the prior
 // expiry remains authoritative throughout the read and bounds its execution.
-func (s *deploymentHostSession) maintainAdmission(ctx context.Context) {
+// ctx stops the loop between refreshes; refreshCtx bounds a running refresh.
+func (s *deploymentHostSession) maintainAdmission(ctx, refreshCtx context.Context) {
 	clock := s.access.p.owner.store.read.clock
 	margin := s.access.p.owner.store.read.evidenceTTL / 2
 	for ctx.Err() == nil {
@@ -277,8 +290,8 @@ func (s *deploymentHostSession) maintainAdmission(ctx context.Context) {
 			timer.Stop()
 			continue
 		}
-		refreshCtx, cancel := context.WithDeadline(ctx, until)
-		err := s.refresh(refreshCtx)
+		bounded, cancel := context.WithDeadline(refreshCtx, until)
+		err := s.refresh(bounded)
 		cancel()
 		if err != nil {
 			return

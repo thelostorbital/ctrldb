@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -146,7 +147,11 @@ func runPinnedProcess(ctx context.Context, request runner.Request, executable st
 // providerLatency is added before every provider process and, by the
 // composite test fake, before every official-client request. It is zero in
 // production; latency tests set it to reproduce measured live round trips.
-var providerLatency time.Duration
+// It is atomic because a failed test's cleanup may restore it while
+// requests it started are still in flight.
+var providerLatencyNanos atomic.Int64
+
+func providerLatency() time.Duration { return time.Duration(providerLatencyNanos.Load()) }
 
 // processTrace, when set by a test, observes every provider process before it
 // starts. It is nil in production.
@@ -176,10 +181,10 @@ func runPinnedProcessTraced(ctx context.Context, request runner.Request, executa
 	if processTrace != nil {
 		processTrace(request.Arguments, mutation)
 	}
-	if providerLatency > 0 {
+	if latency := providerLatency(); latency > 0 {
 		select {
 		case <-ctx.Done():
-		case <-time.After(providerLatency):
+		case <-time.After(latency):
 		}
 	}
 	runContext, cancel := context.WithTimeout(ctx, request.Timeout)

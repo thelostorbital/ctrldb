@@ -165,9 +165,7 @@ func TestDeploymentDiskGrowthCompleteThroughSDK(t *testing.T) {
 // A one-minute capacity observation must not make reviewed consent expire
 // during the independent execution checks. Fresh admission still applies.
 func TestDeploymentDiskGrowthSlowProviderThroughSDK(t *testing.T) {
-	saved := providerLatency
-	providerLatency = 250 * time.Millisecond
-	t.Cleanup(func() { providerLatency = saved })
+	setProviderLatency(t, 250*time.Millisecond)
 	runGrowthCompleteSDK(t, "none")
 }
 

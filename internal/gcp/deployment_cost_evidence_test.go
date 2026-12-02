@@ -43,7 +43,7 @@ func deploymentCostPartsFixtureConfigured(t *testing.T, withMetadata bool, execu
 	})
 	at := fixedClock()
 	lifetime := time.Minute
-	if providerLatency > 0 {
+	if providerLatency() > 0 {
 		// Live quotes stay valid 60 minutes (owner decision 2026-10-07).
 		lifetime = time.Hour
 	}

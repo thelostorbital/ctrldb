@@ -151,12 +151,17 @@ type compositeMedia struct {
 
 func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error) {
 	// Latency tests delay every official-client request like the live
-	// provider; production sends no provider call through a process.
-	if providerLatency > 0 && r.URL.Host != "oauth2.googleapis.com" {
+	// provider; production sends no provider call through a process. Live
+	// identity checks (userinfo) took about a sixth of other calls (attempt 96:
+	// 0.25 s against 1.0-2.2 s), so they get a sixth of the delay.
+	if latency := providerLatency(); latency > 0 && r.URL.Host != "oauth2.googleapis.com" {
+		if r.URL.Host == "www.googleapis.com" {
+			latency /= 6
+		}
 		select {
 		case <-r.Context().Done():
 			return nil, r.Context().Err()
-		case <-time.After(providerLatency):
+		case <-time.After(latency):
 		}
 	}
 	respond := func(status int, body any) (*http.Response, error) {
@@ -682,4 +687,12 @@ func attachCompositeGoogle(t *testing.T, c *ReadClient, path, account, project s
 	sharedTroubleshooterPacer = &troubleshooterPacer{window: troubleshooterWindow, limit: 1 << 20}
 	t.Cleanup(func() { sharedTroubleshooterPacer = saved })
 	return fake
+}
+
+// setProviderLatency delays provider calls for one test and restores the
+// previous delay at cleanup.
+func setProviderLatency(t *testing.T, d time.Duration) {
+	t.Helper()
+	saved := providerLatencyNanos.Swap(int64(d))
+	t.Cleanup(func() { providerLatencyNanos.Store(saved) })
 }

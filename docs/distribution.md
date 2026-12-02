@@ -175,6 +175,11 @@ Known limitations:
 - When Google requires you to sign in again, the ADC refresh or the tunnel fails
   and the command stops; it does not prompt. See
   [operator sign-in expiry](incident-recovery.md#operator-sign-in-expires-during-an-operation).
+- On the VM, data-volume preparation and filesystem growth run a fixed set of
+  system tools (`mkfs.xfs`, `wipefs`, `udevadm`, `mount`, `systemctl`) at
+  absolute paths with fixed arguments, from the installed Go `ctrldb-agent`
+  (approved 1 Dec 2026). They call no Google API; see
+  [programs that run on the VM](host-bootstrap.md#programs-that-run-on-the-vm).
 - `CTRLDB_PROVIDER_TRACE` records every official-client HTTP request without
   bodies, but not the IAP tunnel's traffic; see
   [harness inspection](commands.md#inspect-a-disposable-harness).

@@ -185,7 +185,6 @@ func TestGoogleSubnetParentProjectionAdmission(t *testing.T) {
 }
 
 func TestGoogleSubnetParentBaseline(t *testing.T) {
-	withoutIdentityReuse(t)
 	for _, fault := range []string{"none", "late id", "late denied", "late cancel", "late project"} {
 		t.Run(fault, func(t *testing.T) {
 			c, sdk := testReadClient(t, "valid", 30*time.Second)

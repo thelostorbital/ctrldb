@@ -42,6 +42,7 @@ func TestApprovedHostEnrollmentWithLiveLatencyThroughSDK(t *testing.T) {
 	if err != nil || latency <= 0 {
 		t.Skip("set CTRLDB_TEST_PROVIDER_LATENCY to run")
 	}
+	withIdentityReuse(t)
 	setProviderLatency(t, latency)
 	if path := os.Getenv("CTRLDB_TEST_PROCESS_TRACE"); path != "" {
 		traceProviderProcesses(t, path)
@@ -63,6 +64,7 @@ func TestApprovedPolicySeedsWithLiveLatencyThroughSDK(t *testing.T) {
 	if os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY") == "" && !selectedAlone(t) {
 		t.Skip("run alone: cloud-test/plans/policy-latency.json")
 	}
+	withIdentityReuse(t)
 	latency := 1500 * time.Millisecond
 	if value := os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY"); value != "" {
 		parsed, err := time.ParseDuration(value)

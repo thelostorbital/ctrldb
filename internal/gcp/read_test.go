@@ -38,6 +38,10 @@ func TestMain(m *testing.M) {
 		runReadHelper()
 		os.Exit(0)
 	}
+	// Most fixtures assert identity brackets call by call; production's
+	// 30-second identity reuse (decision D7) is enabled only by the tests of
+	// that reuse and by the live-latency tests (withIdentityReuse).
+	identityReuseDisabled.Store(true)
 	// Stalled fixtures run until the per-call limit; keep the 30 s the
 	// fixtures were written against instead of the 120 s production value.
 	sdkCallTimeout = 30 * time.Second

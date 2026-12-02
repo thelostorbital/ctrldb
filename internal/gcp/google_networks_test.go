@@ -276,7 +276,6 @@ func TestGoogleNetworksCapabilityAndAggregateBound(t *testing.T) {
 }
 
 func TestGoogleNetworksPlannedAbsenceFreshPasses(t *testing.T) {
-	withoutIdentityReuse(t)
 	sourceClient, _, r, _ := publicBootSourceClient(t)
 	source, err := sourceClient.ObservePublicBootSource(context.Background(), r)
 	if err != nil {

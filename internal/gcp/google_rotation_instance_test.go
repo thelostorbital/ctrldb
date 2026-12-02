@@ -16,7 +16,6 @@ import (
 )
 
 func TestGoogleRotationInstancePreservesLoginAdmission(t *testing.T) {
-	withoutIdentityReuse(t)
 	fastGoogleContextQuota(t)
 	history, approval, now := originalRotationAccessFixture(t)
 	s := history.application.source

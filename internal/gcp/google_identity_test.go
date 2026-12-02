@@ -310,6 +310,7 @@ func TestGoogleIdentityOfficialClientsOverHTTPS(t *testing.T) {
 }
 
 func TestGoogleIdentitySnapshotPreservesEvidenceAndReuse(t *testing.T) {
+	withIdentityReuse(t)
 	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _ := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
@@ -479,5 +480,43 @@ func TestReadIdentityFailureKinds(t *testing.T) {
 				t.Fatalf("%s reported %v, want kind %v", fault, err, want)
 			}
 		})
+	}
+}
+
+// Decision D7: the reader serves an identity it verified for the same target
+// and credential object for up to identityReuseWindow, until any identity,
+// IAM or transfer mutation; with reuse disabled every read observes again.
+func TestGoogleIdentityReaderReusesVerifiedIdentityWithinWindow(t *testing.T) {
+	withIdentityReuse(t)
+	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
+	target := googleIdentityTarget{Account: "operator@example.com", Project: "example-project", ProjectNumber: "123456789"}
+	read := func() {
+		t.Helper()
+		if got, err := r.Read(context.Background(), target); err != nil || got.ProjectNumber != "123456789" {
+			t.Fatal("verified identity refused", err)
+		}
+	}
+	read()
+	first := *counts
+	read()
+	if *counts != first {
+		t.Fatal("identity verified moments ago was read again", first, *counts)
+	}
+	noteProviderMutation("identity")
+	read()
+	if counts[1] != first[1]+1 || counts[2] != first[2]+1 {
+		t.Fatal("identity survived an identity mutation", first, *counts)
+	}
+	other := target
+	other.ProjectNumber = ""
+	before := *counts
+	if _, err := r.Read(context.Background(), other); err != nil || counts[1] != before[1]+1 {
+		t.Fatal("identity reused for a different target", err)
+	}
+	identityReuseDisabled.Store(true)
+	before = *counts
+	read()
+	if counts[1] != before[1]+1 {
+		t.Fatal("disabled reuse served a cached identity")
 	}
 }

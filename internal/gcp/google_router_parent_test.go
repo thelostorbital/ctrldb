@@ -16,7 +16,6 @@ import (
 )
 
 func TestGoogleRouterParentCustodyAndCanonicalEvidence(t *testing.T) {
-	withoutIdentityReuse(t)
 	runApprovedStorageFactoryWithNetwork(t, nil, []string{"network"}, nil, func(t *testing.T, owner *approvedDeploymentOwnership, state *storageFactorySDKState, path string) {
 		result, _, err := owner.createPrerequisites(context.Background(), false, false)
 		if err != nil || result.provider == nil || len(result.Network.JSON()) == 0 {

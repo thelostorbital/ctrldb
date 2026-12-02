@@ -16,7 +16,6 @@ import (
 )
 
 func TestGoogleGrowthLoginPreservesSigningAdmission(t *testing.T) {
-	withoutIdentityReuse(t)
 	fastGoogleContextQuota(t)
 	f := growthReviewFixture(t)
 	review, err := assembleDiskGrowthReview(f.basis, f.operation, f.next, f.capacity, f.available, f.protection, f.monthly, f.now)

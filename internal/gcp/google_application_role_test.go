@@ -14,7 +14,6 @@ import (
 )
 
 func TestGoogleApplicationSecretRoleBrackets(t *testing.T) {
-	withoutIdentityReuse(t)
 	for _, fault := range []string{"none", "handover", "role drift", "role permission", "metadata drift", "final identity", "initial identity", "expired", "canceled", "bad profile"} {
 		t.Run(fault, func(t *testing.T) {
 			r, desired, _, metadata, policy, rows := applicationSecretFixture(t)

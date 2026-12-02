@@ -697,10 +697,10 @@ func setProviderLatency(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { providerLatencyNanos.Store(saved) })
 }
 
-// withoutIdentityReuse makes every identity bracket observe the provider for
-// one test of the brackets themselves.
-func withoutIdentityReuse(t *testing.T) {
+// withIdentityReuse enables production's 30-second identity reuse (decision
+// D7) for one test; TestMain disables it for the bracket fixtures.
+func withIdentityReuse(t *testing.T) {
 	t.Helper()
-	identityReuseDisabled.Store(true)
-	t.Cleanup(func() { identityReuseDisabled.Store(false) })
+	saved := identityReuseDisabled.Swap(false)
+	t.Cleanup(func() { identityReuseDisabled.Store(saved) })
 }

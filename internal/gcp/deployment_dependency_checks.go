@@ -50,7 +50,6 @@ var (
 	identityKinds = []string{"identity", "iam", "transfer"}
 	storageKinds  = []string{"backup", "iam", "control", "transfer"}
 	escrowKinds   = []string{"escrow", "iam", "identity"}
-	policyKinds   = []string{"control"}
 )
 
 // dependencyChecks memoizes verified dependency observations of one apply.
@@ -62,7 +61,6 @@ var (
 type dependencyChecks struct {
 	mu      sync.Mutex
 	entries map[string]dependencyCheck
-	seeds   *policySeedCheck
 }
 
 type dependencyCheck struct {
@@ -143,48 +141,12 @@ func (p *approvedPrivateNetwork) readOriginalHostRole(ctx context.Context, commo
 	return p.reuseCheck(fmt.Sprintf("host-role/%p", s), identityKinds, func() ([]byte, error) { return p.readOriginalHostRoleUncached(ctx, common, s) })
 }
 
-// readPolicySeeds is the stage admissions' verified policy pair, reused like
-// any other dependency check. The seeds never change after creation.
-func (p *approvedPrivateNetwork) readPolicySeeds(ctx context.Context) ([2]*control.StoredObject, error) {
-	c := p.owner.store.read
-	started, mutations := c.clock().UTC(), mutationVersion(policyKinds)
-	p.checks.mu.Lock()
-	cached := p.checks.seeds
-	p.checks.mu.Unlock()
-	if cached != nil && cached.mutations == mutations && !started.Before(cached.at) {
-		return cloneStoredPair(cached.objects), nil
-	}
-	objects, err := p.policy.ReadPolicySeeds(ctx)
-	p.checks.mu.Lock()
-	defer p.checks.mu.Unlock()
-	p.checks.seeds = nil
-	if err != nil {
-		return objects, err
-	}
-	p.checks.seeds = &policySeedCheck{cloneStoredPair(objects), started, mutations}
-	return objects, nil
-}
-
-type policySeedCheck struct {
-	objects   [2]*control.StoredObject
-	at        time.Time
-	mutations uint64
-}
-
-func cloneStoredPair(in [2]*control.StoredObject) [2]*control.StoredObject {
-	var out [2]*control.StoredObject
-	for i, o := range in {
-		if o != nil {
-			out[i] = &control.StoredObject{Descriptor: o.Descriptor, Content: bytes.Clone(o.Content)}
-		}
-	}
-	return out
-}
-
 // identityReuse memoizes successful identity snapshots (account, project,
 // project number and, when guarded, the deletion guard) of one long
-// operation, under the same rules as dependency checks: within the evidence
-// lifetime and before no later provider mutation of this process.
+// operation, and other reusable reads, under the same rules as dependency
+// checks: before no later provider mutation of the read's kinds, and within
+// the read's lifetime; under fresh reads only within freshLifetime (identity
+// snapshots: identityReuseWindow).
 type identityReuse struct {
 	mu      sync.Mutex
 	entries map[string]identitySnapshotEntry
@@ -204,10 +166,16 @@ func (c *ReadClient) reuseIdentities() {
 	}
 }
 
-func (c *ReadClient) identitySnapshot(ctx context.Context, target sdkIdentitySnapshotTarget) (runner.Result, error) {
-	return c.reusedRead(ctx, "identity", target, identityKinds, func() (runner.Result, error) {
-		return c.googleIdentitySnapshot(ctx, target)
+// identityReuseWindow bounds how long one verified identity snapshot (account,
+// configuration and project number) serves later reads of the same operation,
+// including reads that otherwise observe the provider afresh (owner decision
+// D7, 3 Dec 2026: per-read identity checks were about two thirds of live
+// calls). Identity, IAM and transfer mutations still invalidate it at once.
+const identityReuseWindow = 30 * time.Second
 
+func (c *ReadClient) identitySnapshot(ctx context.Context, target sdkIdentitySnapshotTarget) (runner.Result, error) {
+	return c.reusedReadWithin(ctx, "identity", target, identityKinds, 0, identityReuseWindow, func() (runner.Result, error) {
+		return c.googleIdentitySnapshot(ctx, target)
 	})
 }
 
@@ -230,6 +198,12 @@ func withFreshReads(ctx context.Context) context.Context {
 // reusedReadFor is reusedRead with an optional lifetime (0: the whole
 // operation, until a relevant mutation).
 func (c *ReadClient) reusedReadFor(ctx context.Context, family string, target any, kinds []string, lifetime time.Duration, run func() (runner.Result, error)) (runner.Result, error) {
+	return c.reusedReadWithin(ctx, family, target, kinds, lifetime, 0, run)
+}
+
+// reusedReadWithin is reusedReadFor; under withFreshReads it still reuses a
+// result younger than freshLifetime (0: never).
+func (c *ReadClient) reusedReadWithin(ctx context.Context, family string, target any, kinds []string, lifetime, freshLifetime time.Duration, run func() (runner.Result, error)) (runner.Result, error) {
 	reuse := c.identities
 	if reuse == nil {
 		return run()
@@ -249,7 +223,7 @@ func (c *ReadClient) reusedReadFor(ctx context.Context, family string, target an
 	reuse.mu.Lock()
 	cached, ok := reuse.entries[key]
 	reuse.mu.Unlock()
-	if ok && cached.mutations == mutations && !started.Before(cached.at) && (lifetime == 0 || started.Sub(cached.at) < lifetime) && ctx != nil && ctx.Err() == nil && ctx.Value(freshReadsKey{}) == nil {
+	if ok && cached.mutations == mutations && !started.Before(cached.at) && (lifetime == 0 || started.Sub(cached.at) < lifetime) && ctx != nil && ctx.Err() == nil && (ctx.Value(freshReadsKey{}) == nil || started.Sub(cached.at) < freshLifetime) {
 		result := cached.result
 		result.Stdout = bytes.Clone(result.Stdout)
 		return result, nil
@@ -281,7 +255,7 @@ func (c *ReadClient) forgetReads() {
 // the final inventory that must observe everything again.
 func (p *approvedPrivateNetwork) forgetChecks() {
 	p.checks.mu.Lock()
-	p.checks.entries, p.checks.seeds = nil, nil
+	p.checks.entries = nil
 	p.checks.mu.Unlock()
 	p.owner.store.read.forgetReads()
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -567,8 +568,8 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 			c.evidenceTTL = 2 * time.Minute
 			if providerLatency() > 0 || os.Getenv("CTRLDB_TEST_POLICY_PROVIDER_LATENCY") != "" || os.Getenv("CTRLDB_TEST_INSTANCE_PROVIDER_LATENCY") != "" {
 				// The live CLI's evidence and price-quote lifetimes.
-				c.evidenceTTL = 5 * time.Minute
-				c.pricingTTL = time.Hour
+				c.evidenceTTL = observation.MaxEvidenceLifetime
+				c.pricingTTL = observation.MaxPricingEvidenceLifetime
 			}
 			state := storageFactorySDKState{PricingPages: refreshedCostPages(t, parts), Installation: artifacts, RealClock: artifacts != nil, SDK: sdk, Fault: fault, Guard: guard.Original, Buckets: map[string]json.RawMessage{}, Created: map[string]bool{}}
 			if strings.HasPrefix(fault, "network-services") {

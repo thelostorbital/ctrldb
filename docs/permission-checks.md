@@ -29,7 +29,7 @@ principal, permission, resource and condition context must match the requested
 tuple. Missing,
 inconsistent or unknown grants stop proof generation; failed queries never count
 as negative permission proof. Each permission request has a 120-second limit;
-the original five-minute evidence deadline still bounds the whole CLI check.
+the original ten-minute evidence deadline still bounds the whole CLI check.
 These bootstrap queries do not retry automatically. See the
 [Policy Troubleshooter v3beta response reference](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot).
 

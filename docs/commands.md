@@ -136,7 +136,7 @@ write history. The forecast is a capacity scenario, not a spending cap.
 
 Exit 0 means the informational preview completed, even with gaps or unavailable
 costs. Exit 3 means required evidence was refused; exit 2 means invalid arguments.
-`deletionAuthorized` is always false. A preview expires within five minutes and
+`deletionAuthorized` is always false. A preview expires within ten minutes and
 does not establish active PBM operation state, recent restore verification or DR
 recoverability. The configured `verificationMaxAgeDays` remains a manual check.
 See [manual retention review](retention.md) before maintenance. Current evidence
@@ -433,7 +433,12 @@ match the approved quantities and do not exceed the approved subtotal. The
 typed operation ID must equal the approval's. Price quotes, and the inventory
 quantities they were computed from, stay valid for 60 minutes, never past the
 approval or plan expiry; a stage re-prices only when its quote is about to
-expire. Resource and permission evidence keeps the five-minute bound below.
+expire. Resource and permission evidence keeps the ten-minute bound below.
+Within one operation, a verified identity (account, configuration and project
+number) serves later reads for up to 30 seconds; an identity, IAM or transfer
+change made by the operation invalidates it at once. Each resource stage
+records the policy seeds this operation created and verified instead of
+reading them again, and its evidence window starts after its cost check.
 
 One continuous environment lock covers every stage, in this order: control
 storage and ownership; enabling any missing reviewed Google APIs (Resource
@@ -486,8 +491,8 @@ The lock has a five-minute lease. CtrlDB renews it every 30 seconds, or sooner
 when a stage needs fresh ownership. Each renewal writes the record under a
 generation precondition and reads it back exactly. Control storage access is
 revalidated in the background when less than 60% of the newest revalidation's
-five-minute evidence remains. The refreshed evidence is installed only after
-the current lock generation and bytes match exactly. If fewer than 75 seconds
+ten-minute evidence remains. The refreshed evidence is installed only after
+the current lock generation and bytes match exactly. If fewer than 150 seconds
 remain, an observation requires full revalidation itself; in between, renewals
 read only the lock object inside that evidence. An observer within five seconds
 of an exact write or custody-refresh readback can reuse that readback within

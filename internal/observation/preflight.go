@@ -20,7 +20,10 @@ import (
 
 const (
 	SupportedGcloudVersion = "560.0.0"
-	MaxEvidenceLifetime    = 5 * time.Minute
+	// MaxEvidenceLifetime bounds resource and permission evidence (owner
+	// decision D7, 3 Dec 2026: ten minutes, so a live resource stage fits its
+	// checks at measured provider latency).
+	MaxEvidenceLifetime = 10 * time.Minute
 	// MaxPricingEvidenceLifetime bounds published-price quotes and the
 	// quantities derived for them (owner decision 2026-10-07). Resource and
 	// permission evidence keeps MaxEvidenceLifetime.

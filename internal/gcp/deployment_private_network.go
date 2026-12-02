@@ -139,7 +139,6 @@ func (p *approvedPrivateNetwork) admit(ctx context.Context, scope control.Deploy
 // shared cost/policy admission. This helper alone grants no resource authority.
 func (p *approvedPrivateNetwork) admitResource(ctx context.Context, scope control.DeploymentOwnershipScope, kind, id string, request any, evidence control.OwnershipEvidence) (time.Time, error) {
 	g := p.owner.storage.gate
-	started := g.read.clock().UTC()
 	if p.failed || scope != g.approval.Scope() || !diskInsertRequestID.MatchString(id) {
 		return time.Time{}, errNetworkInsert
 	}
@@ -150,24 +149,29 @@ func (p *approvedPrivateNetwork) admitResource(ctx context.Context, scope contro
 	if err != nil {
 		return time.Time{}, err
 	}
-	if bound := started.Add(g.read.evidenceTTL); bound.Before(until) {
+	// The stage's evidence window starts once its cost admission is complete
+	// (owner decision D7, 3 Dec 2026); the admission's own expiry still bounds it.
+	if bound := g.read.clock().UTC().Add(g.read.evidenceTTL); bound.Before(until) {
 		until = bound
 	}
-	p.stage = kind + " original policy verification"
-	objects, err := p.readPolicySeeds(ctx)
-	if err != nil || len(p.seeds) != len(objects) {
+	// This operation created both policy seeds and verified their exact
+	// readback; the continuously held lock excludes any other writer. Record
+	// those verified objects instead of reading them again for every stage
+	// (owner decision D7, 3 Dec 2026).
+	p.stage = kind + " original policy record"
+	if len(p.seeds) != len(p.policy.seeds) {
 		return time.Time{}, errNetworkInsert
 	}
 	type policyRecord struct {
 		Name, ContentSHA256 string
 		Descriptor          control.ObjectDescriptor
 	}
-	policies := make([]policyRecord, 0, len(objects))
-	for i, object := range objects {
-		if object == nil || p.seeds[i].Preexisting || object.Descriptor != p.seeds[i].Descriptor || p.seeds[i].Name.String() != p.policy.seeds[i].Name.String() || !bytes.Equal(object.Content, p.policy.seeds[i].Content) {
+	policies := make([]policyRecord, 0, len(p.seeds))
+	for i, seed := range p.seeds {
+		if seed.Preexisting || seed.Name.String() != p.policy.seeds[i].Name.String() {
 			return time.Time{}, errNetworkInsert
 		}
-		policies = append(policies, policyRecord{p.seeds[i].Name.String(), backupHash(object.Content), object.Descriptor})
+		policies = append(policies, policyRecord{seed.Name.String(), backupHash(p.policy.seeds[i].Content), seed.Descriptor})
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -193,25 +197,26 @@ func (p *approvedPrivateNetwork) admitResource(ctx context.Context, scope contro
 
 // The continuous owner must still be current immediately before dispatch.
 // Quotes, exact journal contents and the fixed preparation deadline cannot be
-// refreshed or extended by this check.
+// refreshed or extended by this check. One cost revalidation, which itself
+// observes ownership after its custody reads, starts from the binding's newest
+// verified proof; dispatch then requires that the binding still holds a fresh
+// verified proof (owner decision D7, 3 Dec 2026: one pre-dispatch check
+// instead of ownership, cost, ownership).
 func (p *approvedPrivateNetwork) current(ctx context.Context) bool {
 	if p.failed || ctx == nil || ctx.Err() != nil {
 		return false
 	}
 	g := p.owner.storage.gate
-	evidence, err := p.owner.binding.Observe(ctx)
-	if err != nil {
+	evidence, ok := p.owner.binding.Newest()
+	if !ok {
 		return false
 	}
-	_, _, err = p.owner.revalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate, false, nil)
-	if err != nil {
+	if _, _, err := p.owner.revalidatePolicySeeds(ctx, g.approval, evidence, p.policy.estimate, false, nil); err != nil {
 		return false
 	}
-	// Custody reads can outlast the initial observation while the same owner
-	// is renewed. Require the latest actual proof immediately before dispatch.
-	evidence, err = p.owner.binding.Observe(ctx)
+	evidence, ok = p.owner.binding.Newest()
 	at := g.read.clock().UTC()
-	return err == nil && at.Before(p.until) && evidence.FreshAt(at) && ctx.Err() == nil
+	return ok && at.Before(p.until) && evidence.FreshAt(at) && ctx.Err() == nil
 }
 
 func (p *approvedPrivateNetwork) RevalidateNetwork(ctx context.Context, scope control.DeploymentOwnershipScope, r provision.NetworkCreationRequest, id string, evidence control.OwnershipEvidence) (raw []byte, until time.Time, err error) {

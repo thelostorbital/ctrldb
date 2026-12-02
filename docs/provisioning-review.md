@@ -223,7 +223,7 @@ ctrldb provision approve --plan deployment-review.json \
 
 A forecast's price quotes stay valid for 60 minutes from their first catalog
 read, never past the plan's review window. Resource and permission
-observations keep their five-minute bound. The plan’s fixed review window and
+observations keep their ten-minute bound. The plan’s fixed review window and
 the forecast must still be current when
 cost-bound consent is recorded. Saved plan observations can expire during
 pricing; the consent summary explicitly reports their status. The original

@@ -86,6 +86,21 @@ func (b *DeploymentOwnership) advance(e OwnershipEvidence) {
 	}
 }
 
+// Newest returns the newest verified proof this binding holds while its
+// continuity window is still fresh. It makes no actor or provider request and
+// never revives a lapsed or lost window; the actor's verified renewals keep it
+// current.
+func (b *DeploymentOwnership) Newest() (OwnershipEvidence, bool) {
+	if b == nil || b.clock == nil {
+		return OwnershipEvidence{}, false
+	}
+	w := b.window.Load()
+	if w == nil || w.evidence.digest == "" || !w.freshAt(b.clock().UTC()) {
+		return OwnershipEvidence{}, false
+	}
+	return w.evidence, true
+}
+
 // newest adopts a renewal that advance published after b.last. The caller
 // holds b.mu.
 func (b *DeploymentOwnership) newest() {

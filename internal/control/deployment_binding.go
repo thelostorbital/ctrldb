@@ -56,7 +56,42 @@ func bindDeploymentOwnership(ctx context.Context, manager *OwnershipManager, sco
 	if _, err := binding.Observe(ctx); err != nil {
 		return fail()
 	}
+	manager.observeVerified(binding.advance)
 	return binding, nil
+}
+
+// advance extends a live window with a renewal the actor verified on its own,
+// such as an automatic heartbeat, under the same continuity rules as Observe:
+// same scope and acquisition, a newer heartbeat sequence and observation, and
+// a still-fresh window. It never revives a lost or lapsed window. It runs on
+// the actor, so it takes no binding mutex and makes no requests.
+func (b *DeploymentOwnership) advance(e OwnershipEvidence) {
+	for {
+		current := b.window.Load()
+		if current == nil || current.evidence.digest == "" {
+			return
+		}
+		now := b.clock().UTC()
+		if !current.freshAt(now) || !e.FreshAt(now) || !e.observedAt.After(current.evidence.observedAt) ||
+			e.handle.Record.Client == nil || current.evidence.handle.Record.Client == nil ||
+			e.handle.Record.Client.HeartbeatSequence <= current.evidence.handle.Record.Client.HeartbeatSequence ||
+			!matchesDeploymentScope(e.handle.Record, b.scope) || !sameDeploymentAcquisition(b.original.Record, e.handle.Record) {
+			return
+		}
+		next := &deploymentOwnershipWindow{evidence: e, wallExpiry: time.Now().Add(e.ValidUntil().Sub(now)), changed: make(chan struct{})}
+		if b.window.CompareAndSwap(current, next) {
+			close(current.changed)
+			return
+		}
+	}
+}
+
+// newest adopts a renewal that advance published after b.last. The caller
+// holds b.mu.
+func (b *DeploymentOwnership) newest() {
+	if w := b.window.Load(); w != nil && w.evidence.digest != "" && b.last.digest != "" && w.evidence.observedAt.After(b.last.observedAt) {
+		b.last = w.evidence
+	}
 }
 
 func matchesDeploymentScope(r LockRecordV2, s DeploymentOwnershipScope) bool {
@@ -87,6 +122,7 @@ func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string)
 	if b.lost || ctx == nil || ctx.Err() != nil || b.manager == nil || b.clock == nil {
 		return fail()
 	}
+	b.newest()
 	started := b.clock().UTC()
 	if started.IsZero() || (b.last.digest != "" && !b.window.Load().freshAt(started)) {
 		return fail()
@@ -99,9 +135,15 @@ func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string)
 	if err != nil || ctx.Err() != nil || now.Before(started) || !evidence.FreshAt(now) || !matchesDeploymentScope(evidence.handle.Record, b.scope) || !sameDeploymentAcquisition(b.original.Record, evidence.handle.Record) {
 		return fail()
 	}
+	// The actor may have published this or a newer renewal while answering.
+	b.newest()
 	// A reused renewal returns the same evidence; it is still the newest
 	// verified one, inside its own unexpired window.
 	if b.last.digest != "" && evidence.digest == b.last.digest && b.window.Load().freshAt(now) {
+		return b.last, nil
+	}
+	// A renewal verified after this answer is newer still; return it.
+	if b.last.digest != "" && evidence.observedAt.Before(b.last.observedAt) && b.window.Load().freshAt(now) {
 		return b.last, nil
 	}
 	if b.last.digest != "" && (!b.window.Load().freshAt(now) || !evidence.observedAt.After(b.last.observedAt) || evidence.handle.Record.Client.HeartbeatSequence <= b.last.handle.Record.Client.HeartbeatSequence) {

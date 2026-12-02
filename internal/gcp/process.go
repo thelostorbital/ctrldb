@@ -143,7 +143,8 @@ func runPinnedProcess(ctx context.Context, request runner.Request, executable st
 	return runPinnedProcessCapture(ctx, request, executable, environment, "")
 }
 
-// providerLatency is added before every provider process. It is zero in
+// providerLatency is added before every provider process and, by the
+// composite test fake, before every official-client request. It is zero in
 // production; latency tests set it to reproduce measured live round trips.
 var providerLatency time.Duration
 

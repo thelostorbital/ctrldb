@@ -198,7 +198,7 @@ func acquireDeploymentOwnership(o deploymentOwnershipOptions) (*OwnershipManager
 		o.Ticker = realManagerTicker{ticker: time.NewTicker(BootstrapHeartbeatInterval)}
 	}
 	manager := &OwnershipManager{clock: o.Clock, requests: make(chan ownershipRequest), done: make(chan struct{})}
-	runtime := &ownershipRuntime{lockStore: o.Store, clock: o.Clock, ticker: o.Ticker, cliVersion: record.CLIVersion, mode: ownershipLockV2, lock: detachOwnershipHandle(acquired)}
+	runtime := &ownershipRuntime{lockStore: o.Store, clock: o.Clock, ticker: o.Ticker, cliVersion: record.CLIVersion, mode: ownershipLockV2, lock: detachOwnershipHandle(acquired), verified: manager.notifyVerified}
 	go manager.run(o.Context, runtime)
 	return manager, nil
 }

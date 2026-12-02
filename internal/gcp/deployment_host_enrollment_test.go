@@ -53,11 +53,18 @@ func TestApprovedHostEnrollmentWithLiveLatencyThroughSDK(t *testing.T) {
 
 // Exercise only policy creation at provider latency, with the real ownership
 // clock and renewal actor. The fixture's host artifacts select the real clock;
-// no host installation or cloud provider is involved in this test.
+// no host installation or cloud provider is involved in this test. It always
+// runs (1.5 s per request unless CTRLDB_TEST_PROVIDER_LATENCY overrides it):
+// live attempt 96 (2026-12-02) lost ownership continuity here at live latency
+// while the undelayed fixture passed.
 func TestApprovedPolicySeedsWithLiveLatencyThroughSDK(t *testing.T) {
-	latency, err := time.ParseDuration(os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY"))
-	if err != nil || latency <= 0 {
-		t.Skip("set CTRLDB_TEST_PROVIDER_LATENCY to run")
+	latency := 1500 * time.Millisecond
+	if value := os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY"); value != "" {
+		parsed, err := time.ParseDuration(value)
+		if err != nil || parsed <= 0 {
+			t.Fatal("invalid CTRLDB_TEST_PROVIDER_LATENCY")
+		}
+		latency = parsed
 	}
 	t.Setenv("CTRLDB_TEST_POLICY_PROVIDER_LATENCY", latency.String())
 	if path := os.Getenv("CTRLDB_TEST_PROCESS_TRACE"); path != "" {

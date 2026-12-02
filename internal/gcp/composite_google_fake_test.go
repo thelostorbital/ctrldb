@@ -150,6 +150,15 @@ type compositeMedia struct {
 }
 
 func (f *compositeGoogleFake) RoundTrip(r *http.Request) (*http.Response, error) {
+	// Latency tests delay every official-client request like the live
+	// provider; production sends no provider call through a process.
+	if providerLatency > 0 && r.URL.Host != "oauth2.googleapis.com" {
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(providerLatency):
+		}
+	}
 	respond := func(status int, body any) (*http.Response, error) {
 		if media, ok := body.(compositeMedia); ok {
 			response := &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/octet-stream"}, "Content-Length": []string{strconv.Itoa(len(media.data))}, "X-Goog-Generation": []string{media.generation}}, ContentLength: int64(len(media.data)), Body: io.NopCloser(strings.NewReader(string(media.data))), Request: r}

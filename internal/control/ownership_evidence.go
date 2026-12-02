@@ -107,6 +107,9 @@ func (r *ownershipRuntime) observeOwnership(ctx context.Context, queuedAt time.T
 	digest := sha256.Sum256(document)
 	r.evidence = OwnershipEvidence{detachOwnershipHandle(observed), started, until, document, hex.EncodeToString(digest[:])}
 	r.evidenceVerifiedAt = time.Now()
+	if r.verified != nil {
+		r.verified(r.evidence)
+	}
 	return r.evidence, nil
 }
 

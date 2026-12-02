@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
@@ -95,6 +97,11 @@ type OwnershipManager struct {
 	clock    func() time.Time // Immutable; bindings use the same clock as the actor.
 	requests chan ownershipRequest
 	done     chan struct{}
+
+	// Bound observers of every verified renewal, including automatic
+	// heartbeats. Each must return without blocking or calling the actor.
+	observersMu sync.Mutex
+	observers   []func(OwnershipEvidence)
 }
 
 type ownershipRuntime struct {
@@ -114,7 +121,10 @@ type ownershipRuntime struct {
 	// evidence is the newest verified renewal's ownership evidence.
 	evidence           OwnershipEvidence
 	evidenceVerifiedAt time.Time // Local completion time of the exact readback.
-	fatal              error
+	// verified receives each newly verified renewal's evidence; nil in tests
+	// that build a runtime directly.
+	verified func(OwnershipEvidence)
+	fatal    error
 }
 
 func NewOwnershipManager(options OwnershipManagerOptions) (*OwnershipManager, error) {
@@ -149,6 +159,7 @@ func NewOwnershipManager(options OwnershipManagerOptions) (*OwnershipManager, er
 		ticker:     options.Ticker,
 		cliVersion: options.CLIVersion,
 		mode:       ownershipPrelock,
+		verified:   manager.notifyVerified,
 	}
 	if err := runtime.appendBootstrapHeartbeat(options.Context, options.Clock().UTC()); err != nil {
 		options.Ticker.Stop()
@@ -156,6 +167,24 @@ func NewOwnershipManager(options OwnershipManagerOptions) (*OwnershipManager, er
 	}
 	go manager.run(options.Context, runtime)
 	return manager, nil
+}
+
+// observeVerified registers a non-blocking observer of every renewal the actor
+// verifies by exact readback, so a binding's continuity follows automatic
+// heartbeats instead of only the renewals its own callers request.
+func (manager *OwnershipManager) observeVerified(observer func(OwnershipEvidence)) {
+	manager.observersMu.Lock()
+	defer manager.observersMu.Unlock()
+	manager.observers = append(manager.observers, observer)
+}
+
+func (manager *OwnershipManager) notifyVerified(evidence OwnershipEvidence) {
+	manager.observersMu.Lock()
+	observers := slices.Clone(manager.observers)
+	manager.observersMu.Unlock()
+	for _, observer := range observers {
+		observer(evidence)
+	}
 }
 
 func (manager *OwnershipManager) run(ctx context.Context, runtime *ownershipRuntime) {

@@ -163,3 +163,95 @@ func TestDeploymentBindingKeepsOriginalActorAndRefusesGaps(t *testing.T) {
 		})
 	}
 }
+
+// waitForWindow polls the binding's published window until it holds evidence
+// newer than after, or the deadline passes.
+func waitForWindow(t *testing.T, b *DeploymentOwnership, after time.Time) OwnershipEvidence {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if w := b.window.Load(); w != nil && w.evidence.observedAt.After(after) {
+			return w.evidence
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return OwnershipEvidence{}
+}
+
+// Live attempt 96 (2026-12-02): the actor kept renewing, but a binding only
+// learned of renewals its own callers requested, so its window lapsed while
+// a caller waited behind slow provider reads. Automatic heartbeats now extend
+// a live window; they never revive a lapsed or lost one.
+func TestDeploymentBindingFollowsAutomaticHeartbeats(t *testing.T) {
+	t.Run("live window advances", func(t *testing.T) {
+		o, store, clock := deploymentOptions(t)
+		manager, err := acquireDeploymentOwnership(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stopDeploymentManager(t, manager)
+		binding, err := BindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := binding.last
+		clock.Advance(OwnershipEvidenceReuse + time.Second)
+		before := store.swaps
+		o.Ticker.(*controllableTicker).ticks <- clock.Now()
+		renewed := waitForWindow(t, binding, first.ObservedAt())
+		if renewed.SHA256() == "" || store.swaps <= before || renewed.Record().Client.HeartbeatSequence <= first.Record().Client.HeartbeatSequence {
+			t.Fatal("automatic heartbeat did not advance the binding window")
+		}
+		// Past the first proof's expiry the binding still holds continuous,
+		// verified ownership through the heartbeat, without another renewal.
+		clock.Advance(first.ValidUntil().Sub(clock.Now()) + time.Second)
+		before = store.swaps
+		consumed, err := binding.observeAfter(context.Background(), first.SHA256())
+		if err != nil || consumed.SHA256() != renewed.SHA256() || !consumed.FreshAt(clock.Now()) || store.swaps != before {
+			t.Fatal("binding lost continuity across an automatic heartbeat", err)
+		}
+		if next, err := binding.Observe(context.Background()); err != nil || next.Record().AcquisitionID != first.Record().AcquisitionID {
+			t.Fatal("public observation after heartbeat refused", err)
+		}
+	})
+	for _, fault := range []string{"lapsed", "lost"} {
+		t.Run(fault, func(t *testing.T) {
+			o, _, clock := deploymentOptions(t)
+			manager, err := acquireDeploymentOwnership(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stopDeploymentManager(t, manager)
+			binding, err := BindDeploymentOwnership(context.Background(), manager, deploymentScope(o.Record))
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := binding.last
+			switch fault {
+			case "lapsed":
+				clock.Advance(OwnershipEvidenceValidity + time.Second)
+			case "lost":
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				if _, err := binding.Observe(ctx); err == nil {
+					t.Fatal("canceled observation accepted")
+				}
+				clock.Advance(OwnershipEvidenceReuse + time.Second)
+			}
+			o.Ticker.(*controllableTicker).ticks <- clock.Now()
+			// The actor may answer one request before the tick's heartbeat;
+			// the second is answered only after that heartbeat finished.
+			for range 2 {
+				if _, _, _, err := manager.Snapshot(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if w := binding.window.Load(); w != nil && w.evidence.ObservedAt().After(first.ObservedAt()) {
+				t.Fatal("heartbeat revived a lapsed or lost binding window")
+			}
+			if _, err := binding.Observe(context.Background()); err == nil {
+				t.Fatal("binding resumed after a gap")
+			}
+		})
+	}
+}

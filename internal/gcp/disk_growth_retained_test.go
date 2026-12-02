@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 )
 
@@ -88,6 +89,16 @@ func TestDiskGrowthRetainedStorageBracketsAllBucketsAndEnforcesForecastFloors(t 
 	var targets []growthRetainedTarget
 	snapshots := map[string]retentionStorage{}
 	workload := growthMonthlyWorkload{Storage: map[string]pricing.RegionalStandardStorageUsage{}, Backup: growthBackupUsage{StartingHomeBytes: 30, StartingDRBytes: 30}}
+	lock, err := control.LockObjectName(approval.Scope().Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlBucket := ""
+	for _, p := range profiles {
+		if p.ResourceID == "control" {
+			controlBucket = p.Name
+		}
+	}
 	for _, p := range profiles {
 		target, s, _ := retentionStorageFixture()
 		target.Account, target.Project, target.ProjectNumber, target.Bucket = source.inputs.Account, source.inputs.Project, source.number, p.Name
@@ -168,6 +179,22 @@ func TestDiskGrowthRetainedStorageBracketsAllBucketsAndEnforcesForecastFloors(t 
 				if fault == "bucket drift" && reads == 5 {
 					s.BucketState.Metageneration = "2"
 				}
+				// The second inventory sees one more lock generation: the owner's
+				// renewal (accepted), a foreign lock-named object, or the lock
+				// name in a bucket other than control (both refused).
+				if reads > 4 {
+					renewal := s.Objects[0]
+					renewal.Name, renewal.Size = lock.String(), "7"
+					switch {
+					case fault == "own lock renewed" && target.Bucket == controlBucket:
+					case fault == "foreign lock drift" && target.Bucket == controlBucket:
+						renewal.Name = "locks/other.json"
+					case fault == "lock outside control" && target.Bucket != controlBucket:
+					default:
+						return s, nil
+					}
+					s.Objects = append(s.Objects, renewal)
+				}
 				if fault == "expire" {
 					at = now.Add(time.Minute)
 				}
@@ -188,9 +215,25 @@ func TestDiskGrowthRetainedStorageBracketsAllBucketsAndEnforcesForecastFloors(t 
 		}
 		return result, err
 	}
-	for _, fault := range []string{"none", "missing target", "duplicate target", "wrong account", "cancel before", "identity before", "identity after", "read error", "partial", "replacement", "object drift", "bucket drift", "expire", "clock reversal", "cancel during", "source changed"} {
+	for _, fault := range []string{"none", "missing target", "duplicate target", "wrong account", "cancel before", "identity before", "identity after", "read error", "partial", "replacement", "object drift", "bucket drift", "expire", "clock reversal", "cancel during", "source changed", "own lock renewed", "foreign lock drift", "lock outside control"} {
 		t.Run(fault, func(t *testing.T) {
 			result, err := run(t, fault)
+			if fault == "own lock renewed" {
+				base, baseErr := run(t, "none")
+				if err != nil || baseErr != nil || len(result.buckets) != 4 {
+					t.Fatal("owner lock renewal between inventories refused", err, baseErr)
+				}
+				for i, b := range result.buckets {
+					want := base.buckets[i].Standard.Live
+					if b.Profile.ResourceID == "control" {
+						want += 7
+					}
+					if b.Standard.Live != want {
+						t.Fatal("renewed lock generation not counted from the later inventory", b.Profile.ResourceID, b.Standard.Live, want)
+					}
+				}
+				return
+			}
 			if fault != "none" {
 				if err == nil {
 					t.Fatal("unusable inventory accepted")

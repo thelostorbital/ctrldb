@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -127,6 +128,22 @@ type growthRetainedReads struct {
 	storage  func(context.Context, retentionStorageTarget) (retentionStorage, error)
 }
 
+// sameRetainedStorage requires two inventories of one bucket to be identical,
+// except that the control bucket's environment lock may gain generations: the
+// held owner renews that one object while it keeps ownership, so a renewal
+// between the two reads is expected. Every other object, generation and the
+// bucket itself must still match exactly.
+func sameRetainedStorage(before, after retentionStorage, resourceID, lock string) bool {
+	if resourceID != "control" {
+		return sameRetentionStorage(before, after)
+	}
+	withoutLock := func(s retentionStorage) retentionStorage {
+		s.Objects = slices.DeleteFunc(slices.Clone(s.Objects), func(o retentionObject) bool { return o.Name == lock })
+		return s
+	}
+	return sameRetentionStorage(withoutLock(before), withoutLock(after))
+}
+
 func observeGrowthRetained(ctx context.Context, source *diskGrowthSource, targets []growthRetainedTarget, clock func() time.Time, ttl time.Duration, read growthRetainedReads) (diskGrowthRetained, error) {
 	fail := func() (diskGrowthRetained, error) { return diskGrowthRetained{}, errRetention }
 	if ctx == nil || ctx.Err() != nil || source == nil || !source.unchanged() || len(targets) != 4 || clock == nil || ttl <= 0 || read.identity == nil || read.storage == nil {
@@ -178,11 +195,22 @@ func observeGrowthRetained(ctx context.Context, source *diskGrowthSource, target
 		}
 		v.buckets = append(v.buckets, b)
 	}
+	lock, err := control.LockObjectName(source.approval.Scope().Environment)
+	if err != nil {
+		return fail()
+	}
 	for i, target := range targets {
 		after, err := read.storage(ctx, target.Target)
-		if err != nil || !current() || !sameRetentionStorage(snapshots[i], after) {
+		if err != nil || !current() || !sameRetainedStorage(snapshots[i], after, target.Profile.ResourceID, lock.String()) {
 			return fail()
 		}
+		// The later inventory is the one priced, so lock generations written
+		// between the two reads are counted, never credited.
+		b, err := summarizeGrowthRetained(target, after, last)
+		if err != nil {
+			return fail()
+		}
+		v.buckets[i] = b
 	}
 	number, err = read.identity(ctx)
 	if err != nil || number != source.number || !current() {

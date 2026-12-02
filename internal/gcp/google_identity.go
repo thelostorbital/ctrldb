@@ -33,8 +33,9 @@ const googleIdentityLimit = 64 << 10
 
 // This boundary reads only the explicitly selected human and project. It does
 // not discover ambient credentials, impersonate, grant access, or fall back to
-// the SDK. Provider evidence is never cached here; only refreshable credentials
-// for the unchanged, explicitly selected ADC file are retained.
+// the SDK. Refreshable credentials for the unchanged, explicitly selected ADC
+// file are retained, and a verified identity serves the same target and
+// credential object for up to identityReuseWindow (owner decision D7).
 type googleIdentityReader struct {
 	filename  string
 	base      http.RoundTripper
@@ -42,6 +43,10 @@ type googleIdentityReader struct {
 	mu        sync.Mutex
 	digest    [sha256.Size]byte
 	creds     *auth.Credentials
+	// verified holds the newest verified identity per target, bound to the
+	// credential object it was read with.
+	verifiedMu sync.Mutex
+	verified   map[googleIdentityTarget]googleVerifiedIdentity
 	// metadata, when set, replaces the ADC file with the workload's attached
 	// service account (see google_identity_metadata.go).
 	metadata *googleMetadataIdentity
@@ -49,6 +54,39 @@ type googleIdentityReader struct {
 
 type googleIdentityTarget struct {
 	Account, Project, ProjectNumber string
+}
+
+type googleVerifiedIdentity struct {
+	creds     *auth.Credentials
+	identity  googleProjectIdentity
+	at        time.Time
+	mutations uint64
+}
+
+// reusable returns an identity verified for this exact target and credential
+// object within identityReuseWindow, before any identity, IAM or transfer
+// mutation of this process.
+func (r *googleIdentityReader) reusable(target googleIdentityTarget, creds *auth.Credentials) (googleProjectIdentity, bool) {
+	if identityReuseDisabled.Load() {
+		return googleProjectIdentity{}, false
+	}
+	r.verifiedMu.Lock()
+	defer r.verifiedMu.Unlock()
+	v, ok := r.verified[target]
+	age := time.Since(v.at)
+	if !ok || v.creds != creds || age < 0 || age >= identityReuseWindow || v.mutations != mutationVersion(identityKinds) {
+		return googleProjectIdentity{}, false
+	}
+	return v.identity, true
+}
+
+func (r *googleIdentityReader) remember(target googleIdentityTarget, creds *auth.Credentials, identity googleProjectIdentity, at time.Time, mutations uint64) {
+	r.verifiedMu.Lock()
+	defer r.verifiedMu.Unlock()
+	if r.verified == nil {
+		r.verified = map[googleIdentityTarget]googleVerifiedIdentity{}
+	}
+	r.verified[target] = googleVerifiedIdentity{creds, identity, at, mutations}
 }
 
 type googleProjectIdentity struct {
@@ -132,6 +170,10 @@ func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target g
 	if r.metadata != nil {
 		return r.metadata.identity(ctx, target)
 	}
+	if identity, ok := r.reusable(target, creds); ok {
+		return identity, nil
+	}
+	started, mutations := time.Now(), mutationVersion(identityKinds)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	makeClient := func(kind string) (*http.Client, error) {
 		headers := http.Header{}
@@ -185,7 +227,9 @@ func (r *googleIdentityReader) readWithCredentials(ctx context.Context, target g
 	if target.ProjectNumber != "" && target.ProjectNumber != number {
 		return fail(ReadFailureIdentity)
 	}
-	return googleProjectIdentity{Account: who.Email, Project: project.ProjectId, ProjectNumber: number}, nil
+	verified := googleProjectIdentity{Account: who.Email, Project: project.ProjectId, ProjectNumber: number}
+	r.remember(target, creds, verified, started, mutations)
+	return verified, nil
 }
 
 func noGoogleIdentityRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

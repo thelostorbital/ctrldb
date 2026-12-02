@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	goflag "flag"
 	"fmt"
 	"io"
 	"net"
@@ -51,13 +52,17 @@ func TestApprovedHostEnrollmentWithLiveLatencyThroughSDK(t *testing.T) {
 
 // Exercise only policy creation at provider latency, with the real ownership
 // clock and renewal actor. The fixture's host artifacts select the real clock;
-// no host installation or cloud provider is involved in this test. It always
-// runs (1.5 s per provider request, a sixth for identity checks, averaging
-// about attempt 96's measured 1.0 s, unless CTRLDB_TEST_PROVIDER_LATENCY
-// overrides it):
-// live attempt 96 (2026-12-02) lost ownership continuity here at live latency
+// no host installation or cloud provider is involved in this test. It runs
+// when selected alone (cloud-test plan policy-latency.json, part of every
+// verification) or with CTRLDB_TEST_PROVIDER_LATENCY: at 1.5 s per provider
+// request, a sixth for identity checks (about attempt 96's measured 1.0 s
+// mean), it takes 15-25 minutes, too long to share a 30-minute package run.
+// Live attempt 96 (2026-12-02) lost ownership continuity here at live latency
 // while the undelayed fixture passed.
 func TestApprovedPolicySeedsWithLiveLatencyThroughSDK(t *testing.T) {
+	if os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY") == "" && !selectedAlone(t) {
+		t.Skip("run alone: cloud-test/plans/policy-latency.json")
+	}
 	latency := 1500 * time.Millisecond
 	if value := os.Getenv("CTRLDB_TEST_PROVIDER_LATENCY"); value != "" {
 		parsed, err := time.ParseDuration(value)
@@ -390,4 +395,10 @@ func TestDeploymentApplyRejectsUnavailableSignerBeforeProvider(t *testing.T) {
 			}
 		})
 	}
+}
+
+// selectedAlone reports whether go test -run selected exactly this test.
+func selectedAlone(t *testing.T) bool {
+	f := goflag.Lookup("test.run")
+	return f != nil && f.Value.String() == "^"+t.Name()+"$"
 }

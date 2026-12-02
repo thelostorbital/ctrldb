@@ -1,6 +1,6 @@
 # Host automation
 
-Activation installs five root-owned, create-only unit files beside the
+Activation installs seven root-owned, create-only unit files beside the
 original running engine, in the persistent unit directory. They run fixed
 commands of the installed signed release; nothing is configurable on the host.
 
@@ -18,6 +18,19 @@ commands of the installed signed release; nothing is configurable on the host.
   installs exactly the reviewed timer. Provisioning accepts only
   `timezone: UTC` and `jitterMinutes` from 0 to 60.
 
+- `<stack>-application-grace.timer` and `.service` run `ctrldb-agent application-grace`
+  three minutes after boot, then one minute after the preceding invocation ends
+  (five-second timer accuracy, using systemd’s
+  [monotonic timer directives](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html)).
+  Each invocation is bounded to 90 seconds in the
+  agent and 120 seconds by systemd. It consumes only a complete signed retirement
+  schedule; without one it reports `not-scheduled`. Activation creates private,
+  create-only connection-history and dispatch directories under
+  `application-grace-work`, the service's only writable stack path. Partial
+  installation or ambiguous retirement records are never repaired automatically.
+  Controller scheduling admission and alert publication remain unfinished, so
+  this timer does not yet make grace retirement a supported CLI operation.
+
 The engine unit itself is never enabled. If the boot guard's verification fails
 — for example a changed configuration file, a different data disk, an expired
 certificate or a replaced release — the database does not start. The health
@@ -30,8 +43,9 @@ or an incomplete prior boot journal. It records each manager outcome before
 continuing and requires MongoDB and PBM health before marking a boot complete.
 A failed or ambiguous boot is left for manual investigation, without an automatic
 retry or journal deletion.
-Health publication and backup dispatch require that completed record on later
-boots, so a timer firing while the guard is still starting cannot resume work.
+Health publication, backup dispatch and application grace work require that
+completed record on later boots, so a timer firing while the guard is still
+starting cannot resume work.
 
 ## Health publication
 

@@ -103,3 +103,28 @@ func TestHostInspectionReviewRequiresExactOriginalIdentityAndScope(t *testing.T)
 		}
 	}
 }
+
+func TestHostInspectionPurposesHaveDistinctConsent(t *testing.T) {
+	vm := hostInspectionReviewFixture(t)
+	rotation := vm
+	rotation.Purpose = HostInspectionApplicationRotationPurpose
+	raw, err := json.Marshal(rotation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseHostInspectionReview(raw)
+	if err != nil || !parsed.ValidAt(vm.CreatedAt) {
+		t.Fatal(err)
+	}
+	vmHash, _ := vm.SHA256()
+	rotationHash, _ := rotation.SHA256()
+	if vmHash == rotationHash || slices.Equal(vm.Steps(), rotation.Steps()) || rotation.Steps()[2] != "inspect-original-application-rotation" {
+		t.Fatal("purposes share consent")
+	}
+	for _, purpose := range []string{"application-rotation", "application-rotation-execute", "inspect-all", ""} {
+		rotation.Purpose = purpose
+		if rotation.ValidAt(vm.CreatedAt) {
+			t.Fatal("unsupported purpose", purpose)
+		}
+	}
+}

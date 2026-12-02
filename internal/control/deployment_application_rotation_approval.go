@@ -14,6 +14,10 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
+// ApplicationRotationCredentialLifetime bounds controller use of each temporary
+// OS Login administrator certificate. Provider expiry may shorten this window.
+const ApplicationRotationCredentialLifetime = 5 * time.Minute
+
 // PrepareApplicationRotationPreparationApproval binds consent to preparation of
 // one reviewed idle slot. Publication, consumer handover and retirement are
 // outside this contract. Approval does not authenticate historical observations
@@ -44,6 +48,7 @@ func prepareApplicationRotationApproval(review []byte, operation, account, appro
 	}
 	steps := []string{"verify-original-custody", "refresh-recovery-and-secret-state", "prepare-idle-application-slot", "verify-prepared-credential"}
 	if schema == "ApplicationRotationReviewV2" {
+		steps = append([]string{steps[0], "issue-temporary-os-admin-login-certificates"}, steps[1:]...)
 		steps = append(steps, "publish-prepared-secret-version", "confirm-manual-consumer-restart", "verify-two-connection-samples-30-seconds-apart", "retire-old-slot-with-reviewed-policy", "disable-old-secret-version-without-destroying", "verify-application-health-and-new-pitr", "record-active-slot-and-update-documentation", "preserve-live-state-derived-rollback")
 	}
 	stepsHash, err := hashJSON(steps)

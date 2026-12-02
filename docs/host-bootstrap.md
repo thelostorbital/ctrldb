@@ -127,15 +127,15 @@ units to compensate.
 
 Activation does **not** use that path. The engine stays disabled. Instead the
 same single boot-transition attempt installs a verified boot guard and the
-health and backup timers (see [host automation](host-automation.md)): at boot
-the guard runs one `boot-start` invocation. It verifies the complete original
-activation, released cloud ownership, absence of maintenance fences, signed
-configuration, disk, release, runtime, original resources and TLS. It retains
-those checks and the shared automation gate through native systemd reference
-and start calls, then requires MongoDB and PBM health. Each step has a durable
-per-boot journal; an interrupted or ambiguous prior boot refuses another
-automatic start. Container restart policy alone is not relied on. Disposable
-reboot acceptance is still required.
+health, backup and application grace timers (see [host
+automation](host-automation.md)): at boot the guard runs one `boot-start`
+invocation. It verifies the complete original activation, released cloud
+ownership, absence of maintenance fences, signed configuration, disk, release,
+runtime, original resources and TLS. It retains those checks and the shared
+automation gate through native systemd reference and start calls, then requires
+MongoDB and PBM health. Each step has a durable per-boot journal; an interrupted
+or ambiguous prior boot refuses another automatic start. Container restart
+policy alone is not relied on. Disposable reboot acceptance is still required.
 
 The request and reply follow the
 [systemd v255 Manager API](https://github.com/systemd/systemd/blob/v255/man/org.freedesktop.systemd1.xml).

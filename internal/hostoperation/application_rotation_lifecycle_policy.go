@@ -32,6 +32,17 @@ type ApplicationRotationHealthCheck struct {
 	Expect int    `json:"expect"`
 }
 
+// ValidFor checks a proposed policy and consent duration before any inspection.
+// It neither creates evidence nor grants execution authority.
+func (p ApplicationRotationLifecycle) ValidFor(duration time.Duration) bool {
+	at := time.Unix(1, 0).UTC()
+	maximum, valid := rotationReviewLifetime(ApplicationRotationReview{
+		Schema: "ApplicationRotationReviewV2", Lifecycle: &p,
+		CreatedAt: at, ValidUntil: at.Add(duration),
+	})
+	return valid && duration <= maximum
+}
+
 func rotationReviewLifetime(v ApplicationRotationReview) (time.Duration, bool) {
 	switch v.Schema {
 	case "ApplicationRotationReviewV1":

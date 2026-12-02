@@ -58,6 +58,9 @@ func run(parent context.Context, args []string, input io.ReadCloser, output, dia
 	if len(args) > 0 && args[0] == "inspect-health" {
 		return inspectInstalled(parent, args[1:], output, diagnostics, "health")
 	}
+	if len(args) > 0 && args[0] == "application-grace" {
+		return inspectInstalled(parent, args[1:], output, diagnostics, "application-grace")
+	}
 	if len(args) > 0 && args[0] == "scheduled-backup" {
 		return scheduledBackup(parent, args[1:], output, diagnostics)
 	}
@@ -72,6 +75,9 @@ func run(parent context.Context, args []string, input io.ReadCloser, output, dia
 	}
 	if len(args) > 0 && args[0] == "run-session" {
 		return runSession(parent, args[1:], input, output, diagnostics)
+	}
+	if len(args) > 0 && args[0] == "run-application-rotation-lifecycle-session" {
+		return runApplicationRotationLifecycleSession(parent, args[1:], input, output, diagnostics)
 	}
 	if len(args) > 0 && args[0] == "run-application-rotation-session" {
 		return runApplicationRotationSession(parent, args[1:], input, output, diagnostics)

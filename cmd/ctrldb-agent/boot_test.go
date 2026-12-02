@@ -11,7 +11,7 @@ import (
 )
 
 func TestAgentBootInspectionRequiresReleaseTrust(t *testing.T) {
-	for _, command := range []string{"inspect-boot", "boot-start"} {
+	for _, command := range []string{"inspect-boot", "boot-start", "application-grace"} {
 		var out, diagnostics bytes.Buffer
 		code := run(context.Background(), []string{command, "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64)}, nil, &out, &diagnostics)
 		if code == 0 || out.Len() != 0 || !strings.Contains(diagnostics.String(), "release trust is not configured") {
@@ -28,7 +28,7 @@ func TestAgentBootInspectionRejectsUntrustedArguments(t *testing.T) {
 		{"--stack", "/opt/ctrldb", "extra"},
 	} {
 		var out, diagnostics bytes.Buffer
-		for _, command := range []string{"inspect-boot", "boot-start"} {
+		for _, command := range []string{"inspect-boot", "boot-start", "application-grace"} {
 			if run(context.Background(), append([]string{command}, args...), nil, &out, &diagnostics) == 0 || out.Len() != 0 {
 				t.Fatal("invalid boot inspection accepted")
 			}

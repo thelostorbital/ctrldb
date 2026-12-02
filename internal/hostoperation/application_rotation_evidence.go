@@ -181,6 +181,7 @@ func (s *ApplicationRotationCustody) AcceptControllerEvidence(ctx context.Contex
 	if s.revalidate(ctx, s.request) != nil || !evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, time.Now().UTC()) {
 		return fail()
 	}
+	s.retirementEvidence = nil
 	s.evidence = &evidence
 	return nil
 }

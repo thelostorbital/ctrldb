@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/domain"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -25,21 +26,29 @@ type deploymentControlAccess struct {
 	document               []byte
 	guardSHA256            string
 	guard                  deploymentDeletionGuardRequest
+	rotationHistory        *originalApplicationRotationHistory
 }
 
 func (v deploymentControlAccess) JSON() []byte { return bytes.Clone(v.document) }
 func (v deploymentControlAccess) freshFor(a control.DeploymentApproval, original control.BucketDescriptor, at time.Time) bool {
-	return a.ValidAt(at) && v.scope == a.Scope() && v.original == original && len(v.document) > 0 && !at.Before(v.observedAt) && at.Before(v.validUntil)
+	if a.WorkflowID() == domain.ApplicationRotationWorkflowID && v.rotationHistory == nil {
+		return false
+	}
+	return a.ValidAt(at) && v.scope == a.Scope() && v.original == original && len(v.document) > 0 && !at.Before(v.observedAt) && at.Before(v.validUntil) && (v.rotationHistory == nil || v.rotationHistory.matches(a, at))
 }
 
 func deploymentControlTarget(a control.DeploymentApproval, original control.BucketDescriptor, at time.Time) (provision.BucketStorageProfile, []backupAccessProbe, error) {
+	return deploymentControlTargetForOriginalRotation(a, original, at, nil)
+}
+
+func deploymentControlTargetForOriginalRotation(a control.DeploymentApproval, original control.BucketDescriptor, at time.Time, history *originalApplicationRotationHistory) (provision.BucketStorageProfile, []backupAccessProbe, error) {
 	fail := func() (provision.BucketStorageProfile, []backupAccessProbe, error) {
 		return provision.BucketStorageProfile{}, nil, storageError(StorageFailureIdentity, "deployment control admission")
 	}
 	if !a.ValidAt(at) || original.Generation <= 0 || !validStorageProviderTime(original.TimeCreated) || original.TimeCreated.After(at) {
 		return fail()
 	}
-	plan, when, err := controlPlan(a)
+	plan, when, err := controlPlanForOriginalRotation(a, history, at)
 	if err != nil {
 		return fail()
 	}
@@ -195,6 +204,10 @@ func (c *ReadClient) observeDeploymentControlAccess(ctx context.Context, a contr
 }
 
 func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context, a control.DeploymentApproval, original control.BucketDescriptor, guard *deploymentDeletionGuardRequest) (deploymentControlAccess, error) {
+	return c.observeDeploymentControlAccessWithOriginalRotation(ctx, a, original, guard, nil)
+}
+
+func (c *ReadClient) observeDeploymentControlAccessWithOriginalRotation(ctx context.Context, a control.DeploymentApproval, original control.BucketDescriptor, guard *deploymentDeletionGuardRequest, history *originalApplicationRotationHistory) (deploymentControlAccess, error) {
 	fail := func() (deploymentControlAccess, error) {
 		return deploymentControlAccess{}, storageError(StorageFailureIdentity, "deployment control access")
 	}
@@ -202,7 +215,7 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 		return fail()
 	}
 	started := c.clock().UTC()
-	profile, probes, err := deploymentControlTarget(a, original, started)
+	profile, probes, err := deploymentControlTargetForOriginalRotation(a, original, started, history)
 	if err != nil {
 		return fail()
 	}
@@ -223,7 +236,7 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 	previous := started
 	fresh := func() bool {
 		at := c.clock().UTC()
-		ok := ctx.Err() == nil && !at.Before(previous) && at.Before(until) && a.ValidAt(at)
+		ok := ctx.Err() == nil && !at.Before(previous) && at.Before(until) && a.ValidAt(at) && (history == nil || history.matches(a, at))
 		previous = at
 		return ok
 	}
@@ -245,7 +258,7 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 	if err != nil || !fresh() {
 		return fail()
 	}
-	plan, when, err := controlPlan(a)
+	plan, when, err := controlPlanForOriginalRotation(a, history, previous)
 	if err != nil {
 		return fail()
 	}
@@ -309,5 +322,5 @@ func (c *ReadClient) observeDeploymentControlAccessWithGuard(ctx context.Context
 		pinnedGuard = *guard
 		pinnedGuard.Original = bytes.Clone(guardPolicy)
 	}
-	return deploymentControlAccess{scope: a.Scope(), original: original, projectNumber: common.projectNumber, observedAt: started, validUntil: until, document: raw, guardSHA256: guardHash, guard: pinnedGuard}, nil
+	return deploymentControlAccess{scope: a.Scope(), original: original, projectNumber: common.projectNumber, observedAt: started, validUntil: until, document: raw, guardSHA256: guardHash, guard: pinnedGuard, rotationHistory: history}, nil
 }

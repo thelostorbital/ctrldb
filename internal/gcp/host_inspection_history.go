@@ -93,6 +93,16 @@ type OriginalHostInspectionAccessReviewOptions struct {
 // approval it proposes is required before a separate owned workflow may issue
 // the temporary admin credential used for the read-only maintenance inspection.
 func (c *ReadClient) ReviewOriginalHostInspectionAccess(ctx context.Context, o OriginalHostInspectionAccessReviewOptions) (OriginalHostInspectionAccessReview, error) {
+	return c.reviewOriginalHostInspectionAccess(ctx, o, provision.HostInspectionVMMaintenancePurpose)
+}
+
+// ReviewOriginalApplicationRotationInspectionAccess proposes temporary access
+// for application rotation discovery only. It never issues a credential.
+func (c *ReadClient) ReviewOriginalApplicationRotationInspectionAccess(ctx context.Context, o OriginalHostInspectionAccessReviewOptions) (OriginalHostInspectionAccessReview, error) {
+	return c.reviewOriginalHostInspectionAccess(ctx, o, provision.HostInspectionApplicationRotationPurpose)
+}
+
+func (c *ReadClient) reviewOriginalHostInspectionAccess(ctx context.Context, o OriginalHostInspectionAccessReviewOptions, purpose string) (OriginalHostInspectionAccessReview, error) {
 	fail := func() (OriginalHostInspectionAccessReview, error) {
 		return OriginalHostInspectionAccessReview{}, errHostInspectionHistory
 	}
@@ -113,7 +123,7 @@ func (c *ReadClient) ReviewOriginalHostInspectionAccess(ctx context.Context, o O
 		return fail()
 	}
 	scope := s.approval.Scope()
-	r := provision.HostInspectionReview{Schema: "HostInspectionReviewV1", Purpose: "vm-maintenance-preview", AccessLevel: "os-admin-login", Account: s.inputs.Account, Project: s.inputs.Project, ProjectNumber: s.number, Environment: scope.Environment, OperationID: o.OperationID, ApplyOperationID: scope.OperationID, ApplyApprovalSHA256: scope.EnvelopeSHA256, ApplyApprovedAt: approvedAt(s.approval), ApplyPlan: s.plan.JSON(), SourceSHA256: backupHash(files), EnrollmentSHA256: backupHash(s.files["deployment-host-enrollment-"+scope.OperationID+".receipt.json"]), SessionKeySHA256: boot.grant.SessionKeySHA256(), Zone: s.host.Zone, Instance: provision.DiskGrowthIdentity{Name: s.host.Instance.Name, ID: s.host.Instance.ID, CreatedAt: s.host.Instance.CreatedAt}, ServiceAccount: s.inputs.ServiceAccount, CredentialLifetimeSeconds: int64(provision.HostInspectionCredentialLifetime / time.Second), CertificateIssuanceAcknowledged: true, CreatedAt: started, ValidUntil: started.Add(provision.HostInspectionReviewValidity)}
+	r := provision.HostInspectionReview{Schema: "HostInspectionReviewV1", Purpose: purpose, AccessLevel: "os-admin-login", Account: s.inputs.Account, Project: s.inputs.Project, ProjectNumber: s.number, Environment: scope.Environment, OperationID: o.OperationID, ApplyOperationID: scope.OperationID, ApplyApprovalSHA256: scope.EnvelopeSHA256, ApplyApprovedAt: approvedAt(s.approval), ApplyPlan: s.plan.JSON(), SourceSHA256: backupHash(files), EnrollmentSHA256: backupHash(s.files["deployment-host-enrollment-"+scope.OperationID+".receipt.json"]), SessionKeySHA256: boot.grant.SessionKeySHA256(), Zone: s.host.Zone, Instance: provision.DiskGrowthIdentity{Name: s.host.Instance.Name, ID: s.host.Instance.ID, CreatedAt: s.host.Instance.CreatedAt}, ServiceAccount: s.inputs.ServiceAccount, CredentialLifetimeSeconds: int64(provision.HostInspectionCredentialLifetime / time.Second), CertificateIssuanceAcknowledged: true, CreatedAt: started, ValidUntil: started.Add(provision.HostInspectionReviewValidity)}
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return fail()

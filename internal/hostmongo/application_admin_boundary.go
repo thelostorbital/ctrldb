@@ -75,15 +75,23 @@ func validAdministrativeUsers(operation string, users []ApplicationUser) bool {
 }
 
 func observeApplicationAdministrativeBoundary(ctx context.Context, admin *mongo.Database, id Identity, operation string, users []ApplicationUser) (ApplicationAdministrativeBoundary, error) {
+	return observeApplicationBoundaryWithRetirements(ctx, admin, id, operation, users, nil)
+}
+
+func observeApplicationBoundaryWithRetirements(ctx context.Context, admin *mongo.Database, id Identity, operation string, users []ApplicationUser, retirements []ApplicationRetirementUser) (ApplicationAdministrativeBoundary, error) {
 	fail := func() (ApplicationAdministrativeBoundary, error) {
 		return ApplicationAdministrativeBoundary{}, errApplicationAccess
 	}
-	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || !validAdministrativeUsers(operation, users) {
+	if ctx == nil || ctx.Err() != nil || admin == nil || admin.Name() != "admin" || !id.valid() || !validAdministrativeUsers(operation, users) || !validRetirementInventory(users, retirements) {
 		return fail()
 	}
 	users = slices.Clone(users)
 	for i := range users {
 		users[i].Databases = slices.Clone(users[i].Databases)
+	}
+	retirements = slices.Clone(retirements)
+	for i := range retirements {
+		retirements[i].User.Databases = slices.Clone(retirements[i].User.Databases)
 	}
 	slices.SortFunc(users, func(a, b ApplicationUser) int {
 		if a.Name < b.Name {
@@ -100,7 +108,7 @@ func observeApplicationAdministrativeBoundary(ctx context.Context, admin *mongo.
 	defer cancel()
 	previous := ""
 	for range 2 {
-		digest, err := readAdministrativeInventory(bounded, admin, id, operation, users)
+		digest, err := readAdministrativeInventory(bounded, admin, id, operation, users, retirements)
 		if err != nil || previous != "" && digest != previous {
 			return fail()
 		}
@@ -113,7 +121,7 @@ func observeApplicationAdministrativeBoundary(ctx context.Context, admin *mongo.
 	return ApplicationAdministrativeBoundary{"HostApplicationAdministrativeBoundaryV1", operation, id.ReplicaSet, id.MemberDNS, previous, started, until}, nil
 }
 
-func readAdministrativeInventory(ctx context.Context, admin *mongo.Database, id Identity, operation string, users []ApplicationUser) (string, error) {
+func readAdministrativeInventory(ctx context.Context, admin *mongo.Database, id Identity, operation string, users []ApplicationUser, retirements []ApplicationRetirementUser) (string, error) {
 	fail := func() (string, error) { return "", errApplicationAccess }
 	// All-user queries cannot request privileges or authentication restrictions.
 	// Read those separately for each enumerated identity, then repeat the pass.
@@ -139,7 +147,7 @@ func readAdministrativeInventory(ctx context.Context, admin *mongo.Database, id 
 		digests = append(digests, digest)
 	}
 	for _, u := range users {
-		state, err := observeApplicationUser(ctx, admin, u)
+		state, err := observeInventoryApplicationUser(ctx, admin, u, retirements)
 		if err != nil || state.State == "absent" || state.UserID != identities[u.Name] {
 			return fail()
 		}

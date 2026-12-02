@@ -5,6 +5,7 @@ package hostmongo
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,7 +58,7 @@ func adminBoundaryInventory(rows ...bson.D) bson.D {
 }
 
 func TestAdministrativeBoundaryRequiresCompleteStableInventory(t *testing.T) {
-	for _, fault := range []string{"none", "reordered", "extra-user", "missing-user", "foreign-db", "duplicate-id", "unknown-field", "credentials-returned", "root-remote", "pbm-remote", "root-active", "root-idle", "root-role", "root-owner", "root-mechanism", "root-uuid", "pbm-role", "application-privileges", "changed-between-passes", "denied", "cancel", "invalid-input"} {
+	for _, fault := range []string{"none", "reordered", "extra-user", "missing-user", "foreign-db", "duplicate-id", "unknown-field", "credentials-returned", "root-remote", "pbm-remote", "root-active", "root-idle", "root-role", "root-owner", "root-mechanism", "root-uuid", "pbm-role", "application-privileges", "changed-between-passes", "denied", "cancel", "invalid-input", "retirement-active", "retirement-locked", "retirement-deadline", "retirement-operation", "retirement-owner", "retirement-missing", "retirement-undeclared", "retirement-privileges", "retirement-changed", "retirement-foreign-scope", "retirement-duplicate", "retirement-root-active"} {
 		t.Run(fault, func(t *testing.T) {
 			users := adminBoundaryUsers()
 			now := time.Now().UTC()
@@ -77,6 +78,32 @@ func TestAdministrativeBoundaryRequiresCompleteStableInventory(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var passes, reads, writes atomic.Int32
+			retirement := ApplicationRetirementUser{User: users[0], RotationOperationID: "op-rotation", LockAfter: now.Truncate(time.Millisecond).Add(-time.Hour)}
+			var retirements []ApplicationRetirementUser
+			if strings.HasPrefix(fault, "retirement-") && fault != "retirement-undeclared" {
+				retirements = []ApplicationRetirementUser{retirement}
+			}
+			oldRow := func() bson.D {
+				row := rotationUserFixture(users[0], fault == "retirement-locked", 1)
+				if !strings.HasPrefix(fault, "retirement-") || fault == "retirement-missing" {
+					return row
+				}
+				deadline, operation, owner := retirement.LockAfter, retirement.RotationOperationID, retirement.User.OperationID
+				if fault == "retirement-deadline" || fault == "retirement-changed" && passes.Load() == 2 {
+					deadline = deadline.Add(time.Millisecond)
+				}
+				if fault == "retirement-operation" {
+					operation = "op-other"
+				}
+				if fault == "retirement-owner" {
+					owner = "op-other"
+				}
+				row = replaceUserField(row, "customData", bson.D{{Key: "ctrldbOperation", Value: owner}, {Key: "ctrldbRotation", Value: operation}, {Key: "lockAfter", Value: bson.NewDateTimeFromTime(deadline)}})
+				if fault == "retirement-privileges" {
+					row = replaceUserField(row, "roles", bson.A{bson.D{{Key: "role", Value: "root"}, {Key: "db", Value: "admin"}}})
+				}
+				return row
+			}
 			failure := bson.D{{Key: "ok", Value: 0}, {Key: "code", Value: 13}, {Key: "errmsg", Value: "private server detail"}}
 			fixture := &pbmWireFixture{commandReply: func(command bson.Raw) (bson.D, bool) {
 				fields, _ := command.Elements()
@@ -98,7 +125,7 @@ func TestAdministrativeBoundaryRequiresCompleteStableInventory(t *testing.T) {
 							}
 						}
 						root, pbm := adminBoundaryUser("rootAdmin", 10), adminBoundaryUser("pbmUser", 11)
-						a, b := rotationUserFixture(users[0], false, 1), rotationUserFixture(users[1], true, 2)
+						a, b := oldRow(), rotationUserFixture(users[1], true, 2)
 						if fault == "foreign-db" {
 							root = replaceUserField(root, "db", "other")
 						}
@@ -156,7 +183,7 @@ func TestAdministrativeBoundaryRequiresCompleteStableInventory(t *testing.T) {
 							row = replaceUserField(row, "authenticationRestrictions", bson.A{bson.D{{Key: "clientSource", Value: bson.A{"0.0.0.0/0"}}}})
 						}
 					case "example-a":
-						row = rotationUserFixture(users[0], false, 1)
+						row = oldRow()
 						if fault == "application-privileges" {
 							row = replaceUserField(row, "roles", bson.A{bson.D{{Key: "role", Value: "root"}, {Key: "db", Value: "admin"}}})
 						}
@@ -180,8 +207,8 @@ func TestAdministrativeBoundaryRequiresCompleteStableInventory(t *testing.T) {
 				case "aggregate":
 					reads.Add(1)
 					rows := bson.A{connectionRow(1, false, effectiveUser("pbmUser", "admin")), connectionRow(2, true, effectiveUser("example-a", "admin"))}
-					if fault == "root-idle" || fault == "root-active" {
-						rows = append(rows, connectionRow(3, fault == "root-active", effectiveUser("rootAdmin", "admin")))
+					if fault == "root-idle" || fault == "root-active" || fault == "retirement-root-active" {
+						rows = append(rows, connectionRow(3, fault != "root-idle", effectiveUser("rootAdmin", "admin")))
 					}
 					if fault == "cancel" {
 						cancel()
@@ -210,15 +237,26 @@ func TestAdministrativeBoundaryRequiresCompleteStableInventory(t *testing.T) {
 			if fault == "invalid-input" {
 				users[0].OperationID = "foreign"
 			}
-			result, err := observeApplicationAdministrativeBoundary(ctx, client.Database("admin"), id, "op-original", users)
-			if fault == "none" || fault == "reordered" {
+			if fault == "retirement-foreign-scope" {
+				retirements[0].User.Databases = []string{"foreign"}
+			}
+			if fault == "retirement-duplicate" {
+				retirements = append(retirements, retirements[0])
+			}
+			var result ApplicationAdministrativeBoundary
+			if len(retirements) == 0 {
+				result, err = observeApplicationAdministrativeBoundary(ctx, client.Database("admin"), id, "op-original", users)
+			} else {
+				result, err = observeApplicationBoundaryWithRetirements(ctx, client.Database("admin"), id, "op-original", users, retirements)
+			}
+			if fault == "none" || fault == "reordered" || fault == "retirement-active" || fault == "retirement-locked" {
 				if err != nil || passes.Load() != 2 || result.InventorySHA256 == "" || result.OperationID != "op-original" || !result.ObservedAt.Before(result.ValidUntil) || result.ValidUntil.Sub(result.ObservedAt) != 30*time.Second {
 					t.Fatal("valid boundary refused", err)
 				}
 			} else if !errors.Is(err, errApplicationAccess) || result != (ApplicationAdministrativeBoundary{}) {
 				t.Fatal("unsafe inventory accepted", err)
 			}
-			if writes.Load() != 0 || fault == "invalid-input" && reads.Load() != 0 {
+			if writes.Load() != 0 || (fault == "invalid-input" || fault == "retirement-foreign-scope" || fault == "retirement-duplicate") && reads.Load() != 0 {
 				t.Fatal("read-only boundary issued effects")
 			}
 		})

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,10 +71,10 @@ func TestApplicationSecretAccessClosedMatrix(t *testing.T) {
 }
 
 func TestApplicationSecretAccessConnectedEvaluation(t *testing.T) {
-	for _, fault := range []string{"none", "handover", "host-read", "reader-write", "reader-denied", "unknown", "wrong-tuple", "version-drift", "policy-drift", "permission", "expired", "rollback", "nested-rollback", "canceled", "bad-profile"} {
+	for _, fault := range []string{"none", "handover", "policy-proof", "handover-policy-proof", "host-read", "reader-write", "reader-denied", "unknown", "unknown-negative", "wrong-tuple", "version-drift", "policy-drift", "inherited-policy-drift", "inherited-role-drift", "inherited-role-permission-drift", "inherited-ancestry-drift", "permission", "expired", "rollback", "nested-rollback", "canceled", "bad-profile"} {
 		t.Run(fault, func(t *testing.T) {
 			r, desired, _, meta, policy, versions := applicationSecretFixture(t)
-			if fault == "handover" {
+			if fault == "handover" || fault == "handover-policy-proof" {
 				versions[0]["state"] = "ENABLED"
 				r.EnabledVersions = append(r.EnabledVersions, EscrowVersionClaim{r.Original.Key, versions[0]["name"].(string), strings.Repeat("b", 64)})
 			}
@@ -96,10 +97,11 @@ func TestApplicationSecretAccessConnectedEvaluation(t *testing.T) {
 				lastPolicy = strings.Replace(pol, "c3ludGhldGlj", "Y2hhbmdlZA==", 1)
 			}
 			scriptResponseSequence(t, sdk, "secrets_describe_"+id, metadata, metadata, metadata, metadata)
-			scriptResponseSequence(t, sdk, "secrets_get-iam-policy_"+id, pol, pol, lastPolicy, lastPolicy)
+			// State before (two rounds), the two allow snapshots, state after.
+			scriptResponseSequence(t, sdk, "secrets_get-iam-policy_"+id, pol, pol, pol, pol, lastPolicy, lastPolicy)
 			scriptResponseSequence(t, sdk, "secrets_versions_list_"+id, list, list, lastList, lastList)
 			scriptResponseSequence(t, sdk, "secrets_versions_describe_latest", latest, latest, latest, latest)
-			scriptResponseSequence(t, sdk, "iam_roles_describe_"+desired.RoleID(), role, role, role, role, role, role)
+			scriptResponseSequence(t, sdk, "iam_roles_describe_"+desired.RoleID(), role, role, role, role, role, role, role, role)
 			if fault == "permission" {
 				scriptResponse(t, sdk, "secrets_versions_list_"+id+".1", "", 1)
 			}
@@ -131,7 +133,35 @@ func TestApplicationSecretAccessConnectedEvaluation(t *testing.T) {
 				}
 				rows = append(rows, row)
 			}
-			installBackupAccessSDK(t, c, sdk, rows)
+			reduced := fault == "policy-proof" || fault == "handover-policy-proof" || fault == "unknown-negative"
+			allow := applicationAllowAccessFixtures(t, pol, role, probes, reduced)
+			snapshot := applicationAllowAccessSnapshot(t, allow)
+			var needed []backupAccessSDKFixture
+			for i, probe := range probes {
+				if probe.Expectation == backupAccessNoGrant && snapshot.noGrant(probe.Probe.Principal, probe.Probe.Permission) {
+					continue
+				}
+				row := rows[i]
+				if fault == "unknown-negative" && probe.Probe.Permission == "secretmanager.secrets.setIamPolicy" {
+					row.Response = strings.ReplaceAll(row.Response, "ALLOW_ACCESS_STATE_NOT_GRANTED", "ALLOW_ACCESS_STATE_UNKNOWN_INFO")
+				}
+				needed = append(needed, row)
+			}
+			installBackupAccessSDK(t, c, sdk, needed)
+			last := allow
+			if fault == "inherited-policy-drift" {
+				last.project = strings.Replace(allow.project, "inherited-etag", "changed-etag", 1)
+			}
+			if fault == "inherited-role-drift" {
+				last.security = strings.Replace(allow.security, "security-etag", "changed-etag", 1)
+			}
+			if fault == "inherited-role-permission-drift" {
+				last.security = strings.Replace(allow.security, `"secretmanager.secrets.setIamPolicy"`, `"secretmanager.secrets.setIamPolicy","compute.instances.get"`, 1)
+			}
+			if fault == "inherited-ancestry-drift" {
+				last.ancestry = strings.Replace(allow.ancestry, "987654321", "987654322", 1)
+			}
+			scriptApplicationAllowAccess(t, sdk, allow, last)
 			if fault == "expired" || fault == "rollback" {
 				c.clock = func() time.Time {
 					log, _ := os.ReadFile(filepath.Join(sdk, "commands.log"))
@@ -169,7 +199,7 @@ func TestApplicationSecretAccessConnectedEvaluation(t *testing.T) {
 				cancel()
 			}
 			got, err := c.ObserveApplicationSecretAccess(ctx, "operator@example.invalid", r)
-			success := fault == "none" || fault == "handover"
+			success := fault == "none" || fault == "handover" || fault == "policy-proof" || fault == "handover-policy-proof"
 			if (err == nil) != success {
 				t.Fatal("access decision", err)
 			}
@@ -188,15 +218,32 @@ func TestApplicationSecretAccessConnectedEvaluation(t *testing.T) {
 				}
 				var wire struct {
 					Probes                                                                   []backupAccessProbe
-					Decisions                                                                []backupAccessDecision
+					Decisions                                                                []applicationSecretAccessDecision
+					AllowSnapshot                                                            json.RawMessage
 					MutationAuthorized, AllPrincipalsExcluded, PrincipalIncarnationsVerified bool
 				}
 				if json.Unmarshal(got.JSON(), &wire) != nil || len(wire.Probes) != len(probes) || len(wire.Decisions) != len(probes) || wire.MutationAuthorized || wire.AllPrincipalsExcluded || wire.PrincipalIncarnationsVerified {
 					t.Fatal("incomplete or overstated evidence")
 				}
-				// Two passes of the whole matrix, one Troubleshooter request per
-				// probe, each batch of at most 16 opened by a fresh identity read.
-				if strings.Count(log, "sdk-context") != 2*len(probes) || strings.Count(log, "secrets versions list ") != 4 || strings.Count(log, "iam roles describe ") != 6 || !applicationAccessBatchesBracketed(log) {
+				policyProofs := 0
+				for i, d := range wire.Decisions {
+					if d.Method == "allow-policy-no-grant" {
+						policyProofs++
+						if probes[i].Expectation != backupAccessNoGrant || d.Troubleshooter != nil || d.AllowSnapshotSHA256 != backupHash(wire.AllowSnapshot) {
+							t.Fatal("fabricated or unbound no-allow evidence")
+						}
+					} else if d.Method != "troubleshooter" || d.Troubleshooter == nil || d.AllowSnapshotSHA256 != "" {
+						t.Fatal("incomplete effective access evidence")
+					}
+				}
+				if policyProofs != len(probes)-len(needed) || (reduced && policyProofs == 0) {
+					t.Fatal("policy proofs not used")
+				}
+				// Two complete allow snapshots, each with three fresh ancestry
+				// reads, then two passes of every unresolved or positive tuple:
+				// one Troubleshooter request per tuple, each batch of at most 16
+				// opened by a fresh identity read.
+				if strings.Count(log, "sdk-context") != 2*len(needed) || strings.Count(log, "projects get-ancestors ") != 6 || strings.Count(log, "organizations get-iam-policy ") != 2 || strings.Count(log, "secrets versions list ") != 4 || strings.Count(log, "iam roles describe ") != 12 || !applicationAccessBatchesBracketed(log) {
 					t.Fatal("missing fresh read brackets", log)
 				}
 				copy := got.JSON()
@@ -240,4 +287,85 @@ func applicationAccessBatchesBracketed(log string) bool {
 		}
 	}
 	return true
+}
+
+// applicationAllowAccessResponses are the fixture gcloud outputs of one
+// complete allow snapshot for the connected evaluation.
+type applicationAllowAccessResponses struct {
+	ancestry, secret, project, org, writer, security, accessor string
+}
+
+func applicationAllowAccessFixtures(t *testing.T, policy, writerRole string, probes []backupAccessProbe, reduced bool) applicationAllowAccessResponses {
+	t.Helper()
+	permissions := []string{"secretmanager.secrets.setIamPolicy"}
+	if !reduced {
+		for _, probe := range probes {
+			permissions = append(permissions, probe.Probe.Permission)
+		}
+	}
+	slices.Sort(permissions)
+	permissions = slices.Compact(permissions)
+	return applicationAllowAccessResponses{
+		ancestry: `[{"id":"example-project","type":"project"},{"id":"987654321","type":"organization"}]`,
+		secret:   policy,
+		project:  `{"version":1,"etag":"inherited-etag","bindings":[{"role":"roles/owner","members":["user:operator@example.invalid"]}]}`,
+		org:      `{"version":1,"etag":"inherited-etag","bindings":[{"role":"roles/iam.securityAdmin","members":["group:admins@example.invalid"]}]}`,
+		writer:   writerRole,
+		security: string(escrowTestJSON(t, map[string]any{"name": "roles/iam.securityAdmin", "etag": "security-etag", "stage": "GA", "includedPermissions": permissions})),
+		accessor: `{"name":"roles/secretmanager.secretAccessor","etag":"accessor-etag","stage":"GA","includedPermissions":["secretmanager.versions.access"]}`,
+	}
+}
+
+// applicationAllowAccessSnapshot builds the snapshot production derives from
+// these responses, to select the tuples that still need Troubleshooter.
+func applicationAllowAccessSnapshot(t *testing.T, r applicationAllowAccessResponses) applicationAllowSnapshot {
+	t.Helper()
+	snapshot := applicationAllowSnapshot{Ancestors: []backupAuditAncestor{{ID: "123456789", Type: "project"}, {ID: "987654321", Type: "organization"}}}
+	normalized, err := googleEscrowSecretPolicyJSON([]byte(r.secret))
+	if err != nil {
+		t.Fatal("secret policy fixture", err)
+	}
+	for i, raw := range [][]byte{normalized, []byte(r.project), []byte(r.org)} {
+		policy, err := applicationAllowPolicy(raw)
+		if err != nil {
+			t.Fatal("policy fixture", i, err)
+		}
+		snapshot.Policies = append(snapshot.Policies, applicationScopedAllowPolicy{Policy: policy})
+	}
+	for _, raw := range []string{r.writer, r.security, r.accessor} {
+		var name struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal([]byte(raw), &name)
+		role, err := parseInheritedRole([]byte(raw), name.Name)
+		if err != nil {
+			t.Fatal("role fixture", err)
+		}
+		snapshot.Roles = append(snapshot.Roles, role)
+	}
+	return snapshot
+}
+
+// scriptApplicationAllowStatic answers every allow snapshot read with the
+// same responses. The secret policy and writer role share their keys with the
+// secret state reads and are scripted by the caller.
+func scriptApplicationAllowStatic(t *testing.T, sdk string, r applicationAllowAccessResponses) {
+	t.Helper()
+	scriptResponse(t, sdk, "projects_get-ancestors_example-project", r.ancestry, 0)
+	scriptResponse(t, sdk, "projects_get-iam-policy_example-project", r.project, 0)
+	scriptResponse(t, sdk, "organizations_get-iam-policy_987654321", r.org, 0)
+	scriptResponse(t, sdk, "iam_roles_describe_roles_iam.securityAdmin", r.security, 0)
+	scriptResponse(t, sdk, "iam_roles_describe_roles_secretmanager.secretAccessor", r.accessor, 0)
+}
+
+// scriptApplicationAllowAccess answers the two allow snapshots: the first
+// from first, the second from last. The writer role shares its describe key
+// with the secret state reads and is scripted there.
+func scriptApplicationAllowAccess(t *testing.T, sdk string, first, last applicationAllowAccessResponses) {
+	t.Helper()
+	scriptResponseSequence(t, sdk, "projects_get-ancestors_example-project", first.ancestry, first.ancestry, first.ancestry, last.ancestry, last.ancestry, last.ancestry)
+	scriptResponseSequence(t, sdk, "projects_get-iam-policy_example-project", first.project, last.project)
+	scriptResponseSequence(t, sdk, "organizations_get-iam-policy_987654321", first.org, last.org)
+	scriptResponseSequence(t, sdk, "iam_roles_describe_roles_iam.securityAdmin", first.security, last.security)
+	scriptResponseSequence(t, sdk, "iam_roles_describe_roles_secretmanager.secretAccessor", first.accessor, last.accessor)
 }

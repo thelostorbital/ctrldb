@@ -30,6 +30,7 @@ type rotationPrepareIntentRecord struct {
 	OwnerSHA256         string                                     `json:"ownerSHA256"`
 	Schema              string                                     `json:"schema"`
 	Request             ApplicationRotationRequest                 `json:"request"`
+	RequestEnvelope     json.RawMessage                            `json:"requestEnvelope"`
 	AuthorizationSHA256 string                                     `json:"authorizationSHA256"`
 	Recovery            ApplicationRotationRecoveryObservation     `json:"recovery"`
 	ControllerEvidence  ApplicationRotationControllerEvidence      `json:"controllerEvidence"`

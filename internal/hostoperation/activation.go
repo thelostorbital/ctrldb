@@ -35,7 +35,7 @@ type ActivationReady struct {
 }
 
 // ActivationResult reports a durable, self-verified boot grant for the claim
-// and the verified boot guard and health/backup timers. It is not quiescence
+// and the verified boot guard and health/backup/grace timers. It is not quiescence
 // proof or permission to release cloud ownership.
 type ActivationResult struct {
 	Schema              string                        `json:"schema"`
@@ -177,7 +177,7 @@ func (s *InitializedHost) activate(ctx context.Context, key, document, signature
 		return fail()
 	}
 	units, err := grantAutomation(cfg, pin)
-	if err != nil || prepareAutomationDirectory(c.root) != nil {
+	if err != nil || prepareAutomationDirectory(c.root) != nil || prepareGraceWorkerDirectories(c.root) != nil {
 		return fail()
 	}
 	// The boot guard and timers are the final mutations of the session; the

@@ -139,6 +139,11 @@ func TestActivationProposesDigestsAndInstallsOneSelfVerifiedGrant(t *testing.T) 
 	if info, err := f.root.Lstat("automation"); err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
 		t.Fatal("automation record directory not prepared")
 	}
+	dirs, err := openGraceWorkerDirectories(f.root)
+	if err != nil {
+		t.Fatal("activation did not prepare private grace records", err)
+	}
+	dirs.close()
 	for _, name := range []string{"activation.automation.intent.json", "activation.automation.01.json", "activation.automation.02.json"} {
 		if _, err := f.root.Lstat(name); err != nil {
 			t.Fatal("boot enablement evidence missing", name)
@@ -250,5 +255,26 @@ func TestActivationNativeGate(t *testing.T) {
 	}
 	if _, err := (&InitializedHost{}).Activate(context.Background(), nil, nil, nil); err == nil {
 		t.Fatal("non-native activation accepted")
+	}
+}
+
+func TestActivationRefusesExistingGraceWorkerBeforeInstallingTimers(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		f, state, grant := activationFixture(t)
+		if f.root.Mkdir(graceWorkerDirectory, 0700) != nil {
+			t.Fatal("directory")
+		}
+		if partial && f.root.Mkdir(graceWorkerDirectory+"/connections", 0700) != nil {
+			t.Fatal("partial")
+		}
+		raw, sig := signBootFixture(t, grant, f.key)
+		installer := &installerFixture{}
+		_, err := state.activate(context.Background(), f.public, raw, sig, uint32(os.Geteuid()), uint32(os.Getegid()), priorBootID, installer.install)
+		if err == nil || installer.calls != 0 {
+			t.Fatal("existing worker state reached timer installation")
+		}
+		if _, err := f.root.Lstat(graceWorkerDirectory + "/dispatches"); !os.IsNotExist(err) {
+			t.Fatal("partial state repaired")
+		}
 	}
 }

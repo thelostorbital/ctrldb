@@ -80,11 +80,11 @@ func (c *ReadClient) observeDeploymentLock(ctx context.Context, a control.Deploy
 		previous = at
 		return ok
 	}
-	profile, _, err := deploymentControlTarget(a, access.original, started)
+	profile, _, err := deploymentControlTargetForOriginalRotation(a, access.original, started, access.rotationHistory)
 	if err != nil {
 		return fail()
 	}
-	plan, when, err := controlPlan(a)
+	plan, when, err := controlPlanForOriginalRotation(a, access.rotationHistory, started)
 	if err != nil {
 		return fail()
 	}

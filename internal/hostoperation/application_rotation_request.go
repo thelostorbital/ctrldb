@@ -65,6 +65,8 @@ type ParsedApplicationRotationRequest struct {
 	binding hostlock.ReviewBinding
 	prior   hostlock.Held
 	digest  string
+	// Set only by signature verification, never by parsing unsigned requests.
+	envelope []byte
 }
 
 func ParseApplicationRotationRequest(raw []byte, now time.Time) (ParsedApplicationRotationRequest, error) {
@@ -105,7 +107,7 @@ func ParseApplicationRotationRequest(raw []byte, now time.Time) (ParsedApplicati
 	if err != nil || !prior.MatchesReview(binding, now) || r.ValidUntil.After(prior.ValidUntil()) {
 		return fail()
 	}
-	return ParsedApplicationRotationRequest{r, binding, prior, maintenanceDigest(raw)}, nil
+	return ParsedApplicationRotationRequest{request: r, binding: binding, prior: prior, digest: maintenanceDigest(raw)}, nil
 }
 
 func (r ParsedApplicationRotationRequest) SHA256() string { return r.digest }

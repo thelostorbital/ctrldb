@@ -62,5 +62,19 @@ func VerifyApplicationRotationEnvelope(root *os.Root, pin string, raw []byte, no
 	if err != nil {
 		return fail()
 	}
+	request.envelope = bytes.Clone(raw)
 	return request, nil
+}
+
+// authenticatedEnvelope preserves independently verifiable consent in a durable
+// intent. It rechecks the enrolled key and exact current request before returning
+// a detached copy. Neither this envelope nor its future historical verification
+// supplies fresh ownership, recovery evidence, or permission to replay a mutation.
+func (r ParsedApplicationRotationRequest) authenticatedEnvelope(root *os.Root, pin string, now time.Time) (json.RawMessage, error) {
+	verified, err := VerifyApplicationRotationEnvelope(root, pin, r.envelope, now)
+	raw, marshalErr := json.Marshal(r.request)
+	if err != nil || marshalErr != nil || verified.SHA256() != r.digest || maintenanceDigest(raw) != r.digest {
+		return nil, ErrApplicationRotationRequest
+	}
+	return bytes.Clone(verified.envelope), nil
 }

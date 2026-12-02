@@ -34,7 +34,8 @@ type releasedDeploymentStorage struct {
 	last                 time.Time
 	failed               bool
 	restartCompletion    *originalVMRestartCompletion
-	inspectionCompletion *hostInspectionPreparationCompletion
+	inspectionCompletion hostInspectionCompletion
+	rotationHistory      *originalApplicationRotationHistory
 }
 
 // releasedBinding is what a later operation's review states about the
@@ -73,13 +74,20 @@ func releasedOperationBinding(a control.DeploymentApproval) (releasedBinding, er
 // digest and carry the reviewed plan; the control creation record is
 // validated against that approval at its own historical lifetime.
 func openReleasedDeploymentStorage(c *ReadClient, a control.DeploymentApproval, directory control.StateDirectory) (*releasedDeploymentStorage, error) {
+	review, err := releasedOperationBinding(a)
+	if err != nil {
+		return nil, errReleasedDeploymentStorage
+	}
+	return openReleasedDeploymentStorageWithBinding(c, a, directory, review)
+}
+
+func openReleasedDeploymentStorageWithBinding(c *ReadClient, a control.DeploymentApproval, directory control.StateDirectory, review releasedBinding) (*releasedDeploymentStorage, error) {
 	fail := func() (*releasedDeploymentStorage, error) { return nil, errReleasedDeploymentStorage }
 	if c == nil || c.clock == nil || c.boundary == nil {
 		return fail()
 	}
 	at := c.clock().UTC()
-	review, err := releasedOperationBinding(a)
-	if err != nil || !a.ValidAt(at) {
+	if !a.ValidAt(at) {
 		return fail()
 	}
 	applyRaw, err := directory.ReadRecord("deployment-approval-"+review.ApplyOperationID+".json", control.MaxEnvelopeBytes)
@@ -156,6 +164,15 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 	if at.Before(s.last) || !a.ValidAt(at) || !s.journal.unchanged() || !leaseTransitionAdmitted(s.journal, a.Scope().OperationID, owned, next) {
 		return fail()
 	}
+	if _, err := a.ReviewedApplicationRotation(); err == nil {
+		if !s.rotationHistory.matches(a, at) || next != nil && next.State == control.LockStateReleased {
+			// Rotation release needs its own verified lifecycle completion. A
+			// terminal-intent file or completed credential is never sufficient.
+			return fail()
+		}
+	} else if s.rotationHistory != nil {
+		return fail()
+	}
 	until := a.ValidUntil()
 	maintenanceRelease := false
 	inspectionRelease := false
@@ -175,10 +192,13 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 			stage = "lease-release"
 			if _, err := a.ReviewedHostInspection(); err == nil {
 				inspectionRelease = true
+				if s.inspectionCompletion == nil {
+					return fail()
+				}
 				if _, err := s.inspectionCompletion.result(at); err != nil {
 					return fail()
 				}
-				until = maintenanceEarliestDeadline(at, until, s.inspectionCompletion.until)
+				until = maintenanceEarliestDeadline(at, until, s.inspectionCompletion.deadline())
 				if until.IsZero() {
 					return fail()
 				}
@@ -195,7 +215,7 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 			}
 		}
 	}
-	access, err := s.read.observeDeploymentControlAccessWithGuard(ctx, a, s.original.original, &s.guard)
+	access, err := s.read.observeDeploymentControlAccessWithOriginalRotation(ctx, a, s.original.original, &s.guard, s.rotationHistory)
 	finished := s.read.clock().UTC()
 	if err != nil || ctx.Err() != nil || finished.Before(at) || !finished.Before(until) || !a.ValidAt(finished) || !s.journal.unchanged() || access.projectNumber != s.original.projectNumber || !access.guardedFor(a, s.original.original, s.guard, finished) {
 		return fail()

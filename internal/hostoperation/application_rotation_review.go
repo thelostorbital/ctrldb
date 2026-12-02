@@ -11,6 +11,8 @@ import (
 	"unicode"
 )
 
+var rotationReviewProfile = regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}[a-z0-9]$`)
+
 var rotationReviewAccount = regexp.MustCompile(`^[^[:space:]@]+@[^[:space:]@]+$`)
 var rotationReviewEnvironment = regexp.MustCompile(`^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -43,7 +45,7 @@ func ParseApplicationRotationReview(raw []byte, now time.Time) (ApplicationRotat
 			return fail()
 		}
 	}
-	if !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.ApplyOperationID) || v.OperationID == v.ApplyOperationID || !v.Observation.Resources.valid() || v.Profile == "" || len(v.Profile) > 31 || (v.ActiveUser != v.Profile+"-a" && v.ActiveUser != v.Profile+"-b") || (v.StandbyUser != v.Profile+"-a" && v.StandbyUser != v.Profile+"-b") || v.ActiveUser == v.StandbyUser || v.Secret != "projects/"+v.Observation.Resources.Project+"/secrets/ctrldb-"+v.Environment+"-app-"+v.Profile {
+	if !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.ApplyOperationID) || v.OperationID == v.ApplyOperationID || !v.Observation.Resources.valid() || !rotationReviewProfile.MatchString(v.Profile) || (v.ActiveUser != v.Profile+"-a" && v.ActiveUser != v.Profile+"-b") || (v.StandbyUser != v.Profile+"-a" && v.StandbyUser != v.Profile+"-b") || v.ActiveUser == v.StandbyUser || v.Secret != "projects/"+v.Observation.Resources.Project+"/secrets/ctrldb-"+v.Environment+"-app-"+v.Profile {
 		return fail()
 	}
 	lifetime, ok := rotationReviewLifetime(v)

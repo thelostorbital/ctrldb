@@ -55,6 +55,15 @@ type hostInspectionPreparationCompletion struct {
 	consumed           bool
 }
 
+// Both implementations are package-private live capabilities, never imported
+// completion records or caller-supplied release predicates.
+type hostInspectionCompletion interface {
+	result(time.Time) ([]byte, error)
+	deadline() time.Time
+}
+
+func (v *hostInspectionPreparationCompletion) deadline() time.Time { return v.until }
+
 func (v *hostInspectionPreparationCompletion) result(now time.Time) ([]byte, error) {
 	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.until) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.maintenance == nil || !v.maintenance.current(now) || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || !bytes.Equal(v.data, v.journal.records["completed"].data) || len(v.data) == 0 || !preparedVMPreviewMatches(v.maintenance, v.preview, now) {
 		return nil, errHostInspectionPrepare
@@ -89,7 +98,7 @@ func (c *ReadClient) PrepareOriginalVMMaintenanceReview(ctx context.Context, o O
 	a := o.InspectionApproval
 	started := c.clock().UTC()
 	h, err := readHostInspectionHistory(o.Directory, a.PlanJSON(), started)
-	if err != nil || !hostInspectionApprovalMatches(h, a, started) || o.OperationID == a.Scope().OperationID || o.OperationID == h.review.ApplyOperationID || o.RecoveryOperationID == a.Scope().OperationID || o.OperationID == o.RecoveryOperationID {
+	if err != nil || h.review.Purpose != provision.HostInspectionVMMaintenancePurpose || !hostInspectionApprovalMatches(h, a, started) || o.OperationID == a.Scope().OperationID || o.OperationID == h.review.ApplyOperationID || o.RecoveryOperationID == a.Scope().OperationID || o.OperationID == o.RecoveryOperationID {
 		return result, errHostInspectionPrepare
 	}
 	input, err := parseVMMaintenanceWorkloadInput(o.WorkloadJSON)

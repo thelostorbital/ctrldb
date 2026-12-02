@@ -145,9 +145,7 @@ func (s *ApplicationRotationCustody) ObserveRecovery(ctx context.Context) (Appli
 	result.ObservedAt = now
 	// All fields are values: returning a report does not expose a mutable alias
 	// to the observation retained for subsequent authenticated byte evidence.
-	s.recovery = &result
-	s.recoveryStorage = d.desired
-	s.evidence = nil
+	s.retainRecovery(result, d.desired)
 	return result, nil
 }
 

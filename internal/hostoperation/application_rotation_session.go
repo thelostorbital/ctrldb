@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostsystemd"
 )
 
 // ApplicationRotationCustody retains the original native host and the shared
@@ -19,24 +20,32 @@ import (
 // Callers must Close even after cancellation or refusal. A failed handle can
 // never be revived, reconstructed from a report, or transferred to a new owner.
 type ApplicationRotationCustody struct {
-	mu              sync.Mutex
-	ctx             context.Context
-	cancel          context.CancelFunc
-	root            *os.Root
-	pin             string
-	request         ParsedApplicationRotationRequest
-	owner           maintenanceLockObservation
-	gate            *automationGate
-	native          *bootHostCustody
-	enrollment      map[string]enrollmentFileRecord
-	activation      activationHistory
-	history         applicationAccessHistory
-	recovery        *ApplicationRotationRecoveryObservation
-	recoveryStorage host.PBMStorageConfiguration
-	evidence        *applicationRotationEvidence
-	preparation     *rotationPreparationState
-	metadata, api   *http.Client
-	failed, closed  bool
+	mu                 sync.Mutex
+	ctx                context.Context
+	cancel             context.CancelFunc
+	root               *os.Root
+	pin                string
+	request            ParsedApplicationRotationRequest
+	owner              maintenanceLockObservation
+	gate               *automationGate
+	native             *bootHostCustody
+	enrollment         map[string]enrollmentFileRecord
+	activation         activationHistory
+	history            applicationAccessHistory
+	recovery           *ApplicationRotationRecoveryObservation
+	recoveryStorage    host.PBMStorageConfiguration
+	evidence           *applicationRotationEvidence
+	retirementEvidence *applicationRotationRetirementEvidence
+	graceDelegation    *applicationGraceDelegation
+	graceReadiness     *hostsystemd.ApplicationGraceReadiness
+	graceDirectories   *graceWorkerDirectories
+	restart            *applicationRotationRestart
+	handover           *rotationHandoverCustody
+	preparation        *rotationPreparationState
+	retirement         *rotationRetirementState
+	graceScheduling    *applicationGraceSchedulingState
+	metadata, api      *http.Client
+	failed, closed     bool
 }
 
 // RetainEnrolledApplicationRotation verifies an envelope against the original
@@ -136,8 +145,8 @@ func (s *ApplicationRotationCustody) revalidate(ctx context.Context, request Par
 
 func (s *ApplicationRotationCustody) checkLocal(ctx context.Context) error {
 	if s == nil || s.failed || s.closed || ctx == nil || ctx.Err() != nil || s.ctx == nil || s.ctx.Err() != nil || s.root == nil || s.native == nil || s.native.proof == nil || s.metadata == nil || s.api == nil ||
-		s.gate.check(ctx) != nil || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil ||
-		s.history.revalidate(s.root) != nil || !s.request.matchesHistory(s.native.proof, s.enrollment, s.history) || currentBootAuthorized(s.root, s.activation, s.native.proof) != nil || !noMaintenanceFence(s.root, s.native.proof.SHA256()) || s.preparation != nil && s.preparation.check(s.root) != nil {
+		s.retirement.check(s.root) != nil || s.graceScheduling.check(s.root) != nil || s.checkGraceReadiness(ctx) != nil || s.gate.check(ctx) != nil || !graceDispatchesQuiescent(s.root) || !s.request.fresh(time.Now().UTC()) || revalidateBootEnrollment(s.root, s.enrollment) != nil || s.activation.revalidate(s.root) != nil ||
+		s.history.revalidate(s.root) != nil || !s.request.matchesHistory(s.native.proof, s.enrollment, s.history) || currentBootAuthorized(s.root, s.activation, s.native.proof) != nil || !noMaintenanceFence(s.root, s.native.proof.SHA256()) || s.preparation != nil && s.preparation.check(s.root) != nil || s.handover != nil && s.handover.check(s.root, s.request, time.Now().UTC()) != nil {
 		return ErrApplicationRotationRequest
 	}
 	return nil
@@ -154,6 +163,10 @@ func (s *ApplicationRotationCustody) clearRecoveryEvidence() {
 	s.recovery = nil
 	s.recoveryStorage = host.PBMStorageConfiguration{}
 	s.evidence = nil
+	s.retirementEvidence = nil
+	s.clearGraceAdmission()
+	s.restart = nil
+	s.handover = nil
 	if s.preparation != nil && (s.failed || s.closed) {
 		s.preparation.credential = host.Secret{}
 	}

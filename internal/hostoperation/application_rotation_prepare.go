@@ -20,16 +20,16 @@ import (
 // attempt; it never resumes an intent or replaces a previously prepared password.
 // The caller receives no credential. Native authority is constructed here only,
 // never from a caller-supplied interface, saved journal or historical receipt.
-func (s *ApplicationRotationCustody) prepareStandby(ctx context.Context) (hostmongo.ApplicationRotationPrepared, error) {
+func (s *ApplicationRotationCustody) prepareStandby(ctx context.Context) (ApplicationRotationPreparationResult, error) {
 	if s == nil {
-		return hostmongo.ApplicationRotationPrepared{}, ErrApplicationRotationRequest
+		return ApplicationRotationPreparationResult{}, ErrApplicationRotationRequest
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fail := func() (hostmongo.ApplicationRotationPrepared, error) {
+	fail := func() (ApplicationRotationPreparationResult, error) {
 		s.failed = true
 		s.clearRecoveryEvidence()
-		return hostmongo.ApplicationRotationPrepared{}, ErrApplicationRotationRequest
+		return ApplicationRotationPreparationResult{}, ErrApplicationRotationRequest
 	}
 	if s.preparation != nil || s.recovery == nil || s.evidence == nil || s.revalidate(ctx, s.request) != nil || !s.evidence.matches(s.request, *s.recovery, s.recoveryStorage, s.history, time.Now().UTC()) || (*rotationPreparationState)(nil).check(s.root) != nil {
 		return fail()
@@ -86,7 +86,12 @@ func (s *ApplicationRotationCustody) prepareStandby(ctx context.Context) (hostmo
 	if p.write(s.root, 3, record) != nil || authority.check(bounded) != nil {
 		return fail()
 	}
-	return prepared, nil
+	completed := time.Now().UTC()
+	result, err := p.completedResult(s.root, s.request, proofIntent.Address, completed)
+	if err != nil || !result.MatchesOriginal(s.request, s.native.proof, s.history.desired, s.history.receipt, p.started, completed, completed) || authority.check(bounded) != nil {
+		return fail()
+	}
+	return result, nil
 }
 
 func readRotationPreparation(ctx context.Context, d *enrolledDatabase, h applicationAccessHistory, review ApplicationRotationReview) (hostmongo.ApplicationRotationPreparation, error) {
@@ -96,12 +101,36 @@ func readRotationPreparation(ctx context.Context, d *enrolledDatabase, h applica
 	if ctx == nil || ctx.Err() != nil || d == nil || d.proof == nil || h.digest != review.Observation.OriginalReceiptSHA256 || h.desired.SHA256() != review.Observation.ConfigurationSHA256 {
 		return fail()
 	}
+	desired, err := rotationPreparationTargets(h, review)
+	if err != nil {
+		return fail()
+	}
+	activeExpected, standbyExpected := desired.ActiveBefore, desired.StandbyBefore
+	desired.ActiveBefore, err = hostmongo.ObserveApplicationUser(ctx, d.id, d.ca, d.password, desired.Active)
+	if err != nil || !rotationSameUser(activeExpected, desired.ActiveBefore) || desired.ActiveBefore.State != "active" {
+		return fail()
+	}
+	desired.StandbyBefore, err = hostmongo.ObserveApplicationUser(ctx, d.id, d.ca, d.password, desired.Standby)
+	if err != nil || !rotationSameUser(standbyExpected, desired.StandbyBefore) || desired.StandbyBefore.State != "authorizationLocked" || d.recheck(ctx) != nil {
+		return fail()
+	}
+	return desired, nil
+}
+
+// rotationPreparationTargets maps only the approved original inventory. Native
+// admission still replaces the observation times with fresh database reads.
+func rotationPreparationTargets(h applicationAccessHistory, review ApplicationRotationReview) (hostmongo.ApplicationRotationPreparation, error) {
+	fail := func() (hostmongo.ApplicationRotationPreparation, error) {
+		return hostmongo.ApplicationRotationPreparation{}, ErrApplicationRotationRequest
+	}
+	if h.digest != review.Observation.OriginalReceiptSHA256 || h.desired.SHA256() != review.Observation.ConfigurationSHA256 {
+		return fail()
+	}
 	desired := hostmongo.ApplicationRotationPreparation{OperationID: review.OperationID}
 	profiles := h.desired.Profiles()
 	if len(profiles) == 0 || len(profiles) != len(h.receipt.Profiles) || len(profiles) != len(review.Observation.Pairs) {
 		return fail()
 	}
-	var activeExpected, standbyExpected hostmongo.ApplicationUserState
 	for i, p := range profiles {
 		original := h.receipt.Profiles[i]
 		if original.Profile != p.Name {
@@ -117,24 +146,15 @@ func readRotationPreparation(ctx context.Context, d *enrolledDatabase, h applica
 		if pair.Profile != p.Name {
 			return fail()
 		}
-		desired.Active, desired.Standby, activeExpected, standbyExpected = a, b, pair.A, pair.B
+		desired.Active, desired.Standby, desired.ActiveBefore, desired.StandbyBefore = a, b, pair.A, pair.B
 		if review.ActiveUser == b.Name {
-			desired.Active, desired.Standby, activeExpected, standbyExpected = b, a, pair.B, pair.A
+			desired.Active, desired.Standby, desired.ActiveBefore, desired.StandbyBefore = b, a, pair.B, pair.A
 		}
 		if desired.Active.Name != review.ActiveUser || desired.Standby.Name != review.StandbyUser {
 			return fail()
 		}
 	}
 	if desired.Active.Name == "" {
-		return fail()
-	}
-	var err error
-	desired.ActiveBefore, err = hostmongo.ObserveApplicationUser(ctx, d.id, d.ca, d.password, desired.Active)
-	if err != nil || !rotationSameUser(activeExpected, desired.ActiveBefore) || desired.ActiveBefore.State != "active" {
-		return fail()
-	}
-	desired.StandbyBefore, err = hostmongo.ObserveApplicationUser(ctx, d.id, d.ca, d.password, desired.Standby)
-	if err != nil || !rotationSameUser(standbyExpected, desired.StandbyBefore) || desired.StandbyBefore.State != "authorizationLocked" || d.recheck(ctx) != nil {
 		return fail()
 	}
 	return desired, nil
@@ -169,7 +189,11 @@ func (a *rotationPrepareAuthority) BeforeApplicationRotationPrepare(ctx context.
 		return ErrApplicationRotationRequest
 	}
 	s, p := a.session, a.state
-	record := rotationPrepareIntentRecord{Schema: "HostApplicationRotationPrepareIntentV1", OwnerGeneration: s.owner.generation, OwnerSHA256: s.owner.held.SHA256(), Request: s.request.request, AuthorizationSHA256: s.native.proof.SHA256(), Recovery: *s.recovery, ControllerEvidence: s.evidence.value, Desired: p.desired, Intent: intent, RecordedAt: time.Now().UTC()}
+	envelope, err := s.request.authenticatedEnvelope(s.root, s.pin, time.Now().UTC())
+	if err != nil {
+		return ErrApplicationRotationRequest
+	}
+	record := rotationPrepareIntentRecord{Schema: "HostApplicationRotationPrepareIntentV2", OwnerGeneration: s.owner.generation, OwnerSHA256: s.owner.held.SHA256(), Request: s.request.request, RequestEnvelope: envelope, AuthorizationSHA256: s.native.proof.SHA256(), Recovery: *s.recovery, ControllerEvidence: s.evidence.value, Desired: p.desired, Intent: intent, RecordedAt: time.Now().UTC()}
 	if p.write(s.root, 0, record) != nil {
 		return ErrApplicationRotationRequest
 	}
@@ -209,7 +233,7 @@ func (a *rotationPrepareAuthority) matchesIntent(i hostmongo.ApplicationRotation
 	p, d := a.state, a.database
 	b := i.AdministrativeBoundary
 	return i.OperationID == p.desired.OperationID && i.ConfigurationSHA256 == p.configurationSHA256 && i.CredentialSHA256 == p.credentialSHA256 && hashPattern.MatchString(i.CredentialSHA256) && i.CredentialSHA256 != strings.Repeat("0", 64) && i.ReplicaSet == d.id.ReplicaSet && i.MemberDNS == d.id.MemberDNS &&
-		rotationSameUser(i.Active, p.desired.ActiveBefore) && rotationSameUser(i.Standby, p.desired.StandbyBefore) && !i.Active.ObservedAt.Before(p.desired.ActiveBefore.ObservedAt) && !i.Standby.ObservedAt.Before(p.desired.StandbyBefore.ObservedAt) &&
+		rotationSameUser(i.Active, p.desired.ActiveBefore) && rotationSameUser(i.Standby, p.desired.StandbyBefore) && i.Active.ObservedAt.Location() == time.UTC && i.Standby.ObservedAt.Location() == time.UTC && !i.Active.ObservedAt.Before(p.desired.ActiveBefore.ObservedAt) && !i.Standby.ObservedAt.Before(p.desired.StandbyBefore.ObservedAt) &&
 		i.StartedAt.Location() == time.UTC && !i.StartedAt.Before(p.started) && !i.StartedAt.After(now) && !i.Active.ObservedAt.After(i.StartedAt) && !i.Standby.ObservedAt.After(i.StartedAt) &&
 		b.Schema == "HostApplicationAdministrativeBoundaryV1" && b.OperationID == d.proof.grant.OperationID && b.ReplicaSet == d.id.ReplicaSet && b.Node == d.id.MemberDNS && hashPattern.MatchString(b.InventorySHA256) && b.InventorySHA256 != strings.Repeat("0", 64) &&
 		b.ObservedAt.Location() == time.UTC && b.ValidUntil.Location() == time.UTC && !b.ObservedAt.Before(p.started) && !b.ObservedAt.After(i.StartedAt) && now.Before(b.ValidUntil) && !b.ValidUntil.After(b.ObservedAt.Add(30*time.Second))

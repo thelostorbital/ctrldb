@@ -22,7 +22,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostlayout"
 )
 
-// AutomationUnits are the fixed boot guard and the health and backup timer
+// AutomationUnits are the fixed boot guard and the health, backup and application grace timer
 // units of one stack. Each service runs only fixed agent commands of the
 // installed release; there is no executable, argument or schedule override.
 type AutomationUnits struct {
@@ -47,7 +47,7 @@ func (a AutomationUnits) Names() []string {
 // Timers are started now; the services run only when their timers fire.
 func (a AutomationUnits) Timers() []string {
 	stem := filepath.Base(a.stack)
-	return []string{stem + "-health.timer", stem + "-backup.timer"}
+	return []string{stem + "-health.timer", stem + "-backup.timer", stem + "-application-grace.timer"}
 }
 
 // Enabled lists the units linked for later boots: the boot guard and timers.
@@ -59,7 +59,7 @@ func (a AutomationUnits) links(directory string) []UnitFileChange {
 	enabled := a.Enabled()
 	return []UnitFileChange{
 		{"symlink", filepath.Join(directory, "multi-user.target.wants", enabled[0]), filepath.Join(directory, enabled[0])},
-		timerLink(directory, enabled[1]), timerLink(directory, enabled[2]),
+		timerLink(directory, enabled[1]), timerLink(directory, enabled[2]), timerLink(directory, enabled[3]),
 	}
 }
 
@@ -91,7 +91,7 @@ func RenderAutomation(stack, dataMount, bundle, pin string, backup BackupSchedul
 	}
 	stem := filepath.Base(stack)
 	agent := filepath.Join(stack, ".release-"+bundle, "ctrldb-agent")
-	service := func(description, command, limit string) []byte {
+	service := func(description, command, limit, writable string) []byte {
 		return fmt.Appendf(nil, `[Unit]
 Description=%s for %s
 After=%s-engine.service network-online.target
@@ -108,8 +108,8 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=%s/automation
-`, description, stem, stem, agent, command, stack, pin, limit, stack)
+ReadWritePaths=%s/%s
+`, description, stem, stem, agent, command, stack, pin, limit, stack, writable)
 	}
 	timer := func(description, schedule string) []byte {
 		return fmt.Appendf(nil, `[Unit]
@@ -146,10 +146,12 @@ WantedBy=multi-user.target
 `, stem, stack, dataMount, agent, stack, pin, stack)
 	files := []automationFile{
 		{stem + "-boot.service", guard},
-		{stem + "-health.service", service("CtrlDB health publication", "publish-health", "120")},
+		{stem + "-health.service", service("CtrlDB health publication", "publish-health", "120", "automation")},
 		{stem + "-health.timer", timer("CtrlDB health publication schedule", "OnBootSec=2min\nOnCalendar=*:0/5\nRandomizedDelaySec=30\nAccuracySec=15s\nPersistent=false")},
-		{stem + "-backup.service", service("CtrlDB scheduled base backup", "scheduled-backup", "4h15min")},
+		{stem + "-backup.service", service("CtrlDB scheduled base backup", "scheduled-backup", "4h15min", "automation")},
 		{stem + "-backup.timer", timer("CtrlDB scheduled base backup schedule", fmt.Sprintf("OnCalendar=*-*-* %s:00 UTC\nRandomizedDelaySec=%d\nPersistent=true", backup.Time, backup.JitterMinutes*60))},
+		{stem + "-application-grace.service", service("CtrlDB application grace retirement", "application-grace", "120", "application-grace-work")},
+		{stem + "-application-grace.timer", timer("CtrlDB application grace observation schedule", "OnBootSec=3min\nOnUnitInactiveSec=1min\nAccuracySec=5s\nPersistent=false")},
 	}
 	pairs := [][2]string{}
 	for _, f := range files {
@@ -189,8 +191,8 @@ func timerLink(directory, timer string) UnitFileChange {
 	return UnitFileChange{"symlink", filepath.Join(directory, "timers.target.wants", timer), filepath.Join(directory, timer)}
 }
 
-// InstallAutomation creates the five unit files, loads them, enables the boot
-// guard and both timers once with runtime=false and force=false, starts the
+// InstallAutomation creates the seven unit files, loads them, enables the boot
+// guard and three timers once with runtime=false and force=false, starts the
 // timers and verifies their state, while the original engine keeps running
 // and stays disabled. It shares the single boot-transition attempt with
 // EnableAtBoot. It never stops, disables, reloads or replaces a unit; any

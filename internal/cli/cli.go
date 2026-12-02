@@ -123,6 +123,24 @@ func Run(args []string, stdout, stderr io.Writer, environment Environment, provi
 		return ExitUsage
 	}
 	switch args[0] {
+	case "user":
+		if len(args) < 3 || args[1] != "rotate" {
+			return ExitUsage
+		}
+		switch args[2] {
+		case "inspection-review":
+			return run.applicationRotationInspectionReview(args[3:])
+		case "inspection-approve":
+			return run.applicationRotationInspectionApprove(args[3:])
+		case "review-prepare":
+			return run.applicationRotationReviewPrepare(args[3:])
+		case "show":
+			return run.applicationRotationShow(args[3:])
+		case "approve":
+			return run.applicationRotationApprove(args[3:])
+		default:
+			return ExitUsage
+		}
 	case "version":
 		return run.version(args[1:])
 	case "validate":
@@ -159,6 +177,11 @@ func Run(args []string, stdout, stderr io.Writer, environment Environment, provi
 
 func (run *invocation) usage() {
 	const message = "usage:\n" +
+		"  ctrldb user rotate inspection-review --state-dir <dir> --apply-operation <id> --operation <id> --account <account> --project <project> --gcloud <path> --output <path>\n" +
+		"  ctrldb user rotate inspection-approve --review <path> --account <account> --project <project> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id> --accept-admin-certificate --approval-out <path>\n" +
+		"  ctrldb user rotate review-prepare --inspection-approval <path> --state-dir <dir> --operation <id> --logical <profile> --policy <path> --account <account> --project <project> --gcloud <path> --output <path>\n" +
+		"  ctrldb user rotate show --review <path> [--json]\n" +
+		"  ctrldb user rotate approve --review <path> --logical <profile> --account <account> --project <project> --confirm-review <sha256> --confirm-environment <name> --confirm-operation <id> --confirm-retirement <after-grace|lock-now> --accept-manual-restart [--accept-idle] --approval-out <path>\n" +
 		"  ctrldb version [--json]\n" +
 		"  ctrldb validate --manifest <path> [--provisioning] [--json]\n" +
 		"  ctrldb inventory --manifest <path> --account <account> --gcloud <path> [--json]\n" +

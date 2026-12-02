@@ -329,6 +329,7 @@ func TestApplicationHistoryConnectsOriginalVersionToFreshMetadata(t *testing.T) 
 						responses = append(responses, backupAccessSDKRow(t, common, probe.Probe, response))
 					}
 					installBackupAccessSDK(t, client, sdk, responses)
+					scriptApplicationAllowStatic(t, sdk, applicationAllowAccessFixtures(t, string(escrowTestJSON(t, policy)), string(escrowTestJSON(t, escrowRoleFixture(t))), probes, false))
 				}
 				mutate := func() {
 					if os.WriteFile(filepath.Join(dir.Path(), "host-admission-"+op+".protection.access.verified.json"), []byte(`{}`), 0600) != nil {

@@ -40,13 +40,24 @@ func inspectionControllerReleaseCheck(t *testing.T, s *storageFactorySDKState, r
 		t.Fatal("foreign inspection release")
 	}
 	completed, err := os.ReadFile(filepath.Join(s.InspectionDirectory, "deployment-host-inspection-"+held.OperationID+"-review.completed.json"))
-	var document preparedVMReviewDocument
-	if err != nil || !canonicalGrowthRecord(completed, &document) || document.Schema != "HostInspectionPreparationCompletedV1" || document.InspectionOperationID != held.OperationID || document.InspectionApprovalSHA256 != held.EnvelopeSHA256 || !s.now().Before(document.ValidUntil) {
-		t.Fatal("release without fresh durable inspection", err)
+	var header struct{ Schema string }
+	if err != nil || json.Unmarshal(completed, &header) != nil {
+		t.Fatal("missing inspection completion", err)
 	}
-	review, err := provision.ParseVMMaintenanceReview(document.Review)
-	if err != nil || review.OperationID == held.OperationID || review.ServiceEvidenceSHA256 == originalMaintenancePreviewHash {
-		t.Fatal("release with unobserved VM review", err)
+	switch header.Schema {
+	case "ApplicationRotationInspectionCompletedV1":
+		checkApplicationRotationInspectionRelease(t, s, held, completed)
+	case "HostInspectionPreparationCompletedV1":
+		var document preparedVMReviewDocument
+		if !canonicalGrowthRecord(completed, &document) || document.InspectionOperationID != held.OperationID || document.InspectionApprovalSHA256 != held.EnvelopeSHA256 || !s.now().Before(document.ValidUntil) {
+			t.Fatal("release without fresh durable inspection", err)
+		}
+		review, err := provision.ParseVMMaintenanceReview(document.Review)
+		if err != nil || review.OperationID == held.OperationID || review.ServiceEvidenceSHA256 == originalMaintenancePreviewHash {
+			t.Fatal("release with unobserved VM review", err)
+		}
+	default:
+		t.Fatal("unknown inspection completion")
 	}
 	intentRaw, err := os.ReadFile(filepath.Join(s.InspectionDirectory, "deployment-operation-"+held.OperationID+".deployment-terminal-intent.json"))
 	var intent struct{ Schema, OperationID, OutcomesSHA256 string }

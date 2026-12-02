@@ -84,6 +84,45 @@ func TestApplicationRotationEnvelopeRequiresOriginalEnrolledKeyAndFreshRequest(t
 			}
 		})
 	}
+	// Durable consent must retain verified bytes independently of caller buffers.
+	saved, err := got.authenticatedEnvelope(root, pin, now)
+	if err != nil || !bytes.Equal(saved, raw) {
+		t.Fatal("verified envelope not retained", err)
+	}
+	saved[0] = 0
+	if again, err := got.authenticatedEnvelope(root, pin, now); err != nil || !bytes.Equal(again, raw) {
+		t.Fatal("returned envelope aliases retained consent")
+	}
+	input := bytes.Clone(raw)
+	detached, err := VerifyApplicationRotationEnvelope(root, pin, input, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(input)
+	if saved, err := detached.authenticatedEnvelope(root, pin, now); err != nil || !bytes.Equal(saved, raw) {
+		t.Fatal("retained envelope aliases caller input")
+	}
+	unsigned, err := ParseApplicationRotationRequest(request, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := got
+	changed.request.LockGeneration += "0"
+	tampered := got
+	tampered.envelope = bytes.Clone(raw)
+	tampered.envelope[len(raw)-2] ^= 1
+	for name, value := range map[string]ParsedApplicationRotationRequest{
+		"unsigned": unsigned, "changed-request": changed, "tampered-envelope": tampered,
+	} {
+		t.Run("durable-"+name, func(t *testing.T) {
+			if saved, err := value.authenticatedEnvelope(root, pin, now); err == nil || len(saved) != 0 {
+				t.Fatal("invalid durable consent returned")
+			}
+		})
+	}
+	if saved, err := got.authenticatedEnvelope(root, pin, got.request.ValidUntil); err == nil || len(saved) != 0 {
+		t.Fatal("expired consent persisted")
+	}
 	// The file is part of the independent enrolled trust root, not selected by
 	// the incoming envelope; replacing it invalidates the original pin.
 	if err := root.Remove("controller-session.pub"); err != nil {
@@ -98,5 +137,8 @@ func TestApplicationRotationEnvelopeRequiresOriginalEnrolledKeyAndFreshRequest(t
 	}
 	if _, err := VerifyApplicationRotationEnvelope(root, pin, raw, now); err == nil {
 		t.Fatal("replaced enrolled key accepted")
+	}
+	if saved, err := got.authenticatedEnvelope(root, pin, now); err == nil || len(saved) != 0 {
+		t.Fatal("replaced enrolled key supplied durable consent")
 	}
 }

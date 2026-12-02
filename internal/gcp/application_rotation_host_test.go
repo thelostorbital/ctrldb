@@ -157,7 +157,8 @@ func rotationHostSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthori
 				peer.requests.Add(1)
 				peer.command <- command.Command
 				_ = req.Reply(true, nil)
-				code := serveRotationHostSSHFixture(ch, key, fault, peer)
+				lifecycle := strings.Contains(command.Command, "run-application-rotation-lifecycle-session --stack")
+				code := serveRotationHostSSHFixture(ch, key, fault, peer, lifecycle)
 				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
 				_ = ch.Close()
 				return
@@ -182,7 +183,7 @@ func rotationHostSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthori
 	return conn, access, peer
 }
 
-func serveRotationHostSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault string, peer *rotationHostSSHPeer) uint32 {
+func serveRotationHostSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault string, peer *rotationHostSSHPeer, lifecycle bool) uint32 {
 	signed, err := hostoperation.ReadMaintenanceMessage(ch, hostoperation.MaxApplicationRotationEnvelopeBytes)
 	if err != nil {
 		return 1
@@ -194,6 +195,9 @@ func serveRotationHostSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault s
 	}
 	review := request.Review
 	challenge := hostoperation.ApplicationRotationChallenge{Schema: "HostApplicationRotationChallengeV1", OperationID: review.OperationID, RequestSHA256: backupHash(envelope.Request), Nonce: strings.Repeat("a", 64), IssuedAt: time.Now().UTC(), ValidUntil: request.ValidUntil}
+	if lifecycle {
+		challenge.Schema = "HostApplicationRotationLifecycleChallengeV1"
+	}
 	raw, _ := json.Marshal(challenge)
 	if hostoperation.WriteMaintenanceMessage(ch, raw, 4096) != nil {
 		return 1
@@ -207,6 +211,9 @@ func serveRotationHostSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault s
 			return 1
 		}
 		verify, allowed := hostoperation.VerifyApplicationRotationCommand, hostoperation.ApplicationRotationCommandAllowed
+		if lifecycle {
+			allowed = hostoperation.ApplicationRotationLifecycleCommandAllowed
+		}
 		command, digest, err := verify(signed, key.Public().(ed25519.PublicKey), time.Now().UTC())
 		if err != nil || command.PreviousSHA256 != previous || command.Sequence != sequence+1 || command.RequestSHA256 != currentRequest || command.OperationID != review.OperationID || command.ChallengeNonce != challenge.Nonce || command.ValidUntil.After(request.ValidUntil) || !allowed(stage, command.Kind) {
 			return 1
@@ -234,22 +241,35 @@ func serveRotationHostSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault s
 		receipt, _ := json.Marshal(struct {
 			Kind string `json:"kind"`
 		}{command.Kind})
-		if command.Kind == "recovery" && peer.recovery != nil {
+		if (command.Kind == "publish" || command.Kind == "prepare" || command.Kind == "recovery" || command.Kind == "publication" || command.Kind == "restart-acknowledgement" || command.Kind == "handover" || command.Kind == "retirement-evidence" || command.Kind == "grace-delegation" || command.Kind == "schedule-grace" || command.Kind == "retire-now") && peer.recovery != nil {
 			receipt = peer.recovery(command, request)
+		}
+		if command.Kind == "retire-now" && fault == "retire-now-lost" || command.Kind == "schedule-grace" && fault == "grace-schedule-lost" || command.Kind == "prepare" && fault == "prepare-lost" || command.Kind == "publish" && fault == "publish-lost" {
+			return 0
 		}
 		result := hostoperation.ApplicationRotationCommandResult{Schema: "HostApplicationRotationCommandResultV1", OperationID: command.OperationID, RequestSHA256: requestSHA, ChallengeNonce: command.ChallengeNonce, Sequence: command.Sequence, CommandSHA256: digest, Kind: command.Kind, Receipt: receipt, CompletedAt: time.Now().UTC()}
 		raw, _ = json.Marshal(result)
-		if hostoperation.WriteMaintenanceMessage(ch, raw, 32768) != nil {
+		if hostoperation.WriteMaintenanceMessage(ch, raw, hostoperation.ApplicationRotationResultLimit(command.Kind)) != nil {
 			return 1
 		}
 		previous, sequence = backupHash(raw), command.Sequence
 		switch command.Kind {
-		case "begin", "refresh":
+		case "begin", "refresh", "publication", "handover", "publish":
 			stage = 1
 		case "recovery":
 			stage = 2
 		case "controller-evidence":
 			stage = 3
+		case "restart-acknowledgement":
+			stage = 4
+		case "retirement-evidence":
+			stage = 5
+		case "grace-delegation":
+			stage = 6
+		case "prepare":
+			stage = 8
+		case "schedule-grace", "retire-now":
+			stage = 7
 		}
 	}
 }
@@ -300,7 +320,7 @@ func TestOriginalApplicationRotationRetainsProviderAndHistoryBounds(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "project", "profile", "pin", "stale-pin", "stale-profile", "connect", "after-project", "command-project", "post-command-project", "changed-before", "changed-between", "changed-after-command", "callback-change", "snapshot-input", "short-pin", "short-profile", "command-expiry", "wrong-completion", "wrong-enrollment", "wrong-account", "close-exchange", "cancel-exchange", "close-validation", "idle-expiry", "renew-provider-bound", "clock-reversal", "command-clock-expiry"} {
+	for _, fault := range []string{"provider-refresh", "provider-refresh-profile", "provider-refresh-pin", "provider-refresh-expiry", "provider-refresh-cancel", "provider-refresh-history", "provider-refresh-close", "provider-refresh-no-readers", "none", "generic-prepare", "generic-publish", "project", "profile", "pin", "stale-pin", "stale-profile", "connect", "after-project", "command-project", "post-command-project", "changed-before", "changed-between", "changed-after-command", "callback-change", "snapshot-input", "short-pin", "short-profile", "command-expiry", "wrong-completion", "wrong-enrollment", "wrong-account", "close-exchange", "cancel-exchange", "close-validation", "idle-expiry", "renew-provider-bound", "clock-reversal", "command-clock-expiry"} {
 		t.Run(fault, func(t *testing.T) {
 			peerFault := ""
 			if fault == "close-exchange" || fault == "cancel-exchange" {
@@ -334,6 +354,10 @@ func TestOriginalApplicationRotationRetainsProviderAndHistoryBounds(t *testing.T
 				change()
 			}
 			calls, connections := 0, 0
+			refreshing := false
+			refreshEntered := make(chan struct{})
+			refreshCtx, cancelRefresh := context.WithCancel(context.Background())
+			defer cancelRefresh()
 			var override time.Time
 			reads := growthGuestReads{
 				identity: func(ctx context.Context) (string, error) {
@@ -358,7 +382,12 @@ func TestOriginalApplicationRotationRetainsProviderAndHistoryBounds(t *testing.T
 					}
 					return h.source.number, nil
 				},
-				profile: func(context.Context) (OSLoginIdentity, error) {
+				profile: func(ctx context.Context) (OSLoginIdentity, error) {
+					if refreshing && fault == "provider-refresh-close" {
+						close(refreshEntered)
+						<-ctx.Done()
+						return OSLoginIdentity{}, ctx.Err()
+					}
 					at := time.Now().UTC()
 					user := access.User
 					until := access.ExpiresAt
@@ -370,6 +399,21 @@ func TestOriginalApplicationRotationRetainsProviderAndHistoryBounds(t *testing.T
 					}
 					if fault == "short-profile" {
 						until = at.Add(5 * time.Second)
+					}
+					if strings.HasPrefix(fault, "provider-refresh") {
+						until = at.Add(5 * time.Second)
+						if refreshing {
+							until = at.Add(time.Minute)
+							if fault == "provider-refresh-profile" {
+								user = "foreign"
+							}
+							if fault == "provider-refresh-expiry" {
+								override = at.Add(10 * time.Second)
+							}
+							if fault == "provider-refresh-cancel" {
+								cancelRefresh()
+							}
+						}
 					}
 					return OSLoginIdentity{account: h.source.inputs.Account, project: h.source.inputs.Project, username: user, digest: backupHash([]byte("profile")), observedAt: at, validUntil: until}, nil
 				},
@@ -388,6 +432,18 @@ func TestOriginalApplicationRotationRetainsProviderAndHistoryBounds(t *testing.T
 					}
 					if fault == "idle-expiry" {
 						until = at.Add(time.Second)
+					}
+					if strings.HasPrefix(fault, "provider-refresh") {
+						until = at.Add(5 * time.Second)
+						if refreshing {
+							until = at.Add(time.Minute)
+							if fault == "provider-refresh-pin" {
+								hostKey = access.Signer.PublicKey()
+							}
+							if fault == "provider-refresh-history" {
+								change()
+							}
+						}
 					}
 					return BootstrapHostKeyObservation{target: target, public: hostKey.Marshal(), observedAt: at, validUntil: until}, nil
 				},
@@ -452,6 +508,63 @@ func TestOriginalApplicationRotationRetainsProviderAndHistoryBounds(t *testing.T
 				}
 				return
 			}
+			if strings.HasPrefix(fault, "provider-refresh") {
+				beforeRequest, beforeAccess, beforeLimit := backupHash(session.state.signed), session.state.access.ExpiresAt, session.state.accessUntil
+				refreshing = true
+				if fault == "provider-refresh-no-readers" {
+					session.state.readPin = nil
+				}
+				if fault == "provider-refresh-close" {
+					done := make(chan error, 1)
+					go func() { _, e := session.RefreshHostEvidence(refreshCtx); done <- e }()
+					select {
+					case <-refreshEntered:
+					case <-time.After(3 * time.Second):
+						t.Fatal("refresh not entered")
+					}
+					copy := *session
+					_ = copy.Close()
+					select {
+					case e := <-done:
+						if e == nil {
+							t.Fatal("closed refresh succeeded")
+						}
+					case <-time.After(3 * time.Second):
+						t.Fatal("close did not interrupt refresh")
+					}
+					if peer.calls.Load() != 0 {
+						t.Fatal("refresh sent host command")
+					}
+					return
+				}
+				evidence, refreshErr := session.RefreshHostEvidence(refreshCtx)
+				if fault != "provider-refresh" {
+					if refreshErr == nil || evidence.SHA256() != "" || !session.state.closed || peer.calls.Load() != 0 {
+						t.Fatal("invalid refresh retained custody", refreshErr)
+					}
+					return
+				}
+				if refreshErr != nil || evidence.SHA256() == "" || peer.calls.Load() != 0 {
+					t.Fatal("refresh", refreshErr)
+				}
+				var record applicationRotationHostEvidenceRecord
+				if !canonicalGrowthRecord(evidence.JSON(), &record) || record.PreviousValidUntil != bound || !record.ValidUntil.After(bound) || record.CompletedAt.Before(record.StartedAt) || record.ValidUntil.After(beforeAccess) {
+					t.Fatal("bad refresh evidence")
+				}
+				digest := evidence.SHA256()
+				clear(evidence.JSON())
+				if evidence.SHA256() != digest || backupHash(session.state.signed) != beforeRequest || session.state.access.ExpiresAt != beforeAccess || session.state.accessUntil != beforeLimit {
+					t.Fatal("refresh changed authority or aliased bytes")
+				}
+				<-time.After(time.Until(bound.Add(20 * time.Millisecond)))
+				if _, err := session.Challenge(); err != nil {
+					t.Fatal("old provider timer canceled refreshed session", err)
+				}
+				bound, err = session.ValidUntil()
+				if err != nil || !bound.After(record.PreviousValidUntil) {
+					t.Fatal("provider evidence did not advance", err)
+				}
+			}
 			until := challenge.ValidUntil
 			if bound.Before(until) {
 				until = bound
@@ -462,6 +575,14 @@ func TestOriginalApplicationRotationRetainsProviderAndHistoryBounds(t *testing.T
 			command, err := session.DraftCommand("begin", nil, until)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if fault == "generic-prepare" || fault == "generic-publish" {
+				command.Kind = strings.TrimPrefix(fault, "generic-")
+				before := calls
+				if _, err := session.Exchange(context.Background(), signRotationHostCommand(t, key, command), validateRotationHostFixture); err == nil || peer.calls.Load() != 0 || calls != before || !session.state.closed {
+					t.Fatal("generic exchange reached provider or host mutation admission")
+				}
+				return
 			}
 			if fault == "close-exchange" || fault == "cancel-exchange" || fault == "close-validation" {
 				caller, cancel := context.WithCancel(context.Background())

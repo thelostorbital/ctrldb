@@ -25,9 +25,12 @@ func marshalRotationProtocol(t *testing.T, value any) []byte {
 	return raw
 }
 
-func rotationProtocolFixture(t *testing.T) (*applicationRotationProtocol, ed25519.PrivateKey) {
+func rotationProtocolFixture(t *testing.T, changes ...func(*ApplicationRotationReview)) (*applicationRotationProtocol, ed25519.PrivateKey) {
 	t.Helper()
 	_, _, _, _, review := rotationReviewFixture(t)
+	if len(changes) == 1 {
+		changes[0](&review)
+	}
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -391,5 +394,271 @@ func TestApplicationRotationStreamRefreshExtendsReadDeadline(t *testing.T) {
 	waitMaintenanceStream(t, done, true)
 	if retained.Err() == nil {
 		t.Fatal("stream lifetime survived finish")
+	}
+}
+
+func TestApplicationRotationProtocolPublicationRequiresLifecycleAndBoundedReceipt(t *testing.T) {
+	for _, fault := range []string{"none", "preparation-only", "payload", "too-large", "other-command-large"} {
+		t.Run(fault, func(t *testing.T) {
+			p, key := rotationProtocolFixture(t, func(r *ApplicationRotationReview) {
+				if fault == "preparation-only" {
+					return
+				}
+				r.Schema = "ApplicationRotationReviewV2"
+				r.Lifecycle = &ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 30, RetirementMode: "lock-now", HealthTimeoutSeconds: 30, HealthChecks: []ApplicationRotationHealthCheck{{Name: "app", URL: "https://app.example.invalid/health", Expect: 200}}}
+			})
+			calls := 0
+			p.execute = func(_ context.Context, c ApplicationRotationCommand) (any, error) {
+				calls++
+				if c.Kind == "begin" || c.Kind == "recovery" {
+					return nil, nil
+				}
+				size := 32 << 10
+				if fault == "too-large" {
+					size = 64 << 10
+				}
+				return strings.Repeat("x", size), nil
+			}
+			if _, err := p.dispatch(context.Background(), signRotationCommand(t, key, rotationCommand(p, "begin"))); err != nil {
+				t.Fatal(err)
+			}
+			if fault == "none" {
+				if _, err := p.dispatch(context.Background(), signRotationCommand(t, key, rotationCommand(p, "recovery"))); err != nil || p.stage != 2 {
+					t.Fatal("recovery setup", err)
+				}
+			}
+			c := rotationCommand(p, "publication")
+			if fault == "payload" {
+				c.Payload = []byte(`{}`)
+			}
+			if fault == "other-command-large" {
+				c.Kind = "revalidate"
+			}
+			result, err := p.dispatch(context.Background(), signRotationCommand(t, key, c))
+			if fault == "none" {
+				if err != nil || len(result.Receipt) <= 16384 || p.stage != 1 {
+					t.Fatal("bounded publication receipt refused", err)
+				}
+			} else if err == nil || !p.failed {
+				t.Fatal("invalid publication command accepted")
+			}
+			if (fault == "preparation-only" || fault == "payload") && calls != 1 {
+				t.Fatal("refused publication reached executor")
+			}
+		})
+	}
+}
+
+func TestApplicationRotationProtocolHandoverRequiresAcknowledgementStage(t *testing.T) {
+	for _, fault := range []string{"none", "v1", "skip-ack", "empty-ack", "oversized-ack", "replay-ack", "handover-payload", "oversized-result", "refresh-phase"} {
+		t.Run(fault, func(t *testing.T) {
+			p, key := rotationProtocolFixture(t, func(r *ApplicationRotationReview) {
+				if fault == "v1" {
+					return
+				}
+				r.Schema = "ApplicationRotationReviewV2"
+				r.Lifecycle = &ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 60, RetirementMode: "lock-now", HealthTimeoutSeconds: 30, HealthChecks: []ApplicationRotationHealthCheck{{Name: "app", URL: "https://app.example.invalid/health", Expect: 200}}}
+			})
+			calls := 0
+			p.execute = func(_ context.Context, c ApplicationRotationCommand) (any, error) {
+				calls++
+				if c.Kind == "handover" {
+					size := 96 << 10
+					if fault == "oversized-result" {
+						size = 128 << 10
+					}
+					return strings.Repeat("x", size), nil
+				}
+				return nil, nil
+			}
+			send := func(c ApplicationRotationCommand) error {
+				_, err := p.dispatch(context.Background(), signRotationCommand(t, key, c))
+				return err
+			}
+			if err := send(rotationCommand(p, "begin")); err != nil {
+				t.Fatal(err)
+			}
+			if fault == "skip-ack" {
+				if send(rotationCommand(p, "handover")) == nil || calls != 1 {
+					t.Fatal("skipped acknowledgement")
+				}
+				return
+			}
+			ack := rotationCommand(p, "restart-acknowledgement")
+			ack.Payload = []byte("{}")
+			if fault == "empty-ack" {
+				ack.Payload = nil
+			}
+			if fault == "oversized-ack" {
+				ack.Payload = make([]byte, MaxApplicationRotationRestartBytes+1)
+			}
+			err := send(ack)
+			if fault == "v1" || fault == "empty-ack" || fault == "oversized-ack" {
+				if err == nil || calls != 1 {
+					t.Fatal("invalid acknowledgement reached executor")
+				}
+				return
+			}
+			if err != nil || p.stage != 4 {
+				t.Fatal("ack stage", err)
+			}
+			if fault == "replay-ack" {
+				ack = rotationCommand(p, "restart-acknowledgement")
+				ack.Payload = []byte("{}")
+				if send(ack) == nil || calls != 2 {
+					t.Fatal("replayed acknowledgement")
+				}
+				return
+			}
+			if fault == "refresh-phase" {
+				if send(rotationCommand(p, "publication")) != nil || p.stage != 1 {
+					t.Fatal("publication phase")
+				}
+			}
+			command := rotationCommand(p, "handover")
+			if fault == "handover-payload" {
+				command.Payload = []byte("{}")
+			}
+			err = send(command)
+			if fault == "none" {
+				if err != nil || p.stage != 1 || calls != 3 {
+					t.Fatal("bounded handover refused", err)
+				}
+			} else if err == nil || !p.failed {
+				t.Fatal("invalid handover accepted")
+			}
+		})
+	}
+}
+
+func TestApplicationRotationProtocolRetirementEvidenceRequiresRecoveryAndLifecycle(t *testing.T) {
+	for _, fault := range []string{"none", "v1", "skip-recovery", "empty", "oversized", "replay", "recovery-reset"} {
+		t.Run(fault, func(t *testing.T) {
+			p, key := rotationProtocolFixture(t, func(r *ApplicationRotationReview) {
+				if fault != "v1" {
+					r.Schema = "ApplicationRotationReviewV2"
+					r.Lifecycle = &ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 60, RetirementMode: "lock-now", HealthTimeoutSeconds: 30, HealthChecks: []ApplicationRotationHealthCheck{{Name: "app", URL: "https://app.example.invalid/health", Expect: 200}}}
+				}
+			})
+			calls := 0
+			p.execute = func(context.Context, ApplicationRotationCommand) (any, error) { calls++; return nil, nil }
+			send := func(kind string, payload []byte) error {
+				c := rotationCommand(p, kind)
+				c.Payload = payload
+				_, err := p.dispatch(context.Background(), signRotationCommand(t, key, c))
+				return err
+			}
+			if send("begin", nil) != nil {
+				t.Fatal("begin")
+			}
+			if fault != "skip-recovery" && send("recovery", nil) != nil {
+				t.Fatal("recovery")
+			}
+			payload := []byte("{}")
+			if fault == "empty" {
+				payload = nil
+			}
+			if fault == "oversized" {
+				payload = make([]byte, MaxApplicationRotationRetirementEvidenceBytes+1)
+			}
+			before := calls
+			err := send("retirement-evidence", payload)
+			success := fault == "none" || fault == "replay" || fault == "recovery-reset"
+			if (err == nil) != success {
+				t.Fatal("retirement phase", err)
+			}
+			if !success {
+				if calls != before || !p.failed {
+					t.Fatal("invalid command reached executor")
+				}
+				return
+			}
+			if p.stage != 5 {
+				t.Fatal("retirement stage")
+			}
+			if fault == "replay" {
+				if send("retirement-evidence", payload) == nil || calls != before+1 {
+					t.Fatal("replayed evidence")
+				}
+				return
+			}
+			if fault == "recovery-reset" {
+				if send("recovery", nil) != nil || p.stage != 2 || send("retirement-evidence", payload) != nil || p.stage != 5 {
+					t.Fatal("fresh recovery phase")
+				}
+			}
+			if send("finish", nil) != nil || !p.failed {
+				t.Fatal("finish")
+			}
+		})
+	}
+}
+
+func TestApplicationRotationProtocolGraceAdmissionOrderingAndPolicy(t *testing.T) {
+	for _, fault := range []string{"none", "v1", "lock-now", "skip-evidence", "empty", "oversized", "replay", "recovery-reset"} {
+		t.Run(fault, func(t *testing.T) {
+			p, key := rotationProtocolFixture(t, func(r *ApplicationRotationReview) {
+				if fault != "v1" {
+					r.Schema = "ApplicationRotationReviewV2"
+					r.Lifecycle = &ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 60, RetirementMode: "after-grace", GraceHours: 24, HealthTimeoutSeconds: 30, HealthChecks: []ApplicationRotationHealthCheck{{Name: "app", URL: "https://app.example.invalid/health", Expect: 200}}}
+					if fault == "lock-now" {
+						r.Lifecycle.RetirementMode = "lock-now"
+						r.Lifecycle.GraceHours = 0
+					}
+				}
+			})
+			calls := 0
+			// This executor tests wire ordering only, never native grant authority.
+			p.execute = func(context.Context, ApplicationRotationCommand) (any, error) { calls++; return nil, nil }
+			send := func(kind string, payload []byte) error {
+				c := rotationCommand(p, kind)
+				c.Payload = payload
+				_, err := p.dispatch(context.Background(), signRotationCommand(t, key, c))
+				return err
+			}
+			if send("begin", nil) != nil || send("recovery", nil) != nil {
+				t.Fatal("setup")
+			}
+			if fault != "skip-evidence" && fault != "v1" && send("retirement-evidence", []byte("{}")) != nil {
+				t.Fatal("evidence")
+			}
+			payload := []byte("{}")
+			if fault == "empty" {
+				payload = nil
+			}
+			if fault == "oversized" {
+				payload = make([]byte, MaxApplicationGraceDelegationBytes+1)
+			}
+			before := calls
+			err := send("grace-delegation", payload)
+			want := fault == "none" || fault == "replay" || fault == "recovery-reset"
+			if (err == nil) != want {
+				t.Fatal("admission ordering", err)
+			}
+			if !want {
+				if calls != before || !p.failed {
+					t.Fatal("invalid admission reached executor")
+				}
+				return
+			}
+			if p.stage != 6 {
+				t.Fatal("admission stage")
+			}
+			if fault == "replay" {
+				if send("grace-delegation", payload) == nil || calls != before+1 {
+					t.Fatal("replayed grant")
+				}
+				return
+			}
+			if fault == "recovery-reset" {
+				if send("recovery", nil) != nil || p.stage != 2 || send("grace-delegation", payload) == nil {
+					t.Fatal("recovery retained admission stage")
+				}
+				return
+			}
+			if send("finish", nil) != nil || !p.failed {
+				t.Fatal("finish")
+			}
+		})
 	}
 }

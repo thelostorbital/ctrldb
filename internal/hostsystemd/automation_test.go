@@ -15,7 +15,7 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// automationBus answers only for the four automation units; every other
+// automationBus answers only for the rendered automation units; every other
 // request falls through to the strict engine fixture.
 type automationBus struct {
 	units           AutomationUnits
@@ -128,6 +128,8 @@ func (a *automationBus) property(b *fakeBus, name, property string) dbus.Variant
 			return dbus.MakeVariant([]string{"/run/systemd/system/" + name + ".d/override.conf"})
 		}
 		return dbus.MakeVariant([]string{})
+	case "NeedDaemonReload":
+		return dbus.MakeVariant(a.fault == "daemon reload")
 	case "Transient":
 		return dbus.MakeVariant(false)
 	case "UnitFileState":
@@ -139,11 +141,17 @@ func (a *automationBus) property(b *fakeBus, name, property string) dbus.Variant
 		}
 		return dbus.MakeVariant("disabled")
 	case "ActiveState":
+		if !timer && a.fault == "service failed" {
+			return dbus.MakeVariant("failed")
+		}
 		if slices.Contains(a.started, name) && a.fault != "timer inactive" {
 			return dbus.MakeVariant("active")
 		}
 		return dbus.MakeVariant("inactive")
 	case "SubState":
+		if !timer && a.fault == "service failed" {
+			return dbus.MakeVariant("failed")
+		}
 		if slices.Contains(a.started, name) && a.fault != "timer inactive" {
 			return dbus.MakeVariant("waiting")
 		}
@@ -199,7 +207,7 @@ func automationFixture(t *testing.T) (*RunningUnits, *fakeBus, AutomationUnits) 
 
 func TestRenderAutomationBindsReleaseAndPin(t *testing.T) {
 	units, err := RenderAutomation("/opt/ctrldb-example", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64), testBackupSchedule)
-	if err != nil || len(units.SHA256()) != 64 || !slices.Equal(units.Names(), []string{"ctrldb-example-boot.service", "ctrldb-example-health.service", "ctrldb-example-health.timer", "ctrldb-example-backup.service", "ctrldb-example-backup.timer"}) || !slices.Equal(units.Enabled(), []string{"ctrldb-example-boot.service", "ctrldb-example-health.timer", "ctrldb-example-backup.timer"}) {
+	if err != nil || len(units.SHA256()) != 64 || !slices.Equal(units.Names(), []string{"ctrldb-example-boot.service", "ctrldb-example-health.service", "ctrldb-example-health.timer", "ctrldb-example-backup.service", "ctrldb-example-backup.timer", "ctrldb-example-application-grace.service", "ctrldb-example-application-grace.timer"}) || !slices.Equal(units.Enabled(), []string{"ctrldb-example-boot.service", "ctrldb-example-health.timer", "ctrldb-example-backup.timer", "ctrldb-example-application-grace.timer"}) {
 		t.Fatal("render", err, units.Names())
 	}
 	guard := string(units.files[0].data)
@@ -212,7 +220,14 @@ func TestRenderAutomationBindsReleaseAndPin(t *testing.T) {
 		text := string(f.data)
 		switch filepath.Ext(f.name) {
 		case ".service":
-			if !strings.Contains(text, "ExecStart=/opt/ctrldb-example/.release-"+strings.Repeat("b", 64)+"/ctrldb-agent ") || !strings.Contains(text, "--session-key-sha256 "+strings.Repeat("c", 64)+"\n") || !strings.Contains(text, "Type=oneshot\n") || strings.Contains(text, "[Install]") || !strings.Contains(text, "ReadWritePaths=/opt/ctrldb-example/automation\n") {
+			writable := "automation"
+			if strings.HasSuffix(f.name, "-application-grace.service") {
+				writable = "application-grace-work"
+				if !strings.Contains(text, "/ctrldb-agent application-grace --stack ") || !strings.Contains(text, "TimeoutStartSec=120\n") {
+					t.Fatal("grace service command or deadline changed")
+				}
+			}
+			if !strings.Contains(text, "ExecStart=/opt/ctrldb-example/.release-"+strings.Repeat("b", 64)+"/ctrldb-agent ") || !strings.Contains(text, "--session-key-sha256 "+strings.Repeat("c", 64)+"\n") || !strings.Contains(text, "Type=oneshot\n") || strings.Contains(text, "[Install]") || !strings.Contains(text, "ReadWritePaths=/opt/ctrldb-example/"+writable+"\n") {
 				t.Fatal("service not bound to release, pin and timer-only start", f.name)
 			}
 		case ".timer":
@@ -223,6 +238,9 @@ func TestRenderAutomationBindsReleaseAndPin(t *testing.T) {
 	}
 	if !strings.Contains(string(units.files[4].data), "OnCalendar=*-*-* 01:00:00 UTC\nRandomizedDelaySec=600\n") || !strings.Contains(string(units.files[4].data), "Persistent=true\n") || !strings.Contains(string(units.files[2].data), "OnCalendar=*:0/5\n") {
 		t.Fatal("schedules")
+	}
+	if !strings.Contains(string(units.files[6].data), "OnBootSec=3min\nOnUnitInactiveSec=1min\nAccuracySec=5s\nPersistent=false\n") {
+		t.Fatal("grace observation cadence or restart behavior changed")
 	}
 	for _, bad := range [][4]string{{"/tmp/ctrldb", "/srv/example-data", strings.Repeat("b", 64), strings.Repeat("c", 64)}, {"/opt/ctrldb-example", "/opt/ctrldb-example/data", strings.Repeat("b", 64), strings.Repeat("c", 64)}, {"/opt/ctrldb-example", "/srv/example-data", "short", strings.Repeat("c", 64)}, {"/opt/ctrldb-example", "/srv/example-data", strings.Repeat("b", 64), "bad pin"}} {
 		if _, err := RenderAutomation(bad[0], bad[1], bad[2], bad[3], testBackupSchedule); err == nil {
@@ -246,7 +264,7 @@ func TestInstallAutomationCreatesEnablesAndStartsTimersOnce(t *testing.T) {
 	enabled, b, units := automationFixture(t)
 	j := &automationJournal{}
 	receipt, err := enabled.InstallAutomation(context.Background(), units, j)
-	if err != nil || !receipt.Verified || !receipt.ReplyAccepted || len(receipt.Written) != 5 || !slices.Equal(receipt.Started, units.Timers()) || len(j.intents) != 1 || len(j.records) == 0 || !j.records[len(j.records)-1].Verified {
+	if err != nil || !receipt.Verified || !receipt.ReplyAccepted || len(receipt.Written) != 7 || !slices.Equal(receipt.Started, units.Timers()) || len(j.intents) != 1 || len(j.records) == 0 || !j.records[len(j.records)-1].Verified {
 		t.Fatal("automation install", err, receipt)
 	}
 	for _, f := range units.files {
@@ -267,7 +285,7 @@ func TestInstallAutomationCreatesEnablesAndStartsTimersOnce(t *testing.T) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.automation.enableCalls != 1 || len(b.automation.started) != 2 {
+	if b.automation.enableCalls != 1 || !slices.Equal(b.automation.started, units.Timers()) {
 		t.Fatal("repeated mutation")
 	}
 	for _, method := range b.calls {
@@ -334,7 +352,7 @@ func TestInstallAutomationPreservesPartialEffectsWithoutRetry(t *testing.T) {
 			b.mu.Unlock()
 			j := &automationJournal{fault: fault}
 			receipt, err := enabled.InstallAutomation(ctx, units, j)
-			if err == nil || receipt.Verified || len(j.records) == 0 || len(j.records[0].Written) != 5 {
+			if err == nil || receipt.Verified || len(j.records) == 0 || len(j.records[0].Written) != 7 {
 				t.Fatal("partial automation accepted or unrecorded", err, receipt)
 			}
 			if _, err := enabled.InstallAutomation(context.Background(), units, &automationJournal{}); err == nil {

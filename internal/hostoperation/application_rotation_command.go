@@ -9,8 +9,8 @@ import (
 
 const MaxApplicationRotationCommandBytes = 2*MaxApplicationRotationEnvelopeBytes + 4096
 
-// ApplicationRotationChallenge starts the signed command/result chain for one
-// retained read-only rotation session. It does not grant mutation authority.
+// ApplicationRotationChallenge starts the signed command/result chain. Its
+// schema distinguishes read-only and lifecycle routes; it grants no authority.
 type ApplicationRotationChallenge struct {
 	Schema        string    `json:"schema"`
 	OperationID   string    `json:"operationId"`
@@ -20,7 +20,8 @@ type ApplicationRotationChallenge struct {
 	ValidUntil    time.Time `json:"validUntil"`
 }
 
-// ApplicationRotationCommand authenticates one fixed read-only custody step.
+// ApplicationRotationCommand authenticates one fixed custody or lifecycle step.
+// The selected route, policy and native admission independently restrict effects.
 // Payload preserves signed request or evidence bytes; it never contains secrets.
 type ApplicationRotationCommand struct {
 	Schema         string    `json:"schema"`
@@ -41,7 +42,7 @@ type ApplicationRotationCommandEnvelope struct {
 	Signature []byte `json:"signature"`
 }
 
-// ApplicationRotationCommandResult acknowledges a read-only host step.
+// ApplicationRotationCommandResult acknowledges a host step on its bound route.
 // Receipt bytes are evidence only, never a transferable custody handle.
 type ApplicationRotationCommandResult struct {
 	Schema         string    `json:"schema"`
@@ -77,7 +78,7 @@ func VerifyApplicationRotationCommand(raw []byte, key ed25519.PublicKey, now tim
 		return fail()
 	}
 	switch command.Kind {
-	case "begin", "revalidate", "recovery", "finish":
+	case "begin", "revalidate", "recovery", "publication", "handover", "prepare", "publish", "schedule-grace", "retire-now", "finish":
 		if command.Payload != nil {
 			return fail()
 		}
@@ -89,8 +90,43 @@ func VerifyApplicationRotationCommand(raw []byte, key ed25519.PublicKey, now tim
 		if len(command.Payload) == 0 || len(command.Payload) > MaxApplicationRotationEvidenceBytes {
 			return fail()
 		}
+	case "retirement-evidence":
+		if len(command.Payload) == 0 || len(command.Payload) > MaxApplicationRotationRetirementEvidenceBytes {
+			return fail()
+		}
+	case "grace-delegation":
+		if len(command.Payload) == 0 || len(command.Payload) > MaxApplicationGraceDelegationBytes {
+			return fail()
+		}
+	case "restart-acknowledgement":
+		if len(command.Payload) == 0 || len(command.Payload) > MaxApplicationRotationRestartBytes {
+			return fail()
+		}
 	default:
 		return fail()
 	}
 	return command, maintenanceDigest(envelope.Command), nil
+}
+
+// ApplicationRotationReceiptLimit bounds reports containing up to eight original
+// user pairs. Retirement also includes the exact desired user inventory.
+func ApplicationRotationReceiptLimit(kind string) int {
+	if kind == "handover" || kind == "prepare" || kind == "schedule-grace" || kind == "retire-now" {
+		return 128 << 10
+	}
+	if kind == "publication" {
+		return 64 << 10
+	}
+	return 16 << 10
+}
+
+// ApplicationRotationResultLimit includes base64 encoding and chain fields.
+func ApplicationRotationResultLimit(kind string) int {
+	if kind == "handover" || kind == "prepare" || kind == "schedule-grace" || kind == "retire-now" {
+		return 256 << 10
+	}
+	if kind == "publication" {
+		return 128 << 10
+	}
+	return 32 << 10
 }

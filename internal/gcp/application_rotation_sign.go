@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"encoding/json"
@@ -64,5 +65,6 @@ func (h *ApplicationRotationHost) SignCollectedControllerEvidence(parent context
 		return fail()
 	}
 	s.collected = nil
+	s.rotationAdmission = &applicationRotationAdmission{session: s, value: draft, recovery: *s.recovery, envelope: bytes.Clone(envelope)}
 	return envelope, nil
 }

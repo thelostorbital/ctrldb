@@ -195,6 +195,10 @@ func TestApplicationRotationSignsOnlyCollectedCurrentEvidence(t *testing.T) {
 				t.Fatal("signing decision", fault, err)
 			}
 			if success {
+				admission := session.state.rotationAdmission
+				if admission == nil || admission.accepted || !admission.matches(session.state, raw, clock()) {
+					t.Fatal("missing pending collected provenance")
+				}
 				var envelope hostoperation.ApplicationRotationEvidenceEnvelope
 				var got hostoperation.ApplicationRotationControllerEvidence
 				if calls != 1 || !canonicalGrowthRecord(raw, &envelope) || envelope.Schema != "HostApplicationRotationEvidenceEnvelopeV1" || !canonicalGrowthRecord(envelope.Evidence, &got) || got != draft || !ed25519.Verify(public, hostoperation.ApplicationRotationEvidenceSigningBytes(envelope.Evidence), envelope.Signature) || session.state.collected != nil {
@@ -202,6 +206,9 @@ func TestApplicationRotationSignsOnlyCollectedCurrentEvidence(t *testing.T) {
 				}
 				if err := exchange("controller-evidence", raw); err != nil || session.state.recovery != nil {
 					t.Fatal("signed evidence transport", err)
+				}
+				if session.state.rotationAdmission != admission || !admission.accepted || !admission.fresh(session.state, clock()) || admission.fresh(session.state, draft.ValidUntil) {
+					t.Fatal("accepted provenance missing or expiry widened")
 				}
 				if again, err := session.SignCollectedControllerEvidence(ctx, draft, signer); err == nil || again != nil || calls != 1 {
 					t.Fatal("replayed evidence reached signer")
@@ -213,8 +220,103 @@ func TestApplicationRotationSignsOnlyCollectedCurrentEvidence(t *testing.T) {
 			case "no-collection", "changed-draft", "superseded", "new-recovery", "refresh", "expired-before", "canceled-before", "foreign-key":
 				wantCalls = 0
 			}
-			if raw != nil || calls != wantCalls || !session.state.closed || session.state.collected != nil || session.state.recovery != nil || strings.Contains(err.Error(), "private signer") {
+			if raw != nil || calls != wantCalls || !session.state.closed || session.state.collected != nil || session.state.recovery != nil || session.state.rotationAdmission != nil || strings.Contains(err.Error(), "private signer") {
 				t.Fatal("unsafe signing result", calls, err)
+			}
+		})
+	}
+}
+
+func TestApplicationRotationCollectedAdmissionLifetime(t *testing.T) {
+	base := rotationDraftFixture(t)
+	for _, action := range []string{"revalidate", "new-recovery", "refresh", "close", "finish", "different-envelope", "returned-bytes", "foreign-session", "expires-after-host", "canceled-after-host"} {
+		t.Run(action, func(t *testing.T) {
+			f := rotationDraftForHistory(t, base.history, base.key)
+			var override time.Time
+			clock := func() time.Time {
+				if !override.IsZero() {
+					return override
+				}
+				return time.Now().UTC()
+			}
+			session, exchange, collect := retainedRotationSigningFixture(t, f, clock)
+			draft, err := collect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := session.SignCollectedControllerEvidence(context.Background(), draft, f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := session.state.rotationAdmission
+			if action == "foreign-session" {
+				other := &applicationRotationHostState{rotationAdmission: a}
+				if a.fresh(other, clock()) || a.matches(other, raw, clock()) {
+					t.Fatal("transferred provenance accepted")
+				}
+				return
+			}
+			if action == "different-envelope" || action == "returned-bytes" {
+				original := bytes.Clone(raw)
+				raw[len(raw)-2] ^= 1
+				if !bytes.Equal(a.envelope, original) {
+					t.Fatal("returned bytes alias retained provenance")
+				}
+				if action == "different-envelope" {
+					reads := 0
+					session.state.identity = func(context.Context) (string, error) { reads++; return f.history.source.number, nil }
+					if err := exchange("controller-evidence", raw); err == nil || reads != 0 || !session.state.closed || session.state.rotationAdmission != nil {
+						t.Fatal("changed envelope dispatched or retained", reads, err)
+					}
+					return
+				}
+				raw = original
+			}
+			if action == "expires-after-host" || action == "canceled-after-host" {
+				reads := 0
+				session.state.identity = func(context.Context) (string, error) {
+					reads++
+					if reads == 2 {
+						if action == "expires-after-host" {
+							override = draft.ValidUntil
+						} else {
+							session.state.cancel()
+						}
+					}
+					return f.history.source.number, nil
+				}
+				if err := exchange("controller-evidence", raw); err == nil || reads != 2 || a.accepted || session.state.rotationAdmission != nil || !session.state.closed {
+					t.Fatal("interrupted acceptance retained provenance", reads, err)
+				}
+				return
+			}
+			if err := exchange("controller-evidence", raw); err != nil || !a.accepted {
+				t.Fatal("acceptance", err)
+			}
+			switch action {
+			case "revalidate", "returned-bytes":
+				err = exchange("revalidate", nil)
+			case "new-recovery":
+				err = exchange("recovery", nil)
+			case "refresh":
+				next := f.request
+				next.IssuedAt, next.ValidUntil = clock(), next.ValidUntil.Add(time.Second)
+				err = exchange("refresh", signRotationHostRequest(t, f.key, next))
+			case "close":
+				err = session.Close()
+			case "finish":
+				command, draftErr := session.DraftCommand("finish", nil, f.request.ValidUntil)
+				if draftErr != nil {
+					t.Fatal(draftErr)
+				}
+				err = session.Finish(context.Background(), signRotationHostCommand(t, f.key, command))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			retained := action == "revalidate" || action == "returned-bytes"
+			if (session.state.rotationAdmission == a) != retained || a.fresh(session.state, clock()) != retained {
+				t.Fatal("incorrect provenance lifetime")
 			}
 		})
 	}

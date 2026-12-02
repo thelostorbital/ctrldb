@@ -44,6 +44,20 @@ func observeCompletedAutomationRecords(root *os.Root, desired host.PBMStorageCon
 	}
 	type digestEntry struct{ Name, SHA256 string }
 	digests := []digestEntry{}
+	graceDigest, err := observeCompletedGraceDispatches(root, now)
+	if err != nil {
+		return fail()
+	}
+	if graceDigest != "" {
+		digests = append(digests, digestEntry{graceWorkerDirectory, graceDigest})
+	}
+	scheduleDigest, err := observeCompletedGraceScheduling(root, now)
+	if err != nil {
+		return fail()
+	}
+	if scheduleDigest != "" {
+		digests = append(digests, digestEntry{"application-grace.schedule", scheduleDigest})
+	}
 	seal := func(count int, latest hostmongo.BackupSnapshot) (automationRecordSet, error) {
 		raw, err := json.Marshal(digests)
 		if err != nil {

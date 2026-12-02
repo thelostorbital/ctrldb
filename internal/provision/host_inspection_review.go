@@ -12,11 +12,14 @@ import (
 	"time"
 )
 
+const HostInspectionVMMaintenancePurpose = "vm-maintenance-preview"
+const HostInspectionApplicationRotationPurpose = "application-rotation-preview"
+
 const HostInspectionReviewValidity = 30 * time.Minute
 const HostInspectionCredentialLifetime = 5 * time.Minute
 
 // HostInspectionReview proposes temporary OS Login access and inspection of
-// the original host for a VM maintenance proposal. It grants no authority by
+// the original host for a purpose-bound VM maintenance or application rotation proposal. It grants no authority by
 // itself. Historical hashes must be independently matched to the
 // original records, and current identity and permissions re-read before issuance.
 type HostInspectionReview struct {
@@ -66,7 +69,7 @@ func ParseHostInspectionReview(raw []byte) (HostInspectionReview, error) {
 
 func (r HostInspectionReview) validate() error {
 	fail := func() error { return rejected("host inspection review binding invalid") }
-	if r.Schema != "HostInspectionReviewV1" || r.Purpose != "vm-maintenance-preview" || r.AccessLevel != "os-admin-login" || !r.CertificateIssuanceAcknowledged || !teardownProjectNum.MatchString(r.ProjectNumber) || r.CredentialLifetimeSeconds != int64(HostInspectionCredentialLifetime/time.Second) {
+	if r.Schema != "HostInspectionReviewV1" || (r.Purpose != HostInspectionVMMaintenancePurpose && r.Purpose != HostInspectionApplicationRotationPurpose) || r.AccessLevel != "os-admin-login" || !r.CertificateIssuanceAcknowledged || !teardownProjectNum.MatchString(r.ProjectNumber) || r.CredentialLifetimeSeconds != int64(HostInspectionCredentialLifetime/time.Second) {
 		return fail()
 	}
 	if !teardownOperationID.MatchString(r.OperationID) || !teardownOperationID.MatchString(r.ApplyOperationID) || r.OperationID == r.ApplyOperationID {
@@ -119,5 +122,9 @@ func (r HostInspectionReview) Steps() []string {
 	if r.validate() != nil {
 		return nil
 	}
-	return []string{"verify-original-host-and-ownership", "issue-temporary-oslogin-certificate", "inspect-original-host", "record-inspection-and-release"}
+	step := "inspect-original-host"
+	if r.Purpose == HostInspectionApplicationRotationPurpose {
+		step = "inspect-original-application-rotation"
+	}
+	return []string{"verify-original-host-and-ownership", "issue-temporary-oslogin-certificate", step, "record-inspection-and-release"}
 }

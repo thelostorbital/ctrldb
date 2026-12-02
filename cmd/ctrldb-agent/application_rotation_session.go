@@ -21,8 +21,19 @@ import (
 )
 
 func runApplicationRotationSession(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer) int {
+	return runApplicationRotationSessionMode(parent, args, input, output, diagnostics, false)
+}
+
+func runApplicationRotationLifecycleSession(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer) int {
+	return runApplicationRotationSessionMode(parent, args, input, output, diagnostics, true)
+}
+
+func runApplicationRotationSessionMode(parent context.Context, args []string, input io.ReadCloser, output, diagnostics io.Writer, lifecycle bool) int {
 	fail := func(message string) int { _, _ = fmt.Fprintln(diagnostics, message); return 1 }
 	name := "run-application-rotation-session"
+	if lifecycle {
+		name = "run-application-rotation-lifecycle-session"
+	}
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	stack := flags.String("stack", "", "original enrolled stack directory")
@@ -65,8 +76,11 @@ func runApplicationRotationSession(parent context.Context, args []string, input 
 		cancel()
 		close(relayDone)
 	}()
-	// Wait for the bounded read to return before closing retained host custody.
+	// Wait for the bounded operation before closing retained host custody.
 	serve := hostoperation.ServeEnrolledApplicationRotation
+	if lifecycle {
+		serve = hostoperation.ServeEnrolledApplicationRotationLifecycle
+	}
 	err = serve(ctx, root, releaseKey, releaseVersion, *pin, host)
 	cancel()
 	<-relayDone

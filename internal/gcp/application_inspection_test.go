@@ -23,7 +23,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func applicationInspectionSSH(t *testing.T, hostKey ssh.Signer, h *ApplicationHistory) net.Conn {
+func applicationInspectionSSH(t *testing.T, hostKey ssh.Signer, h *ApplicationHistory, changes ...func(*hostoperation.ApplicationUsersObservation)) net.Conn {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -103,6 +103,9 @@ func applicationInspectionSSH(t *testing.T, hostKey ssh.Signer, h *ApplicationHi
 				return hostmongo.ApplicationConnections{ReplicaSet: h.grant.Configuration().ReplicaSet, Node: h.grant.Configuration().MemberDNS, User: user, AuthDB: "admin", StartedAt: now, ObservedAt: now}
 			}
 			report.Pairs = append(report.Pairs, hostoperation.ApplicationPairObservation{Profile: p.Profile, OriginalA: p.Identity, OriginalB: p.Standby, A: a, B: b, ConnectionsA: count(a.User), ConnectionsB: count(b.User)})
+		}
+		for _, change := range changes {
+			change(&report)
 		}
 		body, err := json.Marshal(report)
 		if err == nil {

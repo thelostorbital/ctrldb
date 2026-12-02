@@ -24,6 +24,14 @@ type ApplicationSecretAccessObservation struct {
 	observedAt, validUntil time.Time
 }
 
+// A no-allow proof does not fabricate a deny or PAB evaluation. Positive and
+// unresolved negative tuples retain the full authoritative Troubleshooter result.
+type applicationSecretAccessDecision struct {
+	Method              string                `json:"method"`
+	AllowSnapshotSHA256 string                `json:"allowSnapshotSHA256,omitempty"`
+	Troubleshooter      *backupAccessDecision `json:"troubleshooter,omitempty"`
+}
+
 func (o ApplicationSecretAccessObservation) JSON() []byte   { return bytes.Clone(o.data) }
 func (o ApplicationSecretAccessObservation) SHA256() string { return o.digest }
 func (o ApplicationSecretAccessObservation) FreshAt(now time.Time) bool {
@@ -111,7 +119,8 @@ func (c *ReadClient) ObserveApplicationSecretAccess(ctx context.Context, account
 		until = before.validUntil
 	}
 	var wire struct {
-		ProjectNumber string `json:"projectNumber"`
+		ProjectNumber string                 `json:"projectNumber"`
+		State         applicationSecretState `json:"state"`
 	}
 	if json.Unmarshal(before.JSON(), &wire) != nil {
 		return fail()
@@ -124,23 +133,74 @@ func (c *ReadClient) ObserveApplicationSecretAccess(ctx context.Context, account
 	if err != nil || !current() {
 		return fail()
 	}
-	var decisions []backupAccessDecision
+	principals := []string{}
+	for _, probe := range probes {
+		if !slices.Contains(principals, probe.Probe.Principal) {
+			principals = append(principals, probe.Probe.Principal)
+		}
+	}
+	secret := strings.TrimPrefix(probes[0].Probe.FullResourceName, "//secretmanager.googleapis.com/")
+	var decisions []applicationSecretAccessDecision
+	var allowSnapshot, decisionSnapshot []byte
 	for round := 0; round < 2; round++ {
-		var next []backupAccessDecision
-		for offset := 0; offset < len(probes); offset += 16 {
+		snapshot, err := reader.readApplicationAllowSnapshot(ctx, secret, principals)
+		if err != nil || !current() {
+			return fail()
+		}
+		direct, err := json.Marshal(snapshot.Policies[0].Policy)
+		if err != nil || backupHash(direct) != wire.State.PolicySHA256 {
+			return fail()
+		}
+		writerBinding := slices.IndexFunc(snapshot.Policies[0].Policy.Bindings, func(b iamPolicyBinding) bool {
+			return slices.Contains(b.Members, "serviceAccount:"+principals[0])
+		})
+		if writerBinding < 0 {
+			return fail()
+		}
+		writerRole := snapshot.Policies[0].Policy.Bindings[writerBinding].Role
+		writer := slices.IndexFunc(snapshot.Roles, func(role IAMRoleObservation) bool { return role.Name == writerRole })
+		if writer < 0 {
+			return fail()
+		}
+		writerJSON, err := json.Marshal(snapshot.Roles[writer])
+		if err != nil || backupHash(writerJSON) != wire.State.RoleSHA256 {
+			return fail()
+		}
+		nextSnapshot, err := json.Marshal(snapshot)
+		if err != nil || (round > 0 && !bytes.Equal(allowSnapshot, nextSnapshot)) {
+			return fail()
+		}
+		allowSnapshot = nextSnapshot
+		next := make([]applicationSecretAccessDecision, len(probes))
+		var unresolved []backupAccessProbe
+		var unresolvedIndices []int
+		for i, probe := range probes {
+			if probe.Expectation == backupAccessNoGrant && snapshot.noGrant(probe.Probe.Principal, probe.Probe.Permission) {
+				next[i] = applicationSecretAccessDecision{Method: "allow-policy-no-grant", AllowSnapshotSHA256: backupHash(allowSnapshot)}
+			} else {
+				unresolved = append(unresolved, probe)
+				unresolvedIndices = append(unresolvedIndices, i)
+			}
+		}
+		for offset := 0; offset < len(unresolved); offset += 16 {
 			if !current() {
 				return fail()
 			}
-			rows, err := reader.readDecisions(ctx, probes[offset:min(offset+16, len(probes))])
+			rows, err := reader.readDecisions(ctx, unresolved[offset:min(offset+16, len(unresolved))])
 			if err != nil || !current() {
 				return fail()
 			}
-			next = append(next, rows...)
+			for i := range rows {
+				decision := rows[i]
+				next[unresolvedIndices[offset+i]] = applicationSecretAccessDecision{Method: "troubleshooter", Troubleshooter: &decision}
+			}
 		}
-		if round > 0 && !slices.Equal(decisions, next) {
+		nextJSON, err := json.Marshal(next)
+		if err != nil || (round > 0 && !bytes.Equal(decisionSnapshot, nextJSON)) {
 			return fail()
 		}
 		decisions = next
+		decisionSnapshot = nextJSON
 	}
 	afterFloor := previous
 	after, err := c.ObserveApplicationSecretState(ctx, account, r)
@@ -150,21 +210,22 @@ func (c *ReadClient) ObserveApplicationSecretAccess(ctx context.Context, account
 	var final struct {
 		ProjectNumber string `json:"projectNumber"`
 	}
-	if json.Unmarshal(after.JSON(), &final) != nil || final != wire {
+	if json.Unmarshal(after.JSON(), &final) != nil || final.ProjectNumber != wire.ProjectNumber {
 		return fail()
 	}
 	data, err := json.Marshal(struct {
-		Schema                        string                 `json:"schema"`
-		Metadata                      json.RawMessage        `json:"metadata"`
-		MetadataSHA256                string                 `json:"metadataSHA256"`
-		Probes                        []backupAccessProbe    `json:"probes"`
-		Decisions                     []backupAccessDecision `json:"decisions"`
-		ObservedAt                    time.Time              `json:"observedAt"`
-		ValidUntil                    time.Time              `json:"validUntil"`
-		AllPrincipalsExcluded         bool                   `json:"allPrincipalsExcluded"`
-		PrincipalIncarnationsVerified bool                   `json:"principalIncarnationsVerified"`
-		MutationAuthorized            bool                   `json:"mutationAuthorized"`
-	}{"ApplicationSecretAccessV1", before.JSON(), before.SHA256(), probes, decisions, started, until, false, false, false})
+		Schema                        string                            `json:"schema"`
+		Metadata                      json.RawMessage                   `json:"metadata"`
+		MetadataSHA256                string                            `json:"metadataSHA256"`
+		Probes                        []backupAccessProbe               `json:"probes"`
+		Decisions                     []applicationSecretAccessDecision `json:"decisions"`
+		AllowSnapshot                 json.RawMessage                   `json:"allowSnapshot"`
+		ObservedAt                    time.Time                         `json:"observedAt"`
+		ValidUntil                    time.Time                         `json:"validUntil"`
+		AllPrincipalsExcluded         bool                              `json:"allPrincipalsExcluded"`
+		PrincipalIncarnationsVerified bool                              `json:"principalIncarnationsVerified"`
+		MutationAuthorized            bool                              `json:"mutationAuthorized"`
+	}{"ApplicationSecretAccessV2", before.JSON(), before.SHA256(), probes, decisions, allowSnapshot, started, until, false, false, false})
 	if err != nil || !current() {
 		return fail()
 	}

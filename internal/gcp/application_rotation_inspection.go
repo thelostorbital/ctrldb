@@ -1,0 +1,258 @@
+// Copyright 2026 CtrlBoard.dev
+// SPDX-License-Identifier: Apache-2.0
+package gcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/host"
+	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/provision"
+)
+
+type OriginalApplicationRotationPreparationOptions struct {
+	Directory            control.StateDirectory
+	InspectionApproval   control.DeploymentApproval
+	OperationID, Profile string
+	Lifecycle            hostoperation.ApplicationRotationLifecycle
+	ReviewValidity       time.Duration
+	Holder               control.BootstrapHolderV1
+	Version              string
+}
+
+type OriginalApplicationRotationPreparationResult struct {
+	InspectionOperationID string
+	Preview               OriginalApplicationRotationPreview
+	Released              bool
+}
+
+type preparedApplicationRotationReviewDocument struct {
+	Schema, InspectionOperationID, InspectionApprovalSHA256, IntentSHA256, CredentialReadySHA256 string
+	Review, Evidence, Ownership                                                                  json.RawMessage
+	CompletedAt, ValidUntil                                                                      time.Time
+}
+
+// Only this process's continuously owned preparation constructs the release
+// capability. A saved review or completion record cannot reconstruct it.
+type applicationRotationInspectionCompletion struct {
+	history            *hostInspectionHistory
+	application        *ApplicationHistory
+	approval           control.DeploymentApproval
+	owner              *control.DeploymentOwnership
+	credential         hostInspectionCredential
+	journal            *deploymentWriteJournalFiles
+	preview            OriginalApplicationRotationPreview
+	data               []byte
+	completedAt, until time.Time
+	consumed           bool
+}
+
+func (v *applicationRotationInspectionCompletion) deadline() time.Time { return v.until }
+func (v *applicationRotationInspectionCompletion) result(now time.Time) ([]byte, error) {
+	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.until) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.history.review.Purpose != provision.HostInspectionApplicationRotationPurpose || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || len(v.data) == 0 || !bytes.Equal(v.data, v.journal.records["completed"].data) || !preparedApplicationRotationPreviewMatches(v.application, v.preview, now) {
+		return nil, errHostInspectionPrepare
+	}
+	return bytes.Clone(v.data), nil
+}
+
+func preparedApplicationRotationPreviewMatches(h *ApplicationHistory, p OriginalApplicationRotationPreview, now time.Time) bool {
+	if h == nil || h.source == nil || h.grant == nil || !iamValidUTC(now) || !now.Before(p.evidenceUntil) || !h.source.unchanged() || backupHash(h.data) != h.digest {
+		return false
+	}
+	r, err := hostoperation.ParseApplicationRotationReview(p.document, now)
+	if err != nil || r.Schema != "ApplicationRotationReviewV2" {
+		return false
+	}
+	scope := h.source.approval.Scope()
+	if r.Account != scope.Account || r.Environment != scope.Environment || r.ApplyOperationID != scope.OperationID || r.Observation.Resources != h.grant.Configuration().Resources || r.ApplyCompletionSHA256 != backupHash(h.source.files["deployment-storage-admission-"+scope.OperationID+".deployment-terminal-result.json"]) || r.EnrollmentSHA256 != backupHash(h.source.files["deployment-host-enrollment-"+scope.OperationID+".receipt.json"]) {
+		return false
+	}
+	desired, err := host.RenderProvisionedAccess(h.configuration)
+	if err != nil {
+		return false
+	}
+	var e applicationRotationPreviewEvidence
+	if !canonicalGrowthRecord(p.evidence, &e) || e.Schema != "OriginalApplicationRotationPreviewEvidenceV1" || e.ReviewSHA256 != backupHash(p.document) || e.HistorySHA256 != h.digest || e.UserInspectionSHA256 != backupHash(e.UserInspection) || e.SecretAccessSHA256 != backupHash(e.SecretAccess) || e.ProtectionSHA256 != backupHash(e.Protection) || e.ProtectionSHA256 != r.ProtectionSHA256 || !e.ObservedAt.Equal(r.CreatedAt) || e.StartedAt.After(e.ObservedAt) || !e.ValidUntil.Equal(p.evidenceUntil) || e.ValidUntil.After(r.ValidUntil) || e.ValidUntil.After(r.Observation.ValidUntil) || !r.Observation.MatchesOriginal(h.grant, desired, h.receipt, e.StartedAt, now) {
+		return false
+	}
+	observed, err := json.Marshal(r.Observation)
+	if err != nil || !bytes.Equal(observed, e.UserInspection) {
+		return false
+	}
+	files, err := json.Marshal(h.source.files)
+	return err == nil && backupHash(files) == e.SourceSHA256
+}
+
+// PrepareOriginalApplicationRotationReview obtains temporary inspection access
+// under its purpose-bound approval, records the review, then verifies release.
+// It never approves or executes the proposed credential rotation.
+func (c *ReadClient) PrepareOriginalApplicationRotationReview(ctx context.Context, o OriginalApplicationRotationPreparationOptions) (OriginalApplicationRotationPreparationResult, error) {
+	return c.prepareOriginalApplicationRotationReview(ctx, o, c.ReviewOriginalApplicationRotation)
+}
+
+func (c *ReadClient) prepareOriginalApplicationRotationReview(ctx context.Context, o OriginalApplicationRotationPreparationOptions, read func(context.Context, OriginalApplicationRotationPreviewOptions) (OriginalApplicationRotationPreview, error)) (result OriginalApplicationRotationPreparationResult, err error) {
+	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || read == nil || o.Version == "" || !growthOperationPattern.MatchString(o.OperationID) || !o.Lifecycle.ValidFor(o.ReviewValidity) {
+		return result, errHostInspectionPrepare
+	}
+	o.Lifecycle.HealthChecks = slices.Clone(o.Lifecycle.HealthChecks)
+	a := o.InspectionApproval
+	started := c.clock().UTC()
+	h, err := readHostInspectionHistory(o.Directory, a.PlanJSON(), started)
+	if err != nil || h.review.Purpose != provision.HostInspectionApplicationRotationPurpose || !hostInspectionApprovalMatches(h, a, started) || o.OperationID == a.Scope().OperationID || o.OperationID == h.review.ApplyOperationID {
+		return result, errHostInspectionPrepare
+	}
+	application, err := ReadApplicationHistory(o.Directory, h.review.ApplyOperationID, started)
+	if err != nil || application.grant.SessionKeySHA256() != h.review.SessionKeySHA256 || application.source.host != h.source.host {
+		return result, errHostInspectionPrepare
+	}
+	if _, err = application.originalApplicationSecretRequest(o.Profile); err != nil {
+		return result, errHostInspectionPrepare
+	}
+	// Pin the same backup custody records the producer will independently read.
+	if _, err = application.source.originalBackupConfiguration(); err != nil {
+		return result, errHostInspectionPrepare
+	}
+	checked := c.clock().UTC()
+	if checked.Before(started) || ctx.Err() != nil || !h.current(checked) || !application.source.unchanged() {
+		return result, errHostInspectionPrepare
+	}
+	// The inspection reads the host over an IAP tunnel. Check the local gcloud
+	// before the intent record, the lock or the certificate.
+	if err := c.boundary.pinTunnelAtEntry(ctx); err != nil {
+		return result, fmt.Errorf("%w: %w", errHostInspectionPrepare, err)
+	}
+	info, err := os.Lstat(o.Directory.Path())
+	if err != nil {
+		return result, errHostInspectionPrepare
+	}
+	journal := &deploymentWriteJournalFiles{directory: o.Directory, directoryInfo: info, prefix: "deployment-host-inspection-" + a.Scope().OperationID + "-review", records: map[string]deploymentLockJournalFile{}}
+	if err = journal.write("intent", struct {
+		Schema, ApprovalSHA256, OperationID, Profile string
+		Lifecycle                                    hostoperation.ApplicationRotationLifecycle
+		ReviewValidityNanoseconds                    int64
+		At                                           time.Time
+	}{"ApplicationRotationInspectionIntentV1", a.Scope().EnvelopeSHA256, o.OperationID, o.Profile, o.Lifecycle, int64(o.ReviewValidity), started}); err != nil {
+		return result, err
+	}
+	c.reuseIdentities()
+	storage, err := openReleasedDeploymentStorage(c, a, o.Directory)
+	if err != nil {
+		return result, err
+	}
+	owned, err := acquireReleasedDeploymentOwnership(ctx, storage, o.Holder, o.Version)
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		if err != nil {
+			_ = owned.manager.Stop(context.Background())
+		}
+	}()
+	now := c.clock().UTC()
+	if now.Before(checked) || ctx.Err() != nil || !h.current(now) || !application.source.unchanged() {
+		return result, errHostInspectionPrepare
+	}
+	until := now.Add(provision.HostInspectionCredentialLifetime)
+	if a.ValidUntil().Before(until) {
+		until = a.ValidUntil()
+	}
+	credentialJournal, err := prepareHostInspectionCredentialJournal(o.Directory, h, a, now, until)
+	if err != nil {
+		return result, err
+	}
+	credential, err := c.issueHostInspectionCredential(ctx, credentialJournal, owned.binding)
+	if err != nil {
+		return result, err
+	}
+	var preview OriginalApplicationRotationPreview
+	evidence, err := control.DuringHostInspectionStage(ctx, owned.binding, a, credential.access.ExpiresAt, func(callCtx context.Context) error {
+		if !credential.matches(h, a, c.clock().UTC()) || !journal.unchanged() {
+			return errHostInspectionPrepare
+		}
+		var readErr error
+		preview, readErr = read(withFreshReads(callCtx), OriginalApplicationRotationPreviewOptions{Directory: o.Directory, Account: h.review.Account, Project: h.review.Project, ApplyOperationID: h.review.ApplyOperationID, OperationID: o.OperationID, Profile: o.Profile, Lifecycle: o.Lifecycle, ReviewValidity: o.ReviewValidity, HostAccess: credential.access})
+		return readErr
+	})
+	now = c.clock().UTC()
+	if err != nil || ctx.Err() != nil || !evidence.FreshAt(now) || !credential.matches(h, a, now) || !journal.unchanged() || !preparedApplicationRotationPreviewMatches(application, preview, now) {
+		return result, errHostInspectionPrepare
+	}
+	review, err := hostoperation.ParseApplicationRotationReview(preview.JSON(), now)
+	if err != nil || review.OperationID != o.OperationID || review.Profile != o.Profile || !sameGrowthRecord(review.Lifecycle, o.Lifecycle) || review.ValidUntil.Sub(review.CreatedAt) != o.ReviewValidity {
+		return result, errHostInspectionPrepare
+	}
+	until = maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt, preview.evidenceUntil)
+	if until.IsZero() {
+		return result, errHostInspectionPrepare
+	}
+	document := preparedApplicationRotationReviewDocument{"ApplicationRotationInspectionCompletedV1", a.Scope().OperationID, a.Scope().EnvelopeSHA256, backupHash(journal.records["intent"].data), backupHash(credentialJournal.records["ready"].data), preview.JSON(), preview.EvidenceJSON(), evidence.JSON(), now, until}
+	if err = journal.write("completed", document); err != nil {
+		return result, err
+	}
+	completion := &applicationRotationInspectionCompletion{history: h, application: application, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: now, until: until}
+	return c.finishApplicationRotationInspection(ctx, storage, owned.binding, owned.manager, completion)
+}
+
+func (c *ReadClient) finishApplicationRotationInspection(ctx context.Context, storage *releasedDeploymentStorage, owner *control.DeploymentOwnership, manager *control.OwnershipManager, completion *applicationRotationInspectionCompletion) (result OriginalApplicationRotationPreparationResult, err error) {
+	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || storage == nil || storage.journal == nil || owner == nil || manager == nil || completion == nil || completion.owner != owner {
+		return result, errHostInspectionPrepare
+	}
+	journal := storage.journal
+	for _, kind := range []string{"deployment-terminal-intent", "deployment-terminal-result", "deployment-terminal-uncertain"} {
+		if _, e := os.Lstat(journal.path(kind)); !errors.Is(e, os.ErrNotExist) {
+			return result, errHostInspectionPrepare
+		}
+	}
+	if _, err = completion.result(c.clock().UTC()); err != nil {
+		return result, err
+	}
+	if _, err = owner.Observe(ctx); err != nil {
+		return result, err
+	}
+	data, err := completion.result(c.clock().UTC())
+	if err != nil || ctx.Err() != nil || !journal.unchanged() {
+		return result, errHostInspectionPrepare
+	}
+	result = OriginalApplicationRotationPreparationResult{InspectionOperationID: completion.approval.Scope().OperationID, Preview: completion.preview}
+	if err = journal.write("deployment-terminal-intent", struct {
+		Schema, OperationID, OutcomesSHA256 string
+		RecordedAt                          time.Time
+	}{"DeploymentTerminalIntentV1", result.InspectionOperationID, backupHash(data), c.clock().UTC()}); err != nil {
+		return result, err
+	}
+	if _, err = completion.result(c.clock().UTC()); err != nil || ctx.Err() != nil || !journal.unchanged() {
+		return result, errHostInspectionPrepare
+	}
+	storage.mu.Lock()
+	if storage.inspectionCompletion != nil || storage.approval.Scope() != completion.approval.Scope() {
+		storage.mu.Unlock()
+		return result, errHostInspectionPrepare
+	}
+	storage.inspectionCompletion = completion
+	storage.mu.Unlock()
+	released, releaseErr := manager.Release(ctx)
+	storage.mu.Lock()
+	completion.consumed = true
+	storage.mu.Unlock()
+	if releaseErr != nil || released.SHA256 == "" {
+		_ = journal.write("deployment-terminal-uncertain", struct{ Schema string }{"DeploymentTerminalUncertainV1"})
+		return result, errHostInspectionPrepare
+	}
+	if err = journal.write("deployment-terminal-result", struct {
+		Schema, OperationID, ReleasedSHA256, CompletionSHA256 string
+		Released                                              control.ProviderObjectDescriptorV1
+		CompletedAt                                           time.Time
+	}{"ApplicationRotationInspectionLifecycleCompletedV1", result.InspectionOperationID, released.SHA256, backupHash(data), released.Descriptor, c.clock().UTC()}); err != nil {
+		return result, err
+	}
+	result.Released = true
+	return result, nil
+}

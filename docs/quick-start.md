@@ -72,8 +72,9 @@ CtrlDB does not export or persist the private key for you.
 ## What this does not establish
 
 Local tests and a signed development bundle do not establish live acceptance.
-The release still needs the complete workflow above, adoption acceptance,
-application credential rotation/renewal, alert delivery, a rehearsed incident
-procedure, final release signing/provenance/checks and cost reconciliation.
-The restart workflow's temporary OS Login certificate renewal does not provide
-application database credential rotation.
+Version 0.1.1 is verified against the workflow above, its signed release files
+and its cost reconciliation. It does not include, and was not accepted for,
+application credential rotation or renewal (only its review and approval steps
+exist), adoption of existing deployments, alert delivery or a rehearsed
+incident procedure. The restart workflow's temporary OS Login certificate
+renewal does not provide application database credential rotation.

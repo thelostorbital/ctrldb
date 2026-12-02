@@ -137,7 +137,7 @@ func rotationPrepareIntentFixture(t *testing.T) (*rotationPrepareAuthority, host
 
 func TestApplicationRotationPreparationIntentBindsExactNativeInputs(t *testing.T) {
 	authority, base, now := rotationPrepareIntentFixture(t)
-	for _, fault := range []string{"none", "operation", "configuration", "credential", "replica", "node", "active", "standby", "future", "boundary-owner", "boundary-schema", "boundary-node", "boundary-hash", "boundary-stale", "boundary-long", "boundary-before-session"} {
+	for _, fault := range []string{"none", "operation", "configuration", "credential", "replica", "node", "active", "standby", "active-zone", "standby-zone", "future", "boundary-owner", "boundary-schema", "boundary-node", "boundary-hash", "boundary-stale", "boundary-long", "boundary-before-session"} {
 		t.Run(fault, func(t *testing.T) {
 			i := base
 			switch fault {
@@ -155,6 +155,10 @@ func TestApplicationRotationPreparationIntentBindsExactNativeInputs(t *testing.T
 				i.Active.UserID = strings.Repeat("e", 32)
 			case "standby":
 				i.Standby.DocumentSHA256 = strings.Repeat("e", 64)
+			case "active-zone":
+				i.Active.ObservedAt = i.Active.ObservedAt.In(time.FixedZone("offset", 3600))
+			case "standby-zone":
+				i.Standby.ObservedAt = i.Standby.ObservedAt.In(time.FixedZone("offset", 3600))
 			case "future":
 				i.StartedAt = now.Add(time.Second)
 			case "boundary-owner":

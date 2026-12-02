@@ -115,6 +115,16 @@ func inspectInstalled(ctx context.Context, args []string, output, diagnostics io
 		}
 		return 0
 	}
+	if mode == "application-grace" {
+		result, err := hostoperation.RunEnrolledApplicationGrace(ctx, root, releaseKey, releaseVersion, *pin)
+		if err != nil {
+			return fail("application grace retirement refused, failed or uncertain; preserve durable records and investigate")
+		}
+		if json.NewEncoder(output).Encode(result) != nil {
+			return fail("application grace result output failed; inspect durable records")
+		}
+		return 0
+	}
 	if mode == "backup" {
 		result, err := hostoperation.RunEnrolledScheduledBackup(ctx, root, releaseKey, releaseVersion, *pin)
 		if json.NewEncoder(output).Encode(result) != nil {

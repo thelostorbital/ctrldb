@@ -323,6 +323,38 @@ func TestApplicationRotationLifecycleConsentCannotWidenPreparation(t *testing.T)
 
 }
 
+func TestApplicationRotationConsentBindsTemporaryAdminCertificates(t *testing.T) {
+	approval, _ := rotationLifecycleApprovalFixture(t)
+	legacySteps := []string{"verify-original-custody", "refresh-recovery-and-secret-state", "prepare-idle-application-slot", "verify-prepared-credential", "publish-prepared-secret-version", "confirm-manual-consumer-restart", "verify-two-connection-samples-30-seconds-apart", "retire-old-slot-with-reviewed-policy", "disable-old-secret-version-without-destroying", "verify-application-health-and-new-pitr", "record-active-slot-and-update-documentation", "preserve-live-state-derived-rollback"}
+	currentSteps := append([]string{legacySteps[0], "issue-temporary-os-admin-login-certificates"}, legacySteps[1:]...)
+	want, err := hashJSON(currentSteps)
+	if err != nil || approval.record.StepsSHA256 != want || ApplicationRotationCredentialLifetime != 5*time.Minute {
+		t.Fatal("certificate access escaped consent", err)
+	}
+	legacy := approval.record
+	legacy.StepsSHA256, err = hashJSON(legacySteps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Recompute the outer hash too: rejection must concern the old permitted
+	// effects, not merely a damaged envelope checksum.
+	legacy.ApprovalSHA256 = ""
+	legacy.ApprovalSHA256, err = hashJSON(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseDeploymentApproval(raw); err == nil {
+		t.Fatal("legacy consent silently gained certificate issuance")
+	}
+	if _, err := ParseDeploymentApproval(approval.JSON()); err != nil {
+		t.Fatal("explicit certificate consent refused", err)
+	}
+}
+
 func TestApplicationRotationLifecyclePolicyRejectsIncompleteOrUnsupportedConsent(t *testing.T) {
 	full, original := rotationLifecycleApprovalFixture(t)
 	mutations := map[string]func(*hostoperation.ApplicationRotationReview){

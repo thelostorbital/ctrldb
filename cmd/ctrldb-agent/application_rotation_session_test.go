@@ -11,7 +11,7 @@ import (
 )
 
 func TestAgentApplicationRotationSessionRequiresReleaseTrust(t *testing.T) {
-	for _, command := range []string{"run-application-rotation-session"} {
+	for _, command := range []string{"run-application-rotation-session", "run-application-rotation-lifecycle-session"} {
 		var output, diagnostics bytes.Buffer
 		code := run(context.Background(), []string{command, "--stack", "/opt/ctrldb", "--session-key-sha256", strings.Repeat("a", 64)}, io.NopCloser(strings.NewReader("")), &output, &diagnostics)
 		if code == 0 || output.Len() != 0 || !strings.Contains(diagnostics.String(), "release trust is not configured") {
@@ -20,7 +20,7 @@ func TestAgentApplicationRotationSessionRequiresReleaseTrust(t *testing.T) {
 	}
 }
 func TestAgentApplicationRotationSessionRejectsInvalidTargetsBeforeReading(t *testing.T) {
-	for _, command := range []string{"run-application-rotation-session"} {
+	for _, command := range []string{"run-application-rotation-session", "run-application-rotation-lifecycle-session"} {
 		for _, args := range [][]string{
 			{"--stack", "/tmp/foreign", "--session-key-sha256", strings.Repeat("a", 64)},
 			{"--stack", "/opt/ctrldb/../foreign", "--session-key-sha256", strings.Repeat("a", 64)},

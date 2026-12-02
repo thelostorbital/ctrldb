@@ -160,7 +160,7 @@ func (run *invocation) provisioningVMApprove(args []string, inspection bool) int
 	var approval control.DeploymentApproval
 	if inspection {
 		review, parseErr := provision.ParseHostInspectionReview(raw)
-		if parseErr != nil || review.Account != *account || review.Project != *project {
+		if parseErr != nil || review.Purpose != provision.HostInspectionVMMaintenancePurpose || review.Account != *account || review.Project != *project {
 			run.errorf("inspection review does not match the explicit scope")
 			return ExitApprovalRequired
 		}
@@ -244,7 +244,7 @@ func (run *invocation) provisioningVMReviewPrepare(args []string) int {
 		return ExitApprovalRequired
 	}
 	inspection, err := approval.ReviewedHostInspection()
-	if err != nil || inspection.Account != *account || inspection.Project != *project {
+	if err != nil || inspection.Purpose != provision.HostInspectionVMMaintenancePurpose || inspection.Account != *account || inspection.Project != *project {
 		run.errorf("inspection approval does not match the explicit account and project")
 		return ExitApprovalRequired
 	}

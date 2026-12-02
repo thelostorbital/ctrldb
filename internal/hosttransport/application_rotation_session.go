@@ -16,33 +16,49 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 )
 
-// ApplicationRotationSession carries separately signed read-only commands.
+// ApplicationRotationSession carries separately signed commands on the route
+// selected at admission. Ordinary admission remains read-only; lifecycle admission
+// permits preparation, publication and independently admitted retirement.
 // Copies share one terminal state. It never signs, retries, reconnects or grants
-// cloud ownership. The caller must retain its continuous-owner context; receipt
-// authenticity does not authorize password changes or secret publication.
+// cloud ownership. The caller must retain its continuous-owner context and journal
+// any mutation dispatch; receipt authenticity does not authorize an effect.
 type ApplicationRotationSession struct {
 	state *applicationRotationTransportState
 }
 type applicationRotationTransportState struct {
-	mu               sync.Mutex
-	wire             *Session
-	ctx              context.Context
-	cancel           context.CancelFunc
-	expiry           *time.Timer
-	grant            *hostoperation.SignedBootAuthorization
-	binding          applicationRotationBinding
-	challenge        hostoperation.ApplicationRotationChallenge
-	previous         string
-	sequence         uint64
-	stage            int
-	last             time.Time
-	failed, finished bool
+	mu                  sync.Mutex
+	wire                *Session
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	expiry              *time.Timer
+	grant               *hostoperation.SignedBootAuthorization
+	binding             applicationRotationBinding
+	challenge           hostoperation.ApplicationRotationChallenge
+	previous            string
+	sequence            uint64
+	stage               int
+	lifecycle           bool
+	preparationConsumed bool
+	last                time.Time
+	failed, finished    bool
 }
 
 // OpenApplicationRotation owns conn even on refusal. It dispatches only the
 // fixed read-only stream behind the original-VM control-read check. The caller
 // must supply independently checked original deployment and user history.
 func OpenApplicationRotation(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, desired host.AccessConfiguration, original hostoperation.AccessReceipt, public ed25519.PublicKey, signed []byte) (*ApplicationRotationSession, error) {
+	return openApplicationRotationMode(parent, conn, access, grant, desired, original, public, signed, false)
+}
+
+// OpenApplicationRotationLifecycle explicitly selects the V2 lifecycle agent
+// route and its distinct challenge. The caller must keep continuous ownership,
+// persist mutation dispatch before Exchange, and verify each mutation receipt.
+// The ordinary OpenApplicationRotation route never gains mutation capability.
+func OpenApplicationRotationLifecycle(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, desired host.AccessConfiguration, original hostoperation.AccessReceipt, public ed25519.PublicKey, signed []byte) (*ApplicationRotationSession, error) {
+	return openApplicationRotationMode(parent, conn, access, grant, desired, original, public, signed, true)
+}
+
+func openApplicationRotationMode(parent context.Context, conn net.Conn, access Request, grant *hostoperation.SignedBootAuthorization, desired host.AccessConfiguration, original hostoperation.AccessReceipt, public ed25519.PublicKey, signed []byte, lifecycle bool) (*ApplicationRotationSession, error) {
 	if conn == nil {
 		return nil, errApplicationRotation
 	}
@@ -57,7 +73,7 @@ func OpenApplicationRotation(parent context.Context, conn net.Conn, access Reque
 		return nil, errApplicationRotation
 	}
 	binding, err := bindApplicationRotationRequest(access, grant, desired, original, public, signed, started)
-	if err != nil {
+	if err != nil || lifecycle && binding.request.Review.Schema != "ApplicationRotationReviewV2" {
 		return nil, errApplicationRotation
 	}
 	until := binding.access.ExpiresAt
@@ -65,7 +81,7 @@ func OpenApplicationRotation(parent context.Context, conn net.Conn, access Reque
 		until = binding.request.Review.ValidUntil
 	}
 	ctx, cancel := context.WithDeadline(parent, until)
-	state := &applicationRotationTransportState{ctx: ctx, cancel: cancel, grant: grant, binding: binding, last: started}
+	state := &applicationRotationTransportState{ctx: ctx, cancel: cancel, grant: grant, binding: binding, last: started, lifecycle: lifecycle}
 	result := &ApplicationRotationSession{state}
 	defer func() {
 		if !good {
@@ -73,6 +89,9 @@ func OpenApplicationRotation(parent context.Context, conn net.Conn, access Reque
 		}
 	}()
 	agentCommand, challengeSchema := "run-application-rotation-session", "HostApplicationRotationChallengeV1"
+	if lifecycle {
+		agentCommand, challengeSchema = "run-application-rotation-lifecycle-session", "HostApplicationRotationLifecycleChallengeV1"
+	}
 	command := "/usr/bin/sudo -n -- " + binding.access.Stack + "/.release-" + binding.access.ReleaseSHA256 + "/ctrldb-agent " + agentCommand + " --stack " + binding.access.Stack + " --session-key-sha256 " + binding.access.SessionKeySHA256
 	admissionCtx, stopAdmission := context.WithDeadline(ctx, binding.request.ValidUntil)
 	defer stopAdmission()
@@ -114,7 +133,14 @@ func (s *applicationRotationTransportState) connected() bool {
 }
 
 func (s *applicationRotationTransportState) allows(kind string) bool {
-	return hostoperation.ApplicationRotationCommandAllowed(s.stage, kind)
+	if kind == "prepare" && s.preparationConsumed {
+		return false
+	}
+	allowed := hostoperation.ApplicationRotationCommandAllowed(s.stage, kind)
+	if s.lifecycle {
+		allowed = hostoperation.ApplicationRotationLifecycleCommandAllowed(s.stage, kind)
+	}
+	return allowed && hostoperation.ApplicationRotationCommandMatchesReview(kind, s.binding.request.Review)
 }
 
 // Challenge returns the original authenticated challenge for the caller's
@@ -179,7 +205,7 @@ func (s *ApplicationRotationSession) Exchange(ctx context.Context, signed []byte
 }
 
 // Finish requires the separately signed final acknowledgement, EOF without
-// trailing data and successful SSH exit. It acknowledges closure of read-only
+// trailing data and successful SSH exit. It acknowledges closure of retained
 // host custody, not a completed rotation or permission to release cloud ownership.
 func (s *ApplicationRotationSession) Finish(ctx context.Context, signed []byte) error {
 	_, err := s.exchange(ctx, signed, nil, true)
@@ -235,14 +261,14 @@ func (s *ApplicationRotationSession) exchange(parent context.Context, signed []b
 		st.cancel()
 		return hostoperation.ApplicationRotationCommandResult{}, nil
 	}
-	raw, err := hostoperation.ReadMaintenanceMessage(st.wire, 32768)
+	raw, err := hostoperation.ReadMaintenanceMessage(st.wire, hostoperation.ApplicationRotationResultLimit(command.Kind))
 	completed := time.Now().UTC()
 	var result hostoperation.ApplicationRotationCommandResult
 	expectedRequest := st.binding.parsed.SHA256()
 	if command.Kind == "refresh" {
 		expectedRequest = next.parsed.SHA256()
 	}
-	if err != nil || !decodeMaintenanceTransport(raw, &result) || result.Schema != resultSchema || result.OperationID != command.OperationID || result.RequestSHA256 != expectedRequest || result.ChallengeNonce != st.challenge.Nonce || result.Sequence != command.Sequence || result.CommandSHA256 != digest || result.Kind != command.Kind || len(result.Receipt) == 0 || len(result.Receipt) > 16384 || !json.Valid(result.Receipt) || result.CompletedAt.Location() != time.UTC || result.CompletedAt.Before(command.IssuedAt) || result.CompletedAt.After(completed) || !result.CompletedAt.Before(command.ValidUntil) || ctx.Err() != nil || !st.connected() || !st.fresh(completed) {
+	if err != nil || !decodeMaintenanceTransport(raw, &result) || result.Schema != resultSchema || result.OperationID != command.OperationID || result.RequestSHA256 != expectedRequest || result.ChallengeNonce != st.challenge.Nonce || result.Sequence != command.Sequence || result.CommandSHA256 != digest || result.Kind != command.Kind || len(result.Receipt) == 0 || len(result.Receipt) > hostoperation.ApplicationRotationReceiptLimit(command.Kind) || !json.Valid(result.Receipt) || result.CompletedAt.Location() != time.UTC || result.CompletedAt.Before(command.IssuedAt) || result.CompletedAt.After(completed) || !result.CompletedAt.Before(command.ValidUntil) || ctx.Err() != nil || !st.connected() || !st.fresh(completed) {
 		return fail()
 	}
 
@@ -260,12 +286,23 @@ func (s *ApplicationRotationSession) exchange(parent context.Context, signed []b
 		st.expiry = time.AfterFunc(time.Until(next.request.ValidUntil), st.cancel)
 	}
 	switch command.Kind {
-	case "begin", "refresh":
+	case "begin", "refresh", "publication", "handover", "publish":
 		st.stage = 1
 	case "recovery":
 		st.stage = 2
 	case "controller-evidence":
 		st.stage = 3
+	case "restart-acknowledgement":
+		st.stage = 4
+	case "retirement-evidence":
+		st.stage = 5
+	case "grace-delegation":
+		st.stage = 6
+	case "prepare":
+		st.stage = 8
+		st.preparationConsumed = true
+	case "schedule-grace", "retire-now":
+		st.stage = 7
 	}
 	st.previous, st.sequence = bootstrapDigest(raw), command.Sequence
 	return result, nil

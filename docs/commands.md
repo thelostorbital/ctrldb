@@ -1166,3 +1166,143 @@ exposed. Only the first maintenance operation on the original deployment is
 supported; a second operation is refused because completed-journal rollover is
 not implemented. Preserve completed journals. Live-provider restart acceptance
 remains pending.
+
+## Local application rotation review and consent
+
+`user rotate show` inspects a saved canonical `ApplicationRotationReviewV2`:
+
+```sh
+ctrldb user rotate show --review "$ROTATION_REVIEW" [--json]
+```
+
+Use an absolute path. The summary includes the exact review hash, account,
+project, environment, application profile, users, secret name, expiry and lifecycle
+policy. Expired and future reviews remain inspectable and are labelled accordingly.
+The JSON summary uses `ApplicationRotationReviewDisplayV1`; saved observations
+never establish current execution admission.
+
+Record local consent for the exact review:
+
+```sh
+ctrldb user rotate approve --review "$ROTATION_REVIEW" \
+  --logical "$PROFILE" --account "$ACCOUNT" --project "$PROJECT" \
+  --confirm-review "$ROTATION_REVIEW_SHA256" \
+  --confirm-environment "$ENVIRONMENT" \
+  --confirm-operation "$ROTATION_OPERATION" \
+  --confirm-retirement after-grace --accept-manual-restart \
+  --accept-admin-certificate \
+  --approval-out "$ROTATION_APPROVAL"
+```
+
+Use `lock-now` only when the review specifies immediate retirement. The
+`after-grace` policy specifies 24 hours. Add `--accept-idle` exactly when the review
+allows idle consumers. Manual restart acknowledgement also covers a possible
+rollback restart. Inspect health targets and the timeout before confirming the
+review hash. Consent binds the complete lifecycle, including disabling the old
+secret version without destroying it, health/recovery verification and rollback.
+
+`--accept-admin-certificate` explicitly permits temporary OS Login administrator
+certificates for the approved rotation. Each credential has at most five minutes
+of controller use, bounded by the actual certificate expiry. This local deadline
+does not revoke a provider-issued certificate. The display includes this access
+level and duration. Earlier saved V2 approvals without the certificate step are
+rejected; inspect the review again and create new consent.
+
+Both paths must be absolute. Consent is written create-only with mode `0600`;
+existing files and symlinks are refused. An expired review, mismatched scope or
+policy, cancellation, or a regressing clock prevents successful consent. If the
+clock expires or cancellation occurs after writing, the command returns failure
+and preserves the artifact for investigation.
+
+These commands are local and do not issue credentials or call providers. They
+accept V2 lifecycle reviews only. The inspection commands below produce reviews.
+A live rotation execution command
+is not yet exposed; local consent does not establish live admission.
+
+## Preparing an application rotation review
+
+First create the local proposal for temporary inspection access:
+
+```sh
+ctrldb user rotate inspection-review --state-dir "$STATE" \
+  --apply-operation "$APPLY_OPERATION" --operation "$INSPECTION_OPERATION" \
+  --account "$ACCOUNT" --project "$PROJECT" --gcloud "$GCLOUD" \
+  --output "$INSPECTION_REVIEW"
+```
+
+Inspect that file, then consent to the exact proposal:
+
+```sh
+ctrldb user rotate inspection-approve --review "$INSPECTION_REVIEW" \
+  --account "$ACCOUNT" --project "$PROJECT" \
+  --confirm-review "$INSPECTION_REVIEW_SHA256" \
+  --confirm-environment "$ENVIRONMENT" \
+  --confirm-operation "$INSPECTION_OPERATION" \
+  --accept-admin-certificate --approval-out "$INSPECTION_APPROVAL"
+```
+
+This purpose is `application-rotation-preview`. VM maintenance inspection consent
+cannot be substituted in either direction. Consent permits one temporary OS Login
+administrator certificate for inspection, with controller use limited to five
+minutes. It does not approve application credential rotation.
+
+Prepare a policy file with every field in this order. Formatting whitespace is
+allowed; unknown, duplicate, omitted or reordered fields are rejected:
+
+```json
+{
+  "schema": "ApplicationRotationPolicyInputV1",
+  "reviewValiditySeconds": 7200,
+  "lifecycle": {
+    "restartMode": "manual",
+    "waitForRestartSeconds": 1800,
+    "allowIdle": false,
+    "retirementMode": "after-grace",
+    "graceHours": 24,
+    "healthChecks": [
+      {
+        "name": "application",
+        "url": "https://app.example.invalid/health",
+        "expect": 200
+      }
+    ],
+    "healthTimeoutSeconds": 300
+  }
+}
+```
+
+Replace the health URL with the intended application endpoint. Consent lasts at
+most four hours and must cover two restart-wait periods, the health timeout and
+seven minutes for the remaining stages. Restart wait is 30–3600 seconds and
+health timeout is 1–300 seconds. `lock-now` requires `graceHours: 0`; `after-grace`
+requires 24. Health checks require unique names and HTTPS URLs without credentials,
+query strings or fragments, with expected status 200.
+
+A live-enabled build can then issue the approved inspection credential and create
+the actual review under environment ownership:
+
+```sh
+ctrldb user rotate review-prepare \
+  --inspection-approval "$INSPECTION_APPROVAL" --state-dir "$STATE" \
+  --operation "$ROTATION_OPERATION" --logical "$PROFILE" \
+  --policy "$ROTATION_POLICY" --account "$ACCOUNT" --project "$PROJECT" \
+  --gcloud "$GCLOUD" --output "$ROTATION_REVIEW"
+```
+
+All paths must be absolute. The inspection and rotation operation IDs must be
+new and distinct from each other and the original apply. The command opens an
+IAP tunnel, so it checks the `--gcloud` installation first, before it writes any
+record or takes the lock. This path supports the
+first rotation of an originally provisioned profile only. It inspects original
+users, secret access and backup protection, records a durable completion and
+verifies ownership release. Only then does the CLI write the private, create-only
+`$ROTATION_REVIEW.evidence.json` sidecar followed by `$ROTATION_REVIEW`.
+
+An uncertain credential response, incomplete inspection or uncertain release
+returns failure and preserves journals for investigation. Do not retry that
+inspection operation. A partial output bundle is also preserved; use a new output
+path after resolving the failure. Use `user rotate show` to inspect the completed
+review and `user rotate approve` for separate lifecycle consent. Short observation
+expiry does not extend to the longer consent window: execution must establish
+fresh admission. Live rotation execution is not yet exposed, and live-provider
+inspection acceptance remains pending.

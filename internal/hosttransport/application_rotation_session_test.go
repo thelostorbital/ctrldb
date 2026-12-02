@@ -116,7 +116,8 @@ func rotationSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthorizati
 				peer.requests.Add(1)
 				peer.command <- command.Command
 				_ = req.Reply(true, nil)
-				code := serveRotationSSHFixture(ch, key, fault, peer)
+				lifecycle := strings.Contains(command.Command, "run-application-rotation-lifecycle-session --stack")
+				code := serveRotationSSHFixture(ch, key, fault, peer, lifecycle)
 				_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
 				_ = ch.Close()
 				return
@@ -141,7 +142,7 @@ func rotationSSHFixture(t *testing.T, grant *hostoperation.SignedBootAuthorizati
 	return conn, access, peer
 }
 
-func serveRotationSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault string, peer *rotationSSHPeer) uint32 {
+func serveRotationSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault string, peer *rotationSSHPeer, lifecycle bool) uint32 {
 	signed, err := hostoperation.ReadMaintenanceMessage(ch, hostoperation.MaxApplicationRotationEnvelopeBytes)
 	if err != nil {
 		return 1
@@ -153,7 +154,14 @@ func serveRotationSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault strin
 	}
 	review := request.Review
 	challenge := hostoperation.ApplicationRotationChallenge{Schema: "HostApplicationRotationChallengeV1", OperationID: review.OperationID, RequestSHA256: bootstrapDigest(envelope.Request), Nonce: strings.Repeat("a", 64), IssuedAt: time.Now().UTC(), ValidUntil: request.ValidUntil}
+	if lifecycle {
+		challenge.Schema = "HostApplicationRotationLifecycleChallengeV1"
+	}
 	switch fault {
+	case "lifecycle as read-only":
+		challenge.Schema = "HostApplicationRotationChallengeV1"
+	case "read-only as lifecycle":
+		challenge.Schema = "HostApplicationRotationLifecycleChallengeV1"
 	case "challenge mode":
 		challenge.Schema = "HostMaintenanceChallengeV1"
 	case "challenge request":
@@ -181,6 +189,9 @@ func serveRotationSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault strin
 			return 1
 		}
 		verify, allowed := hostoperation.VerifyApplicationRotationCommand, hostoperation.ApplicationRotationCommandAllowed
+		if lifecycle {
+			allowed = hostoperation.ApplicationRotationLifecycleCommandAllowed
+		}
 		command, digest, err := verify(signed, key.Public().(ed25519.PublicKey), time.Now().UTC())
 		if err != nil || command.PreviousSHA256 != previous || command.Sequence != sequence+1 || command.RequestSHA256 != currentRequest || command.OperationID != review.OperationID || command.ChallengeNonce != challenge.Nonce || command.ValidUntil.After(request.ValidUntil) || !allowed(stage, command.Kind) {
 			return 1
@@ -190,6 +201,9 @@ func serveRotationSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault strin
 			close(peer.entered)
 		}
 		if fault == "lost reply" {
+			return 0
+		}
+		if fault == "lost publication reply" && command.Kind == "publish" || fault == "lost preparation reply" && command.Kind == "prepare" || fault == "lost scheduling reply" && command.Kind == "schedule-grace" || fault == "lost retirement reply" && command.Kind == "retire-now" {
 			return 0
 		}
 		if fault == "stalled reply" {
@@ -249,12 +263,22 @@ func serveRotationSSHFixture(ch ssh.Channel, key ed25519.PrivateKey, fault strin
 		}
 		previous, sequence = bootstrapDigest(raw), command.Sequence
 		switch command.Kind {
-		case "begin", "refresh":
+		case "begin", "refresh", "publication", "handover", "publish":
 			stage = 1
 		case "recovery":
 			stage = 2
 		case "controller-evidence":
 			stage = 3
+		case "restart-acknowledgement":
+			stage = 4
+		case "retirement-evidence":
+			stage = 5
+		case "grace-delegation":
+			stage = 6
+		case "prepare":
+			stage = 8
+		case "schedule-grace", "retire-now":
+			stage = 7
 		}
 	}
 }
@@ -762,5 +786,171 @@ func TestApplicationRotationSSHSessionRefreshRequiresNewRecovery(t *testing.T) {
 	}
 	if _, err := session.DraftCommand("controller-evidence", []byte("{}"), request.ValidUntil); err == nil || peer.calls.Load() != 4 {
 		t.Fatal("refresh allowed stale recovery evidence")
+	}
+}
+
+func TestApplicationRotationSSHSessionPublicationUsesSignedSequence(t *testing.T) {
+	for _, v2 := range []bool{false, true} {
+		t.Run(fmt.Sprint(v2), func(t *testing.T) {
+			grant, desired, original, key := applicationTransportKeyFixture(t)
+			signed := signedRotationTransportFixture(t, grant, desired, original, key, func(r *hostoperation.ApplicationRotationReview) {
+				if !v2 {
+					return
+				}
+				r.Schema = "ApplicationRotationReviewV2"
+				r.Lifecycle = &hostoperation.ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 30, RetirementMode: "lock-now", HealthTimeoutSeconds: 30, HealthChecks: []hostoperation.ApplicationRotationHealthCheck{{Name: "app", URL: "https://app.example.invalid/health", Expect: 200}}}
+			})
+			conn, access, peer := rotationSSHFixture(t, grant, key, "")
+			session, err := OpenApplicationRotation(context.Background(), conn, access, grant, desired, original, key.Public().(ed25519.PublicKey), signed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+			challenge, err := session.Challenge()
+			if err != nil {
+				t.Fatal(err)
+			}
+			begin, err := session.DraftCommand("begin", nil, challenge.ValidUntil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = session.Exchange(context.Background(), signRotationTransportCommand(t, key, begin), validateRotationFixture); err != nil {
+				t.Fatal(err)
+			}
+			publication, err := session.DraftCommand("publication", nil, challenge.ValidUntil)
+			if !v2 {
+				if err == nil || peer.calls.Load() != 1 {
+					t.Fatal("V1 publication transmitted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := session.Exchange(context.Background(), signRotationTransportCommand(t, key, publication), validateRotationFixture)
+			if err != nil || result.Kind != "publication" || peer.calls.Load() != 2 {
+				t.Fatal("signed publication read failed", err)
+			}
+			for _, kind := range []string{"restart-acknowledgement", "handover"} {
+				var payload []byte
+				if kind == "restart-acknowledgement" {
+					payload = []byte("{}")
+				}
+				command, err := session.DraftCommand(kind, payload, challenge.ValidUntil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := session.Exchange(context.Background(), signRotationTransportCommand(t, key, command), validateRotationFixture); err != nil {
+					t.Fatal(kind, err)
+				}
+			}
+			if peer.calls.Load() != 4 {
+				t.Fatal("handover chain missing")
+			}
+			finish, err := session.DraftCommand("finish", nil, challenge.ValidUntil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if session.Finish(context.Background(), signRotationTransportCommand(t, key, finish)) != nil {
+				t.Fatal("signed finish")
+			}
+		})
+	}
+}
+
+func TestApplicationRotationImmediateRetirementSSHRouteIsolation(t *testing.T) {
+	for _, fault := range []string{"none", "v1", "read-only", "lifecycle as read-only", "read-only as lifecycle", "replay", "phase-reset", "payload", "invalid-result", "lost retirement reply"} {
+		t.Run(fault, func(t *testing.T) {
+			grant, desired, original, key := applicationTransportKeyFixture(t)
+			signed := signedRotationTransportFixture(t, grant, desired, original, key, func(r *hostoperation.ApplicationRotationReview) {
+				if fault != "v1" {
+					r.Schema = "ApplicationRotationReviewV2"
+					r.Lifecycle = &hostoperation.ApplicationRotationLifecycle{RestartMode: "manual", WaitForRestartSeconds: 60, RetirementMode: "lock-now", HealthTimeoutSeconds: 30, HealthChecks: []hostoperation.ApplicationRotationHealthCheck{{Name: "app", URL: "https://app.example.invalid/health", Expect: 200}}}
+				}
+			})
+			conn, access, peer := rotationSSHFixture(t, grant, key, fault)
+			open := OpenApplicationRotationLifecycle
+			if fault == "read-only" || fault == "read-only as lifecycle" {
+				open = OpenApplicationRotation
+			}
+			session, err := open(context.Background(), conn, access, grant, desired, original, key.Public().(ed25519.PublicKey), signed)
+			if fault == "v1" || fault == "lifecycle as read-only" || fault == "read-only as lifecycle" {
+				if err == nil || session != nil || peer.calls.Load() != 0 || fault == "v1" && peer.requests.Load() != 0 {
+					t.Fatal("wrong route or preparation-only approval admitted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+			challenge, err := session.Challenge()
+			if err != nil {
+				t.Fatal(err)
+			}
+			name, schema := "run-application-rotation-lifecycle-session", "HostApplicationRotationLifecycleChallengeV1"
+			if fault == "read-only" {
+				name, schema = "run-application-rotation-session", "HostApplicationRotationChallengeV1"
+			}
+			if command := <-peer.command; !strings.HasSuffix(command, "/ctrldb-agent "+name+" --stack "+access.Stack+" --session-key-sha256 "+access.SessionKeySHA256) || challenge.Schema != schema {
+				t.Fatal("wrong explicit route")
+			}
+			send := func(kind string, payload []byte) error {
+				command, err := session.DraftCommand(kind, payload, challenge.ValidUntil)
+				if err != nil {
+					return err
+				}
+				raw := signRotationTransportCommand(t, key, command)
+				if kind == "finish" {
+					return session.Finish(context.Background(), raw)
+				}
+				_, err = session.Exchange(context.Background(), raw, func(ctx context.Context, r hostoperation.ApplicationRotationCommandResult) error {
+					if fault == "invalid-result" && kind == "retire-now" {
+						return errApplicationRotation
+					}
+					return validateRotationFixture(ctx, r)
+				})
+				return err
+			}
+			for _, kind := range []string{"begin", "recovery", "retirement-evidence"} {
+				var payload []byte
+				if kind == "retirement-evidence" {
+					payload = []byte("{}")
+				}
+				if send(kind, payload) != nil {
+					t.Fatal("setup", kind)
+				}
+			}
+			var payload []byte
+			if fault == "payload" {
+				payload = []byte("{}")
+			}
+			err = send("retire-now", payload)
+			want := fault == "none" || fault == "replay" || fault == "phase-reset"
+			if (err == nil) != want {
+				t.Fatal("schedule transport decision", err)
+			}
+			if !want {
+				calls := int32(3)
+				if fault == "invalid-result" || fault == "lost retirement reply" {
+					calls++
+				}
+				if peer.calls.Load() != calls || send("retire-now", nil) == nil || peer.calls.Load() != calls {
+					t.Fatal("refused scheduling sent or retried")
+				}
+				return
+			}
+			if fault != "none" {
+				kind := "retire-now"
+				if fault == "phase-reset" {
+					kind = "recovery"
+				}
+				if send(kind, nil) == nil || peer.calls.Load() != 4 {
+					t.Fatal("terminal schedule reused")
+				}
+			} else if send("finish", nil) != nil || peer.calls.Load() != 5 {
+				t.Fatal("lifecycle signed closure")
+			}
+		})
 	}
 }

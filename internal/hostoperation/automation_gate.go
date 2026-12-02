@@ -108,6 +108,11 @@ func beginAutomationDispatch(ctx context.Context, d *enrolledDatabase) (*automat
 		_ = gate.close()
 		return nil, hostlock.ErrUnavailable
 	}
+	_, scheduleErr := observeCompletedGraceScheduling(d.root, time.Now().UTC())
+	if scheduleErr != nil || !graceDispatchesQuiescent(d.root) {
+		_ = gate.close()
+		return nil, hostlock.ErrUnavailable
+	}
 	guard.database = d
 	if guard.check(ctx) != nil {
 		_ = gate.close()

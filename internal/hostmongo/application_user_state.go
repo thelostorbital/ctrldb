@@ -74,8 +74,17 @@ func observeApplicationUser(ctx context.Context, admin *mongo.Database, expected
 }
 
 func parseApplicationUserState(raw bson.Raw, expected ApplicationUser, now time.Time) (ApplicationUserState, error) {
+	return parseApplicationUserStateWithCustom(raw, expected, now, func(value bson.RawValue) bool {
+		custom, err := subdocument(value, "ctrldbOperation")
+		return err == nil && len(custom) == 1 && textIs(custom["ctrldbOperation"], expected.OperationID)
+	})
+}
+
+// Only the separate retirement reader accepts the closed retirement metadata
+// shape. Ordinary provisioning and preparation reads retain their strict shape.
+func parseApplicationUserStateWithCustom(raw bson.Raw, expected ApplicationUser, now time.Time, customMatches func(bson.RawValue) bool) (ApplicationUserState, error) {
 	fail := func() (ApplicationUserState, error) { return ApplicationUserState{}, errApplicationAccess }
-	if !expected.valid() || now.IsZero() || now.Location() != time.UTC {
+	if !expected.valid() || now.IsZero() || now.Location() != time.UTC || customMatches == nil {
 		return fail()
 	}
 	fields, err := documentLimits(raw, "users ok $clusterTime operationTime", 256<<10, 1024)
@@ -114,8 +123,7 @@ func parseApplicationUserState(raw bson.Raw, expected ApplicationUser, now time.
 	if err != nil || len(mechanismList) != 1 || !textIs(mechanismList[0], "SCRAM-SHA-256") {
 		return fail()
 	}
-	custom, err := subdocument(fields["customData"], "ctrldbOperation")
-	if err != nil || len(custom) != 1 || !textIs(custom["ctrldbOperation"], expected.OperationID) {
+	if !customMatches(fields["customData"]) {
 		return fail()
 	}
 	if !emptyApplicationArray(fields["authenticationRestrictions"]) || !emptyApplicationArray(fields["inheritedAuthenticationRestrictions"]) {

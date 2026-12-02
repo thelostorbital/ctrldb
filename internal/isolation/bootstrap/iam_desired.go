@@ -3,6 +3,8 @@
 
 package bootstrap
 
+import "strconv"
+
 const (
 	iamCatalogVersion         = "ctrldb.ctrlboard.dev/iam-catalog/d159-v2"
 	iamRoleStageGA            = "GA"
@@ -95,10 +97,12 @@ func iamProjectBindings(desired HarnessDesiredState, principals IAMPrincipalSetD
 		{principals.TestWipe, desired.DestructiveRole},
 	}
 	firewall := func(name string) string { return iamComputeName(desired.Project, "global", "firewalls", name) }
+	// Resource names enter the CEL conditions only as quoted string literals.
+	quote := strconv.Quote
 	clauses := []struct{ title, expression string }{
-		{"instances", `resource.type == "compute.googleapis.com/Instance" && resource.name.startsWith("` + iamComputeName(desired.Project, "zones/"+desired.Zone, "instances", desired.NamePrefix) + `")`},
-		{"disks", `resource.type == "compute.googleapis.com/Disk" && (resource.name.startsWith("` + iamComputeName(desired.Project, "zones/"+desired.Zone, "disks", desired.NamePrefix) + `") || resource.name.startsWith("` + iamComputeName(desired.Project, "regions/"+desired.Region, "disks", desired.NamePrefix) + `"))`},
-		{"firewalls", `resource.type == "compute.googleapis.com/Firewall" && resource.name.startsWith("` + firewall(desired.NamePrefix) + `") && resource.name != "` + firewall(desired.IAPFirewall) + `" && resource.name != "` + firewall(desired.InternalFirewall) + `"`},
+		{"instances", `resource.type == "compute.googleapis.com/Instance" && resource.name.startsWith(` + quote(iamComputeName(desired.Project, "zones/"+desired.Zone, "instances", desired.NamePrefix)) + `)`},
+		{"disks", `resource.type == "compute.googleapis.com/Disk" && (resource.name.startsWith(` + quote(iamComputeName(desired.Project, "zones/"+desired.Zone, "disks", desired.NamePrefix)) + `) || resource.name.startsWith(` + quote(iamComputeName(desired.Project, "regions/"+desired.Region, "disks", desired.NamePrefix)) + `))`},
+		{"firewalls", `resource.type == "compute.googleapis.com/Firewall" && resource.name.startsWith(` + quote(firewall(desired.NamePrefix)) + `) && resource.name != ` + quote(firewall(desired.IAPFirewall)) + ` && resource.name != ` + quote(firewall(desired.InternalFirewall))},
 	}
 	result := make([]IAMBindingDesiredState, 0, 12)
 	for _, grant := range grants {

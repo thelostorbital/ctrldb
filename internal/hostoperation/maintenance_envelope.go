@@ -30,9 +30,7 @@ type MaintenanceEnvelope struct {
 // MaintenanceSigningBytes are domain separated so a signature for another
 // controller protocol cannot be replayed as a maintenance command.
 func MaintenanceSigningBytes(request []byte) []byte {
-	result := make([]byte, 0, len(maintenanceEnvelopeDomain)+len(request))
-	result = append(result, maintenanceEnvelopeDomain...)
-	return append(result, request...)
+	return append([]byte(maintenanceEnvelopeDomain), request...)
 }
 
 // VerifyMaintenanceEnvelope accepts only canonical, fresh request bytes signed

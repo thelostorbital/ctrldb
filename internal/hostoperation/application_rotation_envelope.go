@@ -28,9 +28,7 @@ type ApplicationRotationEnvelope struct {
 // ApplicationRotationSigningBytes are domain separated so a signature for another
 // controller protocol cannot be replayed as a rotation command.
 func ApplicationRotationSigningBytes(request []byte) []byte {
-	result := make([]byte, 0, len(applicationRotationEnvelopeDomain)+len(request))
-	result = append(result, applicationRotationEnvelopeDomain...)
-	return append(result, request...)
+	return append([]byte(applicationRotationEnvelopeDomain), request...)
 }
 
 // VerifyApplicationRotationEnvelope accepts only canonical, fresh request bytes signed

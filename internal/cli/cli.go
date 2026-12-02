@@ -23,7 +23,7 @@ import (
 )
 
 // Version is the build version string reported by `ctrldb version`.
-const Version = "0.1.1-dev"
+const Version = "0.1.1"
 
 // Exit codes are UX.md §10 command-mode parity.
 const (

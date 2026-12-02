@@ -6,7 +6,10 @@ establish live database acceptance.
 
 ## Development bundle
 
-Use the exact Go version declared in `go.mod`, Python 3, and Git:
+Use the exact Go version declared in `go.mod`, Python 3, and Git. The
+requested version must equal the one the source reports (`ctrldb version`), so
+development bundles are built only from development source, whose version ends
+in `-dev`:
 
 ```sh
 python3 scripts/package-release.py --version 0.1.1-dev --development \
@@ -280,8 +283,13 @@ Replacing the binary does not roll back anything in Google Cloud:
 Without `--development`, packaging requires a clean committed source tree, an
 exact match between the requested version and the binary's reported version,
 `--live-apply` and `--release-public-key`. The captured source must match that
-commit. Those checks deliberately reject the current development
-implementation (version `0.1.1-dev`) as a release candidate.
+commit. A development source (a `-dev` version) is never a release candidate.
+For 0.1.1:
+
+```sh
+python3 scripts/package-release.py --version 0.1.1 --live-apply \
+  --release-public-key release/ctrldb-release-public.pem --output dist/0.1.1
+```
 
 A successful candidate build is still unsigned and unpublished. A public release
 also requires completed acceptance checks, authenticated signatures, independently

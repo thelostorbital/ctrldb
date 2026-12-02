@@ -14,6 +14,7 @@ import (
 )
 
 func TestGoogleSubmittedNetworkOperationBrackets(t *testing.T) {
+	withoutIdentityReuse(t)
 	fixture, op, network := submittedNetworkFixture(t)
 	routes := strings.ReplaceAll(networkRoutesFixture(), "ctrldb-test-vpc", fixture.networkName)
 	routes = strings.ReplaceAll(routes, fixedClock().Format(time.RFC3339Nano), fixture.receivedAt.Add(-time.Second).Format(time.RFC3339Nano))

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -39,7 +40,7 @@ type networkCLIReader struct {
 func (r *networkCLIReader) ObserveNetworkReadiness(ctx context.Context, plan provision.Plan) (NetworkReadinessEvidence, error) {
 	r.calls++
 	deadline, ok := ctx.Deadline()
-	if !ok || time.Until(deadline) > 5*time.Minute {
+	if !ok || time.Until(deadline) > observation.MaxEvidenceLifetime {
 		return nil, errors.New("unbounded read")
 	}
 	if r.fault == "provider" {

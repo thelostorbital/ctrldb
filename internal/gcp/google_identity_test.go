@@ -331,9 +331,17 @@ func TestGoogleIdentitySnapshotPreservesEvidenceAndReuse(t *testing.T) {
 	if *counts != [3]int{1, 3, 3} {
 		t.Fatal("operation identity reuse changed")
 	}
+	// Fresh reads reuse an identity verified within identityReuseWindow
+	// (owner decision D7) and observe the provider again after it.
+	check(withFreshReads(context.Background()))
+	if *counts != [3]int{1, 3, 3} {
+		t.Fatal("fresh context re-read an identity verified within the reuse window")
+	}
+	past := c.clock().Add(identityReuseWindow)
+	c.clock = func() time.Time { return past }
 	check(withFreshReads(context.Background()))
 	if *counts != [3]int{1, 4, 4} {
-		t.Fatal("fresh context reused stale identity")
+		t.Fatal("fresh context reused an identity past the reuse window")
 	}
 	noteProviderMutation("iam")
 	check(context.Background())

@@ -16,6 +16,7 @@ import (
 )
 
 func TestGoogleInspectionLoginPreservesSigningAdmission(t *testing.T) {
+	withoutIdentityReuse(t)
 	fastGoogleContextQuota(t)
 	history, approval, now := hostInspectionHistoryFixture(t)
 	s := history.source

@@ -16,6 +16,7 @@ import (
 )
 
 func TestGoogleMaintenanceLoginPreservesSigningAdmission(t *testing.T) {
+	withoutIdentityReuse(t)
 	fastGoogleContextQuota(t)
 	basis, review, now := originalMaintenanceFixture(t)
 	reviewJSON := growthSourceJSON(t, review)

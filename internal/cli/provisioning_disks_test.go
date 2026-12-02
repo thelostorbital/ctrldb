@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"path/filepath"
 	"testing"
@@ -42,7 +43,7 @@ func (r *diskCLIReader) ObserveDiskReadiness(ctx context.Context, plan provision
 		r.cancel()
 	}
 	deadline, ok := ctx.Deadline()
-	if !ok || time.Until(deadline) > 5*time.Minute {
+	if !ok || time.Until(deadline) > observation.MaxEvidenceLifetime {
 		return nil, errors.New("unbounded read")
 	}
 	if r.fault == "provider" && id == "data-disk" {

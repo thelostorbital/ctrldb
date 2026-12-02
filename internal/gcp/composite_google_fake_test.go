@@ -696,3 +696,11 @@ func setProviderLatency(t *testing.T, d time.Duration) {
 	saved := providerLatencyNanos.Swap(int64(d))
 	t.Cleanup(func() { providerLatencyNanos.Store(saved) })
 }
+
+// withoutIdentityReuse makes every identity bracket observe the provider for
+// one test of the brackets themselves.
+func withoutIdentityReuse(t *testing.T) {
+	t.Helper()
+	identityReuseDisabled.Store(true)
+	t.Cleanup(func() { identityReuseDisabled.Store(false) })
+}

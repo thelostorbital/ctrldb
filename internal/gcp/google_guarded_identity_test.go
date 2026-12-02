@@ -104,6 +104,7 @@ func TestGoogleGuardedIdentityPreservesEvidenceAndRejections(t *testing.T) {
 }
 
 func TestGoogleGuardedIdentityReuseFreshnessAndEnvelope(t *testing.T) {
+	withoutIdentityReuse(t)
 	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _ := googleSnapshotClientFixture(t, r)
 	guard := deletionGuardFixture(t)

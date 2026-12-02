@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 	"github.com/thelostorbital/ctrldb/internal/retention"
 )
@@ -50,7 +51,7 @@ func TestRetentionReportBindsCostUsageAndPolicy(t *testing.T) {
 				wrong := amount + 1
 				copy.Buckets[0].ForecastMicros = &wrong
 			case "expiry":
-				copy.ValidUntil = at.Add(10 * time.Minute)
+				copy.ValidUntil = at.Add(observation.MaxEvidenceLifetime + time.Minute)
 			case "negative":
 				copy.Buckets[0].LiveBytes = -1
 			case "overflow":

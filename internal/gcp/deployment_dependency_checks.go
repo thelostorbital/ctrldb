@@ -172,8 +172,16 @@ func (c *ReadClient) reuseIdentities() {
 // calls). Identity, IAM and transfer mutations still invalidate it at once.
 const identityReuseWindow = 30 * time.Second
 
+// identityReuseDisabled lets tests of the identity brackets themselves observe
+// every bracket; production never sets it.
+var identityReuseDisabled atomic.Bool
+
 func (c *ReadClient) identitySnapshot(ctx context.Context, target sdkIdentitySnapshotTarget) (runner.Result, error) {
-	return c.reusedReadWithin(ctx, "identity", target, identityKinds, 0, identityReuseWindow, func() (runner.Result, error) {
+	window := identityReuseWindow
+	if identityReuseDisabled.Load() {
+		window = 0
+	}
+	return c.reusedReadWithin(ctx, "identity", target, identityKinds, 0, window, func() (runner.Result, error) {
 		return c.googleIdentitySnapshot(ctx, target)
 	})
 }

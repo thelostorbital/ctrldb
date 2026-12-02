@@ -62,7 +62,9 @@ func newGoogleIdentityReader(filename string) *googleIdentityReader {
 		IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: 10 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second, MaxResponseHeaderBytes: googleIdentityLimit,
 	}
-	return &googleIdentityReader{filename: filename, base: transport, closeIdle: transport.CloseIdleConnections}
+	// Every official client built on this reader sends through the trace
+	// transport, which records nothing unless the operator enabled the trace.
+	return &googleIdentityReader{filename: filename, base: providerTraceHTTP{base: transport}, closeIdle: transport.CloseIdleConnections}
 }
 
 func googleIdentityFailure(kind ReadFailureKind) error {

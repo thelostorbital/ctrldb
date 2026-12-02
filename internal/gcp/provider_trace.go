@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,8 @@ import (
 // Output bytes are kept only for compute CLI reads and the subnet permission
 // program, which return resource metadata or IAM decisions; every other call
 // keeps only the output digest and length. The account is replaced everywhere.
+// Every HTTP request of an official Google client also gets one "google-http"
+// record (provider_trace_http.go).
 var providerTrace struct {
 	mu   sync.Mutex
 	path string
@@ -121,6 +124,7 @@ func traceProvider(arguments []string, mutation, path string, startedAt time.Tim
 		Command: command, ExitCode: result.ExitCode, StdoutSHA256: hex.EncodeToString(sum[:]), StdoutBytes: len(result.Stdout)}
 	var failure *processFailure
 	var readFailure *ReadError
+	var httpStatus providerHTTPStatusError
 	if errors.As(err, &failure) {
 		record.Failure = providerTraceFailures[failure.kind]
 	} else if errors.Is(err, context.Canceled) {
@@ -129,6 +133,8 @@ func traceProvider(arguments []string, mutation, path string, startedAt time.Tim
 		record.Failure = "timeout"
 	} else if errors.As(err, &readFailure) {
 		record.Failure = string(readFailure.Kind())
+	} else if errors.As(err, &httpStatus) {
+		record.Failure = "http-" + strconv.Itoa(int(httpStatus))
 	} else if err != nil {
 		record.Failure = "other"
 	}

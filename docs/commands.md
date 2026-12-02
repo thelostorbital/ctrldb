@@ -701,14 +701,19 @@ stops any local `gcloud` process it started.
 With `CTRLDB_PROVIDER_TRACE=<new file>` set, each traced call (listed below)
 appends one JSON line to that file (created with mode 0600 when absent; an
 existing file must be a private regular file, not a symlink, and is appended to
-so plan, cost, approval and apply share it): command, path (`process` or
-`google-client`), start time, duration, exit status, failure kind, redacted
-stderr and the output digest and length. Only the local `gcloud info` pin checks
-of commands that open an IAP tunnel and the official-client region, zone,
-machine-type and enabled-service reads are traced; other API calls and the IAP
-tunnel write no trace line. Output bytes are kept only for the region, zone and
-machine-type reads. The account is replaced with `<account>`. The trace is
-forensic only and never changes a call's outcome.
+so plan, cost, approval and apply share it): command, path, start time,
+duration, exit status, failure kind, redacted stderr and the output digest and
+length. Every HTTP request an official Google client sends writes one
+`google-http` line: method, host and path (a path segment naming a person or
+service account becomes `<principal>`), query parameter names without their
+values, the HTTP status as the exit status (`-1` when no response arrived) and
+the failure kind (`http-<status>`, `canceled`, `timeout` or `other`); request
+and response bodies are never recorded. The region, zone, machine-type and
+enabled-service reads also write one logical `google-client` line per read,
+keeping the output bytes of the first three, and the local `gcloud info` pin
+checks write `process` lines. The IAP tunnel writes no trace line. The account
+is replaced with `<account>`. The trace is forensic only and never changes a
+call's outcome.
 
 Bucket inventory includes the provider generation as an exact decimal
 `immutableId`. A same-name bucket with a different generation changes the

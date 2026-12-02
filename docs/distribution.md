@@ -175,7 +175,8 @@ Known limitations:
 - When Google requires you to sign in again, the ADC refresh or the tunnel fails
   and the command stops; it does not prompt. See
   [operator sign-in expiry](incident-recovery.md#operator-sign-in-expires-during-an-operation).
-- `CTRLDB_PROVIDER_TRACE` does not record every call; see
+- `CTRLDB_PROVIDER_TRACE` records every official-client HTTP request without
+  bodies, but not the IAP tunnel's traffic; see
   [harness inspection](commands.md#inspect-a-disposable-harness).
 
 ## Sign and assemble a release

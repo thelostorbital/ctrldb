@@ -106,9 +106,12 @@ func TestHostSessionAdmissionRefreshFailureClearsSnapshot(t *testing.T) {
 			if !s.failed || !s.until.IsZero() || s.budget != "" || len(s.issued) != 0 {
 				t.Fatal("failed renewal retained admission or issued protection")
 			}
-			want := "renewal-canceled"
-			if fault == "read-failure" {
+			want := "renewal-deadline"
+			switch fault {
+			case "read-failure":
 				want = "renewal-revalidation"
+			case "cancellation":
+				want = "renewal-canceled"
 			}
 			if s.admissionFailure != want {
 				t.Fatalf("renewal diagnostic=%q want=%q", s.admissionFailure, want)

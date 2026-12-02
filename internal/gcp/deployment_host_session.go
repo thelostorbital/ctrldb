@@ -216,6 +216,9 @@ func (s *deploymentHostSession) refresh(ctx context.Context) error {
 	if err != nil || ctx.Err() != nil || s.failed || !s.access.p.owner.store.read.clock().UTC().Before(until) {
 		if s.admissionFailure == "" {
 			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				// The refresh outlasted the snapshot it was renewing.
+				s.admissionFailure = "renewal-deadline"
 			case ctx.Err() != nil:
 				s.admissionFailure = "renewal-canceled"
 			case err != nil:

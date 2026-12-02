@@ -17,7 +17,9 @@ errors, remote stderr, credentials or peer-controlled text:
   such as `ownership-observation`, `provider-revalidation`, `provider-expiry`,
   `ownership-expiry` or `record-integrity`.
 - `ProviderAdmissionFailure`: the admission collector's failure stage:
-  `renewal-revalidation`, `renewal-canceled`, `renewal-session-state` or
+  `renewal-revalidation`, `renewal-deadline` (the refresh outlasted the
+  snapshot it was renewing), `renewal-canceled` (the session failed or the
+  operator cancelled while a refresh ran), `renewal-session-state` or
   `renewal-expiry`.
 - `ProtectionObservationFailure`: the most recent unsuccessful storage
   observation, identified as `storage-request`, `storage-access`,

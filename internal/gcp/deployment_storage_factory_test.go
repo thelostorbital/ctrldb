@@ -767,6 +767,11 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 							} else if parseErr != nil || current.AcquisitionID != evidence.Record().AcquisitionID || !recorded.ObservedAt.After(evidence.ObservedAt()) {
 								t.Fatal("admission recorded ownership other than a newer proof of the same acquisition", parseErr)
 							}
+							// At live latency the admission above can outlast the caller's
+							// two-minute proof; each check starts from a current one.
+							if evidence, err = binding.Observe(context.Background()); err != nil {
+								t.Fatal("policy ownership", err)
+							}
 							var admissionStage string
 							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, evidence, -1, func(stage string) { admissionStage = stage }); err == nil || admissionStage != "cost ceiling" {
 								t.Fatal("unapproved seed estimate admitted or diagnostic lost", admissionStage)

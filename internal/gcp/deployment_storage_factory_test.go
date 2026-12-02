@@ -747,8 +747,26 @@ func runApprovedStorageFactoryWithNetwork(t *testing.T, artifacts *deploymentHos
 								ReviewSHA256, OwnershipSHA256 string
 								Ownership                     json.RawMessage
 							}
-							if len(admission) > 128<<10 || json.Unmarshal(admission, &saved) != nil || saved.ReviewSHA256 != backupHash(value.gate.journal.records["review"].data) || saved.OwnershipSHA256 != evidence.SHA256() || !bytes.Equal(saved.Ownership, evidence.JSON()) {
+							if len(admission) > 128<<10 || json.Unmarshal(admission, &saved) != nil || saved.ReviewSHA256 != backupHash(value.gate.journal.records["review"].data) || saved.OwnershipSHA256 != backupHash(saved.Ownership) {
 								t.Fatal("admission lost durable review or original ownership evidence")
+							}
+							// Admission records the current observation it took after the
+							// custody refresh: the caller's proof, or (at live latency) a
+							// newer verified renewal of the same acquisition.
+							var recorded struct {
+								Record     json.RawMessage `json:"record"`
+								ObservedAt time.Time       `json:"observedAt"`
+							}
+							current, parseErr := control.ParseLockRecordV2(nil)
+							if json.Unmarshal(saved.Ownership, &recorded) == nil {
+								current, parseErr = control.ParseLockRecordV2(recorded.Record)
+							}
+							if saved.OwnershipSHA256 == evidence.SHA256() {
+								if !bytes.Equal(saved.Ownership, evidence.JSON()) {
+									t.Fatal("admission changed the caller's ownership evidence")
+								}
+							} else if parseErr != nil || current.AcquisitionID != evidence.Record().AcquisitionID || !recorded.ObservedAt.After(evidence.ObservedAt()) {
+								t.Fatal("admission recorded ownership other than a newer proof of the same acquisition", parseErr)
 							}
 							var admissionStage string
 							if _, _, err := ownership.RevalidatePolicySeeds(context.Background(), a, evidence, -1, func(stage string) { admissionStage = stage }); err == nil || admissionStage != "cost ceiling" {

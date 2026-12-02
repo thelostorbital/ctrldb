@@ -142,10 +142,9 @@ func (p *approvedPrivateNetwork) readOriginalHostRole(ctx context.Context, commo
 
 // identityReuse memoizes successful identity snapshots (account, project,
 // project number and, when guarded, the deletion guard) of one long
-// operation, and other reusable reads, under the same rules as dependency
-// checks: before no later provider mutation of the read's kinds, and within
-// the read's lifetime; under fresh reads only within freshLifetime (identity
-// snapshots: identityReuseWindow).
+// operation, under the same rules as dependency checks: within the evidence
+// lifetime and before no later provider mutation of this process. The identity
+// reader separately reuses a verified identity for up to identityReuseWindow.
 type identityReuse struct {
 	mu      sync.Mutex
 	entries map[string]identitySnapshotEntry
@@ -165,23 +164,8 @@ func (c *ReadClient) reuseIdentities() {
 	}
 }
 
-// identityReuseWindow bounds how long one verified identity snapshot (account,
-// configuration and project number) serves later reads of the same operation,
-// including reads that otherwise observe the provider afresh (owner decision
-// D7, 3 Dec 2026: per-read identity checks were about two thirds of live
-// calls). Identity, IAM and transfer mutations still invalidate it at once.
-const identityReuseWindow = 30 * time.Second
-
-// identityReuseDisabled lets tests of the identity brackets themselves observe
-// every bracket; production never sets it.
-var identityReuseDisabled atomic.Bool
-
 func (c *ReadClient) identitySnapshot(ctx context.Context, target sdkIdentitySnapshotTarget) (runner.Result, error) {
-	window := identityReuseWindow
-	if identityReuseDisabled.Load() {
-		window = 0
-	}
-	return c.reusedReadWithin(ctx, "identity", target, identityKinds, 0, window, func() (runner.Result, error) {
+	return c.reusedRead(ctx, "identity", target, identityKinds, func() (runner.Result, error) {
 		return c.googleIdentitySnapshot(ctx, target)
 	})
 }
@@ -205,12 +189,6 @@ func withFreshReads(ctx context.Context) context.Context {
 // reusedReadFor is reusedRead with an optional lifetime (0: the whole
 // operation, until a relevant mutation).
 func (c *ReadClient) reusedReadFor(ctx context.Context, family string, target any, kinds []string, lifetime time.Duration, run func() (runner.Result, error)) (runner.Result, error) {
-	return c.reusedReadWithin(ctx, family, target, kinds, lifetime, 0, run)
-}
-
-// reusedReadWithin is reusedReadFor; under withFreshReads it still reuses a
-// result younger than freshLifetime (0: never).
-func (c *ReadClient) reusedReadWithin(ctx context.Context, family string, target any, kinds []string, lifetime, freshLifetime time.Duration, run func() (runner.Result, error)) (runner.Result, error) {
 	reuse := c.identities
 	if reuse == nil {
 		return run()
@@ -230,7 +208,7 @@ func (c *ReadClient) reusedReadWithin(ctx context.Context, family string, target
 	reuse.mu.Lock()
 	cached, ok := reuse.entries[key]
 	reuse.mu.Unlock()
-	if ok && cached.mutations == mutations && !started.Before(cached.at) && (lifetime == 0 || started.Sub(cached.at) < lifetime) && ctx != nil && ctx.Err() == nil && (ctx.Value(freshReadsKey{}) == nil || started.Sub(cached.at) < freshLifetime) {
+	if ok && cached.mutations == mutations && !started.Before(cached.at) && (lifetime == 0 || started.Sub(cached.at) < lifetime) && ctx != nil && ctx.Err() == nil && ctx.Value(freshReadsKey{}) == nil {
 		result := cached.result
 		result.Stdout = bytes.Clone(result.Stdout)
 		return result, nil

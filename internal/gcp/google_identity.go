@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cloud.google.com/go/auth"
@@ -55,6 +56,16 @@ type googleIdentityReader struct {
 type googleIdentityTarget struct {
 	Account, Project, ProjectNumber string
 }
+
+// identityReuseWindow bounds how long the reader serves an identity it
+// verified for the same target and credential object (owner decision D7,
+// 3 Dec 2026: per-read identity checks were about two thirds of live calls).
+// Identity, IAM and transfer mutations of this process invalidate it at once.
+const identityReuseWindow = 30 * time.Second
+
+// identityReuseDisabled makes every identity read observe the provider; gcp
+// test fixtures of the identity brackets set it, production never does.
+var identityReuseDisabled atomic.Bool
 
 type googleVerifiedIdentity struct {
 	creds     *auth.Credentials

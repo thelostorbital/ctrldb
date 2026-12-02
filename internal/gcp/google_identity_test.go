@@ -310,7 +310,6 @@ func TestGoogleIdentityOfficialClientsOverHTTPS(t *testing.T) {
 }
 
 func TestGoogleIdentitySnapshotPreservesEvidenceAndReuse(t *testing.T) {
-	withIdentityReuse(t)
 	r, counts := identityReaderFixture(t, identityUserFixture, identityProjectFixture, 200)
 	c, _ := googleSnapshotClientFixture(t, r)
 	common := commandContext{account: "operator@example.com", project: "example-project", projectNumber: "123456789"}
@@ -332,17 +331,9 @@ func TestGoogleIdentitySnapshotPreservesEvidenceAndReuse(t *testing.T) {
 	if *counts != [3]int{1, 3, 3} {
 		t.Fatal("operation identity reuse changed")
 	}
-	// Fresh reads reuse an identity verified within identityReuseWindow
-	// (owner decision D7) and observe the provider again after it.
-	check(withFreshReads(context.Background()))
-	if *counts != [3]int{1, 3, 3} {
-		t.Fatal("fresh context re-read an identity verified within the reuse window")
-	}
-	past := c.clock().Add(identityReuseWindow)
-	c.clock = func() time.Time { return past }
 	check(withFreshReads(context.Background()))
 	if *counts != [3]int{1, 4, 4} {
-		t.Fatal("fresh context reused an identity past the reuse window")
+		t.Fatal("fresh context reused stale identity")
 	}
 	noteProviderMutation("iam")
 	check(context.Background())

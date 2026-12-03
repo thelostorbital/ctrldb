@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func diskGrowthReviewFixture(t *testing.T) DiskGrowthReview {
@@ -109,8 +111,10 @@ func TestDiskGrowthReviewBindsExpansionAndRejectsUnsafeProposals(t *testing.T) {
 			v.Cost.IncrementMonthlyMicros = 0
 			v.Cost.TotalMonthlyMicros = v.Cost.CurrentMonthlyMicros
 		},
-		"expired quote":    func(v *DiskGrowthReview) { v.Cost.ValidUntil = v.ValidUntil.Add(-time.Second) },
-		"stale quote":      func(v *DiskGrowthReview) { v.Cost.ObservedAt = v.CreatedAt.Add(-6 * time.Minute) },
+		"expired quote": func(v *DiskGrowthReview) { v.Cost.ValidUntil = v.ValidUntil.Add(-time.Second) },
+		"stale quote": func(v *DiskGrowthReview) {
+			v.Cost.ObservedAt = v.CreatedAt.Add(-observation.MaxEvidenceLifetime - time.Minute)
+		},
 		"future quote":     func(v *DiskGrowthReview) { v.Cost.ObservedAt = v.CreatedAt.Add(time.Second) },
 		"missing forecast": func(v *DiskGrowthReview) { v.Cost.CurrentForecastSHA256 = "" },
 	} {

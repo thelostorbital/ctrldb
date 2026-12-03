@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
@@ -25,7 +26,7 @@ func observeOriginalVMMaintenanceProviderBoundary(ctx context.Context, h *origin
 	fail := func() (vmmaintenance.ProviderBoundary, error) {
 		return vmmaintenance.ProviderBoundary{}, errVMMaintenanceAdmission
 	}
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute || reads.cost == nil || reads.recovery == nil || reads.compute == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || reads.cost == nil || reads.recovery == nil || reads.compute == nil {
 		return fail()
 	}
 	started := clock().UTC()

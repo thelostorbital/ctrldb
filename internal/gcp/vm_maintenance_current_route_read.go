@@ -15,6 +15,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/host"
 	"github.com/thelostorbital/ctrldb/internal/hostmongo"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 var errVMMaintenanceCurrentRouteRead = errors.New("VM maintenance current home and DR route is unavailable or changed")
@@ -62,7 +63,7 @@ func observeOriginalVMMaintenanceCurrentRoute(ctx context.Context, h *originalVM
 	fail := func() (CurrentVMMaintenanceRouteObservation, error) {
 		return CurrentVMMaintenanceRouteObservation{}, errVMMaintenanceCurrentRouteRead
 	}
-	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute ||
+	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime ||
 		read.homeStorage == nil || read.homeMetadata == nil || read.drStorage == nil || read.drMetadata == nil {
 		return fail()
 	}

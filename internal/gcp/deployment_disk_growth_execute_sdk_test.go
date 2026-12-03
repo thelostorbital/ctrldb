@@ -22,6 +22,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -175,7 +176,8 @@ func runGrowthCompleteSDK(t *testing.T, fault string) {
 	f := growthReviewFixture(t)
 	c, path := growthControllerStorageSDK(t, f)
 	c.clock = time.Now
-	c.evidenceTTL = 5 * time.Minute
+	// The production client's evidence lifetime.
+	c.evidenceTTL = observation.MaxEvidenceLifetime
 	workloadUsage := growthControllerCostSDK(t, f, path)
 	growthControllerRecoverySDK(t, f, path)
 	growthControllerProtectionSDK(t, f, path)

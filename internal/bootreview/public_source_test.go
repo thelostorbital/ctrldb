@@ -7,17 +7,26 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func TestPublicSourceReviewBindsEveryScopeAndNestedWindow(t *testing.T) {
 	image, r, now := imageFixture(t)
 	imageRaw, _ := json.Marshal(image)
 	policy := TrustedImagePolicyDocument{"TrustedImagePolicyV1", r.Account, r.Project, r.ImageProject, now, now.Add(30 * time.Second), json.RawMessage(`{"constraint":"constraints/compute.trustedImageProjects","listPolicy":{"allValues":"ALLOW"}}`)}
-	for _, fault := range []string{"valid", "account", "project", "publisher", "family", "image mismatch", "policy account", "policy project", "policy publisher", "policy expiry", "source expiry", "source before children", "future", "denied", "duplicate policy", "unknown policy", "unknown root", "duplicate root"} {
+	for _, fault := range []string{"valid", "full lifetime", "long window", "account", "project", "publisher", "family", "image mismatch", "policy account", "policy project", "policy publisher", "policy expiry", "source expiry", "source before children", "future", "denied", "duplicate policy", "unknown policy", "unknown root", "duplicate root"} {
 		t.Run(fault, func(t *testing.T) {
 			p := policy
 			d := PublicBootSourceDocument{"PublicBootSourceV1", r.Account, r.Project, r.ImageProject, r.Family, imageRaw, nil, now, now.Add(20 * time.Second)}
 			switch fault {
+			case "full lifetime":
+				// Production observes for observation.MaxEvidenceLifetime.
+				p.ValidUntil = now.Add(observation.MaxEvidenceLifetime)
+				d.ValidUntil = p.ValidUntil
+			case "long window":
+				p.ValidUntil = now.Add(observation.MaxEvidenceLifetime + time.Nanosecond)
+				d.ValidUntil = p.ValidUntil
 			case "account":
 				d.Account = "other@example.test"
 			case "project":
@@ -58,7 +67,7 @@ func TestPublicSourceReviewBindsEveryScopeAndNestedWindow(t *testing.T) {
 				raw = []byte(strings.Replace(string(raw), `"Schema":"PublicBootSourceV1"`, `"Schema":"PublicBootSourceV1","Schema":"PublicBootSourceV1"`, 1))
 			}
 			until, err := InspectPublicSource(raw, r, imageRaw, now)
-			if fault == "valid" {
+			if fault == "valid" || fault == "full lifetime" {
 				if err != nil || !until.Equal(d.ValidUntil) {
 					t.Fatal("valid source review refused", err)
 				}

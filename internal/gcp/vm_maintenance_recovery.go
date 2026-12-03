@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 var errVMMaintenanceRecovery = errors.New("VM maintenance requires fresh availability and protection of the rehearsed recovery route")
@@ -74,7 +76,7 @@ func observeOriginalVMMaintenanceRecovery(ctx context.Context, h *originalVMMain
 	fail := func() (originalVMMaintenanceRecovery, error) {
 		return originalVMMaintenanceRecovery{}, errVMMaintenanceRecovery
 	}
-	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute || read.protection == nil || read.availability == nil || read.drStorage == nil || read.drMetadata == nil {
+	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || read.protection == nil || read.availability == nil || read.drStorage == nil || read.drMetadata == nil {
 		return fail()
 	}
 	started := clock().UTC()

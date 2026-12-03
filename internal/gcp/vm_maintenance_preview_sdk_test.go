@@ -22,6 +22,7 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -204,7 +205,8 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 	f := growthReviewFixtureInputs{basis: b, now: now, month: original.Cost.Month}
 	c, path := growthControllerStorageSDK(t, f)
 	c.clock = maintenanceSDKDiagnosticClock(t)
-	c.evidenceTTL = 5 * time.Minute
+	// The production client's evidence lifetime.
+	c.evidenceTTL = observation.MaxEvidenceLifetime
 	workload := growthControllerCostSDK(t, f, path)
 	growthControllerProtectionSDK(t, f, path)
 	growthControllerCapacitySDK(t, f, path)

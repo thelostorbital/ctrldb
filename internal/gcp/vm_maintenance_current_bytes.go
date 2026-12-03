@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostoperation"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
@@ -129,7 +130,7 @@ func (c *ReadClient) VerifyClaimedOriginalVMMaintenanceRouteBytes(ctx context.Co
 	fail := func() (OriginalVMMaintenanceRouteBytes, error) {
 		return OriginalVMMaintenanceRouteBytes{}, errVMMaintenanceCurrentBytes
 	}
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > 5*time.Minute ||
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > observation.MaxEvidenceLifetime ||
 		ctx == nil || ctx.Err() != nil || maxBytes <= 0 || maxBytes > 1<<40 ||
 		!accountPattern.MatchString(o.Account) || !runProjectPattern.MatchString(o.Project) {
 		return fail()
@@ -151,7 +152,7 @@ func (c *ReadClient) verifyOriginalVMMaintenanceRouteBytes(ctx context.Context, 
 	fail := func() (OriginalVMMaintenanceRouteBytes, error) {
 		return OriginalVMMaintenanceRouteBytes{}, errVMMaintenanceCurrentBytes
 	}
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > 5*time.Minute ||
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > observation.MaxEvidenceLifetime ||
 		ctx == nil || ctx.Err() != nil || h == nil || maxBytes <= 0 || maxBytes > 1<<40 {
 		return fail()
 	}

@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 type TrustedImagePolicyDocument struct {
@@ -20,7 +22,7 @@ type PublicBootSourceDocument struct {
 }
 
 func reviewWindow(start, end, at time.Time) bool {
-	return !start.IsZero() && start.Location() == time.UTC && end.Location() == time.UTC && end.After(start) && end.Sub(start) <= 5*time.Minute && !at.Before(start) && at.Before(end)
+	return !start.IsZero() && start.Location() == time.UTC && end.Location() == time.UTC && end.After(start) && end.Sub(start) <= observation.MaxEvidenceLifetime && !at.Before(start) && at.Before(end)
 }
 
 // InspectPublicSource checks saved review data, never live truth or authority.

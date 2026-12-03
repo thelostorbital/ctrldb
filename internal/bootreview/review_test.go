@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func imageFixture(t *testing.T) (ImageDocument, ImageRequest, time.Time) {
@@ -37,6 +39,13 @@ func TestSavedImageRejectsMalformedAndChangedIncarnations(t *testing.T) {
 	if until, err := InspectImage(encode(doc), r, now); err != nil || !until.Equal(doc.ValidUntil) {
 		t.Fatal("valid review rejected", err)
 	}
+	// The planner pins the image for the client's evidence lifetime, which is
+	// observation.MaxEvidenceLifetime in production; that window is admitted.
+	full := doc
+	full.ValidUntil = now.Add(observation.MaxEvidenceLifetime)
+	if until, err := InspectImage(encode(full), r, now); err != nil || !until.Equal(full.ValidUntil) {
+		t.Fatal("review for the full evidence lifetime rejected", err)
+	}
 	for _, fault := range []string{"duplicate", "unknown", "case", "zero-id", "overflow-id", "padded-size", "large-size", "foreign-link", "deprecated", "future-image", "missing-uefi", "duplicate-feature", "nested-unknown", "expired", "clock-regression", "long-window", "foreign-project"} {
 		t.Run(fault, func(t *testing.T) {
 			d := doc
@@ -59,7 +68,7 @@ func TestSavedImageRejectsMalformedAndChangedIncarnations(t *testing.T) {
 			case "clock-regression":
 				at = now.Add(-time.Nanosecond)
 			case "long-window":
-				d.ValidUntil = now.Add(5*time.Minute + time.Nanosecond)
+				d.ValidUntil = now.Add(observation.MaxEvidenceLifetime + time.Nanosecond)
 			case "foreign-project":
 				d.ImageProject = "foreign-project"
 			default:

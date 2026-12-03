@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func TestOriginalVMMaintenanceCostKeepsAllModeledChargesExceptOriginalCompute(t *testing.T) {
@@ -134,7 +136,7 @@ func TestOriginalVMMaintenanceCostKeepsAllModeledChargesExceptOriginalCompute(t 
 				candidate.infrastructure = append([]InfrastructureCost(nil), candidate.infrastructure...)
 				candidate.infrastructure[0].micros++
 			case "stale":
-				at = now.Add(5*time.Minute + time.Nanosecond)
+				at = now.Add(observation.MaxEvidenceLifetime + time.Nanosecond)
 			case "expired":
 				at = candidate.validUntil
 			}

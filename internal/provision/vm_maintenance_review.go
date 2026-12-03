@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/hostvolume"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
 )
 
@@ -160,7 +161,7 @@ func validVMMaintenanceCost(c VMMaintenanceCost, created, until time.Time) bool 
 		return false
 	}
 	end := c.Month.AddDate(0, 1, 0)
-	return !created.Before(c.Month) && created.Before(end) && !until.After(end) && c.Seconds == int64(end.Sub(c.Month)/time.Second) && c.RunningMonthlyMicros >= 0 && c.RetainedMonthlyMicros >= 0 && c.RetainedMonthlyMicros <= c.RunningMonthlyMicros && teardownSHA256.MatchString(c.RunningForecastSHA256) && teardownSHA256.MatchString(c.RetainedForecastSHA256) && growthUTC(c.ObservedAt) && growthUTC(c.ValidUntil) && !created.Before(c.ObservedAt) && created.Sub(c.ObservedAt) <= 5*time.Minute && !c.ValidUntil.Before(until) && c.ValidUntil.Sub(c.ObservedAt) <= VMMaintenanceReviewValidity
+	return !created.Before(c.Month) && created.Before(end) && !until.After(end) && c.Seconds == int64(end.Sub(c.Month)/time.Second) && c.RunningMonthlyMicros >= 0 && c.RetainedMonthlyMicros >= 0 && c.RetainedMonthlyMicros <= c.RunningMonthlyMicros && teardownSHA256.MatchString(c.RunningForecastSHA256) && teardownSHA256.MatchString(c.RetainedForecastSHA256) && growthUTC(c.ObservedAt) && growthUTC(c.ValidUntil) && !created.Before(c.ObservedAt) && created.Sub(c.ObservedAt) <= observation.MaxEvidenceLifetime && !c.ValidUntil.Before(until) && c.ValidUntil.Sub(c.ObservedAt) <= VMMaintenanceReviewValidity
 }
 
 func (r VMMaintenanceReview) ValidAt(at time.Time) bool {

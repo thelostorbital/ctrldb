@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func vmMaintenanceReviewFixture(t *testing.T) VMMaintenanceReview {
@@ -156,7 +158,9 @@ func TestVMMaintenanceReviewRefusesUnsafeScopeAndConsent(t *testing.T) {
 		"wrong retained bill":  func(r *VMMaintenanceReview) { r.Cost.RetainedMonthlyMicros = r.Cost.RunningMonthlyMicros + 1 },
 		"month":                func(r *VMMaintenanceReview) { r.Cost.Seconds++ },
 		"expired quote":        func(r *VMMaintenanceReview) { r.Cost.ValidUntil = r.ValidUntil.Add(-time.Second) },
-		"stale quote":          func(r *VMMaintenanceReview) { r.Cost.ObservedAt = r.CreatedAt.Add(-6 * time.Minute) },
+		"stale quote": func(r *VMMaintenanceReview) {
+			r.Cost.ObservedAt = r.CreatedAt.Add(-observation.MaxEvidenceLifetime - time.Minute)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := vmMaintenanceReviewFixture(t)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 type growthExecutionReads struct {
@@ -23,7 +24,7 @@ type growthExecutionReads struct {
 // Continuous ownership and final cloud capacity are enforced by the journal.
 func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, clock func() time.Time, ttl time.Duration, read growthExecutionReads) ([]byte, time.Time, error) {
 	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errDiskResize }
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute || read.cloud == nil || read.guest == nil || read.quiescence == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || read.cloud == nil || read.guest == nil || read.quiescence == nil {
 		return fail()
 	}
 	started := clock().UTC()
@@ -90,7 +91,7 @@ type diskGrowthExecutionGate struct {
 // Access must come from the controller's journaled certificate stage. This
 // capability is process-local and cannot be reconstructed from receipt JSON.
 func newDiskGrowthExecutionGate(c *ReadClient, b *diskGrowthBasis, a control.DeploymentApproval, monthly, increment []byte, credential diskGrowthCredential) (*diskGrowthExecutionGate, error) {
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > 5*time.Minute {
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > observation.MaxEvidenceLifetime {
 		return nil, errDiskResize
 	}
 	now := c.clock().UTC()

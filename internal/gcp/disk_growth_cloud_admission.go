@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/thelostorbital/ctrldb/internal/control"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -73,7 +74,7 @@ func approvedGrowthWorkload(b *diskGrowthBasis, a control.DeploymentApproval, mo
 // capacity checks. Forecast assumptions do not guarantee future bills.
 func observeDiskGrowthCloudAdmission(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, savedMonthly, savedIncrement []byte, clock func() time.Time, ttl time.Duration, read growthPreviewReads, permission func(context.Context) (diskGrowthPermission, error)) (diskGrowthCloudAdmission, error) {
 	fail := func() (diskGrowthCloudAdmission, error) { return diskGrowthCloudAdmission{}, errDiskResize }
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute || permission == nil || read.monthly == nil || read.protection == nil || read.availability == nil || read.capacity == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || permission == nil || read.monthly == nil || read.protection == nil || read.availability == nil || read.capacity == nil {
 		return fail()
 	}
 	started := clock().UTC()

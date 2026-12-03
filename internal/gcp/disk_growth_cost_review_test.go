@@ -5,6 +5,7 @@ package gcp
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"testing"
 	"time"
@@ -76,7 +77,7 @@ func TestDiskGrowthCostReviewBindsReceiptsCeilingAndFreshness(t *testing.T) {
 			case "new size":
 				newSize++
 			case "stale":
-				at = now.Add(5*time.Minute + time.Nanosecond)
+				at = now.Add(observation.MaxEvidenceLifetime + time.Nanosecond)
 			case "future":
 				at = now.Add(-time.Nanosecond)
 			case "expiry":

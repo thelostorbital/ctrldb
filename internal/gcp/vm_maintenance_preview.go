@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 )
 
@@ -113,7 +114,7 @@ func observeOriginalVMMaintenancePreview(ctx context.Context, b *diskGrowthBasis
 	fail := func() (OriginalVMMaintenancePreview, error) {
 		return OriginalVMMaintenancePreview{}, errVMMaintenancePreview
 	}
-	if ctx == nil || ctx.Err() != nil || b == nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute ||
+	if ctx == nil || ctx.Err() != nil || b == nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime ||
 		reads.recovery == nil || reads.compute == nil || reads.quiescence == nil {
 		return fail()
 	}

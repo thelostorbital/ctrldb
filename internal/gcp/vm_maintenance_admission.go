@@ -12,6 +12,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 var errVMMaintenanceAdmission = errors.New("original VM maintenance needs fresh approved cost, recovery, protected compute and authenticated backup ledger")
@@ -37,7 +38,7 @@ type vmMaintenanceAdmissionReads struct {
 // snapshot bytes. An owner and a new effect-boundary read are still required.
 func observeOriginalVMMaintenanceAdmission(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, running, retained []byte, clock func() time.Time, ttl time.Duration, reads vmMaintenanceAdmissionReads) ([]byte, time.Time, error) {
 	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errVMMaintenanceAdmission }
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > 5*time.Minute ||
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime ||
 		reads.cost == nil || reads.recovery == nil || reads.compute == nil || reads.quiescence == nil {
 		return fail()
 	}

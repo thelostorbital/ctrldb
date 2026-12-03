@@ -11,6 +11,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/pricing"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"github.com/thelostorbital/ctrldb/internal/vmmaintenance"
@@ -86,7 +87,7 @@ func prepareOriginalVMMaintenanceCost(b *diskGrowthBasis, monthly diskGrowthMont
 	if b == nil || !b.current(now) || !iamValidUTC(now) || b.source.data.SizeGiB >= 65536 ||
 		monthly.sourceSHA != b.sourceSHA ||
 		monthly.currentGiB != b.source.data.SizeGiB || monthly.newGiB != monthly.currentGiB+1 ||
-		!iamValidUTC(monthly.observedAt) || now.Before(monthly.observedAt) || now.Sub(monthly.observedAt) > 5*time.Minute ||
+		!iamValidUTC(monthly.observedAt) || now.Before(monthly.observedAt) || now.Sub(monthly.observedAt) > observation.MaxEvidenceLifetime ||
 		!now.Before(monthly.validUntil) || monthly.baselineMicros < 0 || monthly.incrementMicros <= 0 ||
 		monthly.baselineMicros > math.MaxInt64-monthly.incrementMicros || monthly.totalMicros != monthly.baselineMicros+monthly.incrementMicros {
 		return fail()

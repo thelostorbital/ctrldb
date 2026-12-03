@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 var ErrInvalid = errors.New("invalid boot review data")
@@ -98,7 +100,7 @@ func InspectImage(document []byte, r ImageRequest, at time.Time) (time.Time, err
 		return time.Time{}, ErrInvalid
 	}
 	canonical, err := json.Marshal(d)
-	if err != nil || !bytes.Equal(canonical, document) || d.Schema != "BootImagePinV1" || d.ImageProject != r.ImageProject || d.ObservedAt.IsZero() || d.ObservedAt.Location() != time.UTC || d.ValidUntil.Location() != time.UTC || !d.ValidUntil.After(d.ObservedAt) || d.ValidUntil.Sub(d.ObservedAt) > 5*time.Minute || at.Before(d.ObservedAt) || !at.Before(d.ValidUntil) {
+	if err != nil || !bytes.Equal(canonical, document) || d.Schema != "BootImagePinV1" || d.ImageProject != r.ImageProject || d.ObservedAt.IsZero() || d.ObservedAt.Location() != time.UTC || d.ValidUntil.Location() != time.UTC || !d.ValidUntil.After(d.ObservedAt) || d.ValidUntil.Sub(d.ObservedAt) > observation.MaxEvidenceLifetime || at.Before(d.ObservedAt) || !at.Before(d.ValidUntil) {
 		return time.Time{}, ErrInvalid
 	}
 	var image Image

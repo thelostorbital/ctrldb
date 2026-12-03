@@ -111,11 +111,17 @@ func (a *deploymentHostAdmission) ObserveHostFrame(ctx context.Context, frame ho
 	}
 	return nil
 }
+
+// milestoneCurrent reads the clock only after the owner snapshot: an ownership
+// observation that completes while this check waits for the owner records
+// evidence observed after any earlier clock reading, which would look not yet
+// valid and refuse a current milestone.
 func (a *deploymentHostAdmission) milestoneCurrent() bool {
-	now := a.clock().UTC()
 	a.owner.mu.Lock()
-	current := !a.owner.lost && a.owner.last.FreshAt(now)
+	lost, last := a.owner.lost, a.owner.last
 	a.owner.mu.Unlock()
+	now := a.clock().UTC()
+	current := !lost && last.FreshAt(now)
 	return current && !now.Before(a.issuedEvidence.ObservedAt()) && now.Before(a.until) && (a.refresh == nil || now.Before(a.refresh.proof.ValidUntil))
 }
 func (a *deploymentHostAdmission) validInitializationReport(document []byte) bool {

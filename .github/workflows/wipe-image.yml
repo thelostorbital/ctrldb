@@ -282,4 +282,4 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           immutable="$IMAGE_REPOSITORY@$digest"
           echo "Published immutable reference: $immutable"
-          printf 'Published immutable reference: `%s`\n' "$immutable" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published immutable reference: \`$immutable\`" >> "$GITHUB_STEP_SUMMARY"

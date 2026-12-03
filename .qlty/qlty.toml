@@ -41,7 +41,9 @@ mode = "block"
 
 [[plugin]]
 name = "osv-scanner"
-version = "2.3.0"
+# Call analysis loads this module's packages, so the scanner must be built
+# with a Go release that reads the go.mod language version (2.7.1: go 1.27.3).
+version = "2.7.1"
 mode = "block"
 
 [[plugin]]

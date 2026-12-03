@@ -31,6 +31,10 @@ env:
   BUILDER_IMAGE: golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
   RUNTIME_IMAGE: gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
   LOCAL_IMAGE: ctrldb-wipe:verification
+  # Grype from its official release archive, checked against the release's
+  # published SHA-256 (repository policy allows only GitHub-owned actions).
+  GRYPE_VERSION: v0.110.0
+  GRYPE_SHA256: aaa98d27d2d7efd9317c6a1ad6d9b15f3e65bab320e7d03bde41e251387bb71c
 
 jobs:
   scan-inputs:
@@ -46,14 +50,22 @@ jobs:
           - name: static-runtime
             image: gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
     steps:
+      - name: Install pinned Grype
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$archive" "https://github.com/anchore/grype/releases/download/$GRYPE_VERSION/$archive"
+          echo "$GRYPE_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/grype"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/grype" grype
+          echo "$RUNNER_TEMP/grype" >> "$GITHUB_PATH"
+
       - name: Scan immutable input image
-        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7.4.0
-        with:
-          image: ${{ matrix.image }}
-          fail-build: true
-          severity-cutoff: critical
-          output-format: table
-          grype-version: v0.110.0
+        shell: bash
+        env:
+          SCAN_IMAGE: registry:${{ matrix.image }}
+        run: grype "$SCAN_IMAGE" --fail-on critical --output table
 
   build:
     name: Build and scan without publication
@@ -81,14 +93,22 @@ jobs:
           DOCKER_BUILDKIT: "1"
         run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
 
+      - name: Install pinned Grype
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$archive" "https://github.com/anchore/grype/releases/download/$GRYPE_VERSION/$archive"
+          echo "$GRYPE_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/grype"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/grype" grype
+          echo "$RUNNER_TEMP/grype" >> "$GITHUB_PATH"
+
       - name: Scan built image
-        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7.4.0
-        with:
-          image: ${{ env.LOCAL_IMAGE }}
-          fail-build: true
-          severity-cutoff: critical
-          output-format: table
-          grype-version: v0.110.0
+        shell: bash
+        env:
+          SCAN_IMAGE: docker:${{ env.LOCAL_IMAGE }}
+        run: grype "$SCAN_IMAGE" --fail-on critical --output table
 
       - name: Verify fixed non-root runtime contract
         shell: bash
@@ -144,14 +164,22 @@ jobs:
           DOCKER_BUILDKIT: "1"
         run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
 
+      - name: Install pinned Grype
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$RUNNER_TEMP/$archive" "https://github.com/anchore/grype/releases/download/$GRYPE_VERSION/$archive"
+          echo "$GRYPE_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/grype"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/grype" grype
+          echo "$RUNNER_TEMP/grype" >> "$GITHUB_PATH"
+
       - name: Scan the publication candidate before credential grant
-        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7.4.0
-        with:
-          image: ${{ env.LOCAL_IMAGE }}
-          fail-build: true
-          severity-cutoff: critical
-          output-format: table
-          grype-version: v0.110.0
+        shell: bash
+        env:
+          SCAN_IMAGE: docker:${{ env.LOCAL_IMAGE }}
+        run: grype "$SCAN_IMAGE" --fail-on critical --output table
 
       - name: Verify fixed non-root runtime contract
         shell: bash
@@ -211,23 +239,39 @@ jobs:
           DOCKER_BUILDKIT: "1"
         run: docker build --platform=linux/amd64 --pull=false --no-cache --tag "$LOCAL_IMAGE" .
 
-      - name: Authenticate through Workload Identity Federation
-        id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          workload_identity_provider: ${{ vars.WIPE_IMAGE_WIF_PROVIDER }}
-          service_account: ${{ vars.WIPE_IMAGE_PUBLISHER_SA }}
-          token_format: access_token
-          create_credentials_file: false
-
-      - name: Push a source tag and report the immutable digest
+      # Workload Identity Federation without third-party actions: exchange the
+      # GitHub OIDC token at Google STS, then mint a ten-minute access token for
+      # the publisher service account. Tokens stay inside this step and masked.
+      - name: Authenticate through Workload Identity Federation and push
         shell: bash
         env:
           IMAGE_REPOSITORY: ${{ vars.WIPE_IMAGE_REPOSITORY }}
           SOURCE_SHA: ${{ github.sha }}
-          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          WIF_PROVIDER: ${{ vars.WIPE_IMAGE_WIF_PROVIDER }}
+          PUBLISHER_SA: ${{ vars.WIPE_IMAGE_PUBLISHER_SA }}
         run: |
           set -euo pipefail
+          [[ "$WIF_PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+          [[ "$PUBLISHER_SA" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$ ]]
+          audience="//iam.googleapis.com/$WIF_PROVIDER"
+          oidc="$(curl -fsS --proto '=https' -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --get --data-urlencode "audience=$audience" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r '.value')"
+          echo "::add-mask::$oidc"
+          federated="$(jq -n --arg audience "$audience" --arg token "$oidc" '{
+            grantType: "urn:ietf:params:oauth:grant-type:token-exchange", audience: $audience,
+            scope: "https://www.googleapis.com/auth/cloud-platform",
+            requestedTokenType: "urn:ietf:params:oauth:token-type:access_token",
+            subjectTokenType: "urn:ietf:params:oauth:token-type:jwt", subjectToken: $token}' |
+            curl -fsS --proto '=https' -H 'Content-Type: application/json' --data @- https://sts.googleapis.com/v1/token |
+            jq -r '.access_token')"
+          echo "::add-mask::$federated"
+          ACCESS_TOKEN="$(jq -n '{scope: ["https://www.googleapis.com/auth/cloud-platform"], lifetime: "600s"}' |
+            curl -fsS --proto '=https' -H "Authorization: Bearer $federated" -H 'Content-Type: application/json' --data @- \
+              "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/$PUBLISHER_SA:generateAccessToken" |
+            jq -r '.accessToken')"
+          echo "::add-mask::$ACCESS_TOKEN"
+          unset oidc federated
+          test -n "$ACCESS_TOKEN" && test "$ACCESS_TOKEN" != null
           registry="${IMAGE_REPOSITORY%%/*}"
           tag="$IMAGE_REPOSITORY:src-$SOURCE_SHA"
           trap 'docker logout "https://$registry" >/dev/null 2>&1 || true' EXIT

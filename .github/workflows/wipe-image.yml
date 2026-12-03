@@ -45,10 +45,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Build-stage packages never reach the published image, and Debian
+          # marks some critical findings "won't fix", which no pin can clear.
+          # The builder fails only on critical findings that have a fix (owner,
+          # 3 Dec 2026); the runtime base and the built image stay strict.
           - name: go-builder
             image: golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+            fixed-only: true
           - name: static-runtime
             image: gcr.io/distroless/static-debian12@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+            fixed-only: false
     steps:
       - name: Install pinned Grype
         shell: bash
@@ -65,7 +71,14 @@ jobs:
         shell: bash
         env:
           SCAN_IMAGE: registry:${{ matrix.image }}
-        run: grype "$SCAN_IMAGE" --fail-on critical --output table
+          FIXED_ONLY: ${{ matrix.fixed-only }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$FIXED_ONLY" = true ]; then
+            flags=(--only-fixed)
+          fi
+          grype "$SCAN_IMAGE" --fail-on critical "${flags[@]}" --output table
 
   build:
     name: Build and scan without publication

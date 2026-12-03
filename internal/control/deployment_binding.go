@@ -101,6 +101,15 @@ func (b *DeploymentOwnership) Newest() (OwnershipEvidence, bool) {
 	return w.evidence, true
 }
 
+// windowFresh reports whether the published continuity window is fresh at a
+// clock reading taken after loading it. The actor may publish a newer renewal
+// at any moment; a clock read before that load would make the newer proof look
+// not yet valid.
+func (b *DeploymentOwnership) windowFresh() bool {
+	w := b.window.Load()
+	return w.freshAt(b.clock().UTC())
+}
+
 // newest adopts a renewal that advance published after b.last. The caller
 // holds b.mu.
 func (b *DeploymentOwnership) newest() {
@@ -139,7 +148,7 @@ func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string)
 	}
 	b.newest()
 	started := b.clock().UTC()
-	if started.IsZero() || (b.last.digest != "" && !b.window.Load().freshAt(started)) {
+	if started.IsZero() || (b.last.digest != "" && !b.windowFresh()) {
 		return fail()
 	}
 	if previous != "" && b.last.digest != "" && b.last.digest != previous {
@@ -154,14 +163,14 @@ func (b *DeploymentOwnership) observeAfter(ctx context.Context, previous string)
 	b.newest()
 	// A reused renewal returns the same evidence; it is still the newest
 	// verified one, inside its own unexpired window.
-	if b.last.digest != "" && evidence.digest == b.last.digest && b.window.Load().freshAt(now) {
+	if b.last.digest != "" && evidence.digest == b.last.digest && b.windowFresh() {
 		return b.last, nil
 	}
 	// A renewal verified after this answer is newer still; return it.
-	if b.last.digest != "" && evidence.observedAt.Before(b.last.observedAt) && b.window.Load().freshAt(now) {
+	if b.last.digest != "" && evidence.observedAt.Before(b.last.observedAt) && b.windowFresh() {
 		return b.last, nil
 	}
-	if b.last.digest != "" && (!b.window.Load().freshAt(now) || !evidence.observedAt.After(b.last.observedAt) || evidence.handle.Record.Client.HeartbeatSequence <= b.last.handle.Record.Client.HeartbeatSequence) {
+	if b.last.digest != "" && (!b.windowFresh() || !evidence.observedAt.After(b.last.observedAt) || evidence.handle.Record.Client.HeartbeatSequence <= b.last.handle.Record.Client.HeartbeatSequence) {
 		return fail()
 	}
 	b.last = evidence

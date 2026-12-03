@@ -68,8 +68,10 @@ func (b *DeploymentOwnership) duringWorkWithTicker(ctx context.Context, until ti
 	go func() { done <- work(callCtx) }()
 	stop := func() (OwnershipEvidence, error) { evidence, err := fail(); cancel(); <-done; return evidence, err }
 	fresh := func() bool {
-		now := b.clock().UTC()
+		// Load before reading the clock: the actor may publish a newer renewal
+		// at any moment, which must not look newer than this reading.
 		window := b.window.Load()
+		now := b.clock().UTC()
 		if window.freshAt(now) && window.evidence.ObservedAt().After(evidence.ObservedAt()) {
 			evidence = window.evidence
 		}

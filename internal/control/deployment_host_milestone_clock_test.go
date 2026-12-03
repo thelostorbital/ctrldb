@@ -28,7 +28,7 @@ func TestHostMilestoneCurrentAcceptsObservationDuringCheck(t *testing.T) {
 			armed = false
 			checked = now
 			// Past the actor's renewal reuse, so the observation renews.
-			clock.Advance(31 * time.Second)
+			clock.Advance(OwnershipEvidenceReuse + time.Second)
 			if _, err := a.owner.Observe(context.Background()); err != nil {
 				t.Fatal(err)
 			}

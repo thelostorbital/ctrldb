@@ -106,7 +106,7 @@ func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context
 	// Agent-backed signing may block. It cannot outlive the request, the
 	// continuous ownership window, or the actor maintaining that ownership.
 	b.mu.Lock()
-	matched := !b.lost && b.scope == a.Scope() && b.window.Load().freshAt(now) && b.manager != nil && b.manager.done != nil
+	matched := !b.lost && b.scope == a.Scope() && b.windowFresh() && b.manager != nil && b.manager.done != nil
 	if matched {
 		select {
 		case <-b.manager.done:
@@ -119,7 +119,7 @@ func (b *DeploymentOwnership) SignedVMMaintenanceHostRequest(ctx context.Context
 		return fail()
 	}
 	finished := b.clock().UTC()
-	if ctx.Err() != nil || finished.Before(now) || !a.ValidAt(finished) || !b.window.Load().freshAt(finished) {
+	if ctx.Err() != nil || finished.Before(now) || !a.ValidAt(finished) || !b.windowFresh() {
 		return fail()
 	}
 	if _, err := hostoperation.ParseMaintenanceRequest(request, finished); err != nil {

@@ -138,7 +138,7 @@ func (a *deploymentHostAdmission) signCurrent(ctx context.Context, document []by
 	b.mu.Unlock()
 	now := a.clock().UTC()
 	if !active || ctx.Err() != nil || now.Before(started) || !now.Before(until) ||
-		!now.Before(a.expires) || !evidence.FreshAt(now) || !b.window.Load().freshAt(now) {
+		!now.Before(a.expires) || !evidence.FreshAt(now) || !b.windowFresh() {
 		return nil, a.fail()
 	}
 	return signature, nil

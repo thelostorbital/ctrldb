@@ -49,7 +49,7 @@ func verifyCurrentMaintenanceRouteBytes(ctx context.Context, route CurrentVMMain
 	}
 	started := clock().UTC()
 	if !iamValidUTC(started) || !iamValidUTC(route.ObservedAt) || !iamValidUTC(route.ValidUntil) ||
-		started.Before(route.ObservedAt) || !started.Before(route.ValidUntil) || route.ValidUntil.After(route.ObservedAt.Add(5*time.Minute)) {
+		started.Before(route.ObservedAt) || !started.Before(route.ValidUntil) || route.ValidUntil.After(route.ObservedAt.Add(observation.MaxEvidenceLifetime)) {
 		return fail()
 	}
 	until := started.Add(5 * time.Minute)

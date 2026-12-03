@@ -18,12 +18,18 @@ func TestPublicSourceReviewBindsEveryScopeAndNestedWindow(t *testing.T) {
 	for _, fault := range []string{"valid", "full lifetime", "long window", "account", "project", "publisher", "family", "image mismatch", "policy account", "policy project", "policy publisher", "policy expiry", "source expiry", "source before children", "future", "denied", "duplicate policy", "unknown policy", "unknown root", "duplicate root"} {
 		t.Run(fault, func(t *testing.T) {
 			p := policy
+			want := imageRaw
 			d := PublicBootSourceDocument{"PublicBootSourceV1", r.Account, r.Project, r.ImageProject, r.Family, imageRaw, nil, now, now.Add(20 * time.Second)}
 			switch fault {
 			case "full lifetime":
-				// Production observes for observation.MaxEvidenceLifetime.
-				p.ValidUntil = now.Add(observation.MaxEvidenceLifetime)
-				d.ValidUntil = p.ValidUntil
+				// Production observes the pin, the policy and the source for
+				// observation.MaxEvidenceLifetime.
+				pin := image
+				pin.ValidUntil = now.Add(observation.MaxEvidenceLifetime)
+				want, _ = json.Marshal(pin)
+				d.Image = want
+				p.ValidUntil = pin.ValidUntil
+				d.ValidUntil = pin.ValidUntil
 			case "long window":
 				p.ValidUntil = now.Add(observation.MaxEvidenceLifetime + time.Nanosecond)
 				d.ValidUntil = p.ValidUntil
@@ -66,7 +72,7 @@ func TestPublicSourceReviewBindsEveryScopeAndNestedWindow(t *testing.T) {
 			if fault == "duplicate root" {
 				raw = []byte(strings.Replace(string(raw), `"Schema":"PublicBootSourceV1"`, `"Schema":"PublicBootSourceV1","Schema":"PublicBootSourceV1"`, 1))
 			}
-			until, err := InspectPublicSource(raw, r, imageRaw, now)
+			until, err := InspectPublicSource(raw, r, want, now)
 			if fault == "valid" || fault == "full lifetime" {
 				if err != nil || !until.Equal(d.ValidUntil) {
 					t.Fatal("valid source review refused", err)

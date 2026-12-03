@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 // This proof evaluates only CtrlDB's exact rendered universal deny rules against
@@ -35,7 +37,7 @@ func proveBackupPolicyDeny(account string, probe backupAccessProbe, r BackupConf
 		policyObservation = observed.DR.Deny
 	}
 	policy, err := RenderBackupDenyPolicy(request)
-	if err != nil || bucket.Original != original || bucket.ObservedAt.IsZero() || now.Before(bucket.ObservedAt) || policyObservation.ObservedAt != bucket.ObservedAt || until.After(bucket.ObservedAt.Add(5*time.Minute)) || policyObservation.Name != policy.Name() || policyObservation.UID != uid || policyObservation.PolicySHA256 != policy.PolicySHA256() || policyObservation.BindingSHA256 != policy.BindingSHA256() || !iamEtagPattern.MatchString(policyObservation.Etag) || policyObservation.CreatedAt.IsZero() || policyObservation.UpdatedAt.Before(policyObservation.CreatedAt) || policyObservation.UpdatedAt.After(now) {
+	if err != nil || bucket.Original != original || bucket.ObservedAt.IsZero() || now.Before(bucket.ObservedAt) || policyObservation.ObservedAt != bucket.ObservedAt || until.After(bucket.ObservedAt.Add(observation.MaxEvidenceLifetime)) || policyObservation.Name != policy.Name() || policyObservation.UID != uid || policyObservation.PolicySHA256 != policy.PolicySHA256() || policyObservation.BindingSHA256 != policy.BindingSHA256() || !iamEtagPattern.MatchString(policyObservation.Etag) || policyObservation.CreatedAt.IsZero() || policyObservation.UpdatedAt.Before(policyObservation.CreatedAt) || policyObservation.UpdatedAt.After(now) {
 		return fail()
 	}
 	target, err := backupTarget(request)

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/thelostorbital/ctrldb/internal/observation"
 )
 
 func TestBackupPolicyDenyRequiresOriginalConfigurationAndExactDeniedTuple(t *testing.T) {
@@ -18,11 +20,11 @@ func TestBackupPolicyDenyRequiresOriginalConfigurationAndExactDeniedTuple(t *tes
 	now := time.Date(2026, 9, 18, 0, 1, 0, 0, time.UTC)
 	client.clock = func() time.Time { return now }
 	request := backupConfigurationFixture(t, sdk)
-	observation, err := client.ObserveBackupConfiguration(context.Background(), "operator@example.invalid", request)
+	observed, err := client.ObserveBackupConfiguration(context.Background(), "operator@example.invalid", request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := normalizeBackupConfiguration(observation, now)
+	snapshot, err := normalizeBackupConfiguration(observed, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +94,7 @@ func TestBackupPolicyDenyRequiresOriginalConfigurationAndExactDeniedTuple(t *tes
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
-			x := input{"operator@example.invalid", objectProbe, request, snapshot, now, now.Add(5 * time.Minute)}
+			x := input{"operator@example.invalid", objectProbe, request, snapshot, now, now.Add(observation.MaxEvidenceLifetime)}
 			mutate(&x)
 			proof, err := proveBackupPolicyDeny(x.account, x.probe, x.request, x.snapshot, x.now, x.until)
 			if err == nil || proof != (backupPolicyBoundDeny{}) {

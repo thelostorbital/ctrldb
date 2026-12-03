@@ -108,6 +108,13 @@ func serveGrowthSDKHost(raw net.Conn, cfg *ssh.ServerConfig, f growthReviewFixtu
 		if command.Command != expected {
 			return errors.New("quiescence command")
 		}
+		// This command takes no input. The client closes command input after
+		// it clears its setup deadline; replying and closing earlier ends the
+		// tunnel process first, so a slow client finds its stream closed (a
+		// real sshd keeps the connection until the client disconnects).
+		if _, err := io.Copy(io.Discard, ch); err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 		config := b.boot.grant.Configuration()
 		response = hostoperation.AutomationQuiescenceObservation{Schema: "HostAutomationQuiescenceV1", AuthorizationSHA256: b.boot.grant.SHA256(), Control: config.Control, Resources: config.Resources, StorageConfigurationSHA256: b.boot.storage.SHA256(), RecordsSHA256: strings.Repeat("a", 64), ObservedAt: now, ValidUntil: now.Add(30 * time.Second)}

@@ -72,9 +72,6 @@ jobs:
       - name: Enforce dependency exclusions
         run: bash scripts/check-go-dependencies.sh
 
-      - name: Run tests
-        run: go test -timeout=30m ./...
-
       - name: Run quality and security checks
         run: qlty check --all --no-fix --level=low --fail-level=low
 
@@ -98,10 +95,25 @@ jobs:
           QLTY_UPSTREAM: origin/${{ github.base_ref }}
         run: qlty smells --upstream "$QLTY_UPSTREAM" --no-snippets
 
-  race:
-    name: Race tests
+  # internal/gcp exceeds one runner's time budget in a single package run, so
+  # tests and race tests run in shards that mirror cloud-test/plans. The
+  # non-gcp shards take every other package from `go list`, so none is missed.
+  test:
+    name: Tests (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gcp-a, packages: gcp, run: '^TestA'}
+          - {name: gcp-b, packages: gcp, run: '^TestB'}
+          - {name: gcp-cf, packages: gcp, run: '^Test[C-F]'}
+          - {name: gcp-g, packages: gcp, run: '^TestG'}
+          - {name: gcp-hn, packages: gcp, run: '^Test[H-N]'}
+          - {name: gcp-o, packages: gcp, run: '^TestO'}
+          - {name: gcp-pz, packages: gcp, run: '^Test[P-Z]'}
+          - {name: non-gcp, packages: non-gcp, run: ''}
 
     steps:
       - name: Check out repository
@@ -115,8 +127,55 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Run bounded race suite
-        run: go test -race -p=1 -parallel=8 -timeout=60m ./...
+      - name: Run test shard
+        env:
+          SHARD_PACKAGES: ${{ matrix.packages }}
+          SHARD_RUN: ${{ matrix.run }}
+        run: bash scripts/ci-test-shard.sh -timeout=100m
+
+  race:
+    name: Race tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gcp-a1, packages: gcp, run: '^TestApprovedStorageFactory'}
+          - {name: gcp-a2, packages: gcp, run: '^TestApplyApprovedDeployment(ProtectionDisconnect|Completes)ThroughSDK$'}
+          - {name: gcp-a3, packages: gcp, run: '^TestApprovedHost'}
+          - {name: gcp-a4, packages: gcp, run: '^TestApplyApprovedDeployment(ActivatedMonitoringRefusal|EscrowDisconnect|EscrowReadbackRefusal|HostDisconnect|InitializedDisconnect)ThroughSDK$'}
+          - {name: gcp-a5, packages: gcp, run: '^(TestActiveBackupDeny|TestAddressInsertRej|TestAddressPermissio|TestAddressReadbackR|TestAddressSubmissio|TestAlertPoliciesChe|TestApplicationFirew|TestApplicationHisto|TestApplicationRotat|TestApplicationSecre|TestApplyIdentitiesC|TestApplyIdentitiesD|TestApplyIdentitiesF|TestApplyIdentitiesR|TestApplyIdentitiesS|TestApplyIdentitiesU|TestApprovedBackupSt|TestApprovedEscrowUn|TestApprovedInstance|TestApprovedPolicySe|TestApprovedPricingC|TestApprovedStorageG|TestAuditBucketInser|TestAuditBucketProvi|TestAuditBucketReadb|TestAuditBucketSubmi|TestAuditCreationCus|TestAuditCreationPre|TestAuditCustodyHist|TestAuditOwnerAccess|TestAuditOwnerProvid|TestAuditRetentionRe)'}
+          - {name: gcp-b, packages: gcp, run: '^TestB'}
+          - {name: gcp-c, packages: gcp, run: '^TestC'}
+          - {name: gcp-d1, packages: gcp, run: '^TestDi'}
+          - {name: gcp-d2, packages: gcp, run: '^TestD[^i]'}
+          - {name: gcp-ef, packages: gcp, run: '^Test[E-F]'}
+          - {name: gcp-g, packages: gcp, run: '^TestG'}
+          - {name: gcp-hn, packages: gcp, run: '^Test[H-N]'}
+          - {name: gcp-o1, packages: gcp, run: '^TestOriginal(A|VMM)'}
+          - {name: gcp-o2, packages: gcp, run: '^TestO([^r]|riginal([^AV]|V[^M]|VM[^M]))'}
+          - {name: gcp-pz, packages: gcp, run: '^Test[P-Z]'}
+          - {name: non-gcp-1, packages: non-gcp-1, run: ''}
+          - {name: non-gcp-2, packages: non-gcp-2, run: ''}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run race shard
+        env:
+          SHARD_PACKAGES: ${{ matrix.packages }}
+          SHARD_RUN: ${{ matrix.run }}
+        run: bash scripts/ci-test-shard.sh -race -p=1 -parallel=8 -timeout=170m
 
   macos:
     # The CLI ships for darwin/amd64 and darwin/arm64; Linux-only VM packages

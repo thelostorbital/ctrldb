@@ -20,6 +20,7 @@ import (
 
 	"github.com/thelostorbital/ctrldb/internal/control"
 	"github.com/thelostorbital/ctrldb/internal/domain"
+	"github.com/thelostorbital/ctrldb/internal/observation"
 	"github.com/thelostorbital/ctrldb/internal/provision"
 	"golang.org/x/crypto/ssh"
 )
@@ -88,6 +89,10 @@ func runHostInspectionPreparationSDK(t *testing.T, b *diskGrowthBasis, original 
 	c, path := growthControllerStorageSDK(t, f)
 	c.clock = func() time.Time { return time.Now().UTC() }
 	c.evidenceTTL = 5 * time.Minute
+	if liveEmulationLatencyNanos.Load() > 0 {
+		// Live timings use the live CLI's evidence lifetime.
+		c.evidenceTTL = observation.MaxEvidenceLifetime
+	}
 	workload := growthControllerCostSDK(t, f, path)
 	growthControllerProtectionSDK(t, f, path)
 	growthControllerCapacitySDK(t, f, path)

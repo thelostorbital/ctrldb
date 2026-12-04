@@ -775,6 +775,10 @@ func (e *gcloudEmulation) diskResize(r *http.Request, project, zone, disk string
 		}
 	}
 	target, _ := json.Marshal(sdkDiskResizeTarget{Account: account, Project: project, Zone: zone, DiskID: disk, RequestID: r.URL.Query().Get("requestId"), NewSizeGiB: size})
+	// Live-timings tests hold the resize for the time a real operation takes.
+	if !liveTimingsDelay(r.Context(), time.Duration(liveResizeNanos.Load())) {
+		return 503, compositeGoogleError(503, "resize interrupted")
+	}
 	if f, err := os.OpenFile(filepath.Join(e.config, "commands.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 		_, _ = f.WriteString("compute disks resize " + disk + " --zone=" + zone + " --size=" + body.SizeGb + " --account=" + account + " --project=" + project + "\n")
 		_ = f.Close()

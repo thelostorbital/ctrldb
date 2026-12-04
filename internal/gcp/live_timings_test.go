@@ -17,12 +17,14 @@ var (
 	liveEmulationLatencyNanos atomic.Int64
 	liveStopNanos             atomic.Int64
 	liveStartNanos            atomic.Int64
+	liveResizeNanos           atomic.Int64
 )
 
 const (
 	liveCallLatency = 1500 * time.Millisecond
 	liveStopTime    = 45 * time.Second
 	liveStartTime   = 20 * time.Second
+	liveResizeTime  = 20 * time.Second
 )
 
 // liveTimingsDelay waits d unless ctx ends first; it reports whether the full
@@ -50,7 +52,7 @@ func withLiveTimings(t *testing.T) {
 		t.Skip("live timings: run alone (cloud-test/plans/live-timings-*.json)")
 	}
 	setProviderLatency(t, liveCallLatency)
-	for value, d := range map[*atomic.Int64]time.Duration{&liveEmulationLatencyNanos: liveCallLatency, &liveStopNanos: liveStopTime, &liveStartNanos: liveStartTime} {
+	for value, d := range map[*atomic.Int64]time.Duration{&liveEmulationLatencyNanos: liveCallLatency, &liveStopNanos: liveStopTime, &liveStartNanos: liveStartTime, &liveResizeNanos: liveResizeTime} {
 		saved := value.Swap(int64(d))
 		t.Cleanup(func() { value.Store(saved) })
 	}
@@ -61,4 +63,20 @@ func withLiveTimings(t *testing.T) {
 func TestOriginalVMRestartLifecycleWithLiveTimingsThroughSDK(t *testing.T) {
 	withLiveTimings(t)
 	runMaintenancePreviewSDK(t, 1, true, "none-release")
+}
+
+// Review preparation (lock, administrator certificate, authenticated host
+// inspection, durable review, verified release) at live provider speeds.
+func TestHostInspectionPreparationWithLiveTimingsThroughSDK(t *testing.T) {
+	withLiveTimings(t)
+	t.Setenv("CTRLDB_TEST_FIXTURE_TIME", time.Now().UTC().Add(-24*time.Hour).Truncate(time.Second).Format(time.RFC3339Nano))
+	b, original, now := originalMaintenanceFixture(t)
+	runHostInspectionPreparationSDK(t, b, original, now, 0, "none")
+}
+
+// A complete first disk growth (admission, cloud resize, filesystem growth,
+// verification, verified release) at live provider speeds.
+func TestDeploymentDiskGrowthWithLiveTimingsThroughSDK(t *testing.T) {
+	withLiveTimings(t)
+	runGrowthCompleteSDK(t, "none")
 }

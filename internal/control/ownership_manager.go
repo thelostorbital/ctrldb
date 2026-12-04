@@ -189,6 +189,13 @@ func (manager *OwnershipManager) notifyVerified(evidence OwnershipEvidence) {
 
 func (manager *OwnershipManager) run(ctx context.Context, runtime *ownershipRuntime) {
 	defer close(manager.done)
+	// The lock store's own background work ends with the actor, before done
+	// closes, so Stop and Release return only after it has ended.
+	defer func() {
+		if store, ok := runtime.lockStore.(ownershipBackgroundStopper); ok {
+			store.StopBackground()
+		}
+	}()
 	defer runtime.ticker.Stop()
 	for {
 		select {
@@ -401,6 +408,12 @@ func (runtime *ownershipRuntime) adopt(
 	}
 	return runtime.renew(ctx, at)
 }
+
+// ownershipBackgroundStopper marks a lock store that runs provider work of
+// its own beside the actor (a background custody refresh). StopBackground
+// cancels that work and returns once it has ended; it must not wait on the
+// actor.
+type ownershipBackgroundStopper interface{ StopBackground() }
 
 // Renewal preparation is distinct from initial acquisition. It may perform
 // slow admission only while the exact existing lease and authorization live.

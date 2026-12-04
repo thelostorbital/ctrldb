@@ -72,6 +72,28 @@ func TestDeploymentLockPolicyCustodyAcceptsLeaseBoundRefresh(t *testing.T) {
 	}
 }
 
+// Success alone does not admit policy work: a refresh that succeeds without a
+// later bound leaves the existing custody, and custody at the floor is still
+// refused with its fixed reason.
+func TestDeploymentLockPolicyCustodyRefusesSuccessfulRefreshAtFloor(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+		t.Fatal("acquire", err)
+	}
+	old := f.store.custodyUntil
+	*f.now = old.Add(-f.store.custodyFloor())
+	f.gate.access.validUntil = old.Add(-time.Second)
+	calls := f.gate.calls
+	err := f.store.preparePolicyCustody(context.Background())
+	var refresh custodyRefreshError
+	if !errors.As(err, &refresh) || refresh.reason != "refreshed custody not reusable" {
+		t.Fatal("custody at the floor admitted policy work after a successful refresh:", err)
+	}
+	if f.gate.calls != calls+1 || f.store.refreshFailure != "" || f.store.failed || !f.store.custodyUntil.Equal(old) {
+		t.Fatal("refresh did not succeed exactly once without changing custody", f.gate.calls-calls, f.store.refreshFailure, f.store.custodyUntil, old)
+	}
+}
+
 // A write that ends the store (released or failed) cancels the background
 // custody refresh and returns only after it ended. Race shard a1 on 089285e:
 // a refresh outlived the released lock and called the provider after the

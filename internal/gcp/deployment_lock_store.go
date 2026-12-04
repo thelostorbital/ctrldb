@@ -190,11 +190,22 @@ const deploymentLockReadbackReuse = 30 * time.Second
 // least a reused observation may have left: a policy create's own
 // inspection, write and exact readback are bounded by it.
 func (s *deploymentLockStore) custodyMargin() time.Duration {
-	return s.read.evidenceTTL * 3 / 5
+	return s.custodyLifetime() * 3 / 5
 }
 
 func (s *deploymentLockStore) custodyFloor() time.Duration {
-	return s.read.evidenceTTL / 4
+	return s.custodyLifetime() / 4
+}
+
+// custodyLifetime is the longest any installed custody can last: the evidence
+// lifetime, capped by the lock lease, because every write and refresh clamps
+// custody to the held lease. Since evidence lives ten minutes (D7, 3 Dec
+// 2026) and a lease five, thresholds taken from the evidence lifetime alone
+// (margin 6 min, floor 2.5 min) exceed or halve what custody can ever have
+// left: every observation started another full gate and the preparation's
+// fast path never applied.
+func (s *deploymentLockStore) custodyLifetime() time.Duration {
+	return min(s.read.evidenceTTL, control.EnvironmentLockLease)
 }
 
 // reusesCustody reports whether an owned observation at may read only the
@@ -237,7 +248,7 @@ func (s *deploymentLockStore) refreshCustody() {
 		s.mu.Unlock()
 	}()
 	s.mu.Lock()
-	if s.failed || s.released || s.owned == nil {
+	if s.failed || s.released || s.owned == nil || s.life.Err() != nil {
 		s.mu.Unlock()
 		reason = "lock not owned"
 		return
@@ -460,6 +471,26 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 		<-refresh
 	}
 	return handle, err
+}
+
+// StopBackground cancels the background custody refresh and waits for it to
+// end. The ownership actor calls it when it stops for any reason (release,
+// Stop, a fatal renewal, a cancelled operation), so a refresh cannot outlive
+// local ownership maintenance when no lock write ended the store: a failed
+// PrepareRenewal or ReadExact, or a Stop without release, never reaches
+// write. Like write, it waits outside s.mu, which the refresh takes to finish.
+// A refresh requested afterwards returns at once without calling the gate.
+func (s *deploymentLockStore) StopBackground() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.halt()
+	refresh := s.refreshDone
+	s.mu.Unlock()
+	if refresh != nil {
+		<-refresh
+	}
 }
 
 // writeLocked performs one lock write; the caller holds s.mu.

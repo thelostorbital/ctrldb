@@ -1378,6 +1378,10 @@ func (e *gcloudEmulation) RoundTrip(r *http.Request) (*http.Response, error) {
 	e.mu.Lock()
 	e.requests = append(e.requests, r.Clone(r.Context()))
 	e.mu.Unlock()
+	// Live-timings tests delay every emulated request like the live provider.
+	if !liveTimingsDelay(r.Context(), time.Duration(liveEmulationLatencyNanos.Load())) {
+		return nil, r.Context().Err()
+	}
 	if filepath.Base(e.config) == "timeout" {
 		// A stalled provider: no answer arrives before the caller's bound
 		// ends. Production must report the expiry as a process failure.
@@ -2568,6 +2572,15 @@ func (e *gcloudEmulation) instancePower(r *http.Request) (int, any, bool) {
 	}
 	account := e.emulationAccount()
 	target, _ := json.Marshal(sdkInstancePowerIDTarget{Account: account, Project: m[1], Zone: m[2], InstanceID: m[3], RequestID: r.URL.Query().Get("requestId"), Action: m[4]})
+	// A real stop or start takes tens of seconds; live-timings tests hold the
+	// request for that long before the fixture answers with the finished state.
+	delay := liveStopNanos.Load()
+	if m[4] == "start" {
+		delay = liveStartNanos.Load()
+	}
+	if !liveTimingsDelay(r.Context(), time.Duration(delay)) {
+		return 503, compositeGoogleError(503, "power operation interrupted"), true
+	}
 	return e.runInsertProgram(r, instancePowerIDProgram, target, "compute instances "+m[4]+" "+m[3]+" --zone="+m[2]+" --account="+account+" --project="+m[1])
 }
 

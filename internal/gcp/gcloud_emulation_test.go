@@ -2403,8 +2403,9 @@ func (e *gcloudEmulation) restoreObjectRead(r *http.Request, replies map[string]
 }
 
 // fixtureState reads the storage factory state the fixture's legacy programs
-// share, when the test installed them, under the state lock. An unreadable
-// installed state fails the test instead of leaving a request untranslated.
+// share, when the test installed them (see readStorageFactoryState). An
+// unreadable installed state fails the test instead of leaving a request
+// untranslated.
 func (e *gcloudEmulation) fixtureState() (storageFactorySDKState, bool) {
 	path, err := os.ReadFile(filepath.Join(e.config, "storage-factory-state"))
 	if err != nil {

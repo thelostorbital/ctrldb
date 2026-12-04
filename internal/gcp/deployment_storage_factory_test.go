@@ -81,21 +81,28 @@ func lockStorageFactoryState(path string) (func(), error) {
 	}
 }
 
-// readStorageFactoryState reads the shared synthetic provider state under its
-// lock. The fixture programs rewrite the file in place, so an unlocked read
-// can see it truncated (race shards o2 on c7993e7 and db96320).
+// readStorageFactoryState reads the shared synthetic provider state without
+// taking its lock. Writers rewrite the file in place under the lock, so a read
+// during a rewrite sees a truncated document (race shards o2 on c7993e7 and
+// db96320); a truncated JSON object never parses, so the read is repeated.
+// Readers never queue behind a fixture program that holds the lock for its
+// whole run (taking the lock here timed out on GitHub's slower runners on
+// 1c694db).
 func readStorageFactoryState(path string) (storageFactorySDKState, error) {
-	var state storageFactorySDKState
-	unlock, err := lockStorageFactoryState(path)
-	if err != nil {
-		return state, err
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var state storageFactorySDKState
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			if err = json.Unmarshal(raw, &state); err == nil {
+				return state, nil
+			}
+		}
+		if os.IsNotExist(err) || !time.Now().Before(deadline) {
+			return storageFactorySDKState{}, err
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	defer unlock()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return state, err
-	}
-	return state, json.Unmarshal(raw, &state)
 }
 
 // Child of the ordinary SDK process boundary. This uses the already-built Go

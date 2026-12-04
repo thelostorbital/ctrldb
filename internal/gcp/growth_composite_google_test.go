@@ -74,7 +74,16 @@ func attachGrowthCompositeGoogle(t *testing.T, c *ReadClient, path, account, pro
 // does before a fixture program: official-client requests are the provider
 // calls the controller makes between journal steps.
 func (g *growthCompositeGoogle) injectJournalFault() {
-	// The fixture programs rewrite this file in place under the state lock.
+	// Every request checks without the lock; only a pending tamper takes it,
+	// re-reads under it and rewrites the state.
+	state, err := readStorageFactoryState(g.path)
+	if err != nil {
+		g.t.Error("growth composite state unreadable", err)
+		return
+	}
+	if !maintenanceJournalFaultPending(&state) {
+		return
+	}
 	unlock, err := lockStorageFactoryState(g.path)
 	if err != nil {
 		g.t.Error("growth composite state lock", err)
@@ -82,7 +91,6 @@ func (g *growthCompositeGoogle) injectJournalFault() {
 	}
 	defer unlock()
 	raw, err := os.ReadFile(g.path)
-	var state storageFactorySDKState
 	if err != nil || json.Unmarshal(raw, &state) != nil {
 		g.t.Error("growth composite state unreadable", err)
 		return
@@ -95,10 +103,16 @@ func (g *growthCompositeGoogle) injectJournalFault() {
 	}
 }
 
+// maintenanceJournalFaultPending reports whether the scenario still has a
+// maintenance journal tamper to apply.
+func maintenanceJournalFaultPending(state *storageFactorySDKState) bool {
+	return !state.MaintenanceTampered && (state.Fault == "maintenance-credential-tamper" || state.Fault == "maintenance-release-tamper")
+}
+
 // injectMaintenanceJournalFault tampers the maintenance journal named by the
 // scenario fault once, and reports whether state changed.
 func injectMaintenanceJournalFault(t *testing.T, state *storageFactorySDKState) bool {
-	if state.MaintenanceTampered {
+	if !maintenanceJournalFaultPending(state) {
 		return false
 	}
 	switch state.Fault {

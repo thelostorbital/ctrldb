@@ -45,10 +45,15 @@ type syntheticDeploymentLockGate struct {
 	deny, allowRelease bool
 	calls              int
 	afterRead          func()
+	// during sees the revalidation context, as a provider read would.
+	during func(context.Context)
 }
 
-func (g *syntheticDeploymentLockGate) RevalidateLockStore(_ context.Context, _ control.DeploymentApproval, owned *control.BootstrapLockHandleV2, next *control.LockRecordV2) (deploymentControlAccess, []byte, time.Time, error) {
+func (g *syntheticDeploymentLockGate) RevalidateLockStore(ctx context.Context, _ control.DeploymentApproval, owned *control.BootstrapLockHandleV2, next *control.LockRecordV2) (deploymentControlAccess, []byte, time.Time, error) {
 	g.calls++
+	if g.during != nil {
+		g.during(ctx)
+	}
 	if g.afterRead != nil {
 		g.afterRead()
 	}

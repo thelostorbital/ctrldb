@@ -74,6 +74,11 @@ type deploymentLockStore struct {
 	// refreshFailure is the fixed local reason the last custody refresh
 	// installed no evidence ("" after success). Never provider text.
 	refreshFailure string
+	// life bounds the background custody refresh. A write that leaves the
+	// store released or failed cancels it and waits for the refresh to end,
+	// so no provider call outlives the store's ownership.
+	life context.Context
+	halt context.CancelFunc
 }
 
 func newDeploymentLockStore(c *ReadClient, a control.DeploymentApproval, directory control.StateDirectory, gate deploymentLockStoreGate) (*deploymentLockStore, error) {
@@ -87,7 +92,8 @@ func newDeploymentLockStore(c *ReadClient, a control.DeploymentApproval, directo
 	if err != nil {
 		return nil, errDeploymentLockInsert
 	}
-	return &deploymentLockStore{read: c, approval: detached, directory: directory, gate: gate, last: c.clock().UTC()}, nil
+	life, halt := context.WithCancel(context.Background())
+	return &deploymentLockStore{read: c, approval: detached, directory: directory, gate: gate, last: c.clock().UTC(), life: life, halt: halt}, nil
 }
 
 func cloneDeploymentLockHandle(v control.BootstrapLockHandleV2) control.BootstrapLockHandleV2 {
@@ -260,7 +266,7 @@ func (s *deploymentLockStore) refreshCustody() {
 		reason = "approval or lease expired"
 		return
 	}
-	ctx, cancel := context.WithTimeout(withFreshReads(context.Background()), deadline.Sub(start))
+	ctx, cancel := context.WithTimeout(withFreshReads(s.life), deadline.Sub(start))
 	defer cancel()
 	access, receipt, accessUntil, err := s.gate.RevalidateLockStore(ctx, s.approval, &owned, nil)
 	now := s.read.clock().UTC()
@@ -432,7 +438,24 @@ func (s *deploymentLockStore) write(ctx context.Context, generation uint64, next
 		return control.BootstrapLockHandleV2{}, errDeploymentLockInsert
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	handle, err := s.writeLocked(ctx, generation, next)
+	// A released or failed store installs no further custody: stop its
+	// background refresh and wait for it outside s.mu (the refresh takes s.mu
+	// to finish), so its provider calls end before the release returns.
+	var refresh chan struct{}
+	if s.released || s.failed {
+		s.halt()
+		refresh = s.refreshDone
+	}
+	s.mu.Unlock()
+	if refresh != nil {
+		<-refresh
+	}
+	return handle, err
+}
+
+// writeLocked performs one lock write; the caller holds s.mu.
+func (s *deploymentLockStore) writeLocked(ctx context.Context, generation uint64, next control.LockRecordV2) (control.BootstrapLockHandleV2, error) {
 	fail := func() (control.BootstrapLockHandleV2, error) {
 		s.failed = true
 		s.prepared = nil

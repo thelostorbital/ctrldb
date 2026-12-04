@@ -37,6 +37,67 @@ func TestDeploymentLockPolicyCustodyRenewsExpiredCustodyWithinLease(t *testing.T
 	}
 }
 
+// A write that ends the store (released or failed) cancels the background
+// custody refresh and returns only after it ended. Race shard a1 on 089285e:
+// a refresh outlived the released lock and called the provider after the
+// operation had ended.
+func TestDeploymentLockStoreEndingWriteStopsCustodyRefresh(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+		t.Fatal("acquire", err)
+	}
+	*f.now = f.store.custodyUntil.Add(-f.store.custodyMargin())
+	entered := make(chan context.Context, 1)
+	f.gate.during = func(ctx context.Context) {
+		entered <- ctx
+		<-ctx.Done()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- f.store.preparePolicyCustody(ctx) }()
+	var refreshCtx context.Context
+	select {
+	case refreshCtx = <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("custody refresh never started")
+	}
+	cancel()
+	if err := <-result; err == nil {
+		t.Fatal("canceled preparation accepted")
+	}
+	f.store.mu.Lock()
+	done := f.store.refreshDone
+	f.store.mu.Unlock()
+	if done == nil || refreshCtx.Err() != nil {
+		t.Fatal("custody refresh ended with its waiting caller")
+	}
+	// A record for another operation fails before any provider call.
+	foreign := f.records[1]
+	foreign.OperationID = "op-2222222222222222"
+	written := make(chan error, 1)
+	go func() {
+		_, err := f.store.CompareAndSwap(context.Background(), 125, foreign)
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		if err == nil {
+			t.Fatal("foreign lock record written")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ending write did not stop the custody refresh")
+	}
+	select {
+	case <-done:
+	default:
+		t.Fatal("ending write returned before the custody refresh ended")
+	}
+	if !errors.Is(refreshCtx.Err(), context.Canceled) || !f.store.failed {
+		t.Fatal("custody refresh not cancelled by the failed store")
+	}
+}
+
 // A refresh still refuses once the held lease has ended, and reports a fixed
 // reason instead of provider text.
 func TestDeploymentLockPolicyCustodyRefusesAfterLeaseWithFixedReason(t *testing.T) {

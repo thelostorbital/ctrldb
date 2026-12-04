@@ -30,6 +30,8 @@ func TestPolicySeedAbsenceRefusalNamesTheRefusingCheck(t *testing.T) {
 		{"plain read", ErrSeedIncompatible, errors.New("synthetic"), false, ": policy seed read refused"},
 		{"owned work", ownedWork, nil, false, ": deployment provider work incomplete at provider callback; preserve evidence and investigate: context canceled"},
 		{"other work", errors.New("synthetic provider text"), nil, false, ": ownership-bound work refused"},
+		{"other bootstrap text", fmt.Errorf("%w: stale continuity CAS = %v", ErrInvalidBootstrapRecord, errors.New("synthetic provider text")), nil, false, ": ownership-bound work refused"},
+		{"supervision stopped the read", invalidBootstrapRecord("deployment provider work incomplete at ownership renewal; preserve evidence and investigate"), errors.New("synthetic"), false, ": policy seed read refused; deployment provider work incomplete at ownership renewal; preserve evidence and investigate"},
 		{"freshness", nil, nil, false, ": operation no longer current"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -204,15 +204,30 @@ func (s *deploymentPolicySeedStep) fresh(ctx context.Context, until time.Time) b
 // stage message.
 func policySeedAbsenceRefusal(work, read error, present bool) string {
 	var reason interface{ DiagnosticReason() string }
+	// Only duringWork's own fixed message is echoed; any other error that
+	// wraps ErrInvalidBootstrapRecord is reported generically.
+	const ownedWork = "deployment provider work incomplete at "
+	owned := ""
+	if work != nil && errors.Is(work, ErrInvalidBootstrapRecord) {
+		if text := strings.TrimPrefix(work.Error(), ErrInvalidBootstrapRecord.Error()+": "); strings.HasPrefix(text, ownedWork) {
+			owned = text
+		}
+	}
+	// When ownership supervision stopped the work, the read failed only
+	// because it was cancelled: name the supervision stage as well.
+	supervision := ""
+	if owned != "" && !strings.HasPrefix(owned, ownedWork+"provider callback;") {
+		supervision = "; " + owned
+	}
 	switch {
 	case present:
 		return ": a policy seed object already exists"
 	case read != nil && errors.As(read, &reason) && CustodyRefreshDiagnosticReasons[reason.DiagnosticReason()]:
-		return ": policy seed read refused (custody refresh: " + reason.DiagnosticReason() + ")"
+		return ": policy seed read refused (custody refresh: " + reason.DiagnosticReason() + ")" + supervision
 	case read != nil:
-		return ": policy seed read refused"
-	case work != nil && errors.Is(work, ErrInvalidBootstrapRecord):
-		return ": " + strings.TrimPrefix(work.Error(), ErrInvalidBootstrapRecord.Error()+": ")
+		return ": policy seed read refused" + supervision
+	case owned != "":
+		return ": " + owned
 	case work != nil:
 		return ": ownership-bound work refused"
 	default:

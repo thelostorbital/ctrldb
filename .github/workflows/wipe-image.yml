@@ -129,7 +129,9 @@ jobs:
           set -euo pipefail
           test "$(docker image inspect --format '{{.Config.User}}' "$LOCAL_IMAGE")" = "65532:65532"
           test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$LOCAL_IMAGE")" = '["/ctrldb-wipe"]'
-          test "$(docker image inspect --format '{{json .Config.Cmd}}' "$LOCAL_IMAGE")" = '[]'
+          cmd="$(docker image inspect --format '{{json .Config.Cmd}}' "$LOCAL_IMAGE")"
+          # An empty CMD serializes as [] or null depending on the Docker version.
+          test "$cmd" = '[]' || test "$cmd" = 'null'
           status=0
           docker run --rm "$LOCAL_IMAGE" --mode=test-wipe || status=$?
           test "$status" -eq 2
@@ -200,7 +202,9 @@ jobs:
           set -euo pipefail
           test "$(docker image inspect --format '{{.Config.User}}' "$LOCAL_IMAGE")" = "65532:65532"
           test "$(docker image inspect --format '{{json .Config.Entrypoint}}' "$LOCAL_IMAGE")" = '["/ctrldb-wipe"]'
-          test "$(docker image inspect --format '{{json .Config.Cmd}}' "$LOCAL_IMAGE")" = '[]'
+          cmd="$(docker image inspect --format '{{json .Config.Cmd}}' "$LOCAL_IMAGE")"
+          # An empty CMD serializes as [] or null depending on the Docker version.
+          test "$cmd" = '[]' || test "$cmd" = 'null'
           status=0
           docker run --rm "$LOCAL_IMAGE" --mode=test-wipe || status=$?
           test "$status" -eq 2

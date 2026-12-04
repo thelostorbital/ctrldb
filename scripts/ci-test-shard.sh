@@ -13,12 +13,24 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 first='/(cmd/[^/]+|internal/(app|archcheck|bootreview|cli|config|control|controllerkey|domain|host|hostannounce|hostcatalog|hostdocker|hostfs|hostinstall|hostlayout|hostlock))$'
-mapfile -t others < <(go list ./... | grep -v '/internal/gcp$')
+# macOS runners ship bash 3.2 (no mapfile): collect lines with read loops.
+others=()
+while IFS= read -r package; do
+	others+=("$package")
+done < <(go list ./... | grep -v '/internal/gcp$')
+packages=()
 case "${SHARD_PACKAGES:-}" in
 gcp) packages=(./internal/gcp) ;;
 non-gcp) packages=("${others[@]}") ;;
-non-gcp-1) mapfile -t packages < <(printf '%s\n' "${others[@]}" | grep -E "$first") ;;
-non-gcp-2) mapfile -t packages < <(printf '%s\n' "${others[@]}" | grep -v -E "$first") ;;
+non-gcp-1 | non-gcp-2)
+	select=(-E "$first")
+	if [ "$SHARD_PACKAGES" = non-gcp-2 ]; then
+		select=(-v -E "$first")
+	fi
+	while IFS= read -r package; do
+		packages+=("$package")
+	done < <(printf '%s\n' "${others[@]}" | grep "${select[@]}")
+	;;
 *)
 	echo "unknown SHARD_PACKAGES: ${SHARD_PACKAGES:-}" >&2
 	exit 2
@@ -33,4 +45,5 @@ run=()
 if [ -n "${SHARD_RUN:-}" ]; then
 	run=(-run "$SHARD_RUN")
 fi
-go test "$@" "${run[@]}" "${packages[@]}"
+# bash 3.2 treats an empty array as unset under set -u.
+go test "$@" ${run[@]+"${run[@]}"} "${packages[@]}"

@@ -179,10 +179,25 @@ jobs:
 
   macos:
     # The CLI ships for darwin/amd64 and darwin/arm64; Linux-only VM packages
-    # build their non-Linux stubs here.
-    name: macOS tests
+    # build their non-Linux stubs here. The same shards as the Linux tests:
+    # one unsharded run exceeded the job limit without reporting which
+    # internal/gcp test was still running (87c1d22, 4 Dec 2026). A shard's
+    # go test timeout fires inside its job limit and prints every goroutine.
+    name: macOS tests (${{ matrix.name }})
     runs-on: macos-latest
-    timeout-minutes: 180
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gcp-a, packages: gcp, run: '^TestA'}
+          - {name: gcp-b, packages: gcp, run: '^TestB'}
+          - {name: gcp-cf, packages: gcp, run: '^Test[C-F]'}
+          - {name: gcp-g, packages: gcp, run: '^TestG'}
+          - {name: gcp-hn, packages: gcp, run: '^Test[H-N]'}
+          - {name: gcp-o, packages: gcp, run: '^TestO'}
+          - {name: gcp-pz, packages: gcp, run: '^Test[P-Z]'}
+          - {name: non-gcp, packages: non-gcp, run: ''}
 
     steps:
       - name: Check out repository
@@ -196,8 +211,11 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Run tests on macOS
-        run: go test -timeout=150m ./...
+      - name: Run test shard on macOS
+        env:
+          SHARD_PACKAGES: ${{ matrix.packages }}
+          SHARD_RUN: ${{ matrix.run }}
+        run: bash scripts/ci-test-shard.sh -timeout=100m
 
   cloud-sdk-compatibility:
     # gcloud runs only for the IAP tunnel; API calls use official Go clients.

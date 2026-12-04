@@ -196,6 +196,30 @@ func (s *deploymentPolicySeedStep) fresh(ctx context.Context, until time.Time) b
 	return ok
 }
 
+// policySeedAbsenceRefusal names, in fixed local text only, which check
+// refused the initial absence read: an existing seed object, the store's read
+// (with its custody refresh reason when that is on the diagnostics
+// allowlist), the ownership-bound work, or the step's own freshness
+// afterwards. Provider text never reaches it: the work error is the owned-work
+// stage message.
+func policySeedAbsenceRefusal(work, read error, present bool) string {
+	var reason interface{ DiagnosticReason() string }
+	switch {
+	case present:
+		return ": a policy seed object already exists"
+	case read != nil && errors.As(read, &reason) && CustodyRefreshDiagnosticReasons[reason.DiagnosticReason()]:
+		return ": policy seed read refused (custody refresh: " + reason.DiagnosticReason() + ")"
+	case read != nil:
+		return ": policy seed read refused"
+	case work != nil && errors.Is(work, ErrInvalidBootstrapRecord):
+		return ": " + strings.TrimPrefix(work.Error(), ErrInvalidBootstrapRecord.Error()+": ")
+	case work != nil:
+		return ": ownership-bound work refused"
+	default:
+		return ": operation no longer current"
+	}
+}
+
 // These are attempted writes, not verified creation or cleanup authority.
 // Keep descriptors in memory even if the local result journal cannot be written.
 type deploymentPolicySeedAttempt struct {
@@ -261,14 +285,23 @@ func (s *deploymentPolicySeedStep) Execute(ctx context.Context) ([]SeedOutcome, 
 	until := s.approval.ValidUntil()
 	// Refuse all preexisting policy state before the first write.
 	stage = "initial policy absence"
+	// duringWork waits for the callback to return, so these are read after it.
+	var readErr error
+	present := false
 	_, err = s.owner.duringWork(ctx, until, func(callCtx context.Context) error {
 		state, err := s.store.ReadPolicySeeds(callCtx)
-		if err != nil || state[0] != nil || state[1] != nil {
+		if err != nil {
+			readErr = err
+			return ErrSeedIncompatible
+		}
+		if state[0] != nil || state[1] != nil {
+			present = true
 			return ErrSeedIncompatible
 		}
 		return nil
 	})
 	if err != nil || !s.fresh(ctx, until) {
+		stage += policySeedAbsenceRefusal(err, readErr, present)
 		return fail(err)
 	}
 	if s.write("intent", struct {

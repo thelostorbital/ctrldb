@@ -381,6 +381,10 @@ type custodyRefreshError struct{ reason string }
 func (e custodyRefreshError) Error() string { return errDeploymentLockInsert.Error() }
 func (e custodyRefreshError) Unwrap() error { return errDeploymentLockInsert }
 
+// DiagnosticReason is the fixed reason, one of custodyRefreshReasons, for
+// callers that report which check refused.
+func (e custodyRefreshError) DiagnosticReason() string { return e.reason }
+
 // custodyRefreshReasons lists every reason custodyRefreshError may carry.
 var custodyRefreshReasons = []string{"caller canceled", "not extended", "refreshed custody not reusable", "not started", "lock not owned", "lock not held", "approval or lease expired", "full gate", "full gate deadline", "full gate evidence", "ownership changed", "lock read", "lock replaced", "evidence expired before install"}
 

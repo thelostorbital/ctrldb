@@ -56,8 +56,16 @@ func TestDeploymentLockPolicyCustodyAcceptsLeaseBoundRefresh(t *testing.T) {
 	if err := f.store.preparePolicyCustody(context.Background()); err != nil {
 		t.Fatal("successful lease-bound refresh refused policy work:", err)
 	}
-	if f.gate.calls != calls+1 || f.store.refreshFailure != "" || f.store.failed {
-		t.Fatal("refresh did not run once and succeed", f.gate.calls-calls, f.store.refreshFailure)
+	// Custody is still inside the margin, so the final reuse check starts the
+	// next background refresh; let it finish before reading shared state.
+	f.store.mu.Lock()
+	next := f.store.refreshDone
+	f.store.mu.Unlock()
+	if next != nil {
+		<-next
+	}
+	if f.gate.calls < calls+1 || f.store.refreshFailure != "" || f.store.failed {
+		t.Fatal("refresh did not run and succeed", f.gate.calls-calls, f.store.refreshFailure)
 	}
 	if !f.store.custodyUntil.Equal(old) || string(f.store.custodyReceipt) != receipt {
 		t.Fatal("refresh shortened or replaced the later custody", f.store.custodyUntil, old)

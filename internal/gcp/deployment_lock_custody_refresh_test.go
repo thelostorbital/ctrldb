@@ -37,6 +37,33 @@ func TestDeploymentLockPolicyCustodyRenewsExpiredCustodyWithinLease(t *testing.T
 	}
 }
 
+// Custody bounded by the held lease cannot be extended by a refresh (evidence
+// lives longer than a lease); only a renewal moves it. A successful refresh
+// whose bound is not later keeps the existing custody and admits policy work.
+// policy-latency on 87c1d22/736fecf: "custody refresh: not extended" whenever
+// no renewal landed between the refresh and the policy read.
+func TestDeploymentLockPolicyCustodyAcceptsLeaseBoundRefresh(t *testing.T) {
+	f := newDeploymentStoreFixture(t, true)
+	f.store.refreshes = true
+	if _, err := f.store.CreateHeld(context.Background(), f.records[0]); err != nil {
+		t.Fatal("acquire", err)
+	}
+	old, receipt := f.store.custodyUntil, string(f.store.custodyReceipt)
+	*f.now = old.Add(-f.store.custodyMargin())
+	// The refresh proves access again, but only up to an earlier bound.
+	f.gate.access.validUntil = old.Add(-time.Second)
+	calls := f.gate.calls
+	if err := f.store.preparePolicyCustody(context.Background()); err != nil {
+		t.Fatal("successful lease-bound refresh refused policy work:", err)
+	}
+	if f.gate.calls != calls+1 || f.store.refreshFailure != "" || f.store.failed {
+		t.Fatal("refresh did not run once and succeed", f.gate.calls-calls, f.store.refreshFailure)
+	}
+	if !f.store.custodyUntil.Equal(old) || string(f.store.custodyReceipt) != receipt {
+		t.Fatal("refresh shortened or replaced the later custody", f.store.custodyUntil, old)
+	}
+}
+
 // A write that ends the store (released or failed) cancels the background
 // custody refresh and returns only after it ended. Race shard a1 on 089285e:
 // a refresh outlived the released lock and called the provider after the

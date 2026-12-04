@@ -321,7 +321,13 @@ func (s *deploymentLockStore) refreshCustody() {
 	// within the existing duplicate window, instead of repeating the same
 	// read after the original write's duplicate window elapsed.
 	s.verifiedAt = finished
-	s.ownedAccess, s.custodyUntil, s.custodyReceipt = access, accessUntil, bytes.Clone(receipt)
+	// Custody is bounded by the lease of the record this refresh started from
+	// (evidence lives 10 minutes, a lease 5). A renewal that finished during the
+	// refresh already installed custody to its later lease; keep it rather than
+	// shortening custody to this refresh's earlier bound.
+	if accessUntil.After(s.custodyUntil) {
+		s.ownedAccess, s.custodyUntil, s.custodyReceipt = access, accessUntil, bytes.Clone(receipt)
+	}
 	reason = ""
 }
 
@@ -342,7 +348,6 @@ func (s *deploymentLockStore) preparePolicyCustody(ctx context.Context) error {
 		s.mu.Unlock()
 		return nil
 	}
-	old := s.custodyUntil
 	if !s.refreshing {
 		s.refreshing = true
 		s.refreshDone = make(chan struct{})
@@ -361,12 +366,11 @@ func (s *deploymentLockStore) preparePolicyCustody(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return custodyRefreshError{"caller canceled"}
 	}
-	if !s.custodyUntil.After(old) {
-		reason := s.refreshFailure
-		if reason == "" {
-			reason = "not extended"
-		}
-		return custodyRefreshError{reason}
+	// The refresh succeeded when it recorded no failure. Custody bounded by the
+	// held lease cannot move past the bound it already had, so success, not an
+	// extension, is what this waits for; the custody must still keep the floor.
+	if s.refreshFailure != "" {
+		return custodyRefreshError{s.refreshFailure}
 	}
 	if !s.reusesCustody(ctx, at) {
 		return custodyRefreshError{"refreshed custody not reusable"}
@@ -386,7 +390,7 @@ func (e custodyRefreshError) Unwrap() error { return errDeploymentLockInsert }
 func (e custodyRefreshError) DiagnosticReason() string { return e.reason }
 
 // custodyRefreshReasons lists every reason custodyRefreshError may carry.
-var custodyRefreshReasons = []string{"caller canceled", "not extended", "refreshed custody not reusable", "not started", "lock not owned", "lock not held", "approval or lease expired", "full gate", "full gate deadline", "full gate evidence", "ownership changed", "lock read", "lock replaced", "evidence expired before install"}
+var custodyRefreshReasons = []string{"caller canceled", "refreshed custody not reusable", "not started", "lock not owned", "lock not held", "approval or lease expired", "full gate", "full gate deadline", "full gate evidence", "ownership changed", "lock read", "lock replaced", "evidence expired before install"}
 
 func (s *deploymentLockStore) ReadExact(ctx context.Context) (control.BootstrapLockHandleV2, error) {
 	if s == nil {

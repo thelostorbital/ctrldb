@@ -243,7 +243,7 @@ func (e *deploymentPolicySeedFailure) Attempts() []deploymentPolicySeedAttempt {
 
 // CustodyRefreshDiagnosticReasons are the fixed local reasons a lock-store
 // custody refresh may report; any other suffix is shown as unrecognized.
-var CustodyRefreshDiagnosticReasons = map[string]bool{"caller canceled": true, "not extended": true, "refreshed custody not reusable": true, "not started": true, "lock not owned": true, "lock not held": true, "approval or lease expired": true, "full gate": true, "full gate deadline": true, "full gate evidence": true, "ownership changed": true, "lock read": true, "lock replaced": true, "evidence expired before install": true}
+var CustodyRefreshDiagnosticReasons = map[string]bool{"caller canceled": true, "refreshed custody not reusable": true, "not started": true, "lock not owned": true, "lock not held": true, "approval or lease expired": true, "full gate": true, "full gate deadline": true, "full gate evidence": true, "ownership changed": true, "lock read": true, "lock replaced": true, "evidence expired before install": true}
 
 // Failure preserves every dispatched create and its evidence. No overwrite,
 // adoption, retry, compensation, or ownership release occurs here.

@@ -30,9 +30,11 @@ type secretVersionRow struct {
 func (s *deploymentHostSession) observeAccess(ctx context.Context, receipt *hostoperation.AccessReceipt) (accessCustodyCheck, error) {
 	p := s.access.p
 	c := p.owner.store.read
-	started := c.clock().UTC()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Dated once the provider mutex is held (still before the first read):
+	// waiting for an admission refresh must not use up the 20-second window.
+	started := c.clock().UTC()
 	if p.escrow == nil {
 		return accessCustodyCheck{}, errDeploymentHostSession
 	}

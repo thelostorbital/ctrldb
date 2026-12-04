@@ -262,7 +262,12 @@ func (s *deploymentHostSession) collect(ctx, refreshCtx context.Context) {
 // ctx stops the loop between refreshes; refreshCtx bounds a running refresh.
 func (s *deploymentHostSession) maintainAdmission(ctx, refreshCtx context.Context) {
 	clock := s.access.p.owner.store.read.clock
-	margin := s.access.p.owner.store.read.evidenceTTL / 2
+	// The admission this loop renews is bounded by the lock lease (five minutes)
+	// as well as by the evidence lifetime (ten minutes since 3 Dec 2026). Half
+	// the evidence lifetime then equals the whole lease-bound window, so the
+	// loop refreshed back to back and held the provider mutex almost all the
+	// time. Use half of whichever bound is shorter.
+	margin := min(s.access.p.owner.store.read.evidenceTTL, control.EnvironmentLockLease) / 2
 	for ctx.Err() == nil {
 		s.mu.Lock()
 		until, failed := s.until, s.failed
@@ -465,9 +470,11 @@ type backupCustodyCheck struct {
 func (s *deploymentHostSession) observeCustody(ctx context.Context) (backupCustodyCheck, error) {
 	p := s.access.p
 	c := p.owner.store.read
-	started := c.clock().UTC()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Dated once the provider mutex is held (still before the first read):
+	// waiting for an admission refresh must not use up the 20-second window.
+	started := c.clock().UTC()
 	if p.backup == nil || len(p.backup.deny) != 2 {
 		return backupCustodyCheck{}, errDeploymentHostSession
 	}

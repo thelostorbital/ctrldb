@@ -39,7 +39,12 @@ type deploymentWriteJournalFiles struct {
 	directory     control.StateDirectory
 	directoryInfo os.FileInfo
 	prefix        string
-	records       map[string]deploymentLockJournalFile
+	// recordsMu guards records for the journals more than one goroutine uses:
+	// the storage gate's journal is appended by stage code while the ownership
+	// actor's renewals and the custody refresh re-read it. write, unchanged and
+	// record take it; saved record bytes are never modified after write.
+	recordsMu sync.Mutex
+	records   map[string]deploymentLockJournalFile
 }
 
 type deploymentLockJournalFile struct {
@@ -91,7 +96,28 @@ func (j *deploymentWriteJournalFiles) path(kind string) string {
 	return filepath.Join(j.directory.Path(), j.prefix+"."+kind+".json")
 }
 
+// record returns the saved record of one kind.
+func (j *deploymentWriteJournalFiles) record(kind string) (deploymentLockJournalFile, bool) {
+	j.recordsMu.Lock()
+	defer j.recordsMu.Unlock()
+	record, ok := j.records[kind]
+	return record, ok
+}
+
+// data returns the saved bytes of one kind, nil when it was never written.
+func (j *deploymentWriteJournalFiles) data(kind string) []byte {
+	record, _ := j.record(kind)
+	return record.data
+}
+
 func (j *deploymentWriteJournalFiles) unchanged() bool {
+	j.recordsMu.Lock()
+	defer j.recordsMu.Unlock()
+	return j.unchangedLocked()
+}
+
+// unchangedLocked is unchanged for a caller that holds recordsMu.
+func (j *deploymentWriteJournalFiles) unchangedLocked() bool {
 	if _, err := control.NewStateDirectory(j.directory.Path()); err != nil {
 		return false
 	}
@@ -120,7 +146,9 @@ func (j *deploymentWriteJournalFiles) unchanged() bool {
 }
 
 func (j *deploymentWriteJournalFiles) write(kind string, value any) error {
-	if !j.unchanged() {
+	j.recordsMu.Lock()
+	defer j.recordsMu.Unlock()
+	if !j.unchangedLocked() {
 		return errDeploymentLockInsert
 	}
 	raw, err := json.Marshal(value)
@@ -136,7 +164,7 @@ func (j *deploymentWriteJournalFiles) write(kind string, value any) error {
 		return errDeploymentLockInsert
 	}
 	j.records[kind] = deploymentLockJournalFile{bytes.Clone(raw), info}
-	if !j.unchanged() {
+	if !j.unchangedLocked() {
 		return errDeploymentLockInsert
 	}
 	return nil

@@ -28,7 +28,7 @@ func newApprovedDeploymentLockStore(s approvedDeploymentStorage) (*deploymentLoc
 	if g.failed || !g.approval.ValidAt(g.read.clock().UTC()) || !g.journal.unchanged() {
 		return nil, nil, errDeploymentLockInsert
 	}
-	record, ok := g.journal.records["creation"]
+	record, ok := g.journal.record("creation")
 	if !ok || !bytes.Equal(record.data, s.JSON()) {
 		return nil, nil, errDeploymentLockInsert
 	}
@@ -165,7 +165,7 @@ func leaseTransitionAdmitted(journal *deploymentWriteJournalFiles, operation str
 	if journal == nil || next.State != control.LockStateReleased || owned == nil || owned.Record.State != control.LockStateHeld {
 		return false
 	}
-	record, ok := journal.records["deployment-terminal-intent"]
+	record, ok := journal.record("deployment-terminal-intent")
 	var intent struct{ Schema, OperationID string }
 	return ok && json.Unmarshal(record.data, &intent) == nil && intent.Schema == "DeploymentTerminalIntentV1" && intent.OperationID == operation
 }

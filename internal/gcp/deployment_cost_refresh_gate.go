@@ -46,7 +46,7 @@ func (g *approvedDeploymentStorageGate) refreshPrices(ctx context.Context, a con
 			Forecast struct{ ValidUntil time.Time }
 		}
 	}
-	record, ok := g.journal.records[g.priceRecord]
+	record, ok := g.journal.record(g.priceRecord)
 	if !ok || json.Unmarshal(record.data, &recorded) != nil || !recorded.FreshCost.Forecast.ValidUntil.Equal(g.until) {
 		g.failed = true
 		g.mu.Unlock()
@@ -94,7 +94,7 @@ func (g *approvedDeploymentStorageGate) refreshPrices(ctx context.Context, a con
 	if err := g.journal.write(key, struct {
 		Schema, ApprovalSHA256, PreviousRecord, PreviousSHA256 string
 		FreshCost                                              json.RawMessage
-	}{"DeploymentPriceRefreshV1", a.Scope().EnvelopeSHA256, g.priceRecord, backupHash(g.journal.records[g.priceRecord].data), review}); err != nil {
+	}{"DeploymentPriceRefreshV1", a.Scope().EnvelopeSHA256, g.priceRecord, backupHash(g.journal.data(g.priceRecord)), review}); err != nil {
 		return fail()
 	}
 	finished := g.read.clock().UTC()

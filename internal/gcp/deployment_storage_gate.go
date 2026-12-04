@@ -150,7 +150,7 @@ func (g *approvedDeploymentStorageGate) receipt(stage string, until time.Time) (
 	raw, err := json.Marshal(struct {
 		Schema, Stage, ApprovalSHA256, ReviewSHA256, GuardSHA256, FailureDisposition, CostRecord, CostRecordSHA256 string
 		ValidUntil                                                                                                 time.Time
-	}{"DeploymentStorageAdmissionV1", stage, g.approval.Scope().EnvelopeSHA256, backupHash(g.journal.records["review"].data), backupHash(g.guard.Original), "retain-original-bootstrap-buckets-for-investigation", g.priceRecord, backupHash(g.journal.records[g.priceRecord].data), until})
+	}{"DeploymentStorageAdmissionV1", stage, g.approval.Scope().EnvelopeSHA256, backupHash(g.journal.data("review")), backupHash(g.guard.Original), "retain-original-bootstrap-buckets-for-investigation", g.priceRecord, backupHash(g.journal.data(g.priceRecord)), until})
 	if err != nil {
 		g.failed = true
 		return nil, time.Time{}, errAuditBucketInsert

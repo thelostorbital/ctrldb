@@ -110,7 +110,7 @@ func (o *approvedDeploymentOwnership) revalidatePolicySeeds(ctx context.Context,
 		Ownership                                                                           json.RawMessage
 		EstimatedRunMicros                                                                  int64
 		ValidUntil                                                                          time.Time
-	}{"DeploymentPolicySeedAdmissionV1", a.Scope().EnvelopeSHA256, backupHash(g.journal.records["review"].data), evidence.SHA256(), g.priceRecord, backupHash(g.journal.records[g.priceRecord].data), evidence.JSON(), estimate, until})
+	}{"DeploymentPolicySeedAdmissionV1", a.Scope().EnvelopeSHA256, backupHash(g.journal.data("review")), evidence.SHA256(), g.priceRecord, backupHash(g.journal.data(g.priceRecord)), evidence.JSON(), estimate, until})
 	if err != nil {
 		return fail()
 	}

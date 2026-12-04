@@ -236,7 +236,7 @@ func (s *releasedDeploymentStorage) RevalidateLockStore(ctx context.Context, a c
 	receipt, err := json.Marshal(struct {
 		Schema, Stage, ApprovalSHA256, ReviewSHA256, GuardSHA256 string
 		ValidUntil                                               time.Time
-	}{"DeploymentOperationStorageAdmissionV1", stage, a.Scope().EnvelopeSHA256, backupHash(s.journal.records["review"].data), backupHash(s.guard.Original), until})
+	}{"DeploymentOperationStorageAdmissionV1", stage, a.Scope().EnvelopeSHA256, backupHash(s.journal.data("review")), backupHash(s.guard.Original), until})
 	if err != nil {
 		return fail()
 	}

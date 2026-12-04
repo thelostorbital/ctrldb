@@ -530,7 +530,8 @@ ctrldb provision verify --state-dir /abs/state --apply-operation op-<id> \
   --gcloud /abs/path/to/gcloud
 ```
 
-Verify reads the completed apply's own records and reports three checks:
+`--state-dir` and `--gcloud` must be absolute paths. Verify reads the completed
+apply's own records and reports three checks:
 
 - **DR copy:** the recorded job's first run copied every home backup object
   from before it started
@@ -559,6 +560,8 @@ ctrldb provision teardown-review --state-dir /abs/state \
   --apply-operation op-<id> \
   --gcloud /abs/path/to/gcloud --output /abs/teardown-review.json
 ```
+
+Every path given to `teardown-review` and `teardown` must be absolute.
 
 The review lists each recorded resource with its original identity (numeric
 ID, unique ID, generation, UID or creation time) and its current state. A
@@ -615,6 +618,9 @@ ctrldb provision restore-review --state-dir /abs/state \
   --apply-operation op-<id> \
   --gcloud /abs/path/to/gcloud --output /abs/restore-review.json
 ```
+
+The `--state-dir`, `--gcloud`, `--output`, `--review` and `--host-runtime`
+paths of `restore-review` and `restore` must be absolute.
 
 The review comes from the apply's own records plus read-only provider calls.
 It contains:
@@ -674,6 +680,11 @@ or unique ID. If a later step fails, the target is still deleted from the
 records. The lock is released only when no dispatch was ambiguous and every
 created resource is verified absent. Otherwise it stays held with every
 record for the incident procedure.
+
+A verified rehearsal is the recovery evidence that VM maintenance and data-disk
+growth require. It stays usable for the number of days in the applied manifest's
+`verificationMaxAgeDays`, counted from the end of its point-in-time restore. One
+rehearsal can serve both.
 
 **Verification status:** creation ordering and refusals are exercised against
 a synthetic provider; the host restore exchange against loopback fixtures.
@@ -965,6 +976,12 @@ full-month cost forecast. It does not resize a disk or acquire ownership.
 The original-volume path currently rejects an already-expanded disk; verified
 prior-growth chains remain under development.
 
+If the original VM also needs a restart, run the VM restart described below
+first. The VM review and restart accept only the original disk sizes, so after
+a growth they are refused. Both workflows can name the same restore rehearsal
+in `--recovery-operation` while it is no older than the applied manifest's
+`verificationMaxAgeDays`.
+
 Start from [the fictional workload example](examples/disk-growth-workload.json).
 Replace its account, project, apply operation, month and every usage assumption
 with the reviewed deployment's values. The example describes October 2026
@@ -984,7 +1001,8 @@ initial deployment. The preview rejects forecasts below observed storage floors
 or configured minimums; these checks cannot guarantee future usage or the bill.
 A required soft-deleted-object listing that the provider refuses blocks review.
 
-With absolute paths and the explicit account/project:
+Every path given to `grow-review`, `grow-approve` and `grow-execute` must be
+absolute. With the explicit account/project:
 
 ```sh
 ctrldb provision grow-review \
@@ -1000,6 +1018,8 @@ The command creates four mode-0600 files: `$REVIEW.current.json`,
 already exist. A failed write preserves partial artifacts; inspect them and use
 a new output path. The output displays the operation, review hash, expiry,
 irreversible capacity change and recurring monthly increment.
+A review is valid for at most 30 minutes. The approval expires with it, so
+`grow-approve` and `grow-execute` must both run inside that window.
 Review consent is bounded by the reviewed cost and recovery limits. Its evidence
 file has a separate, shorter freshness window; execution repeats provider checks
 and cannot use expired observations to authorize a resize.
@@ -1057,6 +1077,13 @@ it cannot authorize a retry or establish current provider state.
 
 ## Original VM inspection and maintenance consent
 
+Run VM maintenance before any data-disk growth. The VM review and restart accept
+only the original disk sizes. After a growth, `vm-review-prepare` meets the
+larger disk only during its inspection, after it has taken the environment lock
+and issued its certificate, and stops with exit 8. The restore rehearsal named
+in `--recovery-operation` may be the one used for growth, while it is no older
+than the applied manifest's `verificationMaxAgeDays`.
+
 Preparing a VM maintenance review needs authenticated host inspection. The
 temporary OS Login administrator certificate is an explicit, separately approved
 effect. First build an inspection proposal from the original local apply records:
@@ -1068,8 +1095,11 @@ ctrldb provision vm-inspection-review \
   --gcloud "$GCLOUD" --output "$INSPECTION_REVIEW"
 ```
 
-All paths must be absolute. This command reads local history and creates a review;
-it makes no provider requests. Inspect the target instance, original apply,
+All paths given to this and the following VM commands must be absolute. This
+command reads local history and creates a review; it makes no provider requests,
+and `--gcloud` is checked as a path but not run. The review is valid for 30
+minutes; the consent below expires with it, and `vm-review-prepare` must run
+before then. Inspect the target instance, original apply,
 administrator access level, proposed operation and credential window before
 recording local consent:
 
@@ -1098,6 +1128,11 @@ ctrldb provision vm-review-prepare \
   --output "$VM_REVIEW"
 ```
 
+`vm-review-prepare` is not a local step. It is refused unless live apply is
+enabled for the build. It takes the environment lock as the inspection
+operation, issues the temporary administrator certificate, reads the provider,
+and reads the host over an IAP tunnel that runs `--gcloud`.
+
 The workload is explicit `OriginalVMMaintenanceWorkloadInputV1` JSON for the original
 apply and billing month. Preparation requires a verified recovery rehearsal,
 current running and retained-cost forecasts, and fresh provider and authenticated
@@ -1111,7 +1146,9 @@ review bundle. A failed output write also returns exit 8 and preserves partial
 files; the message distinguishes a verified release from an uncertain release.
 Investigate the saved records before another operation.
 
-Inspect all four files before approving the VM action:
+The VM review is valid for at most 30 minutes. The approval expires with it, so
+`vm-approve` and `vm-restart` must both run inside that window; nothing extends
+it. Inspect all four files before approving the VM action:
 
 ```sh
 ctrldb provision vm-approve \

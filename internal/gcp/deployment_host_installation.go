@@ -234,15 +234,17 @@ func (s *deploymentHostInstaller) authorizeFor(ctx context.Context, prefix strin
 	if err != nil {
 		return err
 	}
-	profile, err := c.ObserveOSLoginProfile(ctx, s.inputs.Account, s.inputs.Project)
-	if err != nil {
-		return err
-	}
 	observe := c.ObserveBootstrapHostKey
 	if prefix == "" {
 		observe = s.awaitBootstrapHostKey
 	}
 	pin, err := observe(ctx, s.pin)
+	if err != nil {
+		return err
+	}
+	// Read the OS Login profile only once the host key is present: profile
+	// evidence lives one minute, and the first-boot wait can take longer.
+	profile, err := c.ObserveOSLoginProfile(ctx, s.inputs.Account, s.inputs.Project)
 	if err != nil {
 		return err
 	}

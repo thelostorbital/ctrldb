@@ -2403,25 +2403,21 @@ func (e *gcloudEmulation) restoreObjectRead(r *http.Request, replies map[string]
 }
 
 // fixtureState reads the storage factory state the fixture's legacy programs
-// share, when the test installed them. Those programs rewrite the file in
-// place under the state lock, so it is read under the same lock: an unlocked
-// read can see a truncated file and leave a request untranslated.
+// share, when the test installed them, under the state lock. An unreadable
+// installed state fails the test instead of leaving a request untranslated.
 func (e *gcloudEmulation) fixtureState() (storageFactorySDKState, bool) {
-	var state storageFactorySDKState
 	path, err := os.ReadFile(filepath.Join(e.config, "storage-factory-state"))
 	if err != nil {
-		return state, false
+		return storageFactorySDKState{}, false
 	}
-	unlock, err := lockStorageFactoryState(string(path))
+	state, err := readStorageFactoryState(string(path))
 	if err != nil {
 		e.mu.Lock()
-		e.unhandled = append(e.unhandled, "fixture state lock: "+err.Error())
+		e.unhandled = append(e.unhandled, "fixture state unreadable: "+err.Error())
 		e.mu.Unlock()
 		return state, false
 	}
-	raw, err := os.ReadFile(string(path))
-	unlock()
-	return state, err == nil && json.Unmarshal(raw, &state) == nil
+	return state, true
 }
 
 // storageInventoryRead serves the official-client reads behind the growth

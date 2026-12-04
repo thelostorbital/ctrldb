@@ -74,6 +74,13 @@ func attachGrowthCompositeGoogle(t *testing.T, c *ReadClient, path, account, pro
 // does before a fixture program: official-client requests are the provider
 // calls the controller makes between journal steps.
 func (g *growthCompositeGoogle) injectJournalFault() {
+	// The fixture programs rewrite this file in place under the state lock.
+	unlock, err := lockStorageFactoryState(g.path)
+	if err != nil {
+		g.t.Error("growth composite state lock", err)
+		return
+	}
+	defer unlock()
 	raw, err := os.ReadFile(g.path)
 	var state storageFactorySDKState
 	if err != nil || json.Unmarshal(raw, &state) != nil {

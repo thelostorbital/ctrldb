@@ -188,6 +188,9 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      # Free-plan macOS concurrency is small; jobs beyond it waited for a
+      # runner and were cancelled without starting (db96320, 4 Dec 2026).
+      max-parallel: 4
       matrix:
         include:
           - {name: gcp-a, packages: gcp, run: '^TestA'}

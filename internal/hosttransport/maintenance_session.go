@@ -229,12 +229,13 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 	st := s.state
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	fail := func() (hostoperation.MaintenanceCommandResult, error) {
-		return hostoperation.MaintenanceCommandResult{}, st.refuse()
+	// Refusals are numbered in source order; the number is fixed text.
+	fail := func(step int) (hostoperation.MaintenanceCommandResult, error) {
+		return hostoperation.MaintenanceCommandResult{}, MaintenanceStepError{st.refuse(), step}
 	}
 	now := time.Now().UTC()
 	if parent == nil || parent.Err() != nil || !st.connected() || !st.fresh(now) || (!finish && validate == nil) {
-		return fail()
+		return fail(1)
 	}
 	signed = bytes.Clone(signed)
 	verify, resultSchema := hostoperation.VerifyMaintenanceCommand, "HostMaintenanceCommandResultV1"
@@ -243,7 +244,7 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 	}
 	command, digest, err := verify(signed, st.binding.public, now)
 	if err != nil || command.OperationID != st.binding.review.OperationID || command.RequestSHA256 != st.binding.parsed.SHA256() || command.ChallengeNonce != st.challenge.Nonce || command.PreviousSHA256 != st.previous || command.Sequence != st.sequence+1 || command.IssuedAt.Before(st.challenge.IssuedAt) || command.ValidUntil.After(st.binding.request.ValidUntil) || command.ValidUntil.After(st.until) || !st.allows(command.Kind) || (command.Kind == "finish") != finish {
-		return fail()
+		return fail(2)
 	}
 	var next maintenanceRequestBinding
 	if command.Kind == "refresh" {
@@ -254,7 +255,7 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 		access.ExpiresAt = st.until
 		next, err = bindMaintenanceRequest(access, st.grant, st.binding.public, command.Payload, now, 30*time.Minute)
 		if err != nil || !st.binding.parsed.CanRefresh(next.parsed, now) {
-			return fail()
+			return fail(3)
 		}
 	}
 	ctx, cancel := context.WithDeadline(st.ctx, command.ValidUntil)
@@ -264,13 +265,13 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 	stop := context.AfterFunc(ctx, st.cancel)
 	defer stop()
 	if parent.Err() != nil || ctx.Err() != nil || !st.fresh(time.Now().UTC()) || hostoperation.WriteMaintenanceMessage(st.wire, signed, hostoperation.MaxMaintenanceCommandBytes) != nil {
-		return fail()
+		return fail(4)
 	}
 	if finish {
 		var trailing [1]byte
 		n, readErr := st.wire.Read(trailing[:])
 		if n != 0 || readErr != io.EOF || st.wire.Wait() != nil || ctx.Err() != nil || !st.fresh(time.Now().UTC()) {
-			return fail()
+			return fail(5)
 		}
 		if st.expiry != nil {
 			st.expiry.Stop()
@@ -287,7 +288,7 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 		expectedRequest = next.parsed.SHA256()
 	}
 	if err != nil || !decodeMaintenanceTransport(raw, &result) || result.Schema != resultSchema || result.OperationID != command.OperationID || result.RequestSHA256 != expectedRequest || result.ChallengeNonce != st.challenge.Nonce || result.Sequence != command.Sequence || result.CommandSHA256 != digest || result.Kind != command.Kind || len(result.Receipt) == 0 || len(result.Receipt) > 16384 || !json.Valid(result.Receipt) || result.CompletedAt.Location() != time.UTC || result.CompletedAt.Before(command.IssuedAt) || result.CompletedAt.After(completed) || !result.CompletedAt.Before(command.ValidUntil) || ctx.Err() != nil || !st.connected() || !st.fresh(completed) {
-		return fail()
+		return fail(6)
 	}
 	pending := false
 	if st.resume && command.Kind == "resume-recovered-health" {
@@ -298,18 +299,18 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 		if !decodeMaintenanceTransport(result.Receipt, &probe) ||
 			(probe.Pending && !bytes.Equal(probe.Health, []byte("null"))) ||
 			(!probe.Pending && (len(probe.Health) == 0 || probe.Health[0] != '{')) {
-			return fail()
+			return fail(7)
 		}
 		pending = probe.Pending
 	}
 	detached := result
 	detached.Receipt = bytes.Clone(result.Receipt)
 	if validate(ctx, detached) != nil || ctx.Err() != nil || !st.connected() || !st.fresh(time.Now().UTC()) {
-		return fail()
+		return fail(8)
 	}
 	if command.Kind == "refresh" {
 		if !st.binding.parsed.CanRefresh(next.parsed, time.Now().UTC()) || st.expiry == nil || !st.expiry.Stop() {
-			return fail()
+			return fail(9)
 		}
 		next.signed = nil
 		st.binding = next
@@ -342,3 +343,13 @@ func (s *MaintenanceSession) Close() error {
 	st.failed = true
 	return nil
 }
+
+// MaintenanceStepError names, by number, the exchange check that refused; it
+// carries no host or provider text and still matches the refusal it wraps.
+type MaintenanceStepError struct {
+	err  error
+	Step int
+}
+
+func (e MaintenanceStepError) Error() string { return e.err.Error() }
+func (e MaintenanceStepError) Unwrap() error { return e.err }

@@ -8,6 +8,7 @@ import (
 	"crypto"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -107,44 +108,53 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fail := func() (hostoperation.MaintenanceCommandResult, error) {
+	// exchangeErr is set once the transport answers; its numbered step names
+	// a transport refusal. Fixed text only; the first refusal name wins.
+	var exchangeErr error
+	fail := func(step int) (hostoperation.MaintenanceCommandResult, error) {
 		s.failed = true
 		if s.wire != nil {
 			_ = s.wire.Close()
 		}
+		if s.refusal == "" {
+			s.refusal = fmt.Sprintf("%s exchange > step %d", kind, step)
+			var transport hosttransport.MaintenanceStepError
+			if errors.As(exchangeErr, &transport) {
+				s.refusal += fmt.Sprintf(" > transport step %d", transport.Step)
+			}
+		}
 		return hostoperation.MaintenanceCommandResult{}, errVMMaintenanceSession
 	}
 	if !s.current() || (kind == "begin" && !s.last.Before(s.admissionUntil)) || (kind != "finish" && validate == nil) || (kind == "finish" && validate != nil) || until.After(s.requestUntil) || until.After(s.until) {
-		return fail()
+		return fail(1)
 	}
 	command, err := s.wire.DraftCommand(kind, payload, until)
 	if err != nil {
-		return fail()
+		return fail(2)
 	}
 	raw, err := json.Marshal(command)
 	if err != nil {
-		return fail()
+		return fail(3)
 	}
 	signature, err := controllerkey.Sign(s.key, s.history.basis.boot.grant.SessionKeySHA256(), hostoperation.MaintenanceCommandSigningBytes(raw))
 	if err != nil || s.ctx.Err() != nil {
-		return fail()
+		return fail(4)
 	}
 	signed, err := json.Marshal(hostoperation.MaintenanceCommandEnvelope{Schema: "HostMaintenanceCommandEnvelopeV1", Command: raw, Signature: signature})
 	if err != nil {
-		return fail()
+		return fail(5)
 	}
 	if _, _, err := hostoperation.VerifyMaintenanceCommand(signed, s.public, s.clock().UTC()); err != nil {
-		return fail()
+		return fail(6)
 	}
 	prefix := fmt.Sprintf("command-%06d", command.Sequence)
 	if s.journal.write(prefix+"-intent", struct {
 		Schema, SessionIntentSHA256, ChallengeSHA256 string
 		SignedCommand                                []byte
 	}{"VMMaintenanceHostCommandIntentV1", backupHash(s.journal.records["intent"].data), backupHash(s.journal.records["challenge"].data), signed}) != nil || !s.current() || (kind == "begin" && !s.last.Before(s.admissionUntil)) {
-		return fail()
+		return fail(7)
 	}
 	var result hostoperation.MaintenanceCommandResult
-	var exchangeErr error
 	if kind == "finish" {
 		exchangeErr = s.wire.Finish(s.ctx, signed)
 	} else {
@@ -163,17 +173,17 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 		RecordedAt                  time.Time
 	}{"VMMaintenanceHostCommandOutcomeV1", backupHash(s.journal.records[prefix+"-intent"].data), exchangeErr == nil, s.clock().UTC()})
 	if recordErr != nil || exchangeErr != nil || !s.current() {
-		return fail()
+		return fail(8)
 	}
 	if kind == "refresh" {
 		var envelope hostoperation.MaintenanceEnvelope
 		var request hostoperation.MaintenanceRequest
 		if !canonicalGrowthRecord(command.Payload, &envelope) || !canonicalGrowthRecord(envelope.Request, &request) {
-			return fail()
+			return fail(9)
 		}
 		parsed, err := hostoperation.ParseMaintenanceRequest(envelope.Request, s.clock().UTC())
 		if err != nil {
-			return fail()
+			return fail(10)
 		}
 		s.request = parsed
 		s.requestUntil = request.ValidUntil

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
@@ -26,13 +27,16 @@ type growthExecutionReads struct {
 // floors; it is not a guarantee of unknown future workload or provider bills.
 // Continuous ownership and final cloud capacity are enforced by the journal.
 func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, clock func() time.Time, ttl time.Duration, read growthExecutionReads) ([]byte, time.Time, error) {
-	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errDiskResize }
+	// Refusals are numbered in source order ("execution admission step N").
+	fail := func(step int) ([]byte, time.Time, error) {
+		return nil, time.Time{}, refusalError{errDiskResize, fmt.Sprintf("execution admission step %d", step)}
+	}
 	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || read.cloud == nil || read.credential == nil || read.guest == nil || read.quiescence == nil {
-		return fail()
+		return fail(1)
 	}
 	started := clock().UTC()
 	if !b.matchesApproval(a, started) {
-		return fail()
+		return fail(2)
 	}
 	until := started.Add(ttl)
 	if a.ValidUntil().Before(until) {
@@ -43,21 +47,21 @@ func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis
 	cloud, err := read.cloud(ctx)
 	now := clock().UTC()
 	if err != nil || ctx.Err() != nil || now.Before(started) || !now.Before(until) || cloud.observedAt.Before(started) || !cloud.matches(b, a, now) {
-		return fail()
+		return fail(3)
 	}
 	if cloud.validUntil.Before(until) {
 		until = cloud.validUntil
 	}
 	if err := read.credential(ctx, cloud); err != nil || ctx.Err() != nil {
-		return fail()
+		return fail(4)
 	}
 	if now = clock().UTC(); !now.Before(until) || !cloud.matches(b, a, now) {
-		return fail()
+		return fail(5)
 	}
 	guest, err := read.guest(ctx)
 	finished := clock().UTC()
 	if err != nil || ctx.Err() != nil || finished.Before(now) || !finished.Before(until) || guest.observedAt.Before(started) || !guest.matches(b, a, finished) || !cloud.matches(b, a, finished) {
-		return fail()
+		return fail(6)
 	}
 	if guest.validUntil.Before(until) {
 		until = guest.validUntil
@@ -65,7 +69,7 @@ func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis
 	quiescence, err := read.quiescence(ctx)
 	observed := clock().UTC()
 	if err != nil || ctx.Err() != nil || observed.Before(finished) || !observed.Before(until) || quiescence.observedAt.Before(started) || !quiescence.matches(b, a, observed) || !guest.matches(b, a, observed) || !cloud.matches(b, a, observed) {
-		return fail()
+		return fail(7)
 	}
 	finished = observed
 	if quiescence.validUntil.Before(until) {
@@ -78,7 +82,7 @@ func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis
 	}{"DiskGrowthExecutionAdmissionV1", a.Scope().EnvelopeSHA256, b.sourceSHA, b.recoveryRecordsSHA, cloud.JSON(), guest.JSON(), quiescence.JSON(), started, finished, until})
 	final := clock().UTC()
 	if err != nil || len(document) > 128<<10 || ctx.Err() != nil || final.Before(finished) || !final.Before(until) || !cloud.matches(b, a, final) || !guest.matches(b, a, final) || !quiescence.matches(b, a, final) {
-		return fail()
+		return fail(8)
 	}
 	return document, until, nil
 }
@@ -178,8 +182,11 @@ func (g *diskGrowthExecutionGate) revalidateDiskGrowth(ctx context.Context, a co
 			return quiescence, err
 		},
 	})
-	if err != nil || !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
-		return nil, time.Time{}, errDiskResize
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
+		return nil, time.Time{}, refusalError{errDiskResize, "execution admission credential expired"}
 	}
 	g.cloud, g.guest, g.quiescence, g.admission = cloud, guest, quiescence, bytes.Clone(receipt)
 	return receipt, until, nil

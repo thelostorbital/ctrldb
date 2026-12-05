@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -113,17 +114,29 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, owner *c
 		return fail()
 	}
 	var accepted diskResizeSubmission
+	// refused names, in fixed text, the step that refused inside the stage.
+	var refused string
+	refuseStep := func(step int) error {
+		if refused == "" {
+			refused = fmt.Sprintf("resize step %d", step)
+		}
+		return errDiskResize
+	}
 	_, stageErr := control.DuringDiskGrowthStage(ctx, owner, j.approval, j.until, func(callCtx context.Context) error {
 		receipt, admissionUntil, gateErr := gate.revalidateDiskGrowth(callCtx, j.approval)
 		receipt = bytes.Clone(receipt)
 		now := c.clock().UTC()
-		if gateErr != nil || now.Before(at) || !now.Before(admissionUntil) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+		if gateErr != nil {
+			refused = refusalStage("gate", gateErr)
 			return errDiskResize
+		}
+		if now.Before(at) || !now.Before(admissionUntil) || len(receipt) == 0 || len(receipt) > 128<<10 || !json.Valid(receipt) {
+			return refuseStep(1)
 		}
 		capacity, readErr := c.ObserveHostDiskCapacity(callCtx, j.host)
 		now = c.clock().UTC()
 		if readErr != nil || !capacity.Matches(j.host, j.boot, j.oldData, now) || !now.Before(admissionUntil) || !j.approval.ValidAt(now) || !j.unchanged() {
-			return errDiskResize
+			return refuseStep(2)
 		}
 		if j.write("admission", struct {
 			Schema                 string
@@ -132,11 +145,11 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, owner *c
 			Boot, Data             HostDiskCapacity
 			ObservedAt, ValidUntil time.Time
 		}{"DiskResizeAdmissionV1", receipt, j.host, j.boot, j.oldData, capacity.Attachment().ObservedAt(), admissionUntil}) != nil {
-			return errDiskResize
+			return refuseStep(3)
 		}
 		dispatched := c.clock().UTC()
 		if dispatched.Before(now) || !dispatched.Before(j.until) || !dispatched.Before(admissionUntil) || !capacity.Matches(j.host, j.boot, j.oldData, dispatched) || !j.approval.ValidAt(dispatched) || callCtx.Err() != nil || !j.unchanged() {
-			return errDiskResize
+			return refuseStep(4)
 		}
 		dispatchUntil := j.until
 		if admissionUntil.Before(dispatchUntil) {
@@ -144,18 +157,18 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, owner *c
 		}
 		for _, kind := range []string{"dispatch", "response", "submission", "outcome-intent", "outcome", "verified"} {
 			if _, err := os.Lstat(j.path(kind)); !errors.Is(err, os.ErrNotExist) {
-				return errDiskResize
+				return refuseStep(5)
 			}
 		}
 		if j.write("dispatch", struct {
 			Schema, IntentSHA256, AdmissionSHA256 string
 			DispatchedAt                          time.Time
 		}{"DiskResizeDispatchV1", backupHash(j.records["intent"].data), backupHash(j.records["admission"].data), dispatched}) != nil {
-			return errDiskResize
+			return refuseStep(6)
 		}
 		beforeCall := c.clock().UTC()
 		if beforeCall.Before(dispatched) || !beforeCall.Before(dispatchUntil) || !capacity.Matches(j.host, j.boot, j.oldData, beforeCall) || callCtx.Err() != nil || !j.unchanged() {
-			return errDiskResize
+			return refuseStep(7)
 		}
 		dispatched = beforeCall
 		dispatchCtx, cancel := context.WithTimeout(callCtx, dispatchUntil.Sub(dispatched))
@@ -171,19 +184,25 @@ func (j *diskResizeJournal) execute(ctx context.Context, c *ReadClient, owner *c
 			DispatchedAt, ReceivedAt         time.Time
 		}{"DiskResizeResponseV1", raw, transportErr == nil, ended || callCtx.Err() != nil, dispatched, received})
 		if recordErr != nil || transportErr != nil || ended || callCtx.Err() != nil || received.Before(dispatched) || !received.Before(dispatchUntil) {
-			return errDiskResize
+			return refuseStep(8)
 		}
 		var parseErr error
 		accepted, parseErr = parseDiskResizeSubmission(raw, j.target, dispatched, received)
 		if parseErr != nil {
-			return errDiskResize
+			return refuseStep(9)
 		}
 		if j.write("submission", struct{ Schema, IntentSHA256, ResponseSHA256, OperationID, OperationName string }{"DiskResizeSubmissionV1", backupHash(j.records["intent"].data), backupHash(j.records["response"].data), accepted.operationID, accepted.operationName}) != nil {
-			return errDiskResize
+			return refuseStep(10)
 		}
 		return nil
 	})
 	if stageErr != nil || !j.unchanged() || !j.approval.ValidAt(c.clock().UTC()) {
+		if refused != "" {
+			if owned := control.OwnedWorkFailure(stageErr); owned != "" {
+				refused += "; " + owned
+			}
+			return bytes.Clone(raw), diskResizeSubmission{}, refusalError{errDiskResize, refused}
+		}
 		return fail()
 	}
 	finished := c.clock().UTC()

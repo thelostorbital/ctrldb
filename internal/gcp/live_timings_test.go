@@ -20,7 +20,17 @@ import (
 var liveCalls struct {
 	sync.Mutex
 	counts map[string]int
+	// recent keeps the latest calls with their start times, logged when a
+	// live-timings test fails, to show where its time went.
+	recent []liveCall
 }
+
+type liveCall struct {
+	at  time.Time
+	key string
+}
+
+const liveRecentCalls = 150
 
 var liveCallID = regexp.MustCompile(`/[0-9][0-9a-zA-Z_.:-]*|/op-[0-9a-f]+|/ctrldb-[^/]+|/example-[^/]+`)
 
@@ -29,6 +39,10 @@ func liveCountCall(key string) {
 	defer liveCalls.Unlock()
 	if liveCalls.counts != nil {
 		liveCalls.counts[key]++
+		liveCalls.recent = append(liveCalls.recent, liveCall{time.Now(), key})
+		if len(liveCalls.recent) > liveRecentCalls {
+			liveCalls.recent = liveCalls.recent[len(liveCalls.recent)-liveRecentCalls:]
+		}
 	}
 }
 
@@ -89,8 +103,9 @@ func withLiveTimings(t *testing.T) {
 	// 3 Dec 2026); without it every check repeats the identity reads.
 	withIdentityReuse(t)
 	liveCalls.Lock()
-	liveCalls.counts = map[string]int{}
+	liveCalls.counts, liveCalls.recent = map[string]int{}, nil
 	liveCalls.Unlock()
+	began := time.Now()
 	savedTrace := processTrace
 	processTrace = func(arguments []string, mutation string) {
 		if savedTrace != nil {
@@ -105,9 +120,20 @@ func withLiveTimings(t *testing.T) {
 	t.Cleanup(func() {
 		processTrace = savedTrace
 		liveCalls.Lock()
-		counts := liveCalls.counts
-		liveCalls.counts = nil
+		counts, recent := liveCalls.counts, liveCalls.recent
+		liveCalls.counts, liveCalls.recent = nil, nil
 		liveCalls.Unlock()
+		if t.Failed() {
+			var timeline []string
+			for _, call := range recent {
+				key := call.key
+				if len(key) > 120 {
+					key = key[:120]
+				}
+				timeline = append(timeline, fmt.Sprintf("%8.1fs %s", call.at.Sub(began).Seconds(), strings.ReplaceAll(key, "\n", " ")))
+			}
+			t.Logf("live-timings last %d calls (seconds since start):\n%s", len(timeline), strings.Join(timeline, "\n"))
+		}
 		keys := make([]string, 0, len(counts))
 		total := 0
 		for key, n := range counts {

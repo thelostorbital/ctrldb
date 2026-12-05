@@ -87,14 +87,14 @@ func (s *maintenanceControllerSession) begin(until time.Time) error {
 // obtains signed from the live owner; detached bytes cannot renew ownership.
 func (s *maintenanceControllerSession) refresh(signed []byte, until time.Time) error {
 	if s == nil || len(signed) == 0 || len(signed) > hostoperation.MaxMaintenanceEnvelopeBytes {
-		return s.refuseReceiptCommand()
+		return s.refuseAt("request renewal > envelope")
 	}
 	signed = bytes.Clone(signed)
 	s.mu.Lock()
 	if !s.current() {
 		s.failed = true
 		s.mu.Unlock()
-		return s.refuseReceiptCommand()
+		return s.refuseAt("request renewal > session not current")
 	}
 	previous, started := s.request, s.last
 	var envelope hostoperation.MaintenanceEnvelope
@@ -102,13 +102,13 @@ func (s *maintenanceControllerSession) refresh(signed []byte, until time.Time) e
 		len(envelope.Signature) != ed25519.SignatureSize || !ed25519.Verify(s.public, hostoperation.MaintenanceSigningBytes(envelope.Request), envelope.Signature) {
 		s.failed = true
 		s.mu.Unlock()
-		return s.refuseReceiptCommand()
+		return s.refuseAt("request renewal > signature")
 	}
 	next, err := hostoperation.ParseMaintenanceRequest(envelope.Request, started)
 	if err != nil || !previous.CanRefresh(next, started) {
 		s.failed = true
 		s.mu.Unlock()
-		return s.refuseReceiptCommand()
+		return s.refuseAt("request renewal > not a continuation")
 	}
 	s.mu.Unlock()
 	_, err = s.exchange("refresh", signed, until, func(ctx context.Context, result hostoperation.MaintenanceCommandResult) error {
@@ -122,7 +122,10 @@ func (s *maintenanceControllerSession) refresh(signed []byte, until time.Time) e
 		}
 		return nil
 	})
-	return err
+	if err != nil {
+		return s.refuseAt("request renewal > host refresh")
+	}
+	return nil
 }
 
 // A refused concrete command cannot be recovered by calling a lower-level

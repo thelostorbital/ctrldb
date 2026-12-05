@@ -234,7 +234,7 @@ func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.Dep
 	s.mu.Lock()
 	if owner == nil || !s.current() {
 		s.mu.Unlock()
-		return s.refuseReceiptCommand()
+		return s.refuseAt("request renewal > session not current")
 	}
 	// A request already at the approval limit cannot gain time from refresh.
 	// Retain it while current; every command still enforces the same expiry.
@@ -249,8 +249,11 @@ func (s *maintenanceControllerSession) refreshRestartIfNeeded(owner *control.Dep
 		return nil
 	}
 	signed, err := owner.SignedVMMaintenanceHostRequest(s.ctx, s.approval, s.key, s.history.basis.boot.grant.SessionKeySHA256())
-	if err != nil || until.IsZero() {
-		return s.refuseReceiptCommand()
+	if err != nil {
+		return s.refuseAt("request renewal > signing", err)
+	}
+	if until.IsZero() {
+		return s.refuseAt("request renewal > deadline")
 	}
 	return s.refresh(signed, until)
 }

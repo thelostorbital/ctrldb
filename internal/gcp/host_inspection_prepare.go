@@ -53,7 +53,12 @@ type hostInspectionPreparationCompletion struct {
 	preview            OriginalVMMaintenancePreview
 	data               []byte
 	completedAt, until time.Time
-	consumed           bool
+	// releaseUntil bounds the terminal record and the lock release: the
+	// approval and the inspection credential, not the one-minute observations
+	// the completed review was built from (owner decision, 5 Dec 2026). The
+	// review itself was written while every observation was fresh.
+	releaseUntil time.Time
+	consumed     bool
 }
 
 // Both implementations are package-private live capabilities, never imported
@@ -63,10 +68,10 @@ type hostInspectionCompletion interface {
 	deadline() time.Time
 }
 
-func (v *hostInspectionPreparationCompletion) deadline() time.Time { return v.until }
+func (v *hostInspectionPreparationCompletion) deadline() time.Time { return v.releaseUntil }
 
 func (v *hostInspectionPreparationCompletion) result(now time.Time) ([]byte, error) {
-	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.until) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.maintenance == nil || !v.maintenance.current(now) || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || !bytes.Equal(v.data, v.journal.records["completed"].data) || len(v.data) == 0 || !preparedVMPreviewMatches(v.maintenance, v.preview, now) {
+	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.releaseUntil) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.maintenance == nil || !v.maintenance.current(now) || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || !bytes.Equal(v.data, v.journal.records["completed"].data) || len(v.data) == 0 || !preparedVMPreviewMatches(v.maintenance, v.preview, v.completedAt) {
 		return nil, errHostInspectionPrepare
 	}
 	return bytes.Clone(v.data), nil
@@ -217,7 +222,11 @@ func (c *ReadClient) PrepareOriginalVMMaintenanceReview(ctx context.Context, o O
 	if err = journal.write("completed", document); err != nil {
 		return result, err
 	}
-	completion := &hostInspectionPreparationCompletion{history: h, maintenance: maintenance, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: now, until: until}
+	releaseUntil := maintenanceEarliestDeadline(now, a.ValidUntil(), credential.access.ExpiresAt)
+	if releaseUntil.IsZero() {
+		return result, errHostInspectionPrepare
+	}
+	completion := &hostInspectionPreparationCompletion{history: h, maintenance: maintenance, approval: a, owner: owned.binding, credential: credential, journal: journal, preview: preview, data: bytes.Clone(journal.records["completed"].data), completedAt: now, until: until, releaseUntil: releaseUntil}
 	return c.finishHostInspectionPreparation(ctx, storage, owned.binding, owned.manager, completion)
 }
 

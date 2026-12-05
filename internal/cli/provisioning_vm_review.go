@@ -51,7 +51,10 @@ func (run *invocation) writeVMReview(output string, files vmReviewFiles, notBefo
 	last := notBefore
 	for i, raw := range [][]byte{files.running, files.retained, files.evidence, files.review} {
 		now, err := run.deploymentConsentTime(last)
-		if err != nil || run.environment.Context.Err() != nil || !review.ValidAt(now) || now.Before(evidence.ObservedAt) || !now.Before(evidence.ValidUntil) {
+		// The bundle was completed while every observation was fresh; writing it
+		// needs the review's consent window, not the one-minute observations
+		// (owner decision, 5 Dec 2026).
+		if err != nil || run.environment.Context.Err() != nil || !review.ValidAt(now) || now.Before(evidence.ObservedAt) {
 			return fail()
 		}
 		if writeExclusive(vmReviewOutputPaths(output)[i], raw) != nil {
@@ -60,7 +63,7 @@ func (run *invocation) writeVMReview(output string, files vmReviewFiles, notBefo
 		last = now
 	}
 	now, err := run.deploymentConsentTime(last)
-	if err != nil || run.environment.Context.Err() != nil || !review.ValidAt(now) || !now.Before(evidence.ValidUntil) {
+	if err != nil || run.environment.Context.Err() != nil || !review.ValidAt(now) {
 		return fail()
 	}
 	return review, nil

@@ -57,10 +57,12 @@ func assembleDiskGrowthReview(b *diskGrowthBasis, operation string, newGiB int64
 		return fail()
 	}
 	until := now.Add(provision.DiskGrowthReviewValidity)
-	// Consent retains the reviewed cost and recovery limits. Transient provider
-	// observations must be fresh here and freshly repeated during execution;
-	// their shorter lifetime bounds evidence, not the operator's consent.
-	for _, bound := range []time.Time{r.validUntil, cost.cost.ValidUntil} {
+	// Consent retains the recovery limit. Transient provider observations,
+	// including the inventories behind the cost quote, must be fresh here and
+	// are freshly repeated during execution, which refuses costs above the
+	// reviewed ones; their shorter lifetime bounds evidence, not the operator's
+	// consent (owner decision, 5 Dec 2026).
+	for _, bound := range []time.Time{r.validUntil} {
 		if bound.Before(until) {
 			until = bound
 		}

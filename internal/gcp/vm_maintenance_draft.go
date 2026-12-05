@@ -41,8 +41,12 @@ func prepareOriginalVMMaintenanceDraft(b *diskGrowthBasis, operation, action str
 	if err != nil {
 		return fail()
 	}
+	// Consent lasts the review window, bounded by the recovery rehearsal and the
+	// priced month, but not by the cost quote: the quote carries ten-minute
+	// inventory observations, and execution re-reads current costs and refuses
+	// any above the reviewed ones (owner decision, 5 Dec 2026).
 	until := now.Add(provision.VMMaintenanceReviewValidity)
-	for _, bound := range []time.Time{cost.cost.ValidUntil, b.recovery.validUntil, cost.cost.Month.AddDate(0, 1, 0)} {
+	for _, bound := range []time.Time{b.recovery.validUntil, cost.cost.Month.AddDate(0, 1, 0)} {
 		if bound.Before(until) {
 			until = bound
 		}

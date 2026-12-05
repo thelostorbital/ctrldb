@@ -3,6 +3,7 @@
 package gcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,12 +21,61 @@ type diskGrowthResizeConfirmation struct {
 }
 
 func (v diskGrowthResizeConfirmation) matches(b *diskGrowthBasis, a control.DeploymentApproval, now time.Time) bool {
-	j := v.journal
-	if j == nil || !b.matchesApproval(a, now) || j.approval.Scope() != a.Scope() || j.submitted == nil || !j.confirmationAttempted || !j.unchanged() || len(j.records["verified"].data) == 0 || now.Before(v.observation.observedAt) || !now.Before(v.observation.validUntil) {
+	if !v.durable(b, a, now) || now.Before(v.observation.observedAt) || !now.Before(v.observation.validUntil) {
 		return false
 	}
-	data := HostDiskCapacity{j.target.NewSizeGiB, j.oldData.Type}
-	return j.host == b.source.host && v.observation.capacity.Matches(j.host, j.boot, data, now)
+	j := v.journal
+	return v.observation.capacity.Matches(j.host, j.boot, HostDiskCapacity{j.target.NewSizeGiB, j.oldData.Type}, now)
+}
+
+// durable is the confirmed resize's unchanged records, without the freshness
+// of its capacity reading: later steps re-read the resized disk themselves.
+func (v diskGrowthResizeConfirmation) durable(b *diskGrowthBasis, a control.DeploymentApproval, now time.Time) bool {
+	j := v.journal
+	return j != nil && b.matchesApproval(a, now) && j.approval.Scope() == a.Scope() && j.submitted != nil && j.confirmationAttempted && j.unchanged() &&
+		len(j.records["verified"].data) > 0 && j.host == b.source.host
+}
+
+// diskGrowthResizedAdmission admits the filesystem step's certificate: the
+// durable resize confirmation and a fresh read of the disk at its new size.
+type diskGrowthResizedAdmission struct {
+	resized  diskGrowthResizeConfirmation
+	capacity HostDiskCapacityBinding
+	document []byte
+}
+
+func (v diskGrowthResizedAdmission) JSON() []byte        { return bytes.Clone(v.document) }
+func (v diskGrowthResizedAdmission) observed() time.Time { return v.capacity.Attachment().ObservedAt() }
+func (v diskGrowthResizedAdmission) expires() time.Time  { return v.capacity.Attachment().ValidUntil() }
+func (v diskGrowthResizedAdmission) matches(b *diskGrowthBasis, a control.DeploymentApproval, now time.Time) bool {
+	j := v.resized.journal
+	return len(v.document) > 0 && v.resized.durable(b, a, now) &&
+		v.capacity.Matches(j.host, j.boot, HostDiskCapacity{j.target.NewSizeGiB, j.oldData.Type}, now)
+}
+
+func (c *ReadClient) readDiskGrowthResizedAdmission(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, resized diskGrowthResizeConfirmation) (growthCredentialAdmission, error) {
+	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || !resized.durable(b, a, c.clock().UTC()) {
+		return nil, errDiskResize
+	}
+	j := resized.journal
+	capacity, err := c.ObserveHostDiskCapacity(ctx, j.host)
+	now := c.clock().UTC()
+	if err != nil || !capacity.Matches(j.host, j.boot, HostDiskCapacity{j.target.NewSizeGiB, j.oldData.Type}, now) {
+		return nil, errDiskResize
+	}
+	document, err := json.Marshal(struct {
+		Schema, ApprovalSHA256, ResizeVerifiedSHA256 string
+		Boot, Data                                   HostDiskCapacity
+		ObservedAt, ValidUntil                       time.Time
+	}{"DiskGrowthResizedAdmissionV1", a.Scope().EnvelopeSHA256, backupHash(j.records["verified"].data), capacity.Boot(), capacity.Data(), capacity.Attachment().ObservedAt(), capacity.Attachment().ValidUntil()})
+	if err != nil {
+		return nil, errDiskResize
+	}
+	v := diskGrowthResizedAdmission{resized, capacity, document}
+	if !v.matches(b, a, now) {
+		return nil, errDiskResize
+	}
+	return v, nil
 }
 
 // Confirmation never accepts a caller-supplied submission. Only this handle's

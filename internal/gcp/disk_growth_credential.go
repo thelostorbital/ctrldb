@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +23,19 @@ type diskGrowthCredentialJournal struct {
 	approval       control.DeploymentApproval
 	started, until time.Time
 	consumed       bool
+	// stage is "" for the resize certificate and "filesystem" for the
+	// filesystem step's own certificate (owner decision 2026-12-06).
+	stage string
+}
+
+// growthCredentialAdmission is the provider evidence a growth certificate is
+// admitted by: the execution gate's cloud admission for the resize
+// certificate, a fresh read of the resized disk for the filesystem one.
+type growthCredentialAdmission interface {
+	matches(*diskGrowthBasis, control.DeploymentApproval, time.Time) bool
+	JSON() []byte
+	observed() time.Time
+	expires() time.Time
 }
 
 // The credential is process-local. Saved hashes cannot reconstruct a signer.
@@ -54,8 +68,8 @@ func diskGrowthCertificateHorizon(now, until time.Time) time.Time {
 	return horizon.Truncate(time.Second)
 }
 
-func prepareDiskGrowthCredentialJournal(directory control.StateDirectory, b *diskGrowthBasis, a control.DeploymentApproval, at, until time.Time) (*diskGrowthCredentialJournal, error) {
-	if !iamValidUTC(at) || !iamValidUTC(until) || !at.Before(until) || until.Sub(at) > diskGrowthCredentialStage || until.After(a.ValidUntil()) || !b.matchesApproval(a, at) {
+func prepareDiskGrowthCredentialJournal(directory control.StateDirectory, b *diskGrowthBasis, a control.DeploymentApproval, stage string, at, until time.Time) (*diskGrowthCredentialJournal, error) {
+	if stage != "" && stage != "filesystem" || !iamValidUTC(at) || !iamValidUTC(until) || !at.Before(until) || until.Sub(at) > diskGrowthCredentialStage || until.After(a.ValidUntil()) || !b.matchesApproval(a, at) {
 		return nil, errOSLoginCertificate
 	}
 	if _, _, err := growthGuestRequest(b, a, diskGrowthCertificateHorizon(at, until), at); err != nil {
@@ -68,7 +82,7 @@ func prepareDiskGrowthCredentialJournal(directory control.StateDirectory, b *dis
 	if err != nil {
 		return nil, errOSLoginCertificate
 	}
-	j := &diskGrowthCredentialJournal{deploymentWriteJournalFiles: &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-disk-growth-" + a.Scope().OperationID + "-credential", records: map[string]deploymentLockJournalFile{}}, basis: b, approval: a, started: at, until: until}
+	j := &diskGrowthCredentialJournal{deploymentWriteJournalFiles: &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-disk-growth-" + a.Scope().OperationID + "-" + strings.TrimPrefix(stage+"-credential", "-"), records: map[string]deploymentLockJournalFile{}}, basis: b, approval: a, started: at, until: until, stage: stage}
 	if !j.slotsAbsent("intent", "admission", "dispatch", "result", "ready") {
 		return nil, errOSLoginCertificate
 	}
@@ -93,7 +107,7 @@ func (j *diskGrowthCredentialJournal) slotsAbsent(kinds ...string) bool {
 }
 
 type growthCredentialCalls struct {
-	cloud   func(context.Context) (diskGrowthCloudAdmission, error)
+	cloud   func(context.Context) (growthCredentialAdmission, error)
 	login   func(context.Context) (diskGrowthLoginAdmission, error)
 	profile func(context.Context) (OSLoginIdentity, error)
 	pin     func(context.Context, BootstrapHostKeyTarget) (BootstrapHostKeyObservation, error)
@@ -155,13 +169,12 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			return refuse("cloud admission", err)
 		case !current():
 			return refuse("cloud admission > " + bound + " expired")
-		case cloud.observedAt.Before(j.started) || !cloud.matches(b, a, last):
-			// The gate read the admission just before this stage, after the
-			// credential journal opened.
+		case cloud.observed().Before(j.started) || !cloud.matches(b, a, last):
+			// The admission was read after the credential journal opened.
 			return refuse("cloud admission > result")
 		}
-		if cloud.validUntil.Before(until) {
-			until, bound = cloud.validUntil, "cloud admission"
+		if cloud.expires().Before(until) {
+			until, bound = cloud.expires(), "cloud admission"
 		}
 		login, err := call.login(stageCtx)
 		if err != nil {
@@ -313,8 +326,40 @@ func (c *ReadClient) issueDiskGrowthCredential(ctx context.Context, j *diskGrowt
 	}
 	s := j.basis.source
 	return j.issue(ctx, owner, c.clock, growthCredentialCalls{
-		cloud: func(context.Context) (diskGrowthCloudAdmission, error) {
+		cloud: func(context.Context) (growthCredentialAdmission, error) {
+			if j.stage != "" {
+				return nil, errOSLoginCertificate
+			}
 			return cloud, nil
+		},
+		login: func(ctx context.Context) (diskGrowthLoginAdmission, error) {
+			return c.readDiskGrowthLogin(ctx, j.basis, j.approval)
+		},
+		profile: func(ctx context.Context) (OSLoginIdentity, error) {
+			return c.ObserveOSLoginProfile(ctx, s.inputs.Account, s.inputs.Project)
+		},
+		pin: c.ObserveBootstrapHostKey,
+		sign: func(ctx context.Context, target osloginCertificateTarget) ([]byte, error) {
+			return c.signOSLoginCertificate(ctx, target)
+		},
+	})
+}
+
+// issueDiskGrowthFilesystemCredential issues the filesystem step's own
+// certificate after the resize is confirmed (owner decision 2026-12-06),
+// admitted by a fresh read of the resized disk instead of the cost and
+// recovery cloud admission, which guarded the completed resize.
+func (c *ReadClient) issueDiskGrowthFilesystemCredential(ctx context.Context, j *diskGrowthCredentialJournal, owner *control.DeploymentOwnership, resized diskGrowthResizeConfirmation) (diskGrowthCredential, error) {
+	if c == nil || c.boundary == nil || c.clock == nil || j == nil {
+		return diskGrowthCredential{}, errOSLoginCertificate
+	}
+	s := j.basis.source
+	return j.issue(ctx, owner, c.clock, growthCredentialCalls{
+		cloud: func(ctx context.Context) (growthCredentialAdmission, error) {
+			if j.stage != "filesystem" {
+				return nil, errOSLoginCertificate
+			}
+			return c.readDiskGrowthResizedAdmission(ctx, j.basis, j.approval, resized)
 		},
 		login: func(ctx context.Context) (diskGrowthLoginAdmission, error) {
 			return c.readDiskGrowthLogin(ctx, j.basis, j.approval)

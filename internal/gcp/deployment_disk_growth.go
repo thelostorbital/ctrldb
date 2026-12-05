@@ -108,7 +108,7 @@ func (c *ReadClient) GrowDeploymentDisk(ctx context.Context, o DeploymentDiskGro
 		until = o.Approval.ValidUntil()
 	}
 	until = until.Truncate(time.Second)
-	credentialJournal, err := prepareDiskGrowthCredentialJournal(o.Directory, basis, o.Approval, at, until)
+	credentialJournal, err := prepareDiskGrowthCredentialJournal(o.Directory, basis, o.Approval, "", at, until)
 	if err != nil {
 		return result, err
 	}
@@ -138,7 +138,23 @@ func (c *ReadClient) GrowDeploymentDisk(ctx context.Context, o DeploymentDiskGro
 		return result, err
 	}
 	progress("filesystem growth and independent host verification")
-	filesystem, err := prepareDiskGrowthFilesystemJournal(o.Directory, basis, o.Approval, confirmed, c.clock().UTC())
+	// The filesystem step gets its own certificate after the confirmed resize
+	// (owner decision 2026-12-06): the resize certificate's five minutes are
+	// spent by then at live provider speed.
+	at = c.clock().UTC()
+	filesystemUntil := at.Add(diskGrowthCredentialStage)
+	if o.Approval.ValidUntil().Before(filesystemUntil) {
+		filesystemUntil = o.Approval.ValidUntil()
+	}
+	filesystemCredentialJournal, err := prepareDiskGrowthCredentialJournal(o.Directory, basis, o.Approval, "filesystem", at, filesystemUntil.Truncate(time.Second))
+	if err != nil {
+		return result, err
+	}
+	filesystemCredential, err := c.issueDiskGrowthFilesystemCredential(ctx, filesystemCredentialJournal, owner.binding, confirmed)
+	if err != nil {
+		return result, err
+	}
+	filesystem, err := prepareDiskGrowthFilesystemJournal(o.Directory, basis, o.Approval, confirmed, filesystemCredential, c.clock().UTC())
 	if err != nil {
 		return result, err
 	}

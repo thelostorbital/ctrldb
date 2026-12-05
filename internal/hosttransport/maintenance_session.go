@@ -195,8 +195,27 @@ func (s *MaintenanceSession) DraftCommand(kind string, payload []byte, until tim
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := time.Now().UTC()
-	if !st.connected() || !st.fresh(now) || !st.allows(kind) || until.Location() != time.UTC || !now.Before(until) || until.After(st.binding.request.ValidUntil) || until.After(st.until) || len(payload) > hostoperation.MaxMaintenanceEnvelopeBytes {
-		return hostoperation.MaintenanceCommand{}, st.refuse()
+	step := 0
+	switch {
+	case !st.connected():
+		step = 101
+	case !st.fresh(now):
+		step = 102
+	case !st.allows(kind):
+		step = 103
+	case until.Location() != time.UTC:
+		step = 104
+	case !now.Before(until):
+		step = 105
+	case until.After(st.binding.request.ValidUntil):
+		step = 106
+	case until.After(st.until):
+		step = 107
+	case len(payload) > hostoperation.MaxMaintenanceEnvelopeBytes:
+		step = 108
+	}
+	if step != 0 {
+		return hostoperation.MaintenanceCommand{}, MaintenanceStepError{st.refuse(), step}
 	}
 	schema := "HostMaintenanceCommandV1"
 	if st.resume {

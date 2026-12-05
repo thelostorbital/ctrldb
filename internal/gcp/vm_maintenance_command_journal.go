@@ -130,6 +130,7 @@ func (s *maintenanceControllerSession) exchange(kind string, payload []byte, unt
 	}
 	command, err := s.wire.DraftCommand(kind, payload, until)
 	if err != nil {
+		exchangeErr = err
 		return fail(2)
 	}
 	raw, err := json.Marshal(command)

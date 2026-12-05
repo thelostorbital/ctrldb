@@ -39,7 +39,9 @@ type diskGrowthCloudAdmission struct {
 	observedAt, validUntil                     time.Time
 }
 
-func (v diskGrowthCloudAdmission) JSON() []byte { return bytes.Clone(v.document) }
+func (v diskGrowthCloudAdmission) JSON() []byte        { return bytes.Clone(v.document) }
+func (v diskGrowthCloudAdmission) observed() time.Time { return v.observedAt }
+func (v diskGrowthCloudAdmission) expires() time.Time  { return v.validUntil }
 func (v diskGrowthCloudAdmission) matches(b *diskGrowthBasis, a control.DeploymentApproval, now time.Time) bool {
 	return b.matchesApproval(a, now) && len(v.document) > 0 && v.approvalSHA == a.Scope().EnvelopeSHA256 && v.sourceSHA == b.sourceSHA && v.recoveryRecordsSHA == b.recoveryRecordsSHA && !now.Before(v.observedAt) && now.Before(v.validUntil)
 }

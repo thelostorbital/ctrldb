@@ -154,7 +154,7 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fault := range []string{"none", "cloud expired", "missing resize", "credential tampered", "no owner", "cancel before", "login refused", "profile changed", "host key changed", "old capacity", "capacity after grow", "connect refused", "lost grow response", "wrong grow geometry", "wrong verify geometry", "dispatch collision", "outcome collision", "cancel during grow", "owner lost during grow", "closure cancel", "closure owner stopped", "closure collision"} {
+	for _, fault := range []string{"none", "missing resize", "credential tampered", "no owner", "cancel before", "login refused", "profile changed", "host key changed", "old capacity", "capacity after grow", "connect refused", "lost grow response", "wrong grow geometry", "wrong verify geometry", "dispatch collision", "outcome collision", "cancel during grow", "owner lost during grow", "closure cancel", "closure owner stopped", "closure collision"} {
 		t.Run(fault, func(t *testing.T) {
 			f, a := approved(t)
 			b := *f.basis
@@ -172,7 +172,7 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			credentialJournal, err := prepareDiskGrowthCredentialJournal(directory, &b, a, now, until)
+			credentialJournal, err := prepareDiskGrowthCredentialJournal(directory, &b, a, "filesystem", now, until)
 			if err != nil {
 				t.Fatal("credential fixture", err)
 			}
@@ -199,9 +199,6 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 			growthInspectionResizeRecords(t, resizedJournal, now, until)
 			capacity := HostDiskCapacityBinding{attachment: HostDiskBinding{target: b.source.host, observedAt: now, validUntil: until}, boot: b.source.boot, data: HostDiskCapacity{f.next, b.source.data.Type}}
 			resized := diskGrowthResizeConfirmation{resizedJournal, diskResizeObservation{operation: []byte(`{}`), capacity: capacity, observedAt: now, validUntil: until}}
-			if fault == "cloud expired" {
-				gate.cloud.validUntil = now
-			}
 			if fault == "missing resize" {
 				resized = diskGrowthResizeConfirmation{}
 			}
@@ -210,8 +207,9 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 					t.Fatal(err)
 				}
 			}
-			j, err := prepareDiskGrowthFilesystemJournal(directory, &b, a, resized, now)
-			if fault == "cloud expired" || fault == "missing resize" || fault == "credential tampered" {
+			filesystemCredential := diskGrowthCredential{access: access, journal: credentialJournal}
+			j, err := prepareDiskGrowthFilesystemJournal(directory, &b, a, resized, filesystemCredential, now)
+			if fault == "missing resize" || fault == "credential tampered" {
 				if err == nil {
 					t.Fatal("unsafe filesystem preparation")
 				}
@@ -220,7 +218,7 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 			if err != nil {
 				t.Fatal("prepare", err)
 			}
-			if _, err := prepareDiskGrowthFilesystemJournal(directory, &b, a, resized, now); err == nil {
+			if _, err := prepareDiskGrowthFilesystemJournal(directory, &b, a, resized, filesystemCredential, now); err == nil {
 				t.Fatal("reopened filesystem journal")
 			}
 			clock := func() time.Time { return time.Now().UTC() }

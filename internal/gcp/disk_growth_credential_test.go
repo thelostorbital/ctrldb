@@ -56,11 +56,11 @@ func TestDiskGrowthCredentialJournalSingleAttempt(t *testing.T) {
 			}
 			// As production: at most five minutes, within the approval.
 			until := maintenanceEarliestDeadline(f.now, a.ValidUntil(), f.now.Add(5*time.Minute)).Truncate(time.Second)
-			j, err := prepareDiskGrowthCredentialJournal(directory, &b, a, f.now, until)
+			j, err := prepareDiskGrowthCredentialJournal(directory, &b, a, "", f.now, until)
 			if err != nil {
 				t.Fatal("prepare", err)
 			}
-			if _, err := prepareDiskGrowthCredentialJournal(directory, &b, a, f.now, until); err == nil {
+			if _, err := prepareDiskGrowthCredentialJournal(directory, &b, a, "", f.now, until); err == nil {
 				t.Fatal("journal reopened")
 			}
 			store, err := control.NewEnvironmentLockStore(control.NewMemoryControlStoreWithClock(clock), a.Scope().Environment)

@@ -19,11 +19,14 @@ import (
 
 type diskGrowthFilesystemJournal struct {
 	*deploymentWriteJournalFiles
-	mu             sync.Mutex
-	basis          *diskGrowthBasis
-	approval       control.DeploymentApproval
-	resize         diskGrowthResizeConfirmation
-	gate           *diskGrowthExecutionGate
+	mu       sync.Mutex
+	basis    *diskGrowthBasis
+	approval control.DeploymentApproval
+	resize   diskGrowthResizeConfirmation
+	gate     *diskGrowthExecutionGate
+	// credential is the filesystem step's own certificate, issued after the
+	// resize was confirmed (owner decision 2026-12-06).
+	credential     diskGrowthCredential
 	request        hosttransport.VolumeGrowthRequest
 	started, until time.Time
 	consumed       bool
@@ -35,24 +38,26 @@ type diskGrowthFilesystemCompletion struct {
 	verifiedAt time.Time
 }
 
-func prepareDiskGrowthFilesystemJournal(directory control.StateDirectory, b *diskGrowthBasis, a control.DeploymentApproval, resized diskGrowthResizeConfirmation, at time.Time) (*diskGrowthFilesystemJournal, error) {
+func prepareDiskGrowthFilesystemJournal(directory control.StateDirectory, b *diskGrowthBasis, a control.DeploymentApproval, resized diskGrowthResizeConfirmation, credential diskGrowthCredential, at time.Time) (*diskGrowthFilesystemJournal, error) {
 	fail := func() (*diskGrowthFilesystemJournal, error) { return nil, errDiskResize }
-	if !iamValidUTC(at) || !resized.matches(b, a, at) {
+	if !iamValidUTC(at) || !resized.durable(b, a, at) || credential.journal == nil || credential.journal.stage != "filesystem" || !credential.matches(b, a, at) {
 		return fail()
 	}
 	gate := resized.journal.growthGate
-	if gate == nil || !gate.consumed || gate.basis != b || gate.approval.Scope() != a.Scope() || len(gate.admission) == 0 || !gate.cloud.matches(b, a, at) || !gate.credential.matches(b, a, at) {
+	if gate == nil || !gate.consumed || gate.basis != b || gate.approval.Scope() != a.Scope() || len(gate.admission) == 0 {
 		return fail()
 	}
-	request, _, err := growthGuestRequest(b, a, gate.credential.access.ExpiresAt, at)
-	if err != nil || request != gate.guest.request {
+	// The request differs from the inspected one only in its expiry, which
+	// follows the filesystem step's own certificate.
+	request, _, err := growthGuestRequest(b, a, credential.access.ExpiresAt, at)
+	inspected := gate.guest.request
+	inspected.ExpiresAt = request.ExpiresAt
+	if err != nil || request != inspected {
 		return fail()
 	}
-	until := gate.credential.access.ExpiresAt
-	for _, expiry := range []time.Time{a.ValidUntil(), gate.cloud.validUntil, resized.observation.validUntil} {
-		if expiry.Before(until) {
-			until = expiry
-		}
+	until := credential.access.ExpiresAt
+	if a.ValidUntil().Before(until) {
+		until = a.ValidUntil()
 	}
 	if !at.Before(until) {
 		return fail()
@@ -64,7 +69,7 @@ func prepareDiskGrowthFilesystemJournal(directory control.StateDirectory, b *dis
 	if err != nil {
 		return fail()
 	}
-	j := &diskGrowthFilesystemJournal{deploymentWriteJournalFiles: &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-disk-growth-" + a.Scope().OperationID + "-filesystem", records: map[string]deploymentLockJournalFile{}}, basis: b, approval: a, resize: resized, gate: gate, request: request, started: at, until: until}
+	j := &diskGrowthFilesystemJournal{deploymentWriteJournalFiles: &deploymentWriteJournalFiles{directory: directory, directoryInfo: info, prefix: "deployment-disk-growth-" + a.Scope().OperationID + "-filesystem", records: map[string]deploymentLockJournalFile{}}, basis: b, approval: a, resize: resized, gate: gate, credential: credential, request: request, started: at, until: until}
 	if !j.absent("intent", "admission", "dispatch", "receipt", "outcome", "readback", "verified") {
 		return fail()
 	}
@@ -99,11 +104,9 @@ func (j *diskGrowthFilesystemJournal) lapsed(now time.Time) string {
 		return "filesystem window"
 	case !j.unchanged():
 		return "records changed"
-	case !j.resize.matches(j.basis, j.approval, now):
+	case !j.resize.durable(j.basis, j.approval, now):
 		return "resize confirmation"
-	case !j.gate.cloud.matches(j.basis, j.approval, now):
-		return "cloud admission"
-	case !j.gate.credential.matches(j.basis, j.approval, now):
+	case !j.credential.matches(j.basis, j.approval, now):
 		return "host credential"
 	}
 	return ""
@@ -156,7 +159,7 @@ func (s *growthFilesystemRun) fresh(ctx context.Context) bool {
 	}
 	j := s.journal
 	_, target, err := growthGuestRequest(j.basis, j.approval, j.request.ExpiresAt, s.last)
-	return err == nil && s.login.matches(j.basis, j.approval, s.last) && s.profile.FreshFor(target.Account, target.Project, s.last) && s.profile.Username() == j.gate.credential.access.User && s.pin.FreshFor(target, s.last) && s.capacity.Matches(j.resize.journal.host, j.resize.journal.boot, HostDiskCapacity{j.resize.journal.target.NewSizeGiB, j.resize.journal.oldData.Type}, s.last)
+	return err == nil && s.login.matches(j.basis, j.approval, s.last) && s.profile.FreshFor(target.Account, target.Project, s.last) && s.profile.Username() == j.credential.access.User && s.pin.FreshFor(target, s.last) && s.capacity.Matches(j.resize.journal.host, j.resize.journal.boot, HostDiskCapacity{j.resize.journal.target.NewSizeGiB, j.resize.journal.oldData.Type}, s.last)
 }
 func (s *growthFilesystemRun) refresh(ctx context.Context) error {
 	if !s.current(ctx) {
@@ -182,7 +185,7 @@ func (s *growthFilesystemRun) refresh(ctx context.Context) error {
 		return s.refuse(5)
 	}
 	key, err := s.pin.PublicKey()
-	if err != nil || !bytes.Equal(key.Marshal(), j.gate.credential.access.HostKey.Marshal()) {
+	if err != nil || !bytes.Equal(key.Marshal(), j.credential.access.HostKey.Marshal()) {
 		return s.refuse(6)
 	}
 	s.capacity, err = s.calls.capacity(ctx)
@@ -267,7 +270,7 @@ func (j *diskGrowthFilesystemJournal) execute(ctx context.Context, owner *contro
 		if err != nil {
 			return err
 		}
-		outcome, growErr := hosttransport.GrowVolume(callCtx, conn, j.gate.credential.access, j.request, s)
+		outcome, growErr := hosttransport.GrowVolume(callCtx, conn, j.credential.access, j.request, s)
 		if j.write("outcome", struct {
 			Schema     string
 			Outcome    hosttransport.VolumeGrowthOutcome
@@ -286,7 +289,7 @@ func (j *diskGrowthFilesystemJournal) execute(ctx context.Context, owner *contro
 		if err != nil {
 			return err
 		}
-		verified, err = hosttransport.VerifyVolumeGrowth(callCtx, conn, j.gate.credential.access, j.request, *outcome.Receipt)
+		verified, err = hosttransport.VerifyVolumeGrowth(callCtx, conn, j.credential.access, j.request, *outcome.Receipt)
 		if j.write("readback", struct {
 			Schema     string
 			Receipt    hosttransport.VolumeGrowthReceipt

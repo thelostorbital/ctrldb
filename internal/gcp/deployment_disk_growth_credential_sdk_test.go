@@ -144,7 +144,7 @@ func runGrowthCredentialSDK(t *testing.T, fault string) {
 	if a.ValidUntil().Before(until) {
 		until = a.ValidUntil()
 	}
-	j, err := prepareDiskGrowthCredentialJournal(s.directory, f.basis, a, at, until.Truncate(time.Second))
+	j, err := prepareDiskGrowthCredentialJournal(s.directory, f.basis, a, "", at, until.Truncate(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -393,8 +393,9 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 				if err != nil {
 					t.Fatal(err)
 				}
+				// One credential serves the admission, session and recovery,
+				// as in production; admission host access lives at most 5 min.
 				sessionAccess := access
-				sessionAccess.ExpiresAt = c.clock().UTC().Add(10 * time.Minute).Truncate(time.Second)
 				var binding *control.DeploymentOwnership
 				var manager *control.OwnershipManager
 				if owner != nil {

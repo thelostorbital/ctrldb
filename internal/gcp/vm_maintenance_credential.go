@@ -283,6 +283,10 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 	})
 	if stageErr != nil || access.Signer == nil {
 		if refused != "" {
+			// A named refusal still revokes the recovery phase, as fail does.
+			if j.phase != nil {
+				j.phase.refuseCredential()
+			}
 			return vmMaintenanceCredential{}, credentialRefusal(refused)
 		}
 		return fail()

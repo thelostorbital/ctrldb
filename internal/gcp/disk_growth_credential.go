@@ -108,6 +108,12 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 	}
 	var access hosttransport.Request
 	var completed time.Time
+	// refused names, in fixed text, the check that refused inside the stage.
+	var refused string
+	refuse := func(stage string) error {
+		refused = stage
+		return errOSLoginCertificate
+	}
 	_, stageErr := control.DuringDiskGrowthStage(ctx, owner, a, j.until, func(stageCtx context.Context) error {
 		until, last := j.until, started
 		current := func() bool {
@@ -118,14 +124,14 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 		}
 		cloud, err := call.cloud(stageCtx)
 		if err != nil || !current() || cloud.observedAt.Before(started) || !cloud.matches(b, a, last) {
-			return errOSLoginCertificate
+			return refuse("cloud admission")
 		}
 		if cloud.validUntil.Before(until) {
 			until = cloud.validUntil
 		}
 		login, err := call.login(stageCtx)
 		if err != nil || !current() || login.observedAt.Before(started) || !login.matches(b, a, last) {
-			return errOSLoginCertificate
+			return refuse("login admission")
 		}
 		if login.validUntil.Before(until) {
 			until = login.validUntil
@@ -133,36 +139,36 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 		profile, err := call.profile(stageCtx)
 		s := b.source
 		if err != nil || !current() || profile.observedAt.Before(started) || !profile.FreshFor(s.inputs.Account, s.inputs.Project, last) {
-			return errOSLoginCertificate
+			return refuse("OS Login profile")
 		}
 		if profile.validUntil.Before(until) {
 			until = profile.validUntil
 		}
 		_, target, err := growthGuestRequest(b, a, j.until, last)
 		if err != nil {
-			return errOSLoginCertificate
+			return refuse("guest request")
 		}
 		pin, err := call.pin(stageCtx, target)
 		if err != nil || !current() || pin.observedAt.Before(started) || !pin.FreshFor(target, last) {
-			return errOSLoginCertificate
+			return refuse("host key")
 		}
 		if pin.validUntil.Before(until) {
 			until = pin.validUntil
 		}
 		key, err := pin.PublicKey()
 		if err != nil {
-			return errOSLoginCertificate
+			return refuse("host key")
 		}
 		ephemeral, err := hosttransport.NewLoginKey()
 		if err != nil {
-			return errOSLoginCertificate
+			return refuse("login key")
 		}
 		signTarget := osloginCertificateTarget{Account: s.inputs.Account, Project: s.inputs.Project, Region: s.inputs.Region, Zone: s.host.Zone, InstanceID: s.host.Instance.ID, ServiceAccount: s.inputs.ServiceAccount, PublicKey: string(ephemeral.PublicKey())}
 		fresh := func() bool {
 			return current() && cloud.matches(b, a, last) && login.matches(b, a, last) && profile.FreshFor(target.Account, target.Project, last) && pin.FreshFor(target, last)
 		}
 		if !signTarget.valid() || !fresh() {
-			return errOSLoginCertificate
+			return refuse("evidence before signing")
 		}
 		if j.write("admission", struct {
 			Schema, PublicKeySHA256, ProfileSHA256, HostKeySHA256 string
@@ -170,16 +176,16 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			Target                                                BootstrapHostKeyTarget
 			ObservedAt, ValidUntil                                time.Time
 		}{"DiskGrowthCredentialAdmissionV1", backupHash(ephemeral.PublicKey()), profile.SHA256(), backupHash(key.Marshal()), cloud.JSON(), login.JSON(), target, last, until}) != nil {
-			return errOSLoginCertificate
+			return refuse("admission record")
 		}
 		if _, err := owner.Observe(stageCtx); err != nil || !fresh() || !j.slotsAbsent("dispatch", "result", "ready") {
-			return errOSLoginCertificate
+			return refuse("ownership before signing")
 		}
 		if j.write("dispatch", struct {
 			Schema, IntentSHA256, AdmissionSHA256 string
 			At                                    time.Time
 		}{"DiskGrowthCredentialDispatchV1", backupHash(j.records["intent"].data), backupHash(j.records["admission"].data), last}) != nil || !fresh() {
-			return errOSLoginCertificate
+			return refuse("dispatch record")
 		}
 		dispatched := last
 		signCtx, cancel := context.WithTimeout(stageCtx, until.Sub(dispatched))
@@ -192,22 +198,22 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			TransportSucceeded, ContextEnded bool
 			DispatchedAt, ReceivedAt         time.Time
 		}{"DiskGrowthCredentialResultV1", backupHash(certificate), signErr == nil, ended || stageCtx.Err() != nil, dispatched, received}) != nil {
-			return errOSLoginCertificate
+			return refuse("result record")
 		}
 		if signErr != nil || ended || received.Before(dispatched) || !received.Before(until) {
-			return errOSLoginCertificate
+			return refuse("certificate signing")
 		}
 		last = received
 		if !fresh() {
-			return errOSLoginCertificate
+			return refuse("evidence after signing")
 		}
 		signer, err := ephemeral.CertificateSigner(certificate, profile.Username(), last)
 		if err != nil {
-			return errOSLoginCertificate
+			return refuse("certificate")
 		}
 		cert, ok := signer.PublicKey().(*ssh.Certificate)
 		if !ok || cert.ValidBefore > uint64(1<<63-1) {
-			return errOSLoginCertificate
+			return refuse("certificate")
 		}
 		expires := j.until
 		if end := time.Unix(int64(cert.ValidBefore), 0).UTC(); end.Before(expires) {
@@ -215,13 +221,16 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 		}
 		expires = expires.Truncate(time.Second)
 		if !last.Before(expires) || !fresh() {
-			return errOSLoginCertificate
+			return refuse("certificate lifetime")
 		}
 		completed = last
 		access = hosttransport.Request{User: profile.Username(), Stack: s.inputs.StackDirectory, ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: key, Signer: signer, ExpiresAt: expires}
 		return nil
 	})
 	if stageErr != nil || access.Signer == nil {
+		if refused != "" {
+			return diskGrowthCredential{}, credentialRefusal(refused)
+		}
 		return fail()
 	}
 	now := clock().UTC()

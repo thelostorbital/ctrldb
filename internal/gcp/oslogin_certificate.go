@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,6 +18,12 @@ import (
 var osloginServiceAccountID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 
 var errOSLoginCertificate = errors.New("OS Login certificate request failed; issuance may have occurred; do not retry automatically")
+
+// credentialRefusal names the fixed local check that refused a credential
+// issuance; it still matches errOSLoginCertificate.
+func credentialRefusal(stage string) error {
+	return fmt.Errorf("%w (refused at %s)", errOSLoginCertificate, stage)
+}
 
 // This private transport target is not an approval. Its caller must first hold
 // continuous ownership, durably record the attempt, and revalidate the original

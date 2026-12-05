@@ -149,6 +149,12 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 	}
 	var access hosttransport.Request
 	var completed time.Time
+	// refused names, in fixed text, the check that refused inside the stage.
+	var refused string
+	refuse := func(stage string) error {
+		refused = stage
+		return errOSLoginCertificate
+	}
 	_, stageErr := control.DuringVMMaintenanceStage(ctx, owner, a, j.until, func(stageCtx context.Context) error {
 		until, last := j.until, started
 		current := func() bool {
@@ -158,25 +164,25 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 			return ok
 		}
 		if !current() {
-			return errOSLoginCertificate
+			return refuse("stage clock")
 		}
 		compute, err := call.compute(stageCtx)
 		if err != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, last) {
-			return errOSLoginCertificate
+			return refuse("compute")
 		}
 		if compute.validUntil.Before(until) {
 			until = compute.validUntil
 		}
 		recovery, err := call.recovery(stageCtx)
 		if err != nil || !current() || recovery.observedAt.Before(started) || !recovery.current(h, last) {
-			return errOSLoginCertificate
+			return refuse("recovery")
 		}
 		if recovery.validUntil.Before(until) {
 			until = recovery.validUntil
 		}
 		login, err := call.login(stageCtx)
 		if err != nil || !current() || login.observedAt.Before(started) || !login.matches(h, a, last) {
-			return errOSLoginCertificate
+			return refuse("login admission")
 		}
 		if login.validUntil.Before(until) {
 			until = login.validUntil
@@ -184,7 +190,7 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		profile, err := call.profile(stageCtx)
 		s := h.basis.source
 		if err != nil || !current() || profile.observedAt.Before(started) || !profile.FreshFor(s.inputs.Account, s.inputs.Project, last) {
-			return errOSLoginCertificate
+			return refuse("OS Login profile")
 		}
 		if profile.validUntil.Before(until) {
 			until = profile.validUntil
@@ -192,25 +198,25 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		target := BootstrapHostKeyTarget{Account: s.inputs.Account, Project: s.inputs.Project, Zone: s.host.Zone, InstanceID: s.host.Instance.ID, Name: s.host.Instance.Name, Nonce: s.inputs.Nonce, CreatedAt: s.host.Instance.CreatedAt}
 		pin, err := call.pin(stageCtx, target)
 		if err != nil || !current() || pin.observedAt.Before(started) || !pin.FreshFor(target, last) {
-			return errOSLoginCertificate
+			return refuse("host key")
 		}
 		if pin.validUntil.Before(until) {
 			until = pin.validUntil
 		}
 		key, err := pin.PublicKey()
 		if err != nil {
-			return errOSLoginCertificate
+			return refuse("host key")
 		}
 		ephemeral, err := hosttransport.NewLoginKey()
 		if err != nil {
-			return errOSLoginCertificate
+			return refuse("login key")
 		}
 		signTarget := osloginCertificateTarget{Account: s.inputs.Account, Project: s.inputs.Project, Region: s.inputs.Region, Zone: s.host.Zone, InstanceID: s.host.Instance.ID, ServiceAccount: s.inputs.ServiceAccount, PublicKey: string(ephemeral.PublicKey())}
 		fresh := func() bool {
 			return current() && compute.current(h, last) && recovery.current(h, last) && login.matches(h, a, last) && profile.FreshFor(target.Account, target.Project, last) && pin.FreshFor(target, last)
 		}
 		if !signTarget.valid() || !fresh() {
-			return errOSLoginCertificate
+			return refuse("evidence before signing")
 		}
 		if j.write("admission", struct {
 			Schema, PublicKeySHA256, ProfileSHA256, HostKeySHA256         string
@@ -219,16 +225,16 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 			Target                                                        BootstrapHostKeyTarget
 			ObservedAt, ValidUntil                                        time.Time
 		}{"VMMaintenanceCredentialAdmissionV1", backupHash(ephemeral.PublicKey()), profile.SHA256(), backupHash(key.Marshal()), login.JSON(), compute.instanceSHA, recovery.routeSHA, recovery.protectionSHA, target, last, until}) != nil {
-			return errOSLoginCertificate
+			return refuse("admission record")
 		}
 		if _, err := owner.Observe(stageCtx); err != nil || !fresh() || !j.slotsAbsent("dispatch", "result", "ready") {
-			return errOSLoginCertificate
+			return refuse("ownership before signing")
 		}
 		if j.write("dispatch", struct {
 			Schema, IntentSHA256, AdmissionSHA256 string
 			At                                    time.Time
 		}{"VMMaintenanceCredentialDispatchV1", backupHash(j.records["intent"].data), backupHash(j.records["admission"].data), last}) != nil || !fresh() {
-			return errOSLoginCertificate
+			return refuse("dispatch record")
 		}
 		dispatched := last
 		signCtx, cancel := context.WithTimeout(stageCtx, until.Sub(dispatched))
@@ -241,22 +247,22 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 			TransportSucceeded, ContextEnded bool
 			DispatchedAt, ReceivedAt         time.Time
 		}{"VMMaintenanceCredentialResultV1", backupHash(certificate), signErr == nil, ended || stageCtx.Err() != nil, dispatched, received}) != nil {
-			return errOSLoginCertificate
+			return refuse("result record")
 		}
 		if signErr != nil || ended || received.Before(dispatched) || !received.Before(until) {
-			return errOSLoginCertificate
+			return refuse("certificate signing")
 		}
 		last = received
 		if !fresh() {
-			return errOSLoginCertificate
+			return refuse("evidence after signing")
 		}
 		signer, err := ephemeral.CertificateSigner(certificate, profile.Username(), last)
 		if err != nil {
-			return errOSLoginCertificate
+			return refuse("certificate")
 		}
 		cert, ok := signer.PublicKey().(*ssh.Certificate)
 		if !ok || cert.ValidBefore > uint64(1<<63-1) {
-			return errOSLoginCertificate
+			return refuse("certificate")
 		}
 		expires := j.until
 		if end := time.Unix(int64(cert.ValidBefore), 0).UTC(); end.Before(expires) {
@@ -264,7 +270,7 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		}
 		expires = expires.Truncate(time.Second)
 		if !last.Before(expires) || !fresh() {
-			return errOSLoginCertificate
+			return refuse("certificate lifetime")
 		}
 		completed = last
 		cfg := h.basis.boot.grant.Configuration()
@@ -273,6 +279,9 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		return nil
 	})
 	if stageErr != nil || access.Signer == nil {
+		if refused != "" {
+			return vmMaintenanceCredential{}, credentialRefusal(refused)
+		}
 		return fail()
 	}
 	now := clock().UTC()

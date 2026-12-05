@@ -309,6 +309,9 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 				default:
 					err = serveMaintenancePreviewSDKHost(conn, cfg, b, completed)
 				}
+				// Always logged: a host that stops serving is otherwise only
+				// "stream not connected" to the controller.
+				t.Logf("maintenance SDK host pass %d ended at %s: %v", pass, time.Now().UTC().Format(time.RFC3339Nano), err)
 			}
 			if err != nil {
 				done <- err

@@ -90,7 +90,14 @@ func inspectDiskGrowthOutcome(records map[string][]byte, a control.DeploymentApp
 		Schema, ReadbackSHA256 string
 		VerifiedAt             time.Time
 	}
-	if !read("-filesystem.intent", &intent) || intent.Schema != "DiskGrowthFilesystemIntentV1" || intent.ApprovalSHA256 != a.Scope().EnvelopeSHA256 || intent.ResizeSHA256 != result.ResizeSHA256 || !storageSHA256Pattern.MatchString(intent.SourceSHA256) || !storageSHA256Pattern.MatchString(intent.ExecutionAdmissionSHA256) || intent.StartedAt.Before(resized.VerifiedAt) || !intent.StartedAt.Before(intent.ValidUntil) || intent.ValidUntil.After(resized.ValidUntil) || intent.ValidUntil.After(a.ValidUntil()) ||
+	// The filesystem step runs on its own certificate, issued after the
+	// verified resize (owner decision 2026-12-06), and ends with it.
+	var certificate struct {
+		Schema, ResultSHA256    string
+		CompletedAt, ValidUntil time.Time
+	}
+	if !read("-filesystem-credential.ready", &certificate) || certificate.Schema != "DiskGrowthCredentialReadyV1" || certificate.CompletedAt.Before(resized.VerifiedAt) ||
+		!read("-filesystem.intent", &intent) || intent.Schema != "DiskGrowthFilesystemIntentV1" || intent.ApprovalSHA256 != a.Scope().EnvelopeSHA256 || intent.ResizeSHA256 != result.ResizeSHA256 || !storageSHA256Pattern.MatchString(intent.SourceSHA256) || !storageSHA256Pattern.MatchString(intent.ExecutionAdmissionSHA256) || intent.StartedAt.Before(certificate.CompletedAt) || !intent.StartedAt.Before(intent.ValidUntil) || intent.ValidUntil.After(certificate.ValidUntil) || intent.ValidUntil.After(a.ValidUntil()) ||
 		!read("-filesystem.dispatch", &dispatch) || dispatch.Request != intent.Request || !storageSHA256Pattern.MatchString(dispatch.ProgramSHA256) ||
 		!read("-filesystem.receipt", &grown) ||
 		!read("-filesystem.outcome", &outcome) || outcome.Schema != "DiskGrowthFilesystemOutcomeV1" || !outcome.Succeeded || !outcome.Outcome.DispatchAttempted || outcome.Outcome.Receipt == nil || *outcome.Outcome.Receipt != grown || outcome.RecordedAt.Before(intent.StartedAt) ||

@@ -179,7 +179,10 @@ func TestDiskGrowthFilesystemRequiresConfirmedResizeAndVerifiesSeparately(t *tes
 			// Opaque provider capabilities below are synthetic for stage isolation.
 			// The credential and resize journals have independent production-boundary tests.
 			credentialJournal.consumed = true
-			if err := credentialJournal.write("ready", struct{ Schema string }{"SyntheticCredentialReady"}); err != nil {
+			if err := credentialJournal.write("ready", struct {
+				Schema, ResultSHA256    string
+				CompletedAt, ValidUntil time.Time
+			}{"DiskGrowthCredentialReadyV1", backupHash([]byte("synthetic result")), now, until}); err != nil {
 				t.Fatal(err)
 			}
 			access := hosttransport.Request{User: "operator", Stack: b.source.inputs.StackDirectory, ReleaseSHA256: b.source.inputs.Executor.BundleSHA256, HostKey: signer.PublicKey(), Signer: signer, ExpiresAt: until}

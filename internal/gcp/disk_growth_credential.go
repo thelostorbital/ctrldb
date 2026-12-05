@@ -155,7 +155,9 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			return refuse("cloud admission", err)
 		case !current():
 			return refuse("cloud admission > " + bound + " expired")
-		case cloud.observedAt.Before(started) || !cloud.matches(b, a, last):
+		case cloud.observedAt.Before(j.started) || !cloud.matches(b, a, last):
+			// The gate read the admission just before this stage, after the
+			// credential journal opened.
 			return refuse("cloud admission > result")
 		}
 		if cloud.validUntil.Before(until) {

@@ -103,7 +103,7 @@ func (c *ReadClient) GrowDeploymentDisk(ctx context.Context, o DeploymentDiskGro
 	}()
 	progress("recovery, costs and short-lived host credential")
 	at := c.clock().UTC()
-	until := at.Add(5 * time.Minute)
+	until := at.Add(diskGrowthCredentialStage)
 	if o.Approval.ValidUntil().Before(until) {
 		until = o.Approval.ValidUntil()
 	}

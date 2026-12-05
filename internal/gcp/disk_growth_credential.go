@@ -38,11 +38,27 @@ func (v diskGrowthCredential) matches(b *diskGrowthBasis, a control.DeploymentAp
 	return v.access.Signer != nil && v.access.HostKey != nil && v.access.Stack == b.source.inputs.StackDirectory && v.access.ReleaseSHA256 == b.source.inputs.Executor.BundleSHA256
 }
 
+// diskGrowthCredentialStage bounds issuing the growth credential: its checks
+// (login permissions, profile, host key, cloud admission) took over five
+// minutes at live provider speed (live-timings growth 1b48df37). The
+// certificate itself still lives at most five minutes from signing.
+const diskGrowthCredentialStage = 15 * time.Minute
+
+// diskGrowthCertificateHorizon is the latest expiry a certificate signed at
+// now may have: five minutes, within the issuing window, whole seconds.
+func diskGrowthCertificateHorizon(now, until time.Time) time.Time {
+	horizon := now.Add(5 * time.Minute)
+	if until.Before(horizon) {
+		horizon = until
+	}
+	return horizon.Truncate(time.Second)
+}
+
 func prepareDiskGrowthCredentialJournal(directory control.StateDirectory, b *diskGrowthBasis, a control.DeploymentApproval, at, until time.Time) (*diskGrowthCredentialJournal, error) {
-	if !iamValidUTC(at) || !iamValidUTC(until) || !at.Before(until) || until.Sub(at) > 5*time.Minute || until.After(a.ValidUntil()) || !b.matchesApproval(a, at) {
+	if !iamValidUTC(at) || !iamValidUTC(until) || !at.Before(until) || until.Sub(at) > diskGrowthCredentialStage || until.After(a.ValidUntil()) || !b.matchesApproval(a, at) {
 		return nil, errOSLoginCertificate
 	}
-	if _, _, err := growthGuestRequest(b, a, until, at); err != nil {
+	if _, _, err := growthGuestRequest(b, a, diskGrowthCertificateHorizon(at, until), at); err != nil {
 		return nil, errOSLoginCertificate
 	}
 	if _, err := control.NewStateDirectory(directory.Path()); err != nil {
@@ -140,7 +156,7 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 		if profile.validUntil.Before(until) {
 			until = profile.validUntil
 		}
-		_, target, err := growthGuestRequest(b, a, j.until, last)
+		_, target, err := growthGuestRequest(b, a, diskGrowthCertificateHorizon(last, j.until), last)
 		if err != nil {
 			return refuse("guest request")
 		}
@@ -222,7 +238,9 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 		if !ok || cert.ValidBefore > uint64(1<<63-1) {
 			return refuse("certificate")
 		}
-		expires := j.until
+		// OS Login certificates live at most five minutes (checked when the
+		// host transport validates the login certificate).
+		expires := diskGrowthCertificateHorizon(dispatched, j.until)
 		if end := time.Unix(int64(cert.ValidBefore), 0).UTC(); end.Before(expires) {
 			expires = end
 		}

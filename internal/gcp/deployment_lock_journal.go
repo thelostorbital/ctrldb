@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -242,7 +243,7 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport depl
 	case canceled || ctx.Err() != nil:
 		return fail("context ended during dispatch", raw)
 	case transportErr != nil:
-		return fail("provider write", raw)
+		return fail("provider write"+deploymentWriteFailureLabel(raw), raw)
 	case received.Before(dispatched) || !received.Before(dispatchUntil):
 		return fail("response after write window", raw)
 	}
@@ -273,4 +274,26 @@ func (j *deploymentLockWriteJournal) execute(ctx context.Context, transport depl
 	j.submittedAt = finished
 	j.writeBoundary = transportBoundary(transport)
 	return bytes.Clone(raw), descriptor, nil
+}
+
+// deploymentWriteFailureLabel names a failed write's closed diagnostic
+// category and HTTP status (providerWriteFailure), or "" if raw is not one.
+func deploymentWriteFailureLabel(raw []byte) string {
+	var v struct {
+		Category   string `json:"category"`
+		HTTPStatus int    `json:"httpStatus"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	switch v.Category {
+	case "http":
+		if v.HTTPStatus >= 100 && v.HTTPStatus <= 599 {
+			return fmt.Sprintf(" (http %d)", v.HTTPStatus)
+		}
+		return " (http)"
+	case "timeout", "connection", "credentials", "unknown":
+		return " (" + v.Category + ")"
+	}
+	return ""
 }

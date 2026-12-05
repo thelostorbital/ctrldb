@@ -148,7 +148,12 @@ func runGrowthCredentialSDK(t *testing.T, fault string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential, err := c.issueDiskGrowthCredential(context.Background(), j, owner.binding, proposal.CurrentForecastJSON(), proposal.IncrementForecastJSON())
+	// The execution gate reads the cloud admission immediately before issuing.
+	cloud, err := c.readDiskGrowthCloudAdmission(context.Background(), f.basis, a, proposal.CurrentForecastJSON(), proposal.IncrementForecastJSON())
+	if err != nil {
+		t.Fatal("cloud admission", err)
+	}
+	credential, err := c.issueDiskGrowthCredential(context.Background(), j, owner.binding, cloud)
 	if fault == "none" && err != nil {
 		t.Fatal("credential", err)
 	}
@@ -171,7 +176,7 @@ func runGrowthCredentialSDK(t *testing.T, fault string) {
 	} else if err == nil || credential.access.Signer != nil || result.TransportSucceeded || len(j.records["ready"].data) != 0 {
 		t.Fatal("uncertain certificate admitted")
 	}
-	if _, err := c.issueDiskGrowthCredential(context.Background(), j, owner.binding, proposal.CurrentForecastJSON(), proposal.IncrementForecastJSON()); err == nil {
+	if _, err := c.issueDiskGrowthCredential(context.Background(), j, owner.binding, cloud); err == nil {
 		t.Fatal("credential replay accepted")
 	}
 	raw, err := os.ReadFile(path)

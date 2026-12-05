@@ -112,20 +112,24 @@ func (c *ReadClient) GrowDeploymentDisk(ctx context.Context, o DeploymentDiskGro
 	if err != nil {
 		return result, err
 	}
-	credential, err := c.issueDiskGrowthCredential(ctx, credentialJournal, owner.binding, monthly, increment)
-	if err != nil {
-		return result, err
-	}
-	gate, err := newDiskGrowthExecutionGate(c, basis, o.Approval, monthly, increment, credential)
+	// The certificate is issued inside the execution gate, after its cloud
+	// admission (over three minutes at live provider speed), so its five
+	// minutes cover only the guest checks, resize and filesystem growth.
+	gate, err := newDiskGrowthExecutionGate(c, basis, o.Approval, monthly, increment, func(ctx context.Context, cloud diskGrowthCloudAdmission) (diskGrowthCredential, error) {
+		return c.issueDiskGrowthCredential(ctx, credentialJournal, owner.binding, cloud)
+	})
 	if err != nil {
 		return result, err
 	}
 	progress("fresh cloud and guest checks, then one disk resize")
-	resize, err := prepareDiskResizeJournal(o.Directory, o.Approval, target, c.clock().UTC(), credential.access.ExpiresAt)
+	resize, err := prepareDiskResizeJournal(o.Directory, o.Approval, target, c.clock().UTC(), until)
 	if err != nil {
 		return result, err
 	}
 	if _, _, err = resize.execute(ctx, c, owner.binding, gate); err != nil {
+		if failure := gate.failure(); failure != nil {
+			return result, failure
+		}
 		return result, err
 	}
 	progress("original resize operation and new cloud capacity")

@@ -14,7 +14,10 @@ import (
 )
 
 type growthExecutionReads struct {
-	cloud      func(context.Context) (diskGrowthCloudAdmission, error)
+	cloud func(context.Context) (diskGrowthCloudAdmission, error)
+	// credential issues the host credential right after the cloud admission
+	// and before the guest reads that use it.
+	credential func(context.Context, diskGrowthCloudAdmission) error
 	guest      func(context.Context) (diskGrowthGuestInspection, error)
 	quiescence func(context.Context) (diskGrowthQuiescenceInspection, error)
 }
@@ -24,7 +27,7 @@ type growthExecutionReads struct {
 // Continuous ownership and final cloud capacity are enforced by the journal.
 func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis, a control.DeploymentApproval, clock func() time.Time, ttl time.Duration, read growthExecutionReads) ([]byte, time.Time, error) {
 	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errDiskResize }
-	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || read.cloud == nil || read.guest == nil || read.quiescence == nil {
+	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime || read.cloud == nil || read.credential == nil || read.guest == nil || read.quiescence == nil {
 		return fail()
 	}
 	started := clock().UTC()
@@ -44,6 +47,12 @@ func observeDiskGrowthExecutionAdmission(ctx context.Context, b *diskGrowthBasis
 	}
 	if cloud.validUntil.Before(until) {
 		until = cloud.validUntil
+	}
+	if err := read.credential(ctx, cloud); err != nil || ctx.Err() != nil {
+		return fail()
+	}
+	if now = clock().UTC(); !now.Before(until) || !cloud.matches(b, a, now) {
+		return fail()
 	}
 	guest, err := read.guest(ctx)
 	finished := clock().UTC()
@@ -81,31 +90,38 @@ type diskGrowthExecutionGate struct {
 	basis              *diskGrowthBasis
 	approval           control.DeploymentApproval
 	monthly, increment []byte
+	issue              func(context.Context, diskGrowthCloudAdmission) (diskGrowthCredential, error)
 	credential         diskGrowthCredential
-	cloud              diskGrowthCloudAdmission
-	guest              diskGrowthGuestInspection
-	quiescence         diskGrowthQuiescenceInspection
-	admission          []byte
+	// issueFailure is a failed issue's error, reported in place of the
+	// generic resize refusal it caused.
+	issueFailure error
+	cloud        diskGrowthCloudAdmission
+	guest        diskGrowthGuestInspection
+	quiescence   diskGrowthQuiescenceInspection
+	admission    []byte
 }
 
-// Access must come from the controller's journaled certificate stage. This
-// capability is process-local and cannot be reconstructed from receipt JSON.
-func newDiskGrowthExecutionGate(c *ReadClient, b *diskGrowthBasis, a control.DeploymentApproval, monthly, increment []byte, credential diskGrowthCredential) (*diskGrowthExecutionGate, error) {
-	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > observation.MaxEvidenceLifetime {
+// issue must be the controller's journaled certificate stage; the gate calls
+// it once, after its cloud admission. This capability is process-local and
+// cannot be reconstructed from receipt JSON.
+func newDiskGrowthExecutionGate(c *ReadClient, b *diskGrowthBasis, a control.DeploymentApproval, monthly, increment []byte, issue func(context.Context, diskGrowthCloudAdmission) (diskGrowthCredential, error)) (*diskGrowthExecutionGate, error) {
+	if c == nil || c.boundary == nil || c.clock == nil || c.evidenceTTL <= 0 || c.evidenceTTL > observation.MaxEvidenceLifetime || issue == nil {
 		return nil, errDiskResize
 	}
-	now := c.clock().UTC()
-	if !credential.matches(b, a, now) {
+	if _, err := approvedGrowthWorkload(b, a, monthly, increment, c.clock().UTC()); err != nil {
 		return nil, errDiskResize
 	}
-	access := credential.access
-	if _, err := approvedGrowthWorkload(b, a, monthly, increment, now); err != nil {
-		return nil, errDiskResize
+	return &diskGrowthExecutionGate{client: c, basis: b, approval: a, monthly: bytes.Clone(monthly), increment: bytes.Clone(increment), issue: issue}, nil
+}
+
+// failure is the issue error, if issuing the credential failed.
+func (g *diskGrowthExecutionGate) failure() error {
+	if g == nil {
+		return nil
 	}
-	if _, _, err := growthGuestRequest(b, a, access.ExpiresAt, now); err != nil || access.HostKey == nil || access.Signer == nil {
-		return nil, errDiskResize
-	}
-	return &diskGrowthExecutionGate{client: c, basis: b, approval: a, monthly: bytes.Clone(monthly), increment: bytes.Clone(increment), credential: credential}, nil
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.issueFailure
 }
 func (g *diskGrowthExecutionGate) revalidateDiskGrowth(ctx context.Context, a control.DeploymentApproval) ([]byte, time.Time, error) {
 	if g == nil {
@@ -117,7 +133,7 @@ func (g *diskGrowthExecutionGate) revalidateDiskGrowth(ctx context.Context, a co
 		return nil, time.Time{}, errDiskResize
 	}
 	g.consumed = true
-	if a.Scope() != g.approval.Scope() || !bytes.Equal(a.JSON(), g.approval.JSON()) || g.client == nil || g.client.clock == nil || !g.credential.matches(g.basis, a, g.client.clock().UTC()) {
+	if a.Scope() != g.approval.Scope() || !bytes.Equal(a.JSON(), g.approval.JSON()) || g.client == nil || g.client.clock == nil || g.issue == nil {
 		return nil, time.Time{}, errDiskResize
 	}
 	var cloud diskGrowthCloudAdmission
@@ -128,6 +144,22 @@ func (g *diskGrowthExecutionGate) revalidateDiskGrowth(ctx context.Context, a co
 			var err error
 			cloud, err = g.client.readDiskGrowthCloudAdmission(ctx, g.basis, a, g.monthly, g.increment)
 			return cloud, err
+		},
+		credential: func(ctx context.Context, admitted diskGrowthCloudAdmission) error {
+			issued, err := g.issue(ctx, admitted)
+			if err != nil {
+				g.issueFailure = err
+				return err
+			}
+			now := g.client.clock().UTC()
+			if !issued.matches(g.basis, a, now) || issued.access.HostKey == nil || issued.access.Signer == nil {
+				return errDiskResize
+			}
+			if _, _, err := growthGuestRequest(g.basis, a, issued.access.ExpiresAt, now); err != nil {
+				return errDiskResize
+			}
+			g.credential = issued
+			return nil
 		},
 		guest: func(ctx context.Context) (diskGrowthGuestInspection, error) {
 			if !g.credential.matches(g.basis, a, g.client.clock().UTC()) {

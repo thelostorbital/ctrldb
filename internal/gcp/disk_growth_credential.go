@@ -143,12 +143,12 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			last = now
 			return ok
 		}
-		// The cloud admission is read first. Its slow reads (prices,
-		// protection, recovery availability; minutes at live provider speed)
-		// keep their longer lifetimes, and it reads its three-minute capacity
-		// and resize permission last, so they outlive the quick login,
-		// profile and host-key reads that follow. Read after those, it let
-		// them expire (live-timings growth d2328626).
+		// The cloud admission comes first: the execution gate read it just
+		// before issuing. Its slow reads (prices, protection, recovery
+		// availability; minutes at live provider speed) keep their longer
+		// lifetimes, and it read its three-minute capacity and resize
+		// permission last, so they outlive the quick login, profile and
+		// host-key reads that follow (live-timings growth d2328626).
 		cloud, err := call.cloud(stageCtx)
 		switch {
 		case err != nil:
@@ -303,14 +303,16 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 	return diskGrowthCredential{access: access, journal: j}, nil
 }
 
-func (c *ReadClient) issueDiskGrowthCredential(ctx context.Context, j *diskGrowthCredentialJournal, owner *control.DeploymentOwnership, monthly, increment []byte) (diskGrowthCredential, error) {
+// cloud is the execution gate's cloud admission, read immediately before:
+// issuing never repeats it (the certificate's five minutes start after it).
+func (c *ReadClient) issueDiskGrowthCredential(ctx context.Context, j *diskGrowthCredentialJournal, owner *control.DeploymentOwnership, cloud diskGrowthCloudAdmission) (diskGrowthCredential, error) {
 	if c == nil || c.boundary == nil || c.clock == nil || j == nil {
 		return diskGrowthCredential{}, errOSLoginCertificate
 	}
 	s := j.basis.source
 	return j.issue(ctx, owner, c.clock, growthCredentialCalls{
-		cloud: func(ctx context.Context) (diskGrowthCloudAdmission, error) {
-			return c.readDiskGrowthCloudAdmission(ctx, j.basis, j.approval, monthly, increment)
+		cloud: func(context.Context) (diskGrowthCloudAdmission, error) {
+			return cloud, nil
 		},
 		login: func(ctx context.Context) (diskGrowthLoginAdmission, error) {
 			return c.readDiskGrowthLogin(ctx, j.basis, j.approval)

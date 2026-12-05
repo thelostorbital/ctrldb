@@ -195,7 +195,11 @@ func TestDiskGrowthCredentialJournalSingleAttempt(t *testing.T) {
 				}
 				client := &ReadClient{boundary: &processBoundary{}, clock: clock, evidenceTTL: time.Minute}
 				monthly, increment := proposal.cost.CurrentJSON(), proposal.cost.IncrementJSON()
-				gate, err := newDiskGrowthExecutionGate(client, &b, a, monthly, increment, credential)
+				issued := func(context.Context, diskGrowthCloudAdmission) (diskGrowthCredential, error) { return credential, nil }
+				if _, err := newDiskGrowthExecutionGate(client, &b, a, monthly, increment, nil); err == nil {
+					t.Fatal("execution constructor accepted no credential issuer")
+				}
+				gate, err := newDiskGrowthExecutionGate(client, &b, a, monthly, increment, issued)
 				if err != nil || gate == nil {
 					t.Fatal("execution constructor", err)
 				}
@@ -212,9 +216,8 @@ func TestDiskGrowthCredentialJournalSingleAttempt(t *testing.T) {
 				if err := os.WriteFile(j.path("ready"), []byte(`{}`), 0600); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := newDiskGrowthExecutionGate(client, &b, a, proposal.cost.CurrentJSON(), proposal.cost.IncrementJSON(), credential); err == nil {
-					t.Fatal("constructor accepted tampered credential")
-				}
+				// The gate checks an issued credential (credential.matches) after
+				// its cloud admission; a tampered journal fails that check.
 				if credential.matches(&b, a, f.now) {
 					t.Fatal("tampered credential accepted")
 				}

@@ -269,7 +269,7 @@ func TestDiskGrowthGuestInspectionBindsOriginalVolumeAndFreshHost(t *testing.T) 
 func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.DeploymentApproval, inspection diskGrowthGuestInspection, quiescence diskGrowthQuiescenceInspection) {
 	t.Helper()
 	start := inspection.observedAt
-	for _, fault := range []string{"none", "cloud error", "cloud empty", "cloud stale", "cloud wrong approval", "guest error", "guest empty", "guest wrong approval", "clock reversal", "canceled", "source digest", "quiescence error", "quiescence empty", "quiescence stale", "quiescence wrong approval", "quiescence clock reversal"} {
+	for _, fault := range []string{"none", "cloud error", "cloud empty", "cloud stale", "cloud wrong approval", "credential error", "guest error", "guest empty", "guest wrong approval", "clock reversal", "canceled", "source digest", "quiescence error", "quiescence empty", "quiescence stale", "quiescence wrong approval", "quiescence clock reversal"} {
 		t.Run("execution "+fault, func(t *testing.T) {
 			basis := *b
 			at := start
@@ -290,6 +290,12 @@ func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.De
 						v.approvalSHA = ""
 					}
 					return v, nil
+				},
+				credential: func(context.Context, diskGrowthCloudAdmission) error {
+					if fault == "credential error" {
+						return errors.New("synthetic")
+					}
+					return nil
 				},
 				guest: func(context.Context) (diskGrowthGuestInspection, error) {
 					guestReads++
@@ -340,8 +346,8 @@ func testGrowthExecutionAdmission(t *testing.T, b *diskGrowthBasis, a control.De
 			} else if err == nil || raw != nil || !until.IsZero() {
 				t.Fatal("invalid composition accepted")
 			}
-			if strings.HasPrefix(fault, "cloud ") && guestReads != 0 {
-				t.Fatal("guest reached after cloud refusal")
+			if (strings.HasPrefix(fault, "cloud ") || fault == "credential error") && guestReads != 0 {
+				t.Fatal("guest reached after cloud or credential refusal")
 			}
 		})
 	}

@@ -38,7 +38,7 @@ func duringStoppedPowerFixture(t *testing.T, ctx context.Context, f maintenanceS
 				f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }), work)
 		},
 	}
-	return duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, f.key, f.access, f.clock, reads, func(s *maintenanceControllerSession) error {
+	return duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads, func(s *maintenanceControllerSession) error {
 		if err := prepareStoppedPowerFixture(f, s, finish); err != nil {
 			return err
 		}

@@ -386,7 +386,8 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 			}
 			admissionOptions := OriginalVMMaintenanceAdmissionOptions{
 				Directory: b.source.directory, Approval: approval, RunningForecastJSON: preview.RunningForecastJSON(),
-				RetainedForecastJSON: preview.RetainedForecastJSON(), HostAccess: access}
+				RetainedForecastJSON: preview.RetainedForecastJSON(),
+				HostAccess:           func(context.Context) (hosttransport.Request, error) { return access, nil }}
 			if len(restartFault) != 0 {
 				history, err := readOriginalVMMaintenanceHistory(b.source.directory, preview.JSON(), c.clock().UTC())
 				if err != nil {
@@ -402,7 +403,6 @@ func runMaintenancePreviewSDK(t *testing.T, completed int, acquire bool, restart
 				preparation <- maintenanceSessionFixture{history, approval, binding, manager, controllerKey, host, sessionAccess,
 					func() time.Time { return c.clock().UTC() }}
 				restartStarted := time.Now()
-				t.Log("restart admission access remaining:", time.Until(access.ExpiresAt))
 				var result []byte
 				if lifecycle {
 					var completed OriginalVMRestartResult

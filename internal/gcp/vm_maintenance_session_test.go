@@ -481,7 +481,7 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 				}
 				return ed25519.Sign(f.key, message), nil
 			}}
-			result, err := duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, signer, f.access, f.clock, reads, work)
+			result, err := duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, signer, issuedMaintenanceHostCredential(f.access), f.clock, reads, work)
 			if fault == "none" || fault == "refresh" {
 				expected := int32(10)
 				if fault == "refresh" {
@@ -571,7 +571,7 @@ func TestMaintenanceControllerPersistsBeforeCommandsAndFencesFailure(t *testing.
 				t.Fatal("escaped controller retained authority")
 			}
 			prior := connected
-			if _, err := duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, f.access, f.clock, reads, work); err == nil || connected != prior {
+			if _, err := duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads, work); err == nil || connected != prior {
 				t.Fatal("existing journal reopened a host session")
 			}
 		})
@@ -635,7 +635,7 @@ func TestMaintenanceSessionRejectsIdentityDriftBeforeController(t *testing.T) {
 func TestMaintenanceSessionClientRefusesMissingProviderBoundary(t *testing.T) {
 	for _, client := range []*ReadClient{nil, {clock: func() time.Time { return time.Now().UTC() }}} {
 		called := false
-		receipt, err := client.duringOwnedOriginalVMMaintenanceSession(context.Background(), OriginalVMMaintenanceOwnedInspectionOptions{}, hosttransport.Request{}, func(*maintenanceControllerSession) error { called = true; return nil })
+		receipt, err := client.duringOwnedOriginalVMMaintenanceSession(context.Background(), OriginalVMMaintenanceOwnedInspectionOptions{}, nil, func(*maintenanceControllerSession) error { called = true; return nil })
 		if err == nil || receipt != nil || called {
 			t.Fatal("missing provider boundary reached maintenance callback")
 		}

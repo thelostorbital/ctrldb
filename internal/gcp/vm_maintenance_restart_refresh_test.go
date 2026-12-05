@@ -113,7 +113,7 @@ func TestRestartPreparationRefreshRespectsApprovalLimit(t *testing.T) {
 						f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }), work)
 				},
 			}
-			_, err = duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, f.access, f.clock, reads,
+			_, err = duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads,
 				func(s *maintenanceControllerSession) error {
 					if err := s.begin(s.restartDeadline()); err != nil {
 						return err

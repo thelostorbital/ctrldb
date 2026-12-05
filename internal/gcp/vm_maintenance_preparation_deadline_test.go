@@ -34,7 +34,7 @@ func TestRestartPreparationCommandsRespectCredentialDeadline(t *testing.T) {
 				f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }), work)
 		},
 	}
-	_, err := duringOwnedOriginalVMMaintenancePhases(context.Background(), f.h, f.approval, f.owner, f.key, f.access, f.clock, reads,
+	_, err := duringOwnedOriginalVMMaintenancePhases(context.Background(), f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads,
 		func(s *maintenanceControllerSession) error {
 			if !s.requestUntil.After(f.access.ExpiresAt) || !s.until.After(f.access.ExpiresAt) {
 				failure = "fixture did not separate credential and operation deadlines"

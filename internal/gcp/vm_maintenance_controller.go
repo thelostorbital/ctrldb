@@ -19,24 +19,25 @@ import (
 )
 
 type maintenanceControllerReads struct {
-	credential *maintenanceCredentialEvidence
-	admission  func(context.Context) ([]byte, error)
-	during     func(context.Context, ed25519.PublicKey, []byte, func(context.Context, *hosttransport.MaintenanceSession) error) error
+	admission func(context.Context) ([]byte, error)
+	during    func(context.Context, ed25519.PublicKey, []byte, func(context.Context, *hosttransport.MaintenanceSession) error) error
 }
 
 // This internal controller boundary supplies ownership, authentication and
 // forensic ordering. work must supply the concrete recovery/provider checks and
 // semantic receipt validators for every stage. RestartOwnedOriginalVM connects
 // those stages without releasing this owner between preparation and recovery.
-func duringOwnedOriginalVMMaintenanceSession(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, key crypto.Signer, access hosttransport.Request, clock func() time.Time, reads maintenanceControllerReads, work func(*maintenanceControllerSession) error) ([]byte, error) {
-	return duringOwnedOriginalVMMaintenancePhases(ctx, h, approval, owner, key, access, clock, reads, work, nil)
+func duringOwnedOriginalVMMaintenanceSession(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, key crypto.Signer, credential *maintenanceHostCredential, clock func() time.Time, reads maintenanceControllerReads, work func(*maintenanceControllerSession) error) ([]byte, error) {
+	return duringOwnedOriginalVMMaintenancePhases(ctx, h, approval, owner, key, credential, clock, reads, work, nil)
 }
 
 // A restart may continue under the same owner after its preparation stream has
 // closed successfully. The old wire is consumed before provider work begins.
-func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, key crypto.Signer, access hosttransport.Request, clock func() time.Time, reads maintenanceControllerReads, work, after func(*maintenanceControllerSession) error) ([]byte, error) {
+// The admission takes the host credential (it may be issued only then); the
+// session checks that credential and its evidence once the admission returns.
+func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, key crypto.Signer, credential *maintenanceHostCredential, clock func() time.Time, reads maintenanceControllerReads, work, after func(*maintenanceControllerSession) error) ([]byte, error) {
 	fail := func() ([]byte, error) { return nil, errVMMaintenanceSession }
-	if ctx == nil || ctx.Err() != nil || h == nil || owner == nil || clock == nil || work == nil || reads.admission == nil || reads.during == nil {
+	if ctx == nil || ctx.Err() != nil || h == nil || owner == nil || credential == nil || clock == nil || work == nil || reads.admission == nil || reads.during == nil {
 		return fail()
 	}
 	public, err := controllerkey.PublicKey(key)
@@ -44,19 +45,15 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 		return fail()
 	}
 	started := clock().UTC()
-	if !h.current(started) || !h.review.PITREnabled || !approval.ValidAt(started) || backupHash(approval.PlanJSON()) != h.digest || backupHash(public) != h.basis.boot.grant.SessionKeySHA256() || !originalMaintenanceAccessMatches(h.basis, access, started, 30*time.Minute) {
+	if !h.current(started) || !h.review.PITREnabled || !approval.ValidAt(started) || backupHash(approval.PlanJSON()) != h.digest || backupHash(public) != h.basis.boot.grant.SessionKeySHA256() {
 		return fail()
 	}
-	if reads.credential != nil && !reads.credential.admits(h, approval, access, started) {
+	if after != nil && h.review.Action != "restart" {
 		return fail()
 	}
-	until := access.ExpiresAt
-	if after != nil {
-		if h.review.Action != "restart" {
-			return fail()
-		}
-		until = started.Add(30 * time.Minute)
-	}
+	// A session alone ends with its credential (bound below once issued); a
+	// restart continues after the preparation stream for up to 30 minutes.
+	until := started.Add(30 * time.Minute)
 	for _, bound := range []time.Time{approval.ValidUntil(), h.basis.recovery.validUntil} {
 		if bound.Before(until) {
 			until = bound
@@ -72,10 +69,9 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 			session.mu.Unlock()
 		}
 	}()
+	var access hosttransport.Request
+	var issuedEvidence *maintenanceCredentialEvidence
 	evidence, err := control.DuringVMMaintenanceStage(ctx, owner, approval, until, func(callCtx context.Context) error {
-		if reads.credential != nil && !reads.credential.admits(h, approval, access, clock().UTC()) {
-			return errVMMaintenanceSession
-		}
 		provider, err := reads.admission(callCtx)
 		var admission struct {
 			Schema, ApprovalSHA256, ReviewSHA256, ServiceEvidenceSHA256 string
@@ -83,6 +79,14 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 		}
 		if err != nil || json.Unmarshal(provider, &admission) != nil || admission.Schema != "OriginalVMMaintenanceAdmissionV1" || admission.ApprovalSHA256 != approval.Scope().EnvelopeSHA256 || admission.ReviewSHA256 != h.digest || admission.ServiceEvidenceSHA256 != h.review.ServiceEvidenceSHA256 || !clock().UTC().Before(admission.ValidUntil) || !h.current(clock().UTC()) {
 			return errVMMaintenanceSession
+		}
+		var issued bool
+		access, issuedEvidence, issued = credential.current()
+		if now := clock().UTC(); !issued || !originalMaintenanceAccessMatches(h.basis, access, now, 30*time.Minute) || issuedEvidence != nil && !issuedEvidence.admits(h, approval, access, now) {
+			return errVMMaintenanceSession
+		}
+		if after == nil && access.ExpiresAt.Before(until) {
+			until = access.ExpiresAt
 		}
 		signed, err := owner.SignedVMMaintenanceHostRequest(callCtx, approval, key, h.basis.boot.grant.SessionKeySHA256())
 		var envelope hostoperation.MaintenanceEnvelope
@@ -99,7 +103,7 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 			return errVMMaintenanceSession
 		}
 		var callbacks atomic.Int32
-		if reads.credential != nil && !reads.credential.admits(h, approval, access, clock().UTC()) {
+		if issuedEvidence != nil && !issuedEvidence.admits(h, approval, access, clock().UTC()) {
 			return errVMMaintenanceSession
 		}
 		err = reads.during(callCtx, public, signed, func(sessionCtx context.Context, wire *hosttransport.MaintenanceSession) error {
@@ -112,9 +116,9 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 			if err != nil || sessionCtx.Err() != nil || now.Before(started) || !now.Before(admission.ValidUntil) || !h.current(now) || !maintenanceJournalUnchanged(journal) || journal.write("challenge", challenge) != nil {
 				return errVMMaintenanceSession
 			}
-			session = &maintenanceControllerSession{preparationCredential: reads.credential, owner: owner, history: h, request: parsed, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, public: public, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, preparationUntil: access.ExpiresAt, last: now}
-			if reads.credential != nil {
-				if !reads.credential.admits(h, approval, access, clock().UTC()) || journal.write("credential-admission", struct{ Schema, JournalSHA256 string }{"VMMaintenanceCredentialEvidenceV1", reads.credential.digest}) != nil {
+			session = &maintenanceControllerSession{preparationCredential: issuedEvidence, owner: owner, history: h, request: parsed, ctx: sessionCtx, wire: wire, journal: journal, approval: approval, key: key, public: public, clock: clock, until: until, requestUntil: request.ValidUntil, admissionUntil: admission.ValidUntil, preparationUntil: access.ExpiresAt, last: now}
+			if issuedEvidence != nil {
+				if !issuedEvidence.admits(h, approval, access, clock().UTC()) || journal.write("credential-admission", struct{ Schema, JournalSHA256 string }{"VMMaintenanceCredentialEvidenceV1", issuedEvidence.digest}) != nil {
 					return errVMMaintenanceSession
 				}
 			}
@@ -185,28 +189,30 @@ func duringOwnedOriginalVMMaintenancePhases(ctx context.Context, h *originalVMMa
 	return bytes.Clone(journal.records["session-completed"].data), nil
 }
 
-func (c *ReadClient) duringOwnedOriginalVMMaintenanceSession(ctx context.Context, o OriginalVMMaintenanceOwnedInspectionOptions, access hosttransport.Request, work func(*maintenanceControllerSession) error) ([]byte, error) {
-	return c.duringOwnedOriginalVMMaintenancePhases(ctx, o, access, work, nil)
+func (c *ReadClient) duringOwnedOriginalVMMaintenanceSession(ctx context.Context, o OriginalVMMaintenanceOwnedInspectionOptions, credential *maintenanceHostCredential, work func(*maintenanceControllerSession) error) ([]byte, error) {
+	return c.duringOwnedOriginalVMMaintenancePhases(ctx, o, credential, work, nil)
 }
 
-func (c *ReadClient) duringOwnedOriginalVMMaintenancePhases(ctx context.Context, o OriginalVMMaintenanceOwnedInspectionOptions, access hosttransport.Request, work, after func(*maintenanceControllerSession) error) ([]byte, error) {
-	return c.duringOwnedOriginalVMMaintenancePhasesWithCredential(ctx, o, access, nil, work, after)
-}
-
-func (c *ReadClient) duringOwnedOriginalVMMaintenancePhasesWithCredential(ctx context.Context, o OriginalVMMaintenanceOwnedInspectionOptions, access hosttransport.Request, credential *maintenanceCredentialEvidence, work, after func(*maintenanceControllerSession) error) ([]byte, error) {
-	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil {
+// duringOwnedOriginalVMMaintenancePhases runs the admission with credential
+// supplying its host access, then the session with that same credential.
+func (c *ReadClient) duringOwnedOriginalVMMaintenancePhases(ctx context.Context, o OriginalVMMaintenanceOwnedInspectionOptions, credential *maintenanceHostCredential, work, after func(*maintenanceControllerSession) error) ([]byte, error) {
+	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || credential == nil {
 		return nil, errVMMaintenanceSession
 	}
+	o.Admission.HostAccess = credential.hostAccess
 	h, err := readOriginalVMMaintenanceHistory(o.Admission.Directory, o.Admission.Approval.PlanJSON(), c.clock().UTC())
 	if err != nil {
 		return nil, errVMMaintenanceSession
 	}
-	return duringOwnedOriginalVMMaintenancePhases(ctx, h, o.Admission.Approval, o.Owner, o.ControllerKey, access, c.clock, maintenanceControllerReads{
-		credential: credential,
+	return duringOwnedOriginalVMMaintenancePhases(ctx, h, o.Admission.Approval, o.Owner, o.ControllerKey, credential, c.clock, maintenanceControllerReads{
 		admission: func(ctx context.Context) ([]byte, error) {
 			return c.InspectOriginalVMMaintenanceAdmission(ctx, o.Admission)
 		},
 		during: func(ctx context.Context, public ed25519.PublicKey, signed []byte, work func(context.Context, *hosttransport.MaintenanceSession) error) error {
+			access, _, issued := credential.current()
+			if !issued {
+				return errVMMaintenanceSession
+			}
 			return c.duringOriginalVMMaintenanceSession(ctx, h, access, public, signed, work)
 		},
 	}, work, after)

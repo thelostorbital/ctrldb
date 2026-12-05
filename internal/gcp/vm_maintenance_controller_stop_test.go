@@ -72,7 +72,7 @@ func TestMaintenanceStopCommandsRequireCleanBoundReceipts(t *testing.T) {
 				},
 			}
 			var leaked *maintenanceControllerSession
-			result, err := duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, f.key, f.access, f.clock, reads, func(s *maintenanceControllerSession) error {
+			result, err := duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads, func(s *maintenanceControllerSession) error {
 				leaked = s
 				if err := s.begin(s.requestUntil); err != nil {
 					return err

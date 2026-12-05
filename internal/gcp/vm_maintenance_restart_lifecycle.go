@@ -17,8 +17,9 @@ import (
 	"github.com/thelostorbital/ctrldb/internal/hosttransport"
 )
 
-// OriginalVMRestartLifecycleOptions supplies reviewed admission and previously
-// issued host credentials. Credential issuance is not implicit in this API.
+// OriginalVMRestartLifecycleOptions supplies reviewed admission and a
+// previously issued host credential (SessionAccess, which also replaces
+// Admission.HostAccess). Credential issuance is not implicit in this API.
 type OriginalVMRestartLifecycleOptions struct {
 	Admission     OriginalVMMaintenanceAdmissionOptions
 	SessionAccess hosttransport.Request
@@ -42,9 +43,10 @@ type OriginalVMRestartCredentialOptions struct {
 	MaxRecoveryBytes                          int64
 }
 
-// RestartOriginalVMWithCredentials issues a preparation credential only after
-// acquisition, then a new recovery credential after verified stop/start. Both
-// transports remain bounded by their own certificate and five-minute limit.
+// RestartOriginalVMWithCredentials issues a preparation credential after
+// acquisition, inside the admission once its cost and recovery reads are done,
+// then a new recovery credential after verified stop/start. Both transports
+// remain bounded by their own certificate and five-minute limit.
 func (c *ReadClient) RestartOriginalVMWithCredentials(ctx context.Context, o OriginalVMRestartCredentialOptions) (OriginalVMRestartResult, error) {
 	return c.restartOriginalVMLifecycle(ctx, OriginalVMRestartLifecycleOptions{
 		Admission:     OriginalVMMaintenanceAdmissionOptions{Directory: o.Directory, Approval: o.Approval, RunningForecastJSON: o.RunningForecastJSON, RetainedForecastJSON: o.RetainedForecastJSON},
@@ -111,7 +113,7 @@ func (c *ReadClient) restartOriginalVMLifecycle(ctx context.Context, o OriginalV
 	h, err := readOriginalVMMaintenanceHistory(o.Admission.Directory, o.Admission.Approval.PlanJSON(), now)
 	if err != nil || h.review.Action != "restart" || !o.Admission.Approval.ValidAt(now) ||
 		backupHash(public) != h.basis.boot.grant.SessionKeySHA256() ||
-		!issue && (!originalMaintenanceHostAccessMatches(h.basis, o.Admission.HostAccess, now) ||
+		!issue && (!originalMaintenanceHostAccessMatches(h.basis, o.SessionAccess, now) ||
 			!originalMaintenanceAccessMatches(h.basis, o.SessionAccess, now, 30*time.Minute)) {
 		return result, errVMMaintenanceSession
 	}
@@ -138,29 +140,36 @@ func (c *ReadClient) restartOriginalVMLifecycle(ctx context.Context, o OriginalV
 			_ = owner.manager.Stop(context.Background())
 		}
 	}()
-	var credentialEvidence *maintenanceCredentialEvidence
+	credential := issuedMaintenanceHostCredential(o.SessionAccess)
 	if issue {
-		at := c.clock().UTC()
-		until := maintenanceEarliestDeadline(at, at.Add(5*time.Minute), o.Admission.Approval.ValidUntil(), h.basis.recovery.validUntil)
-		j, issueErr := prepareVMMaintenanceCredentialJournal(o.Admission.Directory, h, o.Admission.Approval, at, until)
-		if issueErr != nil {
-			return result, issueErr
-		}
-		credential, issueErr := c.issueVMMaintenanceCredential(ctx, j, owner.binding)
-		if issueErr != nil {
-			return result, issueErr
-		}
-		credentialEvidence, issueErr = freezeMaintenanceCredential(credential, h, o.Admission.Approval, c.clock().UTC())
-		if issueErr != nil {
-			return result, issueErr
-		}
-		o.Admission.HostAccess = credential.access
-		o.SessionAccess = credential.access
+		// Issued when the admission takes it, inside the owned stage, after the
+		// cost and recovery reads (about four minutes at live provider speed,
+		// longer than the credential lives when issued before them).
+		credential = &maintenanceHostCredential{issue: func(ctx context.Context) (hosttransport.Request, *maintenanceCredentialEvidence, error) {
+			at := c.clock().UTC()
+			until := maintenanceEarliestDeadline(at, at.Add(5*time.Minute), o.Admission.Approval.ValidUntil(), h.basis.recovery.validUntil)
+			j, err := prepareVMMaintenanceCredentialJournal(o.Admission.Directory, h, o.Admission.Approval, at, until)
+			if err != nil {
+				return hosttransport.Request{}, nil, err
+			}
+			issued, err := c.issueVMMaintenanceCredential(ctx, j, owner.binding)
+			if err != nil {
+				return hosttransport.Request{}, nil, err
+			}
+			evidence, err := freezeMaintenanceCredential(issued, h, o.Admission.Approval, c.clock().UTC())
+			if err != nil {
+				return hosttransport.Request{}, nil, err
+			}
+			return issued.access, evidence, nil
+		}}
 	}
 	complete, err := c.restartOwnedOriginalVMWithCredentials(ctx, OriginalVMRestartOptions{
-		Owned:         OriginalVMMaintenanceOwnedInspectionOptions{Admission: o.Admission, Owner: owner.binding, ControllerKey: o.ControllerKey},
-		SessionAccess: o.SessionAccess, MaxRecoveryBytes: o.MaxRecoveryBytes}, credentialEvidence, issue)
+		Owned:            OriginalVMMaintenanceOwnedInspectionOptions{Admission: o.Admission, Owner: owner.binding, ControllerKey: o.ControllerKey},
+		MaxRecoveryBytes: o.MaxRecoveryBytes}, credential, issue)
 	if err != nil {
+		if failure := credential.issueFailure(); failure != nil {
+			return result, failure
+		}
 		return result, err
 	}
 	return c.finishOriginalVMRestart(ctx, storage, owner.binding, owner.manager, complete)

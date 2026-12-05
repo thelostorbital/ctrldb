@@ -14,9 +14,10 @@ import (
 )
 
 type OriginalVMRestartOptions struct {
+	// Owned.Admission.HostAccess is replaced: the admission, the session and
+	// recovery all use SessionAccess.
 	Owned OriginalVMMaintenanceOwnedInspectionOptions
-	// SessionAccess retains the approved SSH identity for the bounded restart.
-	// Owned.Admission.HostAccess remains the shorter admission-only request.
+	// SessionAccess is the caller-issued SSH credential for the bounded restart.
 	SessionAccess    hosttransport.Request
 	MaxRecoveryBytes int64
 }
@@ -35,19 +36,21 @@ func (c *ReadClient) RestartOwnedOriginalVM(ctx context.Context, o OriginalVMRes
 }
 
 func (c *ReadClient) restartOwnedOriginalVM(ctx context.Context, o OriginalVMRestartOptions) (*originalVMRestartCompletion, error) {
-	return c.restartOwnedOriginalVMWithCredentials(ctx, o, nil, false)
+	return c.restartOwnedOriginalVMWithCredentials(ctx, o, issuedMaintenanceHostCredential(o.SessionAccess), false)
 }
 
-func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, o OriginalVMRestartOptions, credential *maintenanceCredentialEvidence, renew bool) (*originalVMRestartCompletion, error) {
+// credential supplies the preparation credential when the admission takes it.
+// With renew, recovery issues its own credential after the stop/start.
+func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, o OriginalVMRestartOptions, credential *maintenanceHostCredential, renew bool) (*originalVMRestartCompletion, error) {
 	fail := func() (*originalVMRestartCompletion, error) { return nil, errVMMaintenanceSession }
 	if c == nil || c.boundary == nil || c.clock == nil || ctx == nil || ctx.Err() != nil ||
-		o.Owned.Owner == nil || renew && credential == nil || o.MaxRecoveryBytes <= 0 || o.MaxRecoveryBytes > 1<<40 {
+		o.Owned.Owner == nil || credential == nil || o.MaxRecoveryBytes <= 0 || o.MaxRecoveryBytes > 1<<40 {
 		return fail()
 	}
 	o.Owned.Admission.RunningForecastJSON = bytes.Clone(o.Owned.Admission.RunningForecastJSON)
 	o.Owned.Admission.RetainedForecastJSON = bytes.Clone(o.Owned.Admission.RetainedForecastJSON)
 	h, err := readOriginalVMMaintenanceHistory(o.Owned.Admission.Directory, o.Owned.Admission.Approval.PlanJSON(), c.clock().UTC())
-	if err != nil || h.review.Action != "restart" || !originalMaintenanceAccessMatches(h.basis, o.SessionAccess, c.clock().UTC(), 30*time.Minute) {
+	if err != nil || h.review.Action != "restart" {
 		return fail()
 	}
 	stopID, err := newMonitoringRequestID()
@@ -62,7 +65,7 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 	var resumed *maintenanceResumeController
 	var verified []byte
 	var finalHealthAt, finalUntil time.Time
-	session, err := c.duringOwnedOriginalVMMaintenancePhasesWithCredential(ctx, o.Owned, o.SessionAccess, credential, func(s *maintenanceControllerSession) error {
+	session, err := c.duringOwnedOriginalVMMaintenancePhases(ctx, o.Owned, credential, func(s *maintenanceControllerSession) error {
 		parent = s
 		return s.prepareOriginalRestart(c, o.Owned.Owner, o.Owned.Admission, o.MaxRecoveryBytes)
 	}, func(s *maintenanceControllerSession) error {
@@ -82,7 +85,10 @@ func (c *ReadClient) restartOwnedOriginalVMWithCredentials(ctx context.Context, 
 		if err != nil {
 			return err
 		}
-		access := o.SessionAccess
+		access, _, issued := credential.current()
+		if !issued {
+			return errVMMaintenanceSession
+		}
 		if renew {
 			fresh, err := phase.issueCredential(c)
 			if err != nil {

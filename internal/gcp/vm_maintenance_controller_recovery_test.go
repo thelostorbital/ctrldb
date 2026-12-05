@@ -59,7 +59,7 @@ func TestMaintenanceRecoveryCommandsBindEvidenceBeforeServiceStop(t *testing.T) 
 			}
 			verified := false
 			var leaked *maintenanceControllerSession
-			_, err := duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, f.key, f.access, f.clock, reads, func(s *maintenanceControllerSession) error {
+			_, err := duringOwnedOriginalVMMaintenanceSession(ctx, f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads, func(s *maintenanceControllerSession) error {
 				leaked = s
 				if err := s.begin(s.requestUntil); err != nil {
 					return err

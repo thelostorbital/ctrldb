@@ -64,7 +64,7 @@ func TestMaintenancePhasesConsumePreparationStreamBeforeOwnedContinuation(t *tes
 					return nil
 				},
 			}
-			raw, err := duringOwnedOriginalVMMaintenancePhases(ctx, f.h, f.approval, f.owner, f.key, f.access, f.clock, reads,
+			raw, err := duringOwnedOriginalVMMaintenancePhases(ctx, f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads,
 				func(s *maintenanceControllerSession) error {
 					escaped = s
 					return prepareStoppedPowerFixture(f, s, fault != "unfinished")

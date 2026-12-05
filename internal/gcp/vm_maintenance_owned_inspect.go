@@ -41,12 +41,25 @@ func (c *ReadClient) InspectOwnedOriginalVMMaintenanceHost(ctx context.Context, 
 	if err != nil {
 		return fail()
 	}
-	return observeOwnedOriginalVMMaintenanceHost(ctx, h, o.Admission.Approval, o.Owner, o.ControllerKey, o.Admission.HostAccess, c.clock, maintenanceOwnedReads{
+	if o.Admission.HostAccess == nil {
+		return fail()
+	}
+	supply := o.Admission.HostAccess
+	credential := &maintenanceHostCredential{issue: func(ctx context.Context) (hosttransport.Request, *maintenanceCredentialEvidence, error) {
+		access, err := supply(ctx)
+		return access, nil, err
+	}}
+	o.Admission.HostAccess = credential.hostAccess
+	return observeOwnedOriginalVMMaintenanceHost(ctx, h, o.Admission.Approval, o.Owner, o.ControllerKey, credential, c.clock, maintenanceOwnedReads{
 		admission: func(ctx context.Context) ([]byte, error) {
 			return c.InspectOriginalVMMaintenanceAdmission(ctx, o.Admission)
 		},
 		host: func(ctx context.Context, public ed25519.PublicKey, signed []byte) (hosttransport.MaintenanceAdmissionInspection, error) {
-			return c.readOriginalVMMaintenanceSignedHost(ctx, h, o.Admission.HostAccess, public, signed)
+			access, _, issued := credential.current()
+			if !issued {
+				return hosttransport.MaintenanceAdmissionInspection{}, errVMMaintenanceOwnedInspection
+			}
+			return c.readOriginalVMMaintenanceSignedHost(ctx, h, access, public, signed)
 		},
 	})
 }
@@ -56,13 +69,15 @@ type maintenanceOwnedReads struct {
 	host      func(context.Context, ed25519.PublicKey, []byte) (hosttransport.MaintenanceAdmissionInspection, error)
 }
 
-func observeOwnedOriginalVMMaintenanceHost(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, key crypto.Signer, access hosttransport.Request, clock func() time.Time, reads maintenanceOwnedReads) ([]byte, error) {
+// The admission takes the host credential (credential.hostAccess); the signed
+// host read and the closing checks then use that same credential.
+func observeOwnedOriginalVMMaintenanceHost(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, owner *control.DeploymentOwnership, key crypto.Signer, credential *maintenanceHostCredential, clock func() time.Time, reads maintenanceOwnedReads) ([]byte, error) {
 	fail := func() ([]byte, error) { return nil, errVMMaintenanceOwnedInspection }
-	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || owner == nil || reads.admission == nil || reads.host == nil {
+	if ctx == nil || ctx.Err() != nil || h == nil || clock == nil || owner == nil || credential == nil || reads.admission == nil || reads.host == nil {
 		return fail()
 	}
 	started := clock().UTC()
-	if !h.current(started) || !originalMaintenanceHostAccessMatches(h.basis, access, started) || !approval.ValidAt(started) {
+	if !h.current(started) || !approval.ValidAt(started) {
 		return fail()
 	}
 	public, err := controllerkey.PublicKey(key)
@@ -70,7 +85,7 @@ func observeOwnedOriginalVMMaintenanceHost(ctx context.Context, h *originalVMMai
 		return fail()
 	}
 	until := started.Add(5 * time.Minute)
-	for _, bound := range []time.Time{approval.ValidUntil(), access.ExpiresAt, h.basis.recovery.validUntil} {
+	for _, bound := range []time.Time{approval.ValidUntil(), h.basis.recovery.validUntil} {
 		if bound.Before(until) {
 			until = bound
 		}
@@ -96,6 +111,10 @@ func observeOwnedOriginalVMMaintenanceHost(ctx context.Context, h *originalVMMai
 			return errVMMaintenanceOwnedInspection
 		}
 		providerUntil = admission.ValidUntil
+		access, _, issued := credential.current()
+		if !issued || !originalMaintenanceHostAccessMatches(h.basis, access, clock().UTC()) {
+			return errVMMaintenanceOwnedInspection
+		}
 		signed, err := owner.SignedVMMaintenanceHostRequest(callCtx, approval, key, h.basis.boot.grant.SessionKeySHA256())
 		if err != nil || !clock().UTC().Before(providerUntil) {
 			return errVMMaintenanceOwnedInspection
@@ -112,11 +131,12 @@ func observeOwnedOriginalVMMaintenanceHost(ctx context.Context, h *originalVMMai
 		return nil
 	})
 	now := clock().UTC()
-	if err != nil || ctx.Err() != nil || !h.current(now) || !approval.ValidAt(now) || !originalMaintenanceHostAccessMatches(h.basis, access, now) ||
+	access, _, issued := credential.current()
+	if err != nil || ctx.Err() != nil || !issued || !h.current(now) || !approval.ValidAt(now) || !originalMaintenanceHostAccessMatches(h.basis, access, now) ||
 		!now.Before(providerUntil) || !inspected.Matches(h.basis.boot.grant, requestSHA, now) || !evidence.FreshAt(now) {
 		return fail()
 	}
-	for _, bound := range []time.Time{providerUntil, inspected.ValidUntil(), evidence.ValidUntil()} {
+	for _, bound := range []time.Time{providerUntil, inspected.ValidUntil(), evidence.ValidUntil(), access.ExpiresAt} {
 		if bound.Before(until) {
 			until = bound
 		}

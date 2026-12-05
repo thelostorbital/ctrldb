@@ -81,6 +81,10 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 				at := clock()
 				return originalVMMaintenanceRecovery{got.digest, b.sourceSHA, b.recovery.digest, backupHash([]byte("current route")), backupHash([]byte("current protection")), at, at.Add(time.Minute)}, nil
 			},
+			host: func(context.Context) error {
+				mark("credential")
+				return nil
+			},
 			compute: func(_ context.Context, got *originalVMMaintenanceHistory) (originalVMMaintenanceCompute, error) {
 				mark("compute")
 				at := clock()
@@ -117,10 +121,10 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 		report.CurrentResourceObservationSHA256 != backupHash(report.CurrentResourceObservation) ||
 		report.CurrentResourceObservationSHA256 == report.ApprovedResourceObservationSHA256 ||
 		report.ServiceEvidenceSHA256 != review.ServiceEvidenceSHA256 || len(report.CostComparison) == 0 ||
-		!report.ValidUntil.Equal(until) || !clock().Before(until) || strings.Join(calls, ",") != "cost,recovery,compute,host" {
+		!report.ValidUntil.Equal(until) || !clock().Before(until) || strings.Join(calls, ",") != "cost,recovery,credential,compute,host" {
 		t.Fatal("complete fresh read-only admission missing", err, calls)
 	}
-	for _, fault := range []string{"canceled", "price", "cost ceiling", "recovery", "cancel during recovery", "compute", "host", "ledger", "stale approval", "unsealed history", "changed history", "source drift", "recovery drift"} {
+	for _, fault := range []string{"canceled", "price", "cost ceiling", "recovery", "cancel during recovery", "credential", "compute", "host", "ledger", "stale approval", "unsealed history", "changed history", "source drift", "recovery drift"} {
 		t.Run(fault, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -181,6 +185,11 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 					cancel()
 					return v, err
 				}
+			case "credential":
+				candidate.host = func(context.Context) error {
+					stages = append(stages, "credential")
+					return errors.New("issuance refused")
+				}
 			case "compute":
 				original := candidate.compute
 				candidate.compute = func(ctx context.Context, history *originalVMMaintenanceHistory) (originalVMMaintenanceCompute, error) {
@@ -232,7 +241,11 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 			if fault == "cancel during recovery" && strings.Join(stages, ",") != "cost,recovery" {
 				t.Fatal("canceled admission continued provider or host reads", stages)
 			}
-			if fault != "host" && fault != "ledger" {
+			if fault == "credential" && strings.Join(stages, ",") != "cost,recovery,credential" {
+				t.Fatal("refused credential issue continued to compute or host reads", stages)
+			}
+			// The provider boundary issues no credential and reads no host.
+			if fault != "host" && fault != "ledger" && fault != "credential" {
 				ctx, cancel = context.WithCancel(context.Background())
 				defer cancel()
 				if fault == "canceled" {
@@ -277,7 +290,10 @@ func TestOriginalVMMaintenanceAdmissionRequiresCurrentApprovedPriceRecoveryVMAnd
 		ReleaseSHA256: s.inputs.Executor.BundleSHA256, HostKey: signer.PublicKey(), Signer: signer,
 		ExpiresAt: time.Now().UTC().Add(50 * time.Second).Truncate(time.Second), ControlRead: &target}
 	if raw, err := c.InspectOriginalVMMaintenanceAdmission(context.Background(), OriginalVMMaintenanceAdmissionOptions{Directory: s.directory,
-		Approval: approval, RunningForecastJSON: cost.RunningJSON(), RetainedForecastJSON: cost.RetainedJSON(), HostAccess: access}); err == nil || raw != nil || len(commandLog(t, sdk)) != 0 {
-		t.Fatal("foreign numeric host dispatched SDK reads")
+		Approval: approval, RunningForecastJSON: cost.RunningJSON(), RetainedForecastJSON: cost.RetainedJSON(), HostAccess: issuedMaintenanceHostCredential(access).hostAccess}); err == nil || raw != nil {
+		// The credential is checked when the admission takes it, after the
+		// cost and recovery reads (it may be issued only then), so provider
+		// reads may precede this refusal; no host read can follow it.
+		t.Fatal("foreign numeric host admitted")
 	}
 }

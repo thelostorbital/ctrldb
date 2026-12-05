@@ -26,7 +26,7 @@ func TestOriginalRestartRejectsMissingOrWrongAdmissionBeforeEffects(t *testing.T
 	f := newMaintenanceSessionFixture(t, "stop")
 	c := &ReadClient{clock: f.clock, boundary: &processBoundary{}}
 	owned := OriginalVMMaintenanceOwnedInspectionOptions{
-		Admission: OriginalVMMaintenanceAdmissionOptions{Directory: f.h.basis.source.directory, Approval: f.approval, HostAccess: f.access},
+		Admission: OriginalVMMaintenanceAdmissionOptions{Directory: f.h.basis.source.directory, Approval: f.approval},
 		Owner:     f.owner, ControllerKey: f.key,
 	}
 	raw, err := c.RestartOwnedOriginalVM(context.Background(), OriginalVMRestartOptions{owned, f.access, 1 << 20})
@@ -86,7 +86,7 @@ func TestRestartPreparationCoordinatorStopsBeforeSignalsWithoutByteVerifier(t *t
 				f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }), work)
 		},
 	}
-	result, err := duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, f.access, f.clock, reads,
+	result, err := duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads,
 		func(s *maintenanceControllerSession) error {
 			escaped = s
 			return s.prepareOriginalRestart(nil, f.owner, OriginalVMMaintenanceAdmissionOptions{}, 1<<20)
@@ -115,7 +115,7 @@ func TestRestartAdmissionDeadlineChangesOnlyAfterAcknowledgedFence(t *testing.T)
 				f.reads(func(context.Context) (net.Conn, error) { return maintenanceSessionSSH(t, f, "none", &received), nil }), work)
 		},
 	}
-	_, err := duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, f.access, f.clock, reads,
+	_, err := duringOwnedOriginalVMMaintenanceSession(context.Background(), f.h, f.approval, f.owner, f.key, issuedMaintenanceHostCredential(f.access), f.clock, reads,
 		func(s *maintenanceControllerSession) error {
 			admission := s.admissionUntil
 			if got := s.restartDeadline(); got.IsZero() || got.After(admission) || s.fenceAcknowledged {

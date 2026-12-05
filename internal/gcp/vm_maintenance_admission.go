@@ -21,12 +21,17 @@ type OriginalVMMaintenanceAdmissionOptions struct {
 	Directory                                 control.StateDirectory
 	Approval                                  control.DeploymentApproval
 	RunningForecastJSON, RetainedForecastJSON []byte
-	HostAccess                                hosttransport.Request
+	// HostAccess supplies the original-host credential. It is called once,
+	// after the cost and recovery reads and before the one-minute compute read,
+	// so the slow reads do not consume the credential's lifetime and issuing it
+	// does not consume the compute evidence's.
+	HostAccess func(context.Context) (hosttransport.Request, error)
 }
 
 type vmMaintenanceAdmissionReads struct {
 	cost       func(context.Context, *originalVMMaintenanceHistory, growthMonthlyWorkload, time.Time) (originalVMMaintenanceCost, error)
 	recovery   func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceRecovery, error)
+	host       func(context.Context) error
 	compute    func(context.Context, *originalVMMaintenanceHistory) (originalVMMaintenanceCompute, error)
 	quiescence func(context.Context, *diskGrowthBasis) (originalVMMaintenanceQuiescence, error)
 }
@@ -39,7 +44,7 @@ type vmMaintenanceAdmissionReads struct {
 func observeOriginalVMMaintenanceAdmission(ctx context.Context, h *originalVMMaintenanceHistory, approval control.DeploymentApproval, running, retained []byte, clock func() time.Time, ttl time.Duration, reads vmMaintenanceAdmissionReads) ([]byte, time.Time, error) {
 	fail := func() ([]byte, time.Time, error) { return nil, time.Time{}, errVMMaintenanceAdmission }
 	if ctx == nil || ctx.Err() != nil || clock == nil || ttl <= 0 || ttl > observation.MaxEvidenceLifetime ||
-		reads.cost == nil || reads.recovery == nil || reads.compute == nil || reads.quiescence == nil {
+		reads.cost == nil || reads.recovery == nil || reads.host == nil || reads.compute == nil || reads.quiescence == nil {
 		return fail()
 	}
 	started := clock().UTC()
@@ -82,6 +87,9 @@ func observeOriginalVMMaintenanceAdmission(ctx context.Context, h *originalVMMai
 	}
 	if recovery.validUntil.Before(until) {
 		until = recovery.validUntil
+	}
+	if err := reads.host(ctx); err != nil || !current() || !recovery.current(h, last) {
+		return fail()
 	}
 	compute, err := reads.compute(ctx, h)
 	if err != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, last) || !recovery.current(h, last) {
@@ -129,9 +137,11 @@ func (c *ReadClient) InspectOriginalVMMaintenanceAdmission(ctx context.Context, 
 	}
 	started := c.clock().UTC()
 	h, err := readOriginalVMMaintenanceHistory(o.Directory, o.Approval.PlanJSON(), started)
-	if err != nil || !originalMaintenanceHostAccessMatches(h.basis, o.HostAccess, started) {
+	if err != nil || o.HostAccess == nil {
 		return fail()
 	}
+	var access hosttransport.Request
+	issued := false
 	if _, err := originalMaintenanceApprovedWorkload(h, o.Approval, o.RunningForecastJSON, o.RetainedForecastJSON, started); err != nil {
 		return fail()
 	}
@@ -140,14 +150,25 @@ func (c *ReadClient) InspectOriginalVMMaintenanceAdmission(ctx context.Context, 
 			return c.readOriginalVMMaintenanceCost(ctx, h.basis, workload, month)
 		},
 		recovery: c.readOriginalVMMaintenanceRecovery,
-		compute:  c.readOriginalVMMaintenanceCompute,
+		host: func(ctx context.Context) error {
+			got, err := o.HostAccess(ctx)
+			if err != nil || issued || !originalMaintenanceHostAccessMatches(h.basis, got, c.clock().UTC()) {
+				return errVMMaintenanceAdmission
+			}
+			access, issued = got, true
+			return nil
+		},
+		compute: c.readOriginalVMMaintenanceCompute,
 		quiescence: func(ctx context.Context, b *diskGrowthBasis) (originalVMMaintenanceQuiescence, error) {
-			return c.readOriginalVMMaintenanceQuiescence(ctx, b, o.HostAccess)
+			if !issued {
+				return originalVMMaintenanceQuiescence{}, errVMMaintenanceAdmission
+			}
+			return c.readOriginalVMMaintenanceQuiescence(ctx, b, access)
 		},
 	})
 	finished := c.clock().UTC()
-	if err != nil || ctx.Err() != nil || finished.Before(started) || !finished.Before(until) || !h.current(finished) ||
-		!o.Approval.ValidAt(finished) || !originalMaintenanceHostAccessMatches(h.basis, o.HostAccess, finished) {
+	if err != nil || ctx.Err() != nil || !issued || finished.Before(started) || !finished.Before(until) || !h.current(finished) ||
+		!o.Approval.ValidAt(finished) || !originalMaintenanceHostAccessMatches(h.basis, access, finished) {
 		return fail()
 	}
 	return bytes.Clone(receipt), nil

@@ -305,17 +305,17 @@ func TestOwnedOriginalMaintenanceInspectionKeepsOneOwnerThroughProviderAndHost(t
 			})
 		},
 	}
-	if raw, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, nil, controllerKey, access, clock, reads); err == nil || raw != nil || admissionCalls != 0 {
+	if raw, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, nil, controllerKey, issuedMaintenanceHostCredential(access), clock, reads); err == nil || raw != nil || admissionCalls != 0 {
 		t.Fatal("missing owner reached provider")
 	}
 	wrong := append(ed25519.PrivateKey(nil), controllerKey...)
 	wrong[ed25519.SeedSize] ^= 1
-	if raw, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, wrong, access, clock, reads); err == nil || raw != nil || admissionCalls != 0 {
+	if raw, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, wrong, issuedMaintenanceHostCredential(access), clock, reads); err == nil || raw != nil || admissionCalls != 0 {
 		t.Fatal("invalid controller key reached provider")
 	}
 	signedConn = maintenanceSignedSSH(t, host, h, nil, "")
 	opaque := maintenanceOpaqueSigner{public: controllerKey.Public().(ed25519.PublicKey), sign: func(message []byte) ([]byte, error) { return ed25519.Sign(controllerKey, message), nil }}
-	receipt, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, opaque, access, clock, reads)
+	receipt, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, opaque, issuedMaintenanceHostCredential(access), clock, reads)
 	if err != nil || admissionCalls != 1 || hostCalls != 1 {
 		t.Fatal("owner did not span provider and host", err, admissionCalls, hostCalls)
 	}
@@ -333,7 +333,7 @@ func TestOwnedOriginalMaintenanceInspectionKeepsOneOwnerThroughProviderAndHost(t
 			ValidUntil                                                  time.Time
 		}{"OriginalVMMaintenanceAdmissionV1", approval.Scope().EnvelopeSHA256, h.digest, h.review.ServiceEvidenceSHA256, time.Now().UTC().Add(-time.Second)})
 	}
-	if raw, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, controllerKey, access, clock, reads); err == nil || raw != nil || hostCalls != priorHostCalls {
+	if raw, err := observeOwnedOriginalVMMaintenanceHost(context.Background(), h, approval, owner, controllerKey, issuedMaintenanceHostCredential(access), clock, reads); err == nil || raw != nil || hostCalls != priorHostCalls {
 		t.Fatal("expired provider admission reached host")
 	}
 }

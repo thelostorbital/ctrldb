@@ -18,6 +18,12 @@ import (
 
 var errHostInspectionPrepare = errors.New("approved host inspection did not complete and release ownership; preserve records and investigate")
 
+// prepareRefusal names the fixed local check that refused while finishing a
+// prepared review; it still matches errHostInspectionPrepare.
+func prepareRefusal(stage string) error {
+	return fmt.Errorf("%w (refused at %s)", errHostInspectionPrepare, stage)
+}
+
 // This workflow explicitly obtains a temporary credential. The existing
 // ReviewOriginalVMMaintenance API remains read-only and accepts supplied access.
 type OriginalVMMaintenancePreparationOptions struct {
@@ -72,7 +78,7 @@ func (v *hostInspectionPreparationCompletion) deadline() time.Time { return v.re
 
 func (v *hostInspectionPreparationCompletion) result(now time.Time) ([]byte, error) {
 	if v == nil || v.consumed || v.owner == nil || v.journal == nil || !iamValidUTC(now) || now.Before(v.completedAt) || !now.Before(v.releaseUntil) || !hostInspectionApprovalMatches(v.history, v.approval, now) || v.maintenance == nil || !v.maintenance.current(now) || !v.credential.matches(v.history, v.approval, now) || !v.journal.unchanged() || !bytes.Equal(v.data, v.journal.records["completed"].data) || len(v.data) == 0 || !preparedVMPreviewMatches(v.maintenance, v.preview, v.completedAt) {
-		return nil, errHostInspectionPrepare
+		return nil, prepareRefusal("completion no longer current")
 	}
 	return bytes.Clone(v.data), nil
 }
@@ -232,12 +238,12 @@ func (c *ReadClient) PrepareOriginalVMMaintenanceReview(ctx context.Context, o O
 
 func (c *ReadClient) finishHostInspectionPreparation(ctx context.Context, storage *releasedDeploymentStorage, owner *control.DeploymentOwnership, manager *control.OwnershipManager, completion *hostInspectionPreparationCompletion) (result OriginalVMMaintenancePreparationResult, err error) {
 	if c == nil || c.clock == nil || ctx == nil || ctx.Err() != nil || storage == nil || storage.journal == nil || owner == nil || manager == nil || completion == nil || completion.owner != owner {
-		return result, errHostInspectionPrepare
+		return result, prepareRefusal("finish inputs")
 	}
 	journal := storage.journal
 	for _, kind := range []string{"deployment-terminal-intent", "deployment-terminal-result", "deployment-terminal-uncertain"} {
 		if _, e := os.Lstat(journal.path(kind)); !errors.Is(e, os.ErrNotExist) {
-			return result, errHostInspectionPrepare
+			return result, prepareRefusal("terminal records already present")
 		}
 	}
 	if _, err = completion.result(c.clock().UTC()); err != nil {
@@ -248,7 +254,7 @@ func (c *ReadClient) finishHostInspectionPreparation(ctx context.Context, storag
 	}
 	data, err := completion.result(c.clock().UTC())
 	if err != nil || ctx.Err() != nil || !journal.unchanged() {
-		return result, errHostInspectionPrepare
+		return result, prepareRefusal("completion after ownership check")
 	}
 	result = OriginalVMMaintenancePreparationResult{InspectionOperationID: completion.approval.Scope().OperationID, Preview: completion.preview}
 	if err = journal.write("deployment-terminal-intent", struct {
@@ -258,12 +264,12 @@ func (c *ReadClient) finishHostInspectionPreparation(ctx context.Context, storag
 		return result, err
 	}
 	if _, err = completion.result(c.clock().UTC()); err != nil || ctx.Err() != nil || !journal.unchanged() {
-		return result, errHostInspectionPrepare
+		return result, prepareRefusal("completion after terminal intent")
 	}
 	storage.mu.Lock()
 	if storage.inspectionCompletion != nil || storage.approval.Scope() != completion.approval.Scope() {
 		storage.mu.Unlock()
-		return result, errHostInspectionPrepare
+		return result, prepareRefusal("inspection completion slot")
 	}
 	storage.inspectionCompletion = completion
 	storage.mu.Unlock()
@@ -273,7 +279,7 @@ func (c *ReadClient) finishHostInspectionPreparation(ctx context.Context, storag
 	storage.mu.Unlock()
 	if releaseErr != nil || released.SHA256 == "" {
 		_ = journal.write("deployment-terminal-uncertain", struct{ Schema string }{"DeploymentTerminalUncertainV1"})
-		return result, errHostInspectionPrepare
+		return result, prepareRefusal("lock release")
 	}
 	if err = journal.write("deployment-terminal-result", struct {
 		Schema, OperationID, ReleasedSHA256, CompletionSHA256 string

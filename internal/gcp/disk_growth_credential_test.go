@@ -85,7 +85,7 @@ func TestDiskGrowthCredentialJournalSingleAttempt(t *testing.T) {
 			// Synthetic opaque provider admissions isolate the journal/ownership boundary.
 			// Their production readers are exercised by cloud/login observation tests.
 			actions := growthCredentialCalls{
-				cloud: func(context.Context) (diskGrowthCloudAdmission, error) {
+				cloud: func(context.Context) (growthCredentialAdmission, error) {
 					v := diskGrowthCloudAdmission{document: []byte(`{"schema":"SyntheticCloudAdmission"}`), approvalSHA: a.Scope().EnvelopeSHA256, sourceSHA: b.sourceSHA, recoveryRecordsSHA: b.recoveryRecordsSHA, observedAt: f.now, validUntil: until}
 					if fault == "cloud refused" {
 						return v, errors.New("synthetic")

@@ -247,7 +247,12 @@ func (s *MaintenanceSession) exchange(parent context.Context, signed []byte, val
 	}
 	var next maintenanceRequestBinding
 	if command.Kind == "refresh" {
-		next, err = bindMaintenanceRequest(st.binding.access, st.grant, st.binding.public, command.Payload, now, 30*time.Minute)
+		// The login certificate admitted the open stream; a refresh is bounded
+		// by the stream's limit, not the certificate's expiry (owner decision
+		// 2026-12-05: an open restart stream may outlive its certificate).
+		access := st.binding.access
+		access.ExpiresAt = st.until
+		next, err = bindMaintenanceRequest(access, st.grant, st.binding.public, command.Payload, now, 30*time.Minute)
 		if err != nil || !st.binding.parsed.CanRefresh(next.parsed, now) {
 			return fail()
 		}

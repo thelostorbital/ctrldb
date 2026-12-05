@@ -166,13 +166,6 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		if !current() {
 			return refuse("stage clock")
 		}
-		compute, err := call.compute(stageCtx)
-		if err != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, last) {
-			return refuse("compute")
-		}
-		if compute.validUntil.Before(until) {
-			until = compute.validUntil
-		}
 		recovery, err := call.recovery(stageCtx)
 		if err != nil || !current() || recovery.observedAt.Before(started) || !recovery.current(h, last) {
 			return refuse("recovery")
@@ -202,6 +195,16 @@ func (j *vmMaintenanceCredentialJournal) issue(ctx context.Context, owner *contr
 		}
 		if pin.validUntil.Before(until) {
 			until = pin.validUntil
+		}
+		// The one-minute compute evidence is read last, just before signing: the
+		// recovery read takes minutes at live provider speed, so reading compute
+		// first let it expire before the certificate was requested.
+		compute, err := call.compute(stageCtx)
+		if err != nil || !current() || compute.observedAt.Before(started) || !compute.current(h, last) {
+			return refuse("compute")
+		}
+		if compute.validUntil.Before(until) {
+			until = compute.validUntil
 		}
 		key, err := pin.PublicKey()
 		if err != nil {

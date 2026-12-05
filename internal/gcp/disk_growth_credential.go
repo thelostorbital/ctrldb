@@ -122,13 +122,6 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 			last = now
 			return ok
 		}
-		cloud, err := call.cloud(stageCtx)
-		if err != nil || !current() || cloud.observedAt.Before(started) || !cloud.matches(b, a, last) {
-			return refuse("cloud admission")
-		}
-		if cloud.validUntil.Before(until) {
-			until = cloud.validUntil
-		}
 		login, err := call.login(stageCtx)
 		if err != nil || !current() || login.observedAt.Before(started) || !login.matches(b, a, last) {
 			return refuse("login admission")
@@ -154,6 +147,17 @@ func (j *diskGrowthCredentialJournal) issue(ctx context.Context, owner *control.
 		}
 		if pin.validUntil.Before(until) {
 			until = pin.validUntil
+		}
+		// The one-minute cloud admission is read last, just before signing: the
+		// login permission checks take longer than its lifetime at live provider
+		// speed, so reading it first let it expire before the certificate was
+		// requested.
+		cloud, err := call.cloud(stageCtx)
+		if err != nil || !current() || cloud.observedAt.Before(started) || !cloud.matches(b, a, last) {
+			return refuse("cloud admission")
+		}
+		if cloud.validUntil.Before(until) {
+			until = cloud.validUntil
 		}
 		key, err := pin.PublicKey()
 		if err != nil {

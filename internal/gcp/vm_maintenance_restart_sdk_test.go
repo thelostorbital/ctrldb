@@ -82,7 +82,9 @@ func logMaintenanceRestartSDKJournal(t *testing.T, directory, prefix string) {
 // the actual generation-pinned payloads installed here.
 func serveMaintenanceSDKHost(t *testing.T, raw net.Conn, cfg *ssh.ServerConfig, f maintenanceSessionFixture, c *ReadClient, path string, peer *maintenanceSDKRestartPeer, resume bool) error {
 	defer func() { _ = raw.Close() }()
-	_ = raw.SetDeadline(time.Now().Add(5 * time.Minute))
+	// An open restart stream may last up to 30 minutes (owner decision
+	// 2026-12-05); a live-speed restart's preparation outlasts five.
+	_ = raw.SetDeadline(time.Now().Add(30 * time.Minute))
 	conn, channels, requests, err := ssh.NewServerConn(raw, cfg)
 	if err != nil {
 		return err

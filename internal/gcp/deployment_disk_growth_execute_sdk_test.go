@@ -292,6 +292,9 @@ func runGrowthCompleteSDK(t *testing.T, fault string) {
 	}
 	events := slices.DeleteFunc(slices.Clone(state.Events), func(event string) bool { return event == "renew" })
 	wantEvents := []string{"growth-certificate", "growth-resize"}
+	if fault != "growth-resize-uncertain" {
+		wantEvents = append(wantEvents, "growth-filesystem-certificate")
+	}
 	if fault == "none" {
 		wantEvents = append(wantEvents, "growth-release")
 	}

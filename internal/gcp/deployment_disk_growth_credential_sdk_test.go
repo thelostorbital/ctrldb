@@ -26,7 +26,16 @@ type growthCredentialSDKFixture struct {
 func growthControllerCertificateReply(t *testing.T, state *storageFactorySDKState, payload []byte) any {
 	t.Helper()
 	var target osloginCertificateTarget
-	if json.Unmarshal(payload, &target) != nil || !target.valid() || state.GrowthCredential == nil || slices.Contains(state.Events, "growth-certificate") {
+	// One certificate admits the resize; the filesystem step gets its own
+	// only after the resize (owner decision 2026-12-06).
+	event := "growth-certificate"
+	if slices.Contains(state.Events, "growth-certificate") {
+		event = "growth-filesystem-certificate"
+		if !slices.Contains(state.Events, "growth-resize") {
+			t.Fatal("second growth certificate before the resize")
+		}
+	}
+	if json.Unmarshal(payload, &target) != nil || !target.valid() || state.GrowthCredential == nil || slices.Contains(state.Events, event) {
 		t.Fatal("invalid or repeated growth certificate request")
 	}
 	want := state.GrowthCredential.Target
@@ -47,7 +56,7 @@ func growthControllerCertificateReply(t *testing.T, state *storageFactorySDKStat
 	if err := cert.SignCert(rand.Reader, ca); err != nil {
 		t.Fatal(err)
 	}
-	state.Events = append(state.Events, "growth-certificate")
+	state.Events = append(state.Events, event)
 	return map[string]string{"signedSshPublicKey": string(ssh.MarshalAuthorizedKey(cert))}
 }
 
